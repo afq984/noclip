@@ -1,0 +1,14 @@
+# Bazel's pnpm translation only: npm remains the dependency authoring workflow.
+packages:
+  - '.'
+# esbuild and tsgo use their optional platform packages; no install scripts run.
+onlyBuiltDependencies: []
+# These packages require TypeScript at runtime but omit it from their manifests.
+# npm hoisting masks that omission; declare the edges for Bazel's isolated stores.
+packageExtensions:
+  'lit-analyzer@2.0.3':
+    dependencies:
+      typescript: '5.2.2'
+  'ts-simple-type@2.0.0-next.0':
+    dependencies:
+      typescript: '5.2.2'

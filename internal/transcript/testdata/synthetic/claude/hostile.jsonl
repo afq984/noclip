@@ -1,0 +1,1 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"<img src=x onerror=\"window.hostileExecuted=true\">\n<script>window.hostileExecuted=true</script>\n<button id=hostile-button>Injected button</button>\n\n**Safe bold** [unsafe](javascript:alert(1))"}]}}

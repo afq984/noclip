@@ -1,0 +1,75 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "custom",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "outside"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "Stop"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "Stop",
+              "--wake"
+            ],
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "SessionStart"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "SessionStart",
+              "--wake"
+            ],
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  },
+  "env": {
+    "SECOND": "b",
+    "FIRST": "a"
+  }
+}

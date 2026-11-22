@@ -1,0 +1,14 @@
+# ~ is expanded by Bazel for these path options (not by a shell).
+startup --output_user_root=~/.cache/bazel
+common --repository_cache=~/.cache/bazel/repository
+build --disk_cache=~/.cache/bazel/disk
+build --@rules_go//go/config:pure
+test --test_output=errors
+# Herdr opens PTYs; linux-sandbox otherwise makes /dev/pts read-only.
+test --sandbox_writable_path=/dev/pts
+# Portable fallback where nested Linux namespaces are unavailable.
+build:no-linux-sandbox --spawn_strategy=processwrapper-sandbox,local
+try-import %workspace%/user.bazelrc
+
+# The hub embeds generated coordinator assets only in Bazel builds.
+build --@rules_go//go/config:tags=bazel

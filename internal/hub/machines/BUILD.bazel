@@ -1,0 +1,25 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "machines",
+    srcs = ["machines.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/machines",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/hub/state",
+        "//internal/transport",
+    ],
+)
+
+go_test(
+    name = "machines_test",
+    srcs = ["machines_test.go"],
+    embed = [":machines"],
+    deps = [
+        "//internal/hub",
+        "//internal/hub/hubtest",
+        "//internal/hub/state",
+    ],
+)

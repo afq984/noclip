@@ -1,0 +1,5 @@
+{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c1","arguments":"{\"command\": [\"bash\", \"-lc\", \"echo hello\"]}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"{\"output\": \"hello\", \"metadata\": {\"exit_code\": 0}}"}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"c2","input":"tools.exec_command({cmd:\"echo hello\"})"}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_text","text":"hello"}]}}
+{"type":"response_item","payload":{"type":"function_call","call_id":"bad","name":"shell","arguments":"partial {"}}

@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "agentcli",
+    srcs = [
+        "cli.go",
+        "client.go",
+        "hooks.go",
+        "install.go",
+        "settings.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/agentcli",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/hub",
+    ],
+)
+
+go_test(
+    name = "agentcli_test",
+    srcs = [
+        "client_test.go",
+        "install_test.go",
+    ],
+    data = glob(["testdata/*.json"]),
+    embed = [":agentcli"],
+    deps = ["//internal/agentwire"],
+)

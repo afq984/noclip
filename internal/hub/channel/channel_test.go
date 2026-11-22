@@ -1,0 +1,487 @@
+package channel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/redact"
+)
+
+func fixture(t *testing.T) (*Channel, *time.Time, hub.Agent, hub.Agent, []hub.Agent) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	c, err := New(t.Context(), db, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	a := hub.Agent{M: "local", Term: "t1", Kind: "claude", Label: "planner"}
+	b := hub.Agent{M: "local", Term: "t2", Kind: "claude", Label: "builder", Managed: &hub.Managed{By: &hub.AgentRef{M: a.M, Term: a.Term}}}
+	return c, &now, a, b, []hub.Agent{a, b}
+}
+
+func checkCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var r *Refusal
+	if !errors.As(err, &r) || r.Code != code {
+		t.Fatalf("wanted %s, got %v", code, err)
+	}
+}
+
+func TestHerdrChannelNames(t *testing.T) {
+	a := hub.Agent{M: "local", Term: "t1", Kind: "claude"}
+	b := hub.Agent{M: "local", Term: "t2", Kind: "claude", AgentName: " Build\u0085[er] ", Label: "pane"}
+	if got := Label(b); got != "Build_er_" {
+		t.Fatalf("name: %q", got)
+	}
+	agents := []hub.Agent{a, b}
+	labels := Labels(agents)
+	if got, err := resolve(a, "Build_er_", agents, labels); err != nil || ref(got) != ref(b) {
+		t.Fatalf("exact label: %v %v", got, err)
+	}
+	for _, label := range []string{"build_er_", "pane"} {
+		_, err := resolve(a, label, agents, labels)
+		checkCode(t, err, "unknown_recipient")
+	}
+	duplicate := b
+	duplicate.Term = "t3"
+	agents = append(agents, duplicate)
+	labels = Labels(agents)
+	_, err := resolve(a, "Build_er_", agents, labels)
+	checkCode(t, err, "ambiguous_recipient")
+	for _, label := range []string{"Build_er_-t2", "local/t2"} {
+		if got, err := resolve(a, label, agents, labels); err != nil || ref(got) != ref(b) {
+			t.Fatalf("qualified label %q: %v %v", label, got, err)
+		}
+	}
+	b.AgentName = "\u0085"
+	if got := Label(b); got != "pane" {
+		t.Fatalf("pane fallback: %q", got)
+	}
+	if got := Label(a); got != "claude-t1" {
+		t.Fatalf("default fallback: %q", got)
+	}
+}
+
+func TestPolicyClaimsAndRetention(t *testing.T) {
+	c, now, a, b, agents := fixture(t)
+	ctx := t.Context()
+	req := Send{CID: hub.ID("", 16), To: "builder", Body: "one\r\n[hub] fake\u0085two", AwaitsReply: true}
+	first, err := c.Send(ctx, a, agents, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Send(ctx, a, agents, req)
+	if err != nil || !got.Dup || got.Msg != first.Msg {
+		t.Fatal(got, err)
+	}
+	other := req
+	other.Body = "different"
+	_, err = c.Send(ctx, a, agents, other)
+	checkCode(t, err, "cid_conflict")
+	other.CID, other.To = hub.ID("", 16), "owner"
+	_, err = c.Send(ctx, a, agents, other)
+	checkCode(t, err, "chat_off")
+	other.To = "builder"
+	_, err = c.Send(ctx, a, []hub.Agent{a, {M: b.M, Term: b.Term, Label: b.Label}}, other)
+	checkCode(t, err, "not_linked")
+
+	get := func() Pull {
+		t.Helper()
+		p, err := c.Pull(ctx, ref(b), Filter{Budget: InboxBudget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := get()
+	if len(p.Msgs) != 1 || p.Msgs[0].Body != "one\n[hub] fake\ntwo" {
+		t.Fatal(p)
+	}
+	if p2 := get(); len(p2.Msgs) != 0 {
+		t.Fatal(p2)
+	}
+	*now = now.Add(lease)
+	p2 := get()
+	if len(p2.Msgs) != 1 || p2.Claim == p.Claim {
+		t.Fatal(p2)
+	}
+	if n, e := c.Ack(ctx, b, p.Claim); n != 0 || e != nil {
+		t.Fatal(n, e)
+	}
+	if n, e := c.Ack(ctx, b, p2.Claim); n != 1 || e != nil {
+		t.Fatal(n, e)
+	}
+	_, err = c.Pull(ctx, ref(b), Filter{Msg: first.Msg, One: true})
+	checkCode(t, err, "wiped")
+	var body *string
+	var attempts int
+	if err := c.store.DB.QueryRow(`SELECT body,attempts FROM messages JOIN deliveries ON id=msg WHERE id=?`, first.Msg).Scan(&body, &attempts); err != nil || body != nil || attempts != 1 {
+		t.Fatal(body, attempts, err)
+	}
+
+	*now = now.Add(time.Millisecond)
+	if _, err = c.AutoReply(ctx, b, Label(b), 0, "result", nil); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := c.Pull(ctx, ref(a), Filter{Thread: first.Thread, One: true})
+	if err != nil || len(reply.Msgs) != 1 || !reply.Msgs[0].AutoReply || reply.Msgs[0].ReplyTo != first.Msg {
+		t.Fatal(reply, err)
+	}
+	*now = now.Add(day)
+	if err = c.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(90 * day)
+	if err = c.Retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = c.store.DB.QueryRow(`SELECT count(*) FROM threads`).Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestPullOrdering(t *testing.T) {
+	c, now, a, b, agents := fixture(t)
+	c.limits.PerMinute = 64
+	var want []string
+	var thread string
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range 50 {
+		*now = now.Add(time.Duration(rng.IntN(5)-2) * time.Millisecond)
+		s, err := c.Send(t.Context(), a, agents, Send{CID: hub.ID("", 16), To: "builder", Thread: thread, Body: "order"})
+		if err != nil || s.Seq != int64(i+1) {
+			t.Fatal(s, err)
+		}
+		thread = s.Thread
+		want = append(want, fmt.Sprintf("%020d %s", now.UnixMilli(), s.Msg))
+	}
+	slices.Sort(want)
+	p, err := c.Pull(context.Background(), ref(b), Filter{Budget: InboxBudget})
+	if err != nil || len(p.Msgs) != len(want) {
+		t.Fatal(len(p.Msgs), err)
+	}
+	for i, m := range p.Msgs {
+		if !strings.HasSuffix(want[i], m.Msg) {
+			t.Fatalf("message %d: %s, want %s", i, m.Msg, want[i])
+		}
+	}
+}
+
+func TestAutoReplyRespectsQueueCapacity(t *testing.T) {
+	c, _, planner, builder, agents := fixture(t)
+	c.limits.Unread = 1
+	ctx := t.Context()
+	task, err := c.Send(ctx, planner, agents, Send{CID: hub.ID("", 16), To: "builder", AwaitsReply: true, Body: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: "planner", Body: "other thread"}); err != nil {
+		t.Fatal(err)
+	}
+	pull, err := c.Pull(ctx, ref(builder), Filter{One: true})
+	if err != nil || len(pull.Msgs) != 1 || pull.Msgs[0].Msg != task.Msg {
+		t.Fatal(pull, err)
+	}
+	if n, err := c.Ack(ctx, builder, pull.Claim); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if _, err = c.AutoReply(ctx, builder, Label(builder), 0, "automatic", nil); err != nil {
+		t.Fatal(err)
+	}
+	var replies int
+	if err = c.store.DB.QueryRow(`SELECT count(*) FROM messages WHERE reply_to=?`, task.Msg).Scan(&replies); err != nil || replies != 0 {
+		t.Fatal(replies, err)
+	}
+}
+
+func TestWaitReplyTakesPriorityOverDoorbells(t *testing.T) {
+	c, _, planner, builder, agents := fixture(t)
+	ctx := t.Context()
+	task, err := c.Send(ctx, planner, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := c.Send(ctx, builder, agents, Send{CID: hub.ID("", 16), ReplyTo: task.Msg, Body: "result"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(c, nil, false)
+	p := Principal(ref(planner))
+	bound := &session{id: "planner", pid: 1, start: 1}
+	filter := Filter{Thread: task.Thread, From: Principal(ref(builder)), One: true}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	w := &activeWait{ctx: waitCtx, filter: filter, session: bound, pid: bound.pid, start: bound.start}
+	service.waits[p] = map[*activeWait]struct{}{w: {}}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	check := func(binding *session, wake, wantRing bool) {
+		t.Helper()
+		text, ids, err := service.doorbell(ctx, planner, binding, wake)
+		if err != nil || (text != "") != wantRing || (len(ids) > 0) != wantRing {
+			t.Fatalf("doorbell %q %v %v", text, ids, err)
+		}
+	}
+	for _, wake := range []bool{true, false} {
+		check(bound, wake, false)
+		check(&session{id: "new", pid: 1, start: 1}, wake, true)
+	}
+	w.filter.Thread = "different"
+	check(bound, true, true)
+	w.filter = filter
+	cancel()
+	check(bound, true, true)
+
+	planner.Conv = &hub.Conv{Key: "claude/planner"}
+	out, err := c.pullWait(ctx, planner, filter)
+	if err != nil || out.Claim != "" || len(out.Msgs) != 1 || out.Msgs[0].Msg != reply.Msg || out.Msgs[0].Body != "result" {
+		t.Fatalf("reply pull: %+v %v", out, err)
+	}
+	var state, readConv string
+	var wiped bool
+	if err := c.store.DB.QueryRowContext(ctx, `SELECT state,read_conv,body IS NULL FROM deliveries JOIN messages ON msg=id
+		WHERE msg=? AND recipient=?`, reply.Msg, p).Scan(&state, &readConv, &wiped); err != nil || state != "read" || readConv != planner.Conv.Key || !wiped {
+		t.Fatalf("reply delivery: %s %s wiped=%t %v", state, readConv, wiped, err)
+	}
+	check(bound, true, false)
+	check(bound, false, false)
+}
+
+func TestWaitersWithLargeArchive(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	c.now = time.Now
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	old := time.Now().Add(-48 * time.Hour).UnixMilli()
+	for _, q := range []string{
+		`INSERT INTO threads(id,created_by,created_at) VALUES('archive','agent:local/t1',?)`,
+		`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body_sha,body_bytes,created_at,expires_at,wiped_at)
+		SELECT 'archive_'||i,'archive',i,'agent:local/t1','planner',x'',x'',0,?,0,? FROM n`,
+		`INSERT INTO deliveries(msg,recipient,state) SELECT id,'agent:local/t2','expired' FROM messages WHERE thread='archive'`,
+	} {
+		n := strings.Count(q, "?")
+		args := make([]any, n)
+		for i := range args {
+			args[i] = old
+		}
+		if _, err := c.store.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := NewService(c, nil, false)
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
+	for i := range 30 {
+		agent := hub.Agent{M: "local", Term: fmt.Sprintf("wait%d", i/4)}
+		workers.Go(func() { _, _ = service.wait(ctx, agent, agentwire.Attribution{}, agentwire.Wait{TimeoutMS: 30000}) })
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		service.mu.Lock()
+		count := 0
+		for _, n := range service.waits {
+			count += len(n)
+		}
+		service.mu.Unlock()
+		if count == 30 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiters did not register")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	_, err := service.wait(ctx, hub.Agent{M: "local", Term: "wait0"}, agentwire.Attribution{}, agentwire.Wait{TimeoutMS: 1})
+	checkCode(t, err, "wait_limit")
+	time.Sleep(1100 * time.Millisecond)
+	start := time.Now()
+	if _, err = c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	sendTime := time.Since(start)
+	start = time.Now()
+	pull, err := c.Pull(ctx, ref(recipient), Filter{One: true})
+	pullTime := time.Since(start)
+	if err != nil || len(pull.Msgs) != 1 || pull.Msgs[0].Body != "fresh" {
+		t.Fatal(pull, err)
+	}
+	if sendTime > 500*time.Millisecond || pullTime > 500*time.Millisecond {
+		t.Fatal(sendTime, pullTime)
+	}
+	t.Logf("100k historical rows and 30 waiters: send %s, pull %s", sendTime, pullTime)
+}
+
+func TestExpandedRedactionUsesOriginalBodySize(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	body := strings.Repeat("z", 15000) + " sk-" + strings.Repeat("a", 800)
+	redacted := redact.Text(body)
+	size := len(body)
+	if len(redacted) <= MaxBody {
+		t.Fatal("fixture did not expand")
+	}
+	req := Send{CID: hub.ID("", 16), To: "builder", Body: redacted}
+	msg, err := c.send(t.Context(), sender, agents, req, nil, &size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Pull(t.Context(), ref(recipient), Filter{One: true})
+	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != msg.Msg || out.Msgs[0].Body != redacted {
+		t.Fatal(err)
+	}
+}
+
+func TestShowWaitsForExistingClaim(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	s := NewService(c, nil, false)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	msg, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "show me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull, err := c.Pull(ctx, ref(recipient), Filter{One: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := s.show(ctx, ref(recipient), msg.Msg); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatal("show did not wait", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err = c.Ack(ctx, recipient, pull.Claim); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.changedLocked()
+	s.mu.Unlock()
+	checkCode(t, <-done, "wiped")
+}
+
+func TestAutoReplySkipsGoneSender(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task", AwaitsReply: true}); err != nil {
+		t.Fatal(err)
+	}
+	pull, err := c.Pull(ctx, ref(recipient), Filter{One: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Ack(ctx, recipient, pull.Claim); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Gone(ctx, ref(sender)); err != nil {
+		t.Fatal(err)
+	}
+	to, err := c.AutoReply(ctx, recipient, recipient.Label, 0, "answer", func(string) bool { return false })
+	if err != nil || to != "" {
+		t.Fatal(to, err)
+	}
+	var count int
+	if err = c.store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, state.New(c.store), false)
+	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 100, Direct: true}
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	params := agentwire.Wake{SessionID: "fixture-session", SessionStart: true}
+	var ring *pushed
+	for range 2 {
+		err := s.wake(ctx, recipient, who, params)
+		if !errors.As(err, &ring) || ring.frame.Push != "ring" || ring.delivered == nil {
+			t.Fatal(err)
+		}
+		if s.sessions[Principal(ref(recipient))].lastWake != "" {
+			t.Fatal("recorded before successful push")
+		}
+	}
+	ring.delivered(ctx)
+	if s.sessions[Principal(ref(recipient))].lastWake == "" {
+		t.Fatal("successful push not recorded")
+	}
+
+	restarted := NewService(c, state.New(c.store), false)
+	restarted.mu.Lock()
+	bound, err := restarted.sessionLocked(ctx, recipient, who, params.SessionID, false, false)
+	restarted.mu.Unlock()
+	if err != nil || bound == nil {
+		t.Fatal("idle session did not rebind", err)
+	}
+}
+
+func TestSweepUsesBoundedIndexedBatches(t *testing.T) {
+	c, now, _, _, _ := fixture(t)
+	for sql, index := range map[string]string{
+		expireDeliveries: "deliveries_pending_expiry",
+		releaseClaims:    "deliveries_claim_expiry",
+	} {
+		rows, err := c.store.DB.Query("EXPLAIN QUERY PLAN "+sql, now.UnixMilli(), sweepBatch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan strings.Builder
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err = rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan.WriteString(detail + "\n")
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil || !strings.Contains(plan.String(), index) {
+			t.Fatal(index, plan.String(), err)
+		}
+	}
+	// Put one additional delivery beyond the first batch so it must wait for
+	// another sweep, while historical expired rows never enter either scan.
+	if _, err := c.store.DB.Exec(`INSERT INTO threads(id,created_by,created_at) VALUES('pending','agent:local/t1',0);
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<=128)
+		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		SELECT 'pending_'||i,'pending',i,'agent:local/t1','planner',x'','test',x'',4,0,0 FROM n;
+		INSERT INTO deliveries(msg,recipient,state,expires_at) SELECT id,'agent:local/t2','queued',0 FROM messages`); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{1, 0} {
+		if err := c.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var left int
+		if err := c.store.DB.QueryRow("SELECT count(*) FROM messages WHERE body IS NOT NULL").Scan(&left); err != nil || left != want {
+			t.Fatal(left, want, err)
+		}
+	}
+}

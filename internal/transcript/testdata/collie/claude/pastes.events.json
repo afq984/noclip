@@ -1,0 +1,3 @@
+{"id":"0:0","kind":"user","source":"prompt","text":"line one\nline two"}
+{"id":"126:0","kind":"user","source":"prompt","text":"before\npaste\nafter"}
+{"id":"233:0","kind":"user","source":"prompt","text":"\u003cpasted_content id=\"a\"\u003e\nkeep\n\u003c/pasted_content id=\"b\"\u003e"}

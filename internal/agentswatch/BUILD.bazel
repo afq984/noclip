@@ -1,0 +1,30 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "agentswatch",
+    srcs = ["watch.go"],
+    importpath = "github.com/afq984/noclip/internal/agentswatch",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/proto",
+        "//internal/redact",
+        "//internal/screen",
+        "//internal/screen/profile",
+        "//internal/transcript",
+        "//internal/transcript/conv",
+    ],
+)
+
+go_test(
+    name = "agentswatch_test",
+    srcs = ["watch_test.go"],
+    embed = [":agentswatch"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/proto",
+        "//internal/transcript/conv",
+    ],
+)

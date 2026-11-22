@@ -1,0 +1,214 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import type { HubStore } from "./model.ts";
+import type { Clip, Diff, TranscriptEvent } from "../shared/protocol.ts";
+import { markdown } from "./markdown-view.ts";
+export function diffView(diff: Diff | undefined, named = false) {
+  if (!diff) return nothing;
+  return html`<div data-testid="diff" class="diff">
+    ${diff.files.map(
+      (file) =>
+        html` ${named && diff.files.length === 1 ? nothing : html`<div class="diff-file"><span class="path">${file.path}${file.moveTo ? ` → ${file.moveTo}` : ""}</span><span class="add">+${file.added}</span><span class="del">−${file.removed}</span></div>`}
+        ${file.hunks?.map((h) => {
+          let old = h.old[0],
+            next = h.new[0];
+          return html`<div class="dl h">
+              <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
+            </div>
+            ${(h.lines ?? []).map((line) => {
+              const sign = line[0],
+                add = sign === "+",
+                del = sign === "-";
+              return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
+                <span class="n">${add ? "" : old++}</span
+                ><span class="n">${del ? "" : next++}</span
+                ><span class="s">${del ? "−" : sign}</span
+                ><span>${line.slice(1)}</span>
+              </div>`;
+            })}`;
+        })}`,
+    )}
+  </div>`;
+}
+
+@customElement("hub-event")
+export class HubEvent extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor event!: TranscriptEvent;
+  @property({ attribute: false }) accessor model!: HubStore;
+  @property({ attribute: false }) accessor result:
+    Extract<TranscriptEvent, { kind: "result" }> | undefined;
+  @property({ type: Boolean }) accessor orphan = false;
+  @property() accessor commandPrefix = "";
+  @state() accessor expanded = false;
+  protected createRenderRoot() {
+    return this;
+  }
+  private clip(clip: Clip) {
+    const more = clip.more,
+      full = more && this.model.fetched.get(more.h);
+    return html`<pre class="code">
+${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯\n${more.tail}` : ""}</pre>
+      ${full?.diff ? diffView(full.diff) : nothing}
+      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${more.lines} lines · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+  }
+  private fullDiff(diff: Diff | undefined) {
+    const more = diff?.files.find((file) => file.more)?.more;
+    return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
+  }
+  protected render() {
+    const e = this.event;
+    let body;
+    switch (e.kind) {
+      case "user":
+        body = html`<div class="msg-user">
+            <span class="message-text">${e.text}</span
+            >${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
+          </div>
+          ${e.more ? this.clip(e) : nothing}`;
+        break;
+      case "text":
+        body = html`<div class="prose">${markdown(e.text)}</div>
+          ${e.more ? this.clip(e) : nothing}`;
+        break;
+      case "thinking":
+        body = this.model.thinkingHidden
+          ? nothing
+          : html`<details data-testid="thinking" class="muted">
+              <summary class="step step--thinking">
+                <span class="chev" aria-hidden="true">›</span
+                ><span class="tool">Thinking</span
+                ><span class="target"
+                  >${e.hidden ? "(hidden)" : e.text.split("\n")[0] || "reasoning"}</span
+                ><span class="chip"
+                  >${e.ms ? `${e.ms < 1000 ? "<1" : Math.round(e.ms / 1000)}s` : ""}</span
+                >
+              </summary>
+              ${e.more ? this.clip(e) : html`<p>${e.text || "Reasoning is private."}</p>`}
+            </details>`;
+        break;
+      case "call":
+        body = html` <div
+          class=${e.tool === "task" ? "subagent-card" : "tool-step"}
+          data-testid=${e.tool === "task" ? "subagent" : nothing}
+        >
+          <button
+            class="step tool-toggle"
+            data-testid="tool-toggle"
+            aria-expanded=${this.expanded ? "true" : "false"}
+            @click=${() => {
+              this.expanded = !this.expanded;
+            }}
+          >
+            <span class="chev" aria-hidden="true">›</span
+            ><span class="tool"
+              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name}</span
+            ><span class="target">${e.path ?? e.command?.text ?? e.title}</span>
+            ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : `${this.result.lines} lines`}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+          </button>
+          <div
+            data-testid="tool-body"
+            class="step-body tool-body"
+            ?hidden=${!this.expanded}
+          >
+            ${e.title && e.title !== e.command?.text && e.title !== e.path ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
+            ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
+            ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
+            ${
+              e.agent
+                ? html`<p>${e.agent.desc}</p>
+                    ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
+                : nothing
+            }
+            ${
+              e.plan
+                ? html`<ul class="plan">
+                    ${e.plan.map((p) => html`<li>${p.status === "done" ? "✓" : p.status === "in_progress" ? "→" : "○"} ${p.title} <small>${p.status.replaceAll("_", " ")}</small></li>`)}
+                  </ul>`
+                : nothing
+            }
+            ${e.questions?.map(
+              (q) =>
+                html`<p>${q.header} ${q.question}</p>
+                  <ul>
+                    ${q.options?.map((o) => html`<li>${o.label} ${o.description}</li>`)}
+                  </ul>`,
+            )}
+            ${!e.command && !e.diff && !e.agent && !e.plan && !e.query && !e.url ? html`<p>${e.title || e.name}</p>` : nothing}
+            ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
+          </div>
+        </div>`;
+        break;
+      case "result": {
+        const output = html`<div
+          class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}
+        >
+          <small
+            >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
+            ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
+            ${e.lines} lines</small
+          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question}: ${a.answer}</p>`)}
+        </div>`;
+        body = this.orphan
+          ? html`<details>
+              <summary class="step">
+                <span class="chev" aria-hidden="true">›</span
+                ><span class="tool">Result</span
+                ><span class="target">orphan</span>
+              </summary>
+              <div class="step-body">${output}</div>
+            </details>`
+          : output;
+        break;
+      }
+      case "task":
+        body = html`<div data-testid="subagent" class="subagent-card">
+          <small>Agent · ${e.status}</small>
+          ${e.more ? this.clip(e) : html`<p>${e.text}</p>`}
+        </div>`;
+        break;
+      case "notice": {
+        const target =
+          e.code === "task-notification"
+            ? "task notification"
+            : e.code === "non-human-origin"
+              ? e.target || "non-human origin"
+              : e.code;
+        body =
+          e.code === "row-too-large"
+            ? html`<p class="system-note">Record too large to show</p>`
+            : html`<details class="steps">
+                <summary class="step">
+                  <span class="chev" aria-hidden="true">›</span
+                  ><span class="tool">System</span
+                  ><span class="target">${target}</span>
+                </summary>
+                <div class="step-body">${this.clip(e)}</div>
+              </details>`;
+        break;
+      }
+      case "boundary":
+        body = html`<p class="boundary">
+          ${e.type === "compaction" ? "Context compacted" : "Conversation rewound"}
+        </p>`;
+        break;
+      case "unknown":
+        body = html`<p class="system-note">Unsupported record (${e.type})</p>`;
+        break;
+    }
+    return html`<article
+      data-testid="event"
+      data-event-id=${e.id}
+      data-kind=${e.kind}
+    >
+      ${body}
+    </article>`;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-event": HubEvent;
+  }
+}

@@ -1,0 +1,326 @@
+// Portions adapted from Collie (MIT), Copyright (c) 2026 Altan Sarisin. See internal/transcript/NOTICE.
+
+package codex
+
+import (
+	t "github.com/afq984/noclip/internal/transcript"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const Version = "codex2"
+
+var refused = regexp.MustCompile(`(?i)rejected by user|aborted by user`)
+
+func Parse(v *t.Value, ctx t.Context) []t.Event {
+	p := v.Get("payload")
+	var out []t.Event
+	switch typ := v.Get("type").String(); typ {
+	case "session_meta":
+		if p.Has("history_base") {
+			out = []t.Event{{Kind: "boundary", Boundary: &t.Boundary{Type: "rewound"}}}
+		}
+	case "response_item":
+		switch sub := p.Get("type").String(); sub {
+		case "message":
+			role := p.Get("role").String()
+			var pieces []string
+			blockType := "output_text"
+			if role == "user" {
+				blockType = "input_text"
+			}
+			for _, b := range p.Get("content").List() {
+				if b.Get("type").String() == blockType {
+					pieces = append(pieces, b.Get("text").String())
+				}
+			}
+			text := strings.Join(pieces, "\n")
+			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
+				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
+				for _, b := range p.Get("content").List() {
+					if b.Get("type").String() == "input_image" {
+						u.Images = append(u.Images, t.ImageBlock(b))
+					}
+				}
+				if text != "" || len(u.Images) > 0 {
+					out = []t.Event{{Kind: "user", User: u}}
+				}
+			} else if role == "assistant" && text != "" {
+				out = []t.Event{{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: text}}}}
+			}
+		case "additional_tools":
+			// Tool definitions are harness context, not conversation speech.
+		case "agent_message":
+			// These are inter-agent words, never operator prompts. Encrypted
+			// blocks are transport context and must not enter displayed text.
+			text := t.Flatten(p.Get("content"))
+			if text != "" {
+				out = []t.Event{{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: text}}}}
+			}
+		case "reasoning":
+			var parts []string
+			for _, x := range p.Get("summary").List() {
+				if s := x.Get("text").String(); s != "" {
+					parts = append(parts, s)
+				}
+			}
+			s := strings.Join(parts, "\n")
+			out = []t.Event{{Kind: "thinking", Thinking: &t.Thinking{Clip: t.Clip{Text: s}, Hidden: strings.TrimSpace(s) == ""}}}
+		case "function_call", "custom_tool_call":
+			name := p.Get("name").String()
+			id := t.Pick(p, "call_id", "id")
+			if sub == "custom_tool_call" && name == "exec" {
+				out = []t.Event{{Kind: "call", Call: &t.ToolCall{CallID: id, Name: name, Tool: "other", Quiet: true, Title: t.FirstLine(p.Get("input").String())}}}
+				break
+			}
+			arg := p.Get("arguments")
+			if sub == "custom_tool_call" {
+				arg = p.Get("input")
+			}
+			input := arg
+			raw := arg.String()
+			if raw != "" {
+				input, _ = t.Decode([]byte(raw))
+				if input == nil && sub == "custom_tool_call" {
+					input = &t.Value{IsObject: true, Object: []t.Pair{{Key: "script", Value: &t.Value{Scalar: raw}}}}
+				}
+			}
+			c := t.Tool(id, name, input)
+			if c.Title == "" {
+				c.Title = t.OneLine(raw)
+			}
+			out = []t.Event{{Kind: "call", Call: c}}
+		case "function_call_output", "custom_tool_call_output":
+			text, exit := Output(p.Get("output"))
+			status := "ok"
+			if exit != nil && *exit != 0 {
+				status = "error"
+			}
+			if refused.MatchString(text) {
+				status = "denied"
+			}
+			r := &t.ToolResult{CallID: t.Pick(p, "call_id", "id"), Status: status, Clip: t.Clip{Text: t.StripANSI(text)}, Lines: t.Lines(t.StripANSI(text)), Exit: exit}
+			if sub == "custom_tool_call_output" && (p.Get("name").String() == "" || p.Get("name").String() == "exec") {
+				r.More = &t.More{}
+				r.Status = "ok"
+			}
+			out = []t.Event{{Kind: "result", Result: r}}
+		default:
+			out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:response_item/" + sub}}}
+		}
+	case "event_msg":
+		if p.Get("type").String() == "item_completed" {
+			item := p.Get("item")
+			switch typ := item.Get("type").String(); typ {
+			case "CommandExecution":
+				out = command(item)
+			case "FileChange":
+				out = fileChange(item)
+			case "SubAgentActivity":
+				out = subagent(item)
+			case "Extension":
+				out = extension(item)
+			case "UserMessage", "AgentMessage", "Reasoning":
+			default:
+				out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:item/" + typ}}}
+			}
+		}
+	case "turn_context", "world_state", "token_usage_record", "metadata", "internal_chat_message_metadata_passthrough", "inter_agent_communication_metadata":
+	default:
+		out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:" + typ}}}
+	}
+	return t.Stamp(out, v, ctx.Off)
+}
+func Output(v *t.Value) (string, *int) {
+	raw := v.String()
+	if raw == "" {
+		return t.Flatten(v), nil
+	}
+	wrapped, e := t.Decode([]byte(raw))
+	if e != nil || !wrapped.Has("output") {
+		return raw, nil
+	}
+	text := wrapped.Get("output").String()
+	if text == "" {
+		text = t.Flatten(wrapped.Get("output"))
+	}
+	var exit *int
+	if x := wrapped.Get("metadata", "exit_code"); x != nil {
+		n := x.Int()
+		exit = &n
+	}
+	return text, exit
+}
+func command(v *t.Value) []t.Event {
+	var argv []string
+	for _, x := range v.Get("command").List() {
+		argv = append(argv, x.String())
+	}
+	s := strings.Join(argv, " ")
+	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
+		s = argv[2]
+	}
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "exec_command", Tool: "exec", Title: t.FirstLine(s), Command: &t.Clip{Text: s}}
+	parsed := v.Get("parsed_cmd").List()
+	read := len(parsed) > 0
+	for _, x := range parsed {
+		if x.Get("type").String() != "read" {
+			read = false
+		}
+	}
+	if read {
+		c.Tool = "read"
+		c.Path = parsed[0].Get("path").String()
+	}
+	status := "error"
+	code := v.Get("exit_code")
+	var exit *int
+	if code != nil && code.Scalar != nil {
+		n := code.Int()
+		exit = &n
+	}
+	if v.Get("status").String() == "completed" && exit != nil && *exit == 0 {
+		status = "ok"
+	}
+	text := t.StripANSI(v.Get("aggregated_output").String())
+	r := &t.ToolResult{CallID: c.CallID, Status: status, Exit: exit, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	return []t.Event{{Kind: "call", Call: c}, {Kind: "result", Result: r}}
+}
+func fileChange(v *t.Value) []t.Event {
+	changes := append([]t.Pair(nil), v.Get("changes").Pairs()...)
+	sort.Slice(changes, func(i, j int) bool { return changes[i].Key < changes[j].Key })
+	d := &t.Diff{Files: []t.FileDiff{}}
+	for _, p := range changes {
+		op := p.Value.Get("type").String()
+		if op == "update" {
+			op = "modify"
+		}
+		move := p.Value.Get("move_path").String()
+		if move != "" {
+			op = "move"
+		}
+		f := t.FileDiff{Path: p.Key, MoveTo: move, Op: op, Hunks: Unified(p.Value.Get("unified_diff").String())}
+		for _, h := range f.Hunks {
+			for _, line := range h.Lines {
+				if strings.HasPrefix(line, "+") {
+					f.Added++
+				}
+				if strings.HasPrefix(line, "-") {
+					f.Removed++
+				}
+			}
+		}
+		d.Files = append(d.Files, f)
+	}
+	id := v.Get("id").String()
+	path := ""
+	if len(d.Files) > 0 {
+		path = d.Files[0].Path
+	}
+	c := &t.ToolCall{CallID: id, Name: "apply_patch", Tool: "edit", Title: t.OneLine(path), Path: path, Diff: d}
+	status := "error"
+	if v.Get("status").String() == "completed" {
+		status = "ok"
+	}
+	text := t.StripANSI(v.Get("stderr").String())
+	return []t.Event{{Kind: "call", Call: c}, {Kind: "result", Result: &t.ToolResult{CallID: id, Status: status, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}}}
+}
+
+var hunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+func Unified(s string) []t.Hunk {
+	var out []t.Hunk
+	for _, line := range strings.Split(s, "\n") {
+		if m := hunk.FindStringSubmatch(line); m != nil {
+			num := func(s string, def int) int {
+				if s == "" {
+					return def
+				}
+				n, _ := strconv.Atoi(s)
+				return n
+			}
+			out = append(out, t.Hunk{Old: [2]int{num(m[1], 0), num(m[2], 1)}, New: [2]int{num(m[3], 0), num(m[4], 1)}, Lines: []string{}})
+			continue
+		}
+		if len(out) > 0 && len(line) > 0 && (line[0] == ' ' || line[0] == '+' || line[0] == '-') {
+			out[len(out)-1].Lines = append(out[len(out)-1].Lines, line)
+		}
+	}
+	return out
+}
+
+// Lifecycle item ids are unique per activity, not per child. A namespaced
+// thread id gives all row-local parses the same pairing key without state.
+func subagent(v *t.Value) []t.Event {
+	id := v.Get("agent_thread_id").String()
+	kind := v.Get("kind").String()
+	callID := "codex-agent:" + id
+	if id == "" {
+		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:item/SubAgentActivity"}}}
+	}
+	switch kind {
+	case "started":
+		return []t.Event{{Kind: "call", Call: &t.ToolCall{CallID: callID, Name: "subagent", Tool: "task", Title: "Subagent started", Agent: &t.AgentRef{Type: v.Get("model").String(), Desc: v.Get("agent_path").String()}}}}
+	case "interacted", "completed":
+		return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: callID, AgentID: id, Status: kind}}}
+	default:
+		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:subagent/" + kind}}}
+	}
+}
+
+func extension(v *t.Value) []t.Event {
+	kind := v.Get("kind").String()
+	if kind != "web.search" {
+		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:extension/" + kind}}}
+	}
+	action := v.Get("action")
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: kind, Tool: "search", Where: "web"}
+	switch action.Get("type").String() {
+	case "search":
+		c.Query = action.Get("query").String()
+		if c.Query == "" {
+			var queries []string
+			for _, q := range action.Get("queries").List() {
+				queries = append(queries, q.String())
+			}
+			c.Query = strings.Join(queries, "\n")
+		}
+		if c.Query == "" {
+			c.Query = v.Get("query").String()
+		}
+		c.Title = t.OneLine(c.Query)
+	case "openPage":
+		c.Tool = "fetch"
+		c.Where = ""
+		c.URL = action.Get("url").String()
+		c.Title = t.OneLine(c.URL)
+	case "findInPage":
+		c.Query = action.Get("pattern").String()
+		c.Where = action.Get("url").String()
+		if c.Where == "" {
+			c.Where = "web"
+		}
+		c.Title = t.OneLine(c.Query)
+	default:
+		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:web/" + action.Get("type").String()}}}
+	}
+	if c.Title == "" {
+		c.Title = "Web search"
+	}
+	var results []string
+	for _, result := range v.Get("results").List() {
+		var parts []string
+		for _, key := range []string{"title", "url", "snippet"} {
+			if s := result.Get(key).String(); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		if len(parts) > 0 {
+			results = append(results, strings.Join(parts, "\n"))
+		}
+	}
+	text := strings.Join(results, "\n\n")
+	return []t.Event{{Kind: "call", Call: c}, {Kind: "result", Result: &t.ToolResult{CallID: c.CallID, Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}}}
+}

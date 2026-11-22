@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "jsonl",
+    srcs = ["reader.go"],
+    importpath = "github.com/afq984/noclip/internal/transcript/jsonl",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "jsonl_test",
+    srcs = ["reader_test.go"],
+    embed = [":jsonl"],
+)

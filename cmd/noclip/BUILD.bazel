@@ -1,0 +1,119 @@
+# gazelle:build_tags bazel
+# gazelle:exclude real_agent_test.go
+# gazelle:exclude real_agent_scenarios_test.go
+# gazelle:exclude real_agent_channel_test.go
+# gazelle:exclude real_agent_codex_test.go
+# gazelle:exclude real_agent_responses_test.go
+# gazelle:exclude real_agent_probe_fixture_test.go
+# gazelle:exclude real_agent_codex_probe_test.go
+# gazelle:exclude real_agent_claude_probe_test.go
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//tools:real_agent_test.bzl", "real_agent_test")
+
+go_library(
+    name = "noclip_lib",
+    srcs = [
+        "coordinators.go",
+        "coordinators_bazel.go",
+        "coordinators_plain.go",
+        "listen.go",
+        "main.go",
+    ],
+    embedsrcs = [
+        ":coordinator_assets",
+    ],  # keep
+    importpath = "github.com/afq984/noclip/cmd/noclip",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//internal/agentcli",
+        "//internal/hub/admin",
+        "//internal/hub/api",
+        "//internal/hub/auth",
+        "//internal/hub/channel",
+        "//internal/hub/machines",
+        "//internal/hub/notify",
+        "//internal/hub/secrets",
+        "//internal/hub/sendq",
+        "//internal/hub/state",
+        "//internal/hub/store",
+        "//internal/hub/webpush",
+        "//internal/transport",
+    ],
+)
+
+go_binary(
+    name = "noclip",
+    embed = [":noclip_lib"],
+    visibility = ["//visibility:public"],
+)
+
+real_agent_test(
+    name = "real_agent_test",
+    channel = True,
+    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|TaskNotification|LongTurn)|TestRealChannelScenarios)$$",
+)
+
+real_agent_test(
+    name = "real_agent_channel_probe_test",
+    channel = True,
+    manual = True,
+    test_pattern = "^TestRealChannelProbes",
+)
+
+real_agent_test(
+    name = "real_agent_codex_test",
+    codex = True,
+    test_pattern = "^TestRealCodex",
+)
+
+real_agent_test(
+    name = "real_agent_cli_probe_test",
+    cli_probes = True,
+    codex = True,
+    manual = True,
+    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|Wake|RolloutShapes|Approvals)$$)",
+)
+
+go_test(
+    name = "noclip_test",
+    srcs = [
+        "integration_test.go",
+        "listen_test.go",
+        "main_test.go",
+    ],
+    data = [
+        ":noclip",
+        "//cmd/coord",
+        "//testdata/collie:screens",
+        "@herdr_linux_amd64//file",
+    ],  # keep
+    embed = [":noclip_lib"],
+    env = {
+        "NOCLIP_BIN": "$(rootpath :noclip)",
+        "NOCLIP_COORD_BIN": "$(rootpath //cmd/coord:coord)",
+        "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
+    },  # keep
+    deps = [
+        "//internal/hub",
+        "//internal/hub/admin",
+        "//internal/hub/auth",
+        "//internal/testherdr",
+        "//internal/transcript",
+        "@com_github_coder_websocket//:websocket",
+    ],
+)
+
+genrule(
+    name = "coordinator_assets",
+    srcs = ["//:coordinators"],
+    outs = [
+        "coordinators/coord-linux-amd64",
+        "coordinators/coord-linux-arm64",
+    ],
+    cmd = """for src in $(locations //:coordinators); do
+case "$$src" in
+  */linux_amd64) cp "$$src" "$(location :coordinators/coord-linux-amd64)" ;;
+  */linux_arm64) cp "$$src" "$(location :coordinators/coord-linux-arm64)" ;;
+esac
+done""",
+)

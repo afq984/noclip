@@ -1,0 +1,5 @@
+{"type":"system","subtype":"local_command","content":"<command-name>/help</command-name>"}
+{"type":"system","subtype":"local_command","content":"<local-command-stdout>help text</local-command-stdout>"}
+{"type":"system","subtype":"local_command","content":"unwrapped system text"}
+{"type":"system","subtype":"local_command","content":"<local-command-stdout></local-command-stdout>"}
+{"type":"system","subtype":"compact_boundary"}

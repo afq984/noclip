@@ -1,0 +1,4 @@
+{"id":"0:0","kind":"user","source":"prompt","text":"hello"}
+{"id":"46:0","kind":"text","text":"hi α"}
+{"id":"122:0","kind":"user","source":"prompt","text":"next"}
+{"id":"192:0","kind":"text","text":"answer"}

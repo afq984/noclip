@@ -1,0 +1,4 @@
+{"type":"user","message":{"content":"hello"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"hello back"}]}}
+{"type":"user","message":{"content":[{"type":"text","text":"first"},{"type":"text","text":"second"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"reasoning"},{"type":"text","text":"done"}]},"thinkingDurationMs":12}

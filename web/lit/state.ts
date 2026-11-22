@@ -1,0 +1,216 @@
+import { Signal } from "signal-polyfill";
+import type {
+  Agent,
+  Device,
+  Diff,
+  Frame,
+  HistoryRow,
+  Machine,
+  Page,
+  Rules,
+} from "../shared/protocol.ts";
+import type { Pending, InputNotice } from "./model.ts";
+
+/** Observable values only: no DOM, timers, transport or persistence. */
+export class HubState {
+  private _inputNotices = new Signal.State<Record<string, InputNotice>>({});
+  get inputNotices() {
+    return this._inputNotices.get();
+  }
+  set inputNotices(value: Record<string, InputNotice>) {
+    this._inputNotices.set(value);
+  }
+  private _interrupting = new Signal.State<Record<string, boolean>>({});
+  get interrupting() {
+    return this._interrupting.get();
+  }
+  set interrupting(value: Record<string, boolean>) {
+    this._interrupting.set(value);
+  }
+  private _agents = new Signal.State<Agent[]>([]);
+  get agents() {
+    return this._agents.get();
+  }
+  set agents(value: Agent[]) {
+    this._agents.set(value);
+  }
+  private _machines = new Signal.State<Machine[]>([]);
+  get machines() {
+    return this._machines.get();
+  }
+  set machines(value: Machine[]) {
+    this._machines.set(value);
+  }
+  private _pages = new Signal.State(new Map<string, Page>());
+  get pages() {
+    return this._pages.get();
+  }
+  set pages(value: ReturnType<typeof this._pages.get>) {
+    this._pages.set(value);
+  }
+  private _frames = new Signal.State(new Map<string, Frame>());
+  get frames() {
+    return this._frames.get();
+  }
+  set frames(value: ReturnType<typeof this._frames.get>) {
+    this._frames.set(value);
+  }
+  private _drafts = new Signal.State<Record<string, string>>({});
+  get drafts() {
+    return this._drafts.get();
+  }
+  set drafts(value: Record<string, string>) {
+    this._drafts.set(value);
+  }
+  private _read = new Signal.State<Record<string, number>>({});
+  get read() {
+    return this._read.get();
+  }
+  set read(value: Record<string, number>) {
+    this._read.set(value);
+  }
+  private _folded = new Signal.State<Record<string, boolean>>({
+    managed: true,
+  });
+  get folded() {
+    return this._folded.get();
+  }
+  set folded(value: Record<string, boolean>) {
+    this._folded.set(value);
+  }
+  private _pending = new Signal.State<Pending[]>([]);
+  get pending() {
+    return this._pending.get();
+  }
+  set pending(value: Pending[]) {
+    this._pending.set(value);
+  }
+  private _history = new Signal.State<HistoryRow[]>([]);
+  get history() {
+    return this._history.get();
+  }
+  set history(value: HistoryRow[]) {
+    this._history.set(value);
+  }
+  private _devices = new Signal.State<Device[]>([]);
+  get devices() {
+    return this._devices.get();
+  }
+  set devices(value: Device[]) {
+    this._devices.set(value);
+  }
+  private _rules = new Signal.State<Rules | undefined>(undefined);
+  get rules() {
+    return this._rules.get();
+  }
+  set rules(value: Rules | undefined) {
+    this._rules.set(value);
+  }
+  private _entryVersion = new Signal.State(0);
+  get entryVersion() {
+    return this._entryVersion.get();
+  }
+  set entryVersion(value: number) {
+    this._entryVersion.set(value);
+  }
+  private _terminalInput = new Signal.State(false);
+  get terminalInput() {
+    return this._terminalInput.get();
+  }
+  set terminalInput(value: boolean) {
+    this._terminalInput.set(value);
+  }
+  private _fetched = new Signal.State(
+    new Map<
+      string,
+      { text?: string; diff?: Diff; total?: number; loaded?: number }
+    >(),
+  );
+  get fetched() {
+    return this._fetched.get();
+  }
+  set fetched(value: ReturnType<typeof this._fetched.get>) {
+    this._fetched.set(value);
+  }
+  private _route = new Signal.State<string>(
+    typeof location === "undefined" ? "/" : location.pathname,
+  );
+  get route() {
+    return this._route.get();
+  }
+  set route(value: string) {
+    this._route.set(value);
+  }
+  private _view = new Signal.State<"transcript" | "screen">(
+    typeof location !== "undefined" &&
+      new URLSearchParams(location.search).get("view") === "screen"
+      ? "screen"
+      : "transcript",
+  );
+  get view() {
+    return this._view.get();
+  }
+  set view(value: "transcript" | "screen") {
+    this._view.set(value);
+  }
+  private _online = new Signal.State<boolean>(false);
+  get online() {
+    return this._online.get();
+  }
+  set online(value: boolean) {
+    this._online.set(value);
+  }
+  private _ready = new Signal.State<boolean>(false);
+  get ready() {
+    return this._ready.get();
+  }
+  set ready(value: boolean) {
+    this._ready.set(value);
+  }
+  private _authenticated = new Signal.State<boolean>(false);
+  get authenticated() {
+    return this._authenticated.get();
+  }
+  set authenticated(value: boolean) {
+    this._authenticated.set(value);
+  }
+  private _clock = new Signal.State({
+    server: Date.now(),
+    receivedAt: Date.now(),
+  });
+  get now() {
+    const clock = this._clock.get();
+    return clock.server + Date.now() - clock.receivedAt;
+  }
+  set now(value: number) {
+    this._clock.set({ server: value, receivedAt: Date.now() });
+  }
+  private _error = new Signal.State<string>("");
+  get error() {
+    return this._error.get();
+  }
+  set error(value: string) {
+    this._error.set(value);
+  }
+  private _slow = new Signal.State<boolean>(false);
+  get slow() {
+    return this._slow.get();
+  }
+  set slow(value: boolean) {
+    this._slow.set(value);
+  }
+  private _rtt = new Signal.State<number>(0);
+  get rtt() {
+    return this._rtt.get();
+  }
+  set rtt(value: number) {
+    this._rtt.set(value);
+  }
+  private _thinkingHidden = new Signal.State<boolean>(false);
+  get thinkingHidden() {
+    return this._thinkingHidden.get();
+  }
+  set thinkingHidden(value: boolean) {
+    this._thinkingHidden.set(value);
+  }
+}

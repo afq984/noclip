@@ -1,0 +1,281 @@
+# Build and verification
+
+Run `bazel test //...` on Linux x86_64. Bazelisk reads `.bazelversion`;
+no system Go, Node, npm, JDK, C compiler, or herdr installation is needed.
+The Go module is `github.com/afq984/noclip`. The Bazel module is `noclip`.
+Bazel and the remote-shell protocol assume Bash/sh and basic Unix utilities;
+a literal glibc-only userland is not supported.
+The pinned Node binary also needs the host's `libstdc++.so.6` and `libgcc_s.so.1`.
+Browser tests additionally need Chromium's host shared libraries listed below.
+The default test suite also needs `/usr/bin/bwrap` (bubblewrap), `/usr/bin/strace`,
+and unprivileged user, mount, PID and network namespaces for the real-agent test.
+OpenSSH (`sshd`, `ssh`, `ssh-keygen`) is needed only for the explicit SSH test.
+
+- `bazel run //:gazelle` regenerates every Go package's BUILD file.
+- `//:gazelle_test` fails on stale/missing BUILD files. Gazelle's upstream test
+  reads the checkout and is deliberately unsandboxed and never cached.
+- `bazel test //internal/transport:sshd_test` runs the isolated real-sshd smoke
+  test. Tags `manual,ssh` exclude it from `//...`; no listening port is opened.
+- `bazel build //cmd/coord` builds the native coordinator.
+- `bazel build //:coordinators` produces static Linux amd64 and arm64 binaries
+  through rules_go platform transitions. `bazel cquery //:coordinators
+  --output=files` lists their paths. `//cmd/noclip` embeds this filegroup under stable
+  names using a generated `embedsrcs` target.
+- `//tools/coordcheck:coordcheck_test` checks both ELF architectures and rejects
+  dynamic loaders/segments as part of `bazel test //...`.
+- Plain `go test ./...` still works; transport tests build coord with Go and find
+  herdr on PATH (or `NOCLIP_HERDR_BIN`), skipping herdr tests when absent. Bazel
+  supplies `NOCLIP_COORD_BIN` and `NOCLIP_HERDR_BIN` from runfiles and fails if missing.
+
+## noclip binaries and startup
+
+`bazel build //cmd/noclip` produces a noclip binary with both static coordinators embedded.
+`.bazelrc` supplies the `bazel` Go build tag; Gazelle uses the same tag. On startup,
+the hub writes private content-addressed copies below its state directory. Transport
+probes the target's `uname -sm`, selects linux/amd64 or linux/arm64, uploads on a
+cache miss and negotiates protocol 2. Both binary hash and reported architecture
+must match. Closing stdin lets an operation already typing finish (12 s grace).
+
+For an operator-provided configuration and PWA asset directory:
+
+```sh
+bazel run --config=no-linux-sandbox //cmd/noclip -- serve \
+  --config /path/to/noclip.toml --assets /path/to/web/lit/dist
+```
+
+The default bind is `127.0.0.1:8787`; configure `public_url` for the HTTPS proxy's
+origin. `listen = "127.0.0.1:0"` chooses a temporary port; `noclip doctor` reports the
+actual `listen` address. State/admin flags may follow `serve` or precede the command.
+The machine catalog still comes from `herdr machine list --json` plus Local. Normal
+coordinator methods run without `--debug`. A non-default herdr session can be set
+with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
+
+### Deploy behind tailscale serve
+
+Use a private Unix socket and the owner's Tailscale login in noclip.toml:
+
+```toml
+public_url = "https://<name>.<tailnet>.ts.net"
+listen = "unix:/path/to/private/noclip.sock"
+tailscale_logins = ["owner@example.com"]
+```
+
+Start the hub with that configuration and the built Lit assets, then configure Serve:
+
+```sh
+tailscale serve --bg unix:/path/to/private/noclip.sock
+```
+
+The socket path must be absolute and at most 107 bytes. The hub creates missing parent
+directories with mode 0700 and refuses a group- or world-writable parent. It creates
+the socket with mode 0600, replaces stale sockets, refuses live sockets and non-socket
+paths, and removes its socket on clean shutdown. `noclip doctor` reports `unix:/path`
+and the number of configured logins, without disclosing them.
+
+Measured with Tailscale 1.104.5 and `serve unix:/path.sock`: Serve sends `Host: localhost`,
+`X-Forwarded-Host: <name>.<tailnet>.ts.net`, `X-Forwarded-Proto: https`, and
+`X-Forwarded-For` containing the client's tailnet IP. The browser sends
+`Origin: https://<name>.<tailnet>.ts.net`. Serve sets `Tailscale-User-Login`,
+`Tailscale-User-Name` and `Tailscale-User-Profile-Pic` for untagged remote devices.
+These identity headers are absent for requests from the serving machine itself
+(regardless of local account) and from tagged devices. Serve strips client-supplied
+`Tailscale-User-*` headers.
+
+The private socket stops direct connections from other local accounts. The login
+check stops other Tailscale accounts reaching the hub through its HTTPS name.
+A non-empty `tailscale_logins` requires a Unix listener and an `https://` public URL;
+every request requires an ASCII case-insensitive match, without trimming. Missing or
+wrong logins receive 403, including same-machine and tagged-device requests. Refusals
+log the presented login (or `none`) and `X-Forwarded-For`. Pairing and device signatures
+still apply. The Lit app requires a secure browser context, including in mock mode;
+localhost and 127.0.0.1 remain suitable for local development.
+
+Plain `go build` does not embed binaries and needs no generated source/assets:
+
+```sh
+mkdir -p /tmp/noclip-coords
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false \
+  -o /tmp/noclip-coords/coord-linux-amd64 ./cmd/coord
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false \
+  -o /tmp/noclip-coords/coord-linux-arm64 ./cmd/coord
+go build -buildvcs=false -o /tmp/noclip ./cmd/noclip
+/tmp/noclip serve --coord-dir /tmp/noclip-coords --config /path/to/noclip.toml \
+  --assets /path/to/web/lit/dist
+```
+
+`coordinator_dir` is the equivalent TOML setting. `--coord PATH` remains an explicit
+single-native-architecture override. Do not pass the `bazel` tag to a plain Go build.
+
+`bazel test //cmd/noclip:noclip_test` verifies both embedded ELF architectures and starts
+an actual hub process, two real coordinator processes and two isolated herdr servers.
+It pairs/authenticates a Go WebSocket phone, opens a pid-discovered transcript,
+watches a screen, answers a captured Claude Ask, checks stale text aims, exercises
+working → blocked → idle queue release and operates the second machine independently.
+Only machine-list discovery and the second host's SSH prefix are replaced. Tests
+never inherit HERDR_* or live HOME/XDG paths. Use `--test_arg=-test.v` for end-to-end
+latency samples. The same test covers assets and WebSocket startup of the shipped
+binary. Plain Go tests build native binaries when runfiles are absent and skip real
+herdr fixtures only when herdr is unavailable.
+
+## Real Claude Code regression
+
+On Linux x86_64, with `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user,
+mount, PID and network namespaces available:
+
+```sh
+bazel test --config=no-linux-sandbox \
+  //cmd/noclip:real_agent_test --test_output=streamed
+```
+
+This default test target pins official Claude Code 2.1.330 through Bazel and talks only
+to a local Go Messages API stub. It starts real isolated herdr, hub and embedded
+coordinator processes and pairs a Go phone. Bubblewrap hides the host home,
+configuration, sockets and network; missing isolation support fails the test.
+All listeners use port zero. No installed Claude binary or credentials are used.
+The target covers generated dim suggestions, permission approval, question options
+and typed answers, Stop during streamed output, queued text delivery, and backward
+paging through sixty large real tool results. All are tagged `realagent` and run in
+`bazel test //...`. Ordinary Go tests skip them because only Bazel supplies the
+pinned CLI runfiles; they never fall back to an installed CLI.
+For stability checks, add `--runs_per_test=10 --nocache_test_results`.
+The default target also covers the complete 643-byte wrapped question and its described options.
+Request summaries appear in the test log. Each scenario saves its network trace,
+ANSI screen, CLI debug log, bounded stub log, phone frames and hub log under
+`test.outputs/TestRealAgent…/`. See [integrations.md](design/integrations.md#real-agent-test-harness)
+for isolation details, stub behaviour, verified findings, and fixture limitations.
+
+## Pins and caches
+
+Pins: [Bazel 9.3.1](https://bazel.build/release), rules_go 0.65.0, Gazelle 0.54.0
+(latest stable, avoiding 2.0 beta), Go SDK 1.27.3 (matches `go.mod`'s Go 1.27).
+The [herdr updater manifest](https://herdr.dev/latest.json) identifies 0.9.5's
+[official Linux x86_64 binary](https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64), pinned by `http_file` with SHA-256
+`14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d`.
+`MODULE.bazel.lock` records module resolution and SDK archive checksums.
+`.bazelrc` enables pure Go; coord also sets `pure = "on"` explicitly.
+Bazel expands `~` in these path options (verified): output user root
+`~/.cache/bazel`, disk cache `~/.cache/bazel/disk`, repository cache
+`~/.cache/bazel/repository`.
+Ignored `user.bazelrc` can override local paths. Output bases are distinct per checkout.
+
+## Building inside a restricted sandbox
+
+- When `~/.cache` is read-only, set `BAZELISK_HOME` to a writable directory.
+- Use `--config=no-linux-sandbox` where nested Linux namespaces are unavailable.
+- PTY tests need a writable `/dev/pts`.
+- Use short Unix socket paths under `/tmp`.
+- Bazel cross-builds and ELF-checks arm64 coordinators. Local PTY and SSH integration tests run amd64 coordinators.
+
+## Web checks
+
+The [BCR rules_js 3.6.0](https://registry.bazel.build/modules/aspect_rules_js/3.6.0)
+and [rules_nodejs 6.7.7](https://registry.bazel.build/modules/rules_nodejs/6.7.7)
+stack works with Bazel 9.3.1. Node 24.13.0 and pnpm 10.34.9 are pinned in
+`MODULE.bazel`. Bazel downloads npm tarballs using the translated lockfile's
+integrities; tests neither install packages nor download browsers. Install hooks
+are disabled explicitly in both rules_js and `web/pnpm-workspace.yaml`.
+The native tsgo and esbuild executables come from their optional platform packages.
+Per-package dependency stores preserve nested dependency versions (including
+lit-analyzer's TypeScript), without global hoisting. The workspace package extensions
+pin TypeScript 5.2.2 for lit-analyzer and ts-simple-type: both require it at runtime
+but omit that dependency from their published manifests. The sync/check workflow
+also fingerprints this package-extension configuration.
+
+`bazel test --config=no-linux-sandbox //...` includes:
+
+| Target | Verification |
+| --- | --- |
+| `//web:typecheck_test` | TS7 plus strict lit-analyzer (zero warnings, unknown events are errors) and Prettier through `scripts/typecheck.mjs`, including Lit, shared, client and acceptance sources. |
+| `//web:unit_test` | Unit runner, restricted to shared and client. Its browser-signature cross-check uses a rules_go-built verifier, with no runtime Go invocation. |
+| `//web/lit:unit_test` | Unit runner, restricted to Lit, including signal-store and push-reconciliation tests. |
+| `//web:server_test` | Static server MIME types, SPA fallback and path/symlink containment. |
+| `//web:acceptance_test` | Playwright scenarios against `//web/lit:dist`, including pairing, push entry, hostile markup, clipped output, hidden tabs, collapsible Ask cards, Stop, Screen Keys and 44 px touch targets. |
+| `//web/client:e2e_test` | Client browser cases against `//cmd/noclip`, including real pairing, signatures, push, worker navigation and renewal. |
+| `//tools/web:lock_test` | npm manifest/lock consistency and SHA-256 fingerprints of both lockfiles; reports the sync command on drift. |
+
+`//web/lit:dist` runs `web/scripts/build.mjs` and produces the directory
+`bazel-bin/web/lit/dist`. `//web/client:dist` builds the client e2e harness with the
+same script. Source files and npm dependencies are declared runfiles; the wrapper
+makes a writable copy, materializes asset contents, and constructs CLI shims with
+the pinned Node. Gazelle excludes `web` and `tools/web`; it leaves these BUILD files
+alone.
+
+For example, serve the generated Lit assets with an operator-provided configuration:
+
+```sh
+bazel build --config=no-linux-sandbox //web/lit:dist
+bazel run --config=no-linux-sandbox //cmd/noclip -- serve \
+  --config /path/to/noclip.toml --assets "$PWD/bazel-bin/web/lit/dist"
+```
+
+After editing `web/package.json` and running `npm install` in `web/`, run just:
+
+```sh
+bazel run --config=no-linux-sandbox //tools/web:sync_deps
+```
+
+This uses the pinned pnpm to import `package-lock.json`, then records both lockfile
+fingerprints and the workspace configuration fingerprint in `tools/web/deps.json`.
+Commit the npm manifest/lockfile, generated
+`web/pnpm-lock.yaml` and fingerprint file together. npm remains authoritative; do
+not run `pnpm install` or edit the pnpm lockfile separately. Changing only scripts
+or app sources requires no sync. No dependency list is duplicated in BUILD files.
+
+For npm workflows, run `cd web && npm ci`. Install Chromium with
+`npx playwright install chromium` for browser tests. For acceptance, run
+`APP_DIR=lit npm run build` followed by `APP_DIR=lit/dist npm run acceptance`.
+The client workflow is `APP_DIR=client npm run build` followed by
+`npx playwright test --config client/e2e.config.ts`. The client suite builds
+noclip with Go outside Bazel.
+
+### Chromium host requirements
+
+`http_archive` pins the full Linux x86_64 Chromium 158.0.8127.18 expected by
+Playwright 1.65.0 (revision 1254), SHA-256
+`c6cb06e1574ac2f6c5c38e31551157fbcaa67e6366c89974084553c5a5772592`.
+The archive is about 198 MiB compressed. Both suites explicitly select its `chrome`
+executable; headless-shell crashes on BadgeService in the client push test.
+`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` is set and install hooks never run.
+
+Both tests are tagged `browser` and stay in `//...`. To skip them:
+
+```sh
+bazel test --config=no-linux-sandbox --test_tag_filters=-browser //...
+```
+
+Before launching, the wrapper runs host `ldd` and names each `not found` library in
+a clear error referring to this document. It also checks that Chromium's version
+matches the installed Playwright manifest, catching stale archive pins. Install
+these libraries through the host distribution. Direct requirements beyond glibc:
+
+```text
+libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libnspr4.so
+libnss3.so libnssutil3.so libsmime3.so libatk-1.0.so.0 libatk-bridge-2.0.so.0
+libdbus-1.so.3 libcups.so.2 libxcb.so.1 libxkbcommon.so.0 libasound.so.2
+libgbm.so.1 libX11.so.6 libXext.so.6 libcairo.so.2 libpango-1.0.so.0
+libudev.so.1 libXcomposite.so.1 libXdamage.so.1 libXfixes.so.3 libXrandr.so.2
+libatspi.so.0 libgcc_s.so.1
+```
+
+Example transitive libraries (the closure varies by distribution):
+
+```text
+libpcre2-8.so.0 libffi.so.8 libplds4.so libplc4.so libgmodule-2.0.so.0
+libz.so.1 libmount.so.1 libsystemd.so.0 libavahi-common.so.3 libavahi-client.so.3
+libgnutls.so.30 libXau.so.6 libXdmcp.so.6 libdrm.so.2 libpng16.so.16
+libfontconfig.so.1 libfreetype.so.6 libXrender.so.1 libxcb-render.so.0
+libxcb-shm.so.0 libpixman-1.so.0 libfribidi.so.0 libthai.so.0 libharfbuzz.so.0
+libXi.so.6 libblkid.so.1 libleancrypto.so.1.9 libp11-kit.so.0 libidn2.so.0
+libunistring.so.5 libtasn1.so.6 libhogweed.so.7 libnettle.so.9 libgmp.so.10
+libbz2.so.1.0 libbrotlidec.so.1 libdatrie.so.1 libgraphite2.so.3 libbrotlicommon.so.1
+```
+
+HOME, XDG directories, reports and Playwright's cache are private to TEST_TMPDIR.
+Chromium profiles/SingletonSockets and the hub admin socket use a private short
+`/tmp/hbw-*` directory, removed on completion. Servers listen on port zero and keep
+the listener open, so concurrent tests never reserve and release a guessed port.
+The hub fixture retains isolated discovery/configuration; it never accesses the
+user's herdr state or transcripts. Child process groups and fixture processes are
+terminated on completion; failure reports/traces go to Bazel's undeclared outputs.
+
+Chromium uses host shared libraries.

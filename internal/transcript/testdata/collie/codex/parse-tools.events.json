@@ -1,0 +1,5 @@
+{"callId":"c1","command":{"text":"bash -lc echo hello"},"id":"0:0","kind":"call","name":"shell","title":"bash -lc echo hello","tool":"exec"}
+{"callId":"c1","exit":0,"id":"155:0","kind":"result","lines":1,"status":"ok","text":"hello"}
+{"callId":"c2","id":"306:0","kind":"call","name":"exec","quiet":true,"title":"tools.exec_command({cmd:\"echo hello\"})","tool":"other"}
+{"callId":"c2","id":"449:0","kind":"result","lines":1,"more":{"bytes":5,"lines":1,"h":"33ff8627:0123456789abcdef:449:0/text"},"status":"ok","text":""}
+{"callId":"bad","command":{"text":""},"id":"582:0","kind":"call","name":"shell","title":"partial {","tool":"exec"}

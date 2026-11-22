@@ -1,0 +1,1214 @@
+import type {
+  Agent,
+  Ask,
+  ClientMessage,
+  Frame,
+  Diff,
+  HubMessage,
+  Page,
+  Presence,
+  Reason,
+  Send,
+  SendDetail,
+  SendState,
+  Status,
+  TranscriptEvent,
+  Transport,
+} from "./protocol.ts";
+export interface Fixtures {
+  agents: Extract<HubMessage, { t: "agents.snapshot" }>;
+  claude: Page;
+  codex: Page;
+  long?: Page;
+  asks: { permission: Ask; question: Ask; codex: Ask };
+  screens: Frame[];
+  fetch: Record<
+    string,
+    | { key: string; text: string; diff?: never }
+    | { key: string; diff: Diff; text?: never }
+  >;
+}
+type Listener = (message: HubMessage) => void;
+type RecordSend = {
+  device: string;
+  connection: MockTransport;
+  request: Send;
+  canonical: string;
+  state: SendState;
+  acceptedAt: number;
+  queuedCompletion?: number;
+};
+const clone = <T>(v: T): T => structuredClone(v);
+const agentID = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(
+          Object.entries(x).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : x,
+  );
+const normalize = (s: string) =>
+  s.normalize("NFC").replaceAll("\r\n", "\n").trimEnd();
+
+// Mirror input.answerVisible's conservative byte budget and grammar refusals.
+function answerVisible(text: string, columns: number): boolean {
+  const room = columns - 10;
+  if (room < 1 || !text || text !== text.trim() || /[\n\t\r]/.test(text) || text.includes("  ") || ["Type something.", "Type something"].includes(text) || text.endsWith("✔") || text.includes("[ ]") || text.includes("[✔]") || /(^| )(?:[1-9]\. |enter to|esc to|press enter|tab to add notes|ctrl\+g|shift\+tab)/i.test(text)) return false;
+  let rows = 1, used = 0;
+  for (const word of text.split(" ")) {
+    const bytes = new TextEncoder().encode(word).length;
+    if (bytes > room || (bytes >= 8 && /^[─━╌\-_]+$/.test(word))) return false;
+    if (used && used + 1 + bytes > room) { rows++; used = 0; }
+    if (used) used++;
+    used += bytes;
+  }
+  return rows <= 20;
+}
+
+/** A single server may have many transports/devices. All mutations serialize on the JS turn. */
+export class MockHub {
+  readonly epoch = "e_fixture";
+  private version = 1;
+  private sendVersion = 0;
+  private clock = 1794016800000;
+  private agents: Agent[];
+  private journal: Extract<HubMessage, { t: "agents.delta" }>[] = [];
+  private sends = new Map<string, RecordSend>();
+  private clients = new Set<MockTransport>();
+  private pages: Map<string, Page>;
+  pageRows = 0;
+  private cursors = new Map<string, Map<string, number>>();
+  private prompts = new Map<
+    string,
+    { id: TranscriptEvent["id"]; device: string; text: string }[]
+  >();
+  private spent = new Map<string, { by: string; at: number }>();
+  private answerFailure: Reason | undefined;
+  typedAnswerFailure(reason?: Reason) { this.answerFailure = reason; }
+  private holdAskOutcomes = false;
+  holdAskResults(hold: boolean) {
+    this.holdAskOutcomes = hold;
+    if (!hold) for (const r of this.sends.values()) if (r.request.kind === "ask" && r.state.state === "done") this.publish(r);
+  }
+  private pausedSends = false;
+  private waitingSends: { c: MockTransport; q: Send }[] = [];
+  holdSendRequests(hold: boolean) {
+    this.pausedSends = hold;
+    if (!hold) for (const {c,q} of this.waitingSends.splice(0)) this.request(c,q);
+  }
+  patchAsk(update: Partial<Ask> | null, m = "devbox", term = "permission") {
+    const a = this.agents.find(a => a.m === m && a.term === term)!;
+    if (update === null) delete a.ask;
+    else a.ask = {...a.ask!, ...clone(update)};
+    this.delta(a);
+  }
+  private inputFailureReason: Reason | undefined;
+  inputFailure(reason?: Reason) { this.inputFailureReason = reason; }
+  private phase = 0;
+  private nextDialog = 0;
+  private awaitsWorking = new Map<string, number>();
+  private settled = new Map<string, number>();
+  private rules = {
+    needsYou: true,
+    finished: true,
+    errors: true,
+    unreachable: false,
+    showText: true,
+  };
+  readonly fixtures: Fixtures;
+  constructor(fixtures: Fixtures) {
+    this.fixtures = fixtures;
+    this.agents = clone(fixtures.agents.agents);
+    // Conversations are identified by (machine, stream), even when fixtures reuse a key.
+    this.pages = new Map(
+      fixtures.agents.machines.flatMap((machine) =>
+        [
+          fixtures.claude,
+          fixtures.codex,
+          ...(fixtures.long ? [fixtures.long] : []),
+        ].map(
+          (p) =>
+            [
+              `${machine.m}/${p.key}`,
+              { ...p, m: machine.m, events: [...p.events] },
+            ] as const,
+        ),
+      ),
+    );
+    for (const a of this.agents)
+      if (a.status === "idle" || a.status === "done")
+        this.settled.set(agentID(a), this.clock);
+    for (const [identity, p] of this.pages) {
+      this.cursors.set(identity, new Map([[p.cursor, p.events.length]]));
+      this.prompts.set(
+        identity,
+        p.events
+          .filter((e) => e.kind === "user" && e.source === "prompt")
+          .map((e) => ({
+            id: e.id,
+            device: "terminal",
+            text: "text" in e ? normalize(e.text) : "",
+          })),
+      );
+    }
+  }
+  transport(device = "dev_phone"): MockTransport {
+    const t = new MockTransport(this, device);
+    this.clients.add(t);
+    return t;
+  }
+  disconnect(c: MockTransport) {
+    this.clients.delete(c);
+  }
+  now(): number {
+    return this.clock;
+  }
+  inspect() {
+    return clone({
+      agents: this.agents,
+      sends: [...this.sends.values()].map((x) => ({
+        device: x.device,
+        request: x.request,
+        state: x.state,
+      })),
+      viewingScreens: [...this.clients].flatMap((c) =>
+        [...c.screens].map((agent) => ({ device: c.device, agent })),
+      ),
+      presence: [...this.clients]
+        .filter((c) => c.presence)
+        .map((c) => ({ device: c.device, ...c.presence })),
+      v: this.version,
+    });
+  }
+  private emit(c: MockTransport, m: HubMessage) {
+    c.emit(clone(m));
+  }
+  private delta(a: Agent) {
+    a.asOf = this.clock;
+    const d: Extract<HubMessage, { t: "agents.delta" }> = {
+      t: "agents.delta",
+      epoch: this.epoch,
+      v: ++this.version,
+      upsert: [clone(a)],
+      remove: [],
+    };
+    this.journal.push(d);
+    if (this.journal.length > 1024) this.journal.shift();
+    for (const c of this.clients) if (c.resumed) this.emit(c, d);
+  }
+  setStatus(m: string, term: string, status: Status, completionSeq?: number) {
+    const a = this.agents.find((a) => a.m === m && a.term === term);
+    if (!a) throw Error("No agent");
+    a.status = status;
+    a.since = this.clock;
+    if (status === "working") {
+      this.awaitsWorking.delete(agentID(a));
+      this.settled.delete(agentID(a));
+    }
+    if (status === "blocked" && !a.ask) {
+      a.ask = clone(this.fixtures.asks.permission);
+      a.ask.id = `dlg_mock_${++this.nextDialog}_${m}_${term}`;
+    }
+    if (status !== "blocked") delete a.ask;
+    if (status === "done" || status === "idle") {
+      a.completionSeq = completionSeq ?? a.completionSeq + 1;
+      a.settledAt = this.clock;
+      this.settled.set(agentID(a), this.clock);
+    }
+    this.delta(a);
+    this.release();
+  }
+  advance() {
+    this.phase++;
+    this.clock += 1000;
+    if (this.phase === 1) this.setStatus("local", "live", "working");
+    else if (this.phase === 2) this.setStatus("local", "live", "blocked");
+    else this.setStatus("local", "live", "done");
+  }
+  startLive(intervalMs = 1500): () => void {
+    const timer = setInterval(() => {
+      this.advance();
+      if (this.phase >= 3) clearInterval(timer);
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }
+  tick(ms: number) {
+    this.clock += ms;
+    for (const c of this.clients)
+      if (c.presence && this.clock - c.presenceAt > 25000)
+        c.presence = undefined;
+    for (const r of this.sends.values())
+      if (
+        r.state.state === "queued" &&
+        this.clock - r.acceptedAt >= 24 * 3600000
+      )
+        this.finish(r, "expired", "queued_too_long");
+    this.release();
+  }
+  replaceAsk(m = "devbox", term = "permission") {
+    const a = this.agents.find((a) => a.m === m && a.term === term)!;
+    const ask = clone(a.ask ?? this.fixtures.asks.permission);
+    ask.id = `${ask.id}_next`;
+    ask.hash = ask.hash.split("").reverse().join("");
+    a.ask = ask;
+    a.status = "blocked";
+    this.delta(a);
+  }
+  stalePrompt(m = "local", term = "claude") {
+    const a = this.agents.find((a) => a.m === m && a.term === term)!;
+    this.append(m, a.conv!.key, "Prompt from Work laptop", "dev_laptop", false);
+  }
+  append(
+    m: string,
+    key: string,
+    text: string,
+    device = "terminal",
+    publish = true,
+  ) {
+    const identity = `${m}/${key}`;
+    const p = this.pages.get(identity)!;
+    const off =
+      Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
+    const event: TranscriptEvent = {
+      id: `${off}:0`,
+      kind: "user",
+      source: "prompt",
+      text,
+    };
+    p.events.push(event);
+    p.cursor = `mock:${p.events.length}`;
+    this.cursors.get(identity)!.set(p.cursor, p.events.length);
+    this.prompts
+      .get(identity)!
+      .push({ id: event.id, device, text: normalize(text) });
+    for (const c of this.clients)
+      if (publish && c.watches.has(`${m}/${key}`))
+        this.emit(c, {
+          t: "conv.events",
+          m,
+          key,
+          events: [event],
+          cursor: p.cursor,
+        });
+    return event.id;
+  }
+  growTurn(m: string, key: string) {
+    const page = this.pages.get(`${m}/${key}`)!;
+    const offset = Number(page.events.at(-1)!.id.split(":")[0]) + 1;
+    const callId = `growing-${offset}`;
+    const events: TranscriptEvent[] = [
+      {
+        id: `${offset}:0`,
+        kind: "call",
+        callId,
+        tool: "read",
+        name: "Read",
+        title: "Checking the next module",
+      },
+      {
+        id: `${offset + 1}:0`,
+        kind: "result",
+        callId,
+        status: "ok",
+        text: "Checked",
+        lines: 1,
+      },
+    ];
+    page.events.push(...events);
+    page.cursor = `mock:${page.events.length}`;
+    this.cursors.get(`${m}/${key}`)!.set(page.cursor, page.events.length);
+    for (const client of this.clients)
+      if (client.watches.has(`${m}/${key}`))
+        this.emit(client, {
+          t: "conv.events",
+          m,
+          key,
+          events,
+          cursor: page.cursor,
+        });
+  }
+  resetPage(m: string, key: string) {
+    const page = this.pages.get(`${m}/${key}`)!;
+    for (const client of this.clients)
+      if (client.watches.has(`${m}/${key}`))
+        this.emit(client, {
+          ...clone(page),
+          t: "conv.page",
+          reset: { reason: "mock reset" },
+        });
+  }
+  online(value: boolean) {
+    for (const c of this.clients) c.setOnline(value);
+  }
+  raceAsk(m = "devbox", term = "permission") {
+    const a = this.agents.find((a) => a.m === m && a.term === term)!;
+    const ask = a.ask!;
+    const other = this.transport("dev_laptop");
+    other.connect();
+    other.send({
+      t: "auth",
+      proto: 1,
+      device: "dev_laptop",
+      sig: "mock",
+      shell: "test",
+    });
+    other.send({
+      t: "send",
+      id: "race",
+      rid: `race-${this.clock}`,
+      m,
+      term,
+      clientAt: this.clock,
+      heldMs: 0,
+      kind: "ask",
+      aim: { dialog: ask.id, hash: ask.hash },
+      payload: { option: "1" },
+    });
+    other.close();
+  }
+  connected(c: MockTransport) {
+    this.emit(c, {
+      t: "hello",
+      proto: 1,
+      hubId: "hub_fixture",
+      nonce: "mock-nonce",
+      now: this.clock,
+    });
+  }
+  request(c: MockTransport, q: ClientMessage) {
+    if (q.t === "send" && this.pausedSends) { this.waitingSends.push({c,q:clone(q)}); return; }
+    const re = "id" in q ? q.id : "";
+    const err = (code: Extract<HubMessage, { t: "err" }>["code"], msg = code) =>
+      this.emit(c, { t: "err", re, code, msg });
+    if (q.t === "auth") {
+      c.authenticated = true;
+      this.emit(c, {
+        t: "welcome",
+        device: {
+          id: c.device,
+          name: c.device === "dev_laptop" ? "Work laptop" : "This phone",
+        },
+        epoch: this.epoch,
+        now: this.clock,
+        vapidKey: "mock",
+        limits: { textBytes: 16384, queuePerAgent: 8 },
+        settings: {
+          delays: { needsYouS: 20 },
+        },
+      });
+      return;
+    }
+    if (!c.authenticated) {
+      err("bad_request");
+      return;
+    }
+    switch (q.t) {
+      case "agent.manage": {
+        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
+        if (!a) { err("not_found"); break; }
+        if (q.managed) a.managed = {}; else delete a.managed;
+        this.delta(a);
+        this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "resume": {
+        c.resumed = true;
+        if (q.presence) {
+          c.presence = q.presence;
+          c.presenceAt = this.clock;
+        }
+        if (
+          q.agents?.epoch === this.epoch &&
+          q.agents.v <= this.version &&
+          q.agents.v >= (this.journal[0]?.v ?? this.version + 1) - 1
+        ) {
+          for (const d of this.journal) if (d.v > q.agents.v) this.emit(c, d);
+        } else
+          this.emit(c, {
+            t: "agents.snapshot",
+            epoch: this.epoch,
+            v: this.version,
+            machines: clone(this.fixtures.agents.machines),
+            agents: this.agents,
+          });
+        const rows = [...this.sends.values()]
+          .filter(
+            (r) =>
+              r.device === c.device && r.state.version > (q.sends?.since ?? 0),
+          )
+          .sort((a, b) => a.state.version - b.state.version);
+        for (const r of rows.slice(0, 500)) this.emit(c, r.state);
+        if (rows.length > 500)
+          this.emit(c, { t: "sends.more", since: rows[499]!.state.version });
+        break;
+      }
+      case "presence":
+        c.presence = q;
+        c.presenceAt = this.clock;
+        break;
+      case "ping":
+        c.presenceAt = this.clock;
+        this.emit(c, { t: "pong", re, now: this.clock });
+        break;
+      case "conv.open":
+      case "conv.more":
+      case "conv.before": {
+        const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
+        const identity = `${q.m}/${key}`;
+        const p = this.pages.get(identity);
+        if (!p) {
+          err("not_found");
+          break;
+        }
+        c.watches.add(`${q.m}/${key}`);
+        let events = p.events;
+        if (q.t === "conv.more" || (q.t === "conv.open" && q.cursor)) {
+          const cursor = q.cursor!;
+          const n = this.cursors.get(identity)?.get(cursor) ?? NaN;
+          if (Number.isFinite(n)) events = p.events.slice(n);
+        }
+        if (q.t === "conv.before")
+          events = p.events.filter(
+            (e) =>
+              Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
+          );
+        if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
+          events = events.slice(-this.pageRows);
+        const start = this.pageRows && events.length
+          ? `${p.start.split(":").slice(0, -1).join(":")}:${events[0]!.id.split(":")[0]}`
+          : p.start;
+        this.emit(c, {
+          ...clone(p),
+          start,
+          fromStart: this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
+          m: q.m,
+          t: "conv.page",
+          re,
+          events: clone(events),
+        });
+        break;
+      }
+      case "conv.close":
+        c.watches.delete(`${q.m}/${q.key}`);
+        break;
+      case "conv.fetch": {
+        const value = this.fixtures.fetch[q.handle];
+        if (
+          !this.pages.has(`${q.m}/${q.key}`) ||
+          !value ||
+          value.key !== q.key
+        ) {
+          err("not_found");
+          break;
+        }
+        if (value.diff) {
+          this.emit(c, { t: "conv.text", re, diff: clone(value.diff) });
+          break;
+        }
+        const bytes = new TextEncoder().encode(value.text);
+        let offset = q.offset ?? 0;
+        if (offset < 0 || offset > bytes.length) {
+          err("bad_request");
+          break;
+        }
+        while (offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80)
+          offset++;
+        const limit = q.limit && q.limit > 0 ? Math.min(q.limit, 20480) : 20480;
+        let end = Math.min(offset + limit, bytes.length);
+        while (
+          end > offset &&
+          end < bytes.length &&
+          (bytes[end]! & 0xc0) === 0x80
+        )
+          end--;
+        if (end === offset && offset < bytes.length) {
+          err("bad_request");
+          break;
+        }
+        this.emit(c, {
+          t: "conv.text",
+          re,
+          text: new TextDecoder().decode(bytes.slice(offset, end)),
+          offset,
+          total: bytes.length,
+        });
+        break;
+      }
+      case "screen.view":
+        if (q.on) {
+          c.screens.add(agentID(q));
+          this.frame(c, q.m, q.term);
+        } else c.screens.delete(agentID(q));
+        break;
+      case "screen.refresh":
+        this.frame(c, q.m, q.term, re);
+        break;
+      case "send":
+        this.accept(c, q);
+        break;
+      case "send.query":
+        for (const rid of q.rids) {
+          const r = this.sends.get(`${c.device}/${rid}`);
+          this.emit(
+            c,
+            r
+              ? { ...r.state, re }
+              : {
+                  t: "send.state",
+                  re,
+                  rid,
+                  state: "none",
+                  version: 0,
+                  at: this.clock,
+                },
+          );
+        }
+        break;
+      case "send.cancel": {
+        const r = this.sends.get(`${c.device}/${q.rid}`);
+        if (!r) {
+          err("not_found");
+          break;
+        }
+        if (r.state.state !== "queued" && r.state.state !== "accepted") {
+          err("too_late");
+          break;
+        }
+        r.connection = c;
+        this.finish(r, "cancelled", undefined, undefined, re);
+        this.release();
+        break;
+      }
+      case "rules.get":
+        this.emit(c, { t: "rules", re, rules: { ...this.rules } });
+        break;
+      case "rules.set":
+        Object.assign(this.rules, q.rules);
+        this.emit(c, { t: "rules", re, rules: { ...this.rules } });
+        break;
+      case "devices.list":
+        this.emit(c, {
+          t: "devices",
+          re,
+          devices: [
+            {
+              id: c.device,
+              name: "This phone",
+              createdAt: this.clock,
+              lastSeenAt: this.clock,
+              current: true,
+            },
+          ],
+        });
+        break;
+      case "history.query":
+        this.emit(c, { t: "history.page", re, rows: [] });
+        break;
+      case "history.summaries":
+        this.emit(c, {
+          t: "history.summaries",
+          re,
+          items: q.items.map((x) => ({ ...x, state: "missing" })),
+        });
+        break;
+      default:
+        this.emit(c, { t: "ok", re });
+    }
+  }
+  private frame(c: MockTransport, m: string, term: string, re?: string) {
+    const frame = clone(
+      this.fixtures.screens.find((f) => f.m === m && f.term === term) ??
+        this.fixtures.screens[0]!,
+    );
+    frame.dialogExact =
+      this.agents.find((a) => a.m === m && a.term === term)?.ask?.exact ?? "";
+    this.emit(c, {
+      ...frame,
+      t: "screen.frame",
+      m,
+      term,
+      ...(re ? { re } : {}),
+    });
+  }
+  private publish(r: RecordSend, re?: string) {
+    if (this.holdAskOutcomes && r.request.kind === "ask" && r.state.state === "done") return;
+    for (const c of this.clients)
+      if (c.device === r.device && (c.resumed || (re && c === r.connection)))
+        this.emit(c, {
+          ...r.state,
+          ...(re && c === r.connection ? { re } : {}),
+        });
+  }
+  private transition(r: RecordSend, state: SendState, re?: string) {
+    r.state = { ...state, version: ++this.sendVersion, at: this.clock };
+    this.publish(r, re);
+    this.countQueue(r.request);
+  }
+  private finish(
+    r: RecordSend,
+    outcome: "delivered" | "refused" | "expired" | "cancelled" | "unconfirmed",
+    reason?: Reason,
+    detail?: SendDetail,
+    re?: string,
+  ) {
+    this.transition(
+      r,
+      {
+        t: "send.state",
+        rid: r.request.rid,
+        m: r.request.m,
+        term: r.request.term,
+        kind: r.request.kind,
+        ...(r.state.promptId ? { promptId: r.state.promptId } : {}),
+        version: 0,
+        at: this.clock,
+        state: "done",
+        outcome,
+        ...(reason ? { reason } : {}),
+        ...(detail ? { detail } : {}),
+      },
+      re,
+    );
+  }
+  private countQueue(q: { m: string; term: string }) {
+    const a = this.agents.find((a) => agentID(a) === agentID(q));
+    if (!a) return;
+    const n = [...this.sends.values()].filter(
+      (r) => agentID(r.request) === agentID(q) && r.state.state !== "done",
+    ).length;
+    if (n !== a.queued) {
+      a.queued = n;
+      this.delta(a);
+    }
+    const queue = [...this.sends.values()].filter(
+      (r) => agentID(r.request) === agentID(q) && r.state.state === "queued",
+    );
+    queue.forEach((r, i) => {
+      if (r.state.state === "queued" && r.state.queuePos !== i + 1) {
+        r.state = { ...r.state, queuePos: i + 1, version: ++this.sendVersion };
+        this.publish(r);
+      }
+    });
+  }
+  private accept(c: MockTransport, q: Send) {
+    const key = `${c.device}/${q.rid}`;
+    const sig = canonical({
+      m: q.m,
+      term: q.term,
+      kind: q.kind,
+      aim: q.aim,
+      payload: q.payload,
+    });
+    const old = this.sends.get(key);
+    if (old) {
+      if (old.canonical !== sig)
+        this.emit(c, {
+          t: "err",
+          re: q.id,
+          code: "rid_conflict",
+          msg: "Request id reused with different input",
+        });
+      else this.emit(c, { ...old.state, re: q.id });
+      return;
+    }
+    const invalid =
+      "text" in q.payload &&
+      (/[\x00-\x08\x0b-\x1f\x7f]/.test(q.payload.text) ||
+        (q.kind === "raw" && q.payload.text.includes("\n")) ||
+        (q.kind === "ask" && (q.payload.text !== q.payload.text.trim() || /[\r\n]/.test(q.payload.text))));
+    if (
+      invalid ||
+      q.rid.length < 8 ||
+      q.rid.length > 64 ||
+      (q.kind === "keys" &&
+        (q.payload.count < 1 ||
+          q.payload.count > 20 ||
+          (q.payload.count > 1 &&
+            (q.payload.keys.length !== 1 ||
+              !["Up", "Down", "Left", "Right"].includes(q.payload.keys[0]!)))))
+    ) {
+      this.emit(c, {
+        t: "err",
+        re: q.id,
+        code: "bad_request",
+        msg: "Invalid send",
+      });
+      return;
+    }
+    const r: RecordSend = {
+      device: c.device,
+      connection: c,
+      request: clone(q),
+      canonical: sig,
+      acceptedAt: this.clock,
+      state: {
+        t: "send.state",
+        rid: q.rid,
+        m: q.m,
+        term: q.term,
+        kind: q.kind,
+        state: "accepted",
+        version: 0,
+        at: this.clock,
+      },
+    };
+    this.sends.set(key, r);
+    this.transition(r, r.state, q.id);
+    if (
+      q.heldMs > (q.kind === "ask" ? 5 : 30) * 60000 &&
+      (q.kind === "text" || q.kind === "raw" || q.kind === "ask")
+    ) {
+      this.finish(r, "expired", "held_too_long");
+      return;
+    }
+    if (q.kind === "keys" && q.heldMs > 0) {
+      this.finish(r, "refused", "screen_changed");
+      return;
+    }
+    if (
+      "text" in q.payload &&
+      new TextEncoder().encode(q.payload.text).length > 16384
+    ) {
+      this.finish(r, "refused", "too_large");
+      return;
+    }
+    const open = [...this.sends.values()].filter(
+      (s) => s !== r && s.state.state !== "done",
+    );
+    if (
+      open.filter((s) => agentID(s.request) === agentID(q)).length >= 8 ||
+      open.filter((s) => s.device === c.device).length >= 32 ||
+      open.reduce(
+        (n, s) =>
+          n +
+          ("text" in s.request.payload
+            ? new TextEncoder().encode(s.request.payload.text).length
+            : 0),
+        0,
+      ) +
+        ("text" in q.payload
+          ? new TextEncoder().encode(q.payload.text).length
+          : 0) >
+        4 * 1024 * 1024
+    ) {
+      this.finish(r, "refused", "queue_full");
+      return;
+    }
+    this.decide(r);
+  }
+  private decide(r: RecordSend, releasing = false) {
+    const q = r.request;
+    const a = this.agents.find((a) => agentID(a) === agentID(q));
+    const refuse = (reason: Reason, detail?: SendDetail) =>
+      this.finish(r, "refused", reason, detail);
+    if (this.inputFailureReason && (q.kind === "keys" || q.kind === "interrupt")) {
+      refuse(this.inputFailureReason); return;
+    }
+    if (!a) {
+      refuse("agent_gone");
+      return;
+    }
+    if (a.stale) {
+      refuse("machine_unreachable");
+      return;
+    }
+    if (q.kind === "text" || q.kind === "interrupt") {
+      if (!a.conv && (q.kind === "text" || q.aim.conv)) {
+        refuse("no_session");
+        return;
+      }
+      if (q.aim.conv && q.aim.conv !== a.conv?.key) {
+        refuse("session_changed", { key: a.conv?.key ?? "" });
+        return;
+      }
+    }
+    if (q.kind === "text") {
+      if (
+        a.status === "blocked" &&
+        (q.aim.confirmMoved || q.aim.dialog !== a.ask?.id)
+      ) {
+        refuse("dialog_open", { dialog: a.ask?.id ?? "" });
+        return;
+      }
+      const queue = [...this.sends.values()].some(
+        (s) =>
+          s !== r &&
+          s.state.state === "queued" &&
+          agentID(s.request) === agentID(q),
+      );
+      if (
+        a.status === "working" ||
+        a.status === "blocked" ||
+        (!releasing && (queue || this.awaitsWorking.has(agentID(q))))
+      ) {
+        r.queuedCompletion ??= a.completionSeq;
+        this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
+        return;
+      }
+      if (a.status === "unknown") {
+        refuse("status_unknown");
+        return;
+      }
+      const prompts = this.prompts.get(`${q.m}/${q.aim.conv}`) ?? [];
+      const index =
+        q.aim.lastPrompt === null
+          ? -1
+          : prompts.findIndex((p) => p.id === q.aim.lastPrompt);
+      const foreign = prompts
+        .slice(index + 1)
+        .filter((p) => p.device !== r.device);
+      if (foreign.length && !q.aim.confirmMoved) {
+        refuse("conversation_moved", {
+          prompts: foreign.length,
+          from: [
+            ...new Set(
+              foreign.map((p) =>
+                p.device === "dev_laptop" ? "Work laptop" : "terminal",
+              ),
+            ),
+          ],
+          latest: prompts.at(-1)!.id,
+        });
+        return;
+      }
+    }
+    if ((q.kind === "ask" || q.kind === "keys") && "dialog" in q.aim) {
+      if (!a.ask) {
+        refuse("dialog_gone", this.spent.get(q.aim.dialog));
+        return;
+      }
+      if (a.ask.id !== q.aim.dialog) {
+        refuse("dialog_changed", { dialog: a.ask.id });
+        return;
+      }
+      if (q.kind === "ask") {
+        if (q.aim.hash !== a.ask.hash) {
+          refuse("dialog_changed", { dialog: a.ask.id });
+          return;
+        }
+        const option = a.ask.options.find((o) => o.n === q.payload.option);
+        if (!option || !!option.needsText !== (q.payload.text !== undefined) || option.needsText && ((a.kind !== "claude" && a.kind !== "codex") || a.ask.kind !== "question" || !a.ask.parsed)) {
+          refuse("not_supported");
+          return;
+        }
+        if (option.needsText && option.clipped) { refuse("answer_field_busy"); return; }
+        if (option.needsText) {
+          const text = q.payload.text!;
+          if (!text.trim() || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) { refuse("not_supported"); return; }
+          if (new TextEncoder().encode(text).length > 16384) { refuse("too_large"); return; }
+          // The mock typed-field TUI has a deterministic 60-column viewport.
+          if (!answerVisible(text, 60)) { refuse("answer_not_visible"); return; }
+          if (this.answerFailure) {
+            const reason = this.answerFailure;
+            if (reason === "answer_not_cleared" || reason === "answer_not_echoed" || reason === "answer_not_settled") {
+              this.spent.set(a.ask.id, { by: "This phone", at: this.clock });
+              this.finish(r, "unconfirmed", reason);
+            } else refuse(reason);
+            return;
+          }
+        }
+        const ask = a.ask;
+        if (this.spent.has(ask.id)) {
+          refuse("dialog_gone", this.spent.get(ask.id));
+          return;
+        }
+        this.spent.set(ask.id, {
+          by: r.device === "dev_laptop" ? "Work laptop" : "This phone",
+          at: this.clock,
+        });
+        delete a.ask;
+        a.answered = {
+          dialog: ask.id,
+          by: r.device === "dev_laptop" ? "Work laptop" : "This phone",
+          label: option.needsText ? "" : option.label,
+          ...(option.needsText ? { typed: true } : {}),
+          at: this.clock,
+        };
+        a.status = "working";
+        if (ask.multi && ask.multi[0] < ask.multi[1]) {
+          a.ask = { ...clone(ask), id: `${ask.id}_next`, hash: ask.hash.split("").reverse().join(""), multi: [ask.multi[0] + 1, ask.multi[1]] };
+          a.status = "blocked";
+        }
+        this.delta(a);
+      } else if ("exact" in q.aim && q.aim.exact !== a.ask.exact) {
+        refuse("screen_changed");
+        return;
+      }
+    }
+    if (q.kind === "raw" || (q.kind === "keys" && "stable" in q.aim)) {
+      if (a.ask) {
+        refuse("dialog_open", { dialog: a.ask.id });
+        return;
+      }
+      if (
+        "stable" in q.aim &&
+        q.aim.stable !==
+          (
+            this.fixtures.screens.find(
+              (f) => f.m === q.m && f.term === q.term,
+            ) ?? this.fixtures.screens[0]!
+          ).stable
+      ) {
+        refuse("screen_changed");
+        return;
+      }
+    }
+    this.transition(r, { ...r.state, state: "sending" });
+    if (q.kind === "text") {
+      const promptId = this.append(q.m, q.aim.conv, q.payload.text, r.device);
+      this.awaitsWorking.set(agentID(q), this.clock);
+      r.state = { ...r.state, promptId };
+      this.finish(r, "delivered");
+    } else this.finish(r, "delivered");
+  }
+  private release() {
+    for (const a of this.agents) {
+      const id = agentID(a);
+      if (!["idle", "done"].includes(a.status)) continue;
+      const wait = this.awaitsWorking.get(id);
+      if (wait !== undefined) {
+        if (this.clock - wait < 10000) continue;
+        this.awaitsWorking.delete(id);
+      }
+      const queue = [...this.sends.values()].filter(
+        (r) => r.state.state === "queued" && agentID(r.request) === id,
+      );
+      for (const r of queue) {
+        if (
+          a.completionSeq <= (r.queuedCompletion ?? a.completionSeq) &&
+          this.clock - (this.settled.get(id) ?? this.clock) < 2000
+        )
+          break;
+        this.decide(r, true);
+        if (this.awaitsWorking.has(id)) break;
+      }
+    }
+  }
+}
+
+export class MockTransport implements Transport {
+  private listeners = new Set<Listener>();
+  private connections = new Set<(online: boolean) => void>();
+  online = true;
+  authenticated = false;
+  resumed = false;
+  presence: Presence | undefined;
+  presenceAt = 0;
+  watches = new Set<string>();
+  screens = new Set<string>();
+  private hub: MockHub;
+  readonly device: string;
+  constructor(hub: MockHub, device: string) {
+    this.hub = hub;
+    this.device = device;
+  }
+  subscribe(fn: Listener) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  onConnection(fn: (online: boolean) => void) {
+    this.connections.add(fn);
+    return () => {
+      this.connections.delete(fn);
+    };
+  }
+  emit(m: HubMessage) {
+    if (this.online)
+      queueMicrotask(() => {
+        if (this.online) for (const fn of this.listeners) fn(m);
+      });
+  }
+  connect() {
+    this.online = true;
+    for (const fn of this.connections) fn(true);
+    this.hub.connected(this);
+  }
+  send(q: ClientMessage) {
+    if (!this.online) throw Error("offline");
+    this.hub.request(this, clone(q));
+  }
+  setOnline(value: boolean) {
+    if (this.online === value) return;
+    this.online = value;
+    this.authenticated = false;
+    this.resumed = false;
+    this.presence = undefined;
+    this.watches.clear();
+    this.screens.clear();
+    for (const fn of this.connections) fn(value);
+    if (value) this.hub.connected(this);
+  }
+  close() {
+    this.setOnline(false);
+    this.hub.disconnect(this);
+    this.listeners.clear();
+    this.connections.clear();
+  }
+}
+
+export async function loadFixtures(long = false): Promise<Fixtures> {
+  const read = async (name: string) => {
+    const r = await fetch(`/fixtures/${name}.json`);
+    if (!r.ok) throw Error(`Fixture ${name}: ${r.status}`);
+    return r.json() as Promise<unknown>;
+  };
+  const [agents, claude, codex, asks, screens, fetchData, longPage] =
+    await Promise.all([
+      read("agents"),
+      read("claude"),
+      read("codex"),
+      read("asks"),
+      read("screens"),
+      read("fetch"),
+      long ? read("long") : Promise.resolve(undefined),
+    ]);
+  return {
+    agents,
+    claude,
+    codex,
+    asks,
+    screens,
+    fetch: fetchData,
+    ...(longPage ? { long: longPage } : {}),
+  } as Fixtures;
+}
+/** Many ordinary turns plus tool-heavy turns like a real long Claude session. */
+export function scrollConversation(page: Page, growing = false): Page {
+  const events: TranscriptEvent[] = [];
+  type NewEvent<T = TranscriptEvent> = T extends TranscriptEvent
+    ? Omit<T, "id">
+    : never;
+  const add = (event: NewEvent) =>
+    events.push({ ...event, id: `${events.length + 1}:0` } as TranscriptEvent);
+  const turnCount = growing ? 12 : 28;
+  for (let turn = 0; turn < turnCount; turn++) {
+    add({
+      kind: "user",
+      source: "prompt",
+      text: `Review module ${turn} and explain the changes.`,
+    });
+    add({
+      kind: "thinking",
+      text: "Check the implementation, callers and boundary cases first.",
+    });
+    const current = growing && turn === turnCount - 1;
+    if (current)
+      add({
+        kind: "text",
+        text:
+          "Reviewing the current turn.\n\n" +
+          "The agent is still checking modules and streaming its findings. ".repeat(
+            100,
+          ),
+      });
+    const calls = current ? 240 : turn % 4 === 0 ? 100 + (turn % 3) * 100 : 2;
+    for (let call = 0; call < calls; call++) {
+      const callId = `scroll-${turn}-${call}`;
+      add({
+        kind: "call",
+        callId,
+        tool: "read",
+        name: "Read",
+        title: `module-${turn}/file-${call}.ts`,
+        path: `module-${turn}/file-${call}.ts`,
+      });
+      add({
+        kind: "result",
+        callId,
+        status: "ok",
+        text: "export function checked(value: number) {\n  return value > 0;\n}\n".repeat(
+          5,
+        ),
+        lines: 15,
+      });
+    }
+    if (!current)
+      add({
+        kind: "text",
+        text:
+          `Module ${turn} review\n\n` +
+          Array.from(
+            { length: 4 },
+            (_, paragraph) =>
+              `Finding ${paragraph + 1}: ` +
+              "The implementation preserves event identity while the surrounding layout changes. Callers must retain their position through updates and loading earlier history. ".repeat(
+                2,
+              ),
+          ).join("\n\n"),
+      });
+  }
+  return {
+    ...page,
+    events,
+    fromStart: true,
+    start: "1:0",
+    cursor: `scroll:${events.length}`,
+  };
+}
+
+export interface MockControl {
+  growTurn(m: string, key: string): void;
+  append(m: string, key: string, text: string): void;
+  resetPage(m: string, key: string): void;
+  inputFailure(reason?: Reason): void;
+  setStatus(m: string, term: string, status: Status): void;
+  holdSendRequests(hold: boolean): void;
+  patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
+  online(value: boolean): void;
+  advance(): void;
+  tick(ms: number): void;
+  stalePrompt(): void;
+  replaceAsk(): void;
+  raceAsk(): void;
+  typedAnswerFailure(reason?: Reason): void;
+  holdAskResults(hold: boolean): void;
+  inspect(): ReturnType<MockHub["inspect"]>;
+}
+declare global {
+  interface Window {
+    __mockHub?: MockControl;
+  }
+}
+export async function createMockTransport(): Promise<Transport> {
+  const scenario = new URLSearchParams(location.search).get("scenario");
+  const fixtures = await loadFixtures(scenario === "long");
+  if (
+    scenario === "scroll" ||
+    scenario === "scroll-paged" ||
+    scenario === "scroll-threshold" ||
+    scenario === "scroll-growing"
+  )
+    fixtures.claude = scrollConversation(
+      fixtures.claude,
+      scenario === "scroll-growing",
+    );
+  const hub = new MockHub(fixtures);
+  if (scenario === "scroll-growing") hub.setStatus("local", "claude", "working");
+  if (scenario === "midturn") hub.pageRows = 2;
+  if (scenario === "scroll-paged") hub.pageRows = 1400;
+  if (scenario === "scroll-threshold") hub.pageRows = 100;
+  window.__mockHub = {
+    growTurn: (m, key) => hub.growTurn(m, key),
+    append: (m, key, text) => {
+      hub.append(m, key, text);
+    },
+    resetPage: (m, key) => hub.resetPage(m, key),
+    inputFailure: reason => hub.inputFailure(reason),
+    setStatus: (m,term,status) => hub.setStatus(m,term,status),
+    holdSendRequests: hold => hub.holdSendRequests(hold),
+    patchAsk: (update, m, term) => hub.patchAsk(update, m, term),
+    online: (v) => hub.online(v),
+    advance: () => hub.advance(),
+    tick: (ms) => hub.tick(ms),
+    stalePrompt: () => hub.stalePrompt(),
+    replaceAsk: () => hub.replaceAsk(),
+    raceAsk: () => hub.raceAsk(),
+    typedAnswerFailure: (reason) => hub.typedAnswerFailure(reason),
+    holdAskResults: (hold) => hub.holdAskResults(hold),
+    inspect: () => hub.inspect(),
+  };
+  return hub.transport();
+}

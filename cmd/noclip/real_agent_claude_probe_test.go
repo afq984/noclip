@@ -1,0 +1,441 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/testherdr"
+)
+
+const v2ClaudeCommand = "printf claude-fixture > fixture.txt && cat fixture.txt"
+
+func v2StartClaude(t *testing.T, stub *scenarioStub, events []string, timeout int, flags string) (*testherdr.Machine, string) {
+	t.Helper()
+	log := v2Evidence(t, "hooks.jsonl")
+	m, _ := startRealAgentWith(t, stub, false, flags, func(m *testherdr.Machine, settings map[string]any) {
+		if strings.Contains(flags, "--dangerously-load-development-channels") {
+			// Seed the channel rollout flag in the isolated cache without a remote feature lookup.
+			m.Env = append(m.Env, "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF=1")
+			path := m.Home + "/.claude/.claude.json"
+			var config map[string]any
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			config["cachedGrowthBookFeatures"] = map[string]bool{"tengu_harbor": true}
+			config["cachedGrowthBookFeaturesAt"] = time.Now().UnixMilli()
+			write(t, path, []byte(mustJSON(config)), 0600)
+		}
+		hooks := map[string]any{}
+		for _, event := range events {
+			hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{
+				"type": "command", "command": "/opt/probe v2-record " + log, "timeout": timeout,
+			}}}}
+		}
+		settings["hooks"] = hooks
+	})
+	return m, log
+}
+
+func v2ClaudeDecision(behavior string, updated any) json.RawMessage {
+	decision := map[string]any{"behavior": behavior}
+	if behavior == "deny" {
+		decision["message"] = "Denied by the fixture"
+	}
+	if updated != nil {
+		decision["updatedInput"] = updated
+	}
+	return json.RawMessage(mustJSON(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "PermissionRequest", "decision": decision,
+	}}))
+}
+
+func v2ClaudeOutput(stub *scenarioStub, id string) json.RawMessage {
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	for _, req := range stub.requests {
+		if len(req.Messages) == 0 {
+			continue
+		}
+		var blocks []json.RawMessage
+		_ = json.Unmarshal(req.Messages[len(req.Messages)-1].Content, &blocks)
+		for _, block := range blocks {
+			var result struct {
+				Type string
+				ID   string `json:"tool_use_id"`
+			}
+			if json.Unmarshal(block, &result) == nil && result.Type == "tool_result" && result.ID == id {
+				return block
+			}
+		}
+	}
+	return nil
+}
+
+func v2ClaudeResult(t *testing.T, m *testherdr.Machine, log string, stub *scenarioStub, id string) {
+	t.Helper()
+	realAwait(2*time.Second, func() bool { return len(v2ClaudeOutput(stub, id)) != 0 })
+	t.Logf("tool_result = %s", v2ClaudeOutput(stub, id))
+	var path string
+	for _, call := range v2Calls(log, "") {
+		t.Logf("hook %s = %s", call.event(), call.Input)
+		var hook struct {
+			TranscriptPath string `json:"transcript_path"`
+		}
+		if json.Unmarshal(call.Input, &hook) == nil && hook.TranscriptPath != "" {
+			path = hook.TranscriptPath
+		}
+	}
+	if path != "" {
+		var data []byte
+		realAwait(time.Second, func() bool {
+			data, _ = os.ReadFile(path)
+			return strings.Contains(string(data), `"type":"tool_result"`)
+		})
+		if len(data) != 0 {
+			write(t, v2Evidence(t, "transcript.jsonl"), data, 0600)
+		}
+	}
+	v2Screen(t, m, "result")
+}
+
+func TestRealClaudePermissionHold(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	for _, answer := range []string{"terminal-first", "hook-allow", "hook-deny", "timeout"} {
+		t.Run(answer, func(t *testing.T) {
+			timeout := 5
+			if answer == "timeout" {
+				timeout = 1
+			}
+			stub := newScenarioStub(t, v2ClaudeBash("hold-permission"), textReply("Permission fixture finished."))
+			m, log := v2StartClaude(t, stub, []string{"PermissionRequest", "PostToolUseFailure", "PermissionDenied"}, timeout, "")
+			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+			realPrompt(t, m, "Run the permission hold fixture")
+			realWait(t, "PermissionRequest hook", func() bool { return len(v2Calls(log, "PermissionRequest")) > 0 })
+			shown := realAwait(400*time.Millisecond, func() bool { return strings.Contains(realScreen(m), "Do you want to proceed?") })
+			t.Logf("dialog visible while hook holds = %t", shown)
+			v2Screen(t, m, "holding")
+			switch answer {
+			case "terminal-first":
+				v2Keys(t, m, "Enter")
+				answered := realAwait(700*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, "hold-permission")) > 0 })
+				t.Logf("Enter during hold resolved = %t; hook status before release = %s", answered, v2Lines(log+".status"))
+				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
+			case "hook-allow", "hook-deny":
+				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision(strings.TrimPrefix(answer, "hook-"), nil)})
+			}
+			realAwait(2*time.Second, func() bool { return len(v2ClaudeOutput(stub, "hold-permission")) > 0 })
+			if answer == "timeout" && strings.Contains(realScreen(m), "Do you want to proceed?") {
+				t.Log("normal dialog active after timeout")
+				v2Screen(t, m, "after-timeout")
+				v2Keys(t, m, "Enter")
+			}
+			t.Logf("hook final status = %s", v2Lines(log+".status"))
+			v2ClaudeResult(t, m, log, stub, "hold-permission")
+		})
+	}
+}
+
+func v2Question(multi, previews bool) map[string]any {
+	options := []map[string]string{
+		{"label": "Blue", "description": "First fixture option"},
+		{"label": "Green", "description": "Second fixture option"},
+	}
+	if previews {
+		options[0]["preview"], options[1]["preview"] = "Blue preview", "Green preview"
+	}
+	return map[string]any{"questions": []map[string]any{{
+		"question": "Which fixture color?", "header": "Color", "multiSelect": multi,
+		"options": options,
+	}}}
+}
+
+func v2ClaudeBash(id string) scenarioReply {
+	return v2ClaudeTool(id, "Bash", map[string]string{"command": v2ClaudeCommand, "description": "Run the permission fixture"})
+}
+
+func v2ClaudeTool(id, name string, input any) scenarioReply {
+	return scenarioReply{blocks: []map[string]any{toolBlock(id, name, input)}}
+}
+
+func TestRealClaudeAskUserQuestion(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	for _, sample := range []struct {
+		name, answer string
+		multi        bool
+	}{
+		{"single", "Blue", false}, {"multi", "Blue, Green", true}, {"other", "Ultraviolet fixture answer", false},
+	} {
+		for _, terminal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/terminal-%t", sample.name, terminal), func(t *testing.T) {
+				const id = "question-fixture"
+				input := v2Question(sample.multi, !terminal || sample.name == "multi")
+				stub := newScenarioStub(t, v2ClaudeTool(id, "AskUserQuestion", input), textReply("Question fixture complete."))
+				m, log := v2StartClaude(t, stub, []string{"PreToolUse", "PermissionRequest"}, 4, "")
+				v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+				realPrompt(t, m, "Ask the question fixture")
+				realWait(t, "held question hook", func() bool { return len(v2Calls(log, "PermissionRequest")) > 0 })
+				shown := realAwait(2*time.Second, func() bool { return strings.Contains(realScreen(m), "Which fixture color?") })
+				t.Logf("dialog visible while hook holds = %t", shown)
+				v2Screen(t, m, "holding")
+				if terminal {
+					if shown {
+						v2AnswerClaudeQuestion(t, m, sample.name)
+						answered := realAwait(700*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, id)) > 0 })
+						call := v2Calls(log, "PermissionRequest")[0]
+						_, err := os.Stat(fmt.Sprintf("/proc/%d", call.PID))
+						t.Logf("terminal resolved before releasing hook = %t; hook running = %t; status = %s", answered, err == nil, v2Lines(log+".status"))
+					} else {
+						v2Action(t, log, "PermissionRequest", v2HookAction{})
+						realWait(t, "question after hook exits", func() bool { return strings.Contains(realScreen(m), "Which fixture color?") })
+						v2AnswerClaudeQuestion(t, m, sample.name)
+						v2ClaudeResult(t, m, log, stub, id)
+						return
+					}
+				}
+				answer := sample.answer
+				if terminal {
+					answer = "Late hook fixture answer"
+				}
+				input["answers"] = map[string]string{"Which fixture color?": answer}
+				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("allow", input)})
+				if !terminal && realAwait(time.Second, func() bool { return len(v2ClaudeOutput(stub, id)) > 0 }) {
+					t.Log("question resolved by hook")
+				} else if !terminal && strings.Contains(realScreen(m), "Which fixture color?") {
+					v2AnswerClaudeQuestion(t, m, sample.name)
+				}
+				v2ClaudeResult(t, m, log, stub, id)
+				realAwait(350*time.Millisecond, func() bool {
+					return len(v2Lines(log+".status")) >= 2
+				})
+				t.Logf("hook final status = %s", v2Lines(log+".status"))
+			})
+		}
+	}
+}
+
+func v2AnswerClaudeQuestion(t *testing.T, m *testherdr.Machine, sample string) {
+	t.Helper()
+	switch sample {
+	case "multi":
+		for _, key := range []string{"Space", "Down", "Space", "Down", "Down", "Enter"} {
+			v2Keys(t, m, key)
+			time.Sleep(80 * time.Millisecond)
+		}
+		if strings.Contains(realScreen(m), "Submit answers") {
+			v2Keys(t, m, "Enter")
+		}
+	case "other":
+		v2Keys(t, m, "Down")
+		time.Sleep(80 * time.Millisecond)
+		v2Keys(t, m, "Down")
+		time.Sleep(80 * time.Millisecond)
+		v2Text(t, m, "Typed terminal fixture text")
+		time.Sleep(80 * time.Millisecond)
+		v2Keys(t, m, "Enter")
+	default:
+		v2Keys(t, m, "Down")
+		time.Sleep(80 * time.Millisecond)
+		v2Keys(t, m, "Enter")
+		time.Sleep(150 * time.Millisecond)
+		if strings.Contains(v2Screen(t, m, "single-after-enter"), "Which fixture color?") {
+			v2Keys(t, m, "Enter")
+		}
+	}
+}
+
+type v2Dialog struct {
+	name, tool, flags string
+	input             any
+}
+
+func v2ClaudeDialogs(t *testing.T) []v2Dialog {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "Local fetch fixture")
+	}))
+	t.Cleanup(api.Close)
+	return []v2Dialog{
+		{name: "exit-plan", tool: "ExitPlanMode", flags: "--permission-mode plan", input: map[string]any{}},
+		{name: "write", tool: "Write", input: map[string]string{"file_path": "fixture.txt", "content": "Claude write fixture"}},
+		{name: "edit", tool: "Edit", input: map[string]string{"file_path": "README.txt", "old_string": "An empty imaginary project", "new_string": "An edited imaginary project"}},
+		{name: "webfetch", tool: "WebFetch", input: map[string]string{"url": api.URL + "/fixture", "prompt": "Summarize this fixture"}},
+		{name: "mcp-tool", tool: "mcp__fixture__fixture", input: map[string]any{}},
+	}
+}
+
+func v2MCPFlags(log string) string {
+	config := map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{
+		"command": "/opt/probe", "args": []string{"v2-mcp", log},
+	}}}
+	return "--mcp-config " + testherdr.Quote(mustJSON(config))
+}
+
+func TestRealClaudeOtherDialogs(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	for _, test := range v2ClaudeDialogs(t) {
+		t.Run(test.name, func(t *testing.T) {
+			flags := test.flags
+			if test.name == "mcp-tool" {
+				flags += " " + v2MCPFlags(v2Evidence(t, "mcp.jsonl"))
+			}
+			stub := newScenarioStub(t, v2ClaudeTool("other-dialog", test.tool, test.input), textReply("Other dialog fixture finished."))
+			m, log := v2StartClaude(t, stub, []string{"PreToolUse", "PermissionRequest"}, 3, flags)
+			realPrompt(t, m, "Check the other dialog fixture")
+			realAwait(2300*time.Millisecond, func() bool {
+				return len(v2Calls(log, "PermissionRequest")) > 0 || len(v2ClaudeOutput(stub, "other-dialog")) > 0
+			})
+			t.Logf("PreToolUse = %d, PermissionRequest = %d", len(v2Calls(log, "PreToolUse")), len(v2Calls(log, "PermissionRequest")))
+			t.Logf("screen: %s", v2Screen(t, m, "dialog"))
+			if test.name == "webfetch" {
+				v2Keys(t, m, "Esc")
+			} else {
+				v2Keys(t, m, "Enter")
+			}
+			v2ClaudeResult(t, m, log, stub, "other-dialog")
+		})
+	}
+}
+
+func v2RelayCalls(log string) []string {
+	var ids []string
+	for _, line := range v2Lines(log) {
+		var request struct {
+			Method string
+			Params struct {
+				ID string `json:"request_id"`
+			}
+		}
+		if json.Unmarshal(line, &request) == nil && request.Method == "notifications/claude/channel/permission_request" {
+			ids = append(ids, request.Params.ID)
+		}
+	}
+	return ids
+}
+
+func TestRealClaudeChannelRelay(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	tools := []v2Dialog{
+		{name: "bash", tool: "Bash", input: map[string]string{"command": v2ClaudeCommand, "description": "Test channel relay"}},
+		{name: "question", tool: "AskUserQuestion", input: v2Question(false, true)},
+	}
+	tools = append(tools, v2ClaudeDialogs(t)...)
+	for _, tool := range tools {
+		answers := []string{"relay"}
+		if tool.name == "bash" {
+			answers = append(answers, "terminal", "hook")
+		}
+		for _, winner := range answers {
+			t.Run(tool.name+"/"+winner, func(t *testing.T) {
+				const id = "channel-relay"
+				mcp := v2Evidence(t, "mcp.jsonl")
+				flags := strings.TrimSpace(tool.flags + " " + v2MCPFlags(mcp) + " --dangerously-load-development-channels server:fixture")
+				stub := newScenarioStub(t, v2ClaudeTool(id, tool.tool, tool.input), textReply("Channel relay fixture finished."))
+				oldDebug, _ := os.Stat("/evidence/claude-debug.log")
+				m, log := v2StartClaude(t, stub, []string{"PermissionRequest"}, 5, flags)
+				startup := v2Screen(t, m, "channel-startup")
+				if strings.Contains(startup, "I am using this for local development") {
+					time.Sleep(150 * time.Millisecond)
+					v2Keys(t, m, "Enter")
+					realWait(t, "development channel confirmation", func() bool {
+						screen := realScreen(m)
+						return strings.Contains(screen, "❯") && !strings.Contains(screen, "I am using this for local development")
+					})
+					startup = v2Screen(t, m, "channel-ready")
+				}
+				for _, line := range strings.Split(startup, "\n") {
+					if strings.Contains(strings.ToLower(line), "channel") {
+						t.Logf("startup: %s", strings.TrimSpace(line))
+					}
+				}
+				if winner == "hook" {
+					v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+				}
+				realPrompt(t, m, "Run the channel permission fixture")
+				realAwait(2*time.Second, func() bool { return len(v2RelayCalls(mcp)) > 0 })
+				ids := v2RelayCalls(mcp)
+				v2Screen(t, m, "waiting")
+				t.Logf("relay requests = %v, PermissionRequest hooks = %d", ids, len(v2Calls(log, "PermissionRequest")))
+				if winner == "hook" {
+					v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("allow", nil)})
+					realAwait(time.Second, func() bool { return len(v2ClaudeOutput(stub, id)) > 0 })
+				}
+				if winner == "terminal" || len(ids) == 0 && winner != "hook" {
+					if tool.name == "webfetch" {
+						v2Keys(t, m, "Esc")
+					} else {
+						v2Keys(t, m, "Enter")
+					}
+					realAwait(time.Second, func() bool { return len(v2ClaudeOutput(stub, id)) > 0 })
+				}
+				for _, request := range ids {
+					write(t, mcp+"."+request, []byte("deny"), 0600)
+				}
+				v2ClaudeResult(t, m, log, stub, id)
+				debug, _ := os.ReadFile("/evidence/claude-debug.log")
+				if oldDebug != nil && oldDebug.Size() < int64(len(debug)) {
+					debug = debug[oldDebug.Size():]
+				}
+				for _, line := range strings.Split(string(debug), "\n") {
+					if strings.Contains(line, "[channel]") || strings.Contains(line, "Channel notification") || strings.Contains(line, "Skipping channel") {
+						t.Log(line)
+					}
+				}
+				for _, line := range v2Lines(mcp) {
+					t.Logf("MCP: %s", line)
+				}
+			})
+		}
+	}
+}
+
+func TestRealClaudeNotification(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	for _, kind := range []string{"permission", "question", "idle"} {
+		t.Run(kind, func(t *testing.T) {
+			first := textReply("Idle fixture complete.")
+			dialog := first.blocks[0]["text"].(string)
+			switch kind {
+			case "permission":
+				first, dialog = v2ClaudeBash("notify-permission"), "Do you want to proceed?"
+			case "question":
+				first, dialog = v2ClaudeTool("notify-question", "AskUserQuestion", v2Question(false, true)), "Which fixture color?"
+			}
+			stub := newScenarioStub(t, first, textReply("Notification fixture finished."))
+			m, log := v2StartClaude(t, stub, []string{"Notification"}, 3, "")
+			realPrompt(t, m, "Watch the notification fixture")
+			realWait(t, "notification fixture screen", func() bool { return strings.Contains(realScreen(m), dialog) })
+			visible := time.Now()
+			wait := 8 * time.Second
+			if kind == "idle" {
+				wait = 64 * time.Second
+			}
+			realAwait(wait, func() bool { return len(v2Calls(log, "Notification")) > 0 })
+			for _, call := range v2Calls(log, "Notification") {
+				t.Logf("%s after screen: %s", call.At.Sub(visible), call.Input)
+			}
+			if len(v2Calls(log, "Notification")) == 0 {
+				t.Logf("no Notification in %s", wait)
+			}
+		})
+	}
+}

@@ -1,0 +1,465 @@
+// noclip serves the phone hub. It never connects directly to a herdr socket.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/afq984/noclip/internal/agentcli"
+	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/hub/api"
+	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/channel"
+	"github.com/afq984/noclip/internal/hub/machines"
+	"github.com/afq984/noclip/internal/hub/notify"
+	"github.com/afq984/noclip/internal/hub/secrets"
+	"github.com/afq984/noclip/internal/hub/sendq"
+	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/webpush"
+	"github.com/afq984/noclip/internal/transport"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+type settings struct {
+	TailscaleLogins                                               []string
+	CoordinatorArgs                                               []string
+	PublicURL, PushSubject, Listen, Coordinator, CoordDir, Assets string
+	Dev                                                           bool
+	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay   time.Duration
+	Limits                                                        sendq.Limits
+	Channel                                                       channel.Limits
+	Retention                                                     store.Retention
+}
+
+func defaults() settings {
+	return settings{PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: sendq.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
+}
+
+// The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
+// positive integers and arrays of strings, with sections and inline comments.
+func readSettings(path string, c *settings) error {
+	f, e := os.Open(path)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	section := ""
+	seen := map[string]bool{}
+	for sc.Scan() {
+		line := stripComment(sc.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" {
+				return errors.New("unsupported settings section")
+			}
+			section = strings.Trim(line, "[]")
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return errors.New("invalid settings line")
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if section != "" {
+			k = section + "." + k
+		}
+		if seen[k] {
+			return errors.New("duplicate setting: " + k)
+		}
+		seen[k] = true
+		switch k {
+		case "public_url", "push_subject", "listen", "coordinator", "coordinator_dir", "assets":
+			value, e := strconv.Unquote(v)
+			if e != nil {
+				return errors.New("settings strings require double quotes")
+			}
+			switch k {
+			case "public_url":
+				c.PublicURL = value
+			case "push_subject":
+				c.PushSubject = value
+			case "listen":
+				c.Listen = value
+			case "coordinator":
+				c.Coordinator = value
+			case "coordinator_dir":
+				c.CoordDir = value
+			case "assets":
+				c.Assets = value
+			}
+		case "dev":
+			b, e := strconv.ParseBool(v)
+			if e != nil {
+				return e
+			}
+			c.Dev = b
+		case "coordinator_args":
+			if e = json.Unmarshal([]byte(v), &c.CoordinatorArgs); e != nil || len(c.CoordinatorArgs) > 16 {
+				return errors.New("invalid coordinator_args")
+			}
+		case "tailscale_logins":
+			if e = json.Unmarshal([]byte(v), &c.TailscaleLogins); e != nil || !strings.HasPrefix(v, "[") {
+				return errors.New("invalid tailscale_logins")
+			}
+		default:
+			n, e := strconv.Atoi(v)
+			if e != nil || n < 0 || n == 0 && k != "channel.body_days" || n > 1<<30 {
+				return errors.New("invalid positive integer setting: " + k)
+			}
+			switch k {
+			case "channel.body_bytes":
+				if n > channel.MaxBody {
+					return errors.New("channel.body_bytes exceeds protocol limit")
+				}
+				c.Channel.BodyBytes = n
+			case "channel.unread_per_recipient":
+				if n > 64 {
+					return errors.New("channel.unread_per_recipient exceeds protocol limit")
+				}
+				c.Channel.Unread = n
+			case "channel.sends_per_minute":
+				c.Channel.PerMinute = n
+			case "channel.body_days":
+				c.Channel.BodyDays = min(n, 90)
+			case "limits.queue_expiry_hours":
+				if n > 8760 {
+					return errors.New("queue expiry exceeds one year")
+				}
+				c.Expiry = time.Duration(n) * time.Hour
+			case "limits.text_bytes":
+				if n > 16384 {
+					return errors.New("text_bytes exceeds protocol limit")
+				}
+				c.Limits.TextBytes = n
+			case "limits.queue_per_agent":
+				c.Limits.PerAgent = n
+			case "limits.queue_per_device":
+				c.Limits.PerDevice = n
+			case "limits.hub_bytes":
+				c.Limits.HubBytes = n
+			case "delays.needs_you_s":
+				c.NeedsDelay = time.Duration(n) * time.Second
+			case "delays.finished_s":
+				c.FinishedDelay = time.Duration(n) * time.Second
+			case "delays.reminder_s":
+				c.ReminderDelay = time.Duration(n) * time.Second
+			case "delays.unreachable_s":
+				c.DownDelay = time.Duration(n) * time.Second
+			case "retention.sends_days":
+				c.Retention.Sends = time.Duration(min(n, 36500)) * 24 * time.Hour
+			case "retention.asks_days":
+				c.Retention.Asks = time.Duration(min(n, 36500)) * 24 * time.Hour
+			case "retention.notifications_days":
+				c.Retention.Notifications = time.Duration(min(n, 36500)) * 24 * time.Hour
+			case "retention.sightings_days":
+				c.Retention.Sightings = time.Duration(min(n, 36500)) * 24 * time.Hour
+			default:
+				return errors.New("unsupported setting: " + k)
+			}
+		}
+	}
+	return sc.Err()
+}
+
+func (c settings) validate() error {
+	if len(c.TailscaleLogins) == 0 {
+		return nil
+	}
+	if !strings.HasPrefix(c.Listen, "unix:") {
+		return errors.New("tailscale_logins needs a unix: listen address; over TCP any local account can forge Tailscale-User-Login")
+	}
+	u, e := url.Parse(c.PublicURL)
+	if e != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("tailscale_logins needs an https:// public_url")
+	}
+	return nil
+}
+func stripComment(s string) string {
+	quoted, escaped := false, false
+	for i, c := range s {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' && quoted {
+			escaped = true
+			continue
+		}
+		if c == '"' {
+			quoted = !quoted
+		}
+		if c == '#' && !quoted {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+func xdg(env, fallback string) string {
+	if v := os.Getenv(env); v != "" {
+		return v
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, fallback)
+}
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "integrations" {
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		cancel()
+		os.Exit(code)
+	}
+	if agentcli.Handles(os.Args[1:]) {
+		signal.Ignore(syscall.SIGPIPE)
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		code := agentcli.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+		cancel()
+		os.Exit(code)
+	}
+	if e := run(); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
+func run() error {
+	fs := flag.NewFlagSet("noclip", flag.ContinueOnError)
+	dir := fs.String("state", filepath.Join(xdg("XDG_STATE_HOME", ".local/state"), "noclip"), "private state directory")
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		runtime = xdg("XDG_STATE_HOME", ".local/state")
+	}
+	socket := fs.String("admin", filepath.Join(runtime, "noclip", "admin.sock"), "admin socket")
+	config := fs.String("config", filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "noclip", "noclip.toml"), "settings file")
+	assets := fs.String("assets", "", "PWA asset directory")
+	coord := fs.String("coord", "", "single native coordinator override")
+	coordDir := fs.String("coord-dir", "", "directory with coord-linux-amd64 and coord-linux-arm64 (plain Go build)")
+	arguments := os.Args[1:]
+	commandFirst := ""
+	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") {
+		commandFirst = arguments[0]
+		arguments = arguments[1:]
+	}
+	if e := fs.Parse(arguments); e != nil {
+		return e
+	}
+	args := fs.Args()
+	if commandFirst != "" {
+		args = append([]string{commandFirst}, args...)
+	}
+	if len(args) == 0 {
+		return errors.New("usage: noclip [flags] serve|pair|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	if args[0] != "serve" {
+		method := ""
+		params := map[string]string{}
+		switch {
+		case args[0] == "agents":
+			request, err := admin.AgentsRequest(args)
+			if err != nil {
+				return err
+			}
+			method, params = request.Method, request.Params
+		case len(args) == 1 && args[0] == "pair":
+			method = "pair"
+		case len(args) == 1 && args[0] == "doctor":
+			method = "doctor"
+		case len(args) == 2 && args[0] == "devices" && args[1] == "list":
+			method = "devices.list"
+		case len(args) == 3 && args[0] == "devices" && args[1] == "revoke":
+			method = "devices.revoke"
+			params["device"] = args[2]
+		case len(args) == 2 && args[0] == "secrets" && args[1] == "rotate-vapid":
+			method = "secrets.rotate-vapid"
+		default:
+			return errors.New("unknown command")
+		}
+		out, e := admin.Call(ctx, *socket, admin.Request{Method: method, Params: params})
+		if e != nil {
+			return e
+		}
+		fmt.Println(string(out))
+		return nil
+	}
+	if len(args) != 1 {
+		return errors.New("unexpected arguments")
+	}
+	cfg := defaults()
+	if e := readSettings(*config, &cfg); e != nil {
+		return e
+	}
+	if *assets != "" {
+		cfg.Assets = *assets
+	}
+	if *coordDir != "" {
+		cfg.CoordDir = *coordDir
+	}
+	if *coord != "" {
+		cfg.Coordinator = *coord
+	}
+	if e := cfg.validate(); e != nil {
+		return e
+	}
+	db, e := store.Open(*dir)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	listener, e := listenHTTP(cfg.Listen)
+	if e != nil {
+		return e
+	}
+	defer listener.Close()
+	keys, e := secrets.Load(*dir)
+	if e != nil {
+		return e
+	}
+	authn := auth.New(db, keys)
+	registry := state.New(db)
+	binaries, e := coordinatorPaths(*dir, cfg.CoordDir, cfg.Coordinator)
+	if e != nil {
+		return e
+	}
+	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
+	agentChannel, e := channel.New(ctx, db, cfg.Channel)
+	if e != nil {
+		return e
+	}
+	channelService := channel.NewService(agentChannel, registry, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
+	manager.AgentSocket = channelService.Serve
+	manager.AgentGone = channelService.Gone
+	queue := sendq.New(db, registry, manager)
+	queue.Expiry = cfg.Expiry
+	queue.Limits = cfg.Limits
+	db.Retention = cfg.Retention
+	defer queue.Close()
+	if e = queue.Recover(ctx); e != nil {
+		return e
+	}
+	manager.OnReady = queue.StartReconcile
+	sender := &webpush.Sender{Key: keys.VAPID, Subject: cfg.PushSubject}
+	notifications := notify.New(db, registry, sender)
+	notifications.NeedsDelay = cfg.NeedsDelay
+	notifications.FinishedDelay = cfg.FinishedDelay
+	notifications.ReminderDelay = cfg.ReminderDelay
+	notifications.DownDelay = cfg.DownDelay
+	if e = notifications.PruneKeys(ctx); e != nil {
+		return e
+	}
+	if cfg.PushSubject == "" {
+		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
+	}
+	handler := &api.Server{Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	if cfg.Assets != "" {
+		handler.Assets = os.DirFS(cfg.Assets)
+	}
+	queue.OnFrame = handler.PublishFrame
+	defer handler.Close()
+	var listenAddress atomic.Value
+	address := listener.Addr().String()
+	if listener.Addr().Network() == "unix" {
+		address = "unix:" + address
+	}
+	listenAddress.Store(address)
+	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
+		switch r.Method {
+		case "agents.manage", "agents.unmanage":
+			return admin.Agents(ctx, registry, r)
+		case "pair":
+			code, e := authn.Mint(ctx)
+			return map[string]string{"code": code, "url": cfg.PublicURL}, e
+		case "devices.list":
+			return authn.Devices(ctx, "")
+		case "devices.revoke":
+			return map[string]bool{"ok": true}, authn.Revoke(ctx, r.Params["device"])
+		case "doctor":
+			return map[string]any{"hubId": keys.HubID, "listen": listenAddress.Load(), "tailscaleLogins": len(cfg.TailscaleLogins), "machines": registry.Machines(), "coordinatorIntegration": "v2 negotiated; amd64/arm64 selected on target"}, nil
+		case "secrets.rotate-vapid":
+			next := authn.Info()
+			key, e := secrets.Key()
+			if e != nil {
+				return nil, e
+			}
+			next.VAPID = key
+			if e = secrets.Save(*dir, &next); e != nil {
+				return nil, e
+			}
+			if e = notifications.RotateVAPID(ctx, key); e != nil {
+				return nil, e
+			}
+			authn.SetVAPID(key)
+			handler.Reconnect()
+			return map[string]string{"vapidKey": key.Pub}, nil
+		}
+		return nil, errors.New("unknown command")
+	})
+	if e != nil {
+		return e
+	}
+	defer adm.Close()
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 65 * time.Second, MaxHeaderBytes: 16 << 10}
+	bg, stop := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Add(3)
+	go func() { defer workers.Done(); manager.Run(bg) }()
+	go func() { defer workers.Done(); notifications.Run(bg) }()
+	go func() { defer workers.Done(); retention(bg, db, agentChannel) }()
+	defer func() { handler.Close(); queue.Close(); stop(); workers.Wait() }()
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Serve(listener) }()
+	select {
+	case <-ctx.Done():
+	case e = <-errCh:
+		if e != http.ErrServerClosed {
+			return e
+		}
+	}
+	handler.Close()
+	queue.Close()
+	stop()
+	shutdown, stopShutdown := context.WithTimeout(context.Background(), 12*time.Second)
+	defer stopShutdown()
+	return server.Shutdown(shutdown)
+}
+func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channel) {
+	minute := time.NewTicker(time.Minute)
+	defer minute.Stop()
+	hourly := time.NewTicker(time.Hour)
+	daily := time.NewTicker(24 * time.Hour)
+	defer hourly.Stop()
+	defer daily.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-minute.C:
+			_ = agentChannel.Sweep(ctx)
+			s.Checkpoint()
+		case now := <-hourly.C:
+			_ = agentChannel.Retain(ctx)
+			s.Retain(ctx, now)
+		case <-daily.C:
+			s.DB.ExecContext(ctx, "PRAGMA optimize")
+		}
+	}
+}

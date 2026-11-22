@@ -1,0 +1,7 @@
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>ignore</environment_context>"}]}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"exec1","input":"\n tools.exec_command({cmd:\"cat a.go\"})"}}
+{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec1","output":[{"type":"input_text","text":"duplicate output"},{"type":"input_text","text":"second block"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"item1","command":["/usr/bin/bash","-lc","cat a.go"],"parsed_cmd":[{"type":"read","path":"a.go"}],"exit_code":0,"status":"completed","aggregated_output":"source"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"item2","command":["false"],"parsed_cmd":[{"type":"unknown"}],"exit_code":1,"status":"failed","aggregated_output":"error"}}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"item3","status":"completed","stderr":"","changes":{"z.go":{"type":"update","move_path":"new.go","unified_diff":"@@ -1,2 +1 @@\n-a\n-b\n+c\n\\ No newline at end of file\n"},"a.go":{"type":"add","unified_diff":"@@ -0,0 +1 @@\n+new\n"}}}}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[],"encrypted_content":"private"}}

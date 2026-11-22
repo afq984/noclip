@@ -1,0 +1,58 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+js_library(
+    name = "csp",
+    srcs = ["csp.txt"],
+    visibility = ["//web:__pkg__"],
+)
+
+go_library(
+    name = "api",
+    srcs = [
+        "api.go",
+        "assets.go",
+        "outbound.go",
+        "streams.go",
+    ],
+    embedsrcs = ["csp.txt"],
+    importpath = "github.com/afq984/noclip/internal/hub/api",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/hub/auth",
+        "//internal/hub/notify",
+        "//internal/hub/sendq",
+        "//internal/hub/state",
+        "//internal/hub/store",
+        "@com_github_coder_websocket//:websocket",
+    ],
+)
+
+go_test(
+    name = "api_test",
+    srcs = [
+        "api_test.go",
+        "budget_test.go",
+        "verification_test.go",
+    ],
+    embed = [":api"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/hub/auth",
+        "//internal/hub/hubtest",
+        "//internal/hub/notify",
+        "//internal/hub/sendq",
+        "//internal/hub/state",
+        "//internal/hub/webpush",
+        "//internal/proto",
+        "//internal/testtranscript",
+        "//internal/transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/conv",
+        "@com_github_coder_websocket//:websocket",
+    ],
+)

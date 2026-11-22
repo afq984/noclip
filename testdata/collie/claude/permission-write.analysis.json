@@ -1,0 +1,61 @@
+{
+  "Stable": "c26839ca3c163387e740e9567b0e4dc9",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "permission",
+    "title": "Create file",
+    "subject": "──────────────────────────────────────────────────────────────────────────────────\n Create file\n docs/lab-notes.md\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n  1 # Lab Notes\n  2\n  3 This is a throwaway project used for screen captures.\n  4 It has no real application code, only sample files.\n  5 Changes here are safe to discard at any time.\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n Do you want to create lab-notes.md?",
+    "question": "Do you want to create lab-notes.md?",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Yes",
+        "role": "approve_once",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+        "role": "approve_always",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "No",
+        "role": "reject",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      }
+    ],
+    "footerKeys": [
+      "Escape"
+    ],
+    "hash": "6adbe7adc0e1d95a63ff69ca88f70563",
+    "exact": "4a4d71726f2c2ca4740ce4ea224d4eb1",
+    "rows": [
+      139,
+      156
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

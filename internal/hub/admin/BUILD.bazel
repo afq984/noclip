@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "admin",
+    srcs = ["admin.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/admin",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/hub",
+        "//internal/hub/state",
+        "//internal/hub/store",
+    ],
+)
+
+go_test(
+    name = "admin_test",
+    srcs = ["admin_test.go"],
+    deps = [
+        ":admin",
+        "//internal/hub",
+        "//internal/hub/hubtest",
+        "//internal/hub/state",
+    ],
+)

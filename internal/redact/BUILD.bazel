@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "redact",
+    srcs = [
+        "redact.go",
+        "screen.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/redact",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "redact_test",
+    srcs = ["redact_test.go"],
+    embed = [":redact"],
+)

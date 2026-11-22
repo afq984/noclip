@@ -1,0 +1,45 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//tools:ssh_test.bzl", "ssh_test")
+
+go_library(
+    name = "transport",
+    srcs = [
+        "stderr.go",
+        "transport.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/transport",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/proto",
+    ],
+)
+
+go_test(
+    name = "transport_test",
+    srcs = [
+        "selection_test.go",
+        "ssh_test.go",
+        "stderr_test.go",
+        "transport_test.go",
+        "v2_test.go",
+    ],
+    data = [
+        "//cmd/coord",
+        "@herdr_linux_amd64//file",
+    ],
+    embed = [":transport"],
+    env = {
+        "NOCLIP_COORD_BIN": "$(rootpath //cmd/coord:coord)",
+        "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
+    },
+    deps = [
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/proto",
+        "//internal/testherdr",
+    ],
+)
+
+# Keep an explicit opt-in target, sharing the test helpers with transport_test.
+ssh_test(name = "sshd_test")

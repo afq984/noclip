@@ -1,0 +1,512 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+	"log"
+	"time"
+)
+
+func randomNonce() string {
+	b := make([]byte, 32)
+	if _, e := rand.Read(b); e != nil {
+		panic("random source unavailable")
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+func (x *connection) conversation(t, id, m string, req map[string]json.RawMessage) {
+	key := get[string](req, "key")
+	watchKey := m + "\x00" + key
+	if t == "conv.close" {
+		x.mu.Lock()
+		if stop := x.watches[watchKey]; stop != nil {
+			stop()
+			delete(x.watches, watchKey)
+		}
+		x.mu.Unlock()
+		return
+	}
+	c, up := x.s.Coords.Get(m)
+	if !up {
+		x.err(id, "machine_unreachable")
+		return
+	}
+	params := map[string]any{"key": key}
+	method := "transcript.read"
+	replyType := "conv.page"
+	budget := get[map[string]int](req, "budget")
+	if budget == nil {
+		budget = map[string]int{}
+	}
+	if budget["bytes"] <= 0 || budget["bytes"] > 60<<10 {
+		budget["bytes"] = 60 << 10
+	}
+	if budget["turns"] <= 0 {
+		budget["turns"] = 3
+	}
+	params["budget"] = budget
+	if t == "conv.open" {
+		open := map[string]any{"key": key}
+		if parent, ok := req["parent"]; ok {
+			open["parent"] = parent
+			delete(open, "key")
+		}
+		for _, a := range x.s.State.All() {
+			if a.M == m && a.Conv != nil && a.Conv.Key == key {
+				open["terminal"] = a.Term
+				break
+			}
+		}
+		var opened map[string]json.RawMessage
+		if e := x.call(c, "transcript.open", open, &opened); e != nil {
+			x.err(id, "coordinator")
+			return
+		}
+		if stream := get[map[string]json.RawMessage](opened, "stream"); stream != nil {
+			key = get[string](stream, "key")
+			params["key"] = key
+			watchKey = m + "\x00" + key
+		}
+		params["mode"] = "tail"
+		if cursor, ok := req["cursor"]; ok {
+			params["mode"] = "since"
+			params["cursor"] = cursor
+		}
+	} else if t == "conv.more" {
+		params["mode"] = "since"
+		params["cursor"] = req["cursor"]
+	} else if t == "conv.before" {
+		params["mode"] = "before"
+		params["before"] = req["before"]
+	} else {
+		method = "transcript.fetch"
+		replyType = "conv.text"
+		params["handle"] = req["handle"]
+		params["offset"] = get[int](req, "offset")
+		limit := get[int](req, "limit")
+		if limit <= 0 || limit > 18<<10 {
+			limit = 18 << 10
+		}
+		params["limit"] = limit
+	}
+	// Measure exactly the fields convReply adds, including JSON escaping.
+	envelope := convEnvelopeBytes(id, m, key, replyType)
+	if replyType == "conv.text" {
+		params["envelopeBytes"] = envelope
+	} else {
+		budget["envelopeBytes"] = envelope
+		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
+	}
+	var page map[string]json.RawMessage
+	if e := x.call(c, method, params, &page); e != nil {
+		x.err(id, "coordinator")
+		return
+	}
+	if !x.convReply(id, m, key, replyType, page) {
+		return
+	}
+	if replyType == "conv.page" && !get[bool](page, "more") && t != "conv.before" {
+		x.watchConversation(c, m, key, watchKey, page["cursor"])
+	}
+}
+
+// Merging a nonempty JSON object with these fields adds len(envelope)-1 bytes.
+func convEnvelopeBytes(id, m, key, t string) int {
+	envelope := map[string]string{"t": t, "m": m, "key": key}
+	if id != "" {
+		envelope["re"] = id
+	}
+	b, _ := json.Marshal(envelope)
+	return len(b) - 1
+}
+
+func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMessage) bool {
+	page["t"], _ = json.Marshal(t)
+	page["m"], _ = json.Marshal(m)
+	page["key"], _ = json.Marshal(key)
+	if id != "" {
+		page["re"], _ = json.Marshal(id)
+	}
+	b, _ := json.Marshal(page)
+	limit := 64 << 10
+	if t == "conv.text" {
+		limit = 20 << 10
+	}
+	if len(b) > limit {
+		log.Printf("conversation reply exceeds frame limit: type=%s bytes=%d limit=%d", t, len(b), limit)
+		x.err(id, "too_large")
+		return false
+	}
+	x.out.push(page, 2)
+	return true
+}
+func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
+	x.mu.Lock()
+	if stop := x.watches[watchKey]; stop != nil {
+		stop()
+		delete(x.watches, watchKey)
+	}
+	for i, k := range x.order {
+		if k == watchKey {
+			x.order = append(x.order[:i], x.order[i+1:]...)
+			break
+		}
+	}
+	if len(x.watches) >= 8 {
+		for len(x.order) > 0 {
+			old := x.order[0]
+			x.order = x.order[1:]
+			if stop := x.watches[old]; stop != nil {
+				stop()
+				delete(x.watches, old)
+				break
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(x.ctx)
+	x.watches[watchKey] = cancel
+	x.order = append(x.order, watchKey)
+	x.mu.Unlock()
+	go func() {
+		stream, e := c.Watch(ctx, "transcript.watch", map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-convEnvelopeBytes("", m, key, "conv.events")), "turns": 3, "envelopeBytes": convEnvelopeBytes("", m, key, "conv.events")}})
+		if e != nil {
+			x.err("", "coordinator")
+			return
+		}
+		defer stream.Close()
+		pages := make(chan map[string]json.RawMessage, 1)
+		go func() {
+			defer close(pages)
+			for {
+				raw, e := stream.Recv(ctx)
+				if e != nil {
+					return
+				}
+				var page map[string]json.RawMessage
+				if json.Unmarshal(raw, &page) != nil {
+					return
+				}
+				select {
+				case pages <- page:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		var pending map[string]json.RawMessage
+		flush := func() {
+			if pending != nil {
+				x.convReply("", m, key, "conv.events", pending)
+				pending = nil
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				flush()
+			case page, ok := <-pages:
+				if !ok {
+					flush()
+					return
+				}
+				if _, reset := page["reset"]; reset {
+					flush()
+					x.convReply("", m, key, "conv.page", page)
+					continue
+				}
+				if get[string](page, "type") == "moved" || get[string](page, "t") == "moved" {
+					flush()
+					to := get[string](page, "to")
+					if to == "" {
+						to = get[string](page, "key")
+					}
+					page["to"], _ = json.Marshal(to)
+					delete(page, "type")
+					x.convReply("", m, key, "conv.moved", page)
+					continue
+				}
+				if pending == nil {
+					pending = page
+					continue
+				}
+				var old, newEvents []json.RawMessage
+				json.Unmarshal(pending["events"], &old)
+				json.Unmarshal(page["events"], &newEvents)
+				events, _ := json.Marshal(append(old, newEvents...))
+				candidate := map[string]json.RawMessage{}
+				for k, v := range page {
+					candidate[k] = v
+				}
+				candidate["events"] = events
+				candidate["start"] = pending["start"]
+				candidate["fromStart"] = pending["fromStart"]
+				oldAgents := get[map[string]json.RawMessage](pending, "agents")
+				newAgents := get[map[string]json.RawMessage](page, "agents")
+				if len(oldAgents)+len(newAgents) > 0 {
+					merged := map[string]json.RawMessage{}
+					for k, v := range oldAgents {
+						merged[k] = v
+					}
+					for k, v := range newAgents {
+						merged[k] = v
+					}
+					candidate["agents"], _ = json.Marshal(merged)
+				}
+				raw, _ := json.Marshal(candidate)
+				if len(raw)+convEnvelopeBytes("", m, key, "conv.events") > 64<<10 {
+					flush()
+					pending = page
+				} else {
+					pending = candidate
+				}
+			}
+		}
+	}()
+}
+
+type screenViewer struct {
+	x        *connection
+	rate     time.Duration
+	last     time.Time
+	full     bool
+	lastHash string
+}
+type screenWatch struct {
+	m, t    string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	changed chan struct{}
+	viewers map[string]*screenViewer
+	last    *hub.Frame
+}
+
+func (x *connection) screenView(m, t string, on bool, rate string) {
+	k := m + "\x00" + t
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if stop := x.screenStops[k]; stop != nil {
+		stop()
+		delete(x.screenStops, k)
+	}
+	if !on {
+		x.out.dropScreen(k)
+		return
+	}
+	d := time.Second
+	if rate == "slow" {
+		d = 3 * time.Second
+	}
+	s := x.s
+	s.screensMu.Lock()
+	if s.screens == nil {
+		s.screens = map[string]*screenWatch{}
+	}
+	w := s.screens[k]
+	if w == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		w = &screenWatch{m: m, t: t, ctx: ctx, cancel: cancel, changed: make(chan struct{}, 1), viewers: map[string]*screenViewer{}}
+		s.screens[k] = w
+		go s.runScreen(w)
+	}
+	v := &screenViewer{x: x, rate: d, full: true}
+	w.viewers[x.id] = v
+	if w.last != nil {
+		x.out.screen(m, t, *w.last, true, "")
+		v.last = time.Now()
+		v.lastHash = w.last.Hash
+		v.full = false
+	}
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+	s.screensMu.Unlock()
+	x.screenStops[k] = func() {
+		s.screensMu.Lock()
+		delete(w.viewers, x.id)
+		select {
+		case w.changed <- struct{}{}:
+		default:
+		}
+		s.screensMu.Unlock()
+		go func() {
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-w.ctx.Done():
+				return
+			case <-timer.C:
+			}
+			s.screensMu.Lock()
+			if len(w.viewers) == 0 && s.screens[k] == w {
+				w.cancel()
+				delete(s.screens, k)
+			}
+			s.screensMu.Unlock()
+		}()
+	}
+}
+func (s *Server) screenInterval(w *screenWatch) time.Duration {
+	s.screensMu.Lock()
+	defer s.screensMu.Unlock()
+	interval := 3 * time.Second
+	for _, v := range w.viewers {
+		interval = min(interval, v.rate)
+	}
+	return interval
+}
+func (s *Server) runScreen(w *screenWatch) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		interval := s.screenInterval(w)
+		c, up := s.Coords.Get(w.m)
+		if !up {
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-w.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
+		}
+		ctx, cancel := context.WithCancel(w.ctx)
+		stream, e := c.Watch(ctx, "screen.watch", coordapi.ScreenWatchParams{Terminal: w.t, IntervalMS: int(interval.Milliseconds())})
+		if e != nil {
+			cancel()
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-w.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
+		}
+		frames := make(chan hub.Frame, 1)
+		go func() {
+			defer close(frames)
+			for {
+				raw, e := stream.Recv(ctx)
+				if e != nil {
+					return
+				}
+				var rawFrame coordapi.CFrame
+				if json.Unmarshal(raw, &rawFrame) != nil {
+					return
+				}
+				select {
+				case frames <- hub.FrameFromCoordinator(rawFrame):
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	loop:
+		for {
+			select {
+			case <-w.ctx.Done():
+				cancel()
+				stream.Close()
+				return
+			case <-ticker.C:
+				s.flushScreen(w)
+			case <-w.changed:
+				if s.screenInterval(w) != interval {
+					break loop
+				}
+			case f, ok := <-frames:
+				if !ok {
+					break loop
+				}
+				f.Rev = s.stampFrame(w.m, w.t, f.Hash)
+				s.screensMu.Lock()
+				w.last = &f
+				s.screensMu.Unlock()
+				s.flushScreen(w)
+			}
+		}
+		cancel()
+		stream.Close()
+	}
+}
+func (s *Server) flushScreen(w *screenWatch) {
+	s.screensMu.Lock()
+	defer s.screensMu.Unlock()
+	if w.last == nil {
+		return
+	}
+	now := time.Now()
+	for _, v := range w.viewers {
+		if (v.lastHash != w.last.Hash && now.Sub(v.last) >= v.rate) || v.full {
+			v.x.out.screen(w.m, w.t, *w.last, v.full, "")
+			v.full = false
+			v.last = now
+			v.lastHash = w.last.Hash
+		}
+	}
+}
+func (s *Server) stampFrame(m, t, hash string) int64 {
+	s.screensMu.Lock()
+	defer s.screensMu.Unlock()
+	return s.stampLocked(m+"\x00"+t, hash)
+}
+func (s *Server) stampLocked(k, hash string) int64 {
+	if s.frameRevs == nil {
+		s.frameRevs = map[string]int64{}
+		s.frameHashes = map[string]string{}
+	}
+	if s.frameRevs[k] == 0 || s.frameHashes[k] != hash {
+		s.frameRevs[k]++
+		s.frameHashes[k] = hash
+	}
+	return s.frameRevs[k]
+}
+func (s *Server) PublishFrame(m, t string, f hub.Frame) int64 {
+	s.screensMu.Lock()
+	defer s.screensMu.Unlock()
+	k := m + "\x00" + t
+	f.Rev = s.stampLocked(k, f.Hash)
+	if w := s.screens[k]; w != nil {
+		w.last = &f
+		for _, v := range w.viewers {
+			v.x.out.screen(m, t, f, true, "")
+			v.last = time.Now()
+			v.lastHash = f.Hash
+			v.full = false
+		}
+	}
+	return f.Rev
+}
+func (s *Server) Close() {
+	s.connMu.Lock()
+	s.closed = true
+	for c, cancel := range s.conns {
+		cancel()
+		c.CloseNow()
+	}
+	s.connMu.Unlock()
+	s.connWG.Wait()
+	s.screensMu.Lock()
+	for _, w := range s.screens {
+		w.cancel()
+	}
+	s.screens = nil
+	s.screensMu.Unlock()
+}
+func (s *Server) Reconnect() {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	for c := range s.conns {
+		go c.Close(1012, "hub signing key changed")
+	}
+}

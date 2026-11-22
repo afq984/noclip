@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "webpush",
+    srcs = ["webpush.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/webpush",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/hub/secrets"],
+)
+
+go_test(
+    name = "webpush_test",
+    srcs = ["webpush_test.go"],
+    embed = [":webpush"],
+    deps = ["//internal/hub/secrets"],
+)

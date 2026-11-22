@@ -1,0 +1,3 @@
+{"type":"user","message":{"content":"\n\n<pasted_content id=\"6100\">\nline one\nline two\n</pasted_content id=\"6100\">\n"}}
+{"type":"user","message":{"content":"before\n<pasted_content id=\"a\">\npaste\n</pasted_content>\nafter"}}
+{"type":"user","message":{"content":"<pasted_content id=\"a\">\nkeep\n</pasted_content id=\"b\">"}}

@@ -1,0 +1,154 @@
+{
+  "cursor": "c2:c2eca742:0123456789abcdef:codex2:identity1:1402:23473b36",
+  "events": [
+    {
+      "callId": "exec1",
+      "id": "161:0",
+      "kind": "call",
+      "name": "exec",
+      "quiet": true,
+      "title": "tools.exec_command({cmd:\"cat a.go\"})",
+      "tool": "other"
+    },
+    {
+      "callId": "exec1",
+      "id": "308:0",
+      "kind": "result",
+      "lines": 2,
+      "more": {
+        "bytes": 29,
+        "lines": 2,
+        "h": "c2eca742:0123456789abcdef:308:0/text"
+      },
+      "status": "ok",
+      "text": ""
+    },
+    {
+      "callId": "item1",
+      "command": {
+        "text": "cat a.go"
+      },
+      "id": "499:0",
+      "kind": "call",
+      "name": "exec_command",
+      "path": "a.go",
+      "title": "cat a.go",
+      "tool": "read"
+    },
+    {
+      "callId": "item1",
+      "exit": 0,
+      "id": "499:1",
+      "kind": "result",
+      "lines": 1,
+      "status": "ok",
+      "text": "source"
+    },
+    {
+      "callId": "item2",
+      "command": {
+        "text": "false"
+      },
+      "id": "758:0",
+      "kind": "call",
+      "name": "exec_command",
+      "title": "false",
+      "tool": "exec"
+    },
+    {
+      "callId": "item2",
+      "exit": 1,
+      "id": "758:1",
+      "kind": "result",
+      "lines": 1,
+      "status": "error",
+      "text": "error"
+    },
+    {
+      "callId": "item3",
+      "diff": {
+        "files": [
+          {
+            "path": "a.go",
+            "op": "add",
+            "added": 1,
+            "removed": 0,
+            "hunks": [
+              {
+                "old": [
+                  0,
+                  0
+                ],
+                "new": [
+                  1,
+                  1
+                ],
+                "lines": [
+                  "+new"
+                ]
+              }
+            ]
+          },
+          {
+            "path": "z.go",
+            "moveTo": "new.go",
+            "op": "move",
+            "added": 1,
+            "removed": 2,
+            "hunks": [
+              {
+                "old": [
+                  1,
+                  2
+                ],
+                "new": [
+                  1,
+                  1
+                ],
+                "lines": [
+                  "-a",
+                  "-b",
+                  "+c"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "id": "977:0",
+      "kind": "call",
+      "name": "apply_patch",
+      "path": "a.go",
+      "title": "a.go",
+      "tool": "edit"
+    },
+    {
+      "callId": "item3",
+      "id": "977:1",
+      "kind": "result",
+      "lines": 0,
+      "status": "ok",
+      "text": ""
+    },
+    {
+      "hidden": true,
+      "id": "1303:0",
+      "kind": "thinking",
+      "text": ""
+    }
+  ],
+  "fromStart": true,
+  "key": "codex/fixture",
+  "liveness": {
+    "state": "live"
+  },
+  "m": "local",
+  "more": false,
+  "start": "c2eca742:0123456789abcdef:0",
+  "stream": {
+    "gen": "0123456789abcdef",
+    "key": "codex/fixture",
+    "pv": "codex2",
+    "rv": "identity1"
+  }
+}

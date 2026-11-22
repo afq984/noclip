@@ -1,0 +1,65 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("//tools/web:defs.bzl", "web_test")
+
+package(default_visibility = ["//visibility:public"])
+
+npm_link_all_packages(name = "node_modules")
+
+exports_files([
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+])
+
+js_library(
+    name = "sources",
+    srcs = glob(
+        [
+            "scripts/**",
+            "shared/**",
+            "acceptance/**",
+            "*.json",
+            "*.ts",
+            ".prettierignore",
+        ],
+        exclude = ["node_modules/**"],
+    ),
+    deps = [
+        "//web/client:sources",
+        "//web/lit:sources",
+    ],
+)
+
+js_library(
+    name = "lockfiles",
+    srcs = [
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+    ],
+)
+
+web_test(
+    name = "typecheck_test",
+    mode = "typecheck",
+)
+
+web_test(
+    name = "unit_test",
+    mode = "unit",
+)
+
+web_test(
+    name = "server_test",
+    mode = "server",
+)
+
+web_test(
+    name = "acceptance_test",
+    dist = "//web/lit:dist",
+    mode = "acceptance",
+)

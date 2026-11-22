@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"AskUserQuestion","input":{"questions":[{"header":"Pick","question":"Which fruit?","multiSelect":true,"options":[{"label":"Apple","description":"red"},"Pear"]}]}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"answered"}]},"toolUseResult":{"answers":{"Which fruit?":"Apple, Pear","Other?":"raw answer"}}}

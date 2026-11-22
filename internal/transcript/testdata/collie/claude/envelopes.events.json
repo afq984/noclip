@@ -1,0 +1,4 @@
+{"id":"174:0","kind":"user","source":"command","text":"/compact now"}
+{"code":"command-output","id":"284:0","kind":"notice","text":"ok"}
+{"id":"391:0","kind":"user","source":"prompt","text":"human"}
+{"id":"498:0","kind":"user","source":"system","text":"system prompt"}

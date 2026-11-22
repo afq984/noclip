@@ -1,0 +1,556 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+import agents from "../shared/fixtures/agents.json" with { type: "json" };
+import claude from "../shared/fixtures/claude.json" with { type: "json" };
+const boot = async (page: Page, path = "/") => {
+  await page.goto(`${path}${path.includes("?") ? "&" : "?"}mock=1`);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+};
+async function control(
+  page: Page,
+  action:
+    "online" | "advance" | "tick" | "stalePrompt" | "replaceAsk" | "raceAsk",
+  arg?: boolean | number,
+) {
+  await page.evaluate(
+    ({ action, arg }) => {
+      const hub = window.__mockHub!;
+      if (action === "online") hub.online(arg as boolean);
+      else if (action === "tick") hub.tick(arg as number);
+      else hub[action]();
+    },
+    { action, arg },
+  );
+}
+async function sends(page: Page) {
+  return page.evaluate(() => window.__mockHub!.inspect().sends);
+}
+async function compose(page: Page, text = "run tests") {
+  await page.getByTestId("composer-input").fill(text);
+  await page.getByTestId("composer-send").click();
+}
+const open = (page: Page, term = "claude", m = "local") =>
+  boot(page, `/a/${m}/${term}`);
+
+test("agents keep machine and pane order; needs-you is longest-wait-first", async ({
+  page,
+}) => {
+  await boot(page);
+  await expect(page.getByTestId("machine-group")).toHaveCount(3);
+  expect(
+    await page
+      .getByTestId("machine-group")
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-machine"))),
+  ).toEqual(agents.machines.map((m) => m.m));
+  for (const m of agents.machines) {
+    const group = page.getByTestId("machine-group").filter({
+      has: page.locator(
+        `[data-testid="machine-heading"][data-machine="${m.m}"]`,
+      ),
+    });
+    expect(
+      await group
+        .getByTestId("agent-row")
+        .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-agent"))),
+    ).toEqual(
+      agents.agents
+        .filter((a) => a.m === m.m && !("managed" in a))
+        .map((a) => `${a.m}/${a.term}`),
+    );
+  }
+  const needs = agents.agents
+    .filter((a) => a.status === "blocked" && !("managed" in a))
+    .sort((a, b) => a.since - b.since)
+    .map((a) => `${a.m}/${a.term}`);
+  expect(
+    await page
+      .getByTestId("needs-you")
+      .getByTestId("agent-row")
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-agent"))),
+  ).toEqual(needs);
+});
+test("opening a conversation loads its real parser events", async ({
+  page,
+}) => {
+  await boot(page);
+  await page
+    .getByTestId("machine-group")
+    .getByTestId("agent-row")
+    .filter({ hasText: "claude" })
+    .click();
+  await expect(page).toHaveURL(/\/a\/local\/claude/);
+  await expect(page.getByTestId("conversation")).toHaveAttribute(
+    "data-agent",
+    "local/claude",
+  );
+  await expect(page.getByTestId("transcript")).toHaveAttribute("role", "log");
+  await expect(
+    page.getByTestId("event").filter({ hasText: "hello back" }),
+  ).toBeVisible();
+});
+test("each event kind has a display surface, including non-speech records", async ({
+  page,
+}) => {
+  await open(page);
+  for (const kind of new Set(claude.events.map((e) => e.kind)))
+    await expect(
+      page.locator(`[data-testid="event"][data-kind="${kind}"]`).first(),
+    ).toBeAttached();
+  await expect(
+    page.getByTestId("event").filter({ hasText: "Unsupported record" }).first(),
+  ).toBeAttached();
+  await expect(page.getByTestId("diff").first()).toBeAttached();
+  await expect(page.getByTestId("subagent").first()).toBeAttached();
+  await expect(page.getByTestId("thinking").first()).toBeAttached();
+});
+test("tool disclosure expands and collapses without losing content", async ({
+  page,
+}) => {
+  await open(page);
+  const event = page.locator("[data-testid=event][data-kind=call]").first();
+  const button = event.getByTestId("tool-toggle");
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(event.getByTestId("tool-body")).toBeHidden();
+  const folded = event.locator(
+    "xpath=ancestor::details[contains(@class,'folded-steps')]",
+  );
+  if (await folded.count()) await folded.locator(":scope > summary").click();
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(event.getByTestId("tool-body")).toBeVisible();
+  await button.click();
+  await expect(event.getByTestId("tool-body")).toBeHidden();
+});
+test("jump to latest resumes following the long transcript", async ({
+  page,
+}) => {
+  await boot(page, "/a/local/claude?scenario=long");
+  const log = page.getByTestId("transcript");
+  await expect(log).toHaveAttribute("data-event-count", "2000");
+  await log.evaluate((el) => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect(page.getByTestId("jump-latest")).toBeVisible();
+  await page.getByTestId("jump-latest").click();
+  await expect
+    .poll(() =>
+      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+    )
+    .toBeLessThanOrEqual(48);
+});
+test("composer echoes locally and reconciles a single delivered prompt", async ({
+  page,
+}) => {
+  await open(page);
+  await compose(page, "unique local echo");
+  await expect(page.getByTestId("composer-input")).toHaveValue("");
+  await expect(page.getByTestId("pending-message")).toHaveCount(0);
+  await expect(
+    page.getByTestId("event").filter({ hasText: "unique local echo" }),
+  ).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const rows = await sends(page);
+      return rows[0]?.state.state === "done" && rows[0].state.outcome;
+    })
+    .toBe("delivered");
+});
+test("working agent queues the send until the turn settles", async ({
+  page,
+}) => {
+  await open(page, "live");
+  await expect(page.getByTestId("composer-send")).toHaveText("Queue");
+  await compose(page);
+  await expect(page.getByTestId("pending-message")).toHaveAttribute(
+    "data-state",
+    "queued",
+  );
+  await control(page, "advance");
+  await control(page, "advance");
+  await control(page, "advance");
+  await expect
+    .poll(async () => {
+      const row = (await sends(page))[0];
+      return row?.state.state === "done" && row.state.outcome;
+    })
+    .toBe("delivered");
+});
+test("stale aim refuses, keeps text, and only a fresh tap recovers", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByTestId("composer-input").fill("keep this text");
+  await control(page, "stalePrompt");
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("send-refusal")).toContainText("Not sent");
+  await expect(page.getByTestId("send-refusal")).toHaveAttribute(
+    "data-reason",
+    "conversation_moved",
+  );
+  await expect(page.getByTestId("pending-message")).toContainText(
+    "keep this text",
+  );
+  await control(page, "stalePrompt");
+  await page.getByTestId("send-anyway").click();
+  await expect
+    .poll(async () => {
+      const rows = await sends(page);
+      return rows[1]?.state.state === "done" && rows[1].state.outcome;
+    })
+    .toBe("delivered");
+  expect((await sends(page)).length).toBe(2);
+});
+test("permission-widening choice selects then Send confirms", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  const option = page
+    .getByTestId("ask-option")
+    .filter({ hasText: "don't ask again" });
+  await option.click();
+  expect((await sends(page)).length).toBe(0);
+  await expect(option).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("ask-send").click();
+  await expect
+    .poll(async () => {
+      const row = (await sends(page))[0];
+      return row?.state.state === "done" && row.state.outcome;
+    })
+    .toBe("delivered");
+  await expect(page.getByTestId("ask-receipt")).toContainText(
+    "don't ask again",
+  );
+});
+for (const [term, label] of [
+  ["question", "Astro"],
+  ["approval", "Approve once"],
+] as const) {
+  test(`${term} Ask selects an ordinary option then sends`, async ({
+    page,
+  }) => {
+    await open(page, term, "devbox");
+    await page.getByTestId("ask-option").filter({ hasText: label }).click();
+    expect(await sends(page)).toHaveLength(0);
+    await page.getByTestId("ask-send").click();
+    await expect(page.getByTestId("ask-receipt")).toContainText(label);
+    expect((await sends(page)).length).toBe(1);
+  });
+}
+
+test("stale Ask loses to another device and cannot answer twice", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await page.getByTestId("composer-input").fill("draft survives");
+  await control(page, "online", false);
+  await control(page, "raceAsk");
+  await page
+    .getByTestId("ask-option")
+    .filter({ hasText: "Yes", hasNotText: "don't" })
+    .first()
+    .click();
+  await page.getByTestId("ask-send").click();
+  await control(page, "online", true);
+  await expect
+    .poll(async () => {
+      const rows = await sends(page);
+      return (
+        rows.find((r) => r.device === "dev_phone")?.state.state === "done" &&
+        (
+          rows.find((r) => r.device === "dev_phone")!.state as {
+            reason?: string;
+          }
+        ).reason
+      );
+    })
+    .toBe("dialog_gone");
+  await expect(page.getByTestId("ask-receipt")).toContainText("Work laptop");
+  await expect(page.getByTestId("composer-input")).toHaveValue(
+    "draft survives",
+  );
+});
+test("offline text is held locally then resent once with its original rid", async ({
+  page,
+}) => {
+  await open(page);
+  await control(page, "online", false);
+  await expect(page.getByTestId("connection-state")).toContainText("Offline");
+  await compose(page, "held offline");
+  await expect(page.getByTestId("pending-message")).toHaveAttribute(
+    "data-state",
+    "held",
+  );
+  expect((await sends(page)).length).toBe(0);
+  const rid = await page
+    .getByTestId("pending-message")
+    .getAttribute("data-rid");
+  await control(page, "online", true);
+  await expect
+    .poll(async () => {
+      const rows = await sends(page);
+      return rows[0]?.state.state === "done" && rows[0].state.outcome;
+    })
+    .toBe("delivered");
+  expect((await sends(page))[0]!.request.rid).toBe(rid);
+});
+test("screen toggle renders styled runs and stops viewing when hidden", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await page.getByTestId("view-screen").click();
+  await expect(page.getByTestId("screen")).toBeVisible();
+  await expect(page.getByTestId("screen-run").first()).toContainText("Bash");
+  await expect(page.getByTestId("screen")).toHaveAttribute(
+    "data-hash",
+    /^[0-9a-f]{32}$/,
+  );
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().viewingScreens),
+  ).toContainEqual({ device: "dev_phone", agent: "devbox/permission" });
+  await page.getByTestId("view-screen").click();
+  await expect(page.getByTestId("screen")).toBeHidden();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().viewingScreens),
+  ).toEqual([]);
+});
+test("notification URL lands on the agent and Back returns to Agents", async ({
+  page,
+}) => {
+  await boot(page, "/a/devbox/permission?s=fixture&turn=42");
+  await expect(page.getByTestId("conversation")).toHaveAttribute(
+    "data-agent",
+    "devbox/permission",
+  );
+  await expect(page.getByTestId("ask-card")).toBeVisible();
+  await page.getByTestId("back-agents").click();
+  await expect(page.getByTestId("agents-list")).toBeVisible();
+  await expect(page).toHaveURL(/\/\?mock=1$/);
+});
+
+for (const label of [
+  "Yes, allow all edits during this session (shift+tab)",
+  "Yes, allow reading from Downloads/ during this session",
+  "Yes, and auto-accept edits",
+  "Yes, and bypass permissions",
+])
+  test(`widening role uses select then Send: ${label}`, async ({ page }) => {
+    const snapshot = structuredClone(agents);
+    const ask = snapshot.agents.find(
+      (a) => a.term === "permission" && a.m === "devbox",
+    )!.ask!;
+    ask.options.find((o) => o.role === "approve_always")!.label = label;
+    await page.route("**/fixtures/agents.json", (route) =>
+      route.fulfill({ json: snapshot }),
+    );
+    await open(page, "permission", "devbox");
+    const option = page.getByTestId("ask-option").filter({ hasText: label });
+    await option.click();
+    expect((await sends(page)).length).toBe(0);
+    await expect(option).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("ask-send").click();
+    await expect.poll(async () => (await sends(page)).length).toBe(1);
+  });
+
+test("Ask change notice never flashes on first render, navigation or reload", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  const notice = page.getByText("The prompt changed. Nothing was pressed.", {
+    exact: true,
+  });
+  await expect(notice).toHaveCount(0);
+  await page.getByTestId("back-agents").click();
+  await page
+    .locator('[data-testid="machine-group"] [data-agent="devbox/question"]')
+    .click();
+  await expect(page.getByTestId("ask-card")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("ask-card")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("a dialog replaced while shown flashes the prompt changed notice", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  const before = await page.getByTestId("ask-card").getAttribute("data-dialog");
+  await control(page, "replaceAsk");
+  await expect(page.getByTestId("ask-card")).not.toHaveAttribute(
+    "data-dialog",
+    before!,
+  );
+  await expect(
+    page.getByText("The prompt changed. Nothing was pressed.", { exact: true }),
+  ).toBeVisible();
+  expect(await sends(page)).toHaveLength(0);
+});
+
+test("Ask keyboard selects only within the card and Enter sends", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  await page.getByTestId("composer-input").press("1");
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  await page.getByTestId("ask-option").first().focus();
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("ask-option").nth(1)).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  expect(await sends(page)).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await sends(page)).length).toBe(1);
+});
+
+test("a changed dialog clears the selection and disables Send", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await page.getByTestId("ask-option").first().click();
+  await control(page, "replaceAsk");
+  await expect(page.getByTestId("ask-option").first()).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  expect(await sends(page)).toHaveLength(0);
+});
+
+for (const wizard of [false, true]) {
+  test(`typed Ask sends text with phone action key, wizard=${wizard}`, async ({
+    page,
+  }) => {
+    if (wizard) {
+      const snapshot = structuredClone(agents);
+      (
+        snapshot.agents.find((a) => a.term === "question")!.ask! as unknown as {
+          multi: number[];
+        }
+      ).multi = [1, 2];
+      await page.route("**/fixtures/agents.json", (route) =>
+        route.fulfill({ json: snapshot }),
+      );
+    }
+    await open(page, "question", "devbox");
+    await page
+      .getByTestId("ask-option")
+      .filter({ hasText: "Type an answer" })
+      .click();
+    const field = page.getByTestId("ask-text");
+    await expect(field).toHaveAttribute("enterkeyhint", "send");
+    await expect(page.getByTestId("ask-send")).toBeDisabled();
+    await field.fill("My own answer 2");
+    await field.press("Enter");
+    await expect(page.getByTestId("ask-receipt")).toContainText(
+      "You typed an answer",
+    );
+    const rows = await sends(page);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.request.payload).toEqual({
+      option: "3",
+      text: "My own answer 2",
+    });
+  });
+}
+
+for (const reason of [
+  "answer_field_busy",
+  "answer_not_focused",
+  "answer_not_cleared",
+  "answer_not_echoed",
+  "answer_not_visible",
+] as const) {
+  test(`typed Ask retains text and offers Screen after ${reason}`, async ({
+    page,
+  }) => {
+    await open(page, "question", "devbox");
+    await page.evaluate(
+      (reason) => window.__mockHub!.typedAnswerFailure(reason),
+      reason,
+    );
+    await page
+      .getByTestId("ask-option")
+      .filter({ hasText: "Type an answer" })
+      .click();
+    await page.getByTestId("ask-text").fill("Keep these words");
+    await page.getByTestId("ask-send").click();
+    await expect(page.locator("hub-ask [role=alert]")).toBeVisible();
+    await expect(page.getByTestId("ask-text")).toHaveValue("Keep these words");
+    await page
+      .getByTestId("ask-card")
+      .getByRole("button", { name: "Show screen" })
+      .click();
+    await expect(page.getByTestId("screen")).toBeVisible();
+  });
+}
+
+test("reload reconciles an old cached Ask without a changed-prompt flash", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await control(page, "replaceAsk");
+  await expect(page.getByTestId("ask-card")).toHaveAttribute(
+    "data-dialog",
+    /_next$/,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open("hub-lit-v1", 1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          const cached = await new Promise<{
+            agents: { term: string; ask?: { id: string } }[];
+          }>((resolve, reject) => {
+            const request = db
+              .transaction("data")
+              .objectStore("data")
+              .get("agents");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          return cached?.agents.find((a) => a.term === "permission")?.ask?.id;
+        } finally {
+          db.close();
+        }
+      }),
+    )
+    .toMatch(/_next$/);
+  await page.reload();
+  await expect(page.getByTestId("ask-card")).toHaveAttribute(
+    "data-dialog",
+    "dlg_permission",
+  );
+  await expect(
+    page.getByText("The prompt changed. Nothing was pressed.", { exact: true }),
+  ).toHaveCount(0);
+});
+
+test("typed Ask is held with text intact and one original rid until reconnect", async ({
+  page,
+}) => {
+  await open(page, "question", "devbox");
+  await control(page, "online", false);
+  await page
+    .getByTestId("ask-option")
+    .filter({ hasText: "Type an answer" })
+    .click();
+  await page.getByTestId("ask-text").fill("held answer");
+  await page.getByTestId("ask-send").click();
+  await expect(page.getByTestId("ask-send")).toContainText("Held");
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  await expect(page.getByTestId("ask-text")).toHaveValue("held answer");
+  expect(await sends(page)).toHaveLength(0);
+  await control(page, "online", true);
+  await expect(page.getByTestId("ask-receipt")).toContainText(
+    "You typed an answer",
+  );
+  expect(await sends(page)).toHaveLength(1);
+});

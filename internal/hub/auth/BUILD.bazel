@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "auth",
+    srcs = ["auth.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/auth",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/hub",
+        "//internal/hub/secrets",
+        "//internal/hub/store",
+    ],
+)
+
+go_test(
+    name = "auth_test",
+    srcs = ["auth_test.go"],
+    deps = [
+        ":auth",
+        "//internal/hub/hubtest",
+    ],
+)

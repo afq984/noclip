@@ -1,0 +1,130 @@
+# Frontend contract
+
+The Lit app uses `web/package.json` and its pinned lockfile. Source entry: `lit/main.ts`; HTML:
+`lit/index.html` with `<!-- APP -->` for the esbuild output tags. Import CSS from
+TypeScript. `lit/tsconfig.json` extends `../tsconfig.json`. The shared TS7 typecheck covers
+the app, shared types, and tests. `npm run typecheck` enforces `strict:true` and
+also runs strict lit-analyzer and the formatting check.
+Use Node ≥22.18. App unit tests are erasable TypeScript `.test.ts` or `.test.mjs`
+files, collected recursively by `npm --prefix web test` (Lit by default).
+Static PWA assets in `<app>/public/` are copied to dist after bundling.
+
+## Transport and deterministic controls
+
+With `?mock=1`, call `createMockTransport()` from `shared/mockhub.ts`; otherwise
+supply a real `Transport` with exactly the same message subscription/send path.
+Subscribe before `connect()`. Use `Session` with `mockAuth` for the mock and `realAuth` over `RealTransport` otherwise;
+Session owns hello/auth and welcome/resume. Open conversations with `conv.open`. The mock skips
+signature verification; the app uses its usual connection and send stores.
+Serve `/fixtures/*.json` unchanged; the shared build copies them to dist. They
+are fetched only in mock mode. `?scenario=long&mock=1` on `/a/local/claude` opens
+`claude/long`, all 2,000 events, for scroll and rendering tests.
+
+The shared factory exposes `window.__mockHub` in mock mode, with `online(bool)`,
+`advance()`, `tick(ms)`, `stalePrompt()`, `replaceAsk()`, `raceAsk()`, `inspect()`.
+Tests invoke these controls, and the app renders the resulting state.
+`advance` drives `local/live`: working → blocked → done (three calls).
+`stalePrompt` inserts a foreign prompt before its watch notification is published,
+simulating a send racing unseen state. The current aim is refused; recovery
+creates a fresh rid and aim from the refusal detail or a refreshed conversation.
+`raceAsk` answers on a second device sharing the hub.
+`typedAnswerFailure(reason?)` injects a typed-answer refusal or clears it;
+`answer_not_cleared`, `answer_not_echoed` and `answer_not_settled` model an unconfirmed/spent
+episode. Mock typed-field geometry is 60 columns; unreadable text refuses before spending.
+Mock question wizards with `multi:[i,n]` advance to the next step on delivery.
+`holdAskResults(true/false)` holds/releases final Ask results to test out-of-order
+wizard updates without changing the normal transport or component state path.
+Offline holds stay in the client until reconnect; preserve the original rid/aim.
+`inspect().sends` includes device, request and latest server state;
+`inspect().viewingScreens` exposes active server subscriptions.
+The test suite creates a fresh page/hub per test; it never relies on test order.
+
+## DOM surface
+
+Use `data-testid` below exactly. IDs are repeatable where rows are repeated.
+All must be discoverable with Playwright locators (open shadow roots are fine).
+Agent/event text is rendered via text bindings, never HTML insertion.
+
+| Test ID | Element / required attributes and behavior |
+|---|---|
+| app-ready | Visible after transport and route setup (including direct URLs) |
+| agents-list | Root of list route `/` |
+| needs-you | Unmanaged blocked rows, oldest `since` first; separate from machine rows |
+| machine-group | One per fixture machine, fixture order; `data-machine=m` |
+| managed-group | One section after machine groups when any Agent has `managed`; same heading/rows, `Managed · n`, note `k working` or empty; folded by default via reserved `folded.managed` |
+| machine-heading | Heading in group; `data-machine=m` |
+| agent-row | Clickable; `data-agent=m/term`; pane order within group; name shown |
+| conversation | Root; `data-agent=m/term` |
+| back-agents | Returns to `/?mock=1`, including from direct notification URLs |
+| transcript | Scroll container, `role=log`, `data-event-count` counts loaded events, including virtualized ones |
+| event | Displayed record; `data-event-id`, `data-kind`; append-only ID order |
+| tool-toggle | Disclosure button inside its call event; `aria-expanded=true/false` |
+| tool-body | In the same call event; visible only when expanded |
+| diff, subagent, thinking | Rendered surfaces for those fields/types; may be collapsed |
+| jump-latest | Visible when >48px from end; click jumps within 48px and follows |
+| composer-input | Textarea, always rendered for a live agent; send clears only after local outbox accepts text |
+| composer-send | 44 px icon button; text content is the visually hidden word Send / Queue / Hold / Type |
+| pending-message | Retained text, `data-rid`, `data-state=held/sending/queued/done`; echo reconciles to one event |
+| send-refusal | In pending message; `data-reason`; plain wording starting “Not sent” |
+| send-anyway | Fresh user action after conversation_moved; new rid and latest aim |
+| ask-card | Current dialog; `data-dialog=id`, `data-collapsed=true/false`, `data-state`; options in terminal order |
+| ask-option | Radio button in a named radiogroup; needsText label is visually hidden in its radio; option label and full wrapped hint; `data-option=n`, `aria-checked=true/false`; `clipped` fields explain that the full desk value could not be shown |
+| ask-text | Always rendered bordered textarea in the needsText row; pointerdown or input selects the option, while Tab/focus alone preserves selection; single-line answer; `enterkeyhint=send`; action Enter sends; text retained on refusal |
+| ask-send | Send button; disabled without a selection or while checking, sending, held or prompt-change inert |
+| ask-receipt | Outcome/choice; typed receipts say “You typed an answer” or “<device> typed an answer” and retain no answer text |
+| connection-state | Includes Offline while disconnected |
+| view-screen | Phone icon toggle; aria-pressed; desktop uses view-screen-desktop and view-transcript-desktop |
+| ask-toggle | 44 px Ask head row, aria-expanded; toggles expanded/collapsed |
+| ask-bar-status | Collapsed bar status: age, Sending…, Held, Changed, Not sent |
+| screen-keys | Screen footer toggle, aria-pressed; opens keypad in dock |
+| stop | Working and online only; inert 600 ms; sends Esc, pending Stopping… |
+| screen | Visible only in Screen; `data-hash`; styled runs, no persisted frames |
+| screen-run | One per run with text and style applied from the frame's table |
+
+Use the actual protocol discriminants; never infer widening from label text.
+Every option selects first; Send confirms it, including `approve_always`.
+Unmodified digits select/focus only while expanded inside the card, outside text fields. Enter confirms
+the selected radio or Send; Enter on other controls performs their own action. Answer options and Send lock while sending or held. Stale Ask answers refuse
+without applying a second answer; preserve unrelated drafts. Transcript sends
+local-echo, queue on the hub while working, and retain refused/held text.
+
+The frame's `analysis.input.empty` ignores dim (SGR 2) composer suggestions. The
+input region starts after the prompt glyph and includes continuation rows up to
+the profile's end marker. An undimmed reverse-video cell counts as a drawn
+suggestion cursor only when it is the first cell after the glyph's following
+space and the next cell is dim and non-space. Input is empty when no other
+non-space, non-dim cells remain, except that a Claude `[Pasted text #…]` or Codex
+`[Pasted Content … chars]` marker always counts as input, whatever its style.
+Input text and paste fragments exclude dim cells and that drawn cursor. Other
+reverse cells and typed prefixes/suffixes still count as input. Accepted edge:
+a single typed character under that cursor with a dim completion reads as empty;
+post-typing echo verification rejects a mismatched draft without sending Enter.
+Text, keys, raw and idle interrupt sends all use this same emptiness analysis.
+
+## Running acceptance tests
+
+From repository root: `npm --prefix web run acceptance` (defaults to `lit/dist`).
+The static server provides SPA fallback, no backend, on port 4173 (use `PORT` for isolated runs). Chromium uses
+`chromiumSandbox:false`. The Lit app runs the whole suite with no skips.
+
+The Ask head remains usable while sending/held; state and text survive collapse. Navigation resets
+expanded; new arrivals respect a draft or touch composer focus, successors inherit collapse state.
+Esc collapses outside the typed field.
+
+Ask expansion is inert for 600 ms; every dialog-id change clears typed text; arrow keys act only from option radios.
+Input notices use `data-testid=input-refusal`, one per agent, Dismiss, transient and scoped to their triggering surface.
+
+## Explicit managed agents
+
+Agent entries optionally carry `managed: { by?: { m, term } }`; absence means Mine.
+Managed agents appear only in the Managed group, use the existing rows, and stay out
+of Needs you, its counts, the desktop empty-state count and Alt+N/↑/↓ navigation.
+Opening one keeps transcript, Screen, Ask and composer available. Header metadata
+appends ` · managed by {label || name}` when `by` matches a known agent, otherwise
+` · managed`. The header More button opens the Conversation sheet. Its existing
+prompt list is followed by `button.btn.btn-quiet`, Mark as managed or Mark as mine,
+which sends `agent.manage {id,m,term,managed:boolean}` and closes the sheet.
+The server replies `ok` and publishes the mark in the normal agent delta stream;
+the app marks without `by`. Existing touch sizing gives the button a 44 px target.
+The mock includes blocked and working managed agents with `by: {m:"local",term:"claude"}`
+and supports the same request/delta round trip.

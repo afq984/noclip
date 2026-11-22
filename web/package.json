@@ -1,0 +1,29 @@
+{
+  "name": "hub-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fixtures": "cd .. && go run ./tools/fixturegen",
+    "typecheck": "node scripts/typecheck.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "acceptance": "playwright test",
+    "format:check": "prettier --check \"lit/**/*.{ts,css,html,json}\" \"acceptance/*.ts\" shared/recovery.ts scripts/typecheck.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "26.6.6",
+    "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "esbuild": "0.28.2",
+    "lit-analyzer": "2.0.3",
+    "prettier": "3.9.10"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@lit-labs/signals": "0.3.0",
+    "lit": "3.3.3",
+    "signal-polyfill": "0.2.2"
+  }
+}

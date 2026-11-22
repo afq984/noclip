@@ -1,0 +1,110 @@
+package machines
+
+import (
+	"context"
+	"errors"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/afq984/noclip/internal/hub/state"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeLink struct {
+	*hubtest.Fake
+	stream *hubtest.Stream
+}
+
+func (f fakeLink) Close() error { f.stream.Close(); return nil }
+func TestDiscoveryReconnectAndFreshSnapshot(t *testing.T) {
+	db := hubtest.Store(t)
+	st := state.New(db)
+	var connects atomic.Int32
+	var mu sync.Mutex
+	var streams []*hubtest.Stream
+	list := func(context.Context) ([]Profile, error) { return []Profile{{"remote-id", "Devbox", "ssh-alias"}}, nil }
+	connect := func(ctx context.Context, p Profile) (Link, error) {
+		connects.Add(1)
+		stream := hubtest.NewStream()
+		fake := &hubtest.Fake{Up: true, Handler: func(_ context.Context, m string, _ any, out any) error {
+			return hubtest.Put(out, map[string]any{"protocol": 2, "herdr": map[string]int{"protocol": 22}})
+		}, WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil }}
+		mu.Lock()
+		streams = append(streams, stream)
+		mu.Unlock()
+		stream.Push(map[string]any{"type": "snapshot", "agents": []any{map[string]any{"terminal": "t1", "agent": "claude", "status": "idle", "conv": map[string]string{"key": "claude/session"}}}})
+		return fakeLink{fake, stream}, nil
+	}
+	m := New(st, list, connect)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if e := m.Refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	defer m.Close()
+	deadline := time.Now().Add(4 * time.Second)
+	for !st.Ready("remote-id") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !st.Ready("local") || !st.Ready("remote-id") {
+		t.Fatal("missing Local or remote snapshot")
+	}
+	if _, ok := m.Get("remote-id"); !ok {
+		t.Fatal("remote not connected")
+	}
+	mu.Lock()
+	for _, s := range streams {
+		s.Close()
+	}
+	mu.Unlock()
+	for connects.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if connects.Load() < 4 {
+		t.Fatal("coordinators did not reconnect")
+	}
+	m.List = func(context.Context) ([]Profile, error) { return nil, errors.New("temporary failure") }
+	if e := m.Refresh(ctx); e == nil {
+		t.Fatal("lost discovery error")
+	}
+	m.mu.Lock()
+	workers := len(m.workers)
+	m.mu.Unlock()
+	if workers != 2 {
+		t.Fatal("discovery failure removed profiles")
+	}
+}
+func TestStderrNeverForwardsSecrets(t *testing.T) {
+	w := &SafeStderr{}
+	p := []byte("transcript must not be logged\n")
+	for i := 0; i < 100; i++ {
+		if n, e := w.Write(p); e != nil || n != len(p) {
+			t.Fatal(n, e)
+		}
+	}
+	if w.bytes > 512 {
+		t.Fatal("unbounded line")
+	}
+}
+
+func TestAgentSocketRestartsOnSameLink(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	var starts []time.Time
+	m := &Manager{AgentSocket: func(_ context.Context, machine string, link hub.Coordinator) error {
+		if machine != "local" {
+			t.Fatal(machine)
+		}
+		starts = append(starts, time.Now())
+		if len(starts) == 3 {
+			cancel()
+		}
+		return errors.New("stream closed")
+	}}
+	defer cancel()
+	m.serveAgentSocket(ctx, "local", nil)
+	if len(starts) != 3 || starts[1].Sub(starts[0]) < 90*time.Millisecond || starts[2].Sub(starts[1]) < 190*time.Millisecond {
+		t.Fatal(starts)
+	}
+}

@@ -1,0 +1,51 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@rules_go//go:def.bzl", "go_binary")
+load("//tools/web:defs.bzl", "web_test")
+
+package(default_visibility = ["//visibility:public"])
+
+js_library(
+    name = "sources",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "dist/**",
+            "BUILD.bazel",
+        ],
+    ),
+)
+
+# The npm unit test uses `go run` on this build-ignored, cross-language fixture.
+# Strip only its ignore constraint so rules_go can compile it ahead of the test.
+genrule(
+    name = "verifier_source",
+    srcs = ["testdata/verify.go"],
+    outs = ["verify_bazel.go"],
+    cmd = "tail -n +2 $(location testdata/verify.go) > $@",
+)
+
+go_binary(
+    name = "signature_verifier",
+    srcs = [":verifier_source"],
+    deps = ["//internal/hub/auth"],
+)
+
+js_run_binary(
+    name = "dist",
+    args = [
+        "build",
+        "client",
+        "web/client/dist",
+    ],
+    chdir = ".",
+    out_dirs = ["dist"],
+    tool = "//tools/web:runner",
+)
+
+web_test(
+    name = "e2e_test",
+    dist = ":dist",
+    hub = "//cmd/noclip",
+    lit_dist = "//web/lit:dist",
+    mode = "client-e2e",
+)

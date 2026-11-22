@@ -1,0 +1,2 @@
+{"type":"user","message":{"content":"child"},"isSidechain":true}
+{"type":"assistant","message":{"content":[{"type":"text","text":"reply"}]},"isSidechain":true}

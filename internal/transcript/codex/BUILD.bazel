@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "codex",
+    srcs = [
+        "daemon.go",
+        "locate.go",
+        "parse.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/transcript/codex",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/transcript",
+        "//internal/transcript/jsonl",
+    ],
+)
+
+go_test(
+    name = "codex_test",
+    srcs = ["parse_test.go"],
+    embed = [":codex"],
+    deps = ["//internal/transcript"],
+)

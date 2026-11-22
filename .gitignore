@@ -1,0 +1,10 @@
+/bazel-*
+node_modules/
+
+/user.bazelrc
+
+web/*/dist/
+web/results/
+web/test-results/
+web/playwright-report/
+web/.typecheck-*/

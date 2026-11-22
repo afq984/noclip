@@ -1,0 +1,6 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]}}
+{"type":"attachment","attachment":{"type":"queued_command","content":"absorbed","origin":{"kind":"human"},"timestamp":"2026-11-02T10:00:00Z"}}
+{"type":"attachment","attachment":{"type":"queued_command","content":"legacy human","humanTurn":true}}
+{"type":"attachment","attachment":{"type":"queued_command","content":"not human","origin":{"kind":"agent"}}}
+{"type":"attachment","attachment":{"type":"queued_command","content":"not prompt","humanTurn":true,"commandMode":"shell"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"continued"}]}}

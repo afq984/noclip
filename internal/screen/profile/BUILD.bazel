@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "profile",
+    srcs = ["profile.go"],
+    importpath = "github.com/afq984/noclip/internal/screen/profile",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/screen"],
+)
+
+go_test(
+    name = "profile_test",
+    srcs = [
+        "profile_test.go",
+        "roles_test.go",
+    ],
+    data = ["//testdata/collie:screens"],  # keep
+    embed = [":profile"],
+    deps = ["//internal/screen"],
+)

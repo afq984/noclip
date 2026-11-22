@@ -1,0 +1,290 @@
+// Package channel stores agent messages and owns their delivery policy.
+package channel
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/store"
+)
+
+const (
+	MaxBody     = agentwire.MaxBody
+	InboxBudget = agentwire.InboxBudget
+	lease       = 30 * time.Second
+	day         = 24 * time.Hour
+)
+
+type Limits struct {
+	BodyBytes, Unread, PerMinute, BodyDays int
+}
+
+func DefaultLimits() Limits { return Limits{BodyBytes: MaxBody, Unread: 64, PerMinute: 30} }
+
+func refuse(code string) error { return agentwire.Refuse(code) }
+
+type Refusal = agentwire.Refusal
+type Send = agentwire.Send
+type Sent = agentwire.Sent
+type Msg = agentwire.Msg
+type More = agentwire.More
+type Pull = agentwire.Pull
+type Filter struct {
+	Thread, From, Msg string
+	One               bool
+	Budget            int
+}
+
+type Channel struct {
+	store   *store.Store
+	limits  Limits
+	now     func() time.Time
+	started int64
+}
+
+func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {
+	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
+	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
+		SET state='queued', claim=NULL, lease_until=NULL, attempts=attempts+1 WHERE state='claimed'`); err != nil {
+		return nil, err
+	}
+	return c, c.Sweep(ctx)
+}
+
+func Principal(a hub.AgentRef) string { return "agent:" + a.M + "/" + a.Term }
+func ref(a hub.Agent) hub.AgentRef    { return hub.AgentRef{M: a.M, Term: a.Term} }
+
+func Label(a hub.Agent) string {
+	for _, raw := range []string{a.AgentName, a.Label} {
+		if label := cleanLabel(raw); label != "" {
+			return label
+		}
+	}
+	return a.Kind + "-" + a.Term
+}
+
+func cleanLabel(raw string) string {
+	s := strings.Map(func(r rune) rune {
+		switch {
+		case r <= 0x1f, r >= 0x7f && r <= 0x9f, r == '\u2028', r == '\u2029',
+			r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069',
+			r >= '\u200b' && r <= '\u200f', r == '\ufeff':
+			return -1
+		case strings.ContainsRune("\"<>[]`", r):
+			return '_'
+		}
+		return r
+	}, raw)
+	return strings.TrimSpace(agentwire.Clip(strings.Join(strings.Fields(s), " "), 32))
+}
+
+func Labels(agents []hub.Agent) map[string]string {
+	counts := make(map[string]int, len(agents))
+	out := make(map[string]string, len(agents))
+	for _, a := range agents {
+		label := Label(a)
+		counts[label]++
+		out[Principal(ref(a))] = label
+	}
+	for _, a := range agents {
+		p := Principal(ref(a))
+		if counts[out[p]] > 1 {
+			out[p] += "-" + a.Term
+		}
+	}
+	return out
+}
+
+func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]string) (hub.Agent, error) {
+	if to == "owner" {
+		return hub.Agent{}, refuse("chat_off")
+	}
+	if to == "manager" {
+		if sender.Managed == nil || sender.Managed.By == nil {
+			return hub.Agent{}, refuse("no_manager")
+		}
+		to = Principal(*sender.Managed.By)
+	}
+	var found hub.Agent
+	for _, a := range agents {
+		p := Principal(ref(a))
+		if to == p || to == agentwire.Address(p) {
+			found = a
+			break
+		}
+	}
+	if found.Term == "" {
+		for _, a := range agents {
+			if to != Label(a) && to != labels[Principal(ref(a))] {
+				continue
+			}
+			if found.Term != "" {
+				return hub.Agent{}, refuse("ambiguous_recipient")
+			}
+			found = a
+		}
+	}
+	switch {
+	case found.Term == "":
+		return hub.Agent{}, refuse("unknown_recipient")
+	case ref(found) == ref(sender):
+		return hub.Agent{}, refuse("self")
+	default:
+		return found, nil
+	}
+}
+
+func conv(a hub.Agent) any {
+	if a.Conv != nil {
+		return a.Conv.Key
+	}
+	return nil
+}
+
+func linked(a, b hub.Agent) bool {
+	return a.Managed != nil && a.Managed.By != nil && *a.Managed.By == ref(b)
+}
+
+func (c *Channel) Send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send) (Sent, error) {
+	return c.send(ctx, sender, agents, req, nil, nil)
+}
+
+func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int) (Sent, error) {
+	var sent Sent
+	if len(req.CID) < 16 || len(req.CID) > 64 || (req.Thread != "" && req.ReplyTo != "") {
+		return sent, refuse("bad_request")
+	}
+	now := c.now().UnixMilli()
+	p := Principal(ref(sender))
+	labels := Labels(agents)
+	cid := req.CID
+	req.CID = ""
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return sent, err
+	}
+	sha := sha256.Sum256(raw)
+	if key != nil {
+		sha = *key
+	}
+	err = c.store.Tx(ctx, func(db *sql.Conn) error {
+		var old []byte
+		err := db.QueryRowContext(ctx, `SELECT id,thread,seq,req_sha FROM messages WHERE sender=? AND cid=?`, p, cid).
+			Scan(&sent.Msg, &sent.Thread, &sent.Seq, &old)
+		if err == nil {
+			if !bytes.Equal(old, sha[:]) {
+				return refuse("cid_conflict")
+			}
+			sent.Dup = true
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var count int
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE sender=? AND created_at>?`, p, now-time.Minute.Milliseconds()).Scan(&count); err != nil {
+			return err
+		}
+		if count >= c.limits.PerMinute {
+			return refuse("rate_limited")
+		}
+
+		to := req.To
+		if req.ReplyTo != "" {
+			var original string
+			err = db.QueryRowContext(ctx, `SELECT m.thread,m.sender,d.recipient FROM messages m JOIN deliveries d ON m.id=d.msg WHERE m.id=?`, req.ReplyTo).
+				Scan(&req.Thread, &to, &original)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return refuse("not_found")
+			case err != nil:
+				return err
+			case original != p:
+				return refuse("not_member")
+			}
+			if req.To != "" {
+				target, e := resolve(sender, req.To, agents, labels)
+				if e != nil {
+					return e
+				}
+				if Principal(ref(target)) != to {
+					return refuse("not_member")
+				}
+			}
+		}
+		recipient, err := resolve(sender, to, agents, labels)
+		if err != nil {
+			return err
+		}
+		r := Principal(ref(recipient))
+		if req.Thread != "" {
+			// V1 threads have exactly two members. The first remaining message
+			// records both, even when the original message has aged out.
+			var a, b string
+			err = db.QueryRowContext(ctx, `SELECT sender,recipient FROM messages JOIN deliveries ON msg=id
+				WHERE thread=? ORDER BY seq LIMIT 1`, req.Thread).Scan(&a, &b)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return refuse("not_found")
+			case err != nil:
+				return err
+			case !(a == p && b == r || a == r && b == p):
+				return refuse("not_linked")
+			}
+		} else if !linked(sender, recipient) && !linked(recipient, sender) {
+			return refuse("not_linked")
+		}
+
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries WHERE recipient=? AND state IN ('queued','claimed') AND expires_at>?`, r, now).Scan(&count); err != nil {
+			return err
+		}
+		if count >= c.limits.Unread {
+			return refuse("queue_full")
+		}
+		size := len(req.Body)
+		if rawBytes != nil {
+			size = *rawBytes
+		}
+		if size > c.limits.BodyBytes {
+			return refuse("too_large")
+		}
+		req.Body, err = agentwire.Normalize(req.Body)
+		if err != nil {
+			return err
+		}
+		return c.insert(ctx, db, sender, labels[p], r, cid, sha, req, false, now, &sent)
+	})
+	return sent, err
+}
+
+func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {
+	p := Principal(ref(sender))
+	sent.Msg, sent.Thread = hub.ID("msg_", 10), req.Thread
+	if sent.Thread == "" {
+		sent.Thread = hub.ID("thr_", 10)
+		if _, err := db.ExecContext(ctx, `INSERT INTO threads(id,created_by,created_at) VALUES(?,?,?)`, sent.Thread, p, now); err != nil {
+			return err
+		}
+	}
+	if err := db.QueryRowContext(ctx, `UPDATE threads SET last_seq=last_seq+1 WHERE id=? RETURNING last_seq`, sent.Thread).Scan(&sent.Seq); err != nil {
+		return err
+	}
+	bodySHA := sha256.Sum256([]byte(req.Body))
+	_, err := db.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,cid,req_sha,reply_to,
+		awaits_reply,auto_reply,body,body_sha,body_bytes,created_at,expires_at) VALUES(?,?,?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,?,?)`,
+		sent.Msg, sent.Thread, sent.Seq, p, conv(sender), label, cid, sha[:], req.ReplyTo,
+		req.AwaitsReply, auto, req.Body, bodySHA[:], len(req.Body), now, now+day.Milliseconds())
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO deliveries(msg,recipient,state,expires_at) VALUES(?,?,'queued',?)`, sent.Msg, recipient, now+day.Milliseconds())
+	return err
+}

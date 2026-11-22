@@ -1,0 +1,288 @@
+package conv
+
+import (
+	"context"
+	"github.com/afq984/noclip/internal/screen"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/claude"
+	"github.com/afq984/noclip/internal/transcript/codex"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Pane struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+type Process struct {
+	PID  int      `json:"pid"`
+	Name string   `json:"name"`
+	Argv []string `json:"argv"`
+	CWD  string   `json:"cwd"`
+}
+type Ref struct {
+	Agent string `json:"agent"`
+	Kind  string `json:"kind"`
+	ID    string `json:"id,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+type Parent struct {
+	Key       string `json:"key"`
+	ToolUseID string `json:"toolUseId"`
+}
+type OpenRequest struct {
+	Pane         Pane    `json:"pane"`
+	AgentSession *Ref    `json:"agentSession,omitempty"`
+	Key          string  `json:"key,omitempty"`
+	Parent       *Parent `json:"parent,omitempty"`
+}
+type Located struct {
+	Path, Key string
+	PID       int
+	Subagent  bool
+	Liveness  Liveness
+}
+type Resolver struct {
+	Home, Proc  string
+	Panes       func(context.Context) ([]Pane, error)
+	Redactor    transcript.Redactor
+	ProcessInfo func(context.Context, string) ([]Process, error)
+	PaneRead    func(context.Context, string, string, int) (string, error)
+	readBytes   func(int64)
+}
+
+func (r Resolver) roots() (string, string) {
+	home := r.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	proc := r.Proc
+	if proc == "" {
+		proc = "/proc"
+	}
+	return home, proc
+}
+func processAgent(p Process) string {
+	names := []string{p.Name}
+	if len(p.Argv) > 0 {
+		names = append(names, p.Argv[0])
+		if filepath.Base(p.Argv[0]) == "node" && len(p.Argv) > 1 {
+			names = append(names, p.Argv[1])
+		}
+	}
+	for _, name := range names {
+		n := strings.ToLower(filepath.Base(name))
+		if n == "claude" || n == "claude-code" {
+			return "claude"
+		}
+		if n == "codex" || n == "codex-cli" || n == "codex.js" {
+			return "codex"
+		}
+	}
+	return ""
+}
+func (r Resolver) Primary(ctx context.Context, pane Pane) Located {
+	home, proc := r.roots()
+	if pane.Agent != "claude" && pane.Agent != "codex" {
+		return Located{Liveness: Liveness{State: "stale", Reason: "agent"}}
+	}
+	if r.ProcessInfo == nil {
+		return Located{Liveness: Liveness{State: "none"}}
+	}
+	ps, e := r.ProcessInfo(ctx, pane.ID)
+	if e != nil {
+		return Located{Liveness: Liveness{State: "none", Reason: "process_info"}}
+	}
+	mismatch := false
+	pending := false
+	for _, p := range ps {
+		agent := processAgent(p)
+		if agent != "" && agent != pane.Agent {
+			mismatch = true
+			continue
+		}
+		if pane.Agent == "claude" {
+			session, e := claude.PIDSession(home, proc, p.PID)
+			if e != nil {
+				continue
+			}
+			path, e := claude.Find(home, session.SessionID)
+			key := "claude/" + session.SessionID
+			if e == nil {
+				return Located{Path: path, Key: key, PID: p.PID, Liveness: Liveness{State: "live", Reason: session.Status}}
+			}
+			return Located{Key: key, PID: p.PID, Liveness: Liveness{State: "pending", Reason: session.Status}}
+		}
+		path, key := codex.FD(home, proc, p.PID)
+		if path != "" {
+			return Located{Path: path, Key: key, PID: p.PID, Liveness: Liveness{State: "live"}}
+		}
+		if agent == pane.Agent {
+			if path, key := r.daemonRollout(ctx, pane.ID, home, proc, p.PID); path != "" {
+				return Located{Path: path, Key: key, PID: p.PID, Liveness: Liveness{State: "live"}}
+			}
+			pending = true
+		}
+	}
+	if mismatch {
+		return Located{Liveness: Liveness{State: "stale", Reason: "agent"}}
+	}
+	if pending {
+		return Located{Liveness: Liveness{State: "pending"}}
+	}
+	return Located{Liveness: Liveness{State: "none"}}
+}
+func (r Resolver) daemonRollout(ctx context.Context, pane, home, proc string, pid int) (string, string) {
+	if r.PaneRead == nil || r.Panes == nil {
+		return "", ""
+	}
+	readPrompt := func(id string) (string, error) {
+		ansi, err := r.PaneRead(ctx, id, "recent", 300)
+		return screen.Parse(ansi).CodexPrompt(), err
+	}
+	prompt, err := readPrompt(pane)
+	if err != nil || prompt == "" {
+		return "", ""
+	}
+	path, key := codex.DaemonFD(ctx, home, proc, pid, prompt)
+	if path == "" {
+		return "", ""
+	}
+	panes, err := r.Panes(ctx)
+	if err != nil {
+		return "", ""
+	}
+	// A sibling TUI can render a prompt before its rollout append is visible.
+	// Treat another pane with the same evidence as ambiguous during that gap.
+	for _, other := range panes {
+		if other.ID == pane || other.Agent != "codex" {
+			continue
+		}
+		if text, err := readPrompt(other.ID); err == nil && text == prompt {
+			return "", ""
+		}
+	}
+	return path, key
+}
+
+func (l Located) Service() Service {
+	return Service{Path: l.Path, Key: l.Key, Subagent: l.Subagent, Liveness: l.Liveness}
+}
+func (r Resolver) ByKey(key string) Located {
+	home, _ := r.roots()
+	k, e := transcript.ParseKey(key)
+	if e != nil {
+		return Located{Liveness: Liveness{State: "stale", Reason: "key"}}
+	}
+	var path string
+	if k.Agent == "claude" {
+		if k.Subagent != "" {
+			path, e = claude.FindAgent(home, k.Session, k.Subagent)
+		} else {
+			path, e = claude.Find(home, k.Session)
+		}
+	} else {
+		path, e = codex.Find(home, k.Session)
+	}
+	if e != nil {
+		return Located{Key: key, Liveness: Liveness{State: "none"}}
+	}
+	return Located{Path: path, Key: key, Subagent: k.Subagent != "", Liveness: Liveness{State: "exited"}}
+}
+func (r Resolver) Open(ctx context.Context, req OpenRequest) Located {
+	stale := func(reason string) Located { return Located{Liveness: Liveness{State: "stale", Reason: reason}} }
+	if req.AgentSession != nil {
+		copyRef := *req.AgentSession
+		if copyRef.Value != "" {
+			copyRef.ID = copyRef.Value
+		}
+		req.AgentSession = &copyRef
+	}
+	if ref := req.AgentSession; ref != nil {
+		valid := ref.Kind == "id" && ref.Agent == req.Pane.Agent
+		if ref.Agent == "codex" {
+			_, e := transcript.ParseKey("codex/" + ref.ID)
+			valid = valid && e == nil
+		} else {
+			valid = valid && transcript.ValidSession(ref.ID)
+		}
+		if !valid {
+			return stale("ref")
+		}
+	}
+	if req.Key != "" {
+		k, e := transcript.ParseKey(req.Key)
+		if e != nil || (req.Pane.Agent != "" && k.Agent != req.Pane.Agent) {
+			return stale("key")
+		}
+	}
+	if req.Parent != nil {
+		home, _ := r.roots()
+		k, e := transcript.ParseKey(req.Parent.Key)
+		if e != nil || k.Agent != "claude" || req.Parent.ToolUseID == "" || (req.Pane.Agent != "" && req.Pane.Agent != "claude") {
+			return stale("parent")
+		}
+		meta, ok := claude.Agents(home, k.Session, r.Redactor)[req.Parent.ToolUseID]
+		if !ok {
+			return Located{Liveness: Liveness{State: "none"}}
+		}
+		key := "claude/" + k.Session + "/" + meta.AgentID
+		out := r.ByKey(key)
+		if out.Path != "" && req.Pane.Agent == "claude" {
+			primary := r.Primary(ctx, req.Pane)
+			if primary.Liveness.State == "stale" {
+				return primary
+			}
+			if primary.Key == "claude/"+k.Session {
+				out.Liveness = primary.Liveness
+			}
+		}
+		return out
+	}
+	if req.Pane.Agent != "" {
+		primary := r.Primary(ctx, req.Pane)
+		if primary.Liveness.State != "none" {
+			return primary
+		}
+	}
+	if ref := req.AgentSession; ref != nil {
+		if ref.Agent == "codex" {
+			home, _ := r.roots()
+			if path, e := codex.FindSession(home, ref.ID); e == nil {
+				return Located{Path: path, Key: "codex/" + codex.RolloutID(filepath.Base(path)), Liveness: Liveness{State: "exited"}}
+			}
+		}
+		return r.ByKey(ref.Agent + "/" + ref.ID)
+	}
+	if req.Key != "" {
+		return r.ByKey(req.Key)
+	}
+	return Located{Liveness: Liveness{State: "none"}}
+}
+func (r Resolver) Service(l Located) Service {
+	s := l.Service()
+	s.readBytes = r.readBytes
+	s.Redactor = r.Redactor
+	home, _ := r.roots()
+	if strings.HasPrefix(l.Key, "codex/") {
+		s.Root = filepath.Join(home, ".codex/sessions")
+		s.Parser = codex.Parse
+		s.PV = codex.Version
+	}
+	if strings.HasPrefix(l.Key, "claude/") {
+		s.Root = filepath.Join(home, ".claude/projects")
+		home, _ := r.roots()
+		k, e := transcript.ParseKey(l.Key)
+		if e == nil {
+			s.AgentMap = func() map[string]AgentInfo {
+				out := map[string]AgentInfo{}
+				for call, m := range claude.Agents(home, k.Session, r.Redactor) {
+					out[call] = AgentInfo{AgentID: m.AgentID, Type: m.Type, Desc: m.Desc}
+				}
+				return out
+			}
+		}
+	}
+	return s
+}

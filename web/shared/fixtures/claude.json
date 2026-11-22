@@ -1,0 +1,384 @@
+{
+  "cursor": "c2:ffebe1cd:0123456789abcdef:claude2:identity1:4498:6987f16a",
+  "events": [
+    {
+      "id": "0:0",
+      "kind": "user",
+      "source": "prompt",
+      "text": "hello"
+    },
+    {
+      "id": "46:0",
+      "kind": "text",
+      "text": "hello back"
+    },
+    {
+      "id": "127:0",
+      "kind": "user",
+      "source": "prompt",
+      "text": "first\nsecond"
+    },
+    {
+      "id": "230:0",
+      "kind": "thinking",
+      "ms": 12,
+      "text": "reasoning"
+    },
+    {
+      "id": "230:1",
+      "kind": "text",
+      "text": "done"
+    },
+    {
+      "callId": "0",
+      "id": "372:0",
+      "kind": "call",
+      "name": "Read",
+      "path": "a.go",
+      "range": [
+        2,
+        5
+      ],
+      "title": "a.go",
+      "tool": "read"
+    },
+    {
+      "callId": "1",
+      "id": "510:0",
+      "kind": "call",
+      "name": "Grep",
+      "query": "needle",
+      "title": "needle",
+      "tool": "search",
+      "where": "src"
+    },
+    {
+      "callId": "2",
+      "id": "640:0",
+      "kind": "call",
+      "name": "WebFetch",
+      "title": "https://example.test",
+      "tool": "fetch",
+      "url": "https://example.test"
+    },
+    {
+      "callId": "3",
+      "diff": {
+        "files": [
+          {
+            "path": "a.go",
+            "op": "modify",
+            "added": 1,
+            "removed": 2,
+            "hunks": [
+              {
+                "old": [
+                  0,
+                  0
+                ],
+                "new": [
+                  0,
+                  0
+                ],
+                "lines": [
+                  "-one",
+                  "-two",
+                  "+three"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "id": "771:0",
+      "kind": "call",
+      "name": "Edit",
+      "path": "a.go",
+      "replaceAll": true,
+      "title": "a.go",
+      "tool": "edit"
+    },
+    {
+      "callId": "4",
+      "diff": {
+        "files": [
+          {
+            "path": "new.go",
+            "op": "write",
+            "added": 2,
+            "removed": 0,
+            "hunks": [
+              {
+                "old": [
+                  0,
+                  0
+                ],
+                "new": [
+                  0,
+                  0
+                ],
+                "lines": [
+                  "+new",
+                  "+file"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "id": "952:0",
+      "kind": "call",
+      "name": "Write",
+      "path": "new.go",
+      "title": "new.go",
+      "tool": "edit"
+    },
+    {
+      "callId": "5",
+      "id": "1094:0",
+      "kind": "call",
+      "name": "MultiEdit",
+      "path": "a.go",
+      "title": "a.go",
+      "tool": "edit"
+    },
+    {
+      "agent": {
+        "type": "Explore",
+        "desc": "inspect",
+        "prompt": {
+          "text": "look around"
+        }
+      },
+      "callId": "6",
+      "id": "1227:0",
+      "kind": "call",
+      "name": "Agent",
+      "title": "inspect",
+      "tool": "task"
+    },
+    {
+      "callId": "7",
+      "id": "1399:0",
+      "kind": "call",
+      "name": "TodoWrite",
+      "plan": [
+        {
+          "title": "work",
+          "status": "done"
+        }
+      ],
+      "title": "",
+      "tool": "plan"
+    },
+    {
+      "callId": "8",
+      "id": "1552:0",
+      "kind": "call",
+      "name": "move",
+      "path": "old",
+      "title": "old",
+      "to": "new",
+      "tool": "move"
+    },
+    {
+      "callId": "9",
+      "id": "1674:0",
+      "kind": "call",
+      "name": "UnknownTool",
+      "title": "summary",
+      "tool": "other"
+    },
+    {
+      "callId": "tools-c1",
+      "diff": {
+        "files": [
+          {
+            "path": "a.go",
+            "op": "modify",
+            "added": 1,
+            "removed": 2,
+            "hunks": [
+              {
+                "old": [
+                  1,
+                  2
+                ],
+                "new": [
+                  1,
+                  1
+                ],
+                "lines": [
+                  "-one",
+                  "-two",
+                  "+three"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "id": "1797:0",
+      "kind": "result",
+      "lines": 1,
+      "status": "ok",
+      "text": "applied"
+    },
+    {
+      "agent": {
+        "type": "sonnet",
+        "desc": "async",
+        "prompt": {
+          "text": "inspect"
+        }
+      },
+      "callId": "subagent-async-c1",
+      "id": "2069:0",
+      "kind": "call",
+      "name": "Agent",
+      "title": "async",
+      "tool": "task"
+    },
+    {
+      "agentId": "a123abc",
+      "callId": "subagent-async-c1",
+      "id": "2242:0",
+      "kind": "result",
+      "lines": 0,
+      "status": "running",
+      "text": ""
+    },
+    {
+      "agentId": "a123abc",
+      "callId": "subagent-async-c1",
+      "id": "2429:0",
+      "kind": "task",
+      "status": "completed",
+      "text": "full report"
+    },
+    {
+      "code": "background",
+      "id": "2657:0",
+      "kind": "notice",
+      "text": "background"
+    },
+    {
+      "callId": "parse-results-c1",
+      "command": {
+        "text": "false"
+      },
+      "id": "2766:0",
+      "kind": "call",
+      "name": "Bash",
+      "title": "false",
+      "tool": "exec"
+    },
+    {
+      "callId": "parse-results-c1",
+      "exit": 1,
+      "id": "2897:0",
+      "kind": "result",
+      "lines": 1,
+      "status": "error",
+      "text": "failed"
+    },
+    {
+      "callId": "parse-results-c1",
+      "id": "3078:0",
+      "kind": "result",
+      "lines": 1,
+      "status": "denied",
+      "text": "The user doesn't want to proceed"
+    },
+    {
+      "callId": "parse-results-c1",
+      "id": "3235:0",
+      "kind": "result",
+      "lines": 1,
+      "status": "ok",
+      "text": "output"
+    },
+    {
+      "callId": "missing",
+      "id": "3420:0",
+      "kind": "result",
+      "lines": 1,
+      "status": "ok",
+      "text": "orphan"
+    },
+    {
+      "id": "3526:0",
+      "kind": "user",
+      "source": "command",
+      "text": "/help"
+    },
+    {
+      "code": "command-output",
+      "id": "3617:0",
+      "kind": "notice",
+      "text": "help text"
+    },
+    {
+      "id": "3908:0",
+      "kind": "boundary",
+      "type": "compaction"
+    },
+    {
+      "code": "summary",
+      "id": "3955:0",
+      "kind": "notice",
+      "text": "summary body"
+    },
+    {
+      "hidden": true,
+      "id": "4032:0",
+      "kind": "thinking",
+      "text": ""
+    },
+    {
+      "id": "4143:0",
+      "kind": "unknown",
+      "type": "claude:future_record"
+    },
+    {
+      "id": "4168:0",
+      "images": [
+        {
+          "media": "image/png",
+          "bytes": 4
+        }
+      ],
+      "kind": "user",
+      "source": "prompt",
+      "text": "describe"
+    },
+    {
+      "callId": "images-c1",
+      "id": "4329:0",
+      "images": [
+        {
+          "media": "image/jpeg",
+          "bytes": 3
+        }
+      ],
+      "kind": "result",
+      "lines": 0,
+      "status": "ok",
+      "text": ""
+    }
+  ],
+  "fromStart": true,
+  "key": "claude/fixture",
+  "liveness": {
+    "state": "live"
+  },
+  "m": "local",
+  "more": false,
+  "start": "ffebe1cd:0123456789abcdef:0",
+  "stream": {
+    "gen": "0123456789abcdef",
+    "key": "claude/fixture",
+    "pv": "claude2",
+    "rv": "identity1"
+  }
+}

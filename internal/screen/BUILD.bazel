@@ -1,0 +1,32 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "screen",
+    srcs = [
+        "ansi.go",
+        "redact.go",
+        "screen.go",
+        "width.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/screen",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/redact",
+    ],
+)
+
+go_test(
+    name = "screen_test",
+    srcs = [
+        "screen_test.go",
+        "wrap_test.go",
+    ],
+    data = ["//testdata/collie:screens"],  # keep
+    deps = [
+        ":screen",
+        "//internal/herdrsock",
+        "//internal/screen/profile",
+    ],
+)

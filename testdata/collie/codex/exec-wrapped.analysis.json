@@ -1,0 +1,61 @@
+{
+  "Stable": "82ee8078e5170e92af890b9a1254886d",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "permission",
+    "title": "Would you like to run the following command?",
+    "subject": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: May I run `touch\n  narrow-approval-test.txt` to create the\n  requested file?\n\n  $ touch narrow-approval-test.txt",
+    "question": "$ touch narrow-approval-test.txt",
+    "options": [
+      {
+        "n": "1",
+        "key": "y",
+        "label": "Yes, proceed (y)",
+        "role": "approve_once",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "p",
+        "label": "Yes, and don't ask again for commands that start with `touch narrow-approval-test.txt` (p)",
+        "role": "approve_always",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "Escape",
+        "label": "No, and tell Codex what to do differently (esc)",
+        "role": "reject",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      }
+    ],
+    "footerKeys": [
+      "Escape"
+    ],
+    "hash": "289d15d223b7c2c03e8b9806368410ad",
+    "exact": "bf12335f27203c155acb823a19e6d856",
+    "rows": [
+      7,
+      26
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

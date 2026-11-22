@@ -1,0 +1,5 @@
+{"id":"0:0","kind":"user","source":"prompt","text":"hello"}
+{"id":"46:0","kind":"text","text":"hello back"}
+{"id":"127:0","kind":"user","source":"prompt","text":"first\nsecond"}
+{"id":"230:0","kind":"thinking","ms":12,"text":"reasoning"}
+{"id":"230:1","kind":"text","text":"done"}

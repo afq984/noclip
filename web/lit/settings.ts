@@ -1,0 +1,144 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import type { HubStore } from "./model.ts";
+import type { Connection } from "./connection.ts";
+@customElement("hub-settings")
+export class HubSettings extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
+  @property({ attribute: false }) accessor connection!: Connection;
+  @property({ attribute: false }) accessor showHealth = () => {};
+  protected createRenderRoot() {
+    return this;
+  }
+  protected render() {
+    const m = this.model;
+    return html`<section class="standard-page">
+      <div class="eyebrow">Make yourself at home</div>
+      <h1>Settings</h1>
+      <h2 class="section-heading">Notifications</h2>
+      ${
+        this.connection.mock
+          ? html`<p class="muted">
+              Notifications are unavailable in this mock preview.
+            </p>`
+          : !this.connection.pushAvailable
+            ? html`<p>Add to Home Screen to get notifications</p>`
+            : Notification.permission === "denied"
+              ? html`<p>Blocked in the system settings for this app</p>`
+              : html`<button
+                  ?disabled=${!m.online}
+                  @click=${() => {
+                    void (
+                      this.connection.notifications
+                        ? this.connection.notificationsOff()
+                        : this.connection.notificationsOn()
+                    ).catch((e) => {
+                      m.error = String(e);
+                    });
+                  }}
+                >
+                  ${this.connection.notifications ? "Turn off notifications" : "Turn on notifications"}
+                </button>`
+      }${(
+        [
+          ["needsYou", "Needs you"],
+          ["finished", "Finished"],
+          ["showText", "Show message text"],
+          ["unreachable", "Machine unreachable"],
+        ] as const
+      ).map(
+        ([key, label]) =>
+          html`<label class="setting-row"
+            ><span>${label}</span
+            ><input
+              type="checkbox"
+              .checked=${m.rules?.[key] ?? false}
+              ?disabled=${!m.online || !m.rules}
+              @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })}
+          /></label>`,
+      )}
+      <h2 class="section-heading">Display on this device</h2>
+      <div class="setting-row">
+        <span>Theme</span><span class="muted">Follows your system</span>
+      </div>
+      <label class="setting-row"
+        ><span>Hide thinking</span
+        ><input
+          type="checkbox"
+          .checked=${m.thinkingHidden}
+          @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)}
+      /></label>
+      <p class="muted">Ctrl / ⌘ + Enter sends. Enter starts a new line.</p>
+      <h2 class="section-heading">Saved on this device</h2>
+      <p>
+        ${Object.values(m.drafts).filter(Boolean).length} drafts ·
+        ${m.pending.filter((p) => p.state === "held" && !p.dismissed).length}
+        held messages
+      </p>
+      <h2 class="section-heading">Machines</h2>
+      ${m.machines.map((machine) => html`<div class="setting-row"><span>${machine.label}</span><span>${machine.state === "up" ? "✓ Connected" : "⚠ Unreachable"}</span></div>`)}
+      <h2 class="section-heading">Devices</h2>
+      ${m.devices.map(
+        (d) =>
+          html`<div class="setting-row">
+            <span>${d.name}${d.current ? " · this device" : ""}</span>${
+              !d.current
+                ? html`<button
+                    ?disabled=${!m.online}
+                    @click=${() => {
+                      if (
+                        confirm(
+                          `Revoke ${d.name}? It loses access until paired again.`,
+                        )
+                      )
+                        m.send({
+                          t: "devices.revoke",
+                          id: m.id(),
+                          device: d.id,
+                        });
+                    }}
+                  >
+                    Revoke
+                  </button>`
+                : nothing
+            }
+          </div>`,
+      )}${
+        !this.connection.mock
+          ? html`<button
+              @click=${() => {
+                if (
+                  confirm(
+                    "Unpair? This deletes drafts, held messages and the cache on this device.",
+                  )
+                )
+                  void this.connection.unpair().catch((e) => {
+                    m.error = String(e);
+                  });
+              }}
+            >
+              Unpair this device
+            </button>`
+          : nothing
+      }<button
+        class="text-button"
+        @click=${() => {
+          this.showHealth();
+        }}
+      >
+        Connection details
+      </button>
+      <p class="license-note">
+        Markdown parser © 2026 Altan Sarisin ·
+        <a href="/COLLIE-LICENSE">MIT license</a><br />
+        Radix Colors © 2021 Radix · <a href="/RADIX-LICENSE">MIT license</a>
+      </p>
+    </section>`;
+  }
+}
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-settings": HubSettings;
+  }
+}

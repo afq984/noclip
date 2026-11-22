@@ -1,0 +1,4 @@
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Agent","input":{"description":"async","model":"sonnet","prompt":"inspect"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"not displayed"}]},"toolUseResult":{"status":"async_launched","agentId":"a123abc"}}
+{"type":"user","message":{"content":"<task-notification><task-id>a123abc</task-id><tool-use-id>c1</tool-use-id><status>COMPLETED</status><summary>brief</summary><result>full report</result></task-notification>"}}
+{"type":"user","message":{"content":"<task-notification><summary>background</summary></task-notification>"}}

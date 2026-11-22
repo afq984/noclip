@@ -1,0 +1,52 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "conv",
+    srcs = [
+        "budget.go",
+        "fetch.go",
+        "follow.go",
+        "locate.go",
+        "metadata.go",
+        "prompts.go",
+        "read.go",
+        "watch.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/transcript/conv",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/redact",
+        "//internal/screen",
+        "//internal/transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/jsonl",
+    ],
+)
+
+go_test(
+    name = "conv_test",
+    srcs = [
+        "budget_test.go",
+        "fetch_test.go",
+        "follow_test.go",
+        "locate_test.go",
+        "prompts_test.go",
+        "properties_test.go",
+        "read_test.go",
+        "redact_test.go",
+        "watch_test.go",
+    ],
+    data = ["//internal/transcript:testdata"],  # keep
+    embed = [":conv"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/redact",
+        "//internal/testtranscript",
+        "//internal/transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/jsonl",
+    ],
+)

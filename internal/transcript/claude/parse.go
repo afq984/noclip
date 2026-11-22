@@ -1,0 +1,318 @@
+// Portions adapted from Collie (MIT), Copyright (c) 2026 Altan Sarisin. See internal/transcript/NOTICE.
+
+// Package claude maps one Claude Code row without depending on previous rows.
+package claude
+
+import (
+	t "github.com/afq984/noclip/internal/transcript"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const Version = "claude3"
+
+var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
+var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
+var pasteOpen = regexp.MustCompile(`(?m)(^|\n)<pasted_content id="([0-9a-f]+)">\n?`)
+
+func UnwrapPastes(s string) string { return unwrapPastes(s, false) }
+func unwrapPastes(s string, exact bool) string {
+	if !strings.Contains(s, "<pasted_content ") {
+		return s
+	}
+	if exact {
+		s = strings.Trim(s, "\r\n")
+	}
+	for start := 0; start < len(s); {
+		m := pasteOpen.FindStringSubmatchIndex(s[start:])
+		if m == nil {
+			break
+		}
+		for i := range m {
+			m[i] += start
+		}
+		id := s[m[4]:m[5]]
+		a := "</pasted_content id=\"" + id + "\">"
+		b := "</pasted_content>"
+		rest := s[m[1]:]
+		end := strings.Index(rest, a)
+		closeLen := len(a)
+		if j := strings.Index(rest, b); j >= 0 && (end < 0 || j < end) {
+			end = j
+			closeLen = len(b)
+		}
+		if end < 0 {
+			start = m[1]
+			continue
+		}
+		inner := strings.TrimSuffix(rest[:end], "\n")
+		prefix := s[m[2]:m[3]]
+		s = s[:m[0]] + prefix + inner + rest[end+closeLen:]
+		start = m[0] + len(prefix) + len(inner)
+	}
+	if exact {
+		return s
+	}
+	return strings.TrimSpace(s)
+}
+func inner(s, tag string) string {
+	open := "<" + tag + ">"
+	start := strings.Index(s, open)
+	if start < 0 {
+		return ""
+	}
+	s = s[start+len(open):]
+	end := strings.Index(s, "</"+tag+">")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[:end])
+}
+func envelope(s, tag string) bool { return strings.HasPrefix(strings.TrimSpace(s), "<"+tag+">") }
+func userText(raw, source string, exact bool) []t.Event {
+	s := t.StripANSI(raw)
+	switch {
+	case envelope(s, "system-reminder"), envelope(s, "local-command-caveat"):
+		return nil
+	case envelope(s, "command-name"):
+		s = strings.TrimSpace(inner(s, "command-name") + " " + inner(s, "command-args"))
+		if s == "" {
+			return nil
+		}
+		return []t.Event{{Kind: "user", User: &t.UserMsg{Source: "command", Clip: t.Clip{Text: s}}}}
+	case envelope(s, "local-command-stdout"):
+		s = inner(s, "local-command-stdout")
+		if s == "" {
+			return nil
+		}
+		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "command-output", Clip: t.Clip{Text: s}}}}
+	case envelope(s, "task-notification"):
+		call := inner(s, "tool-use-id")
+		aid := inner(s, "task-id")
+		if !agentID.MatchString(aid) {
+			aid = ""
+		}
+		report := inner(s, "result")
+		if report == "" {
+			report = inner(s, "summary")
+		}
+		if call != "" || aid != "" {
+			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Clip: t.Clip{Text: report}}}}
+		}
+		s = inner(s, "summary")
+		if s == "" {
+			return nil
+		}
+		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "background", Clip: t.Clip{Text: s}}}}
+	}
+	s = unwrapPastes(s, exact)
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return []t.Event{{Kind: "user", User: &t.UserMsg{Source: source, Clip: t.Clip{Text: s}}}}
+}
+
+var dropped = func() map[string]bool {
+	m := map[string]bool{}
+	for _, s := range strings.Fields("api-request api-request-blob api-request-shape bridge-session tools-used mode permission-mode atis-latch ai-title custom-title agent-name last-prompt cost-state file-history-snapshot file-history-delta fork-context-ref session-owner started result launched summary continued-in queue-operation") {
+		m[s] = true
+	}
+	return m
+}()
+
+func Parse(v *t.Value, ctx t.Context) []t.Event {
+	if v.Get("isMeta").Bool() && v.Get("promptSource").String() != "system" {
+		return nil
+	}
+	if v.Get("isSidechain").Bool() && !ctx.Subagent {
+		return nil
+	}
+	source := "prompt"
+	if v.Get("isMeta").Bool() {
+		source = "system"
+	}
+	typ := v.Get("type").String()
+	content := v.Get("message", "content")
+	var out []t.Event
+	switch typ {
+	case "attachment":
+		a := v.Get("attachment")
+		if a.Get("type").String() != "queued_command" {
+			break
+		}
+		text := a.Get("content").String()
+		if text == "" {
+			text = a.Get("text").String()
+		}
+		if envelope(text, "task-notification") {
+			out = userText(text, source, ctx.PromptHash)
+			break
+		}
+		mode := a.Get("commandMode").String()
+		human := a.Get("origin", "kind").String() == "human" || (!a.Has("origin") && a.Get("humanTurn").Bool())
+		if human && (mode == "" || mode == "prompt") {
+			out = userText(text, "prompt", ctx.PromptHash)
+			ts, _ := time.Parse(time.RFC3339Nano, a.Get("timestamp").String())
+			for i := range out {
+				out[i].TS = ts
+			}
+		}
+	case "system":
+		switch v.Get("subtype").String() {
+		case "compact_boundary":
+			out = []t.Event{{Kind: "boundary", Boundary: &t.Boundary{Type: "compaction"}}}
+		case "local_command":
+			s := v.Get("content").String()
+			if envelope(t.StripANSI(s), "command-name") || envelope(t.StripANSI(s), "local-command-stdout") {
+				out = userText(s, source, ctx.PromptHash)
+			}
+		}
+	case "user":
+		if origin := v.Get("origin"); origin != nil && origin.Get("kind").String() != "human" {
+			out = []t.Event{originNotice(origin.Get("kind").String(), content)}
+			break
+		}
+		if v.Get("isCompactSummary").Bool() {
+			out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "summary", Clip: t.Clip{Text: t.Flatten(content)}}}}
+			break
+		}
+		if _, ok := scalarString(content); ok {
+			out = userText(content.String(), source, ctx.PromptHash)
+			break
+		}
+		// Consecutive text and image blocks share a user; tool results end the group.
+		var pending *t.UserMsg
+		var texts []string
+		flush := func() {
+			if pending != nil {
+				pending.Text = unwrapPastes(t.StripANSI(strings.Join(texts, "\n")), ctx.PromptHash)
+				out = append(out, t.Event{Kind: "user", User: pending})
+				pending = nil
+				texts = nil
+			}
+		}
+		for _, b := range content.List() {
+			switch b.Get("type").String() {
+			case "text":
+				if pending == nil {
+					pending = &t.UserMsg{Source: source}
+				}
+				texts = append(texts, b.Get("text").String())
+			case "image":
+				if pending == nil {
+					pending = &t.UserMsg{Source: source}
+				}
+				pending.Images = append(pending.Images, t.ImageBlock(b))
+			case "tool_result":
+				flush()
+				out = append(out, result(v, b))
+			default:
+				flush()
+			}
+		}
+		flush()
+	case "assistant":
+		for _, b := range content.List() {
+			switch b.Get("type").String() {
+			case "text":
+				out = append(out, t.Event{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: b.Get("text").String()}}})
+			case "thinking", "redacted_thinking":
+				s := b.Get("thinking").String()
+				out = append(out, t.Event{Kind: "thinking", Thinking: &t.Thinking{Clip: t.Clip{Text: s}, Hidden: strings.TrimSpace(s) == "", Ms: v.Get("thinkingDurationMs").Int()}})
+			case "tool_use":
+				out = append(out, t.Event{Kind: "call", Call: t.Tool(b.Get("id").String(), b.Get("name").String(), b.Get("input"))})
+			default:
+				out = append(out, t.Event{Kind: "unknown", Unknown: &t.Unknown{Type: "claude:block/" + b.Get("type").String()}})
+			}
+		}
+	default:
+		if !dropped[typ] {
+			out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "claude:" + typ}}}
+		}
+	}
+	return t.Stamp(out, v, ctx.Off)
+}
+
+func originNotice(kind string, content *t.Value) t.Event {
+	text := t.StripANSI(t.Flatten(content))
+	notice := &t.Notice{Code: "non-human-origin", Target: t.Chars(t.StripANSI(kind), 200), Clip: t.Clip{Text: text}}
+	if kind == "task-notification" {
+		notice.Code, notice.Target = kind, ""
+		if envelope(text, kind) {
+			if report := inner(text, "result"); report != "" {
+				notice.Text = report
+			} else if summary := inner(text, "summary"); summary != "" {
+				notice.Text = summary
+			}
+		}
+	}
+	return t.Event{Kind: "notice", Notice: notice}
+}
+
+func scalarString(v *t.Value) (string, bool) {
+	if v == nil {
+		return "", false
+	}
+	s, ok := v.Scalar.(string)
+	return s, ok
+}
+func result(row, b *t.Value) t.Event {
+	raw := row.Get("toolUseResult")
+	text := t.StripANSI(t.Flatten(b.Get("content")))
+	r := &t.ToolResult{CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	switch {
+	case raw.Get("status").String() == "async_launched" || raw.Get("isAsync").Bool() || b.Get("isAsync").Bool():
+		r.Status = "running"
+		r.Text = ""
+		r.Lines = 0
+	case b.Get("is_error").Bool() && refused.MatchString(text):
+		r.Status = "denied"
+	case b.Get("is_error").Bool():
+		r.Status = "error"
+	}
+	for _, x := range b.Get("content").List() {
+		if x.Get("type").String() == "image" {
+			r.Images = append(r.Images, t.ImageBlock(x))
+		}
+	}
+	for _, k := range []string{"exitCode", "exit_code", "returnCode"} {
+		if raw.Has(k) {
+			n := raw.Get(k).Int()
+			r.Exit = &n
+			break
+		}
+	}
+	aid := raw.Get("agentId").String()
+	if agentID.MatchString(aid) {
+		r.AgentID = aid
+	}
+	for _, p := range raw.Get("answers").Pairs() {
+		r.Answers = append(r.Answers, t.QA{Question: p.Key, Answer: p.Value.String()})
+	}
+	if patch := raw.Get("structuredPatch").List(); len(patch) > 0 {
+		f := t.FileDiff{Path: t.Pick(raw, "filePath", "file_path", "path"), Op: "modify"}
+		for _, h := range patch {
+			hu := t.Hunk{Old: [2]int{h.Get("oldStart").Int(), h.Get("oldLines").Int()}, New: [2]int{h.Get("newStart").Int(), h.Get("newLines").Int()}, Lines: []string{}}
+			for _, line := range h.Get("lines").List() {
+				s := line.String()
+				if s == "" || (s[0] != ' ' && s[0] != '+' && s[0] != '-') {
+					continue
+				}
+				hu.Lines = append(hu.Lines, s)
+				if s[0] == '+' {
+					f.Added++
+				}
+				if s[0] == '-' {
+					f.Removed++
+				}
+			}
+			f.Hunks = append(f.Hunks, hu)
+		}
+		r.Diff = &t.Diff{Files: []t.FileDiff{f}}
+	}
+	if raw.Has("structuredPatch") || raw.Has("originalFile") || t.Pick(raw, "filePath", "file_path", "path") != "" {
+		r.Created = raw.Get("originalFile").String() == ""
+	}
+	return t.Event{Kind: "result", Result: r}
+}

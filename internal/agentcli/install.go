@@ -1,0 +1,674 @@
+package agentcli
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/agentwire"
+)
+
+const claudeVersion = "2.1.330"
+const rewake = true
+
+type fileRecord struct {
+	Path     string        `json:"path"`
+	Before   string        `json:"before,omitempty"`
+	After    string        `json:"after,omitempty"`
+	Backups  []string      `json:"backups,omitempty"`
+	Original *originalFile `json:"original,omitempty"`
+}
+type originalFile struct {
+	SHA    string `json:"sha,omitempty"`
+	Backup string `json:"backup,omitempty"`
+}
+
+type manifest struct {
+	Bin    string       `json:"bin"`
+	Socket string       `json:"socket"`
+	Files  []fileRecord `json:"files"`
+}
+type edit struct {
+	path          string
+	before, after []byte
+	mode          os.FileMode
+	backup        string
+}
+
+func Integrations(ctx context.Context, args []string, out, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "integrations install|uninstall|status --claude")
+		return 2
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	claude := flags.Bool("claude", false, "Claude Code integration")
+	var bin string
+	var dryRun bool
+	if args[0] == "install" {
+		flags.StringVar(&bin, "bin", executable(), "noclip binary path")
+	}
+	if args[0] == "install" || args[0] == "uninstall" {
+		flags.BoolVar(&dryRun, "dry-run", false, "preview integration changes")
+	}
+	if err := flags.Parse(args[1:]); err != nil || !*claude || flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "integrations install|uninstall|status --claude")
+		return 2
+	}
+	if err := integrations(ctx, args[0], bin, dryRun, out, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func integrations(ctx context.Context, op, bin string, dryRun bool, out, warnings io.Writer) error {
+	launcher, err := filepath.Abs(agentwire.Launcher())
+	if err != nil {
+		return err
+	}
+	socket, err := filepath.Abs(agentwire.Socket())
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(filepath.Dir(launcher))
+	manifestPath := filepath.Join(dir, "integrations.json")
+
+	settingsDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if settingsDir == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		settingsDir = filepath.Join(h, ".claude")
+	}
+	settings, err := filepath.Abs(filepath.Join(settingsDir, "settings.json"))
+	if err != nil {
+		return err
+	}
+	switch op {
+	case "install":
+		bin, err = installBinary(bin, launcher)
+		if err != nil {
+			return err
+		}
+	case "uninstall", "status":
+	default:
+		return errors.New("unknown integrations command")
+	}
+	mcpPath := filepath.Join(dir, "claude-mcp.json")
+	paths := []edit{{path: settings, mode: 0600}, {path: launcher, mode: 0755}, {path: mcpPath, mode: 0600}, {path: manifestPath, mode: 0600}}
+	files, current, err := readIntegrations(op, paths)
+	if err != nil {
+		return err
+	}
+	if !dryRun && op != "status" {
+		// Preflight before creating the lock, then re-read everything under
+		// the lock before planning the edits.
+		lock, err := lockIntegrations(ctx, dir)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		files, current, err = readIntegrations(op, paths)
+		if err != nil {
+			return err
+		}
+		if op == "install" {
+			bin, err = installBinary(bin, launcher)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	wakeEnabled := rewake
+	if op == "install" || op == "status" {
+		version, verified := claudeVersionStatus(ctx)
+		wakeEnabled = rewake && verified
+		if !verified {
+			fmt.Fprintf(warnings, "warning: Claude Code %s (expected %s for asyncRewake)\n", version, claudeVersion)
+		}
+		if op == "status" {
+			fmt.Fprintf(out, "claude: %s (expected %s)\n", version, claudeVersion)
+			return status(out, files, launcher, socket, current, wakeEnabled)
+		}
+	}
+	settingsData := files[0].before
+	legacy := filepath.Join(dir, "bin", "hub")
+	if record := current.file(legacy); record.After != "" {
+		// A previous installation may still reference the old command.
+		// The old path can also contain the executable, so only edit hooks.
+		settingsData, err = editSettings(settingsData, legacy, false, false)
+		if err != nil {
+			return err
+		}
+	}
+	if op == "install" {
+		files[0].after, err = editSettings(settingsData, launcher, true, wakeEnabled)
+		files[1].after = launcherText(bin)
+	} else {
+		files[0].after, err = editSettings(settingsData, launcher, false, false)
+		record := current.file(settings)
+		if err == nil && record.After == sum(files[0].before) && record.Original != nil {
+			if original, ok := restoreOriginal(settings, record.Original); ok {
+				files[0].after = original
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	stamp := time.Now().UnixMilli()
+	for i := range files[:3] {
+		files[i].setBackup(stamp)
+	}
+	if op == "install" {
+		next := manifest{Bin: bin, Socket: socket}
+		for i, e := range files[:2] {
+			index := slices.IndexFunc(current.Files, func(r fileRecord) bool { return r.Path == e.path })
+			record := fileRecord{Path: e.path, Before: sum(e.before), After: sum(e.after)}
+			if index >= 0 {
+				record = current.Files[index]
+				if !e.same() {
+					if record.After != sum(e.before) {
+						record.Original = nil
+					}
+					record.Before, record.After = sum(e.before), sum(e.after)
+				}
+			} else if i == 0 {
+				record.Original = &originalFile{SHA: sum(e.before), Backup: e.backup}
+			}
+			if e.backup != "" {
+				record.Backups = append(record.Backups, e.backup)
+			}
+			next.Files = append(next.Files, record)
+		}
+		files[3].after, err = json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		files[3].after = append(files[3].after, '\n')
+	}
+	files[3].setBackup(stamp)
+	if dryRun || op == "install" {
+		if err = previewIntegrations(out, files, launcher, dryRun); err != nil {
+			return err
+		}
+	}
+	if dryRun {
+		lockPath := filepath.Join(dir, "integrations.lock")
+		if _, err = os.Lstat(lockPath); errors.Is(err, os.ErrNotExist) {
+			return describeEdit(out, "create", lockPath, 0600, 0)
+		}
+		return err
+	}
+	for _, e := range files {
+		if !e.same() {
+			if err = e.check(e.before); err != nil {
+				return err
+			}
+		}
+	}
+	// Finish backups before making changes to any of the managed files.
+	for _, e := range files {
+		if e.backup != "" {
+			if err = writeBackup(e.backup, e.before); err != nil {
+				return err
+			}
+		}
+	}
+	var applied []edit
+	for _, e := range files {
+		if e.same() {
+			continue
+		}
+		replaced, err := e.write(e.before, e.after)
+		if replaced {
+			applied = append(applied, e)
+		}
+		if err != nil {
+			for _, prior := range slices.Backward(applied) {
+				_, rollback := prior.write(prior.after, prior.before)
+				err = errors.Join(err, rollback)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (m manifest) file(path string) fileRecord {
+	for _, record := range m.Files {
+		if record.Path == path {
+			return record
+		}
+	}
+	return fileRecord{}
+}
+
+func readIntegrations(op string, paths []edit) ([]edit, manifest, error) {
+	files := slices.Clone(paths)
+	for i := range files {
+		if err := files[i].read(); err != nil {
+			return nil, manifest{}, err
+		}
+	}
+	var current manifest
+	var parseErr error
+	if raw := files[3].before; raw != nil {
+		if parseErr = json.Unmarshal(raw, &current); parseErr != nil {
+			current = manifest{}
+		}
+	}
+	if op != "status" {
+		for _, artifact := range files[1:3] {
+			if artifact.before != nil && current.file(artifact.path).After != sum(artifact.before) {
+				return nil, manifest{}, fmt.Errorf("refusing to change %s: file does not match the integrations manifest", artifact.path)
+			}
+		}
+	}
+	if parseErr != nil && op == "install" {
+		return nil, manifest{}, fmt.Errorf("invalid integrations manifest: %w", parseErr)
+	}
+	return files, current, nil
+}
+
+func installBinary(bin, launcher string) (string, error) {
+	if bin == "" {
+		return "", errors.New("missing noclip binary")
+	}
+	bin, err := filepath.Abs(bin)
+	if err != nil {
+		return "", err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	conflict := fmt.Errorf("noclip executable resolves to the launcher at %s", launcher)
+	if bin == launcher || exe == launcher {
+		return "", conflict
+	}
+	info, err := os.Stat(bin)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", errors.New("noclip binary is not executable")
+	}
+	target, err := os.Stat(launcher)
+	if errors.Is(err, os.ErrNotExist) {
+		return bin, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	running, err := os.Stat(exe)
+	if err != nil {
+		return "", err
+	}
+	if os.SameFile(info, target) || os.SameFile(running, target) {
+		return "", conflict
+	}
+	return bin, nil
+}
+
+func previewIntegrations(out io.Writer, files []edit, launcher string, dryRun bool) error {
+	for _, e := range files {
+		if e.same() {
+			continue
+		}
+		switch {
+		case e.before == nil:
+			if err := describeEdit(out, "create", e.path, e.mode, len(e.after)); err != nil {
+				return err
+			}
+		case e.path == launcher || !textFile(e.before) || !textFile(e.after):
+			action, size := "replace", len(e.after)
+			if e.after == nil {
+				action, size = "remove", len(e.before)
+			}
+			if err := describeEdit(out, action, e.path, e.mode, size); err != nil {
+				return err
+			}
+		default:
+			if err := e.diff(out); err != nil {
+				return err
+			}
+		}
+		if dryRun && e.backup != "" {
+			if err := describeEdit(out, "create", e.backup, 0600, len(e.before)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func describeEdit(out io.Writer, action, path string, mode os.FileMode, size int) error {
+	_, err := fmt.Fprintf(out, "%s %s (mode %04o, %d bytes)\n", action, path, mode.Perm(), size)
+	return err
+}
+
+func textFile(data []byte) bool {
+	if !utf8.Valid(data) {
+		return false
+	}
+	for _, b := range data {
+		if b == 0x7f || b < 0x20 && b != '\n' && b != '\r' && b != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func launcherText(bin string) []byte {
+	target := ShellQuote(bin)
+	return []byte("#!/bin/sh\nif [ " + target + " -ef \"$0\" ]; then\n" +
+		"  [ \"$1\" = hook ] && exit 0\n" +
+		"  printf '%s\\n' 'noclip launcher points to itself' >&2\n  exit 1\nfi\n" +
+		"exec " + target + " \"$@\"\n")
+}
+
+func restoreOriginal(path string, original *originalFile) ([]byte, bool) {
+	if original.SHA == "" && original.Backup == "" {
+		return nil, true
+	}
+	if !strings.HasPrefix(original.Backup, path+".noclip-backup-") || filepath.Dir(path) != filepath.Dir(original.Backup) {
+		return nil, false
+	}
+	backup := edit{path: original.Backup}
+	if err := backup.read(); err != nil || backup.before == nil || sum(backup.before) != original.SHA {
+		return nil, false
+	}
+	return backup.before, true
+}
+
+func lockIntegrations(ctx context.Context, dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "integrations.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			lock.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			lock.Close()
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (e *edit) read() error {
+	info, err := os.Lstat(e.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", e.path)
+	}
+	e.mode = info.Mode().Perm()
+	e.before, err = os.ReadFile(e.path)
+	return err
+}
+
+func (e edit) same() bool {
+	return (e.before == nil) == (e.after == nil) && bytes.Equal(e.before, e.after)
+}
+
+func (e *edit) setBackup(stamp int64) {
+	if e.same() || e.before == nil {
+		return
+	}
+	for {
+		path := fmt.Sprintf("%s.noclip-backup-%d", e.path, stamp)
+		if _, err := os.Lstat(path); err != nil {
+			e.backup = path
+			return
+		}
+		stamp++
+	}
+}
+
+func sum(data []byte) string {
+	if data == nil {
+		return ""
+	}
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// diff writes a unified diff without materializing settings outside their directory.
+func (e edit) diff(out io.Writer) error {
+	var b strings.Builder
+	target := e.path
+	if e.after == nil {
+		target = "/dev/null"
+	}
+	fmt.Fprintf(&b, "--- %s\n+++ %s\n", e.path, target)
+	before, after := diffLines(e.before), diffLines(e.after)
+	// Bound LCS memory for large settings files. Strip unchanged edges first.
+	prefix := 0
+	for prefix < len(before) && prefix < len(after) && before[prefix] == after[prefix] {
+		prefix++
+	}
+	before, after = before[prefix:], after[prefix:]
+	for len(before) > 0 && len(after) > 0 && before[len(before)-1] == after[len(after)-1] {
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	a, z := len(before), len(after)
+	stride := z + 1
+	var matches []int
+	if (a + 1) <= 1000000/stride {
+		matches = make([]int, (a+1)*stride)
+		for i := a - 1; i >= 0; i-- {
+			for j := z - 1; j >= 0; j-- {
+				if before[i] == after[j] {
+					matches[i*stride+j] = 1 + matches[(i+1)*stride+j+1]
+				} else {
+					matches[i*stride+j] = max(matches[(i+1)*stride+j], matches[i*stride+j+1])
+				}
+			}
+		}
+	}
+	for i, j := 0, 0; i < a || j < z; {
+		if len(matches) > 0 && i < a && j < z && before[i] == after[j] {
+			i++
+			j++
+			continue
+		}
+		old, new := i, j
+		var changed strings.Builder
+		for i < a || j < z {
+			if len(matches) > 0 && i < a && j < z && before[i] == after[j] {
+				break
+			}
+			if i < a && (j == z || len(matches) == 0 || matches[(i+1)*stride+j] >= matches[i*stride+j+1]) {
+				diffLine(&changed, '-', before[i])
+				i++
+			} else {
+				diffLine(&changed, '+', after[j])
+				j++
+			}
+		}
+		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n", prefix+old+min(1, i-old), i-old, prefix+new+min(1, j-new), j-new)
+		b.WriteString(changed.String())
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
+}
+
+func diffLines(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func diffLine(out *strings.Builder, kind byte, line string) {
+	out.WriteByte(kind)
+	out.WriteString(line)
+	if !strings.HasSuffix(line, "\n") {
+		out.WriteString("\n\\ No newline at end of file\n")
+	}
+}
+
+func (e edit) check(want []byte) error {
+	current := edit{path: e.path}
+	if err := current.read(); err != nil {
+		return err
+	}
+	if sum(want) != sum(current.before) {
+		return fmt.Errorf("%s changed during integration update", e.path)
+	}
+	return nil
+}
+
+func writeBackup(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		os.Remove(path)
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func (e edit) write(before, after []byte) (bool, error) {
+	dir := filepath.Dir(e.path)
+	if after == nil {
+		if err := e.check(before); err != nil {
+			return false, err
+		}
+		if err := os.Remove(e.path); err != nil {
+			return false, err
+		}
+		return true, syncDir(dir)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return false, err
+	}
+	f, err := os.CreateTemp(dir, ".noclip-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(f.Name())
+	if err = f.Chmod(e.mode); err == nil {
+		if _, err = f.Write(after); err == nil {
+			err = f.Sync()
+		}
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return false, err
+	}
+	if err = e.check(before); err != nil {
+		return false, err
+	}
+	if before == nil {
+		// The link is exclusive even if a file appears after the checksum check.
+		err = os.Link(f.Name(), e.path)
+	} else {
+		err = os.Rename(f.Name(), e.path)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, syncDir(dir)
+}
+
+func syncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool) error {
+	for i, e := range files {
+		if i == 2 {
+			continue
+		} // Rewake has no MCP file.
+		state := "absent"
+		if e.before != nil {
+			state = "stale"
+			if i == 3 {
+				if m.Bin != "" && m.Socket == socket {
+					state = "current"
+				}
+			} else if index := slices.IndexFunc(m.Files, func(r fileRecord) bool { return r.Path == e.path }); index >= 0 {
+				if m.Files[index].After != sum(e.before) {
+					state = "modified"
+				} else {
+					state = "current"
+					if i == 0 {
+						want, err := editSettings(e.before, launcher, true, wakeEnabled)
+						if err != nil || !bytes.Equal(want, e.before) {
+							state = "stale"
+						}
+					}
+					if i == 1 {
+						if _, err := os.Stat(m.Bin); err != nil || !bytes.Equal(e.before, launcherText(m.Bin)) {
+							state = "stale"
+						}
+					}
+				}
+			}
+		}
+		fmt.Fprintf(out, "%s: %s\n", e.path, state)
+	}
+	return nil
+}
+
+func claudeVersionStatus(ctx context.Context) (string, bool) {
+	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	version, err := exec.CommandContext(ctx, "claude", "--version").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "absent", false
+	}
+	if err != nil {
+		return "version unavailable", false
+	}
+	actual := strings.TrimSpace(string(version))
+	return actual, actual == claudeVersion || strings.HasPrefix(actual, claudeVersion+" ")
+}

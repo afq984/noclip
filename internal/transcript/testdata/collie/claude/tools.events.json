@@ -1,0 +1,11 @@
+{"callId":"0","id":"0:0","kind":"call","name":"Read","path":"a.go","range":[2,5],"title":"a.go","tool":"read"}
+{"callId":"1","id":"138:0","kind":"call","name":"Grep","query":"needle","title":"needle","tool":"search","where":"src"}
+{"callId":"2","id":"268:0","kind":"call","name":"WebFetch","title":"https://example.test","tool":"fetch","url":"https://example.test"}
+{"callId":"3","diff":{"files":[{"path":"a.go","op":"modify","added":1,"removed":2,"hunks":[{"old":[0,0],"new":[0,0],"lines":["-one","-two","+three"]}]}]},"id":"399:0","kind":"call","name":"Edit","path":"a.go","replaceAll":true,"title":"a.go","tool":"edit"}
+{"callId":"4","diff":{"files":[{"path":"new.go","op":"write","added":2,"removed":0,"hunks":[{"old":[0,0],"new":[0,0],"lines":["+new","+file"]}]}]},"id":"580:0","kind":"call","name":"Write","path":"new.go","title":"new.go","tool":"edit"}
+{"callId":"5","id":"722:0","kind":"call","name":"MultiEdit","path":"a.go","title":"a.go","tool":"edit"}
+{"agent":{"type":"Explore","desc":"inspect","prompt":{"text":"look around"}},"callId":"6","id":"855:0","kind":"call","name":"Agent","title":"inspect","tool":"task"}
+{"callId":"7","id":"1027:0","kind":"call","name":"TodoWrite","plan":[{"title":"work","status":"done"}],"title":"","tool":"plan"}
+{"callId":"8","id":"1180:0","kind":"call","name":"move","path":"old","title":"old","to":"new","tool":"move"}
+{"callId":"9","id":"1302:0","kind":"call","name":"UnknownTool","title":"summary","tool":"other"}
+{"callId":"c1","diff":{"files":[{"path":"a.go","op":"modify","added":1,"removed":2,"hunks":[{"old":[1,2],"new":[1,1],"lines":["-one","-two","+three"]}]}]},"id":"1425:0","kind":"result","lines":1,"status":"ok","text":"applied"}

@@ -1,0 +1,25 @@
+{
+  "Stable": "2733f2d5e445c4edf876cd17736bc8f5",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": false,
+    "hash": "7d4303321146184d077f5d776ad5c443",
+    "exact": "7d4303321146184d077f5d776ad5c443",
+    "rows": [
+      13,
+      30
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

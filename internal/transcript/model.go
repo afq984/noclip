@@ -1,0 +1,229 @@
+// Package transcript defines immutable, position-addressed transcript events.
+package transcript
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type Agent string
+type Kind string
+type EventID struct {
+	Off int64
+	N   int
+}
+type Event struct {
+	ID       EventID
+	TS       time.Time
+	Kind     Kind
+	User     *UserMsg
+	Text     *Text
+	Thinking *Thinking
+	Call     *ToolCall
+	Result   *ToolResult
+	Task     *TaskUpdate
+	Notice   *Notice
+	Boundary *Boundary
+	Unknown  *Unknown
+}
+type Clip struct {
+	Text string `json:"text"`
+	More *More  `json:"more,omitempty"`
+}
+type More struct {
+	Bytes  int    `json:"bytes"`
+	Lines  int    `json:"lines"`
+	Tail   string `json:"tail,omitempty"`
+	Handle string `json:"h"`
+}
+type Image struct {
+	Media string `json:"media"`
+	Bytes int    `json:"bytes"`
+}
+type UserMsg struct {
+	Clip
+	Source string  `json:"source"`
+	Images []Image `json:"images,omitempty"`
+}
+type Text struct{ Clip }
+type Thinking struct {
+	Clip
+	Hidden bool `json:"hidden,omitempty"`
+	Ms     int  `json:"ms,omitempty"`
+}
+type ToolCall struct {
+	CallID     string     `json:"callId"`
+	Name       string     `json:"name"`
+	Tool       string     `json:"tool"`
+	Title      string     `json:"title"`
+	Path       string     `json:"path,omitempty"`
+	To         string     `json:"to,omitempty"`
+	Command    *Clip      `json:"command,omitempty"`
+	Range      *[2]int    `json:"range,omitempty"`
+	Query      string     `json:"query,omitempty"`
+	Where      string     `json:"where,omitempty"`
+	URL        string     `json:"url,omitempty"`
+	Diff       *Diff      `json:"diff,omitempty"`
+	ReplaceAll bool       `json:"replaceAll,omitempty"`
+	Agent      *AgentRef  `json:"agent,omitempty"`
+	Questions  []Question `json:"questions,omitempty"`
+	Plan       []PlanItem `json:"plan,omitempty"`
+	Quiet      bool       `json:"quiet,omitempty"`
+}
+type AgentRef struct {
+	Type   string `json:"type,omitempty"`
+	Desc   string `json:"desc,omitempty"`
+	Prompt *Clip  `json:"prompt,omitempty"`
+}
+type Question struct {
+	Header   string   `json:"header,omitempty"`
+	Question string   `json:"question"`
+	Multiple bool     `json:"multiple,omitempty"`
+	Options  []Option `json:"options,omitempty"`
+}
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+type PlanItem struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+type ToolResult struct {
+	CallID string `json:"callId"`
+	Status string `json:"status"`
+	Clip
+	Lines   int     `json:"lines"`
+	Exit    *int    `json:"exit,omitempty"`
+	Diff    *Diff   `json:"diff,omitempty"`
+	Created bool    `json:"created,omitempty"`
+	Images  []Image `json:"images,omitempty"`
+	Answers []QA    `json:"answers,omitempty"`
+	AgentID string  `json:"agentId,omitempty"`
+}
+type QA struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+type TaskUpdate struct {
+	CallID  string `json:"callId,omitempty"`
+	AgentID string `json:"agentId,omitempty"`
+	Status  string `json:"status"`
+	Clip
+}
+type Notice struct {
+	Code   string `json:"code"`
+	Target string `json:"target,omitempty"`
+	Clip
+}
+type Boundary struct {
+	Type string `json:"type"`
+}
+type Unknown struct {
+	Type string `json:"type"`
+}
+type Diff struct {
+	Files []FileDiff `json:"files"`
+}
+type FileDiff struct {
+	Path    string `json:"path"`
+	MoveTo  string `json:"moveTo,omitempty"`
+	Op      string `json:"op"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Hunks   []Hunk `json:"hunks,omitempty"`
+	More    *More  `json:"more,omitempty"`
+}
+type Hunk struct {
+	Old   [2]int   `json:"old"`
+	New   [2]int   `json:"new"`
+	Lines []string `json:"lines"`
+}
+
+func (e Event) body() (any, error) {
+	bodies := []any{e.User, e.Text, e.Thinking, e.Call, e.Result, e.Task, e.Notice, e.Boundary, e.Unknown}
+	kinds := []Kind{"user", "text", "thinking", "call", "result", "task", "notice", "boundary", "unknown"}
+	var chosen any
+	count := 0
+	for i, b := range bodies {
+		data, _ := json.Marshal(b)
+		if string(data) != "null" {
+			count++
+			if kinds[i] == e.Kind {
+				chosen = b
+			}
+		}
+	}
+	if count != 1 || chosen == nil {
+		return nil, fmt.Errorf("invalid event union %q", e.Kind)
+	}
+	return chosen, nil
+}
+func (e Event) MarshalJSON() ([]byte, error) {
+	body, err := e.body()
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	if err = json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	m["id"], err = json.Marshal(e.ID)
+	if err != nil {
+		return nil, err
+	}
+	m["kind"], _ = json.Marshal(e.Kind)
+	if !e.TS.IsZero() {
+		m["ts"], _ = json.Marshal(e.TS)
+	}
+	return json.Marshal(m)
+}
+func (e *Event) UnmarshalJSON(b []byte) error {
+	var env struct {
+		ID   EventID   `json:"id"`
+		TS   time.Time `json:"ts"`
+		Kind Kind      `json:"kind"`
+	}
+	if err := json.Unmarshal(b, &env); err != nil {
+		return err
+	}
+	*e = Event{ID: env.ID, TS: env.TS, Kind: env.Kind}
+	var v any
+	switch e.Kind {
+	case "user":
+		e.User = &UserMsg{}
+		v = e.User
+	case "text":
+		e.Text = &Text{}
+		v = e.Text
+	case "thinking":
+		e.Thinking = &Thinking{}
+		v = e.Thinking
+	case "call":
+		e.Call = &ToolCall{}
+		v = e.Call
+	case "result":
+		e.Result = &ToolResult{}
+		v = e.Result
+	case "task":
+		e.Task = &TaskUpdate{}
+		v = e.Task
+	case "notice":
+		e.Notice = &Notice{}
+		v = e.Notice
+	case "boundary":
+		e.Boundary = &Boundary{}
+		v = e.Boundary
+	case "unknown":
+		e.Unknown = &Unknown{}
+		v = e.Unknown
+	default:
+		return fmt.Errorf("unknown event kind %q", e.Kind)
+	}
+	return json.Unmarshal(b, v)
+}

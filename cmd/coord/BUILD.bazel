@@ -1,0 +1,85 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_cross_binary", "go_library", "go_test")
+
+go_library(
+    name = "coord_lib",
+    srcs = [
+        "main.go",
+        "screen.go",
+        "summaries.go",
+        "tail.go",
+        "transcript.go",
+        "watch.go",
+    ],
+    importpath = "github.com/afq984/noclip/cmd/coord",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//internal/agentcli",
+        "//internal/agentsock",
+        "//internal/agentswatch",
+        "//internal/agentwire",
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/input",
+        "//internal/proto",
+        "//internal/redact",
+        "//internal/screen",
+        "//internal/screen/profile",
+        "//internal/transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/conv",
+    ],
+)
+
+go_binary(
+    name = "coord",
+    embed = [":coord_lib"],
+    pure = "on",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "coord_test",
+    srcs = [
+        "agentsock_test.go",
+        "main_test.go",
+        "perf_test.go",
+        "transcript_test.go",
+        "v2_test.go",
+    ],
+    data = [
+        ":coord",
+        "//testdata/collie:screens",
+        "@herdr_linux_amd64//file",
+    ],  # keep
+    embed = [":coord_lib"],
+    env = {
+        "NOCLIP_COORD_BIN": "$(rootpath :coord)",
+        "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
+    },  # keep
+    deps = [
+        "//internal/agentsock",
+        "//internal/agentwire",
+        "//internal/coordapi",
+        "//internal/herdrsock",
+        "//internal/proto",
+        "//internal/testherdr",
+        "//internal/transcript",
+        "//internal/transcript/conv",
+    ],
+)
+
+# go_cross_binary applies a platform transition to the ordinary coordinator.
+go_cross_binary(
+    name = "linux_amd64",
+    platform = "@rules_go//go/toolchain:linux_amd64",
+    target = ":coord",
+    visibility = ["//visibility:public"],
+)
+
+go_cross_binary(
+    name = "linux_arm64",
+    platform = "@rules_go//go/toolchain:linux_arm64",
+    target = ":coord",
+    visibility = ["//visibility:public"],
+)

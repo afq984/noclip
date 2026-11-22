@@ -1,0 +1,218 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/afq984/noclip/internal/hub/admin"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestSettingsSafetyLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "noclip.toml")
+	data := `public_url = "https://hub.example"
+push_subject = "mailto:operator@example.com" # comment
+[limits]
+queue_expiry_hours = 24
+text_bytes = 1000
+queue_per_agent = 4
+hub_bytes = 100000
+[delays]
+needs_you_s = 30
+[retention]
+sends_days = 7
+`
+	if e := os.WriteFile(path, []byte(data), 0600); e != nil {
+		t.Fatal(e)
+	}
+	c := defaults()
+	if e := readSettings(path, &c); e != nil {
+		t.Fatal(e)
+	}
+	if c.Expiry != 24*time.Hour || c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Sends != 7*24*time.Hour {
+		t.Fatal(c)
+	}
+	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_expiry_hours = -1", "unrecognised = 1", "dev = true\ndev = false"} {
+		os.WriteFile(path, []byte(bad), 0600)
+		c = defaults()
+		if readSettings(path, &c) == nil {
+			t.Fatalf("accepted invalid settings %q", bad)
+		}
+	}
+}
+func TestServeAndAdminCLIIsolated(t *testing.T) {
+	dir, e := os.MkdirTemp("/tmp", "noclip-cli-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(dir)
+	binary := os.Getenv("NOCLIP_BIN")
+	if binary != "" && !filepath.IsAbs(binary) && os.Getenv("TEST_SRCDIR") != "" {
+		binary = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), binary)
+	}
+	if binary == "" {
+		binary = filepath.Join(dir, "noclip")
+		build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".")
+		if out, e := build.CombinedOutput(); e != nil {
+			t.Fatalf("build: %v %s", e, out)
+		}
+	}
+	configDir := filepath.Join(dir, "config", "noclip")
+	if e = os.MkdirAll(configDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	config := filepath.Join(configDir, "noclip.toml")
+	httpSocket := filepath.Join(dir, "http.sock")
+	const publicURL = "https://hub.example.com"
+	if e = os.WriteFile(config, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \""+publicURL+"\"\ntailscale_logins = [\"owner@example.com\"]\ncoordinator = \"/nonexistent-test-coordinator\"\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	socket := filepath.Join(dir, "runtime", "noclip", "admin.sock")
+	cmd := exec.Command(binary, "serve")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_CONFIG_HOME=" + filepath.Join(dir, "config"), "XDG_STATE_HOME=" + filepath.Join(dir, "xdg-state"), "XDG_RUNTIME_DIR=" + filepath.Join(dir, "runtime"),
+		"XDG_DATA_HOME=" + filepath.Join(dir, "data"), "XDG_CACHE_HOME=" + filepath.Join(dir, "cache"),
+	}
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer func() {
+		cmd.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	for {
+		if _, e := admin.Call(ctx, socket, admin.Request{Method: "doctor"}); e == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("serve failed to start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	run := func(command ...string) string {
+		t.Helper()
+		c := exec.Command(binary, command...)
+		c.Env = cmd.Env
+		out, e := c.CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v: %v %s", command, e, out)
+		}
+		return string(out)
+	}
+	for _, command := range [][]string{{"agents", "manage", "worker", "--by", "owner"}, {"agents", "unmanage", "worker"}} {
+		var marked struct {
+			M, Term string
+			Managed bool
+			By      *struct{ M, Term string }
+		}
+		if err := json.Unmarshal([]byte(run(command...)), &marked); err != nil {
+			t.Fatal(err)
+		}
+		if marked.M != "local" || marked.Term != "worker" || marked.Managed != (command[1] == "manage") {
+			t.Fatal(marked)
+		}
+		if marked.Managed && (marked.By == nil || marked.By.Term != "owner") {
+			t.Fatal(marked)
+		}
+	}
+	var paired map[string]string
+	if e = json.Unmarshal([]byte(run("pair")), &paired); e != nil || len(paired["code"]) != 8 {
+		t.Fatal(paired, e)
+	}
+	doctor := run("doctor")
+	if !strings.Contains(doctor, "v2 negotiated") || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
+		t.Fatal("doctor missing integration status")
+	}
+	if strings.TrimSpace(run("devices", "list")) != "[]" {
+		t.Fatal("unexpected device")
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", httpSocket)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 4 * time.Second}
+	headers := http.Header{
+		"X-Forwarded-Host":     {"hub.example.com"},
+		"X-Forwarded-Proto":    {"https"},
+		"X-Forwarded-For":      {"192.0.2.2"},
+		"Tailscale-User-Login": {"OWNER@example.com"},
+	}
+	p := connectPhone(t, "http://localhost", publicURL, paired["code"], client, headers)
+	p.c.CloseNow()
+	for _, path := range []string{"/", "/v1/meta", "/v1/pair", "/v1/ws"} {
+		req, _ := http.NewRequest("GET", "http://localhost"+path, nil)
+		req.Header = headers.Clone()
+		req.Header.Del("Tailscale-User-Login")
+		req.Header.Set("Origin", publicURL)
+		if path == "/v1/ws" {
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+		}
+		resp, e := client.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("missing login on %s: %s", path, resp.Status)
+		}
+	}
+	if !strings.Contains(run("secrets", "rotate-vapid"), "vapidKey") {
+		t.Fatal("rotation failed")
+	}
+	// Close idle and speculative HTTP transport dials before stopping the server.
+	// net/http.Shutdown otherwise waits for StateNew connections to age past 5 s.
+	transport.CloseIdleConnections()
+	cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+		done <- nil
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+	if _, e := os.Stat(filepath.Join(dir, "xdg-state", "noclip", "hub.db")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Lstat(httpSocket); !os.IsNotExist(e) {
+		t.Fatalf("HTTP socket survived process shutdown: %v", e)
+	}
+}
+
+func TestTailscaleSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "noclip.toml")
+	for _, tc := range []struct{ config, errorText string }{
+		{`tailscale_logins = ["owner@example.com"]`, "tailscale_logins needs a unix: listen address; over TCP any local account can forge Tailscale-User-Login"},
+		{"listen = \"unix:/tmp/example.sock\"\ntailscale_logins = [\"owner@example.com\"]", "tailscale_logins needs an https:// public_url"},
+		{"listen = \"unix:/tmp/example.sock\"\npublic_url = \"https://hub.example.com\"\ntailscale_logins = [\"owner@example.com\", \"other@example.com\"]", ""},
+		{`tailscale_logins = []`, ""},
+		{"", ""},
+	} {
+		if e := os.WriteFile(path, []byte(tc.config), 0600); e != nil {
+			t.Fatal(e)
+		}
+		c := defaults()
+		if e := readSettings(path, &c); e != nil {
+			t.Fatal(e)
+		}
+		e := c.validate()
+		if tc.errorText == "" && e != nil || tc.errorText != "" && (e == nil || e.Error() != tc.errorText) {
+			t.Fatalf("config %q: %v", tc.config, e)
+		}
+	}
+}

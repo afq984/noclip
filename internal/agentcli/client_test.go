@@ -1,0 +1,231 @@
+package agentcli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+)
+
+func socketFixture(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "agent-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "socket")
+	t.Setenv("NOCLIP_AGENT_SOCK", path)
+	return path
+}
+
+func fakePeer(t *testing.T, path string, handler func(int, *json.Decoder, *json.Encoder)) net.Listener {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			conn.SetDeadline(time.Now().Add(3 * time.Second))
+			handler(i, json.NewDecoder(bufio.NewReader(conn)), json.NewEncoder(conn))
+			conn.Close()
+		}
+	}()
+	t.Cleanup(func() { l.Close(); <-done })
+	return l
+}
+
+func peerHello(dec *json.Decoder, enc *json.Encoder) bool {
+	var req agentwire.Request
+	return dec.Decode(&req) == nil && req.Op == "hello" &&
+		enc.Encode(agentwire.Frame{ID: req.ID, OK: json.RawMessage(`{}`)}) == nil
+}
+
+type unreadableHookInput struct{}
+
+func (unreadableHookInput) Read([]byte) (int, error) { panic("outside-pane hook read stdin") }
+
+func TestOutsideHerdrHooksWithSocketListening(t *testing.T) {
+	path := socketFixture(t)
+	t.Setenv("HERDR_PANE_ID", "")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, event := range []string{"SessionStart", "Stop"} {
+		start := time.Now()
+		var out, stderr bytes.Buffer
+		code := Run(t.Context(), []string{"hook", "claude", event}, unreadableHookInput{}, &out, &stderr)
+		took := time.Since(start)
+		if code != 0 || out.Len() != 0 || stderr.Len() != 0 || took >= 50*time.Millisecond {
+			t.Fatal(event, took, code, out.String(), stderr.String())
+		}
+		t.Logf("%s outside herdr: %s", event, took)
+	}
+	l.SetDeadline(time.Now().Add(20 * time.Millisecond))
+	if c, err := l.Accept(); err == nil {
+		c.Close()
+		t.Fatal("outside-herdr hook connected")
+	}
+}
+
+func TestSocketUsesStateFallback(t *testing.T) {
+	root := filepath.Dir(socketFixture(t))
+	t.Setenv("NOCLIP_AGENT_SOCK", "")
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(root, "runtime"))
+	t.Setenv("XDG_STATE_HOME", root)
+	paths := agentwire.SocketCandidates()
+	if len(paths) != 2 || agentwire.Socket() != paths[0] {
+		t.Fatal(paths)
+	}
+	if err := os.MkdirAll(filepath.Dir(paths[1]), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fakePeer(t, paths[1], func(_ int, dec *json.Decoder, enc *json.Encoder) { peerHello(dec, enc) })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c, err := connect(ctx, "cli", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.close()
+}
+
+func TestSendRetriesWithSameCID(t *testing.T) {
+	path := socketFixture(t)
+	cids := make(chan string, 2)
+	fakePeer(t, path, func(i int, dec *json.Decoder, enc *json.Encoder) {
+		if !peerHello(dec, enc) {
+			return
+		}
+		var req agentwire.Request
+		var send agentwire.Send
+		if dec.Decode(&req) != nil || req.Op != "send" || json.Unmarshal(req.Params, &send) != nil {
+			return
+		}
+		cids <- send.CID
+		if i == 1 {
+			_ = enc.Encode(agentwire.Frame{ID: req.ID, OK: json.RawMessage(`{"msg":"msg_test","thread":"thr_test","dup":true}`)})
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var out, errOut bytes.Buffer
+	code := Run(ctx, []string{"msg", "send", "--to", "builder", "test"}, strings.NewReader(""), &out, &errOut)
+	if code != 0 || len(cids) != 2 || <-cids != <-cids {
+		t.Fatal(code, out.String(), errOut.String())
+	}
+}
+
+func TestStallIsUnreachableWithoutReplyCIDHint(t *testing.T) {
+	path := socketFixture(t)
+	for _, op := range []string{"send", "reply"} {
+		t.Run(op, func(t *testing.T) {
+			// A deadline after a successful hello exercises an actual stalled request.
+			fakePeer(t, path, func(_ int, dec *json.Decoder, enc *json.Encoder) {
+				if peerHello(dec, enc) {
+					var req agentwire.Request
+					_ = dec.Decode(&req)
+					_ = dec.Decode(&req)
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Millisecond)
+			defer cancel()
+			args := []string{"msg", "send", "--to", "builder", "task"}
+			if op == "reply" {
+				args = []string{"msg", "reply", "msg_test", "reply"}
+			}
+			var stderr bytes.Buffer
+			code := Run(ctx, args, strings.NewReader(""), io.Discard, &stderr)
+			if code != 75 || strings.Contains(stderr.String(), "--cid") != (op == "send") {
+				t.Fatal(code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestWaitAllowsLateTimeoutReply(t *testing.T) {
+	path := socketFixture(t)
+	fakePeer(t, path, func(_ int, dec *json.Decoder, enc *json.Encoder) {
+		if !peerHello(dec, enc) {
+			return
+		}
+		var req agentwire.Request
+		if dec.Decode(&req) != nil || req.Op != "wait" {
+			return
+		}
+		time.Sleep(450 * time.Millisecond)
+		_ = enc.Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("timeout")})
+	})
+	var stderr bytes.Buffer
+	code := Run(t.Context(), []string{"msg", "wait", "--timeout", "50ms"}, strings.NewReader(""), io.Discard, &stderr)
+	if code != 4 || !strings.Contains(stderr.String(), "no reply yet") {
+		t.Fatal(code, stderr.String())
+	}
+}
+
+func TestWakeRetriesFirstHelloTimeout(t *testing.T) {
+	path := socketFixture(t)
+	fakePeer(t, path, func(i int, dec *json.Decoder, enc *json.Encoder) {
+		if i == 0 {
+			var req agentwire.Request
+			_ = dec.Decode(&req)
+			_ = dec.Decode(&req)
+			return
+		}
+		if !peerHello(dec, enc) {
+			return
+		}
+		var req agentwire.Request
+		if dec.Decode(&req) != nil || req.Op != "doorbell.wait" {
+			return
+		}
+		_ = enc.Encode(agentwire.Frame{Push: "ring", Text: "doorbell"})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	terminal := terminal{err: &stderr}
+	outcome := ""
+	if code := terminal.wake(ctx, agentwire.Wake{SessionID: "fixture"}, &outcome); code != 2 || outcome != "ring" || stderr.String() != "doorbell\n" {
+		t.Fatal(code, outcome, stderr.String())
+	}
+	if !retryable(net.ErrClosed) || !retryable(context.DeadlineExceeded) || retryable(errors.New("malformed response")) {
+		t.Fatal("incorrect retry classification")
+	}
+}
+
+func TestWakeAttributionRetryIsLimitedToStartup(t *testing.T) {
+	refusal := agentwire.Refuse("not_an_agent")
+	if !pendingWakeAttribution(refusal, true, false, true) {
+		t.Fatal("startup waiter cannot recover")
+	}
+	for _, tc := range []struct{ startup, connected, within bool }{
+		{false, false, true}, {true, true, true}, {true, false, false},
+	} {
+		if pendingWakeAttribution(refusal, tc.startup, tc.connected, tc.within) {
+			t.Fatalf("unexpected retry: %+v", tc)
+		}
+	}
+	if pendingWakeAttribution(agentwire.Refuse("nested_agent"), true, false, true) {
+		t.Fatal("retried a nested agent")
+	}
+}

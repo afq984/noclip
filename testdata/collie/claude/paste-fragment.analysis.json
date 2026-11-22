@@ -1,0 +1,21 @@
+{
+  "Stable": "b28ca690f038c229fb7f6fca1f943997",
+  "Volatile": [
+    14
+  ],
+  "Dialog": null,
+  "Input": {
+    "Found": true,
+    "Empty": false,
+    "Text": "[Pasted text #1 +28 lines] summarise this",
+    "Rows": [
+      14,
+      15
+    ],
+    "Paste": {
+      "Lines": 28,
+      "Chars": 0,
+      "Fragment": "summarise this"
+    }
+  }
+}

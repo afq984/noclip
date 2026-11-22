@@ -1,0 +1,32 @@
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("//tools/web:defs.bzl", "web_test")
+
+package(default_visibility = ["//visibility:public"])
+
+js_library(
+    name = "sources",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "dist/**",
+            "BUILD.bazel",
+        ],
+    ),
+)
+
+js_run_binary(
+    name = "dist",
+    args = [
+        "build",
+        "lit",
+        "web/lit/dist",
+    ],
+    chdir = ".",
+    out_dirs = ["dist"],
+    tool = "//tools/web:runner",
+)
+
+web_test(
+    name = "unit_test",
+    mode = "lit-unit",
+)

@@ -1,0 +1,86 @@
+{
+  "Stable": "94aa1d95657287c13f1a968bb06eca7c",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "question",
+    "title": "←  ☐ Fruit  ☐ Colors  ✔ Submit  →",
+    "subject": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n←  ☐ Fruit  ☐ Colors  ✔ Submit  →\n\n│ Which fruit?\n│ Think about taste.",
+    "question": "Which fruit?\nThink about taste.",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Apple",
+        "hint": "A crisp, sweet fruit.�It is good for snacks.",
+        "role": "choose",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Banana",
+        "hint": "A soft, yellow fruit.�It is easy to peel.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "Orange",
+        "hint": "A juicy citrus fruit.�It has a lot of vitamin C.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "4",
+        "key": "4",
+        "label": "Type something.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": true,
+        "pointer": false
+      },
+      {
+        "n": "5",
+        "key": "5",
+        "label": "Chat about this",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      }
+    ],
+    "footerKeys": [
+      "Escape"
+    ],
+    "multi": [
+      1,
+      2
+    ],
+    "hash": "19a047a21e66c093cc5e325a7b26e1ad",
+    "exact": "b5481e787915ce8f15517204ab286d13",
+    "rows": [
+      13,
+      30
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

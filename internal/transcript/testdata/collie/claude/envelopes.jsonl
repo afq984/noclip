@@ -1,0 +1,7 @@
+{"type":"user","message":{"content":"<system-reminder>ignore</system-reminder>"}}
+{"type":"user","message":{"content":"<local-command-caveat>ignore</local-command-caveat>"}}
+{"type":"user","message":{"content":"<command-name>/compact</command-name><command-args>now</command-args>"}}
+{"type":"user","message":{"content":"<local-command-stdout>\u001b[32mok\u001b[0m</local-command-stdout>"}}
+{"type":"user","message":{"content":"human"}}
+{"type":"user","message":{"content":"hidden"},"isMeta":true}
+{"type":"user","message":{"content":"system prompt"},"isMeta":true,"promptSource":"system"}

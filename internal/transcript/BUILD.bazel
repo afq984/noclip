@@ -1,0 +1,42 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "transcript",
+    srcs = [
+        "clip.go",
+        "codecs.go",
+        "decode.go",
+        "identity.go",
+        "model.go",
+        "parse.go",
+        "text.go",
+        "tools.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/transcript",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/redact"],
+)
+
+go_test(
+    name = "transcript_test",
+    srcs = [
+        "clip_test.go",
+        "decode_test.go",
+        "golden_test.go",
+        "model_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":transcript"],
+    deps = [
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/jsonl",
+    ],
+)
+
+# Shared with sibling packages' tests (e.g. //internal/transcript/conv), which read ../testdata.
+filegroup(
+    name = "testdata",
+    srcs = glob(["testdata/**"]),
+    visibility = ["//internal/transcript:__subpackages__"],
+)

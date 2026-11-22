@@ -1,0 +1,106 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if other, e := Open(dir); e == nil {
+		other.Close()
+		t.Fatal("second writer acquired serve.lock")
+	}
+	for _, name := range []string{"hub.db", "hub.db-wal", "hub.db-shm", "hub.db.pre-0"} {
+		i, e := os.Stat(filepath.Join(dir, name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if i.Mode().Perm() != 0600 {
+			t.Fatalf("%s mode %v", name, i.Mode())
+		}
+	}
+	golden, e := sql.Open("sqlite", ":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer golden.Close()
+	b, _ := schema.ReadFile("schema.sql")
+	if _, e = golden.Exec(string(b)); e != nil {
+		t.Fatal(e)
+	}
+	extract := func(db *sql.DB) []string {
+		rows, e := db.Query("SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master ORDER BY type,name")
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer rows.Close()
+		var all []string
+		for rows.Next() {
+			var s string
+			rows.Scan(&s)
+			all = append(all, s)
+		}
+		return all
+	}
+	if !reflect.DeepEqual(extract(s.DB), extract(golden)) {
+		t.Fatal("migration differs from golden schema")
+	}
+	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1", "busy_timeout": "5000", "secure_delete": "1", "temp_store": "2"} {
+		var got string
+		if e = s.DB.QueryRow("PRAGMA " + pragma).Scan(&got); e != nil || got != want {
+			t.Fatalf("%s=%s (%v), want %s", pragma, got, e, want)
+		}
+	}
+	if e = s.Retain(context.Background(), time.Now().Add(25*time.Hour)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(filepath.Join(dir, "hub.db.pre-0")); !os.IsNotExist(e) {
+		t.Fatal("old migration backup retained")
+	}
+	if _, e = s.DB.Exec("PRAGMA user_version=99"); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	if newer, e := Open(dir); e == nil {
+		newer.Close()
+		t.Fatal("newer schema accepted")
+	}
+}
+
+func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec("DROP TABLE channel_sessions; DROP TABLE deliveries; DROP TABLE messages; DROP TABLE threads; DROP TABLE managed_agents; PRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var value string
+	if err = s.DB.QueryRow("SELECT v FROM meta WHERE k='upgrade-proof'").Scan(&value); err != nil || value != "kept" {
+		t.Fatal(value, err)
+	}
+	if _, err = s.DB.Exec("INSERT INTO managed_agents(machine,terminal,since) VALUES('local','t',1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "hub.db.pre-1")); err != nil {
+		t.Fatal(err)
+	}
+}

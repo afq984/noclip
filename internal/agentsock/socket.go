@@ -1,0 +1,372 @@
+// Package agentsock relays attributed Unix-socket requests to the hub.
+package agentsock
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/herdrsock"
+	"github.com/afq984/noclip/internal/redact"
+)
+
+type Server struct {
+	client herdrsock.Client
+	mu     sync.Mutex
+	next   uint64
+	conns  map[uint64]*peerConn
+	agents map[string]int
+	pids   map[int]int
+}
+
+const (
+	maxConnections        = 48
+	maxAgentConnections   = 12
+	maxProcessConnections = 8
+	handshakeTimeout      = 2 * time.Second
+	idleTimeout           = 10 * time.Second
+)
+
+type peerConn struct {
+	*net.UnixConn
+	mu      sync.Mutex
+	pending uint64
+	term    string
+}
+
+func New(client herdrsock.Client) *Server {
+	return &Server{client: client, conns: make(map[uint64]*peerConn), agents: make(map[string]int), pids: make(map[int]int)}
+}
+
+func listen(ctx context.Context, path string) (*net.UnixListener, *os.File, error) {
+	if !filepath.IsAbs(path) || len(path) >= 108 {
+		return nil, nil, errors.New("invalid agent socket path")
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0700 {
+		return nil, nil, errors.New("agent socket directory must be private (0700)")
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "agent.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, nil, err
+	}
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			lock.Close()
+			return nil, nil, err
+		}
+		select {
+		case <-wait.Done():
+			lock.Close()
+			return nil, nil, wait.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
+	existing, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, nil, err
+	case existing.Mode()&os.ModeSocket == 0:
+		err = errors.New("agent socket path is occupied by a non-socket file")
+		return nil, nil, err
+	default:
+		if err = os.Remove(path); err != nil {
+			return nil, nil, err
+		}
+	}
+	var listener *net.UnixListener
+	listener, err = net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		listener.Close()
+		return nil, nil, err
+	}
+	return listener, lock, nil
+}
+
+func (s *Server) Serve(ctx context.Context, emit func(any) error) error {
+	listener, lock, err := listen(ctx, agentwire.Socket())
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	var peers sync.WaitGroup
+	defer peers.Wait()
+	defer cancel()
+	defer listener.Close()
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
+	attribute := attribution{client: s.client}
+	for {
+		conn, err := acceptWithRetry(ctx, listener.AcceptUnix)
+		if err != nil {
+			return err
+		}
+		pid, fd, err := peerCredentials(conn)
+		peer := &peerConn{UnixConn: conn}
+		s.mu.Lock()
+		if err != nil || len(s.conns) >= maxConnections || s.pids[pid] >= maxProcessConnections {
+			s.mu.Unlock()
+			conn.Close()
+			if fd >= 0 {
+				unix.Close(fd)
+			}
+			continue
+		}
+		s.pids[pid]++
+		s.next++
+		id := s.next
+		s.conns[id] = peer
+		s.mu.Unlock()
+		peers.Add(1)
+		go func() {
+			defer peers.Done()
+			defer func() {
+				peer.Close()
+				s.mu.Lock()
+				delete(s.conns, id)
+				s.pids[pid]--
+				if s.pids[pid] == 0 {
+					delete(s.pids, pid)
+				}
+				if peer.term != "" {
+					s.agents[peer.term]--
+					if s.agents[peer.term] == 0 {
+						delete(s.agents, peer.term)
+					}
+				}
+				s.mu.Unlock()
+			}()
+			s.peer(ctx, peer, id, pid, fd, &attribute, emit)
+		}()
+	}
+}
+
+func acceptWithRetry(ctx context.Context, accept func() (*net.UnixConn, error)) (*net.UnixConn, error) {
+	for {
+		conn, err := accept()
+		if err == nil || ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+			return conn, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func peerCredentials(conn *net.UnixConn) (int, int, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, -1, err
+	}
+	var cred *unix.Ucred
+	var credErr error
+	fd := -1
+	err = raw.Control(func(n uintptr) {
+		cred, credErr = unix.GetsockoptUcred(int(n), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if credErr == nil && int(cred.Uid) == os.Getuid() {
+			pin, e := unix.GetsockoptInt(int(n), unix.SOL_SOCKET, unix.SO_PEERPIDFD)
+			if e == nil {
+				fd = pin
+			} else if !errors.Is(e, unix.ENOPROTOOPT) && !errors.Is(e, unix.EINVAL) {
+				credErr = e
+			}
+		}
+	})
+	if err != nil {
+		return 0, fd, err
+	}
+	if credErr != nil {
+		return 0, fd, credErr
+	}
+	if int(cred.Uid) != os.Getuid() {
+		return 0, fd, errors.New("foreign agent socket peer")
+	}
+	return int(cred.Pid), fd, nil
+}
+
+func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd int, attribute *attribution, emit func(any) error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	deadline := time.Now().Add(handshakeTimeout)
+	conn.SetReadDeadline(deadline)
+	if fd >= 0 {
+		defer unix.Close(fd)
+	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 4096), agentwire.MaxFrame+1)
+	if !scanner.Scan() {
+		return
+	}
+	first := true
+	var who agentwire.Attribution
+	forwarded := false
+	defer func() {
+		if forwarded && parent.Err() == nil {
+			_ = emit(agentwire.Event{Type: "closed", Conn: id})
+		}
+	}()
+	for {
+		var req agentwire.Request
+		if len(scanner.Bytes()) > agentwire.MaxFrame || !utf8.Valid(scanner.Bytes()) || json.Unmarshal(scanner.Bytes(), &req) != nil || req.ID == 0 || req.Op == "" {
+			return
+		}
+		if first {
+			if req.Op != "hello" {
+				return
+			}
+			probe, cancelProbe := context.WithDeadline(ctx, deadline)
+			who = attribute.identify(probe, pid, func() bool {
+				if fd < 0 {
+					return false
+				}
+				n, e := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+				return n != 0 || e != nil
+			})
+			cancelProbe()
+			code := ""
+			s.mu.Lock()
+			switch {
+			case who.Term == "":
+				code = "not_an_agent"
+			case s.agents[who.Term] >= maxAgentConnections:
+				code = "connection_limit"
+			default:
+				conn.term = who.Term
+				s.agents[who.Term]++
+			}
+			s.mu.Unlock()
+			if code != "" {
+				conn.SetWriteDeadline(time.Now().Add(time.Second))
+				_ = json.NewEncoder(conn).Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse(code)})
+				return
+			}
+			first = false
+		} else if req.Op == "hello" {
+			return
+		}
+		conn.mu.Lock()
+		if conn.pending != 0 {
+			conn.mu.Unlock()
+			return
+		}
+		conn.pending = req.ID
+		if req.Op == "wait" || req.Op == "show" || req.Op == "doorbell.wait" || req.Op == "subscribe" {
+			conn.SetReadDeadline(time.Time{})
+		} else {
+			conn.SetReadDeadline(time.Now().Add(idleTimeout))
+		}
+		conn.mu.Unlock()
+		event := agentwire.Event{Type: "call", Conn: id, Who: who, Request: req}
+		switch req.Op {
+		case "send":
+			var p agentwire.Send
+			if json.Unmarshal(req.Params, &p) != nil {
+				_ = s.Reply(agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("bad_request")}})
+				if !scanner.Scan() {
+					return
+				}
+				continue
+			}
+			cid := p.CID
+			p.CID = ""
+			data, _ := json.Marshal(p)
+			key := sha256.Sum256(data)
+			event.ReqSHA = &key
+			rawBytes := len(p.Body)
+			event.BodyBytes = &rawBytes
+			p.CID = cid
+			p.Body = redact.Text(p.Body)
+			event.Params, _ = json.Marshal(p)
+		case "hook":
+			var p agentwire.Hook
+			if json.Unmarshal(req.Params, &p) != nil {
+				return
+			}
+			if p.Event == "Stop" {
+				p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
+			} else {
+				p.Input.LastAssistantMessage = ""
+			}
+			event.Params, _ = json.Marshal(p)
+		}
+		forwarded = true
+		if emit(event) != nil || !scanner.Scan() {
+			return
+		}
+	}
+}
+
+func (s *Server) Reply(relay agentwire.Relay) error {
+	s.mu.Lock()
+	conn := s.conns[relay.Conn]
+	s.mu.Unlock()
+	if conn == nil {
+		return net.ErrClosed
+	}
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if relay.ID != 0 && relay.ID != conn.pending {
+		return errors.New("stale agent socket reply")
+	}
+	if relay.Close {
+		defer conn.Close()
+	}
+	if relay.ID == 0 && relay.Push == "" {
+		return nil
+	}
+	frame, err := json.Marshal(relay.Frame)
+	if err != nil {
+		return err
+	}
+	if len(frame)+1 > agentwire.MaxFrame {
+		conn.Close()
+		return errors.New("agent socket response exceeds frame limit")
+	}
+	conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_, err = conn.Write(append(frame, '\n'))
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	conn.pending = 0
+	conn.SetReadDeadline(time.Now().Add(idleTimeout))
+	return nil
+}

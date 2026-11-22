@@ -1,0 +1,4 @@
+{"type":"user","message":{"content":"hello"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"hi α"}]}}
+{"type":"user","message":{"content":[{"type":"text","text":"next"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}

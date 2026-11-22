@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "state",
+    srcs = ["state.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/state",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/hub",
+        "//internal/hub/store",
+    ],
+)
+
+go_test(
+    name = "state_test",
+    srcs = ["state_test.go"],
+    deps = [
+        ":state",
+        "//internal/hub",
+        "//internal/hub/hubtest",
+    ],
+)

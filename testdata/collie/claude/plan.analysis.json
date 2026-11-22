@@ -1,0 +1,58 @@
+{
+  "Stable": "d1933e37de2a8939e2fd0bffa43aadca",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "plan",
+    "title": "Claude has written up a plan and is ready to execute. Would you like to proceed?",
+    "subject": "──────────────────────────────────────────────────────────────────────────────────\n Claude has written up a plan and is ready to execute. Would you like to proceed?",
+    "question": "Claude has written up a plan and is ready to execute. Would you like to proceed?",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Yes, and use auto mode",
+        "role": "approve_always",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Yes, manually approve edits",
+        "role": "approve_once",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "Tell Claude what to change",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": true,
+        "pointer": false
+      }
+    ],
+    "hash": "3f8ebdfc7f3719c63c1cfc189446ae12",
+    "exact": "159d207884b7feb3efe7dbc6cb9f1792",
+    "rows": [
+      190,
+      200
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

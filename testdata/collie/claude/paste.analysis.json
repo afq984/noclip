@@ -1,0 +1,21 @@
+{
+  "Stable": "9853690560d832263656a530b580a203",
+  "Volatile": [
+    14
+  ],
+  "Dialog": null,
+  "Input": {
+    "Found": true,
+    "Empty": false,
+    "Text": "[Pasted text #1 +28 lines]",
+    "Rows": [
+      14,
+      15
+    ],
+    "Paste": {
+      "Lines": 28,
+      "Chars": 0,
+      "Fragment": ""
+    }
+  }
+}

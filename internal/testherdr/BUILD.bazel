@@ -1,0 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "testherdr",
+    srcs = ["herdr.go"],
+    importpath = "github.com/afq984/noclip/internal/testherdr",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/herdrsock"],
+)

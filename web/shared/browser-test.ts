@@ -1,0 +1,92 @@
+import { expect, test as base } from "@playwright/test";
+import type {
+  BrowserContext,
+  BrowserContextOptions,
+  Page,
+} from "@playwright/test";
+
+export { expect };
+export type { Locator, Page } from "@playwright/test";
+
+export const test = base.extend<{
+  newPage: (options: BrowserContextOptions) => Promise<Page>;
+}>({
+  newPage: [
+    async ({ browser, context }, use) => {
+      const violations: string[] = [];
+      const watchers: Promise<unknown>[] = [];
+      const extraContexts: BrowserContext[] = [];
+      const watch = async (context: BrowserContext) => {
+        context.on("console", (message) => {
+          if (
+            message.type() === "error" &&
+            /content security policy/i.test(message.text())
+          ) {
+            violations.push(message.text());
+          }
+        });
+        await context.exposeFunction(
+          "reportCSPViolation",
+          (message: string) => {
+            violations.push(message);
+          },
+        );
+        await context.addInitScript(() => {
+          const scope = window as typeof window & {
+            reportCSPViolation(message: string): Promise<void>;
+          };
+          window.addEventListener("securitypolicyviolation", (event) => {
+            void scope.reportCSPViolation(
+              `${event.violatedDirective}: ${event.blockedURI}`,
+            );
+          });
+        });
+        context.on("serviceworker", (worker) => {
+          watchers.push(
+            worker.evaluate(() => {
+              const scope = globalThis as typeof globalThis & {
+                cspViolations: string[];
+              };
+              scope.cspViolations = [];
+              globalThis.addEventListener(
+                "securitypolicyviolation",
+                (event) => {
+                  const violation = event as SecurityPolicyViolationEvent;
+                  scope.cspViolations.push(
+                    `${violation.violatedDirective}: ${violation.blockedURI}`,
+                  );
+                },
+              );
+            }),
+          );
+        });
+      };
+
+      await watch(context);
+      try {
+        await use(async (options) => {
+          const extra = await browser.newContext(options);
+          extraContexts.push(extra);
+          await watch(extra);
+          return extra.newPage();
+        });
+
+        await Promise.all(watchers);
+        for (const ctx of [context, ...extraContexts]) {
+          for (const worker of ctx.serviceWorkers()) {
+            const workerViolations = await worker.evaluate(
+              () =>
+                (globalThis as typeof globalThis & { cspViolations: string[] })
+                  .cspViolations,
+            );
+            violations.push(...workerViolations);
+          }
+        }
+        expect(violations, "Content Security Policy violations").toEqual([]);
+      } finally {
+        await Promise.all(extraContexts.map((ctx) => ctx.close()));
+      }
+    },
+    { auto: true },
+  ],
+});

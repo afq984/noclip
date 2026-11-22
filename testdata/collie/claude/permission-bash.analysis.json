@@ -1,0 +1,70 @@
+{
+  "Stable": "c30c004183d8378b7702f5e7ec662db1",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "permission",
+    "title": "Bash command",
+    "subject": "──────────────────────────────────────────────────────────────────────────────────\n Bash command\n Tip: auto mode handles these prompts for you — choose \"switch to auto mode\"\n below\n\n   touch /tmp/claude-lab/project/scratch-one.txt\n   Create empty file scratch-one.txt\n\n Do you want to proceed?",
+    "question": "Do you want to proceed?",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Yes",
+        "role": "approve_once",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Yes, and always allow access to /tmp/claude-lab/project from this project",
+        "role": "approve_always",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+        "role": "approve_always",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "4",
+        "key": "4",
+        "label": "No",
+        "role": "reject",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      }
+    ],
+    "footerKeys": [
+      "Escape"
+    ],
+    "hash": "788ffffa2e47af81569ef73aa41996ec",
+    "exact": "ab8d5894ac5164e0371835e360ca0868",
+    "rows": [
+      66,
+      81
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

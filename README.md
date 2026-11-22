@@ -1,0 +1,139 @@
+# noclip
+
+**noclip** (`github.com/afq984/noclip`) is a self-hosted hub, with one stateless coordinator per machine, for TUI coding agents running in [herdr](https://herdr.dev) panes. It renders transcripts, turns approval and question dialogs into structured Ask cards, and falls back to terminal screen snapshots with a keypad. It also supports aimed prompt sending (queued while an agent works, held while offline), a local agent-to-agent message channel, and Web Push notifications. The client is a PWA for phone and desktop, built for slow links.
+
+## Status and requirements
+
+noclip is early software for a single owner.
+
+- **OS and architectures:** Linux. The hub binary, Bazel builds, and default test suite target Linux `x86_64`. Bazel embeds static Linux `amd64` and `arm64` coordinator binaries; the `arm64` binary is cross-built and ELF-checked in tests, not executed on `arm64` hardware. Target machines need `/bin/sh` and basic Unix utilities, plus OpenSSH (`ssh`) for remote machines.
+- **herdr:** pinned and tested against **herdr TUI `0.9.5`** (socket protocol `22`). Install herdr separately; `herdr-core` (`hc`) is a separate product and is not supported.
+- **Tested agents:** **Claude Code `2.1.330`** and **Codex CLI `0.167.0`** (embedded and default shared app-server daemon modes). Both binaries are pinned in `MODULE.bazel` for regression tests; Claude transcript parsing was also checked on `2.1.316`, and Codex fixtures also cover `0.162.1` and `0.163.0`.
+- **HTTPS:** deployed behind **Tailscale Serve** (measured with Tailscale `1.104.5`) forwarding to a private Unix socket. The PWA requires a secure browser context (`https://` or loopback).
+
+### Not supported yet
+
+- Multi-user hubs, macOS, Windows, and `herdr-core`.
+- Agent-to-agent messaging for Codex panes, across machines, or with the owner (v1 covers local Claude Code panes only; approval/question hooks and attachments are not implemented).
+- Ask buttons for multi-select, preview-select, Claude plan feedback, permission amend notes, and pre-filled Codex question notes (these fall back to Screen + Keys).
+- Codex child-thread stream discovery, earlier segments of `history_base` rewinds, Claude `continued-in` chains, and image transfers (images appear as placeholders).
+- Multi-root `CLAUDE_CONFIG_DIR` / `CODEX_HOME` discovery from `/proc/<pid>/environ`.
+- Verification on physical phones (real APNs/FCM delivery and iOS Home Screen keyboard/resume behavior) and automated Firefox or WebKit tests (browser tests run on Chromium only).
+- Per-agent OS sandboxing or separate Unix accounts on the host.
+
+## How it works
+
+```text
+Phone / Desktop Browser (Lit PWA, IndexedDB cache, Service Worker)
+        |  HTTPS + one permessage-deflate WebSocket (/v1/ws)
+        v
+Tailscale Serve  (*.ts.net TLS, strips/sets Tailscale-User-Login)
+        |  private Unix socket (0600)
+        v
+noclip serve     (Go hub + SQLite metadata/queue + Web Push)
+        |  herdr machine list --json (+ local)
+        |  ssh <target> coord --stdio  (or local sh -c)
+        v
+coord --stdio    (stateless static Go binary cached per machine)
+        |  local herdr Unix socket + ~/.claude / ~/.codex JSONL
+        |  private agent.sock (0600, local machine only)
+        v
+herdr 0.9.5  -->  PTY panes (Claude Code, Codex)
+```
+
+- **Browser:** Lit PWA over HTTPS and one compressed WebSocket (`/v1/ws`, subprotocol `hub.v1`). Transcripts page in bounded 64 KiB frames and cache in IndexedDB; the service worker handles Web Push and offline shell loading.
+- **Hub (`noclip serve`):** serves the PWA, authenticates paired devices, stores SQLite state (devices, push rules, send log/queue, conversation sightings, and channel state), and sends RFC 8291 Web Push notifications. It never connects directly to a herdr socket; it only runs `herdr machine list --json` for remote machine discovery.
+- **Coordinators (`coord --stdio`):** stateless static Go binaries embedded in Bazel-built `noclip`. The hub uploads them by SHA-256 to `~/.cache/noclip/coord-<sha>` on each machine and runs them over stdio with no daemon or listening port. Each coordinator parses and redacts transcripts and ANSI screens on the machine, serializes aimed terminal input (`input.send`) under a per-terminal `flock`, and on `local` serves `agent.sock`.
+- **herdr and agents:** herdr manages the PTY panes, status events, ANSI screen reads, and text/key delivery. Transcript files stay on each machine.
+
+Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.md), [transcript-events.md](docs/design/transcript-events.md), [integrations.md](docs/design/integrations.md), [channel.md](docs/design/channel.md), [ux.md](docs/design/ux.md), [frontend-contract.md](docs/design/frontend-contract.md), [ui/design.md](docs/design/ui/design.md), and [docs/decisions.md](docs/decisions.md).
+
+## Security model
+
+- **Owner-only access:** the state directory (`0700`), `hub.db` (`0600`), `secrets.json` (`0600`), admin socket (`0600`, same-UID `SO_PEERCRED` check), and HTTP Unix socket (`0600` in a non-group/world-writable parent) keep other local Unix accounts out. Residual risk: processes under the same Unix UID still share host trust boundaries (the herdr socket, `hub.db`, config files, admin socket, and `ptrace`).
+- **Device pairing and auth:** `noclip pair` mints a single-use 8-character code (10-minute expiry, 5 tries, stored as HMAC-SHA256 in SQLite, rate-limited to 10 claims/minute). The browser generates a non-extractable WebCrypto ECDSA P-256 keypair in IndexedDB and signs a per-connection nonce on `/v1/ws`. There are no cookies or bearer tokens. `Host` (`421`) and `Origin` (`403`) checks apply, and revoking a device closes its active sockets (`4403`).
+- **Tailscale login gate:** setting `tailscale_logins` requires a `unix:` listen address and an `https://` `public_url` at startup. Every HTTP request and WebSocket upgrade must match `Tailscale-User-Login` (ASCII case-insensitive, without trimming) or receives `403`. Tailscale Serve strips client-supplied `Tailscale-User-*` headers; same-machine and tagged-device requests carry no login header and are rejected. Keep Tailscale Funnel off (the hub cannot detect it, though device auth still holds).
+- **Content Security Policy:** every response sends `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, along with `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/v1/*`. Agent text renders as DOM text nodes, never `innerHTML`.
+- **Redaction and storage:** `internal/redact` masks high-confidence secret patterns (vendor API keys, JWTs, bearer tokens, named credentials, and PEM private keys) on the coordinator before text leaves the machine, across transcripts, screens, and channel messages. It matches structured patterns only; unshaped passwords and secrets split across separate JSON leaves are not caught. Transcript and screen text are never stored at rest on the hub. Queued sends and unread channel bodies are wiped from SQLite on completion or read (`PRAGMA secure_delete=ON`).
+- **Kernel-attributed agent channel:** the local coordinator's `agent.sock` (`0600`) checks `SO_PEERCRED` (same UID) and `SO_PEERPIDFD` where supported, walks `/proc/<pid>/stat` parent chains with monotonic `starttime` and executable `dev:ino` checks to a foreground `claude` process in a herdr pane, and re-validates after the walk. Requests carry no sender field. Nested `claude`/`codex` subprocesses are refused (`nested_agent`), and hooks must be direct children of the pane's agent process (`not_direct_child`). Managed-by links grant messaging addresses only, not approval authority.
+- **Fail-open hooks:** Claude `SessionStart` and `Stop` hooks exit `0` immediately when `HERDR_PANE_ID` is unset. They use a 200 ms connect timeout and a 2 s sync budget, and exit `0` with no output on any error, refusal, or timeout so an unreachable hub never stalls an agent turn.
+
+## Quick start
+
+1. **Build with Bazel (via Bazelisk).** Bazelisk reads `.bazelversion` (`9.3.1`); no system Go, Node, npm, or C compiler is needed.
+
+   ```sh
+   bazel build //cmd/noclip //web/lit:dist
+   install -m 0755 "$(bazel cquery //cmd/noclip --output=files)" /path/to/bin/noclip
+   ```
+
+   `//cmd/noclip` embeds the static `linux/amd64` and `linux/arm64` coordinators. `//web/lit:dist` writes the PWA assets to `bazel-bin/web/lit/dist`. You can also invoke commands directly with `bazel run //cmd/noclip -- ...`.
+
+2. **Write a minimal `noclip.toml`** (default path `$XDG_CONFIG_HOME/noclip/noclip.toml`):
+
+   ```toml
+   public_url = "https://<name>.<tailnet>.ts.net"
+   listen = "unix:/path/to/private/noclip.sock"
+   tailscale_logins = ["owner@example.com"]
+   push_subject = "mailto:owner@example.com"
+   ```
+
+   `listen` must be an absolute path of at most 107 bytes under a directory that is not group- or world-writable (missing parents are created `0700`, the socket `0600`). `push_subject` (`mailto:` or `https:`) is required for Web Push delivery and may be omitted if you do not use push. You can set `assets = "/path/to/web/lit/dist"` in `noclip.toml` instead of passing `--assets`, and `coordinator_args = ["--herdr-session", "<session>"]` to target a named herdr session.
+
+3. **Start the hub** (with `herdr` running on the hosts you want to watch):
+
+   ```sh
+   noclip serve --config /path/to/noclip.toml --assets "$PWD/bazel-bin/web/lit/dist"
+   ```
+
+   State defaults to `$XDG_STATE_HOME/noclip` (`--state`) and the admin socket to `$XDG_RUNTIME_DIR/noclip/admin.sock` (`--admin`). Run `noclip doctor` to inspect the running hub and connected machines.
+
+4. **Expose the socket over HTTPS with Tailscale Serve** (keep Funnel off):
+
+   ```sh
+   tailscale serve --bg unix:/path/to/private/noclip.sock
+   ```
+
+5. **Pair a device:**
+
+   ```sh
+   noclip pair
+   ```
+
+   This prints JSON containing `url` and an 8-character `code` valid for 10 minutes. Open the URL from a remote untagged device on your tailnet (on iOS, add it to the Home Screen before pairing so Web Push works) and enter the code. Manage paired devices with `noclip devices list` and `noclip devices revoke <id>`.
+
+6. **Optional: install Claude Code hooks for the local agent channel:**
+
+   ```sh
+   noclip integrations install --claude --dry-run
+   noclip integrations install --claude
+   ```
+
+   This installs a launcher at `$XDG_DATA_HOME/noclip/agent-bin/noclip` (pointing to the running executable, or `--bin PATH`) and adds `SessionStart` and `Stop` hooks to `$CLAUDE_CONFIG_DIR/settings.json` (or `~/.claude/settings.json`) after backing up existing files. Use `noclip integrations status --claude` or `uninstall --claude [--dry-run]` to inspect or revert it, and `noclip agents manage <pane-or-terminal> --by <pane-or-terminal>` to link two panes for `noclip msg`.
+
+## Development
+
+`bazel test //...` is the single command to verify the repository. It runs Go tests, `//:gazelle_test`, coordinator ELF checks (`//tools/coordcheck:coordcheck_test`), TypeScript 7 + strict `lit-analyzer` + Prettier checks, web unit and server tests, Chromium Playwright acceptance and E2E suites, and the default real-agent regression targets.
+
+- Host test requirements: Linux `x86_64`, `libstdc++.so.6` and `libgcc_s.so.1` for Node, Chromium's host shared libraries (listed in [docs/build.md](docs/build.md)), plus `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user, mount, PID, and network namespaces for the real-agent tests.
+- Pass `--config=no-linux-sandbox` where nested Linux namespaces are unavailable.
+- Pass `--test_tag_filters=-browser` to skip Chromium tests.
+
+### Real-agent harness and manual tests
+
+`//cmd/noclip:real_agent_test` (Claude Code `2.1.330` and agent channel) and `//cmd/noclip:real_agent_codex_test` (Codex CLI `0.167.0`) run in `bazel test //...`. Each re-execs inside `/usr/bin/bwrap` with private user, mount, PID, IPC, UTS, and network namespaces, pinned herdr `0.9.5` and CLI runfiles, local loopback Go stubs for the Messages and Responses APIs, and `/usr/bin/strace` asserting no non-loopback traffic. Plain `go test ./...` skips them; they never touch host CLIs or credentials.
+
+Opt-in tests excluded from `bazel test //...`:
+
+- `bazel test //internal/transport:sshd_test` (`tags = ["manual", "ssh"]`): real local `sshd` transport smoke test; requires host OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
+- `bazel test //cmd/noclip:real_agent_channel_probe_test` (`tags = ["realagent", "manual"]`): Claude hook and wake probes.
+- `bazel test //cmd/noclip:real_agent_cli_probe_test` (`tags = ["realagent", "manual"]`): Claude and Codex integration probes.
+- `NOCLIP_DRIFT_TEST=1 go test -tags drift -run TestDrift -v ./internal/transcript/...` (optional `DRIFT_STRICT=1`): read-only audit of local transcripts for unmapped record types after agent upgrades.
+
+See [docs/build.md](docs/build.md) for pins, caches, Chromium host libraries, and plain Go build instructions, and [docs/design/](docs/design/) for architecture and protocol documentation.
+
+## License and acknowledgements
+
+- **noclip** is licensed under the MIT License; see [LICENSE](LICENSE).
+- **[collie](https://github.com/AltanS/collie)** (MIT, Copyright (c) 2026 Altan Sarisin): Markdown parser (`web/lit/markdown.ts`), secret redaction patterns (`internal/redact/`), screen and transcript fixtures (`testdata/collie/`, `internal/transcript/testdata/collie/`), and design ideas (Ask protocol, composer/outbox, and UX patterns).
+- **[Radix Colors](https://github.com/radix-ui/colors)** 3.0.0 (MIT, Copyright (c) 2021-2022 Modulz): light and dark UI color scales (`web/lit/tokens.css`).

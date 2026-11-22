@@ -1,0 +1,5 @@
+{"callId":"c1","command":{"text":"false"},"id":"0:0","kind":"call","name":"Bash","title":"false","tool":"exec"}
+{"callId":"c1","exit":1,"id":"117:0","kind":"result","lines":1,"status":"error","text":"failed"}
+{"callId":"c1","id":"284:0","kind":"result","lines":1,"status":"denied","text":"The user doesn't want to proceed"}
+{"callId":"c1","id":"427:0","kind":"result","lines":1,"status":"ok","text":"output"}
+{"callId":"missing","id":"598:0","kind":"result","lines":1,"status":"ok","text":"orphan"}

@@ -1,0 +1,472 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/afq984/noclip/internal/hub/notify"
+	"github.com/afq984/noclip/internal/hub/sendq"
+	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/hub/webpush"
+	"github.com/coder/websocket"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+)
+
+type apiFixture struct {
+	s      *Server
+	http   *httptest.Server
+	device auth.Device
+	key    *ecdsa.PrivateKey
+	fake   *hubtest.Fake
+}
+
+func newAPI(t *testing.T) *apiFixture {
+	t.Helper()
+	db := hubtest.Store(t)
+	a := hubtest.Auth(t, db)
+	device, key := hubtest.Pair(t, a, "Phone")
+	st := state.New(db)
+	fake := &hubtest.Fake{Up: true}
+	q := sendq.New(db, st, fake)
+	t.Cleanup(q.Close)
+	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
+	s := &Server{Auth: a, Store: db, State: st, Queue: q, Notify: n, Coords: fake, PublicURL: "https://hub.test"}
+	server := httptest.NewServer(s)
+	t.Cleanup(server.Close)
+	t.Cleanup(s.Close)
+	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle", Conv: &hub.Conv{Key: "claude/session"}}})
+	return &apiFixture{s, server, device, key, fake}
+}
+func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, b, e := c.Read(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var m map[string]json.RawMessage
+	if e = json.Unmarshal(b, &m); e != nil {
+		t.Fatal(e)
+	}
+	return m
+}
+func send(t *testing.T, c *websocket.Conn, v any) {
+	t.Helper()
+	b, _ := json.Marshal(v)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if e := c.Write(ctx, websocket.MessageText, b); e != nil {
+		t.Fatal(e)
+	}
+}
+func connect(t *testing.T, f *apiFixture, compression websocket.CompressionMode) *websocket.Conn {
+	t.Helper()
+	c, _, e := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(f.http.URL, "http")+"/v1/ws", &websocket.DialOptions{Subprotocols: []string{"hub.v1"}, CompressionMode: compression, HTTPHeader: http.Header{"Origin": []string{"https://hub.test"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	hello := read(t, c)
+	nonce := get[string](hello, "nonce")
+	h := sha256.Sum256(auth.Message(f.s.Auth.Info().HubID, "https://hub.test", nonce, f.device.ID))
+	r, s, e := ecdsa.Sign(rand.Reader, f.key, h[:])
+	if e != nil {
+		t.Fatal(e)
+	}
+	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
+	send(t, c, map[string]any{"t": "auth", "proto": 1, "device": f.device.ID, "sig": sig})
+	welcome := read(t, c)
+	if get[string](welcome, "t") != "welcome" {
+		t.Fatal(welcome)
+	}
+	if got := get[map[string]json.RawMessage](welcome, "settings")["delays"]; got == nil {
+		t.Fatalf("missing notification delays: %s", welcome["settings"])
+	}
+	return c
+}
+func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessage {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		v := read(t, c)
+		if get[string](v, "t") == typ {
+			return v
+		}
+	}
+	t.Fatal("missing " + typ)
+	return nil
+}
+func TestHostOriginAndHTTPHeaders(t *testing.T) {
+	f := newAPI(t)
+	for _, tc := range []struct {
+		host, origin, path, method string
+		status                     int
+	}{{"evil.test", "", "/v1/meta", "GET", 421}, {"127.0.0.1", "https://evil.test", "/v1/ws", "GET", 403}, {"127.0.0.1", "", "/v1/pair", "POST", 403}, {"hub.test", "https://hub.test", "/v1/pair", "POST", 415}, {"hub.test", "", "/v1/meta", "GET", 200}} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Host = tc.host
+		r.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%+v: %d", tc, w.Code)
+		}
+		if w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("security headers missing")
+		}
+	}
+}
+
+func TestTailscaleLoginGate(t *testing.T) {
+	f := newAPI(t)
+	f.s.Assets = fstest.MapFS{"app.js": &fstest.MapFile{Data: []byte("// asset")}}
+	f.s.TailscaleLogins = []string{"other@example.com", "Owner@example.com", "s@example.com"}
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	for _, tc := range []struct {
+		path, login string
+		status      int
+	}{
+		{"/app.js", "", 403}, {"/v1/meta", "", 403}, {"/v1/pair", "", 403}, {"/v1/ws", "", 403},
+		{"/app.js", "wrong@example.com", 403},
+		{"/app.js", "owner@EXAMPLE.COM", 200},
+		{"/v1/meta", "OWNER@example.com", 200},
+		{"/app.js", "other@example.com", 200},
+		{"/app.js", " Owner@example.com", 403},
+		{"/app.js", "Owner@example.com ", 403},
+		{"/app.js", "ſ@example.com", 403},
+	} {
+		t.Run(tc.path+tc.login, func(t *testing.T) {
+			logs.Reset()
+			r := httptest.NewRequest("GET", tc.path, nil)
+			r.Host = "localhost"
+			r.Header.Set("Tailscale-User-Login", tc.login)
+			r.Header.Set("X-Forwarded-For", "192.0.2.2")
+			r.Header.Set("Origin", f.s.PublicURL)
+			if tc.path == "/v1/ws" {
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", "websocket")
+			}
+			w := httptest.NewRecorder()
+			f.s.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("got %d: %s", w.Code, w.Body.String())
+			}
+			if tc.status == 403 {
+				if w.Body.String() != "This hub only accepts its owner's Tailscale account.\n" {
+					t.Fatal(w.Body.String())
+				}
+				presented := tc.login
+				if presented == "" {
+					presented = "none"
+				}
+				if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), fmt.Sprintf("login=%q", presented)) || !strings.Contains(logs.String(), `X-Forwarded-For="192.0.2.2"`) {
+					t.Fatal("unexpected refusal log:", logs.String())
+				}
+			}
+		})
+	}
+	f.s.TailscaleLogins = nil
+	for _, login := range []string{"", "wrong@example.com"} {
+		r := httptest.NewRequest("GET", "/v1/meta", nil)
+		r.Host = "localhost"
+		r.Header.Set("Tailscale-User-Login", login)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatal("disabled login gate changed behavior", w.Code)
+		}
+	}
+}
+func TestAuthenticationTimeoutIsRetryable(t *testing.T) {
+	f := newAPI(t)
+	f.s.authTimeout = 30 * time.Millisecond
+	c, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(f.http.URL, "http")+"/v1/ws", &websocket.DialOptions{
+		Subprotocols: []string{"hub.v1"}, HTTPHeader: http.Header{"Origin": []string{"https://hub.test"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	if get[string](read(t, c), "t") != "hello" {
+		t.Fatal("missing hello")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _, err = c.Read(ctx)
+	if websocket.CloseStatus(err) != 4400 || !strings.Contains(err.Error(), "auth timeout") {
+		t.Fatalf("expected retryable auth timeout, got %v", err)
+	}
+	var revoked any
+	if err := f.s.Store.DB.QueryRow("SELECT revoked_at FROM devices WHERE id=?", f.device.ID).Scan(&revoked); err != nil || revoked != nil {
+		t.Fatalf("timeout changed credential: %v %v", revoked, err)
+	}
+}
+
+func TestFreshAppDeepLinksAndMissingAssets(t *testing.T) {
+	f := newAPI(t)
+	f.s.Assets = fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>Shell</title>")}}
+	for _, tc := range []struct {
+		method, path, accept string
+		status               int
+	}{
+		{"GET", "/a/local/t7?s=claude%2Fx&d=dlg_1", "text/html", 200},
+		{"GET", "/pair", "text/html,application/xhtml+xml;q=0.9", 200},
+		{"GET", "/pair", "text/html;q=0,application/json", 404},
+		{"GET", "/pair", "application/json", 404},
+		{"GET", "/assets/missing", "text/html", 404},
+		{"GET", "/assets/missing.js", "text/html", 404},
+		{"GET", "/missing.js", "text/html", 404},
+		{"GET", "/sw.js", "text/html", 404},
+		{"GET", "/v1/missing", "text/html", 404},
+		{"HEAD", "/pair", "text/html", 404},
+	} {
+		t.Run(tc.method+tc.path+tc.accept, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Host = "hub.test"
+			r.Header.Set("Accept", tc.accept)
+			w := httptest.NewRecorder()
+			f.s.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+			if tc.status == 200 && (w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "Shell") || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html")) {
+				t.Fatal("missing uncached shell", w.Header())
+			}
+		})
+	}
+}
+
+func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
+	for _, compression := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionContextTakeover} {
+		t.Run(fmt.Sprint(compression), func(t *testing.T) {
+			f := newAPI(t)
+			c := connect(t, f, compression)
+			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}, "sends": map[string]any{"since": 0}})
+			snapshot := until(t, c, "agents.snapshot")
+			epoch := get[string](snapshot, "epoch")
+			v := get[int64](snapshot, "v")
+			a, _, _ := f.s.State.Get("local", "t1")
+			a.Status = "working"
+			f.s.State.Observe(context.Background(), a)
+			delta := until(t, c, "agents.delta")
+			if get[int64](delta, "v") != v+1 || get[string](delta, "epoch") != epoch {
+				t.Fatal("nonsequential agent delta")
+			}
+			send(t, c, map[string]any{"t": "send", "id": "2", "rid": "api-send1", "m": "local", "term": "t1", "kind": "text", "aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "private text"}})
+			accepted := until(t, c, "send.state")
+			if get[string](accepted, "rid") != "api-send1" {
+				t.Fatal(accepted)
+			}
+			send(t, c, map[string]any{"t": "send.cancel", "id": "3", "rid": "api-send1"})
+			for {
+				state := until(t, c, "send.state")
+				if get[string](state, "outcome") == "cancelled" {
+					break
+				}
+			}
+			send(t, c, map[string]any{"t": "rules.set", "id": "4", "rules": map[string]any{"showText": false}})
+			rules := until(t, c, "rules")
+			if get[map[string]bool](rules, "rules")["showText"] {
+				t.Fatal("rules did not save")
+			}
+			send(t, c, map[string]any{"t": "devices.list", "id": "5"})
+			until(t, c, "devices")
+			send(t, c, map[string]any{"t": "history.query", "id": "6"})
+			history := until(t, c, "history.page")
+			if len(get[[]any](history, "rows")) != 1 {
+				t.Fatal("missing sighting")
+			}
+			send(t, c, map[string]any{"t": "ping", "id": "7"})
+			until(t, c, "pong")
+			send(t, c, map[string]any{"t": "unrecognized", "id": "8"})
+			err := until(t, c, "err")
+			if get[string](err, "code") != "bad_request" {
+				t.Fatal(err)
+			}
+			if e := f.s.Auth.Revoke(context.Background(), f.device.ID); e != nil {
+				t.Fatal(e)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			for {
+				_, _, e := c.Read(ctx)
+				if e != nil {
+					if websocket.CloseStatus(e) != 4403 {
+						t.Fatal(e)
+					}
+					break
+				}
+			}
+		})
+	}
+}
+func TestConversationForwardingAndScreenDiff(t *testing.T) {
+	f := newAPI(t)
+	f.fake.Handler = func(_ context.Context, m string, p, out any) error {
+		switch m {
+		case "transcript.open":
+			return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": "claude/session"}})
+		case "transcript.read":
+			return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "cursor", "more": false})
+		case "transcript.fetch":
+			return hubtest.Put(out, map[string]any{"text": "redacted content"})
+		default:
+			return hubtest.Put(out, coordapi.SendResult{Outcome: "delivered"})
+		}
+	}
+	screen := hubtest.NewStream()
+	conv := hubtest.NewStream()
+	var mu sync.Mutex
+	watched := []string{}
+	f.fake.WatchHandler = func(_ context.Context, m string, _ any) (hub.Stream, error) {
+		mu.Lock()
+		watched = append(watched, m)
+		mu.Unlock()
+		if m == "screen.watch" {
+			return screen, nil
+		}
+		return conv, nil
+	}
+	c := connect(t, f, websocket.CompressionContextTakeover)
+	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
+	until(t, c, "conv.page")
+	conv.Push(map[string]any{"events": []any{map[string]string{"text": "redacted event"}}, "cursor": "next"})
+	until(t, c, "conv.events")
+	conv.Push(map[string]string{"type": "moved", "key": "claude/new"})
+	moved := until(t, c, "conv.moved")
+	if get[string](moved, "to") != "claude/new" || get[string](moved, "key") != "claude/session" {
+		t.Fatal("lost move destination")
+	}
+	send(t, c, map[string]any{"t": "conv.fetch", "id": "2", "m": "local", "key": "claude/session", "handle": "x"})
+	until(t, c, "conv.text")
+	send(t, c, map[string]any{"t": "screen.view", "m": "local", "term": "t1", "on": true, "rate": "normal"})
+	frame := hub.Frame{Hash: "h1", Stable: "s1", At: time.Now().UnixMilli(), Styles: json.RawMessage(`[{}]`), Lines: []json.RawMessage{json.RawMessage(`[["row 1",0]]`), json.RawMessage(`[["row 2",0]]`)}, RowHashes: []string{"1", "2"}}
+	screen.Push(frame)
+	full := until(t, c, "screen.frame")
+	if _, ok := full["rowHashes"]; ok {
+		t.Fatal("private coordinator analysis leaked")
+	}
+	base := get[int64](full, "rev")
+	time.Sleep(1050 * time.Millisecond)
+	frame.Hash = "h2"
+	frame.Lines[1] = json.RawMessage(`[["changed",0]]`)
+	frame.RowHashes = []string{"1", "3"}
+	screen.Push(frame)
+	diff := until(t, c, "screen.diff")
+	if get[int64](diff, "base") != base || len(get[[]any](diff, "set")) != 1 {
+		t.Fatal("bad per-viewer diff", diff)
+	}
+	send(t, c, map[string]any{"t": "conv.close", "m": "local", "key": "claude/session"})
+	select {
+	case <-conv.Done:
+	case <-time.After(time.Second):
+		t.Fatal("watch did not cancel")
+	}
+}
+func TestPriorityAndCoalescingBudgets(t *testing.T) {
+	o := &outbound{wake: make(chan struct{}, 1)}
+	o.push(map[string]string{"t": "agents.delta"}, 1)
+	o.push(map[string]string{"t": "pong"}, 0)
+	if x, _ := o.pop(); !strings.Contains(string(x.data), "pong") {
+		t.Fatal("priority inversion")
+	}
+	o.add(item{screen: &screenItem{}, key: "agent", size: 20})
+	o.add(item{screen: &screenItem{}, key: "agent", size: 30})
+	if o.bytes != len(o.items[0].data)+30 {
+		t.Fatal("coalescing accounting")
+	}
+	n := 0
+	for _, x := range o.items {
+		if x.screen != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatal("screen queue did not coalesce")
+	}
+}
+
+func TestScreenDeliversLastChangeAfterViewerInterval(t *testing.T) {
+	s := &Server{}
+	o := &outbound{wake: make(chan struct{}, 1)}
+	x := &connection{out: o}
+	frame := hub.Frame{Hash: "changed", Styles: json.RawMessage(`[{}]`)}
+	v := &screenViewer{x: x, rate: time.Second, last: time.Now(), lastHash: "old"}
+	w := &screenWatch{m: "local", t: "t1", last: &frame, viewers: map[string]*screenViewer{"viewer": v}}
+	s.flushScreen(w)
+	if len(o.items) != 0 {
+		t.Fatal("screen sent before rate interval")
+	}
+	v.last = time.Now().Add(-2 * time.Second)
+	s.flushScreen(w)
+	if len(o.items) != 1 {
+		t.Fatal("last screen change lost without another coordinator event")
+	}
+	s.flushScreen(w)
+	if len(o.items) != 1 {
+		t.Fatal("unchanged screen resent")
+	}
+	o.dropScreen("local\x00t1")
+	if len(o.items) != 0 {
+		t.Fatal("hidden screen remained queued")
+	}
+}
+
+func TestAgentManageRequestPublishesProtocolMark(t *testing.T) {
+	f := newAPI(t)
+	c := connect(t, f, websocket.CompressionDisabled)
+	send(t, c, map[string]any{"t": "resume", "id": "resume"})
+	for get[string](read(t, c), "t") != "agents.snapshot" {
+	}
+	for i, managed := range []bool{true, false} {
+		id := fmt.Sprint("manage", i)
+		send(t, c, map[string]any{"t": "agent.manage", "id": id, "m": "local", "term": "t1", "managed": managed})
+		ack, delta := false, false
+		for !ack || !delta {
+			msg := read(t, c)
+			if get[string](msg, "t") == "err" {
+				t.Fatal(msg)
+			}
+			if get[string](msg, "re") == id {
+				ack = true
+			}
+			if get[string](msg, "t") == "agents.delta" {
+				agents := get[[]hub.Agent](msg, "upsert")
+				if len(agents) > 0 && agents[0].Term == "t1" {
+					if (agents[0].Managed != nil) != managed || managed && agents[0].Managed.By != nil {
+						t.Fatal(string(msg["upsert"]))
+					}
+					delta = true
+				}
+			}
+		}
+		var n int
+		if err := f.s.Store.DB.QueryRow("SELECT COUNT(*) FROM managed_agents").Scan(&n); err != nil || (n == 1) != managed {
+			t.Fatal(n, err)
+		}
+	}
+	for _, value := range []any{nil, "true", 1} {
+		send(t, c, map[string]any{"t": "agent.manage", "m": "local", "term": "t1", "managed": value})
+		if msg := read(t, c); get[string](msg, "code") != "bad_request" {
+			t.Fatal(msg)
+		}
+	}
+}

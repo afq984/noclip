@@ -1,0 +1,141 @@
+import { test, expect } from "../shared/browser-test.ts";
+import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import hostile from "../shared/fixtures/hostile.json" with { type: "json" };
+
+test("a task notification is a collapsed System step", async ({ page }) => {
+  const notice = {
+    id: "9000:0",
+    kind: "notice",
+    code: "task-notification",
+    text: "Fixture finished.",
+  };
+  const other = {
+    id: "9001:0",
+    kind: "notice",
+    code: "non-human-origin",
+    target: "scheduled",
+    text: "Scheduled fixture.",
+  };
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: { ...claude, events: [...claude.events, notice, other] },
+    }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  const event = page.locator('[data-event-id="9000:0"]');
+  await expect(event).toBeAttached();
+  const folded = event.locator(
+    "xpath=ancestor::details[contains(@class,'folded-steps')]",
+  );
+  if (await folded.count()) await folded.locator(":scope > summary").click();
+  const step = event.locator("summary");
+  await expect(step.locator(".tool")).toHaveText("System");
+  await expect(step.locator(".target")).toHaveText("task notification");
+  await expect(event.getByText(notice.text)).toBeHidden();
+  await step.click();
+  await expect(event.getByText(notice.text)).toBeVisible();
+  await expect(event.locator(".msg-user")).toHaveCount(0);
+  await expect(
+    page.locator('[data-event-id="9001:0"] summary .target'),
+  ).toHaveText("scheduled");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const prompts = page.locator(".prompt-row");
+  await expect(prompts.first()).toBeVisible();
+  await expect(prompts.filter({ hasText: notice.text })).toHaveCount(0);
+  await expect(prompts.filter({ hasText: other.text })).toHaveCount(0);
+});
+
+test("hostile agent markup stays text and cannot create executable elements", async ({
+  page,
+}) => {
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({ json: hostile }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  const event = page.getByTestId("event");
+  await expect(event).toContainText(
+    '<img src=x onerror="window.hostileExecuted=true">',
+  );
+  await expect(event).toContainText(
+    "<script>window.hostileExecuted=true</script>",
+  );
+  await expect(
+    event.locator("img, script, #hostile-button, a[href^='javascript:']"),
+  ).toHaveCount(0);
+  expect(await page.evaluate(() => "hostileExecuted" in window)).toBe(false);
+});
+
+test("Show more fetches clipped output and updates its event immediately", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/codex?mock=1");
+  const event = page.locator('[data-event-id="308:0"]');
+  await expect(event).toBeAttached();
+  const folded = event.locator(
+    "xpath=ancestor::details[contains(@class,'folded-steps')]",
+  );
+  if (await folded.count()) await folded.locator(":scope > summary").click();
+  const call = event.locator("xpath=ancestor::hub-event[2]");
+  if (await call.count()) await call.getByTestId("tool-toggle").click();
+  await event.getByRole("button", { name: "Show more" }).click();
+  await expect(event).toContainText("duplicate output\nsecond block");
+  await expect(event.getByRole("button", { name: "Show more" })).toHaveCount(0);
+});
+
+test("a hidden tab unsubscribes screen streaming and restores it on return", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/permission?mock=1");
+  await page.getByTestId("view-screen").click();
+  const screens = () =>
+    page.evaluate(() => window.__mockHub!.inspect().viewingScreens);
+  await expect.poll(screens).toHaveLength(1);
+  // Chromium's headless visibility is deterministic through the same Page Visibility API.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(screens).toEqual([]);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(screens).toHaveLength(1);
+  await expect(page.getByTestId("screen")).toBeVisible();
+});
+
+test("Ask is a named group with subject, question, live feedback and 48px options", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/permission?mock=1");
+  const card = page.getByRole("group", {
+    name: "Allow Bash: go test ./auth/...",
+  });
+  await expect(card).toBeVisible();
+  await expect(card.locator(".ask-subject")).toHaveText("go test ./auth/...");
+  await expect(card.locator("p").first()).toHaveText(
+    "Allow Bash: go test ./auth/...",
+  );
+  for (const button of await card.getByTestId("ask-option").all())
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await card.getByTestId("ask-option").first().click();
+  await card.getByTestId("ask-send").click();
+  await expect(page.getByTestId("ask-receipt")).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+});

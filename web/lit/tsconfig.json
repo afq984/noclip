@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "experimentalDecorators": false,
+    "useDefineForClassFields": true,
+    "plugins": [
+      {
+        "name": "ts-lit-plugin",
+        "globalAttributes": ["enterkeyhint"]
+      }
+    ]
+  }
+}

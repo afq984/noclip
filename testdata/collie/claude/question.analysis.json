@@ -1,0 +1,82 @@
+{
+  "Stable": "e10bf5ec3a217df7314d9cd174916f53",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "question",
+    "title": "☐ Fruit",
+    "subject": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n ☐ Fruit\n\n│ Which fruit do you want?\n│ Pick the one you like best.",
+    "question": "Which fruit do you want?\nPick the one you like best.",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Apple",
+        "hint": "A crisp, sweet fruit.�It is good for snacks.",
+        "role": "choose",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Banana",
+        "hint": "A soft, yellow fruit.�It is easy to peel.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "Orange",
+        "hint": "A juicy citrus fruit.�It has a lot of vitamin C.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "4",
+        "key": "4",
+        "label": "Type something.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": true,
+        "pointer": false
+      },
+      {
+        "n": "5",
+        "key": "5",
+        "label": "Chat about this",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      }
+    ],
+    "footerKeys": [
+      "Escape"
+    ],
+    "hash": "b1ad63b8b4f0b209dbadb98ba61ddbd0",
+    "exact": "485e0d7856a000ba0924d28295b34ea5",
+    "rows": [
+      9,
+      26
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

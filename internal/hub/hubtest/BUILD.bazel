@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "hubtest",
+    srcs = ["fakes.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/hubtest",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/hub/auth",
+        "//internal/hub/secrets",
+        "//internal/hub/store",
+    ],
+)

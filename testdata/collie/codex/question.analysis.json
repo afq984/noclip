@@ -1,0 +1,61 @@
+{
+  "Stable": "dd329eda8b7cc83e879eb010e259a1e5",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "question",
+    "title": "Question 1/1 (1 unanswered)",
+    "subject": "Question 1/1 (1 unanswered)\n  Pick a fruit?",
+    "question": "Pick a fruit?",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Apple (Recommended)",
+        "hint": "Choose a crisp, sweet apple.",
+        "role": "choose",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "Pear",
+        "hint": "Choose a soft, juicy pear.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "None of the above",
+        "hint": "Optionally, add details in notes (tab).",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": true,
+        "pointer": false
+      }
+    ],
+    "hash": "4b2b6674a7bb272b00ab496bfeeb94e3",
+    "exact": "71feb1d635470ccb5dcdfc62396ba3de",
+    "rows": [
+      123,
+      131
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

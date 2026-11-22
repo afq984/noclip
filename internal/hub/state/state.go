@@ -1,0 +1,614 @@
+// Package state owns the in-memory registry and process-scoped agents journal.
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/store"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Delta struct {
+	T        string        `json:"t"`
+	Epoch    string        `json:"epoch"`
+	V        int64         `json:"v"`
+	Upsert   []hub.Agent   `json:"upsert"`
+	Remove   []Removed     `json:"remove"`
+	Machines []hub.Machine `json:"machines,omitempty"`
+}
+
+func (d Delta) MarshalJSON() ([]byte, error) {
+	type wireDelta Delta
+	if d.Upsert == nil {
+		d.Upsert = []hub.Agent{}
+	}
+	if d.Remove == nil {
+		d.Remove = []Removed{}
+	}
+	return json.Marshal(wireDelta(d))
+}
+
+type Removed struct {
+	M    string `json:"m"`
+	Term string `json:"term"`
+	At   int64  `json:"at"`
+}
+type Snapshot struct {
+	T        string        `json:"t"`
+	Epoch    string        `json:"epoch"`
+	V        int64         `json:"v"`
+	Agents   []hub.Agent   `json:"agents"`
+	Machines []hub.Machine `json:"machines"`
+}
+type Registry struct {
+	absent       map[string]time.Time
+	lastMetadata map[string]time.Time
+	pending      map[string]bool
+	LockLane     func(string, string) func()
+	mu           sync.Mutex
+	Store        *store.Store
+	Epoch        string
+	v            int64
+	agents       map[string]hub.Agent
+	machines     map[string]hub.Machine
+	ready        map[string]bool
+	journal      []Delta
+	subs         map[chan struct{}]bool
+}
+
+func New(s *store.Store) *Registry {
+	return &Registry{absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+}
+func key(m, t string) string { return m + "\x00" + t }
+func (r *Registry) publish(d Delta) {
+	r.v++
+	d.T = "agents.delta"
+	d.Epoch = r.Epoch
+	d.V = r.v
+	r.journal = append(r.journal, d)
+	if len(r.journal) > 1024 {
+		r.journal = r.journal[1:]
+	}
+	for c := range r.subs {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+func (r *Registry) Subscribe() (chan struct{}, func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := make(chan struct{}, 1)
+	r.subs[c] = true
+	return c, func() { r.mu.Lock(); delete(r.subs, c); r.mu.Unlock() }
+}
+func (r *Registry) Get(m, t string) (hub.Agent, bool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.agents[key(m, t)]
+	return a, ok, r.ready[m]
+}
+func (r *Registry) All() []hub.Agent { r.mu.Lock(); defer r.mu.Unlock(); return r.all() }
+func (r *Registry) all() []hub.Agent {
+	out := make([]hub.Agent, 0, len(r.agents))
+	for _, a := range r.agents {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return key(out[i].M, out[i].Term) < key(out[j].M, out[j].Term) })
+	return out
+}
+func (r *Registry) Machine(m hub.Machine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old := r.machines[m.M]
+	if old.State == m.State && old.Label == m.Label {
+		return
+	}
+	if m.Since == 0 {
+		m.Since = time.Now().UnixMilli()
+	}
+	r.machines[m.M] = m
+	if m.State != "up" {
+		r.ready[m.M] = false
+		for k := range r.absent {
+			if strings.HasPrefix(k, m.M+"\x00") {
+				delete(r.absent, k)
+			}
+		}
+	}
+	changed := []hub.Agent{}
+	for k, a := range r.agents {
+		if a.M == m.M {
+			a.Stale = m.State != "up"
+			r.agents[k] = a
+			changed = append(changed, a)
+		}
+	}
+	r.publish(Delta{Machines: []hub.Machine{m}, Upsert: changed})
+}
+func (r *Registry) Ready(m string) bool { r.mu.Lock(); defer r.mu.Unlock(); return r.ready[m] }
+func (r *Registry) Catchup(epoch string, v int64) []any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []any{}
+	r.expireAnswered()
+	r.flushMetadata()
+	if epoch == r.Epoch && v >= 0 && v <= r.v && (v == r.v || (len(r.journal) > 0 && v >= r.journal[0].V-1)) {
+		for _, d := range r.journal {
+			if d.V > v {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	ms := make([]hub.Machine, 0, len(r.machines))
+	for _, m := range r.machines {
+		ms = append(ms, m)
+	}
+	sort.Slice(ms, func(i, j int) bool { return ms[i].M < ms[j].M })
+	return []any{Snapshot{"agents.snapshot", r.Epoch, r.v, r.all(), ms}}
+}
+func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now().UnixMilli()
+	delete(r.absent, key(a.M, a.Term))
+	a.Managed = nil
+	var bm, bt sql.NullString
+	err := r.Store.DB.QueryRowContext(ctx, "SELECT by_machine,by_terminal FROM managed_agents WHERE machine=? AND terminal=?", a.M, a.Term).Scan(&bm, &bt)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if err == nil {
+		a.Managed = &hub.Managed{}
+		if bm.Valid {
+			a.Managed.By = &hub.AgentRef{M: bm.String, Term: bt.String}
+		}
+	}
+	old, exists := r.agents[key(a.M, a.Term)]
+	if exists && old.Status == a.Status {
+		a.Since = old.Since
+		a.TurnStartedAt = old.TurnStartedAt
+		a.SettledAt = old.SettledAt
+	} else {
+		a.Since = now
+		if a.Status == "working" {
+			a.TurnStartedAt = now
+		} else {
+			a.TurnStartedAt = old.TurnStartedAt
+		}
+		if exists && old.Status == "working" && (a.Status == "idle" || a.Status == "done") {
+			a.SettledAt = now
+		}
+	}
+	a.Answered = old.Answered
+	a.Queued = old.Queued
+	a = bounded(a)
+	a.AsOf = now
+	a.Stale = false
+	a.Name = a.Label
+	if a.Name == "" {
+		a.Name = a.Title
+	}
+	if a.Name == "" {
+		a.Name = filepath.Base(a.Cwd)
+	}
+	err = r.Store.Tx(ctx, func(c *sql.Conn) error {
+		if a.Status == "blocked" {
+			if a.Ask == nil {
+				a.Ask = &hub.Dialog{Kind: "unknown", Options: []hub.Option{}}
+			}
+			d := *a.Ask
+			a.Ask = &d
+			var id string
+			var opened int64
+			e := c.QueryRowContext(ctx, "SELECT id,opened_at FROM asks WHERE machine=? AND terminal=? AND block_seq=? AND dialog_hash=? AND closed_at IS NULL AND spent_by IS NULL", a.M, a.Term, a.StateSeq, a.Ask.Hash).Scan(&id, &opened)
+			if e != nil && e != sql.ErrNoRows {
+				return e
+			}
+			if e == sql.ErrNoRows {
+				id = hub.ID("dlg_", 10)
+				opened = now
+			}
+			if _, e = c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>?", now, a.M, a.Term, id); e != nil {
+				return e
+			}
+			if _, e = c.ExecContext(ctx, "INSERT OR IGNORE INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)", id, a.M, a.Term, convKey(a), a.StateSeq, a.Ask.Hash, a.Ask.Kind, opened, a.Ask.CallID); e != nil {
+				return e
+			}
+			a.Ask.ID = id
+			a.Ask.OpenedAt = opened
+			a.Ask.AsOf = now
+		} else {
+			a.Ask = nil
+			if _, e := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, a.M, a.Term); e != nil {
+				return e
+			}
+		}
+		if a.Conv != nil {
+			_, e := c.ExecContext(ctx, `INSERT INTO sightings(machine,conv_key,kind,terminal,title,label,cwd,first_seen_at,last_seen_at,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(machine,conv_key) DO UPDATE SET terminal=excluded.terminal,title=excluded.title,label=excluded.label,cwd=excluded.cwd,last_seen_at=excluded.last_seen_at,settled_at=COALESCE(excluded.settled_at,sightings.settled_at),ended_at=NULL WHERE excluded.last_seen_at-sightings.last_seen_at>=60000 OR sightings.terminal<>excluded.terminal OR COALESCE(excluded.settled_at,0)>COALESCE(sightings.settled_at,0)`, a.M, a.Conv.Key, a.Kind, a.Term, clip(a.Title, 200), a.Label, a.Cwd, now, now, nullTime(a.SettledAt))
+			return e
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	r.agents[key(a.M, a.Term)] = a
+	before, _ := json.Marshal(old)
+	after, _ := json.Marshal(a)
+	if string(before) != string(after) {
+		urgent := !exists || old.Status != a.Status || (old.Ask == nil) != (a.Ask == nil)
+		if old.Ask != nil && a.Ask != nil {
+			urgent = urgent || old.Ask.ID != a.Ask.ID || old.Ask.Hash != a.Ask.Hash || old.Ask.Exact != a.Ask.Exact
+		}
+		r.emitAgent(a, urgent)
+	}
+	return nil
+}
+func convKey(a hub.Agent) any {
+	if a.Conv == nil {
+		return nil
+	}
+	return a.Conv.Key
+}
+func nullTime(n int64) any {
+	if n == 0 {
+		return nil
+	}
+	return n
+}
+func clip(s string, n int) string { r := []rune(s); return string(r[:min(n, len(r))]) }
+func (r *Registry) Gone(ctx context.Context, m, t string) error {
+	if r.LockLane != nil {
+		unlock := r.LockLane(m, t)
+		defer unlock()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now().UnixMilli()
+	e := r.Store.Tx(ctx, func(c *sql.Conn) error {
+		rows, err := c.QueryContext(ctx, "SELECT id FROM sends WHERE machine=? AND terminal=? AND state IN ('accepted','queued') ORDER BY accepted_at,id", m, t)
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			v, err := store.Version(ctx, c)
+			if err != nil {
+				return err
+			}
+			if _, err = c.ExecContext(ctx, "UPDATE sends SET state='done',outcome='refused',reason='agent_gone',text=NULL,finished_at=?,version=? WHERE id=? AND state IN ('accepted','queued')", now, v, id); err != nil {
+				return err
+			}
+		}
+		if _, e := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, m, t); e != nil {
+			return e
+		}
+		_, e := c.ExecContext(ctx, "UPDATE sightings SET ended_at=? WHERE machine=? AND terminal=? AND ended_at IS NULL", now, m, t)
+		return e
+	})
+	if e != nil {
+		return e
+	}
+	r.Store.Checkpoint()
+	delete(r.agents, key(m, t))
+	delete(r.pending, key(m, t))
+	delete(r.lastMetadata, key(m, t))
+	r.publish(Delta{Remove: []Removed{{m, t, now}}})
+	return nil
+}
+func (r *Registry) Snapshot(ctx context.Context, m string, agents []hub.Agent) error {
+	present := map[string]bool{}
+	for _, a := range agents {
+		a.M = m
+		present[a.Term] = true
+		if e := r.Observe(ctx, a); e != nil {
+			return e
+		}
+	}
+	for _, old := range r.All() {
+		if old.M == m && !present[old.Term] {
+			if e := r.Gone(ctx, m, old.Term); e != nil {
+				return e
+			}
+		}
+	}
+	r.mu.Lock()
+	r.ready[m] = true
+	for c := range r.subs {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+	r.mu.Unlock()
+	return nil
+}
+func (r *Registry) Machines() []hub.Machine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []hub.Machine{}
+	for _, m := range r.machines {
+		out = append(out, m)
+	}
+	return out
+}
+
+func (r *Registry) SetQueued(m, t string, n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(m, t)
+	a, ok := r.agents[k]
+	if !ok || a.Queued == n {
+		return
+	}
+	a.Queued = n
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+}
+func (r *Registry) Answered(m, t, dialog, by, label string, typed ...bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(m, t)
+	a, ok := r.agents[k]
+	if !ok {
+		return
+	}
+	isTyped := len(typed) > 0 && typed[0]
+	if isTyped {
+		label = ""
+	}
+	a.Answered = &hub.Answered{Typed: isTyped, Dialog: dialog, By: by, Label: label, At: time.Now().UnixMilli()}
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+}
+func (r *Registry) expireAnswered() {
+	for k, a := range r.agents {
+		if a.Answered != nil && time.Since(time.UnixMilli(a.Answered.At)) >= 10*time.Minute {
+			a.Answered = nil
+			r.agents[k] = a
+			r.publish(Delta{Upsert: []hub.Agent{a}})
+		}
+	}
+}
+
+// clipDialog counts the ellipsis within the character limit. Even the smallest
+// preview keeps a visible marker instead of silently dropping the field.
+func clipDialog(s string, n int) string {
+	runes := []rune(s)
+	n = max(1, n)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n-1]) + "…"
+}
+
+func bounded(a hub.Agent) hub.Agent {
+	a.Label = clip(a.Label, 200)
+	a.Title = clip(a.Title, 200)
+	a.Name = clip(a.Name, 200)
+	a.Cwd = clip(a.Cwd, 1024)
+	var line struct {
+		Text string `json:"text"`
+		Src  string `json:"src"`
+	}
+	if len(a.Line2) > 0 {
+		if json.Unmarshal(a.Line2, &line) == nil {
+			line.Text = clip(line.Text, 120)
+			if line.Src != "dialog" && line.Src != "reply" {
+				line.Src = "step"
+			}
+			a.Line2, _ = json.Marshal(line)
+		} else {
+			a.Line2 = nil
+		}
+	}
+	if a.Ask != nil {
+		d := *a.Ask
+		d.Title = clipDialog(d.Title, 200)
+		d.Subject = clipDialog(d.Subject, 1024)
+		for len(d.Subject) > 1024 {
+			d.Subject = clipDialog(d.Subject, len([]rune(d.Subject))/2)
+		}
+		d.Question = clipDialog(d.Question, 1024)
+		d.Options = append([]hub.Option{}, d.Options[:min(12, len(d.Options))]...)
+
+		crop := func(o *hub.Option, hint bool, n int) {
+			value := &o.Label
+			if hint {
+				value = &o.Hint
+			}
+			cropped := clipDialog(*value, n)
+			if cropped != *value {
+				o.Clipped = true
+			}
+			*value = cropped
+		}
+		for i := range d.Options {
+			crop(&d.Options[i], false, 200)
+			crop(&d.Options[i], true, 200)
+		}
+		for {
+			b, _ := json.Marshal(d)
+			// Reserve the episode id and timestamps added after bounding.
+			if len(b) <= (3<<10)-128 {
+				break
+			}
+			hints := false
+			for j := range d.Options {
+				if len([]rune(d.Options[j].Hint)) > 1 {
+					hints = true
+					crop(&d.Options[j], true, len([]rune(d.Options[j].Hint))/2)
+				}
+			}
+			if hints {
+				continue
+			}
+			// Keep the question intact until hints, subject and title have
+			// each reached their smallest visible preview.
+			prose := false
+			for _, field := range []*string{&d.Subject, &d.Title, &d.Question} {
+				if len([]rune(*field)) > 1 {
+					*field = clipDialog(*field, len([]rune(*field))/2)
+					prose = true
+					break
+				}
+			}
+			if prose {
+				continue
+			}
+			// Labels are the final resort and must remain visible. Stop once
+			// no field can shrink further, rather than cycling on ellipses.
+			labels := false
+			for j := range d.Options {
+				if len([]rune(d.Options[j].Label)) > 1 {
+					crop(&d.Options[j], false, len([]rune(d.Options[j].Label))/2)
+					labels = true
+				}
+			}
+			if !labels {
+				break
+			}
+		}
+		a.Ask = &d
+	}
+	return a
+}
+
+func (r *Registry) emitAgent(a hub.Agent, urgent bool) {
+	k := key(a.M, a.Term)
+	if urgent || time.Since(r.lastMetadata[k]) >= time.Second {
+		delete(r.pending, k)
+		r.lastMetadata[k] = time.Now()
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+	} else {
+		r.pending[k] = true
+	}
+}
+func (r *Registry) flushMetadata() {
+	for k := range r.pending {
+		if time.Since(r.lastMetadata[k]) >= time.Second {
+			delete(r.pending, k)
+			if a, ok := r.agents[k]; ok {
+				r.emitAgent(a, false)
+			}
+		}
+	}
+}
+
+// Resolve accepts a terminal id directly, or resolves a pane in the latest snapshot.
+func (r *Registry) Resolve(m, target string) (hub.AgentRef, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if m == "" || target == "" {
+		return hub.AgentRef{}, errors.New("bad_request")
+	}
+	for _, a := range r.agents {
+		if a.M == m && (a.Term == target || a.Pane == target) {
+			return hub.AgentRef{M: m, Term: a.Term}, nil
+		}
+	}
+	if strings.Contains(target, ":") {
+		return hub.AgentRef{}, errors.New("not_found")
+	}
+	return hub.AgentRef{M: m, Term: target}, nil
+}
+
+func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, by *hub.AgentRef) error {
+	if ref.M == "" || ref.Term == "" || by != nil && (by.M == "" || by.Term == "") {
+		return errors.New("bad_request")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var mark *hub.Managed
+	if managed {
+		var bm, bt any
+		if by != nil {
+			copy := *by
+			by = &copy
+			bm, bt = by.M, by.Term
+		}
+		if _, err := r.Store.DB.ExecContext(ctx, `INSERT INTO managed_agents(machine,terminal,by_machine,by_terminal,since) VALUES(?,?,?,?,?) ON CONFLICT(machine,terminal) DO UPDATE SET by_machine=excluded.by_machine,by_terminal=excluded.by_terminal,since=excluded.since`, ref.M, ref.Term, bm, bt, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		mark = &hub.Managed{By: by}
+	} else {
+		if _, err := r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
+			return err
+		}
+	}
+	k := key(ref.M, ref.Term)
+	delete(r.absent, k)
+	if a, ok := r.agents[k]; ok {
+		a.Managed = mark
+		r.agents[k] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+	}
+	return nil
+}
+
+// CleanupManaged measures continuous absence only after an up machine's snapshot.
+// A disconnect resets the clock; marks survive downtime and hub restarts.
+func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rows, err := r.Store.DB.QueryContext(ctx, "SELECT machine,terminal FROM managed_agents")
+	if err != nil {
+		return err
+	}
+	var refs []hub.AgentRef
+	for rows.Next() {
+		var ref hub.AgentRef
+		if err = rows.Scan(&ref.M, &ref.Term); err != nil {
+			rows.Close()
+			return err
+		}
+		refs = append(refs, ref)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		k := key(ref.M, ref.Term)
+		if _, present := r.agents[k]; present || !r.ready[ref.M] || r.machines[ref.M].State != "up" {
+			delete(r.absent, k)
+			continue
+		}
+		since, ok := r.absent[k]
+		if !ok {
+			r.absent[k] = now
+			continue
+		}
+		if now.Sub(since) >= time.Minute {
+			if _, err = r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
+				return err
+			}
+			delete(r.absent, k)
+		}
+	}
+	return nil
+}

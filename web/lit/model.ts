@@ -1,0 +1,990 @@
+import { uuid4 } from "../shared/uuid.ts";
+import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
+import { canSendAgain } from "../shared/recovery.ts";
+import { PushEntry } from "./push-entry.ts";
+import { HubState } from "./state.ts";
+import type {
+  Agent,
+  Ask,
+  ClientMessage,
+  Device,
+  Diff,
+  EventID,
+  Frame,
+  HistoryRow,
+  HubMessage,
+  Key,
+  Machine,
+  Page,
+  Rules,
+  Send,
+  SendInput,
+  SendState,
+  Status,
+  TranscriptEvent,
+  Transport,
+} from "../shared/protocol.ts";
+import { LocalData } from "./storage.ts";
+
+export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+export const conversationID = (m: string, key: string) => `${m}/${key}`;
+export const lastPrompt = (events: TranscriptEvent[]): EventID | null =>
+  events.findLast((e) => e.kind === "user" && e.source === "prompt")?.id ??
+  null;
+function compareEventIDs(a: EventID, b: EventID): number {
+  const [aOff, aIndex] = a.split(":").map(BigInt);
+  const [bOff, bIndex] = b.split(":").map(BigInt);
+  const left = aOff === bOff ? aIndex! : aOff!;
+  const right = aOff === bOff ? bIndex! : bOff!;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+export function mergeEvents(
+  previous: TranscriptEvent[],
+  incoming: TranscriptEvent[],
+): TranscriptEvent[] {
+  const map = new Map(previous.map((e) => [e.id, e]));
+  for (const event of incoming) map.set(event.id, event);
+  return [...map.values()].sort((a, b) => compareEventIDs(a.id, b.id));
+}
+export type InputOrigin = "stop" | "keys" | "ask";
+export interface InputNotice {
+  origin: InputOrigin;
+  label: string;
+  reason: string;
+}
+export interface Pending {
+  request: Send;
+  label: string;
+  createdAt: number;
+  state: "held" | "sending" | "queued" | "done";
+  result?: SendState;
+  echo?: EventID;
+  transcript?: { key: string; gen?: string };
+  echoSuperseded?: boolean;
+  dismissed?: boolean;
+  wasOffline?: boolean;
+}
+export function echoCovered(pending: Pending, page: Page | undefined): boolean {
+  if (!pending.echo) return false;
+  if (pending.echoSuperseded) return true;
+  if (!page) return false;
+  const source = pending.transcript;
+  if (
+    source &&
+    (source.key !== page.stream.key ||
+      (source.gen && page.stream.gen && source.gen !== page.stream.gen))
+  )
+    return true;
+  const latest = page.events.at(-1);
+  return !!latest && compareEventIDs(pending.echo, latest.id) <= 0;
+}
+
+/** One protocol/state path for every view; the controller owns all subscriptions. */
+export class HubStore extends HubState {
+  readonly storage = new LocalData();
+  readonly push = new PushEntry();
+  private agentsCursor: { epoch: string; v: number } | undefined;
+  private sendsSince = 0;
+  resume = () => ({
+    ...(!this.push.pending && this.agentsCursor
+      ? { agents: this.agentsCursor }
+      : {}),
+    sends: { since: this.sendsSince },
+  });
+  private beforeRequests = new Set<string>();
+  fetching = new Map<string, { handle: string; m: string; key: string }>();
+  private inputRequests = new Map<
+    string,
+    { agent: string; status: Status; origin: InputOrigin; label: string }
+  >();
+  private inputStatuses = new Map<string, Status>();
+  private interruptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  get interruptPending() {
+    return !!this.agent && !!this.interrupting[identity(this.agent)];
+  }
+  get inputNotice() {
+    return this.agent ? this.inputNotices[identity(this.agent)] : undefined;
+  }
+  dismissInputNotice() {
+    if (this.agent) this.clearInputNotice(identity(this.agent));
+  }
+  private clearInputNotice(id: string) {
+    const next = { ...this.inputNotices };
+    delete next[id];
+    this.inputNotices = next;
+  }
+  private interruptDone(id: string) {
+    clearTimeout(this.interruptTimers.get(id));
+    this.interruptTimers.delete(id);
+    const next = { ...this.interrupting };
+    delete next[id];
+    this.interrupting = next;
+  }
+  private reconcileInputStatus() {
+    const current = new Map(this.agents.map((a) => [identity(a), a.status]));
+    for (const [id, status] of this.inputStatuses)
+      if (current.get(id) !== status) {
+        this.clearInputNotice(id);
+        this.interruptDone(id);
+        for (const [rid, request] of this.inputRequests)
+          if (request.agent === id) this.inputRequests.delete(rid);
+      }
+    this.inputStatuses = current;
+  }
+  private finishInput(p: Pending, result: SendState) {
+    const source = this.inputRequests.get(p.request.rid);
+    this.inputRequests.delete(p.request.rid);
+    this.pending = this.pending.filter(
+      (row) => row.request.rid !== p.request.rid,
+    );
+    if (!source || result.state !== "done") return;
+    const agent = this.agents.find((a) => identity(a) === source.agent);
+    if (!agent || agent.status !== source.status) return;
+    if (result.outcome !== "delivered") {
+      this.inputNotices = {
+        ...this.inputNotices,
+        [source.agent]: {
+          origin: source.origin,
+          label: source.label,
+          reason: inputRecoveryText(result),
+        },
+      };
+      if (p.request.kind === "interrupt") this.interruptDone(source.agent);
+    } else if (p.request.kind === "interrupt") {
+      this.interruptTimers.set(
+        source.agent,
+        setTimeout(() => this.interruptDone(source.agent), 5000),
+      );
+    }
+  }
+  private seq = 0;
+  private transport: Transport | undefined;
+  private cleanup: (() => void)[] = [];
+  private opened: { m: string; key: string } | undefined;
+  private screenAgent: Agent | undefined;
+  private persistTimer: ReturnType<typeof setTimeout> | undefined;
+  private flushing = false;
+  private pop = () => {
+    this.entryVersion++;
+    this.route = location.pathname;
+    this.view =
+      new URLSearchParams(location.search).get("view") === "screen"
+        ? "screen"
+        : "transcript";
+    this.openRoute();
+  };
+  private visibility = () => this.syncScreen();
+  id() {
+    return `lit-${++this.seq}`;
+  }
+  get agent() {
+    const [, type, m, term] = this.route.split("/");
+    return type === "a"
+      ? (this.agents.find((a) => a.m === m && a.term === term) ??
+          this.push.preview(this.route))
+      : undefined;
+  }
+  get key() {
+    if (typeof location !== "undefined") {
+      const params = new URLSearchParams(location.search);
+      if (params.get("mock") === "1" && params.get("scenario") === "long")
+        return "claude/long";
+    }
+    if (this.route.startsWith("/c/"))
+      return this.route.split("/").slice(3).join("/");
+    return this.agent?.conv?.key;
+  }
+  get machine() {
+    return (
+      this.agent?.m ??
+      (this.route.startsWith("/c/") ? this.route.split("/")[2] : undefined)
+    );
+  }
+  get page() {
+    return this.machine && this.key
+      ? this.pages.get(conversationID(this.machine, this.key))
+      : undefined;
+  }
+  get draftKey() {
+    return this.machine && this.key
+      ? conversationID(this.machine, this.key)
+      : this.route;
+  }
+  get draft() {
+    return this.drafts[this.draftKey] ?? "";
+  }
+  get frame() {
+    return this.agent ? this.frames.get(identity(this.agent)) : undefined;
+  }
+  get sends() {
+    return this.pending.filter(
+      (p) =>
+        !p.dismissed &&
+        p.request.m === this.machine &&
+        (p.request.kind === "text"
+          ? p.request.aim.conv === this.key
+          : p.request.term === this.agent?.term),
+    );
+  }
+  get askLocked() {
+    return this.sends.some(
+      (p) => p.request.kind === "ask" && p.state !== "done",
+    );
+  }
+  get sendLabel() {
+    return !this.online
+      ? "Hold"
+      : this.agent?.ask
+        ? "Queue"
+        : this.agent?.status === "unknown" || this.terminalInput
+          ? "Type"
+          : this.agent?.status === "working" || this.agent?.status === "blocked"
+            ? "Queue"
+            : "Send";
+  }
+  listen() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("popstate", this.pop);
+      document.addEventListener("visibilitychange", this.visibility);
+    }
+  }
+  dispose() {
+    this.stopScreen();
+    this.push.dispose();
+    for (const fn of this.cleanup) fn();
+    this.transport?.close();
+    clearTimeout(this.persistTimer);
+    for (const timer of this.interruptTimers.values()) clearTimeout(timer);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("popstate", this.pop);
+      document.removeEventListener("visibilitychange", this.visibility);
+    }
+  }
+  async start(transport: Transport) {
+    this.listen();
+    this.transport = transport;
+    const [drafts, pending, read, folded, hidden, cached] = await Promise.all([
+      this.storage.get<Record<string, string>>("drafts"),
+      this.storage.get<Pending[]>("pending"),
+      this.storage.get<Record<string, number>>("read"),
+      this.storage.get<Record<string, boolean>>("folded"),
+      this.storage.get<boolean>("thinkingHidden"),
+      this.storage.get<{ agents: Agent[]; machines: Machine[] }>("agents"),
+    ]);
+    this.drafts = this.storage.draftJournal() ?? drafts ?? {};
+    this.pending = (pending ?? []).filter(
+      (p) => p.request.kind !== "interrupt" && p.request.kind !== "keys",
+    );
+    await this.persistPending();
+    this.read = read ?? {};
+    this.folded = { managed: true, ...folded };
+    this.thinkingHidden = hidden ?? false;
+    if (cached) {
+      this.agents = cached.agents;
+      this.machines = cached.machines;
+    }
+    if (this.machine && this.key) {
+      const page = await this.storage.get<Page>(`page:${this.draftKey}`);
+      if (page) this.pages = new Map(this.pages).set(this.draftKey, page);
+    }
+    this.cleanup.push(
+      transport.subscribe((m) => this.receive(m)),
+      transport.onConnection((online) => {
+        this.online = online;
+        if (!online) {
+          this.authenticated = false;
+          this.screenAgent = undefined;
+        }
+      }),
+    );
+    transport.connect();
+  }
+  send(message: ClientMessage) {
+    if (this.online) this.transport?.send(message);
+  }
+  private receive(m: HubMessage) {
+    switch (m.t) {
+      case "welcome":
+        this.authenticated = true;
+        this.now = m.now;
+        this.openRoute();
+        if (
+          this.pending.some(
+            (p) =>
+              !p.dismissed && (p.state === "sending" || p.state === "queued"),
+          )
+        )
+          this.send({
+            t: "send.query",
+            id: this.id(),
+            rids: this.pending
+              .filter(
+                (p) =>
+                  !p.dismissed &&
+                  (p.state === "sending" || p.state === "queued"),
+              )
+              .map((p) => p.request.rid),
+          });
+        if (this.ready) void this.flush();
+        break;
+      case "agents.snapshot":
+        this.agents = m.agents;
+        this.reconcileInputStatus();
+        this.machines = m.machines;
+
+        this.push.reconcile(this.agents);
+        this.ready = true;
+        this.openRoute();
+        void this.storage
+          .set("agents", { agents: this.agents, machines: this.machines })
+          .then(() => {
+            this.agentsCursor = { epoch: m.epoch, v: m.v };
+          });
+        void this.flush();
+        break;
+      case "agents.delta": {
+        const upsert = m.upsert ?? [],
+          remove = m.remove ?? [],
+          previousKey = this.key;
+        this.agents = this.agents
+          .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
+          .filter((a) => !remove.some((b) => identity(a) === identity(b)));
+        for (const a of upsert)
+          if (!this.agents.some((b) => identity(a) === identity(b)))
+            this.agents = [...this.agents, a];
+        this.reconcileInputStatus();
+        if (m.machines) this.machines = m.machines;
+        if (this.key !== previousKey) this.openRoute();
+
+        this.push.reconcile(this.agents);
+        void this.flush();
+        void this.storage
+          .set("agents", { agents: this.agents, machines: this.machines })
+          .then(() => {
+            this.agentsCursor = { epoch: m.epoch, v: m.v };
+          });
+        break;
+      }
+      case "conv.page": {
+        const id = conversationID(m.m, m.key),
+          previous = this.pages.get(id);
+        const earlier = !!m.re && this.beforeRequests.delete(m.re);
+        const generationChanged =
+          !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
+        if (earlier && generationChanged) break;
+        const replace = !!m.reset || generationChanged;
+        if (
+          previous &&
+          (m.reset?.reason === "truncated" || m.reset?.reason === "rewritten")
+        ) {
+          const receipts = this.pending.filter(
+            (p) =>
+              !p.echoSuperseded &&
+              p.request.m === m.m &&
+              (p.transcript?.key ??
+                (p.request.kind === "text"
+                  ? p.request.aim.conv
+                  : undefined)) === m.key &&
+              echoCovered(p, previous),
+          );
+          if (receipts.length) {
+            const superseded = new Set(receipts);
+            this.pending = this.pending.map((p) =>
+              superseded.has(p) ? { ...p, echoSuperseded: true } : p,
+            );
+            void this.persistPending();
+          }
+        }
+        const page: Page = {
+          ...m,
+          start: !replace && !earlier ? (previous?.start ?? m.start) : m.start,
+          fromStart:
+            !replace && !earlier
+              ? (previous?.fromStart ?? m.fromStart)
+              : m.fromStart,
+          cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
+          more: earlier ? (previous?.more ?? m.more) : m.more,
+          agents: replace
+            ? (m.agents ?? {})
+            : { ...previous?.agents, ...m.agents },
+          events: replace
+            ? m.events
+            : mergeEvents(previous?.events ?? [], m.events),
+        };
+        this.pages = new Map(this.pages).set(id, page);
+        void this.storage.set(`page:${id}`, page);
+        break;
+      }
+      case "conv.events": {
+        const id = conversationID(m.m, m.key),
+          page = this.pages.get(id);
+        if (page) {
+          const next = {
+            ...page,
+            stream: m.stream ?? page.stream,
+            events: mergeEvents(page.events, m.events),
+            cursor: m.cursor,
+            agents: { ...page.agents, ...m.agents },
+          };
+          this.pages = new Map(this.pages).set(id, next);
+          void this.storage.set(`page:${id}`, next);
+        }
+        break;
+      }
+      case "send.state": {
+        const p = this.pending.find((p) => p.request.rid === m.rid);
+        if (
+          p &&
+          m.state === "done" &&
+          (p.request.kind === "interrupt" || p.request.kind === "keys")
+        ) {
+          this.finishInput(p, m);
+          this.sendsSince = Math.max(this.sendsSince, m.version);
+          void this.persistPending();
+        } else if (p && m.state === "none") {
+          // Crash between persisting and posting: retry the same identity and aim.
+          this.updatePending(p, { state: "held" });
+          void this.persistPending().then(() => this.flush());
+        } else if (p && (!p.result || p.result.version <= m.version)) {
+          this.updatePending(p, {
+            result: m,
+            state:
+              m.state === "accepted" || m.state === "none"
+                ? "sending"
+                : m.state,
+            ...(m.promptId ? { echo: m.promptId } : {}),
+          });
+          void this.persistPending().then(() => {
+            this.sendsSince = Math.max(this.sendsSince, m.version);
+          });
+        }
+        break;
+      }
+      case "screen.frame":
+        this.frames = new Map(this.frames).set(identity(m), m);
+        break;
+      case "screen.diff": {
+        const frame = this.frames.get(identity(m));
+        if (frame?.rev === m.base) {
+          const lines = [...frame.lines];
+          for (const [row, runs] of m.set) lines[row] = runs;
+          this.frames = new Map(this.frames).set(identity(m), { ...m, lines });
+        } else
+          this.send({
+            t: "screen.refresh",
+            id: this.id(),
+            m: m.m,
+            term: m.term,
+          });
+        break;
+      }
+      case "conv.text": {
+        const request = this.fetching.get(m.re);
+        if (request) {
+          const prior = this.fetched.get(request.handle);
+          if (m.diff)
+            this.fetched = new Map(this.fetched).set(request.handle, {
+              diff: m.diff,
+            });
+          else
+            this.fetched = new Map(this.fetched).set(request.handle, {
+              text: (m.offset ? (prior?.text ?? "") : "") + m.text,
+              total: m.total,
+              loaded: m.offset + new TextEncoder().encode(m.text).length,
+            });
+          this.fetching.delete(m.re);
+        }
+        break;
+      }
+      case "history.page":
+        this.history = m.rows;
+        break;
+      case "devices":
+        this.devices = m.devices;
+        break;
+      case "rules":
+        this.rules = m.rules;
+        break;
+
+      case "err":
+        if (m.re) {
+          this.beforeRequests.delete(m.re);
+          this.fetching.delete(m.re);
+        }
+        if (
+          m.code === "verification_pending" ||
+          m.code === "verification_required"
+        ) {
+          const p = this.pending.find((p) => p.request.id === m.re);
+          if (p) {
+            this.updatePending(p, {
+              state: "done",
+              result: {
+                t: "send.state",
+                rid: p.request.rid,
+                version: p.result?.version ?? 0,
+                at: Date.now(),
+                state: "done",
+                outcome: "refused",
+                reason: m.code,
+              },
+            });
+            void this.persistPending();
+          }
+        }
+        this.error =
+          m.code === "verification_pending" ||
+          m.code === "verification_required"
+            ? "Check the original message’s delivery before sending it again."
+            : readRecoveryText(m.code);
+        break;
+    }
+  }
+  refreshPush() {
+    const current = this.push.value;
+    if (current)
+      this.push.open({
+        t: "push.open",
+        url: typeof location === "undefined" ? current.route : location.href,
+        ask: current.ask,
+      });
+    if (this.online)
+      this.send({
+        t: "resume",
+        id: this.id(),
+        sends: { since: this.sendsSince },
+      });
+    else this.transport?.connect();
+  }
+  navigate(path: string) {
+    this.entryVersion++;
+    if (path !== this.route) this.push.clear();
+    const query =
+      typeof location !== "undefined" &&
+      new URLSearchParams(location.search).get("mock") === "1"
+        ? "?mock=1"
+        : "";
+    history.pushState(null, "", `${path}${query}`);
+    this.route = path;
+    this.view = "transcript";
+    this.openRoute();
+  }
+  openRoute() {
+    const m = this.machine,
+      key = this.key;
+    if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
+      this.send({ t: "conv.close", ...this.opened });
+      this.opened = undefined;
+    }
+    if (m && key && this.online) {
+      this.opened = { m, key };
+      this.send({ t: "conv.open", id: this.id(), m, key });
+      this.read = { ...this.read, [conversationID(m, key)]: this.now };
+      void this.storage.set("read", this.read);
+    }
+    if (this.route === "/history")
+      this.send({ t: "history.query", id: this.id() });
+    if (this.route === "/settings") {
+      this.send({ t: "rules.get", id: this.id() });
+      this.send({ t: "devices.list", id: this.id() });
+    }
+    this.syncScreen();
+  }
+  setView(view: "transcript" | "screen") {
+    this.view = view;
+    const query = new URLSearchParams(location.search);
+    if (view === "screen") query.set("view", "screen");
+    else query.delete("view");
+    history.replaceState(null, "", `${location.pathname}?${query}`);
+    this.syncScreen();
+  }
+  private stopScreen() {
+    if (this.screenAgent)
+      this.send({
+        t: "screen.view",
+        m: this.screenAgent.m,
+        term: this.screenAgent.term,
+        on: false,
+        rate: "normal",
+      });
+    this.screenAgent = undefined;
+  }
+  private syncScreen() {
+    this.stopScreen();
+    const a = this.agent;
+    const hidden = typeof document !== "undefined" && document.hidden;
+    if (a && this.online && this.view === "screen" && !hidden) {
+      this.screenAgent = a;
+      this.send({
+        t: "screen.view",
+        m: a.m,
+        term: a.term,
+        on: true,
+        rate: this.slow ? "slow" : "normal",
+      });
+    }
+    this.send({
+      t: "presence",
+      ...(a ? { m: a.m, term: a.term, view: this.view } : {}),
+      visible: !hidden,
+      active: !hidden,
+    });
+  }
+  setScreenRate() {
+    this.syncScreen();
+  }
+  clearLocal() {
+    clearTimeout(this.persistTimer);
+    this.agentsCursor = undefined;
+    this.sendsSince = 0;
+    this.drafts = {};
+    this.pending = [];
+    this.inputNotices = {};
+    this.interrupting = {};
+    this.inputRequests.clear();
+    this.inputStatuses.clear();
+    for (const timer of this.interruptTimers.values()) clearTimeout(timer);
+    this.interruptTimers.clear();
+    this.agents = [];
+    this.machines = [];
+    this.pages = new Map();
+    this.frames = new Map();
+    this.ready = false;
+    this.read = {};
+    this.folded = { managed: true };
+    this.fetched = new Map();
+    this.history = [];
+    this.devices = [];
+    this.rules = undefined;
+    this.error = "";
+    this.push.clear();
+  }
+  setDraft(text: string) {
+    this.drafts = { ...this.drafts, [this.draftKey]: text };
+    this.storage.journalDrafts(this.drafts);
+    clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      void this.storage.set("drafts", this.drafts);
+    }, 300);
+  }
+  private updatePending(p: Pending, changes: Partial<Pending>) {
+    this.pending = this.pending.map((row) =>
+      row.request.rid === p.request.rid ? { ...row, ...changes } : row,
+    );
+  }
+  private persistPending() {
+    return this.storage.set(
+      "pending",
+      this.pending.filter(
+        (p) => p.request.kind !== "interrupt" && p.request.kind !== "keys",
+      ),
+    );
+  }
+  private async enqueue(
+    input: SendInput,
+    label: string,
+    a = this.agent,
+    resendOf?: string,
+    origin: InputOrigin = "keys",
+  ) {
+    if (!a) return;
+    const rid = uuid4();
+    if (input.kind === "interrupt" || input.kind === "keys") {
+      const id = identity(a);
+      this.clearInputNotice(id);
+      this.inputRequests.set(rid, {
+        agent: id,
+        status: a.status,
+        origin,
+        label: origin === "stop" ? "Stop" : label,
+      });
+      if (input.kind === "interrupt")
+        this.interrupting = { ...this.interrupting, [id]: true };
+    }
+    const request: Send = {
+      t: "send",
+      id: this.id(),
+      rid,
+      m: a.m,
+      term: a.term,
+      clientAt: this.now,
+      heldMs: 0,
+      ...input,
+      ...(resendOf ? { resendOf } : {}),
+    };
+    const key =
+      input.kind === "text"
+        ? input.aim.conv
+        : input.kind === "raw"
+          ? this.key
+          : undefined;
+    const gen = key
+      ? this.pages.get(conversationID(a.m, key))?.stream.gen
+      : undefined;
+    const p: Pending = {
+      request,
+      label,
+      createdAt: Date.now(),
+      state: "held",
+      wasOffline: !this.online || this.push.pending,
+      ...(key ? { transcript: { key, ...(gen ? { gen } : {}) } } : {}),
+    };
+    this.pending = [...this.pending, p];
+    await this.persistPending();
+
+    void this.flush();
+    return p;
+  }
+  async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
+    const a = this.agent;
+    if (!a || !this.key || !text.trim()) return;
+    if (new TextEncoder().encode(text).length > 16384) {
+      this.error = "Too long to send from here, max 16 KB";
+      return;
+    }
+    let input: SendInput;
+    if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
+      if (!this.frame) {
+        this.setView("screen");
+        this.error = "Check the screen, then tap Type.";
+        return;
+      }
+      input = {
+        kind: "raw",
+        aim: { stable: this.frame.stable },
+        payload: { text, submit: false },
+      };
+    } else
+      input = {
+        kind: "text",
+        aim: {
+          conv: this.key,
+          lastPrompt: lastPrompt(this.page?.events ?? []),
+          dialog: a.ask?.id ?? null,
+        },
+        payload: { text },
+      };
+    const draftKey = this.draftKey;
+    // Capture the aim before the asynchronous durable write.
+    const pending = await this.enqueue(input, text, a, resendOf);
+    if (!preserveDraft && this.drafts[draftKey] === text) {
+      this.drafts = { ...this.drafts, [draftKey]: "" };
+      this.storage.journalDrafts(this.drafts);
+      await this.storage.set("drafts", this.drafts);
+    }
+    return pending;
+  }
+  answer(ask: Ask, option: string, label: string, text?: string) {
+    if (text !== undefined) text = text.trim();
+    const row = ask.options.find((o) => o.n === option);
+    if (!row || !!row.needsText !== (text !== undefined)) return;
+    if (
+      text !== undefined &&
+      (!text ||
+        text.includes("\n") ||
+        text.includes("\r") ||
+        new TextEncoder().encode(text).length > 16384)
+    ) {
+      this.error = "Enter an answer, max 16 KB";
+      return;
+    }
+    if (!this.push.checking && !this.askLocked)
+      return this.enqueue(
+        {
+          kind: "ask",
+          aim: { dialog: ask.id, hash: ask.hash },
+          payload: { option, ...(text !== undefined ? { text } : {}) },
+        },
+        label,
+      );
+  }
+  private async flush() {
+    if (
+      this.flushing ||
+      !this.online ||
+      !this.authenticated ||
+      this.push.pending
+    )
+      return;
+    this.flushing = true;
+    try {
+      while (this.online) {
+        const p = this.pending.find((p) => p.state === "held" && !p.dismissed);
+        if (!p) break;
+        const request = {
+          ...p.request,
+          heldMs: p.wasOffline ? Math.max(0, Date.now() - p.createdAt) : 0,
+        };
+        if (
+          (p.request.kind === "keys" || p.request.kind === "interrupt") &&
+          p.wasOffline
+        ) {
+          this.pending = this.pending.filter(
+            (row) => row.request.rid !== p.request.rid,
+          );
+          this.inputRequests.delete(p.request.rid);
+          this.interruptDone(identity(p.request));
+          this.error =
+            "Keys need a live connection. Check the screen and tap again.";
+          continue;
+        }
+        this.updatePending(p, { state: "sending", request });
+        await this.persistPending();
+        if (!this.online) {
+          this.updatePending(p, { state: "held", wasOffline: true });
+          await this.persistPending();
+          break;
+        }
+        this.send(request);
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+  checkDelivery(p: Pending) {
+    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
+    if (this.online)
+      this.send({ t: "send.verify", id: this.id(), rid: p.request.rid });
+  }
+  async resend(p: Pending, confirmed = false) {
+    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
+    if (
+      !confirmed ||
+      !canSendAgain(p.result) ||
+      p.request.kind !== "text" ||
+      !this.agent ||
+      identity(this.agent) !== identity(p.request) ||
+      this.key !== p.request.aim.conv
+    )
+      return;
+    await this.compose(
+      p.request.payload.text,
+      p.result?.state === "done" && p.result.outcome === "unknown"
+        ? p.request.rid
+        : undefined,
+    );
+  }
+  retry(p: Pending) {
+    const current = this.pending.find(
+      (row) => row.request.rid === p.request.rid,
+    );
+    const a = this.agents.find(
+      (agent) => identity(agent) === identity(p.request),
+    );
+    if (
+      a &&
+      current &&
+      !current.dismissed &&
+      current.request.kind === "text" &&
+      current.result?.state === "done" &&
+      current.result.outcome === "refused" &&
+      current.result.reason === "conversation_moved"
+    ) {
+      const { aim, payload } = current.request;
+      this.updatePending(current, { dismissed: true });
+      void this.enqueue(
+        {
+          kind: "text",
+          aim: {
+            conv: aim.conv,
+            lastPrompt: current.result.detail?.latest ?? aim.lastPrompt,
+            dialog: null,
+            confirmMoved: true,
+          },
+          payload,
+        },
+        payload.text,
+        a,
+      );
+    }
+  }
+  cancel(p: Pending) {
+    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
+    if (p.state === "held") {
+      this.updatePending(p, { dismissed: true, state: "done" });
+      void this.persistPending();
+    } else this.send({ t: "send.cancel", id: this.id(), rid: p.request.rid });
+  }
+  edit(p: Pending) {
+    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
+    this.setDraft([this.draft, p.label].filter(Boolean).join("\n"));
+    this.updatePending(p, { dismissed: true });
+    void this.persistPending();
+  }
+  fetchMore(handle: string) {
+    if (!this.machine || !this.key || !this.online) return;
+    const id = this.id();
+    this.fetching.set(id, { handle, m: this.machine, key: this.key });
+    this.send({
+      t: "conv.fetch",
+      id,
+      m: this.machine,
+      key: this.key,
+      handle,
+      offset: this.fetched.get(handle)?.loaded ?? 0,
+      limit: 20480,
+    });
+  }
+  earlier() {
+    const page = this.page;
+    if (page) {
+      const id = this.id();
+      this.beforeRequests.add(id);
+      this.send({
+        t: "conv.before",
+        id,
+        m: page.m,
+        key: page.key,
+        before: page.start,
+        budget: { bytes: 65536, turns: 3 },
+      });
+    }
+  }
+  keypress(
+    key: Key,
+    origin: InputOrigin = "keys",
+    label = key === "Escape" ? "Esc" : key === "ctrl+c" ? "^C" : key,
+  ) {
+    const a = this.agent;
+    if (!a || !this.online) return;
+    if (key === "Escape" || key === "ctrl+c") {
+      if (this.interruptPending) return;
+      return this.enqueue(
+        {
+          kind: "interrupt",
+          aim: { ...(a.conv ? { conv: a.conv.key } : {}) },
+          payload: { key },
+        },
+        label,
+        a,
+        undefined,
+        origin,
+      );
+    } else if (a.ask || this.frame) {
+      return this.enqueue(
+        {
+          kind: "keys",
+          aim: a.ask
+            ? { dialog: a.ask.id, exact: a.ask.exact }
+            : { stable: this.frame!.stable },
+          payload: { keys: [key], count: 1 },
+        },
+        label,
+        a,
+        undefined,
+        origin,
+      );
+    }
+  }
+  toggleMachine(m: string) {
+    this.folded = { ...this.folded, [m]: !this.folded[m] };
+    void this.storage.set("folded", this.folded);
+  }
+  setRules(rules: Partial<Rules>) {
+    this.send({ t: "rules.set", id: this.id(), rules });
+  }
+  setThinking(hidden: boolean) {
+    this.thinkingHidden = hidden;
+    void this.storage.set("thinkingHidden", hidden);
+  }
+}

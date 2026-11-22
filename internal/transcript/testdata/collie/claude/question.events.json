@@ -1,0 +1,2 @@
+{"callId":"c1","id":"0:0","kind":"call","name":"AskUserQuestion","questions":[{"header":"Pick","question":"Which fruit?","multiple":true,"options":[{"label":"Apple","description":"red"},{"label":"Pear"}]}],"title":"Which fruit?","tool":"question"}
+{"answers":[{"question":"Which fruit?","answer":"Apple, Pear"},{"question":"Other?","answer":"raw answer"}],"callId":"c1","id":"244:0","kind":"result","lines":1,"status":"ok","text":"answered"}

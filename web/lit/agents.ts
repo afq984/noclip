@@ -1,0 +1,181 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import type { HubStore } from "./model.ts";
+import type { Agent } from "../shared/protocol.ts";
+import { conversationID } from "./model.ts";
+import { statusWords, time } from "./presentation.ts";
+import "./age.ts";
+import { ifDefined } from "lit/directives/if-defined.js";
+import { icon } from "./icons.ts";
+@customElement("hub-agents")
+export class HubAgents extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
+  @property({ attribute: false }) accessor navigate = (path: string) =>
+    this.model.navigate(path);
+  @property({ attribute: false }) accessor showHealth = () => {};
+  @property() accessor health = "Live";
+  private listBusyUntil = 0;
+  private displayedNeeds: Agent[] = [];
+  private listTimer: ReturnType<typeof setTimeout> | undefined;
+  protected createRenderRoot() {
+    return this;
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    clearTimeout(this.listTimer);
+  }
+  private busy = () => {
+    this.listBusyUntil = Date.now() + 1000;
+    clearTimeout(this.listTimer);
+    this.listTimer = setTimeout(() => this.requestUpdate(), 1050);
+  };
+  private row(a: Agent, needs = false) {
+    const m = this.model;
+    const key = a.conv && conversationID(a.m, a.conv.key);
+    const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
+    const stale = a.stale || !m.online;
+    const compact = a.status === "blocked" && !needs;
+    const current = m.agent?.m === a.m && m.agent?.term === a.term && !compact;
+    const word =
+      a.ask?.kind === "question"
+        ? "Has a question"
+        : a.ask
+          ? "Needs approval"
+          : statusWords[a.status];
+    return html`<button
+      class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
+      data-testid="agent-row"
+      data-agent=${`${a.m}/${a.term}`}
+      aria-current=${ifDefined(current ? "page" : undefined)}
+      @click=${() => this.navigate(`/a/${a.m}/${a.term}`)}
+    >
+      <span class=${`mark mark--${a.status}`} aria-hidden="true"></span>
+      <span class="row-name"
+        >${a.label || a.name}<span class="flags"
+          >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
+        ></span
+      >
+      <span
+        class=${`row-state ${a.status === "blocked" ? "row-state--attention" : ""}`}
+        >${word} ·
+        ${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
+      >
+      ${compact ? nothing : html`<span class="row-line2">${needs ? `${m.machines.find((machine) => machine.m === a.m)?.label ?? a.m} · ` : ""}${a.ask?.title ?? a.line2?.text ?? (a.status === "unknown" ? "Status unknown" : "No recent output")}</span>`}
+    </button>`;
+  }
+
+  protected render() {
+    const m = this.model;
+    const next = m.agents
+      .filter((a) => a.status === "blocked" && !a.managed)
+      .sort((a, b) => a.since - b.since);
+    if (Date.now() > this.listBusyUntil || !this.displayedNeeds.length)
+      this.displayedNeeds = next;
+    else
+      this.displayedNeeds = this.displayedNeeds
+        .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
+        .filter((a) => !a.managed);
+    const managed = m.agents.filter((a) => a.managed);
+    const working = managed.filter((a) => a.status === "working").length;
+    return html`<section
+      data-testid="agents-list"
+      class="agents-list list-pane"
+      @pointerdown=${this.busy}
+      @pointerup=${this.busy}
+      @scroll=${this.busy}
+    >
+      <header class="pane-header">
+        <h1>Agents</h1>
+        <button
+          class="health"
+          data-state=${this.health.toLowerCase()}
+          aria-label=${`Connection: ${this.health}. Details`}
+          @click=${this.showHealth}
+        >
+          ${this.health}
+        </button>
+        <button
+          class="icon-btn"
+          aria-label="History"
+          @click=${() => this.navigate("/history")}
+        >
+          ${icon("history")}
+        </button>
+        <button
+          class="icon-btn"
+          aria-label="Settings"
+          @click=${() => this.navigate("/settings")}
+        >
+          ${icon("settings")}
+        </button>
+      </header>
+      <div class="list-scroll">
+        <section data-testid="needs-you" class="needs-section">
+          <h2 class="group-h group-h--attention">
+            ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
+          </h2>
+          ${this.displayedNeeds.map((a) => this.row(a, true))}
+        </section>
+        <div class="machine-groups">
+          ${m.machines.map(
+            (machine) =>
+              html`<section
+                data-testid="machine-group"
+                data-machine=${machine.m}
+                class="machine-group"
+              >
+                <h2 data-testid="machine-heading" data-machine=${machine.m}>
+                  <button
+                    class="group-h"
+                    aria-expanded=${!m.folded[machine.m] ? "true" : "false"}
+                    @click=${() => m.toggleMachine(machine.m)}
+                  >
+                    <span>${machine.label}</span
+                    ><span class="chev" aria-hidden="true">›</span
+                    ><span class="note"
+                      >${machine.state === "up" ? "" : `unreachable${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
+                    >
+                  </button>
+                </h2>
+                <div ?hidden=${!!m.folded[machine.m]}>
+                  ${m.agents.filter((a) => a.m === machine.m && !a.managed).map((a) => this.row(a))}
+                </div>
+              </section>`,
+          )}
+          ${
+            managed.length
+              ? html`<section data-testid="managed-group" class="machine-group">
+                  <h2>
+                    <button
+                      class="group-h"
+                      aria-expanded=${!m.folded.managed ? "true" : "false"}
+                      @click=${() => m.toggleMachine("managed")}
+                    >
+                      <span
+                        >Managed<span class="count"
+                          >${` · ${managed.length}`}</span
+                        ></span
+                      ><span class="chev" aria-hidden="true">›</span
+                      ><span class="note"
+                        >${working ? `${working} working` : ""}</span
+                      >
+                    </button>
+                  </h2>
+                  <div ?hidden=${!!m.folded.managed}>
+                    ${managed.map((a) => this.row(a))}
+                  </div>
+                </section>`
+              : nothing
+          }
+        </div>
+        ${!m.ready ? html`<div class="skeleton">Connecting to your workspace…</div>` : !m.agents.length ? html`<p class="empty">No agents running. Conversations appear in History once the hub has seen them.</p>` : nothing}
+      </div>
+    </section>`;
+  }
+}
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-agents": HubAgents;
+  }
+}

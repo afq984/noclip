@@ -1,0 +1,223 @@
+// Package agentwire defines the local agent socket and its coordinator relay.
+package agentwire
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	MaxFrame    = 256 << 10
+	MaxBody     = 16 << 10
+	InboxBudget = 24 << 10
+)
+
+type Refusal struct {
+	Code    string `json:"code"`
+	Message string `json:"msg"`
+}
+
+func (e *Refusal) Error() string  { return e.Code + ": " + e.Message }
+func Refuse(code string) *Refusal { return &Refusal{code, strings.ReplaceAll(code, "_", " ")} }
+
+type Send struct {
+	CID         string `json:"cid,omitempty"`
+	To          string `json:"to,omitempty"`
+	Thread      string `json:"thread,omitempty"`
+	ReplyTo     string `json:"replyTo,omitempty"`
+	Body        string `json:"body"`
+	AwaitsReply bool   `json:"awaitsReply"`
+}
+
+type Sent struct {
+	Msg    string `json:"msg"`
+	Thread string `json:"thread"`
+	Seq    int64  `json:"seq"`
+	Dup    bool   `json:"dup"`
+}
+
+type Msg struct {
+	Msg       string `json:"msg"`
+	Thread    string `json:"thread"`
+	Seq       int64  `json:"seq"`
+	From      string `json:"from"`
+	FromLabel string `json:"fromLabel"`
+	ReplyTo   string `json:"replyTo,omitempty"`
+	AutoReply bool   `json:"autoReply"`
+	CreatedAt int64  `json:"createdAt"`
+	Body      string `json:"body"`
+}
+
+type More struct {
+	Msg       string `json:"msg"`
+	FromLabel string `json:"fromLabel"`
+	From      string `json:"from"`
+	Bytes     int    `json:"bytes"`
+}
+
+type Pull struct {
+	Msgs  []Msg  `json:"msgs"`
+	More  []More `json:"more,omitempty"`
+	Claim string `json:"claim,omitempty"`
+}
+
+var Separators = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+func Normalize(body string) (string, error) {
+	if !utf8.ValidString(body) {
+		return "", Refuse("bad_body")
+	}
+	body = Separators.Replace(body)
+	for _, r := range body {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' {
+			return "", Refuse("bad_body")
+		}
+	}
+	return body, nil
+}
+
+func Clip(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+func Address(principal string) string { return strings.TrimPrefix(principal, "agent:") }
+
+func Socket() string { return SocketCandidates()[0] }
+
+// SocketCandidates gives the coordinator's bind path first, followed by the
+// state path a coordinator started without a runtime directory may be using.
+func SocketCandidates() []string {
+	if override := os.Getenv("NOCLIP_AGENT_SOCK"); override != "" {
+		return []string{override}
+	}
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".local", "state")
+	}
+	state := filepath.Join(dir, "noclip", "run", "agent.sock")
+	if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
+		return []string{filepath.Join(runtime, "noclip", "agent.sock"), state}
+	}
+	return []string{state}
+}
+
+type Request struct {
+	ID     uint64          `json:"id"`
+	Op     string          `json:"op"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type Frame struct {
+	ID   uint64          `json:"id,omitempty"`
+	OK   json.RawMessage `json:"ok,omitempty"`
+	Err  *Refusal        `json:"err,omitempty"`
+	Push string          `json:"push,omitempty"`
+	Text string          `json:"text,omitempty"`
+}
+
+type Attribution struct {
+	AgentName  string `json:"agentName,omitempty"`
+	Term       string `json:"term"`
+	Label      string `json:"label"`
+	AgentPID   int    `json:"agentPid"`
+	AgentStart uint64 `json:"agentStart"`
+	Nested     bool   `json:"nested,omitempty"`
+	Direct     bool   `json:"direct,omitempty"`
+}
+
+type Event struct {
+	Type string      `json:"type"`
+	Conn uint64      `json:"conn"`
+	Who  Attribution `json:"who,omitempty"`
+	Request
+	BodyBytes *int      `json:"bodyBytes,omitempty"`
+	ReqSHA    *[32]byte `json:"reqSha,omitempty"`
+}
+
+type Relay struct {
+	Conn uint64 `json:"conn"`
+	Frame
+	Close bool `json:"close,omitempty"`
+}
+
+type Hello struct {
+	Client  string `json:"client"`
+	Version int    `json:"v"`
+}
+
+type Principal struct {
+	Addr  string `json:"addr"`
+	Label string `json:"label"`
+}
+
+type Identity struct {
+	Who       Who         `json:"who"`
+	ManagedBy *Principal  `json:"managedBy,omitempty"`
+	Manages   []Principal `json:"manages"`
+}
+
+type Who struct {
+	M     string `json:"m"`
+	Term  string `json:"term"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+}
+
+type HookInput struct {
+	SessionID            string `json:"session_id"`
+	Source               string `json:"source,omitempty"`
+	StopHookActive       bool   `json:"stop_hook_active,omitempty"`
+	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+}
+
+type Hook struct {
+	Event string    `json:"event"`
+	Input HookInput `json:"input"`
+}
+
+type Wake struct {
+	SessionID    string `json:"session_id"`
+	SessionStart bool   `json:"sessionStart,omitempty"`
+}
+
+type HookResult struct {
+	Stdout string `json:"stdout,omitempty"`
+}
+
+type Wait struct {
+	Thread    string `json:"thread,omitempty"`
+	From      string `json:"from,omitempty"`
+	TimeoutMS int64  `json:"timeoutMs"`
+}
+
+func Launcher() string {
+	dir := os.Getenv("XDG_DATA_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(dir, "noclip", "agent-bin", "noclip")
+}
+
+func CleanAutoBody(body string) string {
+	body = strings.ToValidUTF8(Separators.Replace(body), "\uFFFD")
+	body = strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\t' && r != '\n' || r >= 0x7f && r <= 0x9f {
+			return -1
+		}
+		return r
+	}, body)
+
+	return body
+}

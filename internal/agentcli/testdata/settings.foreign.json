@@ -1,0 +1,21 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "custom",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "outside"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": []
+  },
+  "env": {
+    "SECOND": "b",
+    "FIRST": "a"
+  }
+}

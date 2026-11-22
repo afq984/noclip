@@ -1,0 +1,884 @@
+# Phone UX design
+
+This design builds on [the architecture decisions](../decisions.md), which take precedence.
+*(Collie)* marks ideas from Collie (MIT). The app also credits Collie’s Markdown parser (§7.1).
+Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, and `sandbox-2`.
+
+## 1. Principles
+
+1. **What needs you comes first.** Every screen answers "does anything need me?" first; a push lands
+   on the thing that needs you.
+2. **The transcript is the main view, the screen the fallback.** Read in the transcript, approve
+   with buttons. The terminal screen is for dialogs we can't parse and for key-pad work.
+3. **Every input is aimed** (§2.3). The hub delivers an input only while its aim still holds, and
+   otherwise refuses it out loud. Nothing is retargeted silently; typed text is never lost.
+4. **Nothing moves under a thumb** *(collie)*. A state change repaints; it does not re-lay-out what
+   the user is aiming at. Content that must move eases, and is inert while it moves.
+5. **Status is a shape plus a word**; colour comes third *(collie)*.
+6. **Honest freshness.** Old data says how old it is; a frozen status mark never animates.
+7. **Thin client.** The server sends styled runs, diff hunks, parsed dialogs and display-ready
+   records; the client lays them out. Agent text only ever becomes text nodes.
+8. **Bytes cost.** Nothing streams to a view nobody is looking at.
+
+## 2. What the UI shows
+
+### 2.1 Nouns
+
+| Noun | Identity | Shown as |
+|---|---|---|
+| Machine | herdr profile id, or `local` | its label (`devbox`, `Local`) |
+| Agent | machine + terminal id | pane label, else session title, else folder basename |
+| Conversation | machine + kind + session id | agent name plus first prompt |
+| Sighting | hub record of a conversation seen live | a History row; outlives the pane |
+| Send | client request id + aim | a pending message, key press or answer |
+
+### 2.2 Status (union of herdr and herdr-core) and freshness
+
+| Source state | Mark | Word | In *Needs you* |
+|---|---|---|---|
+| `blocked`, kind `permission` | ▲ filled triangle | Needs approval | yes |
+| `blocked`, kind `question` | ▲ | Has a question | yes |
+| `blocked`, kind `auth` | ▲ | Needs sign-in | yes |
+| `blocked`, no kind (herdr TUI) | ▲ | Needs you | yes |
+| `error` (herdr-core) | ✕ heavy cross | Error | yes, after blocked |
+| `done` | ● filled disc | Done | no |
+| `working` | ◐ half disc, turns slowly | Working | no |
+| `idle` | ○ ring | Idle | no |
+| `unknown` | ◌ dashed ring | Unknown | no |
+| *(hub)* pane gone | – dash | Ended | no |
+
+- **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
+  opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
+  hub's settle time against the device's read marker, never from a literal `done`.
+- herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
+  is unused. One component draws every mark; under reduced motion nothing turns.
+- **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
+  machine unreachable > 30 s): rows say "as of 14:02", marks freeze, the word goes muted. From cache
+  and older than 1 h: "last known 14:02".
+
+### 2.3 Aims: what each input is tied to
+
+`decisions.md` ties each input to "the screen revision or hash it was aimed at". A strict
+whole-screen hash would refuse nearly every message typed while an agent works, because spinners and
+timers change the screen every second. Each kind of input has its own narrower aim (decisions.md, UX decision 1). Every input also
+carries a client request id: retrying the *same* request returns its stored outcome, never a second
+send.
+
+| Input | Aim | Hub refuses when |
+|---|---|---|
+| Ask button (§6) | dialog id + dialog hash, pointer row excluded (the button sends an absolute choice) | dialog changed or gone, or id already used |
+| Key-pad key (not Esc/^C) while a dialog is up | dialog id + *exact* hash, pointer included (Enter commits whatever is highlighted) | anything in the dialog changed, the highlight too |
+| Other key-pad keys; raw terminal text; any text while status is `unknown` | screen revision + *stable* hash (volatile rows masked) | stable hash changed |
+| Composer text | conversation + last user turn seen + dialog seen ("none" or "after dialog X") | session changed or ended; a prompt was added from elsewhere; a dialog the user hadn't seen is open (any `blocked`, parsed or not) |
+| Esc, Ctrl-C | conversation only | session changed or ended |
+
+Esc and Ctrl-C keep a loose aim because they only stop or cancel, never approve: if a dialog opened
+in between, Esc cancels it, the safe direction. Text sent while the agent is `working`, or behind a
+dialog the user saw, is **queued by the hub** and delivered when the turn ends (`idle`/`done`),
+re-checking the aim then *(collie)*. In this doc **held** always means the device's offline outbox
+(§5.4) and **queued** the hub's wait for the turn to end.
+
+## 3. Navigation
+
+| Route | Screen | Parent |
+|---|---|---|
+| `/` | Agents | — |
+| `/a/:machine/:terminal[?view=screen]` | Conversation, live agent | `/` |
+| `/c/:machine/:kind/:session` | Conversation from History (may be ended); redirects to `/a/…` while live | `/history` |
+| `/c/…/sub/:toolUseId` | Subagent transcript, nesting level 2+ | its conversation |
+| `/history`, `/settings` | History, Settings | — |
+| `/pair` | Pairing; replaces every route while unpaired | — |
+
+**Back goes up one level** *(collie)*: the history stack is the parent column, and a push deep link
+gets Agents inserted beneath it so Back never exits the app. The Agents header opens History
+and Settings. Sheets such as Connection details and Jump to prompt have no route.
+
+## 4. Screens
+
+### 4.1 Agents
+
+**Purpose:** every agent on every machine; the ones needing you one tap away.
+
+**Content.** *Needs you* on top: blocked agents across machines, then errored ones, each longest
+wait first. Then machine groups: Local, then herdr's order; a header may say "⚠ unreachable since
+14:02". Order inside a group is stable (herdr pane order) and never follows status *(collie)*; an
+agent in *Needs you* also keeps its slot in its group as a one-line ▲ row, so nothing in the group
+moves when it leaves. Row line 1: mark, name, ■ if unseen, ✎ if this device holds a draft, "Word ·
+age". Line 2: blocked → dialog title; error → status `msg`; working → `msg` or latest tool step;
+done or idle → first line of last reply; unknown → "Status unknown".
+
+```
+┌──────────────────────────────────────┐
+│ Agents                          ⇄ ⚙  │
+├──────────────────────────────────────┤
+│ NEEDS YOU · 2                        │
+│ ▲ api-refactor      devbox · 3m      │
+│   Allow Bash: go test ./auth/...     │
+│ ▲ docs-site         sandbox-2 · 12m  │
+│   Asks: Which site generator?        │
+├──────────────────────────────────────┤
+│ LOCAL                                │
+│ ◐ web-ui ✎             Working · 30s │
+│   Edit src/components.ts             │
+├──────────────────────────────────────┤
+│ DEVBOX                               │
+│ ▲ api-refactor         Needs approval│
+│ ● migrate-db ■             Done · 2m │
+│   Migration applied; 3 tests added.  │
+│ ◐ search-index          Working · 6m │
+│   cargo build --release      ▂▂▂▂▁▁▁ │
+├──────────────────────────────────────┤
+│ SANDBOX-2  ⚠ unreachable since 14:02 │
+│ ○ fuzz           Idle · as of 14:02  │
+└──────────────────────────────────────┘
+```
+
+| State | What shows |
+|---|---|
+| First load, no cache | three skeleton rows per known machine; no full-screen spinner |
+| Loading with cache | cached list at once, stale-styled until the snapshot lands |
+| Offline / reconnecting | strip "Offline · showing 14:02" (§8.3); all rows stale |
+| One machine unreachable | only that group goes stale |
+| Nothing needs you | header reads "Nothing needs you" (one line); the section shrinks under settle-then-move |
+| Agent gone | row reads "– Ended 14:10" in place and leaves on the next visit to the list; History keeps it |
+| No agents | "No agents running on Local, devbox, sandbox-2." + link to History |
+| Unpaired | Pairing screen |
+
+**Interactions.** Tap a row: open the conversation; a blocked agent opens with its Ask card ready
+(the dialog came with the list). Tap a machine header: fold it (saved per device). **Settle, then
+move:** while a finger is down or the list scrolls, and for 1 s after, *Needs you* changes queue;
+they then apply with a 200 ms ease and a moved row ignores taps for 300 ms. Group rows only repaint;
+a new agent is appended to the end of its group.
+No pull-to-refresh; Resync lives in the connection sheet.
+
+**Laptop.** ≥ 900 px: the list is a 320 px left column with the conversation beside it.
+Alt+↑/↓ moves between rows, Alt+N jumps to the next agent needing you.
+
+### 4.2 Conversation
+
+**Purpose:** read what the agent did and answer it, in two views of one agent: **Transcript**
+(default) and **Screen**. Top to bottom: header (Back, name, status word; machine · kind · folder;
+`[Transcript | Screen]` on desktop, Screen icon on phone), body, a dock holding the collapsible
+Ask card (§6) or Screen key pad (§5.6), then the always-visible composer (§5).
+
+```
+┌──────────────────────────────────────┐
+│ ‹ api-refactor           ◐ Working   │
+│   devbox · claude · ~/src/api        │
+│   [Transcript] Screen           ⇄    │
+├──────────────────────────────────────┤
+│ You · 14:02                          │
+│ ▌Fix the flaky test in auth_test.go  │
+│ Running it to see the failure.       │
+│ › $ go test ./auth/...      ✕ exit 1 │
+│ It times out on retry. Fixing that:  │
+│ ⌄ Edit auth.go                +4 −2  │
+│   - if err != nil {                  │
+│   + if errors.Is(err, ErrTimeout) {  │
+│   +     return retry(ctx)            │
+│ › 3 steps: 2 commands, 1 read        │
+│ The test passes 20 runs in a row.    │
+│ ◐ Working · 1m 12s · go test -count  │
+│                          [↓ Latest]  │
+├──────────────────────────────────────┤
+│ ┌──────────────────────────────────┐ │
+│ │ Message api-refactor…            │ │
+│ └──────────────────────────────────┘ │
+│ [Message field…]             [↑]     │
+└──────────────────────────────────────┘
+```
+
+**Screen view.** The server-rendered grid of styled runs. Fits the width if glyphs stay ≥ 8 px
+tall, else opens at 1:1 scrolled sideways to the cursor. Footer: "rev 4182 · 2s", [−] [+] (grid
+zoom; the system's page zoom is never blocked), [Fit], ⟳ (fetch now), [Keys]. Keys opens the pad in the dock only from this footer;
+closing it keeps Screen open. Leaving Screen closes the pad. Screen replaces Transcript at every width.
+
+```
+┌──────────────────────────────────────┐
+│ ‹ api-refactor     ▲ Needs approval  │
+│   devbox · claude · ~/src/api        │
+│   Transcript [Screen]           ⇄    │
+├──────────────────────────────────────┤
+│ ╭─ Bash command ──────────────────╮  │
+│ │ rm -rf build/ && make           │  │
+│ ╰─────────────────────────────────╯  │
+│ Do you want to proceed?              │
+│ ❯ 1. Yes                             │
+│   2. Yes, and don't ask again for:   │
+│   3. No, and tell Claude what to do  │
+│ Esc to cancel · Tab to amend         │
+│ rev 4182 · 2s  [−][+] [Fit] ⟳ [Keys]  │
+├──────────────────────────────────────┤
+│  Esc   Tab   ⇧Tab   ⌫    ^C          │
+│  1    2    3          ↑              │
+│  Enter              ←  ↓  →          │
+├──────────────────────────────────────┤
+│ [Type into the terminal…]      [↑]  │
+└──────────────────────────────────────┘
+```
+
+| State | Transcript | Screen | Composer |
+|---|---|---|---|
+| Loading | cached turns at once; "Updating…" | last frame if cached, else "Fetching screen…" | usable; sends go to the outbox |
+| Offline / reconnecting | readable, stale-styled | frozen, "as of 14:02" | Send reads **Hold**; an Ask tap is held (§5.4); Keys disabled in the Screen footer; Stop hidden |
+| Working | live row with Stop (sends Esc; §7.3) | live, ≤ 1 frame/s | Send reads **Queue**: delivered when the turn ends |
+| Blocked | Ask card in the dock (§6) | key pad aimed at the dialog | **Queue**: sent after the turn ends; Ask card collapsible; Queue hint |
+| Blocked, not parsable | "Can't show this prompt as buttons. [Screen] [Esc] [Keys]" | key pad | as above |
+| `auth` | "devbox needs you to sign in to Claude. This usually needs the machine itself. [Show screen]" | screen | as above |
+| Error | inset notice with the status `msg` | screen | usable |
+| Unknown status | hint "Status unknown, check the screen" | screen | Send reads **Type**: raw input aimed at the stable screen (§2.3); focusing the field opens Screen |
+| Agent gone | header "– Ended 14:10"; transcript stays | "No screen, the pane closed." | replaced by "This agent ended. [Open in History]", plus [Copy] for an unsent draft |
+| New session, same pane | "A new session started in this pane. [Open new] [Stay]" | — | old aim, so refused; the new session's composer offers [Move draft here] |
+
+**Interactions.** Tap a tool row to expand it. ⋯ → *Jump to prompt* opens a sheet listing every
+prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-transcripts' index);
+tap to load around it. View switches are instant from the in-memory frame or cache, then refresh.
+
+**Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
+Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
+show one pane with a 52 px header and an icon Screen toggle. Settings is a page on phone,
+a 560 px dialog on desktop. History and Settings are reached from the Agents header; no bottom tabs.
+
+### 4.3 History
+
+**Purpose:** find any conversation, live or ended, on any machine. Built from hub session
+sightings, since herdr forgets closed panes. Hub-side search covers sighting metadata only (name,
+label, folder, machine, kind). Each row's first prompt is fetched from its machine in batches and
+cached on the device, never stored on the hub (decisions.md, UX decision 7). Filter chips: machine, Live, Ended,
+kind. Rows are grouped by day of last activity, newest first: mark (– if ended), name, "machine ·
+age", first prompt ("—" while its machine is unreachable), and for ended rows "kind · folder · N
+prompts".
+
+```
+┌──────────────────────────────────────┐
+│ History                          ⇄   │
+│ ┌──────────────────────────────────┐ │
+│ │ Search names and folders…        │ │
+│ └──────────────────────────────────┘ │
+│ (All machines ▾) (Live) (Ended)      │
+├──────────────────────────────────────┤
+│ TODAY                                │
+│ ◐ api-refactor          devbox · now │
+│   Fix the flaky test in auth_test…   │
+│ – docs-site            sandbox-2 · 2h│
+│   Build the landing page with Astro  │
+│   claude · ~/src/site · 14 prompts   │
+│ YESTERDAY                            │
+│ – db-migrate            devbox · 1d  │
+│   Split the users table              │
+│   codex · ~/src/db · 41 prompts      │
+└──────────────────────────────────────┘
+```
+
+**States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
+"Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
+"Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
+composer; if its machine is unreachable: "Showing the copy on this phone, devbox is unreachable"
+(or "Not on this phone, and devbox is unreachable"); if the file is gone: "The transcript no
+longer exists on devbox."
+
+**Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
+table with name, machine, kind, folder, prompts and last activity.
+
+### 4.4 Pairing
+
+**Purpose:** give the device a credential; nothing else is reachable without one.
+
+1. `noclip pair` prints the hub URL as a QR (no secret in it) and an 8-character code from
+   `23456789ABCDEFGHJKMNPQRSTWXYZ` (no look-alikes) *(collie)*: valid 10 min, single use, dead after
+   5 wrong tries.
+2. On iOS Safari (not installed) the first screen is **Install first**: "On iPhone, notifications
+   only work in the Home Screen app, and a pairing made here doesn't carry over to it. 1. Tap
+   Share. 2. Choose 'Add to Home Screen'. 3. Open it from the Home Screen and pair there." [Pair in
+   this browser anyway]. The home-screen app has its own storage.
+3. Code and device name (pre-filled, e.g. "iPhone · Safari"). The code field upper-cases, inserts
+   the dash, and turns autocorrect off.
+4. "Paired." then **Turn on notifications**; the permission prompt only ever comes from that tap.
+   Then Agents, or the deep link that led here.
+
+```
+┌──────────────────────────────────────┐
+│ Pair this device                     │
+│ Run  noclip pair  on the hub machine    │
+│ and type the code it prints.         │
+│ Code                                 │
+│ ┌──────────────────────────────────┐ │
+│ │ K7QF-3MZD                        │ │
+│ └──────────────────────────────────┘ │
+│ Device name                          │
+│ ┌──────────────────────────────────┐ │
+│ │ Sam's iPhone                     │ │
+│ └──────────────────────────────────┘ │
+│ [               Pair               ] │
+│ That code is wrong or expired. Run   │
+│ noclip pair again.                      │
+└──────────────────────────────────────┘
+```
+
+Other errors: "Can't reach the hub. Check the URL and your network." · "Too many tries. Run hub
+pair again." A revoked credential lands here with "This device was unpaired. Pair again to
+continue." and keeps the deep link. Laptop: the same card, centred.
+
+### 4.5 Settings
+
+Display settings are per device in IndexedDB and work offline. Notification switches, snooze and
+the device list are per device but **stored on the hub** (notification rules live in hub SQLite,
+decisions): while loading they show their last known value, disabled, and offline they stay disabled
+with "Needs the hub". Hub-wide settings (notification delays) live in the hub's TOML
+and appear read-only as "Set on the hub".
+
+```
+┌──────────────────────────────────────┐
+│ Settings                             │
+├──────────────────────────────────────┤
+│ NOTIFICATIONS             [Turn on]  │
+│ Needs you                      [on]  │
+│ Finished (turn over 1 min)     [on]  │
+│ Show message text              [on]  │
+│ Snooze             (Off)(1h)(4h)     │
+│ DISPLAY                              │
+│ Theme       (System)(Light)(Dark)    │
+│ Thinking          (Hidden)(Folded)   │
+│ Ctrl/⌘+Enter sends; Enter = newline  │
+│ DATA  Cache 12.4/50 MB     [Clear]   │
+│       2 drafts · 1 held message      │
+│ MACHINES  Local ✓ devbox ✓ sandbox-2 │
+│ DEVICES                              │
+│ Sam's iPhone (this) · now            │
+│ Work laptop · 2 days ago  [Revoke]   │
+│ [Unpair this device]                 │
+│ noclip 0.1.0 · Connection details       │
+└──────────────────────────────────────┘
+```
+
+Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
+(iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
+deletes drafts, held messages and the cache on this device.") then clears IndexedDB, the push
+subscription and the credential. **Revoke** confirms ("Revoke Work laptop? It loses access until
+paired again."). Laptop: one column, ≤ 640 px.
+
+### 4.6 Entry from a push notification
+
+Every push carries a `url` naming the agent, the session and the turn it was about (e.g.
+`/a/devbox/t7?s=<session>&turn=42`). A Needs-you push also carries a compact dialog copy (id, hash,
+title, option labels, a cut subject). Web Push payloads are capped near 4 KB after encryption, so
+the dialog copy gets at most 2 KB and is dropped when it doesn't fit; the card then waits for the
+hub. On tap:
+
+1. The service worker focuses an open window and navigates it, or opens one *(collie)*. The shell
+   comes from cache, so it paints in about 300 ms even on a slow link.
+2. The conversation renders from cache, and the Ask card renders at once from the push's copy with
+   **inert** buttons and "Checking it's still waiting…", for at most 3 s.
+3. The socket connects and the card resolves:
+
+| Live state | What the user sees |
+|---|---|
+| Same dialog (id and hash match) | buttons come alive; caption "Waiting 4m" |
+| Different dialog, same agent | the new card with "Changed since the notification"; inert 600 ms |
+| Answered at the terminal or elsewhere | folds to "Already answered (from Work laptop, 14:05)" or "No longer waiting" |
+| The pane now runs another session | "This pane has a new session." [Open the old conversation] (History) |
+| Agent ended | "This agent ended at 14:10. [Open in History]" |
+| Hub not reached within 3 s | "Can't confirm it's still waiting. [Retry]"; buttons take a tap and **hold** it (§5.4) |
+| Unpaired | Pairing screen; the link is kept |
+
+A Finished push opens scrolled to the start of the last reply, not the bottom. A summary push ("3
+agents need you") opens Agents.
+
+## 5. Composer
+
+### 5.1 Layout, Send and keys
+
+The field grows from 1 to 6 lines and then scrolls; 16 px text so iOS doesn't zoom. With
+`enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends; on a
+hardware keyboard Ctrl/⌘+Enter sends. The composer is one row: field and a 44 × 44 icon Send.
+The arrow, clock, tray and terminal icons mean Send, Queue, Hold and Type; the word is visually
+hidden and the title includes Ctrl+Enter. Every state except Send has a 13/20 hint underneath:
+Queue · sends when the turn ends; Queue · answer the prompt first; sends when done;
+Hold · offline; sends when you reconnect; Type · types straight into the terminal.
+An unknown session disables Send with “Can't send yet: waiting for the agent's session”.
+
+| Situation | Label | Effect |
+|---|---|---|
+| connected, agent idle, done or error | Send | delivered now |
+| connected, agent working | Queue | the hub queues it until the turn ends |
+| a dialog is open | Queue | queued behind the dialog until the turn ends; hint "Answer the prompt first; this sends when the agent is done" |
+| key pad open, no dialog | Type | raw input aimed at the stable screen |
+| status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
+| offline | Hold | kept in this device's outbox (§5.4) |
+| session not yet known | (disabled) | reason shown under the field |
+
+Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
+visible for a live agent, including with an Ask open. Limit 16 KB
+("Too long to send from here, max 16 KB"). Text goes as typed, including slash commands.
+
+### 5.2 Local echo and the life of a send
+
+On Send the text leaves the field and a **pending message** appears at the end of the transcript, in
+the user style at full contrast with a dashed border, with a caption driven by the send log. When the agent's own record
+arrives (matched on conversation plus normalised text within 5 min of delivery) it **replaces the
+pending message in place**: a repaint, not a re-layout.
+
+| State | Caption | Actions |
+|---|---|---|
+| held (offline) | ◷ Held · sends when back online · expires 14:32 | Cancel |
+| sending | ◷ Sending… | — |
+| queued (hub) | ◷ Queued · sends when the turn ends | Cancel |
+| delivered | ✓ Sent 14:03 | — |
+| in transcript | (caption removed) | — |
+| delivered, absent after 2 min | ✓ Sent · not in the transcript yet | Show screen |
+| refused | ⊘ Not sent: ‹reason› | §5.5 |
+| expired | ⊘ Not sent: held over 30 min | Send now (fresh aim) · Edit · Discard |
+| no reply | ? No reply from the hub | Retry: same request id, so the hub reports what happened or does it now |
+| unconfirmed | ? Typed, but not confirmed on screen | Check screen · Send again: a new request, after "It may already be there. Send again?" |
+| unknown, verification pending | ? No proof it went · Checking delivery | Check screen · Check delivery; Send again disabled |
+| unknown, verification exhausted/failed | ? No proof it went · Delivery could not be checked | Check screen · explicit Check delivery; Send again disabled |
+| unknown, verified not found | ? No matching prompt found; it may already be typed | Check screen · Send again with a fresh aim and confirmation |
+
+A late Cancel reads "Too late to cancel, it's being sent" *(collie)*. Several sends queue in order,
+each with its own aim.
+
+### 5.3 Drafts
+
+One per conversation (keyed by live agent id until the session id is known). Saved to IndexedDB
+after a 300 ms pause in typing and on leaving; restored silently. A draft is cleared only when its
+send is accepted (held counts: the outbox has it), by Discard, or by Unpair. Drafts never expire
+and, like the outbox, are never evicted; 16 KB each; shown as ✎ on the agent row and counted in
+Settings. A draft stays with its conversation: the Ended dock offers [Copy], and a new session in
+the same pane offers [Move draft here]. Refused text is never lost: Edit appends it below whatever
+is in the field, never over it; otherwise it stays in the send log until discarded.
+
+### 5.4 Held while offline
+
+The outbox (IndexedDB) stores request id, conversation, aim, payload and `createdAt`. On reconnect
+it sends held entries in order, one at a time; the hub re-checks every aim. Auto-send is safe
+*because* of the aim: a held "yes" can't land on a dialog it wasn't aimed at, because dialog ids are
+tied to the pending tool call (§6.1); and held text is refused if someone prompted from another
+device meanwhile (§2.3). Text expires after 30 min, Ask answers after 5 min. The strip counts them:
+"Offline · 2 messages held". **Key-pad keys are never held**: offline the key pad is disabled with
+"Keys need a live connection", because a key only means something against a screen you can see.
+
+### 5.5 "Screen changed, not sent": refusal and recovery
+
+The hub names a reason; the client words it plainly, keeps the text and offers next steps. The
+refused message stays where it is in the transcript with this card attached. There is no automatic
+retry: every way back is a fresh tap with a fresh aim, made after seeing the new state.
+
+| Reason | Wording | Buttons |
+|---|---|---|
+| a dialog opened | Not sent: a prompt is open on the agent. | **Review** (opens Ask card) · Queue (sends after the turn) · Edit |
+| conversation moved on | Not sent: 2 new prompts came from Work laptop. | Review · Send anyway · Edit |
+| session changed | Not sent: a new session started in this pane. | Send to the new session · Edit |
+| agent ended | Not sent: the agent ended. | Copy · Discard |
+| dialog changed (Ask) | Not sent: the prompt changed. Here is the new one. | (new card) |
+| dialog gone (Ask) | Not sent: the prompt was already answered. | — |
+| stable screen changed (key) | Not sent: the screen changed. Look again, then press it again. | (screen refreshes itself) |
+
+```
+│ You · not sent                       │
+│ ▌run the migration again             │
+│ ┌──────────────────────────────────┐ │
+│ │ ⊘ Not sent: a prompt is open on  │ │
+│ │   the agent.                     │ │
+│ │ [Review]   [Queue]   [Edit]      │ │
+│ └──────────────────────────────────┘ │
+```
+
+Input refusals: one latest, transient notice per agent. Stop feedback sits under the working row;
+key-pad feedback sits above the pad; card Esc feedback sits beside its action. Each has Dismiss,
+never says text is kept, and clears on a new input or any agent-status change. Completed key/interrupt
+rows and these notices are not persisted. Pending interrupts share a guard across Stop and Esc.
+
+### 5.6 Key pad
+
+In Screen view, opened by Keys in the footer, a three-row pad above the composer, keys ≥ 44 px: `Esc Tab ⇧Tab ⌫ ^C` / `1 2 3 ↑` / `Enter ← ↓ →`.
+Enter sits away from the arrows *(collie)*: a missed arrow can be undone, a missed Enter confirms a
+prompt. Each key sends once, aimed per §2.3, and shows ✓ on the hub's ack; the ack carries the new
+screen revision, which the next key aims at. Keys go out serially. A held arrow counts instead of
+firing: from 350 ms, every 300 ms it sends one request with the count so far ("↓×3"), aimed at the
+last acked revision, at most 20 in all; this survives a slow link. One ^C goes on a tap; a second
+within 3 s must be armed ("Tap again: Ctrl-C ×2 may quit the agent"). Esc and ^C use the loose aim
+(§2.3); Esc is one tap on the pad; from Transcript the working row’s Stop sends the same Esc. With the key pad open, the field's
+placeholder becomes "Type into the terminal" and its text goes as raw input, aimed at the stable
+screen hash. With a dialog open, the composer stays Queue; raw input is refused.
+
+## 6. Dialog buttons ("Ask")
+
+### 6.1 From a dialog to buttons
+
+The coordinator parses the screen; the hub sends `dialog {id, hash, kind, title, subject, question,
+options[], footerKeys[], asOf}` with `kind` ∈ `permission | question | plan | trust | unknown` and
+options `{n, key, label, hint, role, isDefault, needsText}`. The hub mints `id` per episode, binds
+it to the pending tool call when the transcript has one (Claude `tool_use` id, Codex call id) and
+otherwise to the screen generation, and never reuses a spent or voided id. So two identical prompts
+in a row get different ids even if the hub missed the first one closing. `hash` covers the dialog
+region minus the pointer, so arrow presses at the laptop don't invalidate a button. The card sits in
+the dock, between transcript and composer:
+
+```
+├──────────────────────────────────────┤
+│ PERMISSION · Bash        waiting 3m  │
+│ ┌──────────────────────────────────┐ │
+│ │ rm -rf build/ && make            │ │
+│ │ Clean and rebuild the project    │ │
+│ └──────────────────────────────────┘ │
+│ Do you want to proceed?              │
+│ ┌──────────────────────────────────┐ │
+│ │ 1  Yes                    default│ │
+│ └──────────────────────────────────┘ │
+│ ┌──────────────────────────────────┐ │
+│ │ 2  Yes, don't ask again for      │ │
+│ │    rm -rf build/*                │ │
+│ └──────────────────────────────────┘ │
+│ ┌──────────────────────────────────┐ │
+│ │ 3  No, and tell Claude why…      │ │
+│ └──────────────────────────────────┘ │
+│ Show screen                     Esc  │
+├──────────────────────────────────────┤
+```
+
+- The terminal's order and numbers are kept so phone and laptop agree; the TUI default is marked
+  "default" (what Enter would do). A button sends the key its row prints (a digit, or a letter such
+  as Codex's `(p)`); the hub never invents a digit for a row that prints none *(collie)*.
+- All options look alike: no primary fill, and *No* is never red; red marks harm, not refusal
+  *(collie)*.
+- The subject (command, file and diff, or plan) sits above the question in monospace, capped at 30%
+  of screen height with "Show all".
+- Buttons are full-width, ≥ 48 px. The card is capped at 55 dvh and scrolls within itself; the composer row stays visible.
+  The Esc link appears only when the footer says Esc cancels.
+
+The sticky 44 px head row toggles the card to a 44 px amber bar (plus 8 px top gap).
+It shows kind, ellipsized question and waiting age; sending/held/changed/refused show Sending…,
+Held, Changed, Not sent instead. Changed and refused remain live alerts while collapsed.
+Keep collapse state in a Map per dialog id. Navigation (including push entry) clears it and opens
+expanded. A new dialog during an open conversation collapses for a non-empty draft or touch
+composer focus; successors inherit the preceding state, including between updates. A changed hash
+keeps it. Touch focus collapses immediately and blur never reopens. Selection and text survive.
+Expanding locks answers and the Esc action for 600 ms. Typed text is cleared on every new dialog id.
+Arrow keys move and select only from option radios, with wrapping; never from fields or actions.
+Esc inside the card collapses and focuses its head, except in the answer field where it first
+focuses that option. Digits and y/p/n select only while expanded and outside fields.
+
+### 6.2 Supported dialogs
+
+| Dialog | Buttons | Keys the hub sends |
+|---|---|---|
+| Claude permission (Bash, Edit, Write, WebFetch, MCP) | all options | the digit |
+| Claude plan approval | all except "Tell Claude what to change" | the digit |
+| Claude trust folder | both | digit, or walk / read back / commit if unnumbered |
+| Claude AskUserQuestion, single choice | all options + "Type an answer…" | digit, then Enter |
+| Claude AskUserQuestion, several questions | one card per question ("Question 2 of 3"), then a Submit card | same, one step per Send |
+| Codex exec / patch approval | all, including "don't ask again" | the digit |
+| Codex request_user_input, single choice | all options | the digit |
+| Multi-select, preview-select, Codex notes, unrecognised | **fallback** "Can't show this prompt as buttons. [Screen] [Esc] [Keys]" | key pad |
+
+**"No, and tell Claude why…"** is two steps: the button sends **No**, then the composer switches
+to feedback mode ("Tell Claude what to do instead") and the text goes as a normal prompt once the
+dialog closes, so permission amend fields stay unsupported. **"Type an answer…"** is always a bordered 44 px field beside its radio and keycap,
+with the option label as placeholder. Pointerdown or input (typing/pasting) selects its option;
+Tab/focus alone preserves the selection. It wraps to four lines, then
+scrolls, but never stores line breaks (paste converts them to spaces). **Send answer** is one Ask action: the hub selects the row, checks the field has focus, types,
+checks the text, presses Enter. Only Claude single-choice questions and wizard steps support it (decisions.md, UX decision 4).
+The answer trims outer whitespace; Enter sends and Shift+Enter does nothing. On refusal the field keeps the text and offers Show screen.
+Filled desk values are reached by arrows and cleared only after verifying the exact seen text;
+multiselect, plan feedback, permission amend notes and Codex free-text fields use Screen.
+
+### 6.3 Confirmation
+
+Every option belongs to a single-select radio group. One tap selects; **Send** confirms every
+choice, including permission widening (`approve_always`). Send is disabled until a choice is selected.
+While expanded, an unmodified digit selects and focuses that numbered option inside the card, outside text
+fields. Enter sends from the selected radio or Send; on another radio it selects first. Enter
+on Show screen or another control performs that control’s own action. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+notice; no answer is sent automatically.
+
+### 6.4 Sending, and when the screen changed
+
+On Send the button spins and **every** button locks; the client posts `{dialogId, hash, option,
+requestId}`. The hub writes the send log, then via the coordinator re-reads the screen, checks id
+and hash, sends the digit (for unnumbered pointer lists: walk with arrows, read back that the
+pointer is on the chosen row, then commit with Enter), and waits for the dialog to close or change.
+
+| Outcome | What the user sees |
+|---|---|
+| answered | card folds (200 ms) into a transcript receipt "✓ You chose "Yes" · 14:03 · this phone" (other devices: "from Sam's iPhone") |
+| answered, then a new prompt | the receipt, then the next card slides in titled "Next prompt"; inert 600 ms |
+| changed (pre-check failed, no key sent) | card redraws with the new dialog, outlined, "The prompt changed, nothing was pressed"; inert 600 ms so a thumb in flight can't hit a new option |
+| gone | "Already answered at the terminal" (or "from ‹device›" if the send log knows); card folds |
+| mismatch | "The highlight didn't reach your choice, so Enter wasn't sent." Card redraws from a fresh read |
+| unknown | "No proof the answer went. [Show screen]"; the card stays. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+
+A dialog that closes with no send-log entry leaves the receipt "Answered at the terminal". Offline,
+Send is accepted and **held**: the button reads "Held", the others lock, Cancel undoes it, and it
+expires after 5 min (§5.4). During the deep-link "Checking…" (≤ 3 s) buttons take no taps.
+
+## 7. Transcript rendering
+
+The coordinator parses Claude Code and Codex into one record model; the client never sees JSONL.
+
+### 7.1 Message types
+
+| Record | Rendering |
+|---|---|
+| User prompt | full-width neutral block, padding 8/12, radius 10; no You label |
+| Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Code blocks and tables scroll sideways. Code has Copy. |
+| Tool step | one folded row (§7.2) |
+| Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
+| Subagent (Claude `Task`/`Agent`) | card "Agent · Explore — Find the auth flow · 14 steps · 2m" (§7.3) |
+| Todo / plan (TodoWrite, Codex `update_plan`) | checklist ○ pending, → in progress, ✓ done; only the latest open, older ones fold to "Plan updated" |
+| Compaction | centred "Context compacted · 14:02"; summary folds behind it |
+| Interrupt | "Interrupted by you" / "Interrupted" |
+| Image | "Image · 240 KB · Tap to load" (§8.2 slow mode) |
+| Hook output, system notes | muted line if < 160 chars, else folded behind "System" |
+| Ask receipt (send log) | "✓ You chose "Yes" · 14:03" where the dialog was |
+| Unknown record type | "Unsupported record (type x)": shown, never hidden; feeds the drift test |
+
+Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summary → Thinking,
+`update_plan` → Plan, MCP → generic tool.
+
+### 7.2 Tool steps
+
+One row each, `› Verb target … chip`, middle-truncated (full path on expand):
+
+| Tool | Row | Expanded |
+|---|---|---|
+| Bash, exec | `› $ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
+| Read | `› Read auth.go` · `212 lines` | head, loaded on demand |
+| Edit, apply_patch | `› Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
+| Write | `› Write new.go` · `120 lines` | first 40 lines, then more |
+| Grep, Glob | `› Grep "ErrTimeout"` · `7 matches` | matches |
+| WebFetch, WebSearch | `› Fetch example.com` | result text |
+| other / MCP | `› ‹name›` + first argument | arguments as key: value, then result |
+
+A failed step shows `✕ exit 1` / `✕ failed` / `✕ denied` in the error token and stays folded.
+Three or more consecutive steps fold into "› 5 steps: 3 commands, 2 edits · 1 failed" *(collie)*.
+While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it
+stays open after it finishes so nothing jumps.
+
+### 7.3 Subagents, long content, scrolling, working indicator
+
+- **Subagents.** Level 1 nests inline: expanding the card shows its prompt, its steps (same
+  grouping) and its report behind a 2 px indent rail. Level 2+ opens as a page
+  (`/c/…/sub/:toolUseId`): a read-only transcript with no composer, the breadcrumb ("api-refactor ›
+  Explore › general-purpose") and the parent's status mark in the header, so a phone never shows two
+  rails. Records load on expand; a running subagent's folded card shows its latest step and ◐.
+- **On demand.** First load is the last 3 turns (a prompt and what follows it) or 64 KB, whichever
+  is smaller; "Load earlier" at the top keeps scroll position. The server trims tool output to
+  head + tail (20 + 20 lines) and replies to 20 KB; the rest comes by byte range ("Show all 48 KB").
+  Loaded records are cached by position, so reopening fetches only the delta; a shrunk file drops
+  the cache ("Transcript was rewritten, reloading").
+- **Scroll.** The view follows new content while within 48 px of the bottom; scrolling up stops
+  following, and the keyboard opening doesn't count as a scroll. Scrolled up, a pill over the dock
+  on the thumb side reads "↓ Latest" or "↓ 3 new"; tapping it jumps and resumes following. Sending
+  always jumps to the latest. A one-line pinned overlay at the top shows the prompt the visible turn
+  answers; tap to jump to it *(collie)*. Scroll position is kept per conversation for the session.
+- **Working.** While `working` the last row reads `◐ Working · 1m 12s · ‹activity›` (herdr-core
+  `msg`, else the running step), plus `· 3/7` from a Todo list and a hairline bar from `progress`.
+  The timer ticks on the client from `turnStartedAt` (no bytes). After 3 min with no new records:
+  `◐ Working · no output for 3m`. Reduced motion: the mark is still, the timer still ticks.
+
+Stop sits at the right of the live working row, only while working and online. It sends Escape
+with the loose conversation aim, without confirmation. Ignore taps for 600 ms after appearance.
+While pending show Stopping… and aria-disabled. Reset on refusal or status change, or five seconds
+after the hub ack if still working. Keys are never held offline.
+
+
+## 8. Low bandwidth
+
+
+### 8.1 What is sent, and when
+
+One multiplexed socket per client; compact JSON with permessage-deflate.
+
+| Stream | When | Size |
+|---|---|---|
+| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 150 KB gzip total |
+| Agents snapshot | on connect | ~150 B per agent |
+| Agent deltas | status or `msg` change, ≤ 1/s per agent | ~60 B |
+| Dialogs | with the snapshot for each blocked agent, and on change | ≤ 3 KB |
+| Transcript | **open conversation**, plus the last turn of the top 3 *Needs you* agents (not in slow mode); deltas from cached positions | trimmed records |
+| Screen | **only while the Screen view is visible**; row diffs, ≤ 1 frame/s | varies |
+| Acks, refusals | always first in the queue | ~100 B |
+
+On reconnect the client sends its cursors, snapshot version and held sends; the hub returns only
+what changed. **Screen snapshots:** on change, coalesced, capped at 1 frame/s (1 per 3 s in slow
+mode), as diffs of rows changed since the client's revision; superseded frames are dropped, never
+queued. Hidden: nothing but the dialog payload. On request: opening the view, ⟳, and every key-pad
+ack return a fresh frame. A "Paused" toggle stops live frames.
+
+### 8.2 Making it feel fast
+
+- Render from cache first, then reconcile; skeletons only with no cache at all. Local echo (§5.2);
+  view switches from the last in-memory frame.
+- Prefetch what a tap will want: dialogs of blocked agents ride with the list; the last turn of the
+  top 3 *Needs you* agents loads once the list settles. Push payloads carry the dialog (§4.6).
+- Reconnect on `visibilitychange` at once; the mark shows ↻ only after a 1 s grace.
+- System fonts, no web fonts or images in the shell; relative times computed on the client.
+- **Slow mode** turns on when median RTT > 800 ms or throughput < 50 KB/s (forceable in the
+  connection sheet): images not auto-loaded, screen ≤ 1 frame/3 s, first transcript load 1 turn,
+  prefetch off.
+
+### 8.3 Connection health indicator
+
+| Mark | Word | Meaning |
+|---|---|---|
+| green dot | Live | live; median RTT < 800 ms |
+| amber dot | Slow | RTT > 800 ms, or slow mode on |
+| amber ring | Reconnecting | socket closed, or 2 heartbeats missed (20 s heartbeat); shown after a 1 s grace |
+| red square | Offline | browser offline, or 3 reconnects failed |
+
+Its glyphs never reuse a status mark. The mark always sits in the same header slot, sized for the
+longest word. A strip appears only for a standing condition and
+floats under the header without pushing content *(collie)*: "Reconnecting…" (after 5 s), "Offline ·
+showing 14:02 · 2 messages held [Retry]", "Hub can't reach devbox since 14:02"; recovery shows "Back
+online" for 1.5 s. Tapping the mark opens the connection sheet: RTT (median, p90), bytes this
+session, slow mode (auto / on / off), per-machine reachability, held sends with Cancel, ⟳ Resync. An
+auth failure is not a connection state; it goes to Pairing.
+
+## 9. Notifications
+
+The hub decides; the client never suppresses, because iOS requires every push to show a
+notification.
+
+| Event | Default | Fires when |
+|---|---|---|
+| Needs you (`blocked`, any kind) | on | still blocked after 20 s (a block resolved within 20 s never pushes) |
+| Error | on | still `error` after 20 s |
+| Finished | on | a turn ≥ 1 min settled and no new turn began within 20 s |
+| Reminder | on | still blocked 15 min after the first push; once per episode |
+| Machine unreachable | off | > 5 min |
+
+No push for an agent whose conversation is visible **and in use** (a tap, scroll or keystroke in the
+last 2 min) on some device; clients report this over the socket, so a laptop tab left open on a desk
+stops counting. Reminders ignore presence. Snooze (1 h / 4 h) holds everything, then sends one
+summary.
+
+**Wording.** Name = pane label, else session title, else folder basename. The body ends with the
+machine, is cut to 120 chars, and is already redacted on the machine (decisions).
+
+| Event | Title | Body |
+|---|---|---|
+| permission | api-refactor needs approval | Bash: rm -rf build/ && make · devbox |
+| question | docs-site has a question | Which static site generator should I use? · sandbox-2 |
+| auth | api-refactor needs sign-in | Open the screen to continue · devbox |
+| blocked, no kind | api-refactor needs you | ‹dialog title or last screen line› · devbox |
+| error | fuzz stopped with an error | ‹status msg› · sandbox-2 |
+| finished | migrate-db finished (4m) | ‹first line of last reply› · devbox |
+| summary | 3 agents need you | api-refactor, docs-site, fuzz |
+
+With **Show message text** off the body is only machine and kind ("devbox · Claude Code") and the
+push carries no dialog copy.
+
+**Grouping and dedup.** Tag `agent:<machine>:<terminal>`, so a newer push for an agent replaces the
+older (Finished replaces Needs you); three or more pushes within 10 s collapse into one `summary`,
+and the service worker closes the per-agent notifications it covers.
+Dedup key `(agent, session, episode)`, where episode is the blocked period for a block (decisions.md, API decision 3) and the turn for
+Finished, stored in the hub's dedup table: one push per episode, plus one reminder. On every push
+and whenever the app opens, the service worker closes notifications of agents that no longer need
+you (the payload lists resolved agents). `setAppBadge` (iOS 16.4+, installed, notification
+permission granted) shows the *Needs you* count. Deep links: §4.6.
+
+## 10. Platform constraints
+
+**iOS home-screen PWA.**
+- Push: installed app only (iOS 16.4+), permission from a tap, every push visible (§4.4, §9).
+- Storage: separate from Safari's (§4.4). Call `navigator.storage.persist()`; cap the cache at
+  50 MB, oldest out; never evict the credential, the outbox or drafts.
+- Keyboard and viewport: `viewport-fit=cover`; `interactive-widget=resizes-content` helps only
+  Chromium (Android), iOS ignores it, so size the app to `visualViewport.height` and track its
+  `resize`/`scroll` so the composer rides the keyboard;
+  treat a > 150 px shrink as keyboard-open *(Collie)* and hide the Latest pill while
+  it is open. Never `user-scalable=no`.
+- Safe areas: `env(safe-area-inset-*)` on the header, composer, and sides in landscape.
+- Standalone (`display-mode: standalone` or `navigator.standalone`): no browser back button, so Back
+  is always on screen; `overscroll-behavior: none`. On resume the socket is dead: reconnect at once
+  and keep the cached UI usable.
+
+**Accessibility, dark mode, large text.**
+- Tap targets ≥ 44 px; Ask options ≥ 48 px (typed row 54 px). Status is shape + word; text contrast
+  ≥ 4.5:1.
+- Type follows the system (`font: -apple-system-body` at the root on iOS, `rem` throughout). At 200%
+  text rows wrap rather than truncate the status word; the screen view keeps its grid and offers
+  [−] [+] (§4.2).
+- Transcript is a `role="log"` list; tool rows are disclosure buttons with `aria-expanded`; the Ask
+  card is a group named by its question and is the accessible way to answer. One polite live region
+  (sent, open agent's status) and one assertive (refusals, new dialog), mounted from the start; an
+  element gets a role or `aria-live`, never both *(collie)*.
+- Reduced motion: nothing turns or glides; folds are instant.
+- Dark mode follows the system unless overridden; every colour is a token with light and dark
+  values. Terminal colours arrive as palette indices or RGB; the client maps default fg/bg and the
+  16 ANSI colours to tokens and passes 256-colour and RGB through.
+- English only; all strings in one module.
+
+## 11. Components
+
+Inputs are plain data passed through Lit properties. Outputs are bubbling, composed
+`CustomEvent`s. Shared state lives in signal stores with no framework imports;
+components hold view state only. Agent text goes in via `textContent` or a text binding, never
+`innerHTML`.
+
+| Store | Owns |
+|---|---|
+| `conn` | socket, heartbeat, RTT, slow mode, health state, resubscribe on reconnect |
+| `agents` | snapshot and deltas, machines, dialogs per agent, *Needs you* order and its settle queue |
+| `transcripts` | records per conversation, positions, IndexedDB cache, load-earlier and byte-range fetches |
+| `screens` | last frame per agent (memory), diffs, subscribe-while-visible |
+| `sendlog` | outbox, request ids, aims, the §5.2 state machine, echo matching |
+| `drafts` | per-conversation drafts, debounced saves, never evicted |
+| `prefs` | display settings, read markers (unseen); mirrors the hub's notification settings and push subscription |
+
+| Component | Inputs → events | Notes |
+|---|---|---|
+| `AppShell` | route | header, body, dock slot, tabs; visualViewport sizing; safe areas |
+| `Router` | → `navigate` | route table with parents (§3); `up()` never pushes a parent |
+| `StatusMark` | state, kind, frozen | the only place marks are drawn |
+| `HealthMark`, `ConnectionStrip`, `ConnectionSheet` | conn | §8.3 |
+| `Notice`, `Collapse`, `Sheet`, `Toast` | open, tone, text | `Collapse` (200 ms height + opacity) is the only way an in-flow box appears; `Toast` floats |
+| `AgentList`, `MachineGroup`, `AgentRow` | agents → `open`, `toggle` | settle-then-move; rows inert 300 ms after moving |
+| `ConversationHeader` | agent, view → `toggleView`, `openPrompts` | |
+| `TranscriptView` | records, live → `loadEarlier`, `expand` | windowed by turn; follow-the-end; `LatestPill`, `PinnedPrompt` |
+| `UserMessage`, `PendingMessage`, `RefusalCard` | record / send | §5.2, §5.5 |
+| `AssistantText` (`MarkdownView`) | markdown AST | builds DOM from the AST |
+| `ToolStep` → `BashStep`, `EditStep` (`DiffView`), `ReadStep`, `WriteStep`, `SearchStep`, `GenericStep` | step → `expand`, `fetchMore` | §7.2 |
+| `StepGroup`, `ThinkingBlock`, `PlanList`, `SystemMarker`, `ImageStub` | records | |
+| `SubagentCard`, `SubagentPage` | step → `expand`, `openPage` | §7.3; the page is a read-only `TranscriptView` plus breadcrumb |
+| `WorkingRow` | status, turnStartedAt, activity, progress | client-side timer |
+| `PromptsSheet` | prompts + tallies → `jump` | Jump to prompt |
+| `ScreenView` | frame → `refresh`, `pause` | styled-run grid; Fit / 1:1 / − + |
+| `AskCard` | dialog, state → `answer`, `showScreen`, `esc` | selection and Send, inert window, receipt, fallback |
+| `Composer` | conversation, sendState → `send`, `toggleDock` | field, label slot, draft binding |
+| `KeyPad` | aim → `key` | serial sends, hold-repeat, ^C×2 arming |
+| `HistoryList`, `HistoryRow`, `FilterChips`, `SearchField` | sightings → `open`, `query` | |
+| `PairScreen`, `InstallGuide`, `PushPermissionCard` | → `paired` | §4.4 |
+| `SettingsScreen`, `DeviceList` | prefs, devices → `revoke`, `unpair` | |
+| Service worker | — | shell cache; `push` (show, badge, close resolved); `notificationclick` (focus or open, navigate) |
+
+## 12. Features outside the current scope
+
+| Collie feature | Why it is out |
+|---|---|
+| Voice input (Whistle STT) | system dictation already works in a plain text field |
+| Attachments, image editor, paste chips | need upload and storage paths; text covers the core loop |
+| Walky talky; durable agents and `/conversations` | separate products; we drive TUI agents under herdr only |
+| Crews, packs, failover | our hub is multi-machine by design |
+| Files and Changes views | transcript edit diffs cover "what changed"; heavy on a slow link |
+| New page, launchers, worktrees, resume | agent launch and resume are handled in herdr |
+| Pane, tab and space management (rename, close, pin) | herdr's job; mistakes there are destructive |
+| Key-board editor, chords, presets, layout codes | one fixed key pad covers Claude Code and Codex |
+| Slash-command palette, harness bar (Compact, effort) | type `/compact`; palettes break with each agent release |
+| Output search, find-in-history | metadata search plus Jump to prompt is enough at first |
+| Pinned panes, Activity / Cache sorting | *Needs you* is our only reordering |
+| Cache countdown and cache-cold alerts; machine load charts | not about answering agents; noisy |
+| Steer (send mid-turn) | queue-until-turn-ends is the safe default |
+| "Really send?" for destructive commands | agents guard commands with permission prompts, which become our buttons |
+| Multi-select / preview-select buttons, Codex notes typing | fragile and rare; fall back to screen and key pad |
+| "Draft in terminal / Take over" | needs per-agent input-box parsing |
+| Themes, theme editor, fonts, Zen, hand and wide modes | light and dark tokens only |
+| Twelve UI languages | English first; strings kept in one module |
+| Tour, hints, update ribbon, self-update | the operator updates the hub |
+| tmux, zellij and other multiplexers | herdr only (decisions) |
+| Idle lock, haptics | iOS has no web vibration; the OS lock is enough |
+
+## 13. Decisions
+
+See [UX decisions](../decisions.md#ux-decisions). With Show message text off, pushes carry no
+dialog copy (§9).

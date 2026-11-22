@@ -1,0 +1,65 @@
+{
+  "Stable": "1e1c2e8b9da15b164d82dc2bbef2def4",
+  "Volatile": null,
+  "Dialog": {
+    "parsed": true,
+    "kind": "question",
+    "title": "Question 2/2 (1 unanswered)",
+    "subject": "Question 2/2 (1 unanswered)\n  Semicolons?",
+    "question": "Semicolons?",
+    "options": [
+      {
+        "n": "1",
+        "key": "1",
+        "label": "Yes (Recommended)",
+        "hint": "End applicable statements with semicolons.",
+        "role": "choose",
+        "isDefault": true,
+        "needsText": false,
+        "pointer": true
+      },
+      {
+        "n": "2",
+        "key": "2",
+        "label": "No",
+        "hint": "Omit optional semicolons.",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": false,
+        "pointer": false
+      },
+      {
+        "n": "3",
+        "key": "3",
+        "label": "None of the above",
+        "hint": "Optionally, add details in notes (tab).",
+        "role": "choose",
+        "isDefault": false,
+        "needsText": true,
+        "pointer": false
+      }
+    ],
+    "multi": [
+      2,
+      2
+    ],
+    "hash": "0dd1c4164b48274625bdecc71aacab08",
+    "exact": "77a85d2a4bf39147477fb9a83a6b013f",
+    "rows": [
+      192,
+      200
+    ],
+    "walk": false,
+    "enter": false
+  },
+  "Input": {
+    "Found": false,
+    "Empty": false,
+    "Text": "",
+    "Rows": [
+      0,
+      0
+    ],
+    "Paste": null
+  }
+}

@@ -1,0 +1,427 @@
+import "./age.ts";
+import { SignalWatcher } from "@lit-labs/signals";
+import { canSendAgain, recoveryText } from "../shared/recovery.ts";
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { ref } from "lit/directives/ref.js";
+import { repeat } from "lit/directives/repeat.js";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { HubStore, Pending } from "./model.ts";
+import { echoCovered } from "./model.ts";
+import "./event.ts";
+import { blocks } from "./blocks.ts";
+import { inputNotice } from "./input-notice.ts";
+import { time } from "./presentation.ts";
+import { icon } from "./icons.ts";
+import { indexAt, offsets, turns } from "./window.ts";
+import type { Turn } from "./window.ts";
+
+function spacer(height: number) {
+  return html`<div
+    aria-hidden="true"
+    ${ref((element) => {
+      if (element instanceof HTMLElement) element.style.height = `${height}px`;
+    })}
+  ></div>`;
+}
+
+function pendingView(p: Pending, model: HubStore) {
+  const result = p.result;
+  const refused = result?.state === "done" && result.outcome !== "delivered";
+  const reason = result?.state === "done" ? result.reason : undefined;
+  return html`<article
+    class="pending-message"
+    data-testid="pending-message"
+    data-rid=${p.request.rid}
+    data-state=${p.state}
+  >
+    <div class="msg-user pending">
+      <span class="message-text">${p.label}</span>
+    </div>
+    <div class="msg-meta">
+      ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
+      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? "◷ Queued · sends when the turn ends" : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ Sent ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
+      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
+    </div>
+    ${
+      refused
+        ? html`<div
+            data-testid="send-refusal"
+            data-reason=${reason ?? result.outcome}
+            class="refusal"
+            role="alert"
+            aria-live="assertive"
+          >
+            ${reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
+            ${
+              result.outcome === "unknown" || result.outcome === "unconfirmed"
+                ? html` <button @click=${() => model.setView("screen")}>
+                      Check screen
+                    </button>
+                    ${result.outcome === "unknown" && p.request.kind === "text" ? html`<button ?disabled=${!model.online} @click=${() => model.checkDelivery(p)}>Check delivery</button>` : nothing}
+                    ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
+                : nothing
+            }
+            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
+            <button class="text-button" @click=${() => model.edit(p)}>
+              Edit retained text
+            </button>
+          </div>`
+        : nothing
+    }
+  </article>`;
+}
+
+@customElement("hub-transcript")
+export class HubTranscript extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
+  @state() accessor following = true;
+  private workingSince = 0;
+  private workingKey = "";
+  private previousEvents: TranscriptEvent[] | undefined;
+  private previousPending = 0;
+  private previousKey = "";
+  private scrollPositions = new Map<string, number>();
+  private frame = 0;
+  private turnList: Turn[] = [];
+  private positions: number[] = [0];
+  private heights = new Map<string, number>();
+  private start = 0;
+  private end = 20;
+  private groupedEvents: TranscriptEvent[] | undefined;
+  private anchor: { id: string; offset: number } | undefined;
+  private observed = new Set<Element>();
+
+  private rememberAnchor() {
+    const log = this.log;
+    this.anchor = undefined;
+    if (!log || this.following) return;
+    const top = log.getBoundingClientRect().top;
+    for (const element of this.querySelectorAll<HTMLElement>(
+      "[data-event-id]",
+    )) {
+      // Closed details may still give descendants layout rectangles in Chromium.
+      if (element.closest("details:not([open]) > :not(summary)")) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.height && rect.bottom > top) {
+        this.anchor = { id: element.dataset.eventId!, offset: rect.top - top };
+        break;
+      }
+    }
+  }
+  private restoreAnchor() {
+    const log = this.log,
+      anchor = this.anchor;
+    if (!log || !anchor || this.following) return true;
+    for (const element of this.querySelectorAll<HTMLElement>(
+      "[data-event-id]",
+    )) {
+      if (
+        element.dataset.eventId !== anchor.id ||
+        element.closest("details:not([open]) > :not(summary)")
+      )
+        continue;
+      const rect = element.getBoundingClientRect();
+      if (!rect.height) continue;
+      log.scrollTop +=
+        rect.top - log.getBoundingClientRect().top - anchor.offset;
+      return true;
+    }
+    return false;
+  }
+  private observer = new ResizeObserver((entries) => {
+    let changed = false;
+    for (const entry of entries) {
+      const id = (entry.target as HTMLElement).dataset.turn;
+      const height =
+        entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+      if (
+        id &&
+        height > 0 &&
+        Math.abs((this.heights.get(id) ?? 0) - height) > 1
+      ) {
+        this.heights.set(id, height);
+        changed = true;
+      }
+    }
+    // ResizeObserver runs after layout. Use the snapshot from the last stable
+    // layout/scroll, before a child (details, streamed text, image) resized.
+    this.restoreAnchor();
+    if (changed) {
+      this.positions = offsets(this.turnList, this.heights);
+      this.requestUpdate();
+    }
+    if (this.following) this.scrollToEnd();
+    this.rememberAnchor();
+  });
+
+  protected createRenderRoot() {
+    return this;
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.observer.disconnect();
+    this.observed.clear();
+    cancelAnimationFrame(this.frame);
+  }
+  private get log() {
+    return this.querySelector<HTMLElement>("[data-testid=transcript]");
+  }
+  private windowAt(top: number) {
+    if (!this.turnList.length) return;
+    const log = this.log;
+    const edge = log?.getBoundingClientRect();
+    const visible = edge
+      ? [...this.querySelectorAll<HTMLElement>("[data-turn]")].filter(
+          (turn) => {
+            const rect = turn.getBoundingClientRect();
+            return rect.bottom > edge.top && rect.top < edge.bottom;
+          },
+        )
+      : [];
+    const first = visible.length
+      ? this.turnList.findIndex((turn) => turn.id === visible[0]!.dataset.turn)
+      : indexAt(this.positions, top);
+    const last = visible.length
+      ? this.turnList.findIndex(
+          (turn) => turn.id === visible.at(-1)!.dataset.turn,
+        )
+      : indexAt(this.positions, top + (log?.clientHeight ?? 844));
+    const start = Math.max(0, first - 4);
+    const end = Math.min(this.turnList.length, last + 6);
+    if (start !== this.start || end !== this.end) {
+      this.start = start;
+      this.end = end;
+      this.requestUpdate();
+    }
+  }
+  private onScroll = () => {
+    const el = this.log;
+    if (!el) return;
+    // Resuming early lets the next live update pull us through the remaining
+    // gap, adding a jump to an otherwise native wheel step.
+    this.following = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    this.scrollPositions.set(this.model.draftKey, el.scrollTop);
+    this.rememberAnchor();
+    this.windowAt(el.scrollTop);
+  };
+  private scrollToEnd() {
+    const el = this.log;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+  latest() {
+    this.following = true;
+    this.anchor = undefined;
+    if (this.turnList.length) {
+      this.start = Math.max(0, this.turnList.length - 16);
+      this.end = this.turnList.length;
+      this.requestUpdate();
+    }
+    void this.updateComplete.then(() => {
+      this.scrollToEnd();
+    });
+  }
+  async jumpTo(id: string) {
+    const index = this.turnList.findIndex((turn) =>
+      turn.events.some((e) => e.id === id),
+    );
+    this.following = false;
+    this.anchor = undefined;
+    if (index >= 0) {
+      this.start = Math.max(0, index - 4);
+      this.end = Math.min(this.turnList.length, index + 16);
+      this.requestUpdate();
+    }
+    await this.updateComplete;
+    const item = [
+      ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
+    ].find((el) => el.dataset.eventId === id);
+    if (item && this.log) {
+      this.log.scrollTop +=
+        item.getBoundingClientRect().top -
+        this.log.getBoundingClientRect().top -
+        12;
+      this.onScroll();
+    }
+  }
+  protected willUpdate() {
+    if (this.model.draftKey !== this.previousKey) {
+      this.anchor = undefined;
+      this.heights.clear();
+    } else if (this.restoreAnchor()) {
+      this.rememberAnchor();
+    }
+    const workingKey = `${this.model.route}:${this.model.entryVersion}:${this.model.online}`;
+    const newRow = workingKey !== this.workingKey;
+    this.workingKey = workingKey;
+    if (this.model.agent?.status !== "working" || newRow) {
+      this.workingSince = 0;
+    }
+    if (this.model.agent?.status === "working" && !this.workingSince)
+      this.workingSince = Date.now();
+    const events = this.model.page?.events;
+    if (events !== this.groupedEvents) {
+      this.groupedEvents = events;
+      const oldTurns = this.turnList;
+      const first = oldTurns[this.start]?.id;
+      const last = oldTurns[this.end - 1]?.id;
+      this.turnList = events && events.length > 150 ? turns(events) : [];
+      const previous = new Map(oldTurns.map((turn) => [turn.id, turn]));
+      for (const turn of this.turnList) {
+        const old = previous.get(turn.id);
+        if (
+          !old ||
+          old.events.length !== turn.events.length ||
+          old.events.some((event, i) => event !== turn.events[i])
+        )
+          this.heights.delete(turn.id);
+      }
+      if (!this.following) {
+        // Prepending or resetting a page changes indices, not the visible turn.
+        const start = this.turnList.findIndex((turn) => turn.id === first);
+        const end = this.turnList.findIndex((turn) => turn.id === last);
+        this.start = Math.max(0, start);
+        this.end = end >= 0 ? end + 1 : this.turnList.length;
+      }
+      this.positions = offsets(this.turnList, this.heights);
+      if (this.following && this.turnList.length) {
+        this.start = Math.max(0, this.turnList.length - 16);
+        this.end = this.turnList.length;
+      }
+    }
+  }
+  protected updated() {
+    const events = this.model.page?.events,
+      key = this.model.draftKey;
+    const changed = events !== this.previousEvents;
+    const pendingChanged = this.model.sends.length > this.previousPending;
+    const navigation = key !== this.previousKey;
+    this.previousKey = key;
+    this.previousEvents = events;
+    this.previousPending = this.model.sends.length;
+    // Keep following through the parent layout before its scroll event can
+    // mistake a spacer/window reflow for the user scrolling away.
+    if (this.following) this.scrollToEnd();
+    else if (this.restoreAnchor()) this.rememberAnchor();
+    // Newly created hub-events render in their own Lit update. Keep the old
+    // snapshot until those children can supply the same event again.
+    void Promise.all(
+      [...this.querySelectorAll("hub-event")].map(
+        (event) => event.updateComplete,
+      ),
+    ).then(() => {
+      if (this.following) this.scrollToEnd();
+      else this.restoreAnchor();
+      this.rememberAnchor();
+    });
+    const observed = new Set<Element>(
+      this.querySelectorAll("[data-turn], .col, [data-testid=transcript]"),
+    );
+    for (const element of this.observed)
+      if (!observed.has(element)) this.observer.unobserve(element);
+    for (const element of observed)
+      if (!this.observed.has(element)) this.observer.observe(element);
+    this.observed = observed;
+    if (changed || pendingChanged || navigation) {
+      cancelAnimationFrame(this.frame);
+      this.frame = requestAnimationFrame(() => {
+        if (navigation && this.log) {
+          const saved = this.scrollPositions.get(key);
+          if (saved === undefined && events?.length) this.latest();
+          else {
+            this.log.scrollTop = saved ?? 0;
+            this.onScroll();
+          }
+        } else if (pendingChanged || (!navigation && this.following && changed))
+          this.latest();
+      });
+    }
+  }
+  protected render() {
+    const m = this.model,
+      page = m.page,
+      events = page?.events ?? [];
+    const total = this.positions.at(-1) ?? 0;
+    return html`<div
+        data-testid="transcript"
+        role="log"
+        aria-label="Conversation transcript"
+        tabindex="0"
+        data-event-count=${events.length}
+        @scroll=${this.onScroll}
+      >
+        <div class="col">
+          ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
+          ${!page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
+          ${
+            this.turnList.length
+              ? html`
+                  ${spacer(this.positions[this.start] ?? 0)}
+                  ${repeat(
+                    this.turnList.slice(this.start, this.end),
+                    (turn) => turn.id,
+                    (turn) =>
+                      html`<div class="virtual-turn" data-turn=${turn.id}>
+                        ${blocks(turn.events, m)}
+                      </div>`,
+                  )}
+                  ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
+                `
+              : blocks(events, m)
+          }
+          ${m.sends
+            .filter(
+              (p) => p.request.kind === "text" || p.request.kind === "raw",
+            )
+            .filter((p) => !echoCovered(p, page))
+            .map((p) => pendingView(p, m))}
+          ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}</span></div>` : nothing}
+          ${
+            m.agent?.status === "working"
+              ? html`<div class="working working-row">
+                  <span class="mark mark--working" aria-hidden="true"></span
+                  ><span class="working-text"
+                    >Working ·
+                    <hub-age
+                      precise
+                      .since=${m.agent.turnStartedAt ?? m.agent.since}
+                      .now=${m.now}
+                    ></hub-age>
+                    · ${m.agent.line2?.text ?? "Waiting for output"}</span
+                  >${
+                    m.online
+                      ? html`<button
+                          type="button"
+                          class="btn btn-quiet stop"
+                          data-testid="stop"
+                          aria-label="Stop (sends Esc)"
+                          title="Stop: sends Esc to the agent"
+                          aria-disabled=${m.interruptPending}
+                          @click=${async () => {
+                            if (
+                              m.interruptPending ||
+                              Date.now() - this.workingSince < 600
+                            )
+                              return;
+                            void m.keypress("Escape", "stop");
+                          }}
+                        >
+                          ${m.interruptPending ? html`<span class="spinner"></span>Stopping…` : html`${icon("stop")}Stop`}
+                        </button>`
+                      : nothing
+                  }
+                </div>`
+              : nothing
+          }
+          ${inputNotice(m, "stop")}
+        </div>
+      </div>
+      ${!this.following ? html`<button class="jump-latest" data-testid="jump-latest" @click=${() => this.latest()}>↓ Latest</button>` : nothing}`;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-transcript": HubTranscript;
+  }
+}

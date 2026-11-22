@@ -1,0 +1,3 @@
+{"id":"0:0","kind":"user","source":"command","text":"/help"}
+{"code":"command-output","id":"91:0","kind":"notice","text":"help text"}
+{"id":"382:0","kind":"boundary","type":"compaction"}

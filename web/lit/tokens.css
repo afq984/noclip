@@ -1,0 +1,311 @@
+/* noclip design tokens.
+ *
+ * Two layers. Primitives are 12-step colour scales; semantic tokens point at steps, never at hex.
+ * Dark mode swaps only the primitive scales, so every semantic token gets its dark value for free.
+ *
+ * Colour scales: Radix Colors 3.0.0 (slate, indigo, amber, red, green; light and dark),
+ * https://github.com/radix-ui/colors, MIT License, Copyright (c) 2021 Radix.
+ * See public/RADIX-LICENSE.
+ * Spacing and type follow a 4 px grid; no third-party values.
+ */
+:root {
+  color-scheme: light;
+  /* --- primitives: Radix slate / indigo / amber / red / green, light --- */
+  --slate-1: #fcfcfd;
+  --slate-2: #f9f9fb;
+  --slate-3: #f0f0f3;
+  --slate-4: #e8e8ec;
+  --slate-5: #e0e1e6;
+  --slate-6: #d9d9e0;
+  --slate-7: #cdced6;
+  --slate-8: #b9bbc6;
+  --slate-9: #8b8d98;
+  --slate-10: #80838d;
+  --slate-11: #60646c;
+  --slate-12: #1c2024;
+  --indigo-1: #fdfdfe;
+  --indigo-2: #f7f9ff;
+  --indigo-3: #edf2fe;
+  --indigo-4: #e1e9ff;
+  --indigo-5: #d2deff;
+  --indigo-6: #c1d0ff;
+  --indigo-7: #abbdf9;
+  --indigo-8: #8da4ef;
+  --indigo-9: #3e63dd;
+  --indigo-10: #3358d4;
+  --indigo-11: #3a5bc7;
+  --indigo-12: #1f2d5c;
+  --amber-1: #fefdfb;
+  --amber-2: #fefbe9;
+  --amber-3: #fff7c2;
+  --amber-4: #ffee9c;
+  --amber-5: #fbe577;
+  --amber-6: #f3d673;
+  --amber-7: #e9c162;
+  --amber-8: #e2a336;
+  --amber-9: #ffc53d;
+  --amber-10: #ffba18;
+  --amber-11: #ab6400;
+  --amber-12: #4f3422;
+  --red-1: #fffcfc;
+  --red-2: #fff7f7;
+  --red-3: #feebec;
+  --red-4: #ffdbdc;
+  --red-5: #ffcdce;
+  --red-6: #fdbdbe;
+  --red-7: #f4a9aa;
+  --red-8: #eb8e90;
+  --red-9: #e5484d;
+  --red-10: #dc3e42;
+  --red-11: #ce2c31;
+  --red-12: #641723;
+  --green-1: #fbfefc;
+  --green-2: #f4fbf6;
+  --green-3: #e6f6eb;
+  --green-4: #d6f1df;
+  --green-5: #c4e8d1;
+  --green-6: #adddc0;
+  --green-7: #8eceaa;
+  --green-8: #5bb98b;
+  --green-9: #30a46c;
+  --green-10: #2b9a66;
+  --green-11: #218358;
+  --green-12: #193b2d;
+  --white: #ffffff;
+  --shadow-color: 220 3% 15%;
+
+  /* --- semantic colour (same mapping in both themes) --- */
+  --bg-app: var(--slate-2); /* page, list pane, docks */
+  --bg-content: var(--white); /* transcript, cards */
+  --bg-subtle: var(--slate-3); /* user prompt, code, tool output */
+  --bg-hover: var(--slate-4);
+  --bg-active: var(--slate-5);
+  --bg-selected: var(--indigo-3); /* selected list row, selected Ask option */
+  --border: var(--slate-6);
+  --border-subtle: var(--slate-4);
+  --border-strong: var(--slate-8);
+  --text: var(--slate-12);
+  --text-muted: var(
+    --slate-11
+  ); /* secondary text; >= 4.5:1 on every surface above */
+  --text-faint: var(--slate-9); /* disabled only, never information (3.3:1) */
+  --accent: var(
+    --indigo-9
+  ); /* primary button fill, focus ring, selected radio */
+  --accent-hover: var(--indigo-10);
+  --accent-text: var(--indigo-11); /* links, text buttons, working mark */
+  --accent-border: var(--indigo-8); /* selected option outline */
+  --on-accent: var(--white);
+  --attention: var(
+    --amber-11
+  ); /* "needs you": the mark and borders (non-text, >= 3:1) */
+  --attention-text: var(
+    --amber-12
+  ); /* "needs you": the word; amber-11 is 4.4:1 on bg-app, too low for text */
+  --attention-bg: var(--amber-2);
+  --attention-border: var(--amber-7);
+  --danger: var(--red-11); /* harm and failure: exit != 0, refused, error */
+  --danger-bg: var(--red-3);
+  --danger-border: var(--red-7);
+  --ok: var(--green-11);
+  --diff-add-bg: var(--green-3);
+  --diff-add-sign: var(--green-11); /* +N counts on content white */
+  --diff-add-text: var(--green-12); /* the + gutter inside a tinted row */
+  --diff-del-bg: var(--red-3);
+  --diff-del-sign: var(--red-11);
+  --diff-del-text: var(--red-12);
+  --focus-ring: var(--indigo-9);
+  --scrim: hsl(var(--shadow-color) / 0.32);
+
+  /* --- type: system fonts only (no web fonts on a slow link) --- */
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
+    "DejaVu Sans Mono", monospace;
+  --text-xs: 0.75rem; /* 12px: keycaps, counters, code captions */
+  --text-sm: 0.8125rem; /* 13px: meta, secondary lines, tool rows, code */
+  --text-md: 0.9375rem; /* 15px: transcript prose, UI labels, buttons */
+  --text-input: 1rem; /* 16px: every text field (iOS zooms below 16px) */
+  --text-lg: 1.0625rem; /* 17px: conversation title */
+  --text-xl: 1.375rem; /* 22px: page title */
+  --leading-xs: 1rem; /* 16px */
+  --leading-sm: 1.25rem; /* 20px */
+  --leading-ui: 1.25rem; /* 20px: single-line labels */
+  --leading-prose: 1.5rem; /* 24px: 15/24 = 1.6 */
+  --leading-lg: 1.5rem;
+  --leading-xl: 1.75rem;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --measure: 68ch; /* prose column cap: about 80 characters of 15px text */
+  --measure-conversation: 768px; /* transcript, Ask card and composer column */
+
+  /* --- space: 4 px grid --- */
+  --space-0: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* --- radii --- */
+  --radius-xs: 4px; /* inline code, keycaps */
+  --radius-sm: 6px; /* code panels, small controls */
+  --radius-md: 10px; /* buttons, fields, blocks, Ask options */
+  --radius-full: 999px; /* pills, marks */
+
+  /* --- sizes --- */
+  --target: 44px; /* minimum touch target */
+  --target-lg: 48px; /* Ask options */
+  --row-fine: 32px; /* tool rows with a mouse (pointer: fine) */
+  --header-h: 52px;
+  --list-w: 320px;
+  --answer-max-lines: 4; /* typed Ask answer grows to 4 lines, then scrolls */
+
+  /* --- elevation and motion --- */
+  --shadow-1: 0 1px 2px hsl(var(--shadow-color) / 0.08);
+  --shadow-2:
+    0 4px 16px hsl(var(--shadow-color) / 0.12),
+    0 1px 3px hsl(var(--shadow-color) / 0.08);
+  --dur-fold: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Dark: swap the primitive scales (Radix *-dark), plus the two non-scale values. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --slate-1: #111113;
+    --slate-2: #18191b;
+    --slate-3: #212225;
+    --slate-4: #272a2d;
+    --slate-5: #2e3135;
+    --slate-6: #363a3f;
+    --slate-7: #43484e;
+    --slate-8: #5a6169;
+    --slate-9: #696e77;
+    --slate-10: #777b84;
+    --slate-11: #b0b4ba;
+    --slate-12: #edeef0;
+    --indigo-1: #11131f;
+    --indigo-2: #141726;
+    --indigo-3: #182449;
+    --indigo-4: #1d2e62;
+    --indigo-5: #253974;
+    --indigo-6: #304384;
+    --indigo-7: #3a4f97;
+    --indigo-8: #435db1;
+    --indigo-9: #3e63dd;
+    --indigo-10: #5472e4;
+    --indigo-11: #9eb1ff;
+    --indigo-12: #d6e1ff;
+    --amber-1: #16120c;
+    --amber-2: #1d180f;
+    --amber-3: #302008;
+    --amber-4: #3f2700;
+    --amber-5: #4d3000;
+    --amber-6: #5c3d05;
+    --amber-7: #714f19;
+    --amber-8: #8f6424;
+    --amber-9: #ffc53d;
+    --amber-10: #ffd60a;
+    --amber-11: #ffca16;
+    --amber-12: #ffe7b3;
+    --red-1: #191111;
+    --red-2: #201314;
+    --red-3: #3b1219;
+    --red-4: #500f1c;
+    --red-5: #611623;
+    --red-6: #72232d;
+    --red-7: #8c333a;
+    --red-8: #b54548;
+    --red-9: #e5484d;
+    --red-10: #ec5d5e;
+    --red-11: #ff9592;
+    --red-12: #ffd1d9;
+    --green-1: #0e1512;
+    --green-2: #121b17;
+    --green-3: #132d21;
+    --green-4: #113b29;
+    --green-5: #174933;
+    --green-6: #20573e;
+    --green-7: #28684a;
+    --green-8: #2f7c57;
+    --green-9: #30a46c;
+    --green-10: #33b074;
+    --green-11: #3dd68c;
+    --green-12: #b1f1cb;
+    --white: #111113; /* "content white" becomes slate-dark-1 */
+    --on-accent: #ffffff;
+    --shadow-color: 0 0% 0%;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --slate-1: #111113;
+  --slate-2: #18191b;
+  --slate-3: #212225;
+  --slate-4: #272a2d;
+  --slate-5: #2e3135;
+  --slate-6: #363a3f;
+  --slate-7: #43484e;
+  --slate-8: #5a6169;
+  --slate-9: #696e77;
+  --slate-10: #777b84;
+  --slate-11: #b0b4ba;
+  --slate-12: #edeef0;
+  --indigo-1: #11131f;
+  --indigo-2: #141726;
+  --indigo-3: #182449;
+  --indigo-4: #1d2e62;
+  --indigo-5: #253974;
+  --indigo-6: #304384;
+  --indigo-7: #3a4f97;
+  --indigo-8: #435db1;
+  --indigo-9: #3e63dd;
+  --indigo-10: #5472e4;
+  --indigo-11: #9eb1ff;
+  --indigo-12: #d6e1ff;
+  --amber-1: #16120c;
+  --amber-2: #1d180f;
+  --amber-3: #302008;
+  --amber-4: #3f2700;
+  --amber-5: #4d3000;
+  --amber-6: #5c3d05;
+  --amber-7: #714f19;
+  --amber-8: #8f6424;
+  --amber-9: #ffc53d;
+  --amber-10: #ffd60a;
+  --amber-11: #ffca16;
+  --amber-12: #ffe7b3;
+  --red-1: #191111;
+  --red-2: #201314;
+  --red-3: #3b1219;
+  --red-4: #500f1c;
+  --red-5: #611623;
+  --red-6: #72232d;
+  --red-7: #8c333a;
+  --red-8: #b54548;
+  --red-9: #e5484d;
+  --red-10: #ec5d5e;
+  --red-11: #ff9592;
+  --red-12: #ffd1d9;
+  --green-1: #0e1512;
+  --green-2: #121b17;
+  --green-3: #132d21;
+  --green-4: #113b29;
+  --green-5: #174933;
+  --green-6: #20573e;
+  --green-7: #28684a;
+  --green-8: #2f7c57;
+  --green-9: #30a46c;
+  --green-10: #33b074;
+  --green-11: #3dd68c;
+  --green-12: #b1f1cb;
+  --white: #111113;
+  --on-accent: #ffffff;
+  --shadow-color: 0 0% 0%;
+}

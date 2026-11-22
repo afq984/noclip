@@ -1,0 +1,11 @@
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"0","name":"Read","input":{"file_path":"a.go","offset":2,"limit":3}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Grep","input":{"pattern":"needle","path":"src"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"2","name":"WebFetch","input":{"url":"https://example.test"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"3","name":"Edit","input":{"file_path":"a.go","old_string":"one\ntwo","new_string":"three","replace_all":true}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"4","name":"Write","input":{"file_path":"new.go","content":"new\nfile"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"5","name":"MultiEdit","input":{"file_path":"a.go","edits":[]}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"6","name":"Agent","input":{"subagent_type":"Explore","description":"inspect","prompt":"look around"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"7","name":"TodoWrite","input":{"todos":[{"content":"work","status":"completed"}]}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"8","name":"move","input":{"from":"old","to":"new"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"9","name":"UnknownTool","input":{"value":"summary"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"applied"}]},"toolUseResult":{"filePath":"a.go","originalFile":"one","structuredPatch":[{"oldStart":1,"oldLines":2,"newStart":1,"newLines":1,"lines":["-one","-two","+three"]}]}}

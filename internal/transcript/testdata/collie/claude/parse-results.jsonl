@@ -1,0 +1,5 @@
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"false"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"\u001b[31mfailed\u001b[0m","is_error":true}]},"toolUseResult":{"exitCode":1}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":"The user doesn't want to proceed","is_error":true}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"output"},{"type":"tool_reference","tool_name":"Read"}]}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"missing","content":"orphan"}]}}

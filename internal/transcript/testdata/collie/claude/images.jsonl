@@ -1,0 +1,2 @@
+{"type":"user","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"YWJjZA=="}},{"type":"text","text":"describe"}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"image","source":{"media_type":"image/jpeg","data":"YWJj"}}]}]}}

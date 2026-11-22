@@ -1,0 +1,10 @@
+filegroup(
+    name = "screens",
+    srcs = glob([
+        "**/*.txt",
+        "**/*.json",
+        "LICENSE",
+        "README.md",
+    ]),
+    visibility = ["//visibility:public"],
+)
