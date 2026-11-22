@@ -392,6 +392,122 @@ func TestRealAgentQueuedSend(t *testing.T) {
 	}
 }
 
+func TestRealAgentAbsorbedPrompt(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	const text = "Absorbed phone fixture prompt"
+	const finished = "Finished the first fixture turn."
+	const followup = "Finished the follow-up fixture turn."
+	resume := textReply(finished)
+	resume.slow = true
+	s := newScenarioStub(t,
+		scenarioReply{blocks: []map[string]any{toolBlock("absorb-bash", "Bash", map[string]any{
+			"command":     "touch bash-started; for i in $(seq 1 250); do test -f release-bash && exit 0; sleep 0.1; done; exit 1",
+			"description": "Wait for the mid-turn prompt",
+			"timeout":     30000,
+		})}},
+		resume,
+		textReply(followup),
+	)
+	m, _ := startRealAgentWith(t, s, false, "", func(_ *testherdr.Machine, settings map[string]any) {
+		settings["permissions"] = map[string]any{"allow": []string{"Bash"}}
+	})
+	project := m.Home + "/project"
+	realPrompt(t, m, "Start the gated Bash fixture")
+	realWait(t, "Bash running", func() bool {
+		_, err := os.Stat(project + "/bash-started")
+		return err == nil
+	})
+	// Model an idle observation lagging behind the CLI. With a working report
+	// the hub holds text sends until completion instead of typing mid-turn.
+	m.Report(t, "claude", "idle")
+	p := connectRealPhone(t, m, "http://127.0.0.1:4270")
+	k := "local/" + m.Terminal
+	p.until(t, func() bool { return p.agents[k].Conv != nil && p.agents[k].Status == "idle" })
+	key := p.agents[k].Conv.Key
+	last := phonePromptByKey(t, p, key)
+	send := func(rid, prompt, anchor string) {
+		p.send(t, map[string]any{"t": "send", "rid": rid, "m": "local", "term": m.Terminal, "kind": "text", "aim": map[string]any{"conv": key, "lastPrompt": anchor, "dialog": nil}, "payload": map[string]any{"text": prompt}})
+	}
+	send("real-absorbed", text, last)
+	realWait(t, "Claude queued the hub prompt during Bash", func() bool {
+		return strings.Contains(realScreen(m), text) && strings.Contains(realScreen(m), "queued")
+	})
+	write(t, project+"/release-bash", nil, 0600)
+	p.until(t, func() bool { return value[string](p.sends["real-absorbed"], "state") == "done" })
+	first := p.sends["real-absorbed"]
+	if value[string](first, "outcome") != "delivered" {
+		t.Fatalf("mid-turn send: %s", mustJSON(first))
+	}
+	m.Report(t, "claude", "working")
+	p.until(t, func() bool { return p.agents[k].Status == "working" })
+	close(s.release)
+	realWait(t, "first fixture turn completed", func() bool {
+		screen := realScreen(m)
+		return strings.Contains(screen, finished) && !strings.Contains(screen, "esc to interrupt")
+	})
+	m.Report(t, "claude", "idle")
+	p.until(t, func() bool { return p.agents[k].Status == "idle" })
+	anchor := phonePromptByKey(t, p, key)
+	if got := value[string](first, "promptId"); got != anchor {
+		t.Errorf("send receipt prompt ID = %q, want %q", got, anchor)
+	}
+	if !value[bool](p.last["conv.page"], "fromStart") {
+		t.Fatal("expected a complete fixture transcript")
+	}
+	count := 0
+	for _, event := range value[[]transcript.Event](p.last["conv.page"], "events") {
+		if event.User != nil && event.User.Source == "prompt" && event.User.Text == text {
+			count++
+			if event.ID.String() != anchor {
+				t.Errorf("absorbed prompt %s is not the latest prompt %s", event.ID, anchor)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("want one absorbed prompt in the transcript, got %d", count)
+	}
+	paths, err := filepath.Glob(m.Home + "/.claude/projects/*/*.jsonl")
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("expected one isolated Claude transcript, got %d: %v", len(paths), err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	absorbed := make(map[string]bool)
+	var attachment *transcript.Value
+	for off := 0; len(data) > 0; {
+		line, rest, ok := bytes.Cut(data, []byte{'\n'})
+		if !ok {
+			break
+		}
+		row, err := transcript.Decode(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Get("type").String() == "queue-operation" && row.Get("operation").String() == "remove" && row.Get("reason").String() == "absorbed_mid_turn" {
+			absorbed[row.Get("deliveryId").String()] = true
+		}
+		if (transcript.EventID{Off: int64(off)}).String() == anchor && row.Get("type").String() == "attachment" && row.Get("renderedRole").String() == "system" {
+			attachment = row.Get("attachment")
+		}
+		off += len(line) + 1
+		data = rest
+	}
+	delivery := attachment.Get("delivery_id").String()
+	if attachment.Get("type").String() != "queued_command" || attachment.Get("prompt").String() != text || delivery == "" || !absorbed[delivery] {
+		t.Fatal("Claude did not record the prompt as an absorbed queued_command")
+	}
+	send("real-after-absorbed", "Follow-up phone fixture prompt", anchor)
+	p.until(t, func() bool { return value[string](p.sends["real-after-absorbed"], "state") == "done" })
+	if result := p.sends["real-after-absorbed"]; value[string](result, "outcome") != "delivered" {
+		t.Fatalf("follow-up send: %s", mustJSON(result))
+	}
+	realWait(t, "follow-up fixture turn completed", func() bool { return strings.Contains(realScreen(m), followup) })
+}
+
 func TestRealAgentTaskNotification(t *testing.T) {
 	if !scenarioStart(t) {
 		return

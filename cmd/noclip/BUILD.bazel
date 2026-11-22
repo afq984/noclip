@@ -50,7 +50,7 @@ go_binary(
 real_agent_test(
     name = "real_agent_test",
     channel = True,
-    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|TaskNotification|LongTurn)|TestRealChannelScenarios)$$",
+    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|TaskNotification|LongTurn)|TestRealChannelScenarios)$$",
 )
 
 real_agent_test(

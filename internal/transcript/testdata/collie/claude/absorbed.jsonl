@@ -3,4 +3,10 @@
 {"type":"attachment","attachment":{"type":"queued_command","content":"legacy human","humanTurn":true}}
 {"type":"attachment","attachment":{"type":"queued_command","content":"not human","origin":{"kind":"agent"}}}
 {"type":"attachment","attachment":{"type":"queued_command","content":"not prompt","humanTurn":true,"commandMode":"shell"}}
+{"type":"attachment","attachment":{"type":"queued_command","text":"legacy text","humanTurn":true}}
+{"type":"queue-operation","operation":"enqueue","content":"absorbed mid-turn"}
+{"type":"queue-operation","operation":"remove","content":"absorbed mid-turn","reason":"absorbed_mid_turn","commandUuid":"b0000000-0000-4000-8000-000000000001","deliveryId":"fixture-delivery"}
+{"type":"attachment","renderedRole":"system","attachment":{"type":"queued_command","prompt":"absorbed mid-turn","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true,"source_uuid":"b0000000-0000-4000-8000-000000000001","delivery_id":"fixture-delivery","timestamp":"2026-11-02T10:00:01Z"}}
+{"type":"attachment","renderedRole":"system","attachment":{"type":"queued_command","prompt":"<task-notification><task-id>a123456</task-id><tool-use-id>toolu_fixture</tool-use-id><status>completed</status><result>Fixture task finished</result></task-notification>","content":"older field","text":"oldest field","origin":{"kind":"task-notification"}}}
+{"type":"attachment","renderedRole":"system","attachment":{"type":"queued_command","prompt":"agent-origin message","commandMode":"prompt","origin":{"kind":"agent"},"humanTurn":true}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"continued"}]}}

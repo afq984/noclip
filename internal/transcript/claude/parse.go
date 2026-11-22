@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const Version = "claude3"
+const Version = "claude4"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -141,7 +141,10 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		if a.Get("type").String() != "queued_command" {
 			break
 		}
-		text := a.Get("content").String()
+		text := a.Get("prompt").String()
+		if text == "" {
+			text = a.Get("content").String()
+		}
 		if text == "" {
 			text = a.Get("text").String()
 		}

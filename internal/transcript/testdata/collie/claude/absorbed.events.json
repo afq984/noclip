@@ -1,4 +1,7 @@
 {"id":"0:0","kind":"text","text":"working"}
 {"id":"78:0","kind":"user","source":"prompt","text":"absorbed","ts":"2026-11-02T10:00:00Z"}
 {"id":"221:0","kind":"user","source":"prompt","text":"legacy human"}
-{"id":"556:0","kind":"text","text":"continued"}
+{"id":"556:0","kind":"user","source":"prompt","text":"legacy text"}
+{"id":"926:0","kind":"user","source":"prompt","text":"absorbed mid-turn","ts":"2026-11-02T10:00:01Z"}
+{"agentId":"a123456","callId":"toolu_fixture","id":"1227:0","kind":"task","status":"completed","text":"Fixture task finished"}
+{"id":"1760:0","kind":"text","text":"continued"}

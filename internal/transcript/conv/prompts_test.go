@@ -37,6 +37,25 @@ func TestPromptShasSkipsOversizedRows(t *testing.T) {
 	}
 }
 
+func TestPromptShasIncludesAbsorbedHumanPrompts(t *testing.T) {
+	s := Service{Path: "../testdata/collie/claude/absorbed.jsonl", Key: "claude/" + sid}
+	got, err := s.PromptShas(context.Background(), nil)
+	want := []string{"absorbed", "legacy human", "legacy text", "absorbed mid-turn"}
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("got %v, want %d prompt hashes: %v", got, len(want), err)
+	}
+	for i, text := range want {
+		if got[i].Sha != coordapi.TextSha(text) {
+			t.Errorf("prompt %d: got %s, want hash of %q", i, got[i].Sha, text)
+		}
+	}
+	after := got[len(got)-1].ID
+	next, err := s.PromptShas(context.Background(), &after)
+	if err != nil || len(next) != 0 {
+		t.Fatalf("after absorbed prompt: got %v, want no further prompts: %v", next, err)
+	}
+}
+
 func TestMetadataScanSkipsOversizedRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "transcript")
 	put(t, path, firstPromptRow+oversizedPromptRow()+lastPromptRow)
