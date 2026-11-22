@@ -315,9 +315,9 @@ tool allows it.` Claude's variant adds "(Bash run_in_background)" [doc].
   lists them. Messages, links and bindings persist across a switch between the two modes.
 
 **Why a flag, not a setting:** it is a run mode, not a preference; it must work with no settings
-file at all, while plain `serve` requires `public_url` and, behind Tailscale, `listen` and
-`tailscale_logins`; and it is visible in the process list and the service unit, so nobody wonders why
-the web UI is down.
+file at all. Plain `serve` retains its loopback defaults and requires an HTTPS `public_url` and a
+Unix `listen` address when `tailscale_logins` is set. The flag is visible in the process list and the
+service unit.
 
 ## 4. Transcript classification
 
