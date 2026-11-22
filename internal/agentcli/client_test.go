@@ -229,3 +229,38 @@ func TestWakeAttributionRetryIsLimitedToStartup(t *testing.T) {
 		t.Fatal("retried a nested agent")
 	}
 }
+
+func TestInterruptedWaitOutput(t *testing.T) {
+	opts, err := parse([]string{"--thread", "thr_test", "--from", "local/t7", "--timeout", "300s"}, "wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	cli := terminal{out: &out, err: io.Discard, launcher: "/agent-bin/noclip"}
+	msgs := []agentwire.InterruptMessage{{Msg: "m", From: "agent:local/t9", FromLabel: "builder", Thread: "thr_other", Bytes: 46}}
+	want := "/agent-bin/noclip msg wait --thread thr_test --from local/t7 --timeout 300s"
+	if code := cli.interrupted(opts, &agentwire.Interrupted{Msgs: msgs}); code != 5 ||
+		!strings.Contains(out.String(), "from agent builder (local/t9) in thread thr_other. Nothing was read.") ||
+		!strings.HasSuffix(out.String(), want+"\n") {
+		t.Fatal(code, out.String())
+	}
+	out.Reset()
+	more := append(msgs,
+		agentwire.InterruptMessage{From: "agent:local/t9", FromLabel: "builder", Thread: "thr_second"},
+		agentwire.InterruptMessage{From: "owner", Thread: "thr_owner"},
+		agentwire.InterruptMessage{From: "agent:local/t1", FromLabel: "planner", Thread: "thr_third"},
+		agentwire.InterruptMessage{From: "agent:local/t2", FromLabel: "helper", Thread: "thr_hidden"},
+	)
+	if code := cli.interrupted(opts, &agentwire.Interrupted{Msgs: more}); code != 5 ||
+		!strings.Contains(out.String(), "5 other unread messages") || !strings.Contains(out.String(), "from the owner;") ||
+		strings.Count(out.String(), "builder (local/t9)") != 1 || !strings.Contains(out.String(), "and 1 others") ||
+		strings.Contains(out.String(), "thr_hidden") {
+		t.Fatal(code, out.String())
+	}
+	cli.json = true
+	out.Reset()
+	if code := cli.interrupted(opts, &agentwire.Interrupted{Msgs: msgs}); code != 5 ||
+		!strings.Contains(out.String(), `"resume":"`+want+`"`) || strings.Contains(out.String(), `"body"`) {
+		t.Fatal(code, out.String())
+	}
+}

@@ -38,9 +38,10 @@ type originalFile struct {
 }
 
 type manifest struct {
-	Bin    string       `json:"bin"`
-	Socket string       `json:"socket"`
-	Files  []fileRecord `json:"files"`
+	Bin    string          `json:"bin"`
+	Socket string          `json:"socket"`
+	Files  []fileRecord    `json:"files"`
+	Codex  json.RawMessage `json:"codex,omitempty"`
 }
 type edit struct {
 	path          string
@@ -49,34 +50,65 @@ type edit struct {
 	backup        string
 }
 
-func Integrations(ctx context.Context, args []string, out, stderr io.Writer) int {
+// CodexIntegration keeps the Codex configuration parser out of the coordinator.
+type CodexIntegration struct {
+	Edit          func([]byte, []byte, string, string, bool, bool, json.RawMessage) ([]byte, []byte, json.RawMessage, error)
+	ValidLauncher func(string) bool
+	Overrides     func([]byte) []string
+}
+
+type integrationOptions struct {
+	claude, codex, automatic, embedded bool
+	backend                            CodexIntegration
+}
+
+var badLauncher = errors.New("bad_path: the Codex hook launcher path must contain only letters, digits, slash, dot, underscore or dash")
+
+func Integrations(ctx context.Context, args []string, out, stderr io.Writer, codexSupport ...CodexIntegration) int {
+	const usage = "integrations install|uninstall|status [--claude] [--codex [--embedded]]"
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "integrations install|uninstall|status --claude")
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	op := args[0]
+	flags := flag.NewFlagSet(op, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	claude := flags.Bool("claude", false, "Claude Code integration")
+	var opts integrationOptions
+	flags.BoolVar(&opts.claude, "claude", false, "Claude Code integration")
+	flags.BoolVar(&opts.codex, "codex", false, "Codex integration")
+	if len(codexSupport) > 0 {
+		opts.backend = codexSupport[0]
+	}
 	var bin string
 	var dryRun bool
-	if args[0] == "install" {
+	if op == "install" {
 		flags.StringVar(&bin, "bin", executable(), "noclip binary path")
+		flags.BoolVar(&opts.embedded, "embedded", false, "disable Codex daemon auto-start")
 	}
-	if args[0] == "install" || args[0] == "uninstall" {
+	if op == "install" || op == "uninstall" {
 		flags.BoolVar(&dryRun, "dry-run", false, "preview integration changes")
 	}
-	if err := flags.Parse(args[1:]); err != nil || !*claude || flags.NArg() != 0 {
-		fmt.Fprintln(stderr, "integrations install|uninstall|status --claude")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || opts.embedded && !opts.codex || opts.codex && opts.backend.Edit == nil {
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if err := integrations(ctx, args[0], bin, dryRun, out, stderr); err != nil {
+	opts.automatic = !opts.claude && !opts.codex
+	if err := applyIntegrations(ctx, op, bin, dryRun, out, stderr, opts); err != nil {
 		fmt.Fprintln(stderr, err)
+		if errors.Is(err, badLauncher) {
+			return 2
+		}
 		return 1
 	}
 	return 0
 }
 
 func integrations(ctx context.Context, op, bin string, dryRun bool, out, warnings io.Writer) error {
+	return applyIntegrations(ctx, op, bin, dryRun, out, warnings, integrationOptions{claude: true})
+}
+
+func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, warnings io.Writer, opts integrationOptions) error {
+
 	launcher, err := filepath.Abs(agentwire.Launcher())
 	if err != nil {
 		return err
@@ -110,15 +142,64 @@ func integrations(ctx context.Context, op, bin string, dryRun bool, out, warning
 	default:
 		return errors.New("unknown integrations command")
 	}
-	mcpPath := filepath.Join(dir, "claude-mcp.json")
-	paths := []edit{{path: settings, mode: 0600}, {path: launcher, mode: 0755}, {path: mcpPath, mode: 0600}, {path: manifestPath, mode: 0600}}
+	if opts.automatic {
+		_, claudeErr := exec.LookPath("claude")
+		_, codexErr := exec.LookPath("codex")
+		opts.claude = claudeErr == nil
+		opts.codex = opts.backend.Edit != nil && codexErr == nil
+		if op != "install" {
+			if data, err := os.ReadFile(manifestPath); err == nil {
+				var saved manifest
+				if json.Unmarshal(data, &saved) == nil {
+					opts.claude = opts.claude || saved.file(settings).Path != ""
+					opts.codex = opts.codex || opts.backend.Edit != nil && len(saved.Codex) != 0
+				}
+			}
+		}
+		if !opts.claude && !opts.codex {
+			return errors.New("no supported agent installation found")
+		}
+	}
+
+	const (
+		launcherIndex = iota
+		mcpIndex
+		manifestIndex
+	)
+	paths := []edit{
+		{path: launcher, mode: 0755}, {path: filepath.Join(dir, "claude-mcp.json"), mode: 0600}, {path: manifestPath, mode: 0600},
+	}
+	claudeIndex, codexIndex := -1, -1
+	if opts.claude {
+		claudeIndex = len(paths)
+		paths = append(paths, edit{path: settings, mode: 0600})
+	}
+	if opts.codex {
+		if op == "install" && !opts.backend.ValidLauncher(launcher) {
+			return badLauncher
+		}
+		home := os.Getenv("CODEX_HOME")
+		if home == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			home = filepath.Join(userHome, ".codex")
+		}
+		home, err = filepath.Abs(home)
+		if err != nil {
+			return err
+		}
+		codexIndex = len(paths)
+		paths = append(paths, edit{path: filepath.Join(home, "hooks.json"), mode: 0600},
+			edit{path: filepath.Join(home, "config.toml"), mode: 0600})
+	}
+
 	files, current, err := readIntegrations(op, paths)
 	if err != nil {
 		return err
 	}
 	if !dryRun && op != "status" {
-		// Preflight before creating the lock, then re-read everything under
-		// the lock before planning the edits.
 		lock, err := lockIntegrations(ctx, dir)
 		if err != nil {
 			return err
@@ -135,8 +216,18 @@ func integrations(ctx context.Context, op, bin string, dryRun bool, out, warning
 			}
 		}
 	}
-	wakeEnabled := rewake
-	if op == "install" || op == "status" {
+
+	for i := range files {
+		files[i].after = files[i].before
+	}
+	next := manifest{Bin: current.Bin, Socket: current.Socket, Files: slices.Clone(current.Files), Codex: current.Codex}
+	installing := op == "install"
+	if installing {
+		next.Bin, next.Socket = bin, socket
+		files[launcherIndex].after = launcherText(bin)
+	}
+	wakeEnabled := false
+	if opts.claude && op != "uninstall" {
 		version, verified := claudeVersionStatus(ctx)
 		wakeEnabled = rewake && verified
 		if !verified {
@@ -144,66 +235,98 @@ func integrations(ctx context.Context, op, bin string, dryRun bool, out, warning
 		}
 		if op == "status" {
 			fmt.Fprintf(out, "claude: %s (expected %s)\n", version, claudeVersion)
-			return status(out, files, launcher, socket, current, wakeEnabled)
 		}
 	}
-	settingsData := files[0].before
-	legacy := filepath.Join(dir, "bin", "hub")
-	if record := current.file(legacy); record.After != "" {
-		// A previous installation may still reference the old command.
-		// The old path can also contain the executable, so only edit hooks.
-		settingsData, err = editSettings(settingsData, legacy, false, false)
+	if opts.codex && op != "uninstall" {
+		version, verified := versionStatus(ctx, "codex", "0.167.0")
+		if !verified {
+			fmt.Fprintf(warnings, "warning: Codex %s (expected 0.167.0)\n", version)
+		}
+		if op == "status" {
+			fmt.Fprintf(out, "codex: %s (expected 0.167.0)\n", version)
+		}
+	}
+	if op == "status" {
+		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, opts.backend)
+	}
+	if opts.claude {
+		data := files[claudeIndex].before
+		legacy := filepath.Join(dir, "bin", "hub")
+		if current.file(legacy).After != "" {
+			next.Files = slices.DeleteFunc(next.Files, func(r fileRecord) bool { return r.Path == legacy })
+			data, err = editSettings(data, legacy, false, false)
+			if err != nil {
+				return err
+			}
+		}
+		files[claudeIndex].after, err = editSettings(data, launcher, installing, wakeEnabled)
 		if err != nil {
 			return err
 		}
 	}
-	if op == "install" {
-		files[0].after, err = editSettings(settingsData, launcher, true, wakeEnabled)
-		files[1].after = launcherText(bin)
-	} else {
-		files[0].after, err = editSettings(settingsData, launcher, false, false)
-		record := current.file(settings)
-		if err == nil && record.After == sum(files[0].before) && record.Original != nil {
-			if original, ok := restoreOriginal(settings, record.Original); ok {
-				files[0].after = original
-			}
+	if opts.codex {
+		hook, config := &files[codexIndex], &files[codexIndex+1]
+		hook.after, config.after, next.Codex, err = opts.backend.Edit(hook.before, config.before, hook.path,
+			launcher, installing, opts.embedded, current.Codex)
+		if err != nil {
+			return err
 		}
 	}
-	if err != nil {
-		return err
-	}
+
 	stamp := time.Now().UnixMilli()
-	for i := range files[:3] {
+	for i := 3; i < len(files); i++ {
+		e := &files[i]
+		record := current.file(e.path)
+		if !installing {
+			if record.Original != nil && record.After == sum(e.before) {
+				if original, ok := restoreOriginal(e.path, record.Original); ok {
+					e.after = original
+				}
+			}
+			next.Files = slices.DeleteFunc(next.Files, func(r fileRecord) bool { return r.Path == e.path })
+			continue
+		}
+		e.setBackup(stamp)
+		if record.Path == "" {
+			record = fileRecord{Path: e.path, Original: &originalFile{SHA: sum(e.before), Backup: e.backup}}
+		} else if record.After != sum(e.before) {
+			record.Original = nil
+		}
+		record.update(*e)
+		next.setFile(record)
+	}
+
+	if opts.claude {
+		files[mcpIndex].after = nil
+		mcp := files[mcpIndex].path
+		next.Files = slices.DeleteFunc(next.Files, func(r fileRecord) bool { return r.Path == mcp })
+	}
+	launcherEdit := &files[launcherIndex]
+	switch {
+	case installing:
+		launcherEdit.setBackup(stamp)
+		record := current.file(launcher)
+		record.Path = launcher
+		record.update(*launcherEdit)
+		next.setFile(record)
+	case !slices.ContainsFunc(next.Files, func(r fileRecord) bool { return r.Path != launcher }) && len(next.Codex) == 0:
+		launcherEdit.after = nil
+		next = manifest{}
+	}
+	if next.Bin == "" {
+		files[manifestIndex].after = nil
+	} else {
+		files[manifestIndex].after, err = json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		files[manifestIndex].after = append(files[manifestIndex].after, '\n')
+	}
+	for i := range files {
 		files[i].setBackup(stamp)
 	}
-	if op == "install" {
-		next := manifest{Bin: bin, Socket: socket}
-		for i, e := range files[:2] {
-			index := slices.IndexFunc(current.Files, func(r fileRecord) bool { return r.Path == e.path })
-			record := fileRecord{Path: e.path, Before: sum(e.before), After: sum(e.after)}
-			if index >= 0 {
-				record = current.Files[index]
-				if !e.same() {
-					if record.After != sum(e.before) {
-						record.Original = nil
-					}
-					record.Before, record.After = sum(e.before), sum(e.after)
-				}
-			} else if i == 0 {
-				record.Original = &originalFile{SHA: sum(e.before), Backup: e.backup}
-			}
-			if e.backup != "" {
-				record.Backups = append(record.Backups, e.backup)
-			}
-			next.Files = append(next.Files, record)
-		}
-		files[3].after, err = json.MarshalIndent(next, "", "  ")
-		if err != nil {
-			return err
-		}
-		files[3].after = append(files[3].after, '\n')
-	}
-	files[3].setBackup(stamp)
+	// Apply configuration before publishing the manifest that records it.
+	files = append(slices.Delete(slices.Clone(files), manifestIndex, manifestIndex+1), files[manifestIndex])
 	if dryRun || op == "install" {
 		if err = previewIntegrations(out, files, launcher, dryRun); err != nil {
 			return err
@@ -260,6 +383,23 @@ func (m manifest) file(path string) fileRecord {
 	return fileRecord{}
 }
 
+func (m *manifest) setFile(record fileRecord) {
+	if i := slices.IndexFunc(m.Files, func(r fileRecord) bool { return r.Path == record.Path }); i >= 0 {
+		m.Files[i] = record
+	} else {
+		m.Files = append(m.Files, record)
+	}
+}
+
+func (r *fileRecord) update(e edit) {
+	if r.After != sum(e.after) || !e.same() {
+		r.Before, r.After = sum(e.before), sum(e.after)
+	}
+	if e.backup != "" {
+		r.Backups = append(r.Backups, e.backup)
+	}
+}
+
 func readIntegrations(op string, paths []edit) ([]edit, manifest, error) {
 	files := slices.Clone(paths)
 	for i := range files {
@@ -269,13 +409,13 @@ func readIntegrations(op string, paths []edit) ([]edit, manifest, error) {
 	}
 	var current manifest
 	var parseErr error
-	if raw := files[3].before; raw != nil {
+	if raw := files[2].before; raw != nil {
 		if parseErr = json.Unmarshal(raw, &current); parseErr != nil {
 			current = manifest{}
 		}
 	}
 	if op != "status" {
-		for _, artifact := range files[1:3] {
+		for _, artifact := range files[:2] {
 			if artifact.before != nil && current.file(artifact.path).After != sum(artifact.before) {
 				return nil, manifest{}, fmt.Errorf("refusing to change %s: file does not match the integrations manifest", artifact.path)
 			}
@@ -623,46 +763,58 @@ func syncDir(path string) error {
 	return d.Sync()
 }
 
-func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool) error {
+func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int, codex CodexIntegration) error {
 	for i, e := range files {
-		if i == 2 {
+		if i == 1 {
 			continue
-		} // Rewake has no MCP file.
+		}
 		state := "absent"
 		if e.before != nil {
+			record := m.file(e.path)
 			state = "stale"
-			if i == 3 {
+			switch {
+			case i == 2:
 				if m.Bin != "" && m.Socket == socket {
 					state = "current"
 				}
-			} else if index := slices.IndexFunc(m.Files, func(r fileRecord) bool { return r.Path == e.path }); index >= 0 {
-				if m.Files[index].After != sum(e.before) {
+			case record.Path == "":
+			case record.After != sum(e.before):
+				if i != codexIndex {
 					state = "modified"
-				} else {
-					state = "current"
-					if i == 0 {
-						want, err := editSettings(e.before, launcher, true, wakeEnabled)
-						if err != nil || !bytes.Equal(want, e.before) {
-							state = "stale"
-						}
+				}
+			default:
+				state = "current"
+				switch i {
+				case claudeIndex:
+					want, err := editSettings(e.before, launcher, true, wakeEnabled)
+					if err != nil || !bytes.Equal(want, e.before) {
+						state = "stale"
 					}
-					if i == 1 {
-						if _, err := os.Stat(m.Bin); err != nil || !bytes.Equal(e.before, launcherText(m.Bin)) {
-							state = "stale"
-						}
+				case 0:
+					if _, err := os.Stat(m.Bin); err != nil || !bytes.Equal(e.before, launcherText(m.Bin)) {
+						state = "stale"
 					}
 				}
 			}
 		}
 		fmt.Fprintf(out, "%s: %s\n", e.path, state)
 	}
+	if codexIndex >= 0 {
+		for _, key := range codex.Overrides(files[codexIndex+1].before) {
+			fmt.Fprintf(out, "codex: daemon auto-start override at %s\n", key)
+		}
+	}
 	return nil
 }
 
 func claudeVersionStatus(ctx context.Context) (string, bool) {
+	return versionStatus(ctx, "claude", claudeVersion)
+}
+
+func versionStatus(ctx context.Context, executable, expected string) (string, bool) {
 	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	version, err := exec.CommandContext(ctx, "claude", "--version").Output()
+	version, err := exec.CommandContext(ctx, executable, "--version").Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return "absent", false
 	}
@@ -670,5 +822,6 @@ func claudeVersionStatus(ctx context.Context) (string, bool) {
 		return "version unavailable", false
 	}
 	actual := strings.TrimSpace(string(version))
-	return actual, actual == claudeVersion || strings.HasPrefix(actual, claudeVersion+" ")
+	number := strings.TrimPrefix(actual, "codex-cli ")
+	return actual, number == expected || strings.HasPrefix(number, expected+" ")
 }

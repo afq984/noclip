@@ -93,6 +93,7 @@ type options struct {
 	to, thread, reply, cid, from string
 	wait, json                   bool
 	timeout                      time.Duration
+	timeoutArg                   string
 	args                         []string
 }
 
@@ -153,7 +154,7 @@ func parse(args []string, command string) (options, error) {
 			if err != nil || d < time.Millisecond || d > 540*time.Second {
 				return o, errors.New("timeout must be between 1ms and 540s")
 			}
-			o.timeout = d
+			o.timeout, o.timeoutArg = d, val
 		} else if val == "" {
 			return o, fmt.Errorf("missing value for %s", name)
 		} else {
@@ -213,7 +214,7 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 	if !o.wait {
 		return 0
 	}
-	o.thread = sent.Thread
+	o.thread, o.from = sent.Thread, sent.To
 	o.args = nil
 	return t.pull(ctx, "wait", o)
 }
@@ -271,6 +272,9 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 	if err != nil {
 		return t.failure(err, o.thread, "")
 	}
+	if response.Interrupted != nil {
+		return t.interrupted(o, response.Interrupted)
+	}
 	var result int
 	if t.json {
 		if response.More == nil {
@@ -292,26 +296,84 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 	return 0
 }
 
+func (t terminal) interrupted(o options, interruption *agentwire.Interrupted) int {
+	cmd := commandWord(t.launcher) + " msg wait"
+	for _, flag := range []struct{ key, value string }{
+		{"--thread", o.thread}, {"--from", o.from}, {"--timeout", o.timeoutArg},
+	} {
+		if flag.value != "" {
+			cmd += " " + flag.key + " " + commandWord(flag.value)
+		}
+	}
+	interruption.Resume = cmd
+	var result int
+	if t.json {
+		result = t.writeJSON(struct {
+			Interrupted *agentwire.Interrupted `json:"interrupted"`
+		}{interruption})
+	} else {
+		msgs := interruption.Msgs
+		var senders []string
+		seen := make(map[string]bool)
+		for _, msg := range msgs {
+			if seen[msg.From] {
+				continue
+			}
+			seen[msg.From] = true
+			if len(senders) == 3 {
+				continue
+			}
+			sender := "from the owner"
+			if msg.From != "owner" {
+				sender = "from agent " + display(msg.FromLabel, msg.From) + " in thread " + msg.Thread
+			}
+			senders = append(senders, sender)
+		}
+		if others := len(seen) - len(senders); others > 0 {
+			senders = append(senders, fmt.Sprintf("and %d others", others))
+		}
+		noun := "messages"
+		if len(msgs) == 1 {
+			noun = "message"
+		}
+		result = t.write(fmt.Sprintf("[noclip] wait ended early: %d other unread %s, %s. Nothing was read.\n[noclip] read them with: %s msg inbox\n[noclip] then resume with: %s\n",
+			len(msgs), noun, strings.Join(senders, "; "), commandWord(t.launcher), cmd))
+	}
+	if result != 0 {
+		return result
+	}
+	return 5
+}
+
+func commandWord(value string) string {
+	if strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+", r))
+	}) {
+		return ShellQuote(value)
+	}
+	return value
+}
+
 func display(label, addr string) string { return label + " (" + agentwire.Address(addr) + ")" }
 
 func (t terminal) frames(response agentwire.Pull) string {
 	var out strings.Builder
 	for _, m := range response.Msgs {
 		if m.AutoReply {
-			fmt.Fprintf(&out, "[hub] auto-reply (%s ended its turn without replying)\n", display(m.FromLabel, m.From))
+			fmt.Fprintf(&out, "[noclip] auto-reply (%s ended its turn without replying)\n", display(m.FromLabel, m.From))
 		}
-		fmt.Fprintf(&out, "[hub] message %s from %s · thread %s · %s\n", m.Msg, display(m.FromLabel, m.From), m.Thread, time.UnixMilli(m.CreatedAt).UTC().Format("15:04:05Z"))
-		fmt.Fprintf(&out, "[hub] reply with: %s msg reply %s \"<text>\"\n", t.launcher, m.Msg)
+		fmt.Fprintf(&out, "[noclip] message %s from %s · thread %s · %s\n", m.Msg, display(m.FromLabel, m.From), m.Thread, time.UnixMilli(m.CreatedAt).UTC().Format("15:04:05Z"))
+		fmt.Fprintf(&out, "[noclip] reply with: %s msg reply %s \"<text>\"\n", t.launcher, m.Msg)
 		for line := range strings.SplitSeq(m.Body, "\n") {
 			fmt.Fprintf(&out, "│ %s\n", line)
 		}
-		fmt.Fprintf(&out, "[hub] end %s\n", m.Msg)
+		fmt.Fprintf(&out, "[noclip] end %s\n", m.Msg)
 	}
 	for _, m := range response.More {
-		fmt.Fprintf(&out, "[hub] more: %s from %s, %d KiB: %s msg show %s\n", m.Msg, display(m.FromLabel, m.From), (m.Bytes+1023)/1024, t.launcher, m.Msg)
+		fmt.Fprintf(&out, "[noclip] more: %s from %s, %d KiB: %s msg show %s\n", m.Msg, display(m.FromLabel, m.From), (m.Bytes+1023)/1024, t.launcher, m.Msg)
 	}
 	if out.Len() == 0 {
-		return "[hub] no unread messages\n"
+		return "[noclip] no unread messages\n"
 	}
 	return out.String()
 }

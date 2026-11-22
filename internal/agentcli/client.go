@@ -26,6 +26,10 @@ func connect(ctx context.Context, kind string, timeout time.Duration) (*client, 
 }
 
 func connectHello(ctx context.Context, kind string, timeout time.Duration, out any) (*client, error) {
+	return connectAs(ctx, agentwire.Hello{Client: kind, Version: 1}, timeout, out)
+}
+
+func connectAs(ctx context.Context, hello agentwire.Hello, timeout time.Duration, out any) (*client, error) {
 	var conn net.Conn
 	var err error
 	for _, path := range agentwire.SocketCandidates() {
@@ -37,6 +41,9 @@ func connectHello(ctx context.Context, kind string, timeout time.Duration, out a
 			break
 		}
 	}
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		return nil, agentwire.Refuse("sandbox_blocked")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +54,7 @@ func connectHello(ctx context.Context, kind string, timeout time.Duration, out a
 	if deadline, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(deadline)
 	}
-	if err = c.call("hello", agentwire.Hello{Client: kind, Version: 1}, out); err != nil {
+	if err = c.call("hello", hello, out); err != nil {
 		c.close()
 		return nil, err
 	}

@@ -105,13 +105,16 @@ type handler struct {
 
 func wantedHandlers(launcher, event string, waiter bool) []json.RawMessage {
 	timeout := 5
-	if event == "Stop" {
+	switch event {
+	case "Stop":
 		timeout = 10
+	case "PermissionRequest":
+		timeout = 3600
 	}
 	sync := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event}, Timeout: timeout}
 	raw := settingsJSON(sync)
 	wanted := []json.RawMessage{raw}
-	if waiter {
+	if waiter && (event == "Stop" || event == "SessionStart") {
 		wake := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event, "--wake"}, AsyncRewake: true, Timeout: 86400}
 		raw = settingsJSON(wake)
 		wanted = append(wanted, raw)
@@ -219,7 +222,7 @@ func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, e
 			return nil, fmt.Errorf("settings hooks: %w", err)
 		}
 	}
-	events := []string{"SessionStart", "Stop"}
+	events := []string{"SessionStart", "Stop", "PermissionRequest", "PostToolUse", "UserPromptSubmit"}
 	if !install {
 		events = nil
 		for _, field := range hooks {

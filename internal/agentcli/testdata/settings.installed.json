@@ -66,6 +66,54 @@
           }
         ]
       }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "PermissionRequest"
+            ],
+            "timeout": 3600
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "PostToolUse"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/data/noclip/agent-bin/noclip",
+            "args": [
+              "hook",
+              "claude",
+              "UserPromptSubmit"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
     ]
   },
   "env": {

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/afq984/noclip/internal/agentcli"
+	"github.com/afq984/noclip/internal/agentcli/codexinstall"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/auth"
@@ -224,7 +225,9 @@ func xdg(env, fallback string) string {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{
+			Edit: codexinstall.Edit, ValidLauncher: codexinstall.ValidLauncher, Overrides: codexinstall.Overrides,
+		})
 		cancel()
 		os.Exit(code)
 	}

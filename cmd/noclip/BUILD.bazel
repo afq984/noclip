@@ -28,6 +28,7 @@ go_library(
     visibility = ["//visibility:private"],
     deps = [
         "//internal/agentcli",
+        "//internal/agentcli/codexinstall",
         "//internal/hub/admin",
         "//internal/hub/api",
         "//internal/hub/auth",

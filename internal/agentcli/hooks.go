@@ -1,7 +1,9 @@
 package agentcli
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,24 +30,51 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 			}
 		}
 	}()
-	if len(args) < 2 || len(args) > 3 || args[0] != "claude" || args[1] != "SessionStart" && args[1] != "Stop" {
+	if len(args) < 2 || len(args) > 3 || args[0] != "claude" && args[0] != "codex" {
 		return 0
 	}
+	kind := args[0]
 	event = args[1]
 	if os.Getenv("HERDR_PANE_ID") == "" {
 		outcome = "outside_herdr"
 		return 0
 	}
-	wake := len(args) == 3 && args[2] == "--wake"
+	wake := len(args) == 3 && args[2] == "--wake" && kind == "claude" && (event == "SessionStart" || event == "Stop")
 	if len(args) == 3 && !wake {
 		return 0
 	}
+	budget := 2 * time.Second
+	switch event {
+	case "PermissionRequest":
+		outcome = "observe"
+		return 0
+	case "PostToolUse":
+		budget = 500 * time.Millisecond
+	case "SessionStart", "Stop", "UserPromptSubmit":
+	default:
+		return 0
+	}
 	if input, ok := t.in.(*os.File); ok {
-		_ = input.SetReadDeadline(start.Add(2 * time.Second))
+		_ = input.SetReadDeadline(start.Add(budget))
 	}
 	data, err := io.ReadAll(io.LimitReader(t.in, maxInput+1))
-	if err != nil || len(data) > maxInput || json.Unmarshal(data, &input) != nil || input.SessionID == "" {
+	var payload struct {
+		agentwire.HookInput
+		ToolInput json.RawMessage `json:"tool_input"`
+	}
+	if err != nil || len(data) > maxInput || json.Unmarshal(data, &payload) != nil || payload.SessionID == "" {
 		return 0
+	}
+	input = payload.HookInput
+	input.InputSHA = ""
+	switch event {
+	case "PostToolUse", "UserPromptSubmit":
+		input = agentwire.HookInput{SessionID: input.SessionID, ToolName: input.ToolName}
+		if event == "PostToolUse" && input.ToolName == "AskUserQuestion" {
+			input.InputSHA = questionHash(payload.ToolInput)
+		}
+	default:
+		input.ToolName = ""
 	}
 	if event == "Stop" && !wake {
 		// Leave room for JSON escaping and retain more text than the hub's
@@ -60,9 +89,10 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		return t.wake(ctx, params, &outcome)
 	}
 
-	ctx, cancel := context.WithDeadline(ctx, start.Add(2*time.Second))
+	ctx, cancel := context.WithDeadline(ctx, start.Add(budget))
 	defer cancel()
-	c, err := connect(ctx, "hook", 200*time.Millisecond)
+	hello := agentwire.Hello{Client: "hook", Version: 2, Agent: kind}
+	c, err := connectAs(ctx, hello, 200*time.Millisecond, nil)
 	if err != nil {
 		outcome = hookError(err)
 		return 0
@@ -73,7 +103,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		outcome = hookError(err)
 		return 0
 	}
-	if event == "SessionStart" {
+	if event == "SessionStart" && kind == "claude" {
 		if env := os.Getenv("CLAUDE_ENV_FILE"); env != "" {
 			f, err := os.OpenFile(env, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 			if err != nil {
@@ -163,4 +193,20 @@ func hookError(err error) string {
 		return "hub_unreachable"
 	}
 	return "error"
+}
+
+func questionHash(raw json.RawMessage) string {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var input any
+	if dec.Decode(&input) != nil {
+		return ""
+	}
+	var canonical bytes.Buffer
+	enc := json.NewEncoder(&canonical)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(map[string]any{"tool_name": "AskUserQuestion", "tool_input": input}) != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(canonical.Bytes(), []byte{'\n'})))
 }

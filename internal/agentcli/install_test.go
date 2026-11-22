@@ -479,7 +479,7 @@ func TestInstallerMigratesRecordedLegacyHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(settings)
-	if err != nil || bytes.Count(got, []byte(agentwire.Launcher())) != 4 || bytes.Contains(got, []byte(legacy)) {
+	if err != nil || bytes.Count(got, []byte(agentwire.Launcher())) != 7 || bytes.Contains(got, []byte(legacy)) {
 		t.Fatalf("legacy hooks did not migrate: %s, %v", got, err)
 	}
 	if actual, err := os.ReadFile(legacy); err != nil || !bytes.Equal(actual, bin) {
