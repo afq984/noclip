@@ -7,9 +7,9 @@
 noclip is early software for a single owner.
 
 - **OS and architectures:** Linux. The hub binary, Bazel builds, and default test suite target Linux `x86_64`. Bazel embeds static Linux `amd64` and `arm64` coordinator binaries; the `arm64` binary is cross-built and ELF-checked in tests, not executed on `arm64` hardware. Target machines need `/bin/sh` and basic Unix utilities, plus OpenSSH (`ssh`) for remote machines.
-- **herdr:** pinned and tested against **herdr TUI `0.9.5`** (socket protocol `22`). Install herdr separately; `herdr-core` (`hc`) is a separate product and is not supported.
-- **Tested agents:** **Claude Code `2.1.330`** and **Codex CLI `0.167.0`** (embedded and default shared app-server daemon modes). Both binaries are pinned in `MODULE.bazel` for regression tests; Claude transcript parsing was also checked on `2.1.316`, and Codex fixtures also cover `0.162.1` and `0.163.0`.
-- **HTTPS:** deployed behind **Tailscale Serve** (measured with Tailscale `1.104.5`) forwarding to a private Unix socket. The PWA requires a secure browser context (`https://` or loopback).
+- **herdr:** the herdr TUI, installed separately. The version the tests pin is in `MODULE.bazel`; `herdr-core` (`hc`) is a separate product and is not supported.
+- **Agents:** Claude Code and Codex CLI (embedded and shared app-server daemon modes). The versions the real-agent tests run are pinned in `MODULE.bazel`; transcript fixtures also cover some older releases.
+- **HTTPS:** deployed behind **Tailscale Serve** forwarding to a private Unix socket. The PWA requires a secure browser context (`https://` or loopback).
 
 ### Not supported yet
 
@@ -38,7 +38,7 @@ coord --stdio    (stateless static Go binary cached per machine)
         |  local herdr Unix socket + ~/.claude / ~/.codex JSONL
         |  private agent.sock (0600, local machine only)
         v
-herdr 0.9.5  -->  PTY panes (Claude Code, Codex)
+herdr        -->  PTY panes (Claude Code, Codex)
 ```
 
 - **Browser:** Lit PWA over HTTPS and one compressed WebSocket (`/v1/ws`, subprotocol `hub.v1`). Transcripts page in bounded 64 KiB frames and cache in IndexedDB; the service worker handles Web Push and offline shell loading.
@@ -60,7 +60,7 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
 ## Quick start
 
-1. **Build with Bazel (via Bazelisk).** Bazelisk reads `.bazelversion` (`9.3.1`); no system Go, Node, npm, or C compiler is needed.
+1. **Build with Bazel (via Bazelisk).** Bazelisk reads `.bazelversion`; no system Go, Node, npm, or C compiler is needed.
 
    ```sh
    bazel build //cmd/noclip //web/lit:dist
@@ -121,7 +121,7 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
 ### Real-agent harness and manual tests
 
-`//cmd/noclip:real_agent_test` (Claude Code `2.1.330` and agent channel) and `//cmd/noclip:real_agent_codex_test` (Codex CLI `0.167.0`) run in `bazel test //...`. Each re-execs inside `/usr/bin/bwrap` with private user, mount, PID, IPC, UTS, and network namespaces, pinned herdr `0.9.5` and CLI runfiles, local loopback Go stubs for the Messages and Responses APIs, and `/usr/bin/strace` asserting no non-loopback traffic. Plain `go test ./...` skips them; they never touch host CLIs or credentials.
+`//cmd/noclip:real_agent_test` (Claude Code and the agent channel) and `//cmd/noclip:real_agent_codex_test` (Codex CLI) run in `bazel test //...`. Each re-execs inside `/usr/bin/bwrap` with private user, mount, PID, IPC, UTS, and network namespaces, the pinned herdr and agent CLIs as runfiles, local loopback Go stubs for the Messages and Responses APIs, and `/usr/bin/strace` asserting no non-loopback traffic. Plain `go test ./...` skips them; they never touch host CLIs or credentials.
 
 Opt-in tests excluded from `bazel test //...`:
 
