@@ -79,10 +79,16 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	env := []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "TERM=xterm-256color", "NOCLIP_REALAGENT_INSIDE=1"}
 	type binding struct{ key, path string }
 	binaries := []binding{{"NOCLIP_HERDR_BIN", "/opt/herdr"}, {"NOCLIP_BIN", "/opt/noclip"}}
-	switch agent {
-	case "claude":
+	if agent != "claude" && agent != "codex" && agent != "both" {
+		t.Fatalf("unknown real agent %q", agent)
+	}
+	if agent != "codex" {
 		binaries = append(binaries, binding{"NOCLIP_CLAUDE_BIN", "/opt/claude"})
-	case "codex":
+	}
+	if agent == "both" {
+		binaries = append(binaries, binding{"NOCLIP_COORD_BIN", "/opt/coord"})
+	}
+	if agent != "claude" {
 		binaries = append(binaries,
 			binding{"NOCLIP_CODEX_BIN", "/opt/codex-cli/bin/codex"},
 			binding{"NOCLIP_CODEX_CODE_MODE_HOST", "/opt/codex-cli/bin/codex-code-mode-host"},
@@ -90,8 +96,6 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 			binding{"NOCLIP_CODEX_PACKAGE", "/opt/codex-cli/codex-package.json"},
 			binding{"NOCLIP_CODEX_RG", "/opt/codex-cli/codex-path/rg"},
 			binding{"NOCLIP_CODEX_BWRAP", "/opt/codex-cli/codex-resources/bwrap"})
-	default:
-		t.Fatalf("unknown real agent %q", agent)
 	}
 	for _, item := range binaries {
 		path := testherdr.Binary(item.key)
@@ -115,8 +119,14 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	if t.Name() == "TestRealCodexAgentSocket" {
 		trace += ",getsockopt"
 	}
-	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f", "-e", trace, "-s", "0", "-o", "/evidence/network.log", "/opt/probe", "-test.run="+strings.Join(pattern, "/"), "-test.v", "-test.timeout=90s")
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	timeout := "90s"
+	capTime := 100 * time.Second
+	if agent == "both" {
+		timeout = "120s"
+		capTime = 130 * time.Second
+	}
+	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f", "-e", trace, "-s", "0", "-o", "/evidence/network.log", "/opt/probe", "-test.run="+strings.Join(pattern, "/"), "-test.v", "-test.timeout="+timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), capTime)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.Env = env

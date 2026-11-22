@@ -49,9 +49,10 @@ type responsesRequest struct {
 }
 
 type responsesReply struct {
-	text  string
-	items []map[string]any
-	slow  bool
+	text   string
+	items  []map[string]any
+	slow   bool
+	before func(context.Context) bool
 }
 
 func responsesFunction(name, id string, args any) map[string]any {
@@ -218,6 +219,10 @@ func (s *responsesStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(s.log).Encode(entry)
 	s.mu.Unlock()
 
+	if reply.before != nil && !reply.before(r.Context()) {
+		http.Error(w, "fixture gate canceled", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	sequence := 0
 	event := func(typ string, data map[string]any) {

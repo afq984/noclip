@@ -2,7 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_test")
 
-def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False):
+def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False):
     data = [":noclip", "@herdr_linux_amd64//file"]
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
@@ -20,21 +20,25 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
             label = "@codex_cli_linux_amd64//:" + path
             data.append(label)
             env[key] = "$(rootpath " + label + ")"
-    if not codex or cli_probes:
+    if not codex or cli_probes or mixed_channel:
         data.append("@claude_code_linux_amd64//:claude")
         env["NOCLIP_CLAUDE_BIN"] = "$(rootpath @claude_code_linux_amd64//:claude)"
+    if mixed_channel:
+        data.append("//cmd/coord")
+        env["NOCLIP_COORD_BIN"] = "$(rootpath //cmd/coord:coord)"
     go_test(
         name = name,
         srcs = ["integration_test.go", "real_agent_test.go", "real_agent_scenarios_test.go"] +
                (["real_agent_codex_test.go", "real_agent_responses_test.go"] if codex else []) +
                (["real_agent_channel_test.go"] if channel or cli_probes else []) +
+               (["real_agent_mixed_channel_test.go"] if mixed_channel else []) +
                (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
         embed = [":noclip_lib"],
         args = ["-test.run=" + test_pattern, "-test.v"],
         data = data,
         env = env,
         tags = ["realagent"] + (["manual"] if manual else []),
-        timeout = "long" if cli_probes else "moderate",
+        timeout = "long" if cli_probes or mixed_channel else "moderate",
         deps = [
             "//internal/coordapi",
             "//internal/hub",

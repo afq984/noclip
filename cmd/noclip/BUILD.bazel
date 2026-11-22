@@ -9,6 +9,7 @@
 # gazelle:exclude real_agent_claude_probe_test.go
 # gazelle:exclude real_agent_context_probe_test.go
 # gazelle:exclude real_agent_daemon_probe_test.go
+# gazelle:exclude real_agent_mixed_channel_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
 
@@ -67,6 +68,23 @@ real_agent_test(
     name = "real_agent_codex_test",
     codex = True,
     test_pattern = "^TestRealCodex",
+)
+
+real_agent_test(
+    name = "real_agent_mixed_channel_test",
+    channel = True,
+    codex = True,
+    mixed_channel = True,
+    test_pattern = "^TestRealMixedChannel$$",
+)
+
+real_agent_test(
+    name = "real_agent_embedded_config_probe_test",
+    channel = True,
+    codex = True,
+    manual = True,
+    mixed_channel = True,
+    test_pattern = "^TestRealCodexEmbeddedConfiguration$$",
 )
 
 real_agent_test(

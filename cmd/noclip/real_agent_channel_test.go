@@ -28,6 +28,10 @@ import (
 
 type channelFixture struct {
 	inputCalls                                              atomic.Int64
+	allowInput                                              bool
+	headless                                                bool
+	coordinator                                             string
+	helper                                                  *testherdr.Machine
 	planner, builder                                        *testherdr.Machine
 	config, launcher, agentSocket, adminSocket, state, conf string
 	hub                                                     *exec.Cmd
@@ -38,7 +42,12 @@ type channelFixture struct {
 
 func newChannelFixture(t *testing.T, suggestions bool) *channelFixture {
 	t.Helper()
-	p := testherdr.New(t)
+	return newChannelFixtureIn(t, suggestions, "/tmp")
+}
+
+func newChannelFixtureIn(t *testing.T, suggestions bool, root string) *channelFixture {
+	t.Helper()
+	p := testherdr.NewIn(t, root)
 	b := p.NewPane(t)
 	f := &channelFixture{
 		planner: p, builder: b, config: p.Home + "/.claude", launcher: p.Home + "/data_home/noclip/agent-bin/noclip",
@@ -54,7 +63,7 @@ func newChannelFixture(t *testing.T, suggestions bool) *channelFixture {
 		t.Fatalf("install hooks: %s: %v", out, err)
 	}
 	projects := map[string]any{}
-	for _, role := range []string{"planner", "builder"} {
+	for _, role := range []string{"planner", "builder", "helper"} {
 		project := p.Home + "/" + role
 		projects[project] = map[string]any{"hasTrustDialogAccepted": true, "hasCompletedProjectOnboarding": true}
 		write(t, project+"/README.txt", []byte("Isolated channel fixture.\n"), 0600)
@@ -83,11 +92,12 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	// Keep the proxy alive while earlier cleanups inspect the running hub.
+	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
 		cancel()
 		listener.Close()
-		if n := f.inputCalls.Load(); n != 0 {
+		if n := f.inputCalls.Load(); n != 0 && !f.allowInput {
 			t.Errorf("coordinator sent %d input calls", n)
 		}
 	})
@@ -133,7 +143,14 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 
 func (f *channelFixture) startHub(t *testing.T, fault bool) {
 	t.Helper()
-	f.hub = exec.Command("/opt/noclip", "serve", "--state", f.state, "--admin", f.adminSocket, "--config", f.conf)
+	args := []string{"serve", "--state", f.state, "--admin", f.adminSocket, "--config", f.conf}
+	if f.headless {
+		args = append(args, "--headless")
+	}
+	if f.coordinator != "" {
+		args = append(args, "--coord", f.coordinator)
+	}
+	f.hub = exec.Command("/opt/noclip", args...)
 	f.hub.Env = append([]string{}, f.env...)
 	if fault {
 		f.hub.Env = append(f.hub.Env, "NOCLIP_TEST_FAULT=send.after_commit")
@@ -188,12 +205,21 @@ func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler) {
 		t.Fatalf("CLI pin: %q %v", out, err)
 	}
 	m := f.planner
-	if role == "builder" {
+	switch role {
+	case "builder":
 		m = f.builder
+	case "helper":
+		m = f.helper
 	}
+	f.launchNamed(t, m, role, "claude", project, env, "--permission-mode", "default", "--allowedTools", "Bash",
+		"--model", "claude-sonnet-4-6", "--debug-file", "/evidence/"+role+"-debug.log")
+}
+
+func (f *channelFixture) launchNamed(t *testing.T, m *testherdr.Machine, role, kind, project string, env []string, args ...string) {
+	t.Helper()
 	// Start from an interactive shell with only the isolated fixture environment.
 	// herdr resolves Claude from PATH and launches it in that shell.
-	const fixturePath = "PATH=/opt:/usr/bin:/bin"
+	const fixturePath = "PATH=/opt:/opt/codex-cli/bin:/usr/bin:/bin"
 	const shellPrompt = "channel-fixture$"
 	env = append(env, fixturePath, "HERDR_PANE_ID="+m.Pane, "PS1="+shellPrompt+" ")
 	realWait(t, role+" shell", func() bool { return strings.Contains(realScreen(m), "$") })
@@ -210,15 +236,22 @@ func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler) {
 	realWait(t, role+" fixture shell", func() bool {
 		return strings.HasSuffix(strings.TrimSpace(realScreen(m)), shellPrompt)
 	})
-	debug := "/evidence/" + role + "-debug.log"
-	start := exec.CommandContext(t.Context(), "/opt/herdr", "--session", "v2", "agent", "start", role,
-		"--kind", "claude", "--pane", m.Pane, "--",
-		"--permission-mode", "default", "--allowedTools", "Bash", "--model", "claude-sonnet-4-6", "--debug-file", debug)
+	start := exec.CommandContext(t.Context(), "/opt/herdr", append([]string{"--session", "v2", "agent", "start", role,
+		"--kind", kind, "--pane", m.Pane, "--"}, args...)...)
 	start.Env = append(append([]string{}, m.Env...), fixturePath)
 	if out, err := start.CombinedOutput(); err != nil {
 		t.Fatalf("start named %s: %s: %v", role, out, err)
 	}
-	realWait(t, role+" prompt", func() bool { return strings.Contains(realScreen(m), "❯") })
+	realWait(t, role+" prompt", func() bool {
+		screen := realScreen(m)
+		if kind == "codex" {
+			if strings.Contains(screen, "Hooks need review") {
+				t.Fatalf("unexpected Codex hook trust prompt: %s", screen)
+			}
+			return strings.Contains(screen, "›") && strings.Contains(screen, "? for shortcuts")
+		}
+		return strings.Contains(screen, "❯")
+	})
 	realWait(t, role+" agent name", func() bool {
 		agents, err := m.Client.AgentList(t.Context())
 		if err == nil {
@@ -250,8 +283,13 @@ func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler) {
 
 func (f *channelFixture) manage(t *testing.T) {
 	t.Helper()
+	f.managePane(t, f.builder, f.planner)
+}
+
+func (f *channelFixture) managePane(t *testing.T, target, manager *testherdr.Machine) {
+	t.Helper()
 	cmd := func() *exec.Cmd {
-		return exec.Command("/opt/noclip", "--admin", f.adminSocket, "agents", "manage", f.builder.Terminal, "--by", f.planner.Terminal)
+		return exec.Command("/opt/noclip", "--admin", f.adminSocket, "agents", "manage", target.Terminal, "--by", manager.Terminal)
 	}
 	var out []byte
 	var err error
@@ -280,7 +318,7 @@ func bashReply(id, command string) scenarioReply {
 	return scenarioReply{blocks: []map[string]any{toolBlock(id, "Bash", map[string]any{"command": command, "description": "Run the channel fixture"})}}
 }
 
-var doorbellPattern = regexp.MustCompile(`\[hub\] [0-9]+ new messages? from`)
+var doorbellPattern = regexp.MustCompile(`\[noclip\] [0-9]+ new messages? from`)
 
 func currentContains(r scenarioRequest, pattern *regexp.Regexp) bool {
 	if len(r.Messages) == 0 {
@@ -312,6 +350,10 @@ func (f *channelFixture) stopOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for event, groups := range hooks {
+		if event == "PostToolUse" || event == "UserPromptSubmit" {
+			delete(hooks, event)
+			continue
+		}
 		for i, group := range groups {
 			var sync []json.RawMessage
 			for _, h := range group.Hooks {
@@ -489,7 +531,7 @@ func waitResult(t *testing.T, s *scenarioStub, id string, values ...string) {
 	}
 }
 
-var messageIDPattern = regexp.MustCompile(`(?m)^\[hub\] message (msg_[a-z2-7]{16}) `)
+var messageIDPattern = regexp.MustCompile(`(?m)^\[noclip\] message (msg_[a-z2-7]{16}) `)
 var traceMSPattern = regexp.MustCompile(`ms=([0-9]+)`)
 
 func agentPID(t *testing.T, m *testherdr.Machine) int {
@@ -584,7 +626,15 @@ func TestRealChannelScenarios(t *testing.T) {
 }
 
 func runChannelHandoff(t *testing.T, name string) {
+	runChannelHandoffMode(t, name, false)
+}
+
+func runChannelHandoffMode(t *testing.T, name string, headless bool) {
 	f := newChannelFixture(t, name == "ComposerPreserved")
+	f.headless = headless
+	if name == "BusyHandoff" {
+		f.stopOnly(t)
+	}
 	fault := name == "RestartAfterCommitFault"
 	restart := name == "RestartDuringWait" || fault
 	holding, release := f.builder.Home+"/holding", f.builder.Home+"/release"
@@ -628,7 +678,7 @@ func runChannelHandoff(t *testing.T, name string) {
 				return bashReply("toolu_hold", "touch "+testherdr.Quote(holding)+"; while [ ! -f "+testherdr.Quote(release)+" ]; do sleep .1; done")
 			}
 			return bashReply("toolu_hold", "sleep 20")
-		case doorbellPattern.MatchString(last) && (!strings.Contains(last, "tool_result") || restart && toolResult(r, "toolu_hold") != ""):
+		case doorbellPattern.MatchString(last) && (!strings.Contains(last, "tool_result") || strings.Contains(last, "toolu_hold")):
 			return bashReply(fmt.Sprintf("toolu_inbox_%d", n), f.launcher+" msg inbox")
 		case strings.Contains(last, "toolu_inbox_") && strings.Contains(last, "tool_result"):
 			blocks := []struct {
@@ -651,7 +701,7 @@ func runChannelHandoff(t *testing.T, name string) {
 					frame := strings.Split(block.Content, "\n")
 					hubLines := 0
 					for _, line := range frame {
-						if strings.HasPrefix(line, "[hub]") {
+						if strings.HasPrefix(line, "[noclip]") {
 							hubLines++
 						}
 					}
@@ -800,7 +850,7 @@ func runChannelHandoff(t *testing.T, name string) {
 	}
 	want := []string{"42 (run 1)"}
 	if name == "AutoReply" {
-		want = []string{"[hub] auto-reply (builder", "result: 42"}
+		want = []string{"[noclip] auto-reply (builder", "result: 42"}
 	}
 	if name == "FramingSanitization" {
 		want = append(want, "bad_body", "body_exit=2")
@@ -866,6 +916,9 @@ func floodAgentSocket(t *testing.T, path string) {
 
 func runChannelRefusal(t *testing.T, name string) {
 	f := newChannelFixture(t, false)
+	if name == "NestedAgentRefusal" {
+		f.stopOnly(t)
+	}
 	f.startHub(t, false)
 	if name == "OfflineFailOpen" {
 		f.stopHub(t, false)
