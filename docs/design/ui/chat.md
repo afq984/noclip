@@ -870,25 +870,16 @@ they don't separate them.
 The separate Chat view, as a column from 1280 px, remains my recommendation for the next
 experiment.
 
-## 7. Open questions
+## 7. Settled questions
 
-1. **Should a tagged reply (A2c) push like a chat message?** Today a turn over 1 minute pushes
-   "Finished".
-   - *Recommendation:* yes. When a turn's final text is tagged as a reply, send "‹name› replied"
-     with its first line instead of the Finished push for that turn, so one notification covers
-     both.
-2. **Keep the bodies of owner chat messages after they're read?** channel.md D6 wipes bodies at
-   read, but the owner's own chat history (and attachments) would then depend on parsing the
-   agent's tool output.
-   - *Recommendation:* keep owner-thread bodies and attachments for as long as the transcript
-     they belong to (30 days for blobs), and keep wiping agent↔agent bodies.
-3. **Offer "Yes, don't ask again" from hook approvals?** channel.md L1 says never.
-   - *Recommendation:* keep it that way for now. The card shows only Yes and No, and "always"
-     stays a deliberate step in Screen. Revisit when grants (L2) exist.
-4. **Attachments with chat off?** The hub could upload the file and type its path into the
-   terminal.
-   - *Recommendation:* outside v1. It is a second delivery path with its own failure
-     modes, and turning chat on is one switch.
-5. **Should plain chat messages push by default?**
-   - *Recommendation:* yes, with their own "Chat messages" switch. An agent's report is usually
-     why the owner looks, and bursts collapse into one notification per agent.
+1. **A tagged reply (A2c) pushes like a chat message.** When a turn's final text is tagged as a
+   reply, the push reads "‹name› replied" with its first line and replaces that turn's Finished
+   push, so one notification covers both.
+2. **Owner chat bodies and attachments are kept** until the owner deletes them (channel-v2.md);
+   agent↔agent bodies are still wiped at read.
+3. **No "Yes, don't ask again" from hook approvals.** The card shows Yes and No; "always" stays a
+   deliberate step in Screen. Revisit when grants exist.
+4. **No attachments while chat is off.** That would be a second delivery path with its own failure
+   modes, and turning chat on is one switch.
+5. **Plain chat messages push by default,** with their own "Chat messages" switch. Bursts collapse
+   into one notification per agent.
