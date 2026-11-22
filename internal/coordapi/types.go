@@ -99,9 +99,18 @@ type CFrame struct {
 	Analysis    Analysis `json:"analysis"`
 }
 type Conversation struct {
-	Key   string   `json:"key,omitempty"`
-	After *string  `json:"after"`
-	Allow []string `json:"allow,omitempty"`
+	Key      string            `json:"key,omitempty"`
+	After    *string           `json:"after"`
+	Receipts []PromptReceipt   `json:"receipts,omitempty"`
+	Allow    []PromptAllowance `json:"allow,omitempty"`
+}
+type PromptReceipt struct {
+	PromptSha
+	Own bool `json:"own"`
+}
+type PromptAllowance struct {
+	After *string `json:"after"`
+	Sha   string  `json:"sha"`
 }
 type DialogAim struct {
 	BlockSeq uint64 `json:"blockSeq"`

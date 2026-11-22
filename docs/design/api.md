@@ -466,7 +466,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 
 ```json
 {"t":"conv.page","re":"7","m":"devbox","key":"claude/0b5f…","stream":{"key":"…","gen":"…","pv":"…","rv":"…"},
- "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","cursor":"c2:…","fromStart":false,
+ "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","previousPrompt":"18734:0","cursor":"c2:…","fromStart":false,
  "more":false,"reset":{"reason":"rewritten"}}
 {"t":"conv.events","m":"devbox","key":"…","events":[…],"cursor":"c2:…","agents":{…},"liveness":{…}}
 {"t":"conv.moved","m":"devbox","key":"claude/old","to":"claude/new"}
@@ -495,6 +495,11 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   The client prepends these events while retaining its latest live cursor, and
   merges agent maps across pages. Agent maps contain only calls referenced on a page;
   type/description previews are capped at 80/160 characters.
+- **Prompt anchor:** a prompt-free tail or reset page includes `previousPrompt` when
+  an earlier prompt exists. It is the latest prompt ID before `start` in the same
+  file snapshot. The client keeps this ID alongside its events and uses the
+  newest of the two sources. Earlier pages and watch updates can advance this
+  knowledge. A reset or new stream generation discards the old anchor.
 - **Oversized rows:** previews are deterministic across paging directions. Rows over
   40 KiB (events plus referenced agents) shorten body previews to 512, 128, then zero
   bytes and replace diff hunks with existing `More` handles. Original redacted bodies
@@ -585,8 +590,9 @@ wizard step. Store it in `sends.text`, never `keys`; wipe it on every final outc
 `text_sha`. Wrapped field contents (`options[].hint`) are shown alongside the label.
 
 **Aim fields.**
-- **`lastPrompt`:** the id of the newest `user{source:"prompt"}` event the client holds for the
-  stream (`te §1.3.4`). `null` means the stream had no prompt yet.
+- **`lastPrompt`:** the newest prompt ID the client knows for the stream, from
+  `user{source:"prompt"}` events or `previousPrompt` in a conversation page.
+  `null` means the client has neither.
 - **`aim.dialog` on `text`:** the Ask on screen when the user tapped Send.
 - **`aim.confirmMoved` on `text`:** set to `true` after the owner taps **Send anyway** on a
   `conversation_moved` refusal. Use a fresh `rid` for the same text and stream, re-aiming at
@@ -726,13 +732,19 @@ and bumps `version`. A zero row count means a race was lost, and the attempt is 
    waits for the turn its predecessor started to end (ux §5.2). After a refusal, the next head is
    tried at once.
 6. **Allow list for `conversation_moved`.**
-   - **What it holds:** the `text_sha` of this device's own `text` sends to the same `(m, conv)`
-     with outcome `delivered`, `unconfirmed` or `unknown`, accepted within 24 h. At most 32, oldest
-     first, **duplicates kept**.
-   - **How it matches:** the coordinator matches one-to-one: each entry consumes one prompt. So
-     another device's identical "yes" isn't excused by ours.
-   - **Attribution:** `detail.from` names devices by matching the offending shas against all
-     devices' sends. A sha that matches nothing is `"terminal"`.
+   - **Receipts:** up to 32 retained `text` receipts in the same `(m, conv)` with
+     `prompt_id` after the requested anchor. Each carries the ID, SHA, and whether
+     it belongs to the requesting device. A matching receipt resolves that prompt
+     before any hash fallback applies. Only an own receipt allows it.
+   - **Fallback:** separately, up to 32 of this device's most recent `text` sends in
+     the same conversation with outcome `delivered`, `unconfirmed`, or `unknown` and
+     no prompt ID, accepted within 24 h. Their captured anchors must be at or
+     after the requested anchor, with `null` ordered before any prompt. The hub
+     excludes sends whose verification says `not_found`. Each SHA can match one
+     otherwise unclaimed prompt strictly after that send's captured anchor.
+   - **Attribution:** `detail.from` prefers the offending prompt's receipt when
+     available, then uses receiptless send hashes. An unmatched prompt is attributed
+     to `"terminal"`.
 
 **Presence.** `{"t":"presence","m"?,"term"?,"view"?,"visible":bool,"active":bool}`. `m` and `term`
 are omitted when no conversation is on screen. `active` means a tap, scroll or key in the last
@@ -1209,7 +1221,9 @@ CFrame = {"terminal":"t7","hash":"…","stable":"…","dialogExact":"…"|"","sc
 
 ```json
 {"terminal":"t7","sendId":"s4411","op":"text"|"ask"|"keys"|"raw"|"interrupt","agent":"claude",
- "conv":{"key":"claude/0b5f…","after":"18734:0"|null,"allow":["<textSha hex>",…]},
+ "conv":{"key":"claude/0b5f…","after":"18734:0"|null,
+         "receipts":[{"id":"19200:0","sha":"<textSha hex>","own":true},…],
+         "allow":[{"after":"18734:0"|null,"sha":"<textSha hex>"},…]},
  "dialog":{"blockSeq":41,"hash":"…"},"exact":"…","stable":"…",
  "text":"…","confirmMoved":true,"submit":true,"keys":["Down"],"count":3,"option":"2"}
 ```
@@ -1236,7 +1250,7 @@ stale hub can't interleave typing.
 
    | op | Checks in order → refusal |
    |---|---|
-   | `text` | `conv.key` ≠ the live discovered key → `session_changed`. `status == working` → **`busy`**, with `completionSeq`. A dialog on screen → `dialog_open`. No input box → `screen_changed`; a non-empty one → `input_busy`. Prompts after `conv.after` (from `PromptShas`, below) that aren't matched one-to-one by `allow` → `conversation_moved{prompts:[{id,sha}], latest}`, which also applies to more than 16 of them. A confirmed retry skips this check and still uses the pre-send prompts to distinguish an echo from an older prompt. |
+   | `text` | `conv.key` ≠ the live discovered key → `session_changed`. `status == working` → **`busy`**, with `completionSeq`. A dialog on screen → `dialog_open`. No input box → `screen_changed`; a non-empty one → `input_busy`. A missing anchor, more than 16 prompts after `conv.after`, or a later prompt left unmatched by `receipts` and `allow` (§2.6) → `conversation_moved`. When available, details include the offending prompts and the latest prompt ID. A confirmed retry skips this check and still uses the pre-send prompts to distinguish an echo from an older prompt. |
    | `ask` | no dialog → `dialog_gone`. `stateSeq ≠ blockSeq` or `Dialog.Hash ≠ hash` → `dialog_changed`. Option `n` absent → `dialog_changed`. `NeedsText` requires text, Claude and a parsed single-choice question; all other field kinds → `not_supported`. Text on an ordinary option → `not_supported`. |
    | `keys` | with `exact`: no dialog, or `Dialog.Exact ≠ exact` → `screen_changed`. With `stable`: a dialog → `dialog_open`; `Analysis.Stable ≠ stable` → `screen_changed`. |
    | `raw` | a dialog → `dialog_open`. `Analysis.Stable ≠ stable` → `screen_changed`. |

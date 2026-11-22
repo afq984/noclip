@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
@@ -28,6 +29,12 @@ func number(s string) (int64, error) {
 	return n, nil
 }
 func (p EventID) String() string { return fmt.Sprintf("%d:%d", p.Off, p.N) }
+func (p EventID) Compare(other EventID) int {
+	if p.Off != other.Off {
+		return cmp.Compare(p.Off, other.Off)
+	}
+	return cmp.Compare(p.N, other.N)
+}
 func ParseID(s string) (EventID, error) {
 	a := strings.Split(s, ":")
 	if len(a) != 2 {

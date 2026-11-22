@@ -28,9 +28,18 @@ import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
-export const lastPrompt = (events: TranscriptEvent[]): EventID | null =>
-  events.findLast((e) => e.kind === "user" && e.source === "prompt")?.id ??
-  null;
+export function lastPrompt(
+  events: TranscriptEvent[],
+  previousPrompt?: EventID,
+): EventID | null {
+  const visible = events.findLast(
+    (e) => e.kind === "user" && e.source === "prompt",
+  )?.id;
+  return latestEventID(visible, previousPrompt) ?? null;
+}
+function latestEventID(a?: EventID, b?: EventID): EventID | undefined {
+  return a && (!b || compareEventIDs(a, b) > 0) ? a : b;
+}
 function compareEventIDs(a: EventID, b: EventID): number {
   const [aOff, aIndex] = a.split(":").map(BigInt);
   const [bOff, bIndex] = b.split(":").map(BigInt);
@@ -404,6 +413,9 @@ export class HubStore extends HubState {
               : m.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
+          previousPrompt: replace
+            ? m.previousPrompt
+            : latestEventID(previous?.previousPrompt, m.previousPrompt),
           agents: replace
             ? (m.agents ?? {})
             : { ...previous?.agents, ...m.agents },
@@ -759,7 +771,10 @@ export class HubStore extends HubState {
         kind: "text",
         aim: {
           conv: this.key,
-          lastPrompt: lastPrompt(this.page?.events ?? []),
+          lastPrompt: lastPrompt(
+            this.page?.events ?? [],
+            this.page?.previousPrompt,
+          ),
           dialog: a.ask?.id ?? null,
         },
         payload: { text },

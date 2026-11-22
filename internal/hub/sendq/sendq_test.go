@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/hubtest"
@@ -134,6 +136,62 @@ func TestConversationConfirmationReachesCoordinator(t *testing.T) {
 	delivered := wait(t, f, f.device, retry.RID, "done")
 	if delivered.Outcome != "delivered" || f.f.Count("input.send") != 2 {
 		t.Fatal(delivered)
+	}
+}
+
+func TestOwnReceiptSurvivesNewerReceiptlessSends(t *testing.T) {
+	f := setup(t, "idle")
+	anchor := "100:1"
+	now := time.Now()
+	n := 0
+	insert := func(device, text, aim string, promptID any, outcome, detail string, accepted time.Time) {
+		t.Helper()
+		n++
+		sha, err := hex.DecodeString(coordapi.TextSha(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.s.DB.Exec(`INSERT INTO sends
+			(device_id,rid,req_sha,machine,terminal,conv_key,kind,aim,text_sha,state,outcome,detail,prompt_id,client_at,accepted_at,version)
+			VALUES(?,?,'','local','t1','claude/session','text',json_object('lastPrompt',?),?,'done',?,?,?,0,?,0)`,
+			device, fmt.Sprintf("history-%03d", n), aim, sha, outcome, detail, promptID, accepted.UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(f.device, "our older prompt", "0:0", "145:0", "delivered", "{}", now.Add(-48*time.Hour))
+	insert(f.other, "external receipt", anchor, "210:0", "delivered", "{}", now.Add(-time.Hour))
+	insert(f.device, "the anchor", "0:0", anchor, "delivered", "{}", now.Add(-time.Hour))
+	insert(f.device, "older anchor unknown", "100:0", nil, "unknown", "{}", now)
+	insert(f.device, "verified absent", anchor, nil, "unknown", `{"verification":"not_found"}`, now)
+	insert(f.other, "other device unknown", anchor, nil, "unknown", "{}", now)
+	for i := 0; i < 40; i++ {
+		insert(f.device, fmt.Sprintf("missing %d", i), anchor, nil, "unconfirmed", "{}", now.Add(-time.Second))
+	}
+	got := make(chan *coordapi.Conversation, 1)
+	f.f.Handler = func(_ context.Context, _ string, params, result any) error {
+		got <- params.(coordapi.SendParams).Conv
+		return hubtest.Put(result, coordapi.SendResult{Outcome: "delivered"})
+	}
+	r := request("after-many-sends")
+	r.Aim["lastPrompt"] = anchor
+	submit(t, f, f.device, r)
+	wait(t, f, f.device, r.RID, "done")
+	conv := <-got
+	if len(conv.Receipts) != 2 {
+		t.Fatalf("expected two receipts after the anchor: %+v", conv.Receipts)
+	}
+	want := coordapi.PromptReceipt{PromptSha: coordapi.PromptSha{ID: "145:0", Sha: coordapi.TextSha("our older prompt")}, Own: true}
+	if conv.Receipts[1] != want || conv.Receipts[0].ID != "210:0" || conv.Receipts[0].Own {
+		t.Fatalf("receipt ownership lost: %+v", conv.Receipts)
+	}
+	if len(conv.Allow) != 32 {
+		t.Fatalf("fallback bound: got %d entries", len(conv.Allow))
+	}
+	for i, allow := range conv.Allow {
+		if allow.After == nil || *allow.After != anchor || allow.Sha != coordapi.TextSha(fmt.Sprintf("missing %d", 39-i)) {
+			t.Fatalf("unexpected fallback %d: %+v", i, allow)
+		}
 	}
 }
 

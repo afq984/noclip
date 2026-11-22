@@ -6,9 +6,29 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
 var ErrPromptAnchor = errors.New("prompt anchor unavailable")
+
+func (s Service) previousPrompt(r *jsonl.Reader, before int64) (string, error) {
+	s.Redactor = transcript.Identity{}
+	s.promptHash = true
+	for before > 0 {
+		row, ok, err := r.Prev(before)
+		if err != nil || !ok {
+			return "", err
+		}
+		before = row.Off
+		events := s.row(row)
+		for i := len(events) - 1; i >= 0; i-- {
+			if ev := events[i]; ev.User != nil && ev.User.Source == "prompt" {
+				return ev.ID.String(), nil
+			}
+		}
+	}
+	return "", nil
+}
 
 // PromptShas reads complete, unredacted parser events, before display clipping.
 // after is an event ID, not a byte cursor; a missing anchor fails closed.
@@ -64,7 +84,7 @@ func (s Service) PromptShas(ctx context.Context, after *string) ([]coordapi.Prom
 				found = true
 				continue
 			}
-			if after != nil && (ev.ID.Off < anchor.Off || ev.ID.Off == anchor.Off && ev.ID.N <= anchor.N) {
+			if after != nil && ev.ID.Compare(anchor) <= 0 {
 				continue
 			}
 			out = append(out, coordapi.PromptSha{ID: ev.ID.String(), Sha: coordapi.TextSha(ev.User.Text)})

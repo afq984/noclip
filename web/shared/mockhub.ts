@@ -473,6 +473,9 @@ export class MockHub {
             (e) =>
               Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
           );
+        const previousPrompt = events.findLast(
+          (e) => e.kind === "user" && e.source === "prompt",
+        )?.id;
         if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
           events = events.slice(-this.pageRows);
         const start = this.pageRows && events.length
@@ -486,6 +489,12 @@ export class MockHub {
           t: "conv.page",
           re,
           events: clone(events),
+          previousPrompt:
+            q.t === "conv.open" &&
+            !q.cursor &&
+            !events.some((e) => e.kind === "user" && e.source === "prompt")
+              ? previousPrompt
+              : undefined,
         });
         break;
       }

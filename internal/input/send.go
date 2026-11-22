@@ -169,9 +169,9 @@ func (s Service) Send(ctx context.Context, p coordapi.SendParams) (coordapi.Send
 				}
 				return result("refused", "conversation_moved"), nil
 			}
-			if promptsMoved(ps, p.Conv.Allow) {
+			if moved := movedPrompts(ps, p.Conv); len(moved) > 0 {
 				r := result("refused", "conversation_moved")
-				r.Detail = map[string]any{"prompts": ps, "latest": ps[len(ps)-1].ID}
+				r.Detail = map[string]any{"prompts": moved, "latest": ps[len(ps)-1].ID}
 				return r, nil
 			}
 		}
@@ -691,21 +691,50 @@ func (s Service) Verify(ctx context.Context, p coordapi.VerifyParams) (coordapi.
 	return coordapi.VerifyResult{}, nil
 }
 
-func promptsMoved(ps []coordapi.PromptSha, allowed []string) bool {
+func movedPrompts(ps []coordapi.PromptSha, conv *coordapi.Conversation) []coordapi.PromptSha {
 	if len(ps) > 16 {
-		return true
+		return ps
 	}
-	allow := map[string]int{}
-	for _, sha := range allowed {
-		allow[sha]++
+	known := make(map[coordapi.PromptSha]bool, len(conv.Receipts))
+	for _, receipt := range conv.Receipts {
+		own, exists := known[receipt.PromptSha]
+		known[receipt.PromptSha] = receipt.Own && (!exists || own)
 	}
-	for _, pr := range ps {
-		if allow[pr.Sha] == 0 {
-			return true
+	allow := make(map[string][]transcript.EventID)
+	for _, entry := range conv.Allow {
+		anchor := transcript.EventID{Off: -1}
+		if entry.After != nil {
+			var err error
+			anchor, err = transcript.ParseID(*entry.After)
+			if err != nil {
+				continue
+			}
 		}
-		allow[pr.Sha]--
+		allow[entry.Sha] = append(allow[entry.Sha], anchor)
 	}
-	return false
+	var moved []coordapi.PromptSha
+	for _, pr := range ps {
+		if own, exists := known[pr]; exists {
+			if !own {
+				moved = append(moved, pr)
+			}
+			continue
+		}
+		id, _ := transcript.ParseID(pr.ID)
+		anchors := allow[pr.Sha]
+		matched := false
+		for i, anchor := range anchors {
+			if id.Compare(anchor) > 0 {
+				allow[pr.Sha] = append(anchors[:i], anchors[i+1:]...)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			moved = append(moved, pr)
+		}
+	}
+	return moved
 }
 
 func pasteText(text string, p screen.Profile) string {

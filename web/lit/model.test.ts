@@ -371,6 +371,32 @@ test("earlier pages retain the live cursor and merge scoped agent metadata", asy
   assert.deepEqual(model.page!.events, fixtures.claude.events);
 });
 
+test("a prompt-free tail supplies the composer anchor across earlier pages", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.pageRows = 1;
+  const model = new HubStore();
+  model.route = "/a/local/claude";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  const anchor = lastPrompt(fixtures.claude.events);
+  assert.ok(anchor);
+  assert.equal(lastPrompt(model.page!.events), null);
+  assert.equal(model.page!.previousPrompt, anchor);
+  model.setDraft("send from a partial turn");
+  await model.compose();
+  await settle();
+  const send = hub.inspect().sends[0]!;
+  assert.equal(
+    send.request.kind === "text" && send.request.aim.lastPrompt,
+    anchor,
+  );
+  assert.equal(send.state.state === "done" && send.state.outcome, "delivered");
+  model.earlier();
+  await settle();
+  assert.equal(model.page!.previousPrompt, anchor);
+});
+
 test("read errors use recovery sentences and failed text fetches can retry", async (t) => {
   const { model } = await setup(t);
   model.fetchMore("missing-handle");

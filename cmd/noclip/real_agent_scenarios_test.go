@@ -603,17 +603,124 @@ func TestRealAgentTaskNotification(t *testing.T) {
 	}
 }
 
+func TestRealAgentHiddenPromptAnchor(t *testing.T) {
+	t.Run("accepts", func(t *testing.T) { realHiddenPromptAnchor(t, false) })
+	t.Run("refusesTerminalPrompt", func(t *testing.T) { realHiddenPromptAnchor(t, true) })
+}
+
+func realHiddenPromptAnchor(t *testing.T, terminalPrompt bool) {
+	t.Helper()
+	if !scenarioStart(t) {
+		return
+	}
+	const finished = "Finished the long fixture turn."
+	const phoneText = "Phone reply to the long fixture turn"
+	const terminalText = "Terminal reply during the long fixture turn"
+	replies := []scenarioReply{
+		{},
+		{blocks: []map[string]any{toolBlock("anchor-bash", "Bash", map[string]any{
+			"command":     "touch bash-started; for i in $(seq 1 250); do test -f release-bash && exit 0; sleep 0.1; done; exit 1",
+			"description": "Wait for the phone fixture",
+			"timeout":     30000,
+		})}},
+		textReply(finished),
+	}
+	if !terminalPrompt {
+		replies = append(replies, textReply("The phone reply arrived."))
+	}
+	s := newScenarioStub(t, replies...)
+	m, _ := startRealAgentWith(t, s, false, "", func(_ *testherdr.Machine, settings map[string]any) {
+		settings["permissions"] = map[string]any{"allow": []string{"Bash"}}
+	})
+	const reads = 24
+	s.replies[0] = realReadReply(t, m, reads)
+	realPrompt(t, m, "Start the long fixture turn")
+	realWait(t, "Bash running after the reads", func() bool {
+		_, err := os.Stat(m.Home + "/project/bash-started")
+		return err == nil && len(s.results()) >= reads
+	})
+	m.Report(t, "claude", "working")
+	p := connectRealPhone(t, m, "http://127.0.0.1:4270")
+	k := "local/" + m.Terminal
+	p.until(t, func() bool { return p.agents[k].Conv != nil && p.agents[k].Status == "working" })
+	key := p.agents[k].Conv.Key
+	p.send(t, map[string]any{"t": "conv.open", "m": "local", "key": key, "budget": map[string]int{"bytes": 20 << 10}})
+	p.until(t, func() bool { return p.last["conv.page"] != nil })
+	page := p.last["conv.page"]
+	events := value[[]transcript.Event](page, "events")
+	if len(events) == 0 || value[bool](page, "fromStart") {
+		t.Fatal("the phone must load a nonempty partial tail")
+	}
+	for _, ev := range events {
+		if ev.User != nil && ev.User.Source == "prompt" {
+			t.Fatal("the phone's tail must omit the turn's initial prompt")
+		}
+	}
+	last := value[string](page, "previousPrompt")
+	id, err := transcript.ParseID(last)
+	if err != nil || id.Off >= value[transcript.Pos](page, "start").Off {
+		t.Fatalf("expected a prompt ID before the loaded tail, got %q", last)
+	}
+	if terminalPrompt {
+		realPrompt(t, m, terminalText)
+		realWait(t, "Claude queued the terminal prompt during Bash", func() bool {
+			screen := realScreen(m)
+			return strings.Contains(screen, terminalText) && strings.Contains(screen, "queued")
+		})
+	}
+	const rid = "real-hidden-anchor"
+	p.send(t, map[string]any{"t": "send", "rid": rid, "m": "local", "term": m.Terminal, "kind": "text", "aim": map[string]any{"conv": key, "lastPrompt": last, "dialog": nil}, "payload": map[string]any{"text": phoneText}})
+	p.until(t, func() bool { return value[string](p.sends[rid], "state") == "queued" })
+	write(t, m.Home+"/project/release-bash", nil, 0600)
+	realWait(t, "long fixture turn finished", func() bool {
+		screen := realScreen(m)
+		return strings.Contains(screen, finished) && !strings.Contains(screen, "esc to interrupt")
+	})
+	m.Report(t, "claude", "idle")
+	p.until(t, func() bool { return value[string](p.sends[rid], "state") == "done" })
+	result := p.sends[rid]
+	if !terminalPrompt {
+		if value[string](result, "outcome") != "delivered" {
+			t.Fatalf("send from the prompt-free tail: %s", mustJSON(result))
+		}
+		realWait(t, "phone reply finished", func() bool { return strings.Contains(realScreen(m), "The phone reply arrived.") })
+		return
+	}
+	if value[string](result, "reason") != "conversation_moved" {
+		t.Fatalf("terminal prompt must invalidate the earlier aim: %s", mustJSON(result))
+	}
+	detail := value[map[string]json.RawMessage](result, "detail")
+	latest := phonePromptByKey(t, p, key)
+	if value[int](detail, "prompts") != 1 || value[string](detail, "latest") != latest {
+		t.Fatalf("expected refusal for the single new prompt: %s", mustJSON(result))
+	}
+	for _, ev := range value[[]transcript.Event](p.last["conv.page"], "events") {
+		if ev.ID.String() == latest && ev.User != nil && ev.User.Text == terminalText {
+			return
+		}
+	}
+	t.Fatal("refusal did not identify the terminal prompt")
+}
+
+func realReadReply(t *testing.T, m *testherdr.Machine, count int) scenarioReply {
+	t.Helper()
+	path := m.Home + "/project/large.txt"
+	text := strings.Repeat("Imaginary transcript payload: abcdefghijklmnopqrstuvwxyz 0123456789.\n", 96)
+	write(t, path, []byte(text), 0600)
+	reply := scenarioReply{}
+	for i := 0; i < count; i++ {
+		reply.blocks = append(reply.blocks, toolBlock(fmt.Sprintf("read-%02d", i), "Read", map[string]any{"file_path": path}))
+	}
+	return reply
+}
+
 func TestRealAgentLongTurn(t *testing.T) {
 	if !scenarioStart(t) {
 		return
 	}
 	s := newScenarioStub(t, scenarioReply{}, textReply("All sixty reads finished."))
 	m, _ := startRealAgent(t, s, false)
-	large := strings.Repeat("Imaginary transcript payload: abcdefghijklmnopqrstuvwxyz 0123456789.\n", 96)
-	write(t, m.Home+"/project/large.txt", []byte(large), 0600)
-	for i := 0; i < 60; i++ {
-		s.replies[0].blocks = append(s.replies[0].blocks, toolBlock(fmt.Sprintf("read-%02d", i), "Read", map[string]any{"file_path": m.Home + "/project/large.txt"}))
-	}
+	s.replies[0] = realReadReply(t, m, 60)
 	realPrompt(t, m, "Perform the sixty large fixture reads")
 	realWait(t, "sixty real tool results", func() bool { return len(s.results()) == 60 })
 	for id, result := range s.results() {

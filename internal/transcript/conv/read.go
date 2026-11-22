@@ -8,6 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
+	"math"
 	"os"
 )
 
@@ -30,15 +31,16 @@ type AgentInfo struct {
 	Desc    string `json:"desc,omitempty"`
 }
 type Reply struct {
-	Stream    Stream               `json:"stream"`
-	Liveness  Liveness             `json:"liveness"`
-	Events    []transcript.Event   `json:"events"`
-	Agents    map[string]AgentInfo `json:"agents,omitzero"`
-	Start     transcript.Pos       `json:"start"`
-	Cursor    transcript.Cursor    `json:"cursor"`
-	FromStart bool                 `json:"fromStart"`
-	More      bool                 `json:"more"`
-	Reset     *Reset               `json:"reset,omitempty"`
+	Stream         Stream               `json:"stream"`
+	Liveness       Liveness             `json:"liveness"`
+	Events         []transcript.Event   `json:"events"`
+	Agents         map[string]AgentInfo `json:"agents,omitzero"`
+	PreviousPrompt string               `json:"previousPrompt,omitempty"`
+	Start          transcript.Pos       `json:"start"`
+	Cursor         transcript.Cursor    `json:"cursor"`
+	FromStart      bool                 `json:"fromStart"`
+	More           bool                 `json:"more"`
+	Reset          *Reset               `json:"reset,omitempty"`
 }
 type Budget struct {
 	Bytes int `json:"bytes"`
@@ -120,7 +122,7 @@ func (s Service) Tail(b Budget) (Reply, error) {
 		return Reply{}, e
 	}
 	defer r.Close()
-	return s.backward(r, r.End, b)
+	return s.backward(r, r.End, b, true)
 }
 func (s Service) Before(p transcript.Pos, b Budget) (Reply, error) {
 	r, e := s.open()
@@ -134,9 +136,9 @@ func (s Service) Before(p transcript.Pos, b Budget) (Reply, error) {
 	if p.Off < 0 || p.Off > r.End || !r.IsBoundary(p.Off) {
 		return Reply{}, fmt.Errorf("position outside complete file")
 	}
-	return s.backward(r, p.Off, b)
+	return s.backward(r, p.Off, b, false)
 }
-func (s Service) backward(r *jsonl.Reader, end int64, b Budget) (Reply, error) {
+func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Reply, error) {
 	b = b.defaults()
 	out := s.base(r)
 	out.Cursor = s.cursor(r, end)
@@ -144,6 +146,10 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget) (Reply, error) {
 	out.FromStart = end == 0
 	// Reserve the largest reset reason even on ordinary pages. Since may add it.
 	out.Reset = &Reset{"truncated"}
+	if anchor {
+		// Reserve space for an off-page prompt ID in the same frame budget.
+		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
+	}
 	pos, turns := end, 0
 	agents := s.agents()
 	for pos > 0 {
@@ -180,6 +186,12 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget) (Reply, error) {
 		}
 	}
 	out.Reset = nil
+	out.PreviousPrompt = ""
+	if anchor && turns == 0 {
+		var err error
+		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
+		return out, err
+	}
 	return out, nil
 }
 
@@ -211,7 +223,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 		}
 	}
 	if reason != "" {
-		out, e = s.backward(r, r.End, b)
+		out, e = s.backward(r, r.End, b, true)
 		out.Reset = &Reset{reason}
 		return out, e
 	}

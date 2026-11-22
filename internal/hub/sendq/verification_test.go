@@ -162,17 +162,17 @@ func TestUnknownSHAAllowListIsUnchanged(t *testing.T) {
 	f := setup(t, "idle")
 	r := unknownSend(t, f, "allow-orphan")
 	s, _ := f.q.Query(ctx, f.device, r.RID)
-	var got []string
+	got := make(chan []coordapi.PromptAllowance, 1)
 	f.f.Handler = func(_ context.Context, _ string, p, out any) error {
-		got = p.(coordapi.SendParams).Conv.Allow
+		got <- p.(coordapi.SendParams).Conv.Allow
 		return hubtest.Put(out, coordapi.SendResult{Outcome: "delivered"})
 	}
 	next := request("different-text")
 	next.Payload["text"] = "a genuinely different message"
 	submit(t, f, f.device, next)
 	wait(t, f, f.device, next.RID, "done")
-	if len(got) != 1 || got[0] != hex.EncodeToString(s.TextSHA) {
-		t.Fatal("unknown SHA removed from allow", got)
+	if allow := <-got; len(allow) != 1 || allow[0].Sha != hex.EncodeToString(s.TextSHA) || allow[0].After != nil {
+		t.Fatal("unknown SHA removed from allow", allow)
 	}
 }
 func TestVerifyCancellationAndLateReplyPreserveResults(t *testing.T) {

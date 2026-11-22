@@ -211,6 +211,7 @@ export interface Page {
   liveness: Liveness;
   events: TranscriptEvent[];
   agents?: Record<string, AgentInfo>;
+  previousPrompt?: EventID | undefined;
   start: Pos;
   cursor: Cursor;
   fromStart: boolean;

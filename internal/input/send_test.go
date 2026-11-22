@@ -138,13 +138,13 @@ func TestRefusalsNeverType(t *testing.T) {
 				n := 1
 				if name == "duplicate_allow" {
 					n = 2
-					p.Conv.Allow = []string{coordapi.TextSha("external prompt")}
+					p.Conv.Allow = []coordapi.PromptAllowance{{Sha: coordapi.TextSha("external prompt")}}
 				}
 				if name == "too_many" {
 					n = 17
-					p.Conv.Allow = make([]string, n)
+					p.Conv.Allow = make([]coordapi.PromptAllowance, n)
 					for i := range p.Conv.Allow {
-						p.Conv.Allow[i] = coordapi.TextSha("external prompt")
+						p.Conv.Allow[i].Sha = coordapi.TextSha("external prompt")
 					}
 				}
 				os.WriteFile(path, []byte(strings.Repeat(row, n)), 0600)
@@ -274,6 +274,47 @@ func TestTextAfterTaskNotification(t *testing.T) {
 		t.Fatalf("non-prompt matched a send: %+v, %v", verified, err)
 	}
 	assertTextDelivered(t, s, b, path, p, prefix)
+}
+
+func TestMovedPromptsSeparatesReceiptsFromHashFallback(t *testing.T) {
+	sha := coordapi.TextSha("same prompt text")
+	first := coordapi.PromptSha{ID: "90:0", Sha: sha}
+	second := coordapi.PromptSha{ID: "100:0", Sha: sha}
+	third := coordapi.PromptSha{ID: "101:0", Sha: sha}
+	after := first.ID
+	allow := coordapi.PromptAllowance{After: &after, Sha: sha}
+	for _, tc := range []struct {
+		name     string
+		receipts []coordapi.PromptReceipt
+		allow    []coordapi.PromptAllowance
+		want     []coordapi.PromptSha
+	}{
+		{
+			name:     "own receipt matches one exact prompt",
+			receipts: []coordapi.PromptReceipt{{PromptSha: first, Own: true}},
+			allow:    []coordapi.PromptAllowance{allow},
+			want:     []coordapi.PromptSha{third},
+		},
+		{
+			name:     "foreign receipt takes precedence over matching hash",
+			receipts: []coordapi.PromptReceipt{{PromptSha: second}},
+			allow:    []coordapi.PromptAllowance{allow},
+			want:     []coordapi.PromptSha{first, second},
+		},
+		{
+			name:     "a receipt also checks the hash",
+			receipts: []coordapi.PromptReceipt{{PromptSha: coordapi.PromptSha{ID: first.ID, Sha: coordapi.TextSha("different text")}, Own: true}},
+			want:     []coordapi.PromptSha{first, second, third},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conv := &coordapi.Conversation{Receipts: tc.receipts, Allow: tc.allow}
+			got := movedPrompts([]coordapi.PromptSha{first, second, third}, conv)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("moved prompts = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestConfirmedTextAfterConversationMoved(t *testing.T) {
@@ -462,7 +503,7 @@ func TestOldMatchingPromptDoesNotConfirm(t *testing.T) {
 	p := params("text")
 	row := `{"type":"user","message":{"content":"hello"}}` + "\n"
 	os.WriteFile(path, []byte(row), 0600)
-	p.Conv.Allow = []string{coordapi.TextSha("hello")}
+	p.Conv.Allow = []coordapi.PromptAllowance{{Sha: coordapi.TextSha("hello")}}
 	b.onText = func(context.Context, string) error { b.ansi = box("hello"); return nil }
 	b.onKeys = func(context.Context, []string) error { b.ansi = box(""); return nil }
 	out, e := s.Send(context.Background(), p)

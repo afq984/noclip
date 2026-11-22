@@ -181,6 +181,15 @@ func TestTailByteBudgetMayStartMidTurn(tst *testing.T) {
 	if e != nil || len(page.Events) != 1 || page.Events[0].Text == nil || page.FromStart || page.Start.Off == 0 {
 		tst.Fatal(page, e)
 	}
+	if page.PreviousPrompt != "0:0" {
+		tst.Fatalf("off-page prompt = %q", page.PreviousPrompt)
+	}
+	c := page.Cursor
+	c.PV = "old"
+	reset, err := (Service{Path: p, Key: "fixture"}).Since(c, Budget{Bytes: 1})
+	if err != nil || reset.Reset == nil || reset.PreviousPrompt != page.PreviousPrompt {
+		tst.Fatal(reset, err)
+	}
 }
 func TestQuietResultAndDiffFetch(tst *testing.T) {
 	p := "../testdata/synthetic/codex/code-mode.jsonl"

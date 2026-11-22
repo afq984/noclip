@@ -13,6 +13,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/transcript"
 	"regexp"
 	"strings"
 	"sync"
@@ -722,7 +723,10 @@ func (q *Queue) step(l *lane) {
 		params.Submit = payload.Submit
 		params.ConfirmMoved = confirmed
 		if conv != "" {
-			params.Conv = &coordapi.Conversation{Key: conv, After: afterPrompt(s.Aim), Allow: q.allow(ctx, s)}
+			params.Conv = &coordapi.Conversation{Key: conv, After: afterPrompt(s.Aim)}
+			if s.Kind == "text" && !confirmed {
+				q.allow(ctx, s, params.Conv)
+			}
 		}
 		if dialog != "" && a.Ask != nil {
 			params.Dialog = &coordapi.DialogAim{BlockSeq: uint64(a.StateSeq), Hash: a.Ask.Hash}
@@ -918,7 +922,11 @@ func (q *Queue) prepareResult(ctx context.Context, s Send, res coordapi.SendResu
 				sha, e := hex.DecodeString(p.Sha)
 				name := "terminal"
 				if e == nil && len(sha) == 32 {
-					q.Store.DB.QueryRowContext(ctx, "SELECT d.name FROM sends s JOIN devices d ON d.id=s.device_id WHERE s.machine=? AND s.conv_key=? AND s.text_sha=? AND s.outcome IN ('delivered','unconfirmed','unknown') ORDER BY accepted_at DESC LIMIT 1", s.M, str(s.Aim, "conv"), sha).Scan(&name)
+					q.Store.DB.QueryRowContext(ctx, `SELECT d.name FROM sends s JOIN devices d ON d.id=s.device_id
+						WHERE s.machine=? AND s.conv_key=? AND s.kind='text' AND s.text_sha=?
+						AND (s.prompt_id=? OR (s.prompt_id IS NULL AND s.outcome IN ('delivered','unconfirmed','unknown')
+							AND COALESCE(json_extract(s.detail,'$.verification'),'') <> 'not_found'))
+						ORDER BY s.prompt_id IS NOT NULL DESC, s.accepted_at DESC LIMIT 1`, s.M, str(s.Aim, "conv"), sha, p.ID).Scan(&name)
 				}
 				found := false
 				for _, old := range from {
@@ -935,7 +943,7 @@ func (q *Queue) prepareResult(ctx context.Context, s Send, res coordapi.SendResu
 			}
 			detail["prompts"], _ = json.Marshal(len(prompts))
 			detail["from"], _ = json.Marshal(from)
-			res.Detail, _ = json.Marshal(detail)
+			res.Detail = detail
 		}
 	}
 	res.Detail = safeDetail(detailJSON(res.Detail))
@@ -960,20 +968,61 @@ func (q *Queue) refusal(ctx context.Context, a hub.Agent, s Send, reason string)
 	b, _ := json.Marshal(detail)
 	return coordapi.SendResult{Outcome: "refused", Reason: reason, Detail: safeDetail(b)}
 }
-func (q *Queue) allow(ctx context.Context, s Send) []string {
-	rows, e := q.Store.DB.QueryContext(ctx, `SELECT text_sha FROM (SELECT text_sha,accepted_at,id FROM sends WHERE device_id=? AND machine=? AND conv_key=? AND kind='text' AND outcome IN ('delivered','unconfirmed','unknown') AND accepted_at>? ORDER BY accepted_at DESC,id DESC LIMIT 32) ORDER BY accepted_at,id`, s.Device, s.M, str(s.Aim, "conv"), time.Now().Add(-24*time.Hour).UnixMilli())
-	if e != nil {
-		return nil
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var b []byte
-		if rows.Scan(&b) == nil {
-			out = append(out, hex.EncodeToString(b))
+func (q *Queue) allow(ctx context.Context, s Send, conv *coordapi.Conversation) {
+	const limit = 32
+	after := transcript.EventID{Off: -1}
+	if conv.After != nil {
+		var err error
+		after, err = transcript.ParseID(*conv.After)
+		if err != nil {
+			return
 		}
 	}
-	return out
+	rows, e := q.Store.DB.QueryContext(ctx, `SELECT device_id, text_sha, prompt_id, json_extract(aim,'$.lastPrompt'), COALESCE(detail,'')
+		FROM sends WHERE machine=? AND conv_key=? AND kind='text' AND outcome IN ('delivered','unconfirmed','unknown')
+		AND (prompt_id IS NOT NULL OR (device_id=? AND accepted_at>?))
+		ORDER BY accepted_at DESC, id DESC`, s.M, conv.Key, s.Device, time.Now().Add(-24*time.Hour).UnixMilli())
+	if e != nil {
+		return
+	}
+	defer rows.Close()
+	receipts := make(map[coordapi.PromptReceipt]bool)
+	for rows.Next() {
+		var device, detail string
+		var sha []byte
+		var promptID, sendAfter sql.NullString
+		if rows.Scan(&device, &sha, &promptID, &sendAfter, &detail) != nil {
+			continue
+		}
+		if promptID.Valid {
+			id, err := transcript.ParseID(promptID.String)
+			if err == nil && id.Compare(after) > 0 && len(conv.Receipts) < limit {
+				receipt := coordapi.PromptReceipt{PromptSha: coordapi.PromptSha{ID: id.String(), Sha: hex.EncodeToString(sha)}, Own: device == s.Device}
+				if !receipts[receipt] {
+					receipts[receipt] = true
+					conv.Receipts = append(conv.Receipts, receipt)
+				}
+			}
+		} else if len(conv.Allow) < limit && verification(json.RawMessage(detail)) != VerifyNotFound {
+			anchor := transcript.EventID{Off: -1}
+			var afterID *string
+			if sendAfter.Valid {
+				var err error
+				anchor, err = transcript.ParseID(sendAfter.String)
+				if err != nil {
+					continue
+				}
+				id := anchor.String()
+				afterID = &id
+			}
+			if anchor.Compare(after) >= 0 {
+				conv.Allow = append(conv.Allow, coordapi.PromptAllowance{After: afterID, Sha: hex.EncodeToString(sha)})
+			}
+		}
+		if len(conv.Receipts) == limit && len(conv.Allow) == limit {
+			break
+		}
+	}
 }
 
 func (q *Queue) publishQueued(m, t string) {
