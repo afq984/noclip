@@ -194,6 +194,68 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	}
 }
 
+func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "noclip-headless-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	binary := os.Getenv("NOCLIP_BIN")
+	if binary != "" && !filepath.IsAbs(binary) {
+		binary = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), binary)
+	}
+	if binary == "" {
+		binary = filepath.Join(dir, "noclip")
+		if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
+			t.Fatalf("build: %v %s", err, out)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	settings := filepath.Join(dir, "settings.toml")
+	httpSocket := filepath.Join(dir, "http.sock")
+	if err = os.WriteFile(settings, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \"ignored\"\n[delays]\nfinished_s = 3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	adminSocket := filepath.Join(dir, "admin.sock")
+	cmd := exec.CommandContext(ctx, "/usr/bin/env", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_BIN_PATH", binary,
+		"serve", "--headless", "--config", settings, "--coord", "/bin/true", "--admin", adminSocket, "--state", filepath.Join(dir, "state"))
+	cmd.Env = []string{"HOME=" + dir, "PATH=" + dir}
+	var output strings.Builder
+	cmd.Stderr = &output
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	for {
+		if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "doctor"}); err == nil {
+			if !strings.Contains(string(got), `"headless":true`) || !strings.Contains(string(got), `"listen":""`) {
+				t.Fatal(string(got))
+			}
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("headless serve did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = os.Lstat(httpSocket); !os.IsNotExist(err) {
+		t.Fatalf("HTTP socket status: %v", err)
+	}
+	pair := exec.CommandContext(ctx, "/usr/bin/env", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_BIN_PATH", binary, "pair", "--admin", adminSocket)
+	pair.Env = cmd.Env
+	got, err := pair.CombinedOutput()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || string(got) != "headless\n" {
+		t.Fatal(string(got), err)
+	}
+	if err = cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Wait(); err != nil || !strings.Contains(output.String(), "warning: headless ignores [delays], listen, public_url") {
+		t.Fatal(err, output.String())
+	}
+}
+
 func TestTailscaleSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "noclip.toml")
 	for _, tc := range []struct{ config, errorText string }{

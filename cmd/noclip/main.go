@@ -22,15 +22,16 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/afq984/noclip/internal/transport"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -53,6 +54,10 @@ func defaults() settings {
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
 // positive integers and arrays of strings, with sections and inline comments.
 func readSettings(path string, c *settings) error {
+	return readSettingsMode(path, c, nil)
+}
+
+func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 	f, e := os.Open(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
@@ -74,6 +79,9 @@ func readSettings(path string, c *settings) error {
 				return errors.New("unsupported settings section")
 			}
 			section = strings.Trim(line, "[]")
+			if ignored != nil && section == "delays" {
+				ignored["[delays]"] = true
+			}
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
@@ -88,6 +96,16 @@ func readSettings(path string, c *settings) error {
 			return errors.New("duplicate setting: " + k)
 		}
 		seen[k] = true
+		if ignored != nil {
+			if section == "delays" {
+				continue
+			}
+			switch k {
+			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies":
+				ignored[k] = true
+				continue
+			}
+		}
 		switch k {
 		case "public_url", "push_subject", "listen", "coordinator", "coordinator_dir", "assets":
 			value, e := strconv.Unquote(v)
@@ -242,6 +260,9 @@ func main() {
 	}
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
+		if errors.Is(e, admin.ErrHeadless) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -254,6 +275,7 @@ func run() error {
 	}
 	socket := fs.String("admin", filepath.Join(runtime, "noclip", "admin.sock"), "admin socket")
 	config := fs.String("config", filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "noclip", "noclip.toml"), "settings file")
+	headless := fs.Bool("headless", false, "serve only the agent channel and admin socket")
 	assets := fs.String("assets", "", "PWA asset directory")
 	coord := fs.String("coord", "", "single native coordinator override")
 	coordDir := fs.String("coord-dir", "", "directory with coord-linux-amd64 and coord-linux-arm64 (plain Go build)")
@@ -276,6 +298,9 @@ func run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if args[0] != "serve" {
+		if *headless {
+			return errors.New("--headless requires serve")
+		}
 		method := ""
 		params := map[string]string{}
 		switch {
@@ -310,11 +335,32 @@ func run() error {
 		return errors.New("unexpected arguments")
 	}
 	cfg := defaults()
-	if e := readSettings(*config, &cfg); e != nil {
-		return e
-	}
-	if *assets != "" {
-		cfg.Assets = *assets
+	if *headless {
+		ignored := map[string]bool{}
+		if e := readSettingsMode(*config, &cfg, ignored); e != nil {
+			return e
+		}
+		if *assets != "" {
+			ignored["assets"] = true
+		}
+		var names []string
+		for name := range ignored {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		if len(names) != 0 {
+			fmt.Fprintln(os.Stderr, "warning: headless ignores "+strings.Join(names, ", "))
+		}
+	} else {
+		if e := readSettings(*config, &cfg); e != nil {
+			return e
+		}
+		if *assets != "" {
+			cfg.Assets = *assets
+		}
+		if e := cfg.validate(); e != nil {
+			return e
+		}
 	}
 	if *coordDir != "" {
 		cfg.CoordDir = *coordDir
@@ -322,24 +368,11 @@ func run() error {
 	if *coord != "" {
 		cfg.Coordinator = *coord
 	}
-	if e := cfg.validate(); e != nil {
-		return e
-	}
 	db, e := store.Open(*dir)
 	if e != nil {
 		return e
 	}
 	defer db.Close()
-	listener, e := listenHTTP(cfg.Listen)
-	if e != nil {
-		return e
-	}
-	defer listener.Close()
-	keys, e := secrets.Load(*dir)
-	if e != nil {
-		return e
-	}
-	authn := auth.New(db, keys)
 	registry := state.New(db)
 	binaries, e := coordinatorPaths(*dir, cfg.CoordDir, cfg.Coordinator)
 	if e != nil {
@@ -353,23 +386,111 @@ func run() error {
 	channelService := channel.NewService(agentChannel, registry, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
-	queue := sendq.New(db, registry, manager)
-	queue.Expiry = cfg.Expiry
-	queue.Limits = cfg.Limits
 	db.Retention = cfg.Retention
-	defer queue.Close()
-	if e = queue.Recover(ctx); e != nil {
+	var web *webHub
+	if !*headless {
+		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager)
+		if e != nil {
+			return e
+		}
+		defer web.close()
+	}
+	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
+		switch r.Method {
+		case "agents.manage", "agents.unmanage":
+			return admin.Agents(ctx, registry, r)
+		case "doctor":
+			info := map[string]any{
+				"headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
+				"coordinatorIntegration": "v2 negotiated; amd64/arm64 selected on target",
+			}
+			if web != nil {
+				info["hubId"] = web.auth.Info().HubID
+				info["listen"] = web.address
+				info["tailscaleLogins"] = len(cfg.TailscaleLogins)
+			}
+			return info, nil
+		case "pair", "devices.list", "devices.revoke", "secrets.rotate-vapid":
+			if web == nil {
+				return nil, admin.ErrHeadless
+			}
+			return web.admin(ctx, r)
+		}
+		return nil, errors.New("unknown command")
+	})
+	if e != nil {
 		return e
 	}
+	defer adm.Close()
+	bg, stop := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	defer func() {
+		stop()
+		workers.Wait()
+	}()
+	workers.Go(func() { manager.Run(bg) })
+	workers.Go(func() { retention(bg, db, agentChannel) })
+	if web == nil {
+		<-ctx.Done()
+		return nil
+	}
+	workers.Go(func() { web.notify.Run(bg) })
+	errCh := make(chan error, 1)
+	go func() { errCh <- web.server.Serve(web.listener) }()
+	select {
+	case <-ctx.Done():
+	case e = <-errCh:
+		if e != http.ErrServerClosed {
+			return e
+		}
+	}
+	web.closeClients()
+	shutdown, stopShutdown := context.WithTimeout(context.Background(), 12*time.Second)
+	defer stopShutdown()
+	return web.server.Shutdown(shutdown)
+}
+
+type webHub struct {
+	server   *http.Server
+	listener net.Listener
+	handler  *api.Server
+	queue    *sendq.Queue
+	notify   *notify.Manager
+	auth     *auth.Auth
+	address  string
+	stateDir string
+}
+
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager) (*webHub, error) {
+	listener, err := listenHTTP(cfg.Listen)
+	if err != nil {
+		return nil, err
+	}
+	address := listener.Addr().String()
+	if listener.Addr().Network() == "unix" {
+		address = "unix:" + address
+	}
+	keys, err := secrets.Load(dir)
+	if err != nil {
+		listener.Close()
+		return nil, err
+	}
+	authn := auth.New(db, keys)
+	queue := sendq.New(db, registry, manager)
+	queue.Expiry, queue.Limits = cfg.Expiry, cfg.Limits
+	if err = queue.Recover(ctx); err != nil {
+		queue.Close()
+		listener.Close()
+		return nil, err
+	}
 	manager.OnReady = queue.StartReconcile
-	sender := &webpush.Sender{Key: keys.VAPID, Subject: cfg.PushSubject}
-	notifications := notify.New(db, registry, sender)
-	notifications.NeedsDelay = cfg.NeedsDelay
-	notifications.FinishedDelay = cfg.FinishedDelay
-	notifications.ReminderDelay = cfg.ReminderDelay
-	notifications.DownDelay = cfg.DownDelay
-	if e = notifications.PruneKeys(ctx); e != nil {
-		return e
+	notifications := notify.New(db, registry, &webpush.Sender{Key: keys.VAPID, Subject: cfg.PushSubject})
+	notifications.NeedsDelay, notifications.FinishedDelay = cfg.NeedsDelay, cfg.FinishedDelay
+	notifications.ReminderDelay, notifications.DownDelay = cfg.ReminderDelay, cfg.DownDelay
+	if err = notifications.PruneKeys(ctx); err != nil {
+		queue.Close()
+		listener.Close()
+		return nil, err
 	}
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
@@ -379,73 +500,50 @@ func run() error {
 		handler.Assets = os.DirFS(cfg.Assets)
 	}
 	queue.OnFrame = handler.PublishFrame
-	defer handler.Close()
-	var listenAddress atomic.Value
-	address := listener.Addr().String()
-	if listener.Addr().Network() == "unix" {
-		address = "unix:" + address
-	}
-	listenAddress.Store(address)
-	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
-		switch r.Method {
-		case "agents.manage", "agents.unmanage":
-			return admin.Agents(ctx, registry, r)
-		case "pair":
-			code, e := authn.Mint(ctx)
-			return map[string]string{"code": code, "url": cfg.PublicURL}, e
-		case "devices.list":
-			return authn.Devices(ctx, "")
-		case "devices.revoke":
-			return map[string]bool{"ok": true}, authn.Revoke(ctx, r.Params["device"])
-		case "doctor":
-			return map[string]any{"hubId": keys.HubID, "listen": listenAddress.Load(), "tailscaleLogins": len(cfg.TailscaleLogins), "machines": registry.Machines(), "coordinatorIntegration": "v2 negotiated; amd64/arm64 selected on target"}, nil
-		case "secrets.rotate-vapid":
-			next := authn.Info()
-			key, e := secrets.Key()
-			if e != nil {
-				return nil, e
-			}
-			next.VAPID = key
-			if e = secrets.Save(*dir, &next); e != nil {
-				return nil, e
-			}
-			if e = notifications.RotateVAPID(ctx, key); e != nil {
-				return nil, e
-			}
-			authn.SetVAPID(key)
-			handler.Reconnect()
-			return map[string]string{"vapidKey": key.Pub}, nil
-		}
-		return nil, errors.New("unknown command")
-	})
-	if e != nil {
-		return e
-	}
-	defer adm.Close()
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 65 * time.Second, MaxHeaderBytes: 16 << 10}
-	bg, stop := context.WithCancel(context.Background())
-	var workers sync.WaitGroup
-	workers.Add(3)
-	go func() { defer workers.Done(); manager.Run(bg) }()
-	go func() { defer workers.Done(); notifications.Run(bg) }()
-	go func() { defer workers.Done(); retention(bg, db, agentChannel) }()
-	defer func() { handler.Close(); queue.Close(); stop(); workers.Wait() }()
-	errCh := make(chan error, 1)
-	go func() { errCh <- server.Serve(listener) }()
-	select {
-	case <-ctx.Done():
-	case e = <-errCh:
-		if e != http.ErrServerClosed {
-			return e
-		}
-	}
-	handler.Close()
-	queue.Close()
-	stop()
-	shutdown, stopShutdown := context.WithTimeout(context.Background(), 12*time.Second)
-	defer stopShutdown()
-	return server.Shutdown(shutdown)
+	return &webHub{server: server, listener: listener, handler: handler, queue: queue, notify: notifications, auth: authn, address: address, stateDir: dir}, nil
 }
+
+func (w *webHub) closeClients() {
+	w.handler.Close()
+	w.queue.Close()
+}
+
+func (w *webHub) close() {
+	w.closeClients()
+	w.server.Close()
+	w.listener.Close()
+}
+
+func (w *webHub) admin(ctx context.Context, r admin.Request) (any, error) {
+	switch r.Method {
+	case "pair":
+		code, e := w.auth.Mint(ctx)
+		return map[string]string{"code": code, "url": w.handler.PublicURL}, e
+	case "devices.list":
+		return w.auth.Devices(ctx, "")
+	case "devices.revoke":
+		return map[string]bool{"ok": true}, w.auth.Revoke(ctx, r.Params["device"])
+	case "secrets.rotate-vapid":
+		next := w.auth.Info()
+		key, e := secrets.Key()
+		if e != nil {
+			return nil, e
+		}
+		next.VAPID = key
+		if e = secrets.Save(w.stateDir, &next); e != nil {
+			return nil, e
+		}
+		if e = w.notify.RotateVAPID(ctx, key); e != nil {
+			return nil, e
+		}
+		w.auth.SetVAPID(key)
+		w.handler.Reconnect()
+		return map[string]string{"vapidKey": key.Pub}, nil
+	}
+	return nil, errors.New("unknown command")
+}
+
 func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channel) {
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()

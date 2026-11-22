@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+var ErrHeadless = errors.New("headless")
+
 type Request struct {
 	Method string            `json:"method"`
 	Params map[string]string `json:"params,omitempty"`
@@ -95,7 +97,7 @@ func Listen(path string, handler Handler) (*Server, error) {
 }
 func safeError(e error) string {
 	switch e.Error() {
-	case "not_found", "bad_request", "unknown command":
+	case "not_found", "bad_request", "unknown command", "headless":
 		return e.Error()
 	}
 	return "internal"
@@ -127,6 +129,9 @@ func Call(ctx context.Context, path string, r Request) (json.RawMessage, error) 
 	var out Response
 	if e = json.NewDecoder(conn).Decode(&out); e != nil {
 		return nil, e
+	}
+	if out.Error == "admin operation failed: headless" {
+		return nil, ErrHeadless
 	}
 	if out.Error != "" {
 		return nil, errors.New(out.Error)
