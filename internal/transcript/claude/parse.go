@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const Version = "claude4"
+const Version = "claude5"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -107,6 +107,9 @@ func userText(raw, source string, exact bool) []t.Event {
 		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "background", Clip: t.Clip{Text: s}}}}
 	}
 	s = unwrapPastes(s, exact)
+	if notice := t.Doorbell(s); notice != nil {
+		return []t.Event{{Kind: "notice", Notice: notice}}
+	}
 	if strings.TrimSpace(s) == "" {
 		return nil
 	}
@@ -190,7 +193,11 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		flush := func() {
 			if pending != nil {
 				pending.Text = unwrapPastes(t.StripANSI(strings.Join(texts, "\n")), ctx.PromptHash)
-				out = append(out, t.Event{Kind: "user", User: pending})
+				if notice := t.Doorbell(pending.Text); notice != nil && len(pending.Images) == 0 {
+					out = append(out, t.Event{Kind: "notice", Notice: notice})
+				} else {
+					out = append(out, t.Event{Kind: "user", User: pending})
+				}
 				pending = nil
 				texts = nil
 			}
@@ -239,6 +246,9 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 
 func originNotice(kind string, content *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(content))
+	if notice := t.Doorbell(text); notice != nil {
+		return t.Event{Kind: "notice", Notice: notice}
+	}
 	notice := &t.Notice{Code: "non-human-origin", Target: t.Chars(t.StripANSI(kind), 200), Clip: t.Clip{Text: text}}
 	if kind == "task-notification" {
 		notice.Code, notice.Target = kind, ""

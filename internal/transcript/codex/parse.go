@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-const Version = "codex2"
+const Version = "codex3"
+
+var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
+var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
 
 var refused = regexp.MustCompile(`(?i)rejected by user|aborted by user`)
 
@@ -38,6 +41,10 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			}
 			text := strings.Join(pieces, "\n")
 			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
+				if notice := userNotice(p, text); notice != nil {
+					out = []t.Event{{Kind: "notice", Notice: notice}}
+					break
+				}
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
@@ -122,7 +129,7 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 				out = subagent(item)
 			case "Extension":
 				out = extension(item)
-			case "UserMessage", "AgentMessage", "Reasoning":
+			case "UserMessage", "AgentMessage", "Reasoning", "HookPrompt":
 			default:
 				out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:item/" + typ}}}
 			}
@@ -133,6 +140,28 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 	}
 	return t.Stamp(out, v, ctx.Off)
 }
+func userNotice(p *t.Value, text string) *t.Notice {
+	asHook := false
+	for _, entry := range p.Get("internal_chat_message_metadata_passthrough", "content_item_metadata").List() {
+		source := entry.Get("provenance")
+		if source.Get("type").String() == "harness" && source.Get("hook").Bool() {
+			asHook = true
+			break
+		}
+	}
+	if wrapped := hookWrapper.FindStringSubmatch(strings.TrimSpace(text)); wrapped != nil && (asHook || hookRunID.MatchString(wrapped[1])) {
+		asHook = true
+		text = strings.TrimSpace(wrapped[2])
+	}
+	if notice := t.Doorbell(text); notice != nil {
+		return notice
+	}
+	if asHook {
+		return &t.Notice{Code: "hook-prompt", Clip: t.Clip{Text: text}}
+	}
+	return nil
+}
+
 func Output(v *t.Value) (string, *int) {
 	raw := v.String()
 	if raw == "" {

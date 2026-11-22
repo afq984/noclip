@@ -169,12 +169,15 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
         </div>`;
         break;
       case "notice": {
+        if (e.code === "channel") return nothing;
         const target =
           e.code === "task-notification"
             ? "task notification"
             : e.code === "non-human-origin"
               ? e.target || "non-human origin"
-              : e.code;
+              : e.code === "hook-prompt"
+                ? "hook prompt"
+                : e.code;
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`

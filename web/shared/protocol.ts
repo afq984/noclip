@@ -101,7 +101,9 @@ type EventBody =
         | "task-notification"
         | "non-human-origin"
         | "row-too-large"
-        | "row-overflow";
+        | "row-overflow"
+        | "channel"
+        | "hook-prompt";
       target?: string;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }

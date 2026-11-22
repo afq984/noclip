@@ -7,6 +7,7 @@ const isStep = (event: TranscriptEvent) =>
 export function groupEvents(events: TranscriptEvent[]): TranscriptEvent[][] {
   const chunks: TranscriptEvent[][] = [];
   for (const event of events) {
+    if (event.kind === "notice" && event.code === "channel") continue;
     const previous = chunks.at(-1);
     if (isStep(event) && previous && isStep(previous[0]!)) previous.push(event);
     else chunks.push([event]);

@@ -69,3 +69,29 @@ func TestEncryptedAgentContentNeverDisplayed(tst *testing.T) {
 		tst.Fatal("encrypted transport context displayed")
 	}
 }
+
+func TestHookPromptClassification(tst *testing.T) {
+	for _, tc := range []struct {
+		row, kind, code string
+	}{
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt hook_run_id=\"run\">\n[noclip] 1 new message from builder. Read it with: /bin/noclip msg inbox\n</hook_prompt>"}]}}`, "notice", "channel"},
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt hook_run_id=\"run\">Other hook output.</hook_prompt>"}],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[{"provenance":{"type":"harness","hook":true}}]}}}`, "notice", "hook-prompt"},
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"[hub] 1 new message from builder. Read it with: /bin/noclip msg inbox"}]}}`, "notice", "channel"},
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<hook_prompt>literal input</hook_prompt>"}]}}`, "user", ""},
+		{`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"HookPrompt"}}}`, "", ""},
+		{`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Hook context"}]}}`, "", ""},
+	} {
+		value, err := t.Decode([]byte(tc.row))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		got := Parse(value, t.Context{})
+		if tc.kind == "" {
+			if len(got) != 0 {
+				tst.Fatal(tc.row, got)
+			}
+		} else if len(got) != 1 || string(got[0].Kind) != tc.kind || tc.code != "" && (got[0].Notice == nil || got[0].Notice.Code != tc.code) {
+			tst.Fatal(tc.row, got)
+		}
+	}
+}
