@@ -96,9 +96,9 @@ Three guards keep it that way:
   `-c sandbox_workspace_write.network_access=true`. V9 still checks whether an exec-policy rule could
   replace it.
 - **`install --codex --embedded`:** an opt-in flag, off by default, that sets
-  `daemon_auto_start = false` in `config.toml`, so plain `codex` runs embedded (unverified that the
-  file setting acts like the `-c` override; V16). It is recorded in the manifest and undone by
-  `uninstall`.
+  `daemon_auto_start = false` in `config.toml`. Codex 0.167.0 reports that it ignores this file
+  setting and starts the shared daemon [m V16]. Use `codex --no-daemon` for embedded mode on that
+  version. The file edit is recorded in the manifest and undone by `uninstall`.
 - **Hold approvals** (N7), **indefinite owner chat retention with owner-initiated delete** (N8), and
   **WebP, animated included** (N9). HEIC stays refused.
 
@@ -1054,9 +1054,9 @@ trusted_hash = "sha256:<hex>"
 - `status` reports each file as absent, current, stale or modified, and checks `codex --version`
   against 0.167.0.
 - **`--embedded`** (opt-in, off by default) also sets the top-level `daemon_auto_start = false` in
-  `config.toml`, so plain `codex` runs embedded (V16). The manifest records the key's prior state and
-  `uninstall` restores it. A `daemon_auto_start` set elsewhere (a profile, or `-c`) is left alone and
-  reported by `status`.
+  `config.toml`. The installer warns that Codex 0.167.0 ignores the file key [m V16]. The manifest
+  records the key's prior state and `uninstall` restores it. `status` lists profile settings and
+  reports that launch-time `-c` settings take precedence.
 - Otherwise the installer never changes daemon settings, sandbox network access (managed agents get
   it from their launch flags, §1.2) or `[mcp_servers]`.
 
@@ -1139,7 +1139,7 @@ Each records pass, fail or partial and its evidence in [integrations.md](integra
 | K6 | the sandbox without network | `sandbox_blocked`, exit 3 |
 | K7 | parsing | no `user{prompt}` for doorbells or hook prompts; an owner send aimed before them isn't refused `conversation_moved` |
 | K8 | install | no hook trust prompt; uninstall restores the bytes; `status` reports `stale` after a `hooks.json` edit |
-| K9 | `install --codex --embedded`, then plain `codex` | `codexMode` is `embedded` and the channel works (V16); uninstall restores `config.toml` |
+| K9 (manual) | `install --codex --embedded`, then plain `codex` | `codexMode` is `embedded` and the channel works (V16); uninstall restores `config.toml` |
 | W1 | `planner` and `helper` each `send --wait` to the other at once | both exit 5 naming the other; each reads, replies and resumes; both get their replies well before the timeout |
 | W2 | `planner` waits on `builder`; `helper` messages `planner` meanwhile | `planner` exits 5 naming `helper`, with no body; it runs `inbox`, resumes, and gets `builder`'s reply |
 | W3 | `noclip serve --headless`, then R1 and K1 | both pass; no web listener; `noclip pair` exits 2 `headless` |
@@ -1230,7 +1230,7 @@ the work package that needs them.
 | V13 | Is `/proc/<pid>/exe` readable from the coordinator for every hop inside Codex's `bwrap`? | the socket setup, adding `stat` and `readlink` of each hop's `exe` |
 | V14 | Can Rewake or Stop (Claude), or Stop or `codex queue` (Codex), reach an agent during a long foreground command? Expected: no | a foreground `sleep 60` in each agent; message it at 5 s; watch the stub for a request before the sleep ends |
 | V15 | Do PostToolUse and UserPromptSubmit `additionalContext` reach the model in the current turn, and does PostToolUse fire for a terminal-answered AskUserQuestion? | multi-call turns and a terminal question, with model and transcript shapes, parser classification, spill and launcher timing |
-| V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
+| V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | Codex 0.167.0 warned that it ignored the file key, launched the shared daemon, and `whoami` returned exit 3 `codex_daemon` |
 | V17 | Can a daemon control client create and wake a resumed thread, and can its hooks and commands be tied to that thread? | create a thread via the control socket, attach with `codex resume`, inspect a live command and wake the idle thread |
 | V18 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
 | V19 | Is the final assistant text's row written before Stop fires (both agents)? Does Codex run Stop after an interrupted turn? | H12's turns, with timestamps; an Esc during a Codex turn |
