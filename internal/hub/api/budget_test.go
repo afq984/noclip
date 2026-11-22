@@ -37,6 +37,25 @@ func TestLongConversationFrames(t *testing.T) {
 				}
 				return agents
 			}
+			// Build catch-up pages before dialing so fixture generation cannot
+			// keep the client from reading WebSocket pings.
+			header, err := svc.Header()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cursor := transcript.Cursor{KeyH: transcript.KeyHash(svc.Key), PV: header.PV, RV: header.RV}
+			var pages []conv.Reply
+			for {
+				page, err := svc.Since(cursor, conv.Budget{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				pages = append(pages, page)
+				cursor = page.Cursor
+				if !page.More {
+					break
+				}
+			}
 			f := newAPI(t)
 			f.fake.Handler = func(_ context.Context, method string, params, out any) error {
 				if method == "transcript.open" {
@@ -104,23 +123,8 @@ func TestLongConversationFrames(t *testing.T) {
 				send(t, c, map[string]any{"t": "conv.before", "id": fmt.Sprint(n), "m": "local", "key": svc.Key, "before": get[string](page, "start")})
 			}
 			// Coalescing must also count the hub envelope and union scoped metadata.
-			var cursor transcript.Cursor
-			if e := json.Unmarshal([]byte(`"`+end+`"`), &cursor); e != nil {
-				t.Fatal(e)
-			}
-			cursor.Off = 0
-			cursor.Gen = ""
-			cursor.Anchor = 0
-			for {
-				page, e := svc.Since(cursor, conv.Budget{})
-				if e != nil {
-					t.Fatal(e)
-				}
+			for _, page := range pages {
 				stream.Push(page)
-				cursor = page.Cursor
-				if !page.More {
-					break
-				}
 			}
 			for {
 				page := read(t, c)
