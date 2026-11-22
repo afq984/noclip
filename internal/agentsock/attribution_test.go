@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/herdrsock"
 	"os"
 	"path/filepath"
@@ -20,10 +21,10 @@ import (
 func TestAncestry(t *testing.T) {
 	tree := map[int]process{
 		5:  {pid: 5, parent: 1, start: 1, name: "claude", image: image{1, 2}},
-		6:  {pid: 6, parent: 5, start: 2, name: "bash"},
+		6:  {pid: 6, parent: 5, start: 2, name: "bash", image: image{2, 1}},
 		7:  {pid: 7, parent: 6, start: 3, name: "hub"},
 		8:  {pid: 8, parent: 1, start: 3, name: "hub"},
-		9:  {pid: 9, parent: 5, start: 3, name: "codex"},
+		9:  {pid: 9, parent: 5, start: 3, name: "codex", image: image{2, 2}},
 		10: {pid: 10, parent: 9, start: 4, name: "hub"},
 		11: {pid: 11, parent: 5, start: 0, name: "hub"},
 	}
@@ -215,5 +216,66 @@ func TestSocketDoesNotReplaceRegularFile(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != original {
 		t.Fatal(string(data), err)
+	}
+}
+
+func TestCodexAncestry(t *testing.T) {
+	exe := image{1, 1}
+	tree := map[int]process{
+		2: {pid: 2, parent: 1, start: 1, name: "codex", image: exe},
+		3: {pid: 3, parent: 2, start: 2, name: "codex-linux-sandbox", image: exe},
+		4: {pid: 4, parent: 3, start: 3, name: "bwrap", exeName: "bwrap", image: image{1, 2}},
+		5: {pid: 5, parent: 4, start: 4, name: "codex-linux-sandbox", image: exe},
+		6: {pid: 6, parent: 5, start: 5, name: "noclip"},
+		7: {pid: 7, parent: 2, start: 6, name: "codex", argv: []string{"codex", "app-server"}},
+		8: {pid: 8, parent: 7, start: 7, name: "noclip"},
+	}
+	read := func(pid int) (process, error) { return tree[pid], nil }
+	anchorFor := func(kind string) map[int]anchor {
+		return map[int]anchor{2: {process: tree[2], kind: kind, term: "t1"}}
+	}
+	check := func(pid int, anchors map[int]anchor) (term string, nested, daemon bool) {
+		who := walk(pid, anchors, read, func() bool { return false })
+		return who.Term, who.Nested, who.Daemon
+	}
+	if term, nested, daemon := check(6, anchorFor("codex")); term != "t1" || nested || daemon {
+		t.Fatal(term, nested, daemon)
+	}
+	if term, nested, _ := check(6, anchorFor("claude")); term != "t1" || !nested {
+		t.Fatal(term, nested)
+	}
+	top := tree[3]
+	top.exeName, top.image = "claude", image{1, 3}
+	tree[3] = top
+	if term, nested, _ := check(6, anchorFor("codex")); term != "t1" || !nested {
+		t.Fatal(term, nested)
+	}
+	top.exeName, top.image, top.parent = "codex", exe, 9
+	tree[3] = top
+	tree[9] = process{pid: 9, parent: 2, start: 1, name: "bash", image: image{1, 4}}
+	if term, nested, _ := check(6, anchorFor("codex")); term != "t1" || !nested {
+		t.Fatal(term, nested)
+	}
+	for _, anchors := range []map[int]anchor{anchorFor("codex"), nil} {
+		if term, _, daemon := check(8, anchors); term != "" || !daemon {
+			t.Fatal(term, daemon)
+		}
+	}
+}
+
+func TestDaemonDoesNotChargePaneLimit(t *testing.T) {
+	s := New(&fakeAnchors{})
+	daemon := agentwire.Attribution{Term: "starter", Daemon: true}
+	for range maxAgentConnections + 1 {
+		conn := &peerConn{}
+		if code := s.reserveAgent(conn, daemon); code != "codex_daemon" || conn.term != "" {
+			t.Fatal(code, conn.term)
+		}
+	}
+	if len(s.agents) != 0 {
+		t.Fatal(s.agents)
+	}
+	if code := s.reserveAgent(&peerConn{}, agentwire.Attribution{Kind: "codex", Term: "starter"}); code != "" {
+		t.Fatal(code)
 	}
 }

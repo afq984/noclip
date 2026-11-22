@@ -21,8 +21,17 @@ type Refusal struct {
 	Message string `json:"msg"`
 }
 
-func (e *Refusal) Error() string  { return e.Code + ": " + e.Message }
-func Refuse(code string) *Refusal { return &Refusal{code, strings.ReplaceAll(code, "_", " ")} }
+func (e *Refusal) Error() string { return e.Code + ": " + e.Message }
+func Refuse(code string) *Refusal {
+	message := strings.ReplaceAll(code, "_", " ")
+	switch code {
+	case "codex_daemon":
+		message = "this Codex uses the shared app-server daemon; the channel needs `codex --no-daemon`"
+	case "sandbox_blocked":
+		message = "the Codex sandbox blocks the noclip socket; start Codex with -c sandbox_workspace_write.network_access=true"
+	}
+	return &Refusal{code, message}
+}
 
 type Send struct {
 	CID         string `json:"cid,omitempty"`
@@ -34,6 +43,7 @@ type Send struct {
 }
 
 type Sent struct {
+	To     string `json:"to,omitempty"`
 	Msg    string `json:"msg"`
 	Thread string `json:"thread"`
 	Seq    int64  `json:"seq"`
@@ -59,10 +69,24 @@ type More struct {
 	Bytes     int    `json:"bytes"`
 }
 
+type InterruptMessage struct {
+	Msg       string `json:"msg"`
+	From      string `json:"from"`
+	FromLabel string `json:"fromLabel"`
+	Thread    string `json:"thread"`
+	Bytes     int    `json:"bytes"`
+}
+
+type Interrupted struct {
+	Msgs   []InterruptMessage `json:"msgs"`
+	Resume string             `json:"resume,omitempty"`
+}
+
 type Pull struct {
-	Msgs  []Msg  `json:"msgs"`
-	More  []More `json:"more,omitempty"`
-	Claim string `json:"claim,omitempty"`
+	Interrupted *Interrupted `json:"interrupted,omitempty"`
+	Msgs        []Msg        `json:"msgs"`
+	More        []More       `json:"more,omitempty"`
+	Claim       string       `json:"claim,omitempty"`
 }
 
 var Separators = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
@@ -127,6 +151,8 @@ type Frame struct {
 }
 
 type Attribution struct {
+	Kind       string `json:"kind,omitempty"`
+	Daemon     bool   `json:"daemon,omitempty"`
 	AgentName  string `json:"agentName,omitempty"`
 	Term       string `json:"term"`
 	Label      string `json:"label"`
@@ -149,10 +175,12 @@ type Relay struct {
 	Conn uint64 `json:"conn"`
 	Frame
 	Close bool `json:"close,omitempty"`
+	Hold  bool `json:"hold,omitempty"`
 }
 
 type Hello struct {
 	Client  string `json:"client"`
+	Agent   string `json:"agent,omitempty"`
 	Version int    `json:"v"`
 }
 
@@ -175,6 +203,9 @@ type Who struct {
 }
 
 type HookInput struct {
+	TurnID               string `json:"turn_id,omitempty"`
+	ToolName             string `json:"tool_name,omitempty"`
+	InputSHA             string `json:"inputSha,omitempty"`
 	SessionID            string `json:"session_id"`
 	Source               string `json:"source,omitempty"`
 	StopHookActive       bool   `json:"stop_hook_active,omitempty"`

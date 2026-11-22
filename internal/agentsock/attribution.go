@@ -3,8 +3,10 @@ package agentsock
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,8 @@ type process struct {
 	start       uint64
 	image       image
 	name        string
+	exeName     string
+	argv        []string
 }
 
 func readProcess(pid int) (process, error) {
@@ -53,21 +57,32 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 	if err != nil {
 		return process{}, err
 	}
+	p := process{pid: pid, parent: ppid, start: start}
 	var exe syscall.Stat_t
-	if err = syscall.Stat(dir+"/exe", &exe); err != nil {
-		return process{}, err
+	if syscall.Stat(dir+"/exe", &exe) == nil {
+		p.image = image{uint64(exe.Dev), exe.Ino}
 	}
-	line, err := os.ReadFile(dir + "/cmdline")
-	if err != nil {
-		return process{}, err
+	if target, err := os.Readlink(dir + "/exe"); err == nil {
+		p.exeName = filepath.Base(strings.TrimSuffix(target, " (deleted)"))
 	}
-	argv0, _, _ := strings.Cut(string(line), "\x00")
-	return process{pid: pid, parent: ppid, start: start, image: image{uint64(exe.Dev), exe.Ino}, name: filepath.Base(argv0)}, nil
+	if file, err := os.Open(dir + "/cmdline"); err == nil {
+		data, _ := io.ReadAll(io.LimitReader(file, 4096))
+		file.Close()
+		if end := strings.LastIndexByte(string(data), 0); end >= 0 {
+			p.argv = strings.Split(string(data[:end]), "\x00")
+			p.name = filepath.Base(p.argv[0])
+		}
+	}
+	return p, nil
+}
+
+func (p process) daemon() bool {
+	return (p.name == "codex" || p.exeName == "codex") && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
 }
 
 type anchor struct {
-	process           process
-	term, label, name string
+	process                 process
+	term, label, name, kind string
 }
 
 type processKey struct {
@@ -133,7 +148,7 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 	}
 	anchors := make(map[int]anchor)
 	for _, agent := range agents {
-		if agent.Agent != "claude" {
+		if agent.Agent != "claude" && agent.Agent != "codex" {
 			continue
 		}
 		procs, err := a.client.ProcessInfo(ctx, agent.Pane)
@@ -142,19 +157,23 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 		}
 		var oldest process
 		for _, p := range procs {
-			if len(p.Argv) > 0 && filepath.Base(p.Argv[0]) != "claude" || len(p.Argv) == 0 && p.Name != "claude" {
+			name := p.Name
+			if len(p.Argv) > 0 {
+				name = filepath.Base(p.Argv[0])
+			}
+			if name != agent.Agent {
 				continue
 			}
 			current, err := readProcess(p.PID)
 			if err != nil {
 				return nil, err
 			}
-			if current.name == "claude" && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
+			if current.name == agent.Agent && current.image != (image{}) && !current.daemon() && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
 				oldest = current
 			}
 		}
 		if oldest.pid != 0 {
-			anchors[oldest.pid] = anchor{process: oldest, term: agent.Terminal, label: labels[agent.Pane], name: redact.Text(agent.Name)}
+			anchors[oldest.pid] = anchor{process: oldest, term: agent.Terminal, label: labels[agent.Pane], name: redact.Text(agent.Name), kind: agent.Agent}
 		}
 	}
 	return anchors, nil
@@ -174,7 +193,7 @@ func (a *attribution) identify(ctx context.Context, pid int, exited func() bool)
 	}
 	anchors, _ := a.list(ctx, time.Time{})
 	who := walk(pid, anchors, readProcess, exited)
-	if who.Term != "" {
+	if who.Term != "" || who.Daemon {
 		return who
 	}
 	// Startup hooks can arrive just before herdr classifies the pane.
@@ -188,7 +207,7 @@ func (a *attribution) identify(ctx context.Context, pid int, exited func() bool)
 	}
 	anchors, fresh := a.list(ctx, after)
 	who = walk(pid, anchors, readProcess, exited)
-	if fresh && who.Term == "" {
+	if fresh && who.Term == "" && !who.Daemon {
 		a.mu.Lock()
 		if a.misses == nil || len(a.misses) >= 256 {
 			a.misses = make(map[processKey]time.Time)
@@ -206,8 +225,11 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 		if err != nil || (len(path) > 0 && p.start > path[len(path)-1].start) {
 			break
 		}
+		if len(path) > 0 && p.daemon() && !exited() {
+			return agentwire.Attribution{Daemon: true}
+		}
 		path = append(path, p)
-		if a, ok := anchors[pid]; ok && a.process.start == p.start && a.process.image == p.image {
+		if a, ok := anchors[pid]; ok && a.process.start == p.start && p.image != (image{}) && a.process.image == p.image {
 			for _, step := range path {
 				check, err := read(step.pid)
 				if err != nil || check.start != step.start {
@@ -217,14 +239,32 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 			if exited() {
 				return agentwire.Attribution{}
 			}
-			who := agentwire.Attribution{Term: a.term, Label: a.label, AgentName: a.name, AgentPID: p.pid, AgentStart: p.start, Direct: len(path) == 2}
-			for i := 1; i < len(path)-1; i++ {
+			who := agentwire.Attribution{Term: a.term, Kind: a.kind, Label: a.label, AgentName: a.name, AgentPID: p.pid, AgentStart: p.start, Direct: len(path) == 2}
+			limit := len(path) - 1
+			if limit >= 4 && a.kind == "codex" && codexWrapper(path[limit-3:limit], p.image) {
+				limit -= 3
+			}
+			for i := 1; i < limit; i++ {
 				q := path[i]
-				who.Nested = who.Nested || q.image == p.image || q.name == "claude" || q.name == "codex"
+				if q.image == p.image || q.name == "claude" || q.name == "codex" || q.exeName == "claude" || q.exeName == "codex" {
+					who.Nested = true
+					return who
+				}
+				if q.image == (image{}) {
+					return agentwire.Attribution{}
+				}
 			}
 			return who
 		}
 		pid = p.parent
 	}
 	return agentwire.Attribution{}
+}
+
+// segment is in peer-to-anchor order, immediately below the Codex anchor.
+func codexWrapper(segment []process, exe image) bool {
+	first, middle, last := segment[0], segment[1], segment[2]
+	return first.name == "codex-linux-sandbox" && first.image == exe &&
+		middle.name == "bwrap" && middle.exeName == "bwrap" && middle.image != (image{}) &&
+		last.name == "codex-linux-sandbox" && last.image == exe
 }

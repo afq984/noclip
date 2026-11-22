@@ -261,18 +261,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				return n != 0 || e != nil
 			})
 			cancelProbe()
-			code := ""
-			s.mu.Lock()
-			switch {
-			case who.Term == "":
-				code = "not_an_agent"
-			case s.agents[who.Term] >= maxAgentConnections:
-				code = "connection_limit"
-			default:
-				conn.term = who.Term
-				s.agents[who.Term]++
-			}
-			s.mu.Unlock()
+			code := s.reserveAgent(conn, who)
 			if code != "" {
 				conn.SetWriteDeadline(time.Now().Add(time.Second))
 				_ = json.NewEncoder(conn).Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse(code)})
@@ -288,7 +277,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			return
 		}
 		conn.pending = req.ID
-		if req.Op == "wait" || req.Op == "show" || req.Op == "doorbell.wait" || req.Op == "subscribe" {
+		if req.Op == "wait" || req.Op == "show" || req.Op == "doorbell.wait" || req.Op == "subscribe" || req.Op == "ask.open" {
 			conn.SetReadDeadline(time.Time{})
 		} else {
 			conn.SetReadDeadline(time.Now().Add(idleTimeout))
@@ -320,9 +309,12 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			if json.Unmarshal(req.Params, &p) != nil {
 				return
 			}
-			if p.Event == "Stop" {
+			switch p.Event {
+			case "PostToolUse", "UserPromptSubmit":
+				p.Input = agentwire.HookInput{SessionID: p.Input.SessionID, ToolName: p.Input.ToolName, InputSHA: p.Input.InputSHA}
+			case "Stop":
 				p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
-			} else {
+			default:
 				p.Input.LastAssistantMessage = ""
 			}
 			event.Params, _ = json.Marshal(p)
@@ -332,6 +324,23 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			return
 		}
 	}
+}
+
+func (s *Server) reserveAgent(conn *peerConn, who agentwire.Attribution) string {
+	if who.Daemon {
+		return "codex_daemon"
+	}
+	if who.Term == "" {
+		return "not_an_agent"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agents[who.Term] >= maxAgentConnections {
+		return "connection_limit"
+	}
+	conn.term = who.Term
+	s.agents[who.Term]++
+	return ""
 }
 
 func (s *Server) Reply(relay agentwire.Relay) error {
@@ -366,7 +375,13 @@ func (s *Server) Reply(relay agentwire.Relay) error {
 		conn.Close()
 		return err
 	}
-	conn.pending = 0
-	conn.SetReadDeadline(time.Now().Add(idleTimeout))
+	if relay.ID != 0 {
+		conn.pending = 0
+		if relay.Hold {
+			conn.SetReadDeadline(time.Time{})
+		} else {
+			conn.SetReadDeadline(time.Now().Add(idleTimeout))
+		}
+	}
 	return nil
 }
