@@ -420,15 +420,16 @@ func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
 	var ring *pushed
 	for range 2 {
 		err := s.wake(ctx, recipient, who, params)
-		if !errors.As(err, &ring) || ring.frame.Push != "ring" || ring.delivered == nil {
+		if !errors.As(err, &ring) || ring.frame.Push != "ring" || ring.done == nil {
 			t.Fatal(err)
 		}
-		if s.sessions[Principal(ref(recipient))].lastWake != "" {
+		if s.sessions[Principal(ref(recipient))].ring.last != "" {
 			t.Fatal("recorded before successful push")
 		}
+		ring.done(ctx, false)
 	}
-	ring.delivered(ctx)
-	if s.sessions[Principal(ref(recipient))].lastWake == "" {
+	ring.done(ctx, true)
+	if s.sessions[Principal(ref(recipient))].ring.last == "" {
 		t.Fatal("successful push not recorded")
 	}
 
@@ -483,5 +484,117 @@ func TestSweepUsesBoundedIndexedBatches(t *testing.T) {
 		if err := c.store.DB.QueryRow("SELECT count(*) FROM messages WHERE body IS NOT NULL").Scan(&left); err != nil || left != want {
 			t.Fatal(left, want, err)
 		}
+	}
+}
+
+func TestDeliveryPointsShareRingState(t *testing.T) {
+	c, now, sender, recipient, agents := fixture(t)
+	s := NewService(c, state.New(c.store), false)
+	ctx := context.WithValue(t.Context(), routeKey{}, agentRoute{launcher: "/agent-bin/noclip"})
+	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	hook := func(event string, active bool) string {
+		t.Helper()
+		result, err := s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{
+			Event: event, Input: agentwire.HookInput{SessionID: "session", StopHookActive: active},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Stdout
+	}
+	send := func() Sent {
+		t.Helper()
+		sent, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	if start := hook("SessionStart", false); !strings.Contains(start, "/agent-bin/noclip msg inbox") {
+		t.Fatal(start)
+	}
+	random := rand.New(rand.NewPCG(7, 8))
+	for range 15 {
+		send()
+		events := []string{"PostToolUse", "UserPromptSubmit", "Stop", "Rewake"}
+		random.Shuffle(len(events), func(i, j int) { events[i], events[j] = events[j], events[i] })
+		for i, ev := range events {
+			out := ""
+			if ev == "Rewake" {
+				bound := s.sessions[Principal(ref(recipient))]
+				text, ids, err := s.ringCandidate(ctx, recipient, bound, ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if text != "" {
+					if err := s.recordRing(ctx, recipient, bound, ev, ids); err != nil {
+						t.Fatal(err)
+					}
+				}
+				out = text
+			} else {
+				out = hook(ev, false)
+			}
+			if (out != "") != (i == 0) || out != "" && !strings.Contains(out, "/agent-bin/noclip msg inbox") {
+				t.Fatalf("%v: step %d output %q", events, i, out)
+			}
+		}
+	}
+	for i := range 4 {
+		send()
+		if hook("Stop", i != 0) == "" {
+			t.Fatalf("Stop %d did not ring", i+1)
+		}
+	}
+	send()
+	if hook("Stop", true) != "" {
+		t.Fatal("Stop exceeded its cap")
+	}
+	bound := s.sessions[Principal(ref(recipient))]
+	if bound.ring.capUntil != now.Add(time.Minute) || hook("PostToolUse", false) != "" || hook("UserPromptSubmit", false) != "" {
+		t.Fatal("hook ignored the cap")
+	}
+	if text, _, err := s.ringCandidate(ctx, recipient, bound, "Rewake"); text != "" || err != nil {
+		t.Fatal(text, err)
+	}
+	*now = now.Add(time.Minute)
+	if hook("UserPromptSubmit", false) == "" || hook("Stop", false) != "" {
+		t.Fatal("failed to ring a changed set once after the cap")
+	}
+}
+
+func TestFilteredWaitInterruptOnceAndPreferReply(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, nil, false)
+	who := agentwire.Attribution{Term: sender.Term, AgentPID: 10, AgentStart: 1}
+	send := func(from hub.Agent, req Send) Sent {
+		t.Helper()
+		req.CID = hub.ID("", 16)
+		sent, err := c.Send(ctx, from, agents, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	task := send(sender, Send{To: "builder", Body: "task"})
+	note := send(recipient, Send{To: "planner", Body: "other message"})
+	reply := send(recipient, Send{ReplyTo: task.Msg, Body: "awaited reply"})
+	params := agentwire.Wait{Thread: task.Thread, From: Principal(ref(recipient)), TimeoutMS: 100}
+	out, err := s.wait(ctx, sender, who, params)
+	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != reply.Msg || out.Interrupted != nil {
+		t.Fatal(out, err)
+	}
+	out, err = s.wait(ctx, sender, who, params)
+	if err != nil || out.Interrupted == nil || len(out.Interrupted.Msgs) != 1 || out.Interrupted.Msgs[0].Msg != note.Msg ||
+		out.Interrupted.Msgs[0].Bytes != len("other message") || out.Claim != "" {
+		t.Fatal(out, err)
+	}
+	params.TimeoutMS = 10
+	_, err = s.wait(ctx, sender, who, params)
+	checkCode(t, err, "timeout")
+	out, err = s.wait(ctx, sender, who, agentwire.Wait{TimeoutMS: 100})
+	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != note.Msg || out.Interrupted != nil {
+		t.Fatal(out, err)
 	}
 }

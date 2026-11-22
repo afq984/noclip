@@ -246,7 +246,11 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 				return agentwire.Refuse("hub_unreachable")
 			}
 			hello, stopHello := context.WithDeadline(ctx, minDeadline(deadline, time.Now().Add(2*time.Second)))
-			c, err := connect(hello, "cli", time.Second)
+			c, err := connectAs(hello, agentwire.Hello{Client: "cli", Version: 2}, time.Second, nil)
+			var refusal *agentwire.Refusal
+			if errors.As(err, &refusal) && refusal.Code == "bad_request" {
+				c, err = connect(hello, "cli", time.Second)
+			}
 			if err == nil {
 				err = c.park(ctx)
 			}
@@ -273,6 +277,9 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 		return t.failure(err, o.thread, "")
 	}
 	if response.Interrupted != nil {
+		if response.WaitFrom != "" {
+			o.from = response.WaitFrom
+		}
 		return t.interrupted(o, response.Interrupted)
 	}
 	var result int

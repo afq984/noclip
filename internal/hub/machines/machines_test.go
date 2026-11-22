@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"errors"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -92,7 +93,7 @@ func TestStderrNeverForwardsSecrets(t *testing.T) {
 func TestAgentSocketRestartsOnSameLink(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var starts []time.Time
-	m := &Manager{AgentSocket: func(_ context.Context, machine string, link hub.Coordinator) error {
+	m := &Manager{AgentSocket: func(_ context.Context, machine string, link hub.Coordinator, _ coordapi.Hello) error {
 		if machine != "local" {
 			t.Fatal(machine)
 		}
@@ -103,8 +104,63 @@ func TestAgentSocketRestartsOnSameLink(t *testing.T) {
 		return errors.New("stream closed")
 	}}
 	defer cancel()
-	m.serveAgentSocket(ctx, "local", nil)
+	m.serveAgentSocket(ctx, "local", nil, coordapi.Hello{})
 	if len(starts) != 3 || starts[1].Sub(starts[0]) < 90*time.Millisecond || starts[2].Sub(starts[1]) < 190*time.Millisecond {
 		t.Fatal(starts)
+	}
+}
+
+func TestAgentSocketStartsOnEveryCapableMachine(t *testing.T) {
+	ctx := t.Context()
+	registry := state.New(hubtest.Store(t))
+	ready := make(chan struct {
+		machine string
+		hello   coordapi.Hello
+	}, 2)
+	list := func(context.Context) ([]Profile, error) {
+		return []Profile{{ID: "remote", Target: "remote"}}, nil
+	}
+	connect := func(_ context.Context, p Profile) (Link, error) {
+		stream := hubtest.NewStream()
+		info := coordapi.Hello{Protocol: 2, AgentSock: 1, Herdr: map[string]any{"protocol": 22}}
+		if p.ID == "remote" {
+			info.AgentSock, info.Launcher = 2, "/agent-bin/noclip"
+		}
+		fake := &hubtest.Fake{
+			Up: true,
+			Handler: func(_ context.Context, _ string, _ any, out any) error {
+				return hubtest.Put(out, info)
+			},
+			WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil },
+		}
+		stream.Push(map[string]any{"type": "snapshot", "agents": []any{}})
+		return fakeLink{fake, stream}, nil
+	}
+	m := New(registry, list, connect)
+	m.AgentSocket = func(ctx context.Context, machine string, _ hub.Coordinator, info coordapi.Hello) error {
+		ready <- struct {
+			machine string
+			hello   coordapi.Hello
+		}{machine, info}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err := m.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	hellos := make(map[string]coordapi.Hello)
+	for range 2 {
+		select {
+		case r := <-ready:
+			hellos[r.machine] = r.hello
+		case <-timer.C:
+			t.Fatal("agent socket did not start on both machines")
+		}
+	}
+	if hellos["local"].AgentSock != 1 || hellos["remote"].AgentSock != 2 || hellos["remote"].Launcher != "/agent-bin/noclip" {
+		t.Fatal(hellos)
 	}
 }

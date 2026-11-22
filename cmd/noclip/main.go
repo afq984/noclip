@@ -142,6 +142,8 @@ func readSettings(path string, c *settings) error {
 				c.Channel.PerMinute = n
 			case "channel.body_days":
 				c.Channel.BodyDays = min(n, 90)
+			case "channel.stop_rings_per_turn":
+				c.Channel.StopRingsPerTurn = n
 			case "limits.queue_expiry_hours":
 				if n > 8760 {
 					return errors.New("queue expiry exceeds one year")

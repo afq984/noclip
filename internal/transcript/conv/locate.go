@@ -38,6 +38,7 @@ type OpenRequest struct {
 	Parent       *Parent `json:"parent,omitempty"`
 }
 type Located struct {
+	CodexMode string
 	Path, Key string
 	PID       int
 	Subagent  bool
@@ -82,7 +83,12 @@ func processAgent(p Process) string {
 	}
 	return ""
 }
-func (r Resolver) Primary(ctx context.Context, pane Pane) Located {
+func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
+	var mode string
+	if pane.Agent == "codex" {
+		mode = "embedded"
+		defer func() { located.CodexMode = mode }()
+	}
 	home, proc := r.roots()
 	if pane.Agent != "claude" && pane.Agent != "codex" {
 		return Located{Liveness: Liveness{State: "stale", Reason: "agent"}}
@@ -93,6 +99,14 @@ func (r Resolver) Primary(ctx context.Context, pane Pane) Located {
 	ps, e := r.ProcessInfo(ctx, pane.ID)
 	if e != nil {
 		return Located{Liveness: Liveness{State: "none", Reason: "process_info"}}
+	}
+	if pane.Agent == "codex" {
+		for _, p := range ps {
+			if processAgent(p) == "codex" && codex.UsesDaemon(ctx, home, proc, p.PID) {
+				mode = "daemon"
+				break
+			}
+		}
 	}
 	mismatch := false
 	pending := false

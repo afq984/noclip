@@ -11,6 +11,7 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/agentwire",
+        "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/state",
         "//internal/hub/store",

@@ -32,7 +32,7 @@ type Manager struct {
 	List        ListFunc
 	Connect     ConnectFunc
 	OnReady     func(context.Context, string)
-	AgentSocket func(context.Context, string, hub.Coordinator) error
+	AgentSocket func(context.Context, string, hub.Coordinator, coordapi.Hello) error
 	AgentGone   func(context.Context, string, string)
 	mu          sync.Mutex
 	links       map[string]Link
@@ -167,7 +167,7 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 			m.State.Machine(hub.Machine{M: p.ID, Label: p.Name, State: "up"})
 			linkCtx, stopLink := context.WithCancel(ctx)
 			var socketWorker sync.WaitGroup
-			startAgentSocket := p.ID == "local" && hello.AgentSock == 1 && m.AgentSocket != nil
+			startAgentSocket := hello.AgentSock >= 1 && m.AgentSocket != nil
 			stream, err := c.Watch(ctx, "agents.watch", map[string]any{})
 			e = err
 			if err == nil {
@@ -206,7 +206,7 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 								// A reconnecting hook can use the transcript binding as
 								// soon as the agent socket accepts its first connection.
 								startAgentSocket = false
-								socketWorker.Go(func() { m.serveAgentSocket(linkCtx, p.ID, c) })
+								socketWorker.Go(func() { m.serveAgentSocket(linkCtx, p.ID, c, hello) })
 							}
 							delay = time.Second
 							downSince = 0
@@ -339,11 +339,11 @@ func (w *SafeStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (m *Manager) serveAgentSocket(ctx context.Context, machine string, link hub.Coordinator) {
+func (m *Manager) serveAgentSocket(ctx context.Context, machine string, link hub.Coordinator, hello coordapi.Hello) {
 	delay := 100 * time.Millisecond
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := m.AgentSocket(ctx, machine, link)
+		err := m.AgentSocket(ctx, machine, link, hello)
 		if ctx.Err() != nil {
 			return
 		}

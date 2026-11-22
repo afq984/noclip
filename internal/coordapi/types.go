@@ -12,7 +12,9 @@ import (
 const Profiles = "profiles7"
 
 type Hello struct {
-	AgentSock int               `json:"agentsock,omitempty"`
+	AgentSock int               `json:"agentSock,omitempty"`
+	Launcher  string            `json:"launcher,omitempty"`
+	AgentBoot string            `json:"agentBoot,omitempty"`
 	BuildID   string            `json:"build_id"`
 	Protocol  int               `json:"protocol"`
 	Herdr     map[string]any    `json:"herdr"`
@@ -167,6 +169,7 @@ type Line2 struct {
 	Src  string `json:"src"`
 }
 type CAgent struct {
+	CodexMode     string  `json:"codexMode,omitempty"`
 	AgentName     string  `json:"agentName,omitempty"`
 	PaneLabel     string  `json:"paneLabel,omitempty"`
 	Terminal      string  `json:"terminal"`

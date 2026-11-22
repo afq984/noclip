@@ -83,6 +83,7 @@ type Interrupted struct {
 }
 
 type Pull struct {
+	WaitFrom    string       `json:"from,omitempty"`
 	Interrupted *Interrupted `json:"interrupted,omitempty"`
 	Msgs        []Msg        `json:"msgs"`
 	More        []More       `json:"more,omitempty"`

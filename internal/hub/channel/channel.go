@@ -24,10 +24,12 @@ const (
 )
 
 type Limits struct {
-	BodyBytes, Unread, PerMinute, BodyDays int
+	BodyBytes, Unread, PerMinute, BodyDays, StopRingsPerTurn int
 }
 
-func DefaultLimits() Limits { return Limits{BodyBytes: MaxBody, Unread: 64, PerMinute: 30} }
+func DefaultLimits() Limits {
+	return Limits{BodyBytes: MaxBody, Unread: 64, PerMinute: 30, StopRingsPerTurn: 4}
+}
 
 func refuse(code string) error { return agentwire.Refuse(code) }
 
@@ -51,6 +53,9 @@ type Channel struct {
 }
 
 func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {
+	if limits.StopRingsPerTurn <= 0 {
+		limits.StopRingsPerTurn = DefaultLimits().StopRingsPerTurn
+	}
 	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
 	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
 		SET state='queued', claim=NULL, lease_until=NULL, attempts=attempts+1 WHERE state='claimed'`); err != nil {
@@ -135,6 +140,8 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 	switch {
 	case found.Term == "":
 		return hub.Agent{}, refuse("unknown_recipient")
+	case found.CodexMode == "daemon":
+		return hub.Agent{}, refuse("codex_daemon")
 	case ref(found) == ref(sender):
 		return hub.Agent{}, refuse("self")
 	default:
@@ -177,13 +184,17 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 	}
 	err = c.store.Tx(ctx, func(db *sql.Conn) error {
 		var old []byte
-		err := db.QueryRowContext(ctx, `SELECT id,thread,seq,req_sha FROM messages WHERE sender=? AND cid=?`, p, cid).
-			Scan(&sent.Msg, &sent.Thread, &sent.Seq, &old)
+		var previousRecipient string
+		err := db.QueryRowContext(ctx, `SELECT id,thread,seq,req_sha,recipient FROM messages JOIN deliveries ON msg=id WHERE sender=? AND cid=?`, p, cid).
+			Scan(&sent.Msg, &sent.Thread, &sent.Seq, &old, &previousRecipient)
 		if err == nil {
 			if !bytes.Equal(old, sha[:]) {
 				return refuse("cid_conflict")
 			}
 			sent.Dup = true
+			if req.AwaitsReply {
+				sent.To = agentwire.Address(previousRecipient)
+			}
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -259,6 +270,9 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 		req.Body, err = agentwire.Normalize(req.Body)
 		if err != nil {
 			return err
+		}
+		if req.AwaitsReply {
+			sent.To = agentwire.Address(r)
 		}
 		return c.insert(ctx, db, sender, labels[p], r, cid, sha, req, false, now, &sent)
 	})

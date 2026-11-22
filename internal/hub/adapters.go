@@ -19,7 +19,7 @@ func AskFromCoordinator(d *coordapi.Dialog) *Dialog {
 	return out
 }
 func AgentFromCoordinator(m string, a coordapi.CAgent) Agent {
-	out := Agent{AgentName: a.AgentName, PaneLabel: a.PaneLabel, Pane: a.Pane, M: m, Term: a.Terminal, Kind: a.Agent, Label: a.Label, Title: a.Title, Cwd: a.CWD, Status: a.Status, StateSeq: int64(a.StateSeq), CompletionSeq: int64(a.CompletionSeq), Ask: AskFromCoordinator(a.Dialog)}
+	out := Agent{AgentName: a.AgentName, PaneLabel: a.PaneLabel, Pane: a.Pane, M: m, Term: a.Terminal, Kind: a.Agent, CodexMode: a.CodexMode, Label: a.Label, Title: a.Title, Cwd: a.CWD, Status: a.Status, StateSeq: int64(a.StateSeq), CompletionSeq: int64(a.CompletionSeq), Ask: AskFromCoordinator(a.Dialog)}
 	if a.Conv != nil && a.Conv.Key != "" {
 		out.Conv = &Conv{Key: a.Conv.Key, Liveness: a.Conv.Liveness}
 	}

@@ -131,7 +131,7 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 			if cwd == "" {
 				cwd = a.CWD
 			}
-			old.agent = coordapi.CAgent{AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
+			old.agent = coordapi.CAgent{AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
 			if changed {
 				s.discover(ctx, old)
 				s.metadata(ctx, old)
@@ -245,6 +245,7 @@ func (s Service) discover(ctx context.Context, v *tracked) {
 		v.callID = ""
 	}
 	v.loc = loc
+	v.agent.CodexMode = loc.CodexMode
 	v.agent.Conv = &coordapi.CConv{Key: loc.Key, Liveness: loc.Liveness.State, PID: loc.PID}
 }
 func (s Service) metadata(ctx context.Context, v *tracked) {

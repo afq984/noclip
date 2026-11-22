@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -208,7 +209,9 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		} else {
 			status["error"] = e.Error()
 		}
-		reply(coordapi.Hello{AgentSock: 1, BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, RV: redact.Version, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
+		launcher, _ := filepath.Abs(agentwire.Launcher())
+		boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		reply(coordapi.Hello{AgentSock: 2, Launcher: launcher, AgentBoot: strings.TrimSpace(string(boot)), BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, RV: redact.Version, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
 		return
 	case "screen.read":
 		var p coordapi.TerminalParams

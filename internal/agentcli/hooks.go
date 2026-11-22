@@ -91,7 +91,10 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 
 	ctx, cancel := context.WithDeadline(ctx, start.Add(budget))
 	defer cancel()
-	hello := agentwire.Hello{Client: "hook", Version: 2, Agent: kind}
+	hello := agentwire.Hello{Client: "hook", Version: 1}
+	if kind == "codex" {
+		hello.Version, hello.Agent = 2, kind
+	}
 	c, err := connectAs(ctx, hello, 200*time.Millisecond, nil)
 	if err != nil {
 		outcome = hookError(err)

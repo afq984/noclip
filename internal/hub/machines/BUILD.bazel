@@ -18,6 +18,7 @@ go_test(
     srcs = ["machines_test.go"],
     embed = [":machines"],
     deps = [
+        "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/hubtest",
         "//internal/hub/state",

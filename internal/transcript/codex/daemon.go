@@ -20,8 +20,39 @@ import (
 // open rollouts. A submitted TUI prompt must match exactly one candidate.
 // The daemon exposes no mapping from its peer connection to a foreground thread.
 func DaemonFD(ctx context.Context, home, proc string, pid int, prompt string) (path, key string) {
-	state := filepath.Join(home, ".codex", "app-server-daemon")
-	for _, name := range []string{"daemon.pid", "app-server.pid"} {
+	daemon := daemonPeer(ctx, filepath.Join(home, ".codex", "app-server-daemon"), proc, pid, "daemon.pid", "app-server.pid")
+	if daemon == 0 {
+		return "", ""
+	}
+	for _, source := range rolloutFDs(home, proc, daemon) {
+		latest, ok := lastPrompt(ctx, source)
+		if !ok {
+			return "", ""
+		}
+		if latest == prompt {
+			if path != "" && path != source {
+				return "", ""
+			}
+			path = source
+		}
+	}
+	if path != "" {
+		return path, "codex/" + RolloutID(filepath.Base(path))
+	}
+	return "", ""
+}
+
+// UsesDaemon identifies a Codex client independently of its rollout or prompt.
+func UsesDaemon(ctx context.Context, home, proc string, pid int) bool {
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	return daemonPeer(ctx, filepath.Join(codexHome, "app-server-daemon"), proc, pid, "daemon.pid") != 0
+}
+
+func daemonPeer(ctx context.Context, state, proc string, pid int, names ...string) int {
+	for _, name := range names {
 		file, err := os.Open(filepath.Join(state, name))
 		if err != nil {
 			continue
@@ -34,28 +65,11 @@ func DaemonFD(ctx context.Context, home, proc string, pid int, prompt string) (p
 		if err != nil || daemon.PID <= 1 || daemon.PID == pid {
 			continue
 		}
-		paths := rolloutFDs(home, proc, daemon.PID)
-		if len(paths) == 0 || !unixPeer(ctx, processSockets(proc, pid), processSockets(proc, daemon.PID)) {
-			continue
+		if unixPeer(ctx, processSockets(proc, pid), processSockets(proc, daemon.PID)) {
+			return daemon.PID
 		}
-		for _, source := range paths {
-			latest, ok := lastPrompt(ctx, source)
-			if !ok {
-				return "", ""
-			}
-			if latest == prompt {
-				if path != "" && path != source {
-					return "", ""
-				}
-				path = source
-			}
-		}
-		if path != "" {
-			return path, "codex/" + RolloutID(filepath.Base(path))
-		}
-		return "", ""
 	}
-	return "", ""
+	return 0
 }
 
 func lastPrompt(ctx context.Context, path string) (string, bool) {
