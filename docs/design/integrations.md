@@ -464,6 +464,134 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
 | Codex CLI `0.167.0` | `/plan` `request_user_input` puts free-text answers in a separate `› ` notes editor opened by `Tab` on `None of the above`, not an inline field. | `codexNotes` parser + `fillCodexAnswer` arrow walk, `Tab` focus, empty check, bracketed paste, and echo verification. |
 | Both CLIs | Large 60-call turns (122 Claude events; 120 Codex Code Mode call/result pairs) stress 64 KiB backward paging. | Verified contiguous cursor reassembly across bounded pages with zero `too_large` errors, gaps, or duplicates. |
 
+### Agent channel CLI probes
+
+`//cmd/noclip:real_agent_cli_probe_test` uses the same isolation and the pinned Claude Code
+2.1.330 and Codex 0.167.0 binaries. See [channel-v2.md](channel-v2.md#10-probes).
+
+- **V1 passed — Codex Stop assistant text.** In embedded mode the direct child hook received
+  `{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"First Stop fixture.\n\nSecond line."}`
+  (selected fields). The next call, 30.1 ms later in the same `session_id` and `turn_id`, carried
+  `stop_hook_active:true` and `last_assistant_message:"Continued Stop fixture."`. Both values
+  matched the corresponding stub reply byte for byte after JSON decoding. The other input keys
+  were `session_id`, `turn_id`, `transcript_path`, `cwd`, `model` and `permission_mode`.
+- **V2 passed — silent PermissionRequest release.** In each case the hook was a direct child of
+  the TUI and exited 0 with empty stdout and stderr after a fixture-controlled hold of about 2 s.
+  - Claude `Bash` first showed “Do you want to proceed?” at +578 ms. At +2.04 s the hook was still
+    alive and the dialog showed “1. Yes”. The dialog persisted after release at +2.05 s. Enter
+    yielded `tool_result` with `is_error:false` and `content` starting with `claude-fixture`.
+    Hook input included `session_id`, `transcript_path`,
+    `cwd`, `prompt_id`, `permission_mode`, `effort:{level:"high"}`,
+    `hook_event_name:"PermissionRequest"`, `tool_name:"Bash"`, `tool_input:{command,description}`
+    and `permission_suggestions:[{type:"addDirectories",directories:[…],destination:"session"}]`.
+  - Codex `Bash` and `apply_patch` showed “Would you like to run the following command?” and
+    “Would you like to make the following edits?” about 56 ms after release. Enter produced the exec
+    result `"output":"approved-by-fixture"` or the patch result `{}`. Hook input included
+    `session_id`, `turn_id`, `transcript_path`, `cwd`, `model`, `permission_mode`,
+    `hook_event_name:"PermissionRequest"` and `tool_name`. Exec sent `tool_input:{command,description}`
+    and patch sent `tool_input:{command}` containing the unified patch text.
+- **V3 partial — held approval screen and interruption.** During the initial hold the Claude Bash
+  screen showed the command and “manual mode on · esc to interrupt”. Its dialog could surface before
+  release (V2). In a separate hold, Enter on the dialog at about +1.19 s approved the command before the
+  fixture released the hook. Codex showed “Working (… • esc to interrupt) · Running hook”. The
+  patch preview showed “Added approved.txt (+1 -0)”. The exec command line appeared with the dialog
+  on release.
+  Esc and Ctrl+C each interrupted the turn and removed the hook by the first process poll 51–54 ms
+  after the key, across Claude Bash and Codex exec and patch, with no tool result. Claude recorded
+  SIGTERM in the hook and showed “Interrupted · What should Claude do instead?”. Codex showed
+  “Conversation interrupted” and recorded `event_msg` with
+  `payload:{type:"turn_aborted",reason:"interrupted",…}`. The key trials ran before the dialog
+  appeared and no dialog appeared during the three-second post-release observation.
+- **V13 passed — Codex sandbox executable identity.** The socket probe did `stat` and `readlink`
+  from the coordinator's UID and PID namespace while the fixture peer was still alive. From the
+  peer upward, `codex-linux-sandbox → bwrap --as-pid-1 → codex-linux-sandbox → codex` had exe
+  basenames `codex → bwrap → codex → codex`. Both Codex wrappers shared the same device and inode
+  as the embedded TUI or, in daemon mode, the `codex app-server` executable. The daemon's parent
+  was the starter TUI even when a second pane issued the command. All `stat` and `readlink` calls
+  on the three wrappers succeeded in all six cases (embedded, daemon and second daemon pane,
+  each with both network settings). With networking enabled, the coordinator's `SO_PEERCRED` PID
+  matched the observed fixture peer in all three cases. The matrix took 12.7 s.
+- **V14 passed — delivery during a foreground command.** Each `sleep 60` ran to completion at
+  +60.003–60.006 s from its start marker. The stubs received no additional model request during
+  the sleep. Claude showed the running Bash command and “ctrl+b to run in background”. Codex
+  displayed “Working” and “1 background terminal running” while Code Mode awaited that shell session.
+  - In the Claude Stop-only run, the sender received `sent msg_… in thread thr_…` at +5.432 s.
+    The model got `foreground-finished` at +60.036 s and the `[hub] 1 new message` doorbell from
+    Stop at +60.111 s. With Rewake, `SessionStart.wake` had rung by +5.468 s. The doorbell reached
+    the model at +60.047 s in the same `tool_result` as `foreground-finished`, wrapped in a
+    `<system-reminder>` with `<task-notification>` and “Stop hook feedback”.
+  - In both Codex modes, `codex queue --resume` ran at +5.005–5.007 s and SQLite held a
+    `UserInput` with `content:[{type:"text",text:…,text_elements:[]}]`. The `exec` result contained
+    `foreground-finished` at +60.029 s. The Stop continuation reached the model at +60.057 s
+    embedded and +60.060 s in daemon mode. The queued user message followed at +60.106 s and
+    +60.112 s, respectively.
+- **V15 partial — mid-turn context passed, question hash correlation failed.** Each turn ran three
+  shell calls. The hook emitted a one-line `hookSpecificOutput.additionalContext` only on the
+  second call. The next model
+  request carried it on both pinned CLIs. A separate `UserPromptSubmit` notice appeared in the
+  first request.
+  - **Claude:** PostToolUse reached the selected user-role `tool_result` as appended text wrapped
+    in `<system-reminder>`, prefixed `PostToolUse:Bash hook additional context:`. It was at
+    `messages[4].content[0].content` in this fixture. UserPromptSubmit reached the first user-role
+    message as a `text` block at `messages[0].content[6].text`, wrapped the same way with the
+    `UserPromptSubmit hook additional context:` prefix. JSONL stored both as `type:"attachment"`
+    with `attachment:{type:"hook_additional_context",content:[notice],hookName,toolUseID,hookEvent}`.
+    PostToolUse also stored its stdout in `attachment/hook_success`. The `api-request-blob` rows
+    carried the rendered model form. The Claude parser emitted no events for these records.
+  - **Codex embedded:** the notices were standalone `role:"developer"` messages with one
+    `input_text`, at `input[11].content[0].text` for PostToolUse and `input[7].content[0].text` for
+    UserPromptSubmit. The complete short notice was their text. The rollout stored
+    `response_item` with `payload:{type:"message",id,role:"developer",content:[{type:"input_text",text}]}`
+    and `payload.internal_chat_message_metadata_passthrough` containing `turn_id`, `create_time`,
+    `content_item_kinds:["hooks.additional_context"]` and
+    `content_item_metadata:[{provenance:{type:"harness",hook:true}}]`. The Codex parser emitted no
+    events for these rows.
+  - **Size:** both events on both CLIs inlined 10,000 ASCII bytes and spilled at 10,001. Claude
+    used `tool-results/hook-…-additionalContext.txt` and sent a `<persisted-output>` reminder with
+    the path and first 2,000 bytes. Codex used `hook_outputs/<thread>/<id>.txt` in its temp directory
+    and sent head and tail excerpts with a truncation warning and file path. The original text
+    matched the saved files byte for byte in all spill samples through 2 MiB.
+  - **Wall time:** 12 alternating measurements per command and agent timed the child invocation
+    inside the same PostToolUse fixture hook. The installed noclip launcher versus `/bin/true`
+    medians were 7.19 vs 1.53 ms on Claude and 7.71 vs 1.97 ms on Codex. Median paired increases
+    were 5.48 and 5.59 ms. The installed launcher takes the current immediate-return path for
+    PostToolUse, so these values measure launcher startup and exit.
+  - **Terminal question:** Claude fired PostToolUse for `AskUserQuestion` with the same
+    `tool_use_id` as PreToolUse. PreToolUse had `tool_input:{questions:[…]}`. PostToolUse added
+    `answers:{"Which fixture color?":"Green"}` and `annotations:{}` inside `tool_input` and sent
+    the answered object as `tool_response`. The canonical `{tool_name,tool_input}` hashes began
+    `f3e175b1` and `7bc17011`, respectively.
+- **V17 partial — daemon thread identity and idle wake.** The client upgraded the isolated daemon
+  control socket to WebSocket, sent `initialize` with `capabilities:{experimentalApi:true}`, then
+  `initialized` and `{"id":2,"method":"thread/start","params":{"cwd":"<project>","modelProvider":"fixture","approvalPolicy":"never","sandbox":"workspace-write"}}`.
+  The reply's `result.thread` contained `id`, matching `sessionId`, `ephemeral:false`, `path`,
+  `status:{type:"idle"}` and `turns:[]`. `codex resume <id>` first failed with `no rollout found`
+  (`-32600`). The primer was
+  `{"method":"turn/start","params":{"threadId":"<id>","input":[{"type":"text","text":"Prime the daemon thread"}]}}`
+  (request ID omitted). After it completed, the same resume command attached. A prompt submitted
+  in that pane appeared in the API-created thread's rollout.
+  - **Hooks:** SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop were direct children
+    of `codex app-server`. Each hook's `session_id` equaled `thread.id` across the API primer, the
+    resumed pane's turn and the wake trials.
+  - **Processes:** the app-server owned the sandbox process ancestry. `/proc/<pid>/environ` on the
+    command contained `CODEX_SESSION_ID` and `CODEX_THREAD_ID` equal to `thread.id` and
+    `CODEX_TOOL_CALL_ID` equal to the daemon `commandExecution` item ID. The shell and its wrappers
+    shared the project cwd and the daemon's cgroup. Neither wrapper's argv carried the thread ID.
+    A same-UID process can reproduce the environment strings, cwd and argv, and can share this
+    cgroup. Kernel parentage and cgroup membership identify processes and groups, with no
+    thread-level identity in either observation.
+  - **API:** `thread/read`, `thread/items/list` and `item/started` expose thread and command item
+    state. With `experimentalApi`, `thread/backgroundTerminals/list {threadId}` returned
+    `{data:[{itemId,processId,command,cwd,osPid:null,cpuPercent:null,rssKb:null}],nextCursor:null}`
+    for both pipe and PTY commands while live and `data:[]` after exit. The daemon's `itemId`
+    matched `CODEX_TOOL_CALL_ID` and `processId` was a session handle. The generated protocol's
+    `command/exec.processId` and `process/spawn.processHandle` are client-supplied and scoped to
+    their connection. The probe found no daemon-provided PID mapping for the observed commands.
+  - **Wake:** with `thread.status.type:"idle"` before each action, `codex queue --thread <id>
+    --message …`, the same command with `--resume`, and `turn/start` reached the stub at
+    99, 103 and 60 ms, respectively. Their replies were visible in the attached pane at the
+    111, 119 and 121 ms polls, respectively. No screen matching was used for thread identity.
+
 ## Known limitations
 
 - **herdr 0.9.5:**

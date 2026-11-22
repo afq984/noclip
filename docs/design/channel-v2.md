@@ -67,19 +67,19 @@ Three guards keep it that way:
   `codex_daemon` (§1.1–1.2).
 - **N2.** **Mid-turn doorbells** come from PostToolUse `additionalContext`, turn-start doorbells from
   UserPromptSubmit, and Stop is the backstop, for both agents. All paths share one ring state, so one
-  set of unread messages rings once (§1.5; unverified, V15). **N3.** Stop continuations are capped at
+  set of unread messages rings once (§1.5). **N3.** Stop continuations are capped at
   4 per turn (§1.4).
 - **Limitation:** an **idle embedded Codex is not woken**; its messages wait for its next turn. A
-  candidate idle wake without the TUI is sketched in §1.6 (V17).
+  shared-daemon wake lacks verified command attribution [m V17] (§1.6).
 - **N4.** **Waits end early** when any other message arrives for the waiter: a bodiless notice, exit
   5 and the exact resume command (§2).
 - **N5.** **Headless hub:** `noclip serve --headless` runs coordinators and the channel with no HTTP
   listener, pairing or push (§3).
 - **N6.** Doorbells and hook prompts parse as **notices, not prompts** (§4).
-- **N7.** Approvals **observe** by default; a per-agent **Hold approvals** switch, off by default with
-  a 10-minute limit, gates allowlisted tools on the hook. AskUserQuestion always holds. Answers use
-  **semantic option ids** (`allow`, `deny`), which never map to a terminal option that widens
-  permissions (§5).
+- **N7.** Approvals **observe** by default. The per-agent **Hold approvals** switch is off by
+  default and holds the hook for allowlisted tools for up to 10 minutes. AskUserQuestion always
+  holds. Answers use **semantic option ids** (`allow`, `deny`), which never map to a terminal
+  option that widens permissions (§5).
 - **N8.** Chat: `owner` comes only from device-authenticated requests; owner threads are bound to an
   agent process; **owner-thread bodies and attachments are kept indefinitely**, until the owner
   deletes a message or a thread (§6.5). Agent↔agent bodies are still wiped at read.
@@ -88,8 +88,8 @@ Three guards keep it that way:
   same-origin under capability tokens, and materialized by the coordinator where sandboxed agents can
   read them (§7).
 - **N10.** Build order: **WP0 probes**, WP1 (Codex, doorbells, waits, headless), then WP2 (approvals)
-  and WP3 (chat) in parallel (§9). No PermissionRequest hook is installed before V2 passes, and no
-  PostToolUse or UserPromptSubmit hook before V15 passes.
+  and WP3 (chat) in parallel (§9). Both pinned CLIs passed the PermissionRequest gate [m V2] and
+  the doorbell delivery gate for PostToolUse and UserPromptSubmit [m V15].
 
 **Settled questions:**
 - **Codex socket access:** managed Codex agents run with
@@ -126,8 +126,9 @@ Claude with `kind:"codex"`.
 shell. Embedded CLI: `noclip → codex (argv0 codex-linux-sandbox) → bwrap --as-pid-1 →
 codex-linux-sandbox → codex TUI`. Daemon: `… → codex app-server → starter TUI`, the pane that started
 the daemon, even when another pane made the call. The coordinator saw these chains in its own PID
-namespace, with the peer pid from `SO_PEERCRED`. Reading `/proc/<pid>/exe` of the sandboxed hops was
-not measured (unverified; V13).
+namespace, with the peer pid from `SO_PEERCRED`. Both `stat` and `readlink` on `/proc/<pid>/exe`
+succeeded for all three wrapper hops in embedded and daemon mode with either network setting
+[m V13]. In embedded mode the two `codex-linux-sandbox` hops had the TUI's executable identity.
 
 **Walk (step 3–5).** Hop records gain argv (`/proc/<pid>/cmdline`, ≤ 4 KiB) and keep a failed exe
 stat as "exe unknown" instead of ending the walk. Per hop strictly between peer and anchor, first
@@ -136,14 +137,12 @@ match wins:
 | Hop | Effect |
 |---|---|
 | `argv0` or exe basename `codex`, and argv contains `app-server` | `codex_daemon` at once, **even if no anchor is reached** (an orphaned daemon) |
-| only below a **Codex** anchor: the three hops directly under it, with `argv0` basenames `codex-linux-sandbox`, `bwrap`, `codex-linux-sandbox` (top down), each with exe = the anchor's (exe basename `bwrap` for the middle one) or exe unreadable | ignored as the sandbox wrapper |
+| only below a **Codex** anchor: the three hops directly under it, with `argv0` basenames `codex-linux-sandbox`, `bwrap`, `codex-linux-sandbox` (top down), and readable exes that match the anchor for both Codex hops and have basename `bwrap` for the middle hop | ignored as the sandbox wrapper |
 | exe = anchor's, or `argv0` or exe basename `claude` or `codex` | `nested_agent` (v1, plus the exe basename) |
 | any other hop whose exe is unreadable | unattributed (v1) |
 
 - The wrapper exemption is positional and Codex-only. A `claude` exec'd as `codex-linux-sandbox`
-  keeps its exe basename and stays nested; a fake wrapper lower in the tree is an ordinary hop or
-  nested. An unreadable exe is accepted only inside that segment, where Codex's own namespace may
-  hide it (V13); a process the agent starts outside the sandbox has a readable exe.
+  keeps its exe basename and stays nested. A wrapper lower in the tree is an ordinary hop or nested.
 - `codex_daemon` is checked before any anchor match, so it charges no pane's connection limits
   (`socket.go`), and an orphaned daemon gets `codex_daemon` rather than `not_an_agent`.
 
@@ -178,8 +177,7 @@ first turn [m wake], so a never-prompted Codex has no binding until its first tu
 
 ### 1.3 Hooks for Codex
 
-`<L> hook codex <Event>` for SessionStart and Stop, plus PermissionRequest once V2 passes and
-PostToolUse and UserPromptSubmit once V15 passes (§8),
+`<L> hook codex <Event>` for SessionStart, Stop, PermissionRequest, PostToolUse and UserPromptSubmit (§8),
 under channel.md §6.2's rules: exit at once without `HERDR_PANE_ID`, stdin ≤ 1 MiB with a 2 s
 deadline, any problem means exit 0 without output. `hello{client:"hook", v:2, agent:"codex"}`; the
 hub refuses `bad_request` unless the attributed kind matches. Forwarded: `session_id`, `turn_id`,
@@ -190,11 +188,9 @@ agents) the coordinator adds `lastText:{key, event}` for reply slots (§6.7).
   matches `Agent.conv.key` equal to `codex/<session_id>` or starting with `codex/<session_id>_` (a
   rewind segment). It prints the Claude JSON (channel.md §6.2) [m rollout: a developer message,
   `hooks.additional_context`].
-- **Stop** auto-replies as in v1 from `last_assistant_message` (unverified; V1). If the field is
-  absent, the coordinator reads the turn's last assistant `text` from the rollout that the TUI holds
-  open (the embedded fd scan; no screen reads), a backward scan of at most 1 MiB, cut at 16 KiB.
-  `cmd/coord` injects this as a function, so `agentsock` imports no transcript discovery (§0). To
-  ring it prints `{"decision":"block","reason":"<doorbell>"}` [m Stop].
+- **Stop** auto-replies as in v1 from `last_assistant_message`. Codex supplies it on both initial
+  and continued Stop calls, preserving embedded newlines [m V1]. To ring it prints
+  `{"decision":"block","reason":"<doorbell>"}` [m Stop].
 
 ### 1.4 The Stop doorbell cap
 
@@ -230,57 +226,46 @@ agents: `[channel] stop_rings_per_turn = 4`, counted per session and reset by a 
 - **Forwarded:** only `session_id`, `tool_name`, and for AskUserQuestion the `inputSha` (§5.3). Tool
   input and output are never forwarded.
 
-**(unverified; V15):** that both agents accept `additionalContext` on these two events, give it to the
-model within the current turn, and record it as a non-prompt row (§4). Until V15 passes, the two hooks
-are not installed, and Stop is the only in-turn path.
+**Measured delivery [m V15].** In both pinned CLIs, UserPromptSubmit context reaches the first
+model request and PostToolUse context reaches the request after the selected tool call. The
+current parsers omit their context rows (§4). A one-line doorbell sits below the measured 10,000
+ASCII byte inline boundary on both CLIs.
 
 **Limitation: an idle embedded Codex is not woken.**
 - Nothing measured starts a turn there without the TUI: `codex queue` doesn't in embedded mode [m
   wake]; hook output can't [m wake, inferred]; `turn/start` exists only on a daemon's control socket
   [m wake]. The channel types nothing (§0).
-- A message to an idle Codex therefore waits for its next turn, and is delivered by UserPromptSubmit,
-  or by Stop until V15 passes.
+- A message to an idle Codex therefore waits for its next turn, and is delivered by UserPromptSubmit.
 - `Agent.chat` gains `idleWake: false` for such an agent, so the composer hint can say it arrives at
   the next turn instead of "gets it now". An agent's `send --wait` to it simply waits.
 - Managed Codex agents should be given their next prompt by whoever drives them.
 
-### 1.6 Candidate: a Codex idle wake without the TUI (sketch; V17)
+### 1.6 Daemon idle wake investigation
 
-This is not a spec until V17 reports.
-1. **Launch:** `noclip launch codex [--name N] [-- <codex args>]` runs in the pane instead of `codex`.
-   - It starts or reuses an app-server daemon, and creates a thread over the daemon's control socket
-     (the method is unverified).
-   - Before handing the pane to the TUI, while it is still the pane's attributable foreground process
-     (§1.1), it records the pane ↔ thread binding with the hub.
-   - It then starts the TUI attached to that thread (the flags are unverified).
-2. **Wake:** a fixed doorbell goes in with `codex queue --thread <id>` or `turn/start`. Both started a
-   turn in an idle daemon TUI, and a busy one started a separate turn after the reply [m wake], so no
-   status is needed. The queued text matches the doorbell grammar and parses as a notice (§4).
-3. **Hook identity:** daemon hooks don't descend from the pane. A hook client is accepted when it is a
-   direct child of a daemon that `noclip launch` started (pid and starttime recorded), and its
-   `session_id` is a bound thread.
-4. **CLI identity, the open point:** commands that the daemon spawns descend from the daemon, which
-   may serve several threads. V17 measures whether a command can be tied to its thread by something
-   another thread's commands can't forge: for example, one private daemon per managed agent, so that
-   ancestry alone suffices, or a per-command credential that the daemon provides outside the sandbox.
+The control socket's `thread/start` created a persistent thread. `codex resume <id>` initially
+failed with “no rollout found”. After one `turn/start` made the rollout available, the same command
+attached the pane to that thread. `codex queue --thread <id>` (with or without `--resume`) and
+`turn/start` each woke the resumed idle thread and rendered their replies in the attached pane
+[m V17].
 
-**Adopted as a later work package only if all of these hold:**
-- (a) the wake starts a turn in an idle TUI attached to a noclip-created thread, and the pane shows it;
-- (b) every hook is tied to exactly one bound thread by kernel facts plus `session_id`;
-- (c) every CLI call is tied to exactly one thread by facts the agent can't forge for another thread;
-- (d) nothing types into or reads the pane.
+The daemon ran the hooks as its direct children with `session_id` equal to the thread ID. Shell
+ancestry established the daemon that ran the command. The thread hints in the command environment
+and its working directory are reproducible by the same UID. The daemon's experimental
+`thread/backgroundTerminals/list` returned the command's item and session handle for its thread
+with `osPid:null` for both pipe and PTY executions. The probe found no authenticated association
+from a command PID to its thread [m V17].
 
-If (c) fails, the sketch is dropped: hooks alone can ring, but an agent that can't pull can't read
-its messages.
+The shared-daemon launch and idle wake sketch is dropped because command attribution could not be
+established.
 
 ## 2. Waits that end early
 
-**Problem.** A busy agent gets messages only between tool calls (PostToolUse) or at its Stop, and
-`send --wait` and `wait` return only for the awaited thread and sender. A foreground wait is one long
-tool call. An agent blocked in a foreground wait therefore never sees
-other senders, the owner, or the same peer in another thread, and two agents that `send --wait` to
-each other stall until both time out. Nothing is expected to reach an agent during a foreground
-command (V14).
+**Problem.** PostToolUse gives a busy model a delivery point after the current tool returns [m V15].
+During a foreground command, Claude Rewake can ring the hook. The model saw the notice once the
+command returned, as it did for Claude Stop and Codex Stop and `codex queue` [m V14].
+`send --wait` and `wait` return only for the awaited thread and sender. A foreground wait is one
+long tool call. The waiting agent therefore never sees other senders, the owner, or the same peer
+in another thread, and two agents that `send --wait` to each other stall until both time out.
 
 **Rule.** A `wait` with a filter (`--thread`, `--from`, or the implicit filter of `send --wait`,
 `reply --wait`, `ask --wait`) ends early when the waiter has an unread message outside the filter
@@ -349,9 +334,10 @@ owner prompts for the Stop wrapper and queued text; SessionStart context was exc
 | Codex | role `user`, whole text wrapped in `<hook_prompt hook_run_id=…>`, no metadata | prompt | as above |
 | Codex | `event_msg/item_completed` with `item.type == "HookPrompt"` [m rollout] | `unknown` | none (double-booked, like `UserMessage`) |
 | Codex | role `developer` (SessionStart context) | none | none |
-| Codex | PostToolUse and UserPromptSubmit `additionalContext` | expected a `developer` row like SessionStart's (unverified; V15) | none |
-| Codex | queued with `codex queue` | prompt | prompt; noclip doesn't queue, and no field tells it apart [m rollout]; a queued doorbell (§1.6) would match the grammar → `notice{channel}` |
-| Claude | Stop, PostToolUse and UserPromptSubmit `additionalContext`, SessionStart context, Rewake stderr | none expected (attachment or `isMeta` rows; unverified; V6, V15) | none; any user text matching the doorbell → `notice{channel}` |
+| Codex | `response_item/message`, role `developer`, `content_item_kinds:["hooks.additional_context"]` (PostToolUse and UserPromptSubmit) [m V15] | none | none |
+| Codex | queued with `codex queue` | prompt | prompt; noclip doesn't queue, and no field tells it apart [m rollout] |
+| Claude | Stop `additionalContext`, SessionStart context, Rewake stderr | none expected (attachment or `isMeta` rows; unverified; V6) | none; any user text matching the doorbell → `notice{channel}` |
+| Claude | `attachment/hook_additional_context` (PostToolUse and UserPromptSubmit) [m V15] | none | none |
 
 **Chat slots** (§6.7) are a second tag on the same parser output: `channel` on `noclip msg` calls
 and results. The Chat page filter selects by those tags.
@@ -367,11 +353,11 @@ Parser versions bump (`codex3`, Claude's next). `PromptShas` uses the same class
 | | observe | hold |
 |---|---|---|
 | Hook | records the exact input, exits within 1 s with no decision | waits for the hub's decision |
-| Terminal | dialog as usual | Bash and Codex exec and patch dialogs hidden until release [m hold, approvals]; AskUserQuestion stays live [m question] |
+| Terminal | dialog as usual | Codex exec and patch dialogs wait for release. Claude Bash can display its dialog and accept an answer during the hold [m V2, V3]. AskUserQuestion stays live [m question]. |
 | Phone answers by | keys on the screen dialog: the measured path | hook stdout `decision` [m hold, approvals] |
 | Binding | screen hash plus the §5.3 match | the hook process holding that exact input |
 | Deny with reason | not offered: No by key, then the composer, as today | `deny` + `message` in one step; the turn continues [m hold] |
-| Hub lost | nothing changes | the hook releases and the dialog appears |
+| Hub lost | nothing changes | the hook releases to the terminal dialog |
 
 **Default: observe.** It leaves the desk unchanged, fails open, and answers on the measured key path,
 while the card still shows the exact input. Because it answers by keys through `input.send`, observe
@@ -385,24 +371,30 @@ is ≤ 192 KiB, and the tool is on the **hold allowlist**: Claude `Bash`, Codex 
 holds:** its dialog stays live and the terminal wins [m question], so nothing is hidden and the phone
 gets multi-select, previews and typed answers.
 
-**"No decision"** means exit 0 without output on both agents, if V2 passes. If V2 fails for Codex,
-Codex uses exit 2 with empty stderr, measured to defer to the terminal [m approvals]. If it fails for
-Claude, Claude's PermissionRequest hook is not installed and exact approvals don't ship for Claude.
+**"No decision"** means exit 0 without output on both pinned agents. Silent release leaves a normal
+terminal dialog on Claude Bash and Codex exec and patch [m V2].
 
-**Release to the terminal** (the hook gives no decision; the dialog appears) on: the owner's
+**Release to the terminal** (the hook gives no decision and leaves the normal dialog) on: the owner's
 **Answer at the terminal** (`ask.release`); `noclip approvals release <pane-or-terminal> [--machine
 M] | --all` over the admin socket, fail-open, for the person at the desk (releasing grants
 nothing, so it needs no paired device); `[approvals] hold_s = 600`; 15 s without a frame from the
 hub, or socket EOF; hub shutdown. The Ask then becomes the screen card (chat.md B4 "fallback").
 
-**Meanwhile the terminal** shows the pending tool without a dialog, and Enter does nothing [m hold,
-approvals]; the rest is (unverified; V3). noclip draws nothing in the pane.
+**Meanwhile the terminal** initially shows the pending command on Claude and “Running hook” on
+Codex, with a diff preview for a patch. Enter did nothing before the dialog [m hold, approvals].
+Claude displayed its Bash dialog by 578 ms with the hook still alive. In a separate hold, Enter on
+the visible dialog approved the command before release. Esc and Ctrl+C each interrupted the turn
+and ended the hook when pressed during the initial hold before the dialog [m V3]. noclip draws
+nothing in the pane.
 
-**Owner-facing.** Off, the default: "With Hold approvals off, ‹name›'s approval prompts still show
-on your devices with their exact content, the terminal dialog stays live, the first answer wins, and
-your phone answers by pressing the dialog's key." On: "With Hold approvals on, ‹name›'s approval
-prompts for commands wait up to 10 minutes for your devices. To answer at the desk, run `noclip
-approvals release`, tap Answer at the terminal on a device, or wait."
+> With Hold approvals off, ‹name›’s approval prompts still show on your devices with their exact
+> content. The terminal dialog stays live, the first answer wins, and your phone answers by pressing
+> the dialog’s key.
+
+> With Hold approvals on, ‹name› waits up to 10 minutes for your devices. If Claude shows a command
+> dialog during the hold, you can answer it there. To release a hold, run `noclip approvals release`
+> at the desk or tap Answer at the terminal on a device. Before the dialog appears, Esc or Ctrl+C
+> interrupts the turn.
 
 From v1 L1, the heartbeat stays and the EOF rule goes: Claude closes hook stdin at once [m hold,
 question]. Not used: the channel permission relay, which never fired [m relay], and the
@@ -410,7 +402,7 @@ question]. Not used: the channel permission relay, which never fired [m relay], 
 
 ### 5.2 The hook protocol
 
-Installed: PermissionRequest for Claude (no matcher) and Codex, after V2 (§8). PreToolUse is not
+Installed: PermissionRequest for Claude (no matcher) and Codex [m V2] (§8). PreToolUse is not
 installed: it would add only `tool_use_id`, which the coordinator derives as `callId` (the newest call
 without a result for the same tool and input, api §5.3; optional; V12), and it would run a hook on
 every tool call.
@@ -466,19 +458,20 @@ episode (api §5.3); the `asks` row gains `source` and `input_sha`.
 - **While a hook Ask is open** on `(m, term)` (held, or a question), `ObserveDialog` doesn't close or
   replace it: a matching screen episode merges, and others are kept for display only (today
   `state.go` closes every other open ask when a new episode is minted).
-- **Hold, gated tools.** No dialog appears, so the Ask is hook-only: `block_seq` is herdr's
-  `stateSeq` at open, `dialog_hash` is `h` + the first 31 hex digits of `inputSha`, and the hub
-  reports `status:"blocked"` whatever herdr says. On release, the next screen episode gets a new id
-  with `state:"fallback"` and `prev`, so the client swaps cards (B4).
+- **Hold, gated tools.** While the Ask is hook-only, `block_seq` is herdr's `stateSeq` at open,
+  `dialog_hash` is `h` + the first 31 hex digits of `inputSha`, and the hub reports
+  `status:"blocked"` whatever herdr says. Claude Bash can open a matching dialog during the hold
+  [m V3]. On release, the next screen episode gets a new id with `state:"fallback"` and `prev`, so
+  the client swaps cards (B4).
 - **Question holds end** on whichever comes first, none of which reads the screen or herdr status:
-  - a PostToolUse for AskUserQuestion with the same `inputSha` (V15), whoever answered;
+  - a transcript `result` for `callId`, read from the rollout or JSONL that the agent holds open;
   - a Stop in that session;
   - the hook's 3600 s timeout.
 
   Each pushes `release` unless the hook already acked a decision, which also covers a desk answer
-  given before herdr ever reported `blocked`. If V15 fails, the coordinator reports instead a
-  transcript `result` for `callId`, read from the rollout or JSONL that the agent holds open (no pane
-  reads).
+  given before herdr ever reported `blocked`. Claude PostToolUse fires for a terminal answer with
+  added `answers` and `annotations` in `tool_input`, so its `inputSha` differs from the original
+  question's [m V15].
 - **Answered in the terminal.** Observe: the dialog closes with no spent hub send →
   `answered_elsewhere`, as today. Questions: as above; the terminal wins [m question].
 - **Why safe:** both agents show one approval at a time and fire PermissionRequest just before its
@@ -555,7 +548,7 @@ herdr's `stateSeq` doesn't move between two held approvals in one turn; other As
 
 **UI items chat.md doesn't cover** reuse existing components, with no new visual values: a second
 `switch-row` under Chat in the ⋯ sheet, "Hold approvals for noclip", explanation "‹name›'s command
-approvals wait up to 10 minutes for your devices; the terminal shows them after." (test id
+approvals wait up to 10 minutes for your devices. Claude may show a dialog during the hold." (test id
 `hold-switch`); an **Answer at the terminal** `btn-quiet` in a held Ask's pinned action row, left of
 Send (`ask-release`); **Show all** on an Ask with `more` sends `ask.fetch` and reads "Loading…" with
 `aria-busy` until `ask.detail` arrives; with `truncated`, the more row reads "Showing 64 KB of
@@ -1006,10 +999,9 @@ backups, lock, checksums, the manifest at `$XDG_DATA_HOME/noclip/integrations.js
 uninstall keeps `<L>` and the manifest while the other agent's integration remains (today
 `install.go` removes both).
 
-- **Gated handlers:**
-  - **PermissionRequest** is installed only once V2 has passed (WP0, §9); until WP2 lands, it always
-    gives no decision;
-  - **PostToolUse** and **UserPromptSubmit** are installed only once V15 has passed.
+- **PermissionRequest** is installed for both pinned CLIs [m V2]. Until WP2 lands it gives no
+  decision with exit 0 and empty output.
+- **PostToolUse** and **UserPromptSubmit** are installed for both pinned CLIs [m V15].
 - **Claude** gains, in exec form like v1's handlers:
   `"PermissionRequest":[{"hooks":[{"type":"command","command":"<L>","args":["hook","claude","PermissionRequest"],"timeout":3600}]}]`,
   plus `PostToolUse` (no matcher, timeout 5) and `UserPromptSubmit` (timeout 5).
@@ -1086,7 +1078,7 @@ trusted_hash = "sha256:<hex>"
 
 The probes go in the manual target `//cmd/noclip:real_agent_cli_probe_test`. They change only test
 files, and they install the hooks they need into the sandbox `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
-Each records pass or fail, and its evidence, as integrations.md facts.
+Each records pass, fail or partial and its evidence in [integrations.md](integrations.md#agent-channel-cli-probes).
 
 | Probe | Decides |
 |---|---|
@@ -1095,7 +1087,8 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 | V3 | what the terminal shows during a hold, and whether Esc or Ctrl+C ends the turn and the hook; the owner-facing hold copy (§5.1) |
 | V13 | whether `/proc/<pid>/exe` is readable for Codex's sandbox hops; the segment rule's form (§1.1) |
 | V14 | that nothing reaches an agent during a long foreground command (§2) |
-| V15 | whether PostToolUse and UserPromptSubmit `additionalContext` ring mid-turn on each agent; whether those handlers are installed (§1.5) |
+| V15 | PostToolUse and UserPromptSubmit delivery, classification, installation, size and launcher overhead (§1.5, §4) |
+| V17 | daemon thread creation and resume, hook and command identity, and idle wake (§1.6) |
 
 ### WP1: Codex on the channel, doorbells, waits, headless
 
@@ -1108,8 +1101,8 @@ Each records pass or fail, and its evidence, as integrations.md facts.
   UserPromptSubmit rings, interrupts, `hello` v2, per-machine launcher) and
   `internal/hub/machines/machines.go` (the gate);
 - `cmd/noclip/main.go` (`--headless`, the new settings sections);
-- coordinator: `cmd/coord` (`codexMode`, `hello.launcher`, the injected last-message function, and
-  passing a `herdrsock.Identity` to the agent socket);
+- coordinator: `cmd/coord` (`codexMode`, `hello.launcher`, and passing a `herdrsock.Identity` to
+  the agent socket);
 - the rule's guards (§0): `internal/herdrsock` (`Identity`), the `visibility` of `internal/input`,
   `internal/screen` and `internal/screen/profile`, and the new `internal/depcheck`;
 - outside the channel, a fix in `internal/input/send.go`: a `not_submitted` after typing becomes
@@ -1138,7 +1131,7 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 
 | # | Scenario | Must hold |
 |---|---|---|
-| K1 | a message to an idle `builder` | not delivered while idle; the harness then prompts `builder`, and UserPromptSubmit rings once (Stop, if V15 failed); R1's assertions (channel.md §8.2) |
+| K1 | a message to an idle `builder` | not delivered while idle; the harness then prompts `builder`, and UserPromptSubmit rings once; R1's assertions (channel.md §8.2) |
 | K2 | busy handoff: `builder` runs `sleep 20`, then a second tool | rung once by PostToolUse after the sleep; Stop doesn't ring again for the same set |
 | K3 | 6 messages during one builder turn of text only | at most 4 Stop continuations; the rest delivered after `capUntil` |
 | K4 | the hub's coordinator calls, every K and W scenario | no `input.send`, `screen.read`, or herdr send or read op is made by the channel; a draft in `builder`'s composer stays intact |
@@ -1168,7 +1161,7 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 | # | Scenario | Must hold |
 |---|---|---|
 | A1 | Claude Bash, observe, a 12-line command | the card is exact, with the screen's `dlg_` id; `allow` presses "1", never "2"; `source:"hook"` |
-| A2 | Claude Bash, hold | allow; deny with a reason (the `tool_result` has it; the turn continues); held past 10 s with keepalives; `ask.release` and `noclip approvals release` bring the dialog; `hold_s = 5` falls back; a hub SIGKILL brings the dialog within 20 s; a second device gets `dialog_gone`; a stale `inputSha` gets `dialog_changed` |
+| A2 | Claude Bash, hold | allow; deny with a reason (the `tool_result` has it; the turn continues); hook held past 10 s with keepalives; `ask.release` and `noclip approvals release` leave the normal dialog; `hold_s = 5` falls back; a hub SIGKILL leaves the normal dialog within 20 s; a second device gets `dialog_gone`; a stale `inputSha` gets `dialog_changed` |
 | A3 | AskUserQuestion | multi-select with previews and a typed answer through the hook; terminal first, including before herdr reports `blocked`, gives `answered_elsewhere` and a released hook |
 | A4 | Codex exec and apply_patch | observe and hold, allow and deny; `deny` presses Esc, never "p" |
 | A5 | Edit, Write, WebFetch, MCP | exact subjects or the screen card; hold behaviour recorded (V5) |
@@ -1218,7 +1211,7 @@ the hold, fallback and unknown states.
 
 ## 10. Probes
 
-WP0 runs V1, V2, V3, V13, V14 and V15. V17 is a separate investigation (§1.6). The others run with
+WP0 runs V1, V2, V3, V13, V14 and V15. V17 was evaluated alongside them (§1.6). The others run with
 the work package that needs them.
 
 | Id | Question | Probe |
@@ -1236,11 +1229,11 @@ the work package that needs them.
 | V12 | Is the call row written before PermissionRequest fires (`callId` at `ask.open`)? | A1 and A4 timing |
 | V13 | Is `/proc/<pid>/exe` readable from the coordinator for every hop inside Codex's `bwrap`? | the socket setup, adding `stat` and `readlink` of each hop's `exe` |
 | V14 | Can Rewake or Stop (Claude), or Stop or `codex queue` (Codex), reach an agent during a long foreground command? Expected: no | a foreground `sleep 60` in each agent; message it at 5 s; watch the stub for a request before the sleep ends |
-| V15 | Do PostToolUse and UserPromptSubmit `additionalContext` reach the model within the current turn on each agent, parse as non-prompt rows, and does PostToolUse fire for an AskUserQuestion answered at the terminal? | a Claude and a Codex turn with two tool calls and a question, with the hooks returning a fixture doorbell |
-| V17 | Can `noclip launch codex` bind a pane to a daemon thread, wake it by `codex queue` or `turn/start`, and tie that thread's hooks and CLI calls to it by unforgeable facts (§1.6)? | the wake and socket setups with a noclip-created thread; record each daemon-spawned command's ancestry, environment and namespace |
+| V15 | Do PostToolUse and UserPromptSubmit `additionalContext` reach the model in the current turn, and does PostToolUse fire for a terminal-answered AskUserQuestion? | multi-call turns and a terminal question, with model and transcript shapes, parser classification, spill and launcher timing |
+| V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
+| V17 | Can a daemon control client create and wake a resumed thread, and can its hooks and commands be tied to that thread? | create a thread via the control socket, attach with `codex resume`, inspect a live command and wake the idle thread |
 | V18 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
 | V19 | Is the final assistant text's row written before Stop fires (both agents)? Does Codex run Stop after an interrupted turn? | H12's turns, with timestamps; an Esc during a Codex turn |
-| V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
 
 ## 11. Chat placement: the first experiment
 

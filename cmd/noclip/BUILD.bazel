@@ -7,6 +7,8 @@
 # gazelle:exclude real_agent_probe_fixture_test.go
 # gazelle:exclude real_agent_codex_probe_test.go
 # gazelle:exclude real_agent_claude_probe_test.go
+# gazelle:exclude real_agent_context_probe_test.go
+# gazelle:exclude real_agent_daemon_probe_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
 
@@ -71,7 +73,7 @@ real_agent_test(
     cli_probes = True,
     codex = True,
     manual = True,
-    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|Wake|RolloutShapes|Approvals)$$)",
+    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|StopMessage|Wake|RolloutShapes|Approvals|PermissionRelease|ForegroundDelivery|HookContext|DaemonIdentity)$$)",
 )
 
 go_test(

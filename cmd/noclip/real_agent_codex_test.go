@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -47,7 +48,7 @@ func prepareRealCodex(t *testing.T, m *testherdr.Machine, s *responsesStub) func
 	})
 }
 
-func prepareRealCodexLaunch(t *testing.T, m *testherdr.Machine, s *responsesStub, launch func(*testing.T, *testherdr.Machine, string, []string, string)) func(*testherdr.Machine, string) {
+func prepareRealCodexLaunch(t *testing.T, m *testherdr.Machine, s http.Handler, launch func(*testing.T, *testherdr.Machine, string, []string, string)) func(*testherdr.Machine, string) {
 	t.Helper()
 	api := httptest.NewServer(s)
 	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })

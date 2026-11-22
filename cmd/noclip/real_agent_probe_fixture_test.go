@@ -18,6 +18,8 @@ import (
 	"github.com/afq984/noclip/internal/testherdr"
 )
 
+const v2ForegroundCommand = `date +%s%N > foreground-start; sleep 60; date +%s%N > foreground-end; printf foreground-finished`
+
 // The isolated test executable doubles as the hook and stdio MCP server.
 func init() {
 	if len(os.Args) < 3 || os.Args[0] != "/opt/probe" {
@@ -26,6 +28,10 @@ func init() {
 	switch os.Args[1] {
 	case "v2-record":
 		os.Exit(v2RecordHook(os.Args[2]))
+	case "v15-context":
+		os.Exit(v15ContextHook(os.Args[2:]))
+	case "v17-command":
+		os.Exit(v17Command(os.Args[2]))
 	case "v2-mcp":
 		os.Exit(v2ServeMCP(os.Args[2]))
 	case "v2-whoami":
@@ -53,6 +59,37 @@ type v2Process struct {
 	PPID int      `json:"ppid"`
 	Comm string   `json:"comm"`
 	Argv []string `json:"argv"`
+}
+
+type v2ExeObservation struct {
+	v2Process
+	Link        string `json:"exe_link,omitempty"`
+	ReadlinkErr string `json:"readlink_error,omitempty"`
+	StatErr     string `json:"stat_error,omitempty"`
+	Device      uint64 `json:"device,omitempty"`
+	Inode       uint64 `json:"inode,omitempty"`
+}
+
+func v2ObserveExe(chain []v2Process) []v2ExeObservation {
+	observed := make([]v2ExeObservation, 0, len(chain))
+	for _, process := range chain {
+		exe := fmt.Sprintf("/proc/%d/exe", process.PID)
+		hop := v2ExeObservation{v2Process: process}
+		link, err := os.Readlink(exe)
+		if err != nil {
+			hop.ReadlinkErr = err.Error()
+		}
+		hop.Link = link
+		info, err := os.Stat(exe)
+		if err != nil {
+			hop.StatErr = err.Error()
+		} else {
+			stat := info.Sys().(*syscall.Stat_t)
+			hop.Device, hop.Inode = uint64(stat.Dev), stat.Ino
+		}
+		observed = append(observed, hop)
+	}
+	return observed
 }
 
 func v2Ancestry(pid int) []v2Process {
@@ -87,7 +124,7 @@ func v2Ancestry(pid int) []v2Process {
 	return chain
 }
 
-func v2FindPeer(marker string) []v2Process {
+func v2FindPeer(command, marker string) []v2Process {
 	dirs, _ := os.ReadDir("/proc")
 	for _, dir := range dirs {
 		pid, err := strconv.Atoi(dir.Name())
@@ -95,7 +132,7 @@ func v2FindPeer(marker string) []v2Process {
 			continue
 		}
 		data, _ := os.ReadFile("/proc/" + dir.Name() + "/cmdline")
-		if string(data) == "/opt/probe\x00v2-whoami\x00"+marker+"\x00" {
+		if string(data) == "/opt/probe\x00"+command+"\x00"+marker+"\x00" {
 			return v2Ancestry(pid)
 		}
 	}
@@ -189,13 +226,18 @@ func v2RecordHook(path string) int {
 	if action.MaxCalls > 0 && len(v2Calls(path, event)) > action.MaxCalls {
 		return 0
 	}
+	var stdoutBytes, stderrBytes int
 	if action.Output != nil {
-		fmt.Println(string(action.Output))
+		stdoutBytes, _ = fmt.Println(string(action.Output))
 		status("wrote output")
 	}
 	if action.Stderr != "" {
-		fmt.Fprintln(os.Stderr, action.Stderr)
+		stderrBytes, _ = fmt.Fprintln(os.Stderr, action.Stderr)
 	}
+	v2Append(path+".status", map[string]any{
+		"at": time.Now(), "pid": call.PID, "event": "exit", "code": action.Exit,
+		"stdout_bytes": stdoutBytes, "stderr_bytes": stderrBytes,
+	})
 	return action.Exit
 }
 
@@ -244,6 +286,77 @@ func v2Screen(t *testing.T, m *testherdr.Machine, name string) string {
 	text := realScreen(m)
 	write(t, v2Evidence(t, name+".txt"), []byte(text), 0600)
 	return text
+}
+
+// Keep the test-side release clock independent of the CLI's hook timeout.
+func v2PermissionObservation(t *testing.T, m *testherdr.Machine, log, dialog, key string, result func() json.RawMessage) {
+	t.Helper()
+	const event = "PermissionRequest"
+	var calls []v2HookCall
+	realWait(t, "held PermissionRequest hook", func() bool {
+		calls = v2Calls(log, event)
+		return len(calls) > 0
+	})
+	call := calls[0]
+	t.Logf("hook = %s", mustJSON(call))
+	defer func() { t.Logf("hook status = %s", v2Lines(log+".status")) }()
+	hold := 2 * time.Second
+	if key != "" {
+		hold = 350 * time.Millisecond
+	}
+	// Watch for both an early dialog and an early tool result throughout the hold.
+	var earlyDialog time.Duration
+	var earlyResult bool
+	realAwait(time.Until(call.At.Add(hold)), func() bool {
+		if earlyDialog == 0 && strings.Contains(realScreen(m), dialog) {
+			earlyDialog = time.Since(call.At)
+		}
+		earlyResult = earlyResult || result() != nil
+		return false
+	})
+	t.Logf("holding screen (+%s), first dialog at +%s (zero means unseen), result=%t:\n%s", time.Since(call.At), earlyDialog, earlyResult, v2Screen(t, m, "holding"))
+	proc := fmt.Sprintf("/proc/%d", call.PID)
+	_, err := os.Stat(proc)
+	if err != nil {
+		t.Fatalf("permission hook did not survive to the observation: %v", err)
+	}
+	if key != "" {
+		pressed := time.Now()
+		v2Keys(t, m, key)
+		var goneAt time.Duration
+		// Observe the screen even if the process ends immediately.
+		realAwait(2*time.Second, func() bool {
+			if _, err := os.Stat(proc); os.IsNotExist(err) && goneAt == 0 {
+				goneAt = time.Since(pressed)
+			}
+			return false
+		})
+		t.Logf("%s at hook +%s; process gone after %s (zero means still present); result=%s; screen:\n%s",
+			key, pressed.Sub(call.At), goneAt, result(), v2Screen(t, m, "after-key"))
+	}
+	released := time.Now()
+	v2Action(t, log, event, v2HookAction{})
+	shown := realAwait(3*time.Second, func() bool { return strings.Contains(realScreen(m), dialog) })
+	t.Logf("released at hook +%s; dialog=%t after %s; result before terminal answer=%s; screen:\n%s",
+		released.Sub(call.At), shown, time.Since(released), result(), v2Screen(t, m, "after-release"))
+	if shown {
+		v2Keys(t, m, "Enter")
+		realWait(t, "terminal approval result", func() bool { return result() != nil })
+		t.Logf("terminal approval result = %s", result())
+	}
+}
+
+func v2ForegroundStamp(t *testing.T, project, phase string, timeout time.Duration) time.Time {
+	t.Helper()
+	var stamp int64
+	if !realAwait(timeout, func() bool {
+		data, _ := os.ReadFile(filepath.Join(project, "foreground-"+phase))
+		stamp, _ = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		return stamp != 0
+	}) {
+		t.Fatalf("foreground command did not record %s", phase)
+	}
+	return time.Unix(0, stamp)
 }
 
 func v2Keys(t *testing.T, m *testherdr.Machine, keys ...string) {

@@ -29,14 +29,16 @@ const v2Flags = "-s workspace-write -a never -c sandbox_workspace_write.network_
 type v2Codex struct {
 	*testherdr.Machine
 	home, project, log string
+	hookCommand        string
 	env                []string
 	start              func(*testherdr.Machine, string)
 }
 
-func v2NewCodex(t *testing.T, stub *responsesStub, events []string, timeout int) *v2Codex {
+func v2NewCodex(t *testing.T, stub http.Handler, events []string, timeout int) *v2Codex {
 	t.Helper()
 	m := testherdr.NewIn(t, "/home")
 	c := &v2Codex{Machine: m, home: m.Home + "/.codex", project: m.Home + "/project", log: v2Evidence(t, "hooks.jsonl")}
+	c.hookCommand = "/opt/probe v2-record " + c.log
 	c.start = prepareRealCodexLaunch(t, m, stub, func(t *testing.T, pane *testherdr.Machine, project string, env []string, command string) {
 		c.env = append(append([]string{}, env...), "HERDR_PANE_ID="+pane.Pane)
 		launchRealAgent(t, pane, project, c.env, command)
@@ -65,7 +67,7 @@ func (c *v2Codex) writeHooks(t *testing.T, events []string, timeout int, suffix 
 	config := map[string]any{}
 	for _, event := range events {
 		config[event] = []any{map[string]any{"hooks": []any{map[string]any{
-			"type": "command", "command": "/opt/probe v2-record " + c.log + suffix, "timeout": timeout,
+			"type": "command", "command": c.hookCommand + suffix, "timeout": timeout,
 		}}}}
 	}
 	write(t, c.home+"/hooks.json", []byte(mustJSON(map[string]any{"hooks": config})), 0600)
@@ -80,7 +82,7 @@ func (c *v2Codex) trustRecords(events []string, timeout int) string {
 	var config strings.Builder
 	for _, event := range events {
 		identity := map[string]any{"event_name": names[event], "hooks": []any{map[string]any{
-			"async": false, "command": "/opt/probe v2-record " + c.log, "timeout": timeout, "type": "command",
+			"async": false, "command": c.hookCommand, "timeout": timeout, "type": "command",
 		}}}
 		digest := sha256.Sum256([]byte(mustJSON(identity)))
 		fmt.Fprintf(&config, "[hooks.state.%q]\ntrusted_hash = \"sha256:%x\"\n", c.home+"/hooks.json:"+names[event]+":0:0", digest)
@@ -294,9 +296,13 @@ func TestRealCodexAgentSocket(t *testing.T) {
 				realWait(t, "sandbox peer is ready", func() bool { _, err := os.Stat(marker); return err == nil })
 				var chain []v2Process
 				realWait(t, "peer in coordinator PID namespace", func() bool {
-					chain = v2FindPeer(marker)
+					chain = v2FindPeer("v2-whoami", marker)
 					return len(chain) > 0
 				})
+				// The observer and the isolated coordinator share a UID and PID namespace.
+				exe := mustJSON(v2ObserveExe(chain))
+				t.Logf("V13 stat and readlink = %s", exe)
+				write(t, v2Evidence(t, "peer-exe.json"), []byte(exe), 0600)
 				chain[0].Comm = "hub"
 				chain[0].Argv = []string{"/opt/noclip", "whoami"}
 				t.Logf("peer ancestry = %s", mustJSON(chain))
@@ -336,6 +342,39 @@ func TestRealCodexStopDoorbell(t *testing.T) {
 					t.Logf("model turn continuation: role=%q content=%s", item.Role, mustJSON(content))
 				}
 			}
+		}
+	}
+	c.saveTurn(t, path, stub)
+}
+
+func TestRealCodexStopMessage(t *testing.T) {
+	if !codexScenario(t) {
+		return
+	}
+	const prompt = "Check the Codex Stop message"
+	replies := []responsesReply{{text: "First Stop fixture.\n\nSecond line."}, {text: "Continued Stop fixture."}}
+	stub := newResponsesStub(t, replies...)
+	c := v2NewCodex(t, stub, []string{"Stop"}, 3)
+	v2Action(t, c.log, "Stop", v2HookAction{Output: json.RawMessage(`{"decision":"block","reason":"Continue the Stop fixture once."}`), MaxCalls: 1})
+	c.launch(t, c.Machine, "--no-daemon -a never")
+	realPrompt(t, c.Machine, prompt)
+	var calls []v2HookCall
+	realWait(t, "initial and continued Stop hook", func() bool {
+		calls = v2Calls(c.log, "Stop")
+		return len(calls) == len(replies)
+	})
+	for i, call := range calls {
+		var input map[string]json.RawMessage
+		if err := json.Unmarshal(call.Input, &input); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("V1 Stop %d: last_assistant_message=%s exact=%t; hook=%s", i+1,
+			input["last_assistant_message"], string(input["last_assistant_message"]) == mustJSON(replies[i].text), mustJSON(call))
+	}
+	path, _ := c.rollout(t, prompt)
+	for _, row := range v2Lines(path) {
+		if strings.Contains(string(row), `"type":"agent_message"`) {
+			t.Logf("rollout assistant row: %s", row)
 		}
 	}
 	c.saveTurn(t, path, stub)
@@ -566,9 +605,7 @@ func TestRealCodexApprovals(t *testing.T) {
 	}
 }
 
-func v2CodexApproval(t *testing.T, tool, answer string) {
-	t.Helper()
-	const prompt = "Open the approval fixture"
+func v2CodexApprovalFixture(tool string) (responsesReply, string, string) {
 	const execCommand = "printf approved-by-fixture"
 	const patch = "*** Begin Patch\n*** Add File: approved.txt\n+approved-by-fixture\n*** End Patch\n"
 	first, flags, dialog := v2CodexExec("approval", execCommand, true), "--no-daemon -a on-request", "Would you like to run the following command?"
@@ -577,6 +614,13 @@ func v2CodexApproval(t *testing.T, tool, answer string) {
 		flags += " -s read-only"
 		dialog = "Would you like to make the following edits?"
 	}
+	return first, flags, dialog
+}
+
+func v2CodexApproval(t *testing.T, tool, answer string) {
+	t.Helper()
+	const prompt = "Open the approval fixture"
+	first, flags, dialog := v2CodexApprovalFixture(tool)
 	stub := newResponsesStub(t, first, responsesReply{text: "Approval fixture complete."})
 	timeout := 4
 	if answer == "timeout" {
@@ -644,4 +688,93 @@ func v2CodexApproval(t *testing.T, tool, answer string) {
 		t.Logf("hook still running after resolution = %t; status = %s", err == nil, v2Lines(c.log+".status"))
 	}
 	c.saveTurn(t, path, stub)
+}
+
+func TestRealCodexPermissionRelease(t *testing.T) {
+	for _, tool := range []string{"exec", "patch"} {
+		for _, sample := range []struct{ name, key string }{{"release", ""}, {"escape", "Esc"}, {"ctrl-c", "ctrl+c"}} {
+			t.Run(tool+"/"+sample.name, func(t *testing.T) {
+				if !codexScenario(t) {
+					return
+				}
+				const prompt = "Observe the Codex permission hook"
+				first, flags, dialog := v2CodexApprovalFixture(tool)
+				stub := newResponsesStub(t, first, responsesReply{text: "Approval fixture complete."})
+				c := v2NewCodex(t, stub, []string{"PermissionRequest"}, 15)
+				v2Action(t, c.log, "PermissionRequest", v2HookAction{Hold: true})
+				c.launch(t, c.Machine, flags)
+				realPrompt(t, c.Machine, prompt)
+				v2PermissionObservation(t, c.Machine, c.log, dialog, sample.key, func() json.RawMessage {
+					for _, req := range stub.snapshot() {
+						if result := req.results()["approval"]; result != nil {
+							return result
+						}
+					}
+					return nil
+				})
+				path, _ := c.rollout(t, prompt)
+				for _, row := range v2Lines(path) {
+					if strings.Contains(string(row), `"type":"turn_aborted"`) || strings.Contains(string(row), `"type":"task_complete"`) {
+						t.Logf("turn lifecycle: %s", row)
+					}
+				}
+				c.saveTurn(t, path, stub)
+			})
+		}
+	}
+}
+
+func TestRealCodexForegroundDelivery(t *testing.T) {
+	for _, mode := range []struct{ name, flags string }{
+		{"embedded", "--no-daemon -s workspace-write -a never"},
+		{"daemon", "-s workspace-write -a never"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			if !codexScenario(t) {
+				return
+			}
+			const prompt = "Run the foreground Codex command"
+			const queued, stop = "Foreground queue fixture message", "Foreground Stop fixture message"
+			const id = "foreground-command"
+			// Keep Code Mode waiting for the command even if unified exec first yields a session ID.
+			js := `// @exec: {"yield_time_ms": 75000}
+let result = await tools.exec_command(` + mustJSON(map[string]any{"cmd": v2ForegroundCommand, "yield_time_ms": 1000}) + `);
+while (result.session_id != null) {
+  result = await tools.write_stdin({session_id: result.session_id, chars: "", yield_time_ms: 65000});
+}
+text(result);`
+			first := responsesReply{items: []map[string]any{responsesCustomTool("exec", id, js)}}
+			stub := newResponsesStub(t, first, responsesReply{text: "Foreground Codex command complete."},
+				responsesReply{text: "Foreground notice delivered."}, responsesReply{text: "Foreground message delivered."})
+			c := v2NewCodex(t, stub, []string{"Stop"}, 3)
+			c.launch(t, c.Machine, mode.flags)
+			realPrompt(t, c.Machine, prompt)
+			start := v2ForegroundStamp(t, c.project, "start", 10*time.Second)
+			path, thread := c.rollout(t, prompt)
+			time.Sleep(time.Until(start.Add(5 * time.Second)))
+			v2Action(t, c.log, "Stop", v2HookAction{Output: json.RawMessage(mustJSON(map[string]string{"decision": "block", "reason": stop})), MaxCalls: 1})
+			queuedAt := c.queue(t, thread, queued, true)
+			t.Logf("queue sent at +%s", queuedAt.Sub(start))
+			c.logQueue(t, thread)
+			v2Screen(t, c.Machine, "foreground")
+			end := v2ForegroundStamp(t, c.project, "end", 65*time.Second)
+			t.Logf("foreground command ended at +%s", end.Sub(start))
+			realAwait(4*time.Second, func() bool { return len(stub.snapshot()) >= 4 })
+			for i, req := range stub.snapshot() {
+				var stopNotice bool
+				for _, item := range req.Input {
+					for _, content := range item.Content {
+						stopNotice = stopNotice || strings.Contains(content.Text, stop)
+					}
+				}
+				t.Logf("model request %d at +%s: before command end=%t, queue=%t, Stop=%t, foreground result=%s", i+1,
+					req.At.Sub(start), req.At.Before(end), req.promptCount(queued) > 0, stopNotice, req.results()[id])
+			}
+			for _, call := range v2Calls(c.log, "Stop") {
+				t.Logf("Stop hook at +%s: %s", call.At.Sub(start), call.Input)
+			}
+			v2Screen(t, c.Machine, "after-foreground")
+			c.saveTurn(t, path, stub)
+		})
+	}
 }

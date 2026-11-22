@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,15 @@ func TestRealClaudePermissionHold(t *testing.T) {
 				v2Keys(t, m, "Enter")
 				answered := realAwait(700*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, "hold-permission")) > 0 })
 				t.Logf("Enter during hold resolved = %t; hook status before release = %s", answered, v2Lines(log+".status"))
+				if !answered && realAwait(2*time.Second, func() bool { return strings.Contains(realScreen(m), "Do you want to proceed?") }) {
+					call := v2Calls(log, "PermissionRequest")[0]
+					_, err := os.Stat(fmt.Sprintf("/proc/%d", call.PID))
+					t.Logf("dialog at hook +%s; hook still running = %t", time.Since(call.At), err == nil)
+					v2Screen(t, m, "dialog-during-hold")
+					v2Keys(t, m, "Enter")
+					answered = realAwait(700*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, "hold-permission")) > 0 })
+					t.Logf("Enter on the dialog before release resolved = %t; hook status = %s", answered, v2Lines(log+".status"))
+				}
 				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
 			case "hook-allow", "hook-deny":
 				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision(strings.TrimPrefix(answer, "hook-"), nil)})
@@ -145,6 +155,108 @@ func TestRealClaudePermissionHold(t *testing.T) {
 			v2ClaudeResult(t, m, log, stub, "hold-permission")
 		})
 	}
+}
+
+func TestRealClaudePermissionRelease(t *testing.T) {
+	for _, sample := range []struct{ name, key string }{{"release", ""}, {"escape", "Esc"}, {"ctrl-c", "ctrl+c"}} {
+		t.Run(sample.name, func(t *testing.T) {
+			if !scenarioStart(t) {
+				return
+			}
+			const id = "permission-release"
+			stub := newScenarioStub(t, v2ClaudeBash(id), textReply("Permission fixture finished."))
+			m, log := v2StartClaude(t, stub, []string{"PermissionRequest", "Stop"}, 15, "")
+			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+			realPrompt(t, m, "Observe the Claude permission hook")
+			v2PermissionObservation(t, m, log, "Do you want to proceed?", sample.key, func() json.RawMessage {
+				return v2ClaudeOutput(stub, id)
+			})
+			v2ClaudeResult(t, m, log, stub, id)
+		})
+	}
+}
+
+func TestRealClaudeForegroundDelivery(t *testing.T) {
+	for _, mode := range []string{"stop", "rewake"} {
+		t.Run(mode, func(t *testing.T) {
+			if !scenarioStart(t) {
+				return
+			}
+			const commandID, sendID = "foreground-command", "foreground-send"
+			f := newChannelFixture(t, false)
+			if mode == "stop" {
+				f.stopOnly(t)
+			}
+			f.startHub(t, false)
+			builder := channelStub(t, "builder", func(_ scenarioRequest, n int) scenarioReply {
+				if n == 0 {
+					return bashReply(commandID, v2ForegroundCommand)
+				}
+				return textReply("Foreground fixture complete.")
+			})
+			planner := channelStub(t, "planner", func(_ scenarioRequest, n int) scenarioReply {
+				if n == 0 {
+					return bashReply(sendID, f.launcher+" msg send --to builder foreground-doorbell-fixture")
+				}
+				return textReply("Foreground message sent.")
+			})
+			f.launch(t, "builder", builder)
+			f.launch(t, "planner", planner)
+			f.manage(t)
+			pid := agentPID(t, f.builder)
+			realPrompt(t, f.builder, "Run the foreground command")
+			project := f.builder.Home + "/builder"
+			start := v2ForegroundStamp(t, project, "start", 10*time.Second)
+			time.Sleep(time.Until(start.Add(5 * time.Second)))
+			t.Logf("sender prompted at +%s", time.Since(start))
+			v2Screen(t, f.builder, "foreground")
+			realPrompt(t, f.planner, "Message the running fixture")
+			waitResult(t, planner, sendID, "sent msg_", " in thread thr_")
+			planner.mu.Lock()
+			for _, req := range planner.requests {
+				if receipt := toolResult(req, sendID); receipt != "" {
+					t.Logf("send tool result at +%s: %s", req.At.Sub(start), receipt)
+				}
+			}
+			planner.mu.Unlock()
+			if mode == "rewake" {
+				rang := realAwait(time.Second, func() bool {
+					return traced("SessionStart.wake", "ring", pid) || traced("Stop.wake", "ring", pid)
+				})
+				t.Logf("Rewake ring observed by +%s = %t", time.Since(start), rang)
+			}
+			end := v2ForegroundStamp(t, project, "end", 65*time.Second)
+			t.Logf("foreground command ended at +%s", end.Sub(start))
+			realAwait(4*time.Second, func() bool {
+				builder.mu.Lock()
+				defer builder.mu.Unlock()
+				for _, req := range builder.requests {
+					if v2ClaudeSawDoorbell(req) {
+						return true
+					}
+				}
+				return false
+			})
+			builder.mu.Lock()
+			for i, req := range builder.requests {
+				t.Logf("builder request %d at +%s: before command end=%t, doorbell=%t, foreground result=%q", i+1,
+					req.At.Sub(start), req.At.Before(end), v2ClaudeSawDoorbell(req), toolResult(req, commandID))
+			}
+			builder.mu.Unlock()
+			trace := regexp.MustCompile(fmt.Sprintf(`(?m)^.* ppid=%d(?: .*)?$`, pid))
+			t.Logf("builder hook trace:\n%s", strings.Join(trace.FindAllString(hookTrace(), -1), "\n"))
+			v2Screen(t, f.builder, "after-foreground")
+		})
+	}
+}
+
+func v2ClaudeSawDoorbell(req scenarioRequest) bool {
+	for _, message := range req.Messages {
+		if doorbellPattern.Match(message.Content) {
+			return true
+		}
+	}
+	return false
 }
 
 func v2Question(multi, previews bool) map[string]any {

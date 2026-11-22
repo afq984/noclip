@@ -32,6 +32,7 @@ type responsesTool struct {
 }
 
 type responsesRequest struct {
+	At             time.Time         `json:"-"`
 	Model          string            `json:"model"`
 	Stream         bool              `json:"stream"`
 	Input          []responsesItem   `json:"input"`
@@ -145,7 +146,7 @@ func (s *responsesStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		path = r.Host
 	}
 	entry := map[string]any{"method": r.Method, "path": path}
-	var req responsesRequest
+	req := responsesRequest{At: time.Now()}
 	var err error
 	if r.Method == "POST" && path == "/v1/responses" {
 		err = json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req)

@@ -27,14 +27,14 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
         name = name,
         srcs = ["integration_test.go", "real_agent_test.go", "real_agent_scenarios_test.go"] +
                (["real_agent_codex_test.go", "real_agent_responses_test.go"] if codex else []) +
-               (["real_agent_channel_test.go"] if channel else []) +
-               (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go"] if cli_probes else []),
+               (["real_agent_channel_test.go"] if channel or cli_probes else []) +
+               (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
         embed = [":noclip_lib"],
         args = ["-test.run=" + test_pattern, "-test.v"],
         data = data,
         env = env,
         tags = ["realagent"] + (["manual"] if manual else []),
-        timeout = "moderate",
+        timeout = "long" if cli_probes else "moderate",
         deps = [
             "//internal/coordapi",
             "//internal/hub",

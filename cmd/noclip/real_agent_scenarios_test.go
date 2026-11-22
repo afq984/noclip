@@ -26,7 +26,8 @@ type scenarioReply struct {
 	slow   bool
 }
 type scenarioRequest struct {
-	Model    string `json:"model"`
+	At       time.Time `json:"-"`
+	Model    string    `json:"model"`
 	Messages []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -68,7 +69,7 @@ func toolBlock(id, name string, input any) map[string]any {
 	return map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}
 }
 func (s *scenarioStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var req scenarioRequest
+	req := scenarioRequest{At: time.Now()}
 	err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req)
 	s.mu.Lock()
 	if r.Method == "POST" && r.URL.Path == "/v1/messages/count_tokens" && err == nil {
