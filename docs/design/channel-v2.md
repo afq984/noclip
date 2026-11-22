@@ -105,8 +105,8 @@ Three guards keep it that way:
 chat.md's open-question recommendations are adopted (the view routes Send, no `approve_always`, no
 attachments with chat off, chat pushes by default), and so are its data shapes, except where §5.4,
 §5.6, §6.3, §6.6 and §7 say otherwise, with reasons. Owner bodies are kept indefinitely rather than
-for chat.md Q2's 30 days. Whether chat stays in the conversation or gets its own view is still open
-(§11).
+for chat.md Q2's 30 days. Chat placement starts as an experiment: a single scrollback with filters
+All · Chat · Log (§6.7, §11).
 
 ## 1. Codex on the channel
 
@@ -183,7 +183,8 @@ PostToolUse and UserPromptSubmit once V15 passes (§8),
 under channel.md §6.2's rules: exit at once without `HERDR_PANE_ID`, stdin ≤ 1 MiB with a 2 s
 deadline, any problem means exit 0 without output. `hello{client:"hook", v:2, agent:"codex"}`; the
 hub refuses `bad_request` unless the attributed kind matches. Forwarded: `session_id`, `turn_id`,
-`source`, `stop_hook_active`, `last_assistant_message`; never paths or prompts.
+`source`, `stop_hook_active`, `last_assistant_message`; never paths or prompts. On Stop (both
+agents) the coordinator adds `lastText:{key, event}` for reply slots (§6.7).
 
 - **SessionStart** binds `{session_id, agentPid, agentStart}` as in v1. Recovery after a hub restart
   matches `Agent.conv.key` equal to `codex/<session_id>` or starting with `codex/<session_id>_` (a
@@ -351,6 +352,9 @@ owner prompts for the Stop wrapper and queued text; SessionStart context was exc
 | Codex | PostToolUse and UserPromptSubmit `additionalContext` | expected a `developer` row like SessionStart's (unverified; V15) | none |
 | Codex | queued with `codex queue` | prompt | prompt; noclip doesn't queue, and no field tells it apart [m rollout]; a queued doorbell (§1.6) would match the grammar → `notice{channel}` |
 | Claude | Stop, PostToolUse and UserPromptSubmit `additionalContext`, SessionStart context, Rewake stderr | none expected (attachment or `isMeta` rows; unverified; V6, V15) | none; any user text matching the doorbell → `notice{channel}` |
+
+**Chat slots** (§6.7) are a second tag on the same parser output: `channel` on `noclip msg` calls
+and results. The Chat page filter selects by those tags.
 
 Parser versions bump (`codex3`, Claude's next). `PromptShas` uses the same classification.
 `web/shared/protocol.ts` gains the notice codes `channel` and `hook-prompt`; the client hides
@@ -616,7 +620,8 @@ FILE], or ask with <L> msg ask; it fails with chat_off unless the owner turned c
 
 **Delivery states** (chat.md A3b): `queued` while `rung_at` is NULL, then `delivered`; `read`,
 `refused`, `failed` (`agent_gone`, `agent_restarted`), `expired` (24 h, v1) and `cancelled`.
-`chat.cancel` works only while queued with `rung_at` NULL. Owner messages get no auto-reply.
+`chat.cancel` works only while queued with `rung_at` NULL. A turn that reads owner messages without
+answering them replies with its final text (§6.7).
 
 ### 6.3 Agent to owner, and questions
 
@@ -671,6 +676,8 @@ ALTER TABLE threads ADD COLUMN owner_start INTEGER;
 ALTER TABLE messages ADD COLUMN question TEXT;     -- JSON {options:[{label,hint?}],multi,state,closed?}
 ALTER TABLE messages ADD COLUMN answer TEXT;       -- JSON {to,picks,labels,text?,by,at}
 ALTER TABLE messages ADD COLUMN deleted_at INTEGER;  -- owner delete; the row stays as a tombstone
+ALTER TABLE messages ADD COLUMN slot_key TEXT;     -- auto-replies: the transcript stream key
+ALTER TABLE messages ADD COLUMN slot_event TEXT;   -- and the final text's event id, "off:n"
 ALTER TABLE messages ADD COLUMN version INTEGER NOT NULL DEFAULT 0;  -- meta.chat_version at last change
 CREATE INDEX messages_chat_version ON messages(version) WHERE version > 0;
 CREATE INDEX threads_owner ON threads(owner_of) WHERE owner_of IS NOT NULL;
@@ -713,7 +720,7 @@ INSERT INTO meta VALUES ('chat_version', '0');
 **Delete,** owner-initiated only (`chat.delete`, §6.6), per message or per owner thread:
 - Each deleted message becomes a **tombstone**: `body`, `question` and `answer` are set to NULL,
   `wiped_at` and `deleted_at` are set, and the row stays. The client then shows "Message deleted" at
-  the message's anchor, instead of falling back to transcript text.
+  the message's slot, instead of falling back to transcript text.
 - Its attachments are unlinked, and their blob rows marked `deleted` (HTTP 410), in the same
   transaction, followed by the WAL checkpoint (api §1.2).
 - A queued owner→agent delivery becomes `cancelled`. A message already claimed or read may have
@@ -731,7 +738,8 @@ textBytes, attachments, blobBytes, storeBytes}`. The text form prints, for examp
 
 **`Message`** is chat.md §3's, except: `attachments[].url` carries a token minted per connection,
 and there is no `thumb` (§7); `attachments[].frames?`, `answer?` and `deleted?: true` (a tombstone,
-with no body or attachments) are added; the client derives `anchor` (§6.7).
+with no body or attachments) are added, and so is `slot?: {key, event}` for auto-replies. The client
+finds every other message's slot in the transcript (§6.7). `Agent` gains `chatPending` (§6.7).
 
 | Client → hub | Reply |
 |---|---|
@@ -741,12 +749,13 @@ with no body or attachments) are added; the client derives `anchor` (§6.7).
 | `{"t":"chat.cancel","id","msg"}` | `chat.msg` (cancelled), or `err{too_late}` |
 | `{"t":"chat.delete","id","msg"}` or `{"t":"chat.delete","id","thread"}` (exactly one) | `{"t":"ok","re","deleted":n}`; the tombstones follow as `chat.msg`; `err{not_found}`; `err{bad_request}` for an agent↔agent thread or message |
 | `{"t":"chat.seen","m","term","upTo":"msg_…"}` | none (exempt from `needsID` in `api.go`); an agents delta clears `unreadChat` |
-| `{"t":"chat.history","id","m","term","before"?:"msg_…","limit"?:50}` | `{"t":"chat.page","re","msgs":[Message],"more":bool}`: the owner threads of every process that ran in that terminal, newest first |
+| `{"t":"chat.history","id","m","term","conv"?,"before"?:"msg_…","limit"?:50}` | `{"t":"chat.page","re","msgs":[Message],"more":bool}`: the owner threads of every process that ran in that terminal, newest first; with `conv`, only that conversation's messages (§6.7) |
+| `{"t":"chat.get","id","msgs":["msg_…"]}` (at most 50) | `chat.page` with those messages; ids that aren't the owner's are left out |
 | `{"t":"blob.begin","id","name","media","bytes","sha256"}` | `{"t":"blob.ready","re","blob","put":"/v1/blob/blb_…?u=…"}`; `err{too_large \| bad_type \| storage_full}` |
 
 - **Stream.** `{"t":"chat.msg","re"?,"version","msg":Message}` goes to every device. `resume` gains
   `"chat":{"since":v}`: at most 500 changed messages in version order, then
-  `{"t":"chat.more","since"}`. `welcome.limits` gains `attach` (§7). `rules.set` gains `chat`.
+  `{"t":"chat.more","since"}`. A device without `since` starts at the current version (§6.7). `welcome.limits` gains `attach` (§7). `rules.set` gains `chat`.
 - **Push** gains types `chat` (rule `chat`) and `chat_question` (rule `needs_you`), with episode
   `m<msg>` and the agent's `Topic`. `web/client/notification.ts` must accept both types.
   `notify.go`'s cross-agent burst summary ("N agents need you") skips them: a chat burst collapses per
@@ -759,23 +768,106 @@ with no body or attachments) are added; the client derives `anchor` (§6.7).
   image_mib = 10`, `text_mib = 1`, `message_mib = 20`, `store_mib = 2048`, `per_message = 10`. There
   is no retention setting for owner threads.
 
-### 6.7 Matching `noclip msg` calls in transcripts
+### 6.7 Chat in the scrollback (first experiment)
 
-The parser stays a pure function of one row (te D3).
-- **Call:** it tokenizes the command (quotes, pipes, `&&`, `||` and `;`; no expansion). If any simple
-  command in it has argv0 `noclip`, `hub`, or a path ending `/noclip` or `/hub`, followed by
-  `msg <op>`, it sets `ToolCall.channel = {op, to?}` (`to` from `--to`; `ask` implies `owner`). That
-  covers `printf … | <L> msg send --to owner -`. Untokenizable commands get nothing.
-- **Result:** `ToolResult.channel = {msgs, refused?}`, with at most 64 ids:
-  - ids from lines `^sent (msg_[a-z2-7]{16}) `, `^asked (msg_…) ` and `^\[(noclip|hub)\] message
-    (msg_…) from `, and from `"msg":"msg_…"` in `--json` output;
-  - `refused` from a line `^(chat_off|codex_daemon|sandbox_blocked|…every refusal code…): `, or from a
-    JSON `{"err":{"code":…}}`.
-- Claude Bash `tool_result`s and Codex `CommandExecution` items are handled alike.
+**First experiment:** chat lives in a **single scrollback**, the transcript, with the client filters
+**All · Chat · Log**. Chat elements render at exact transcript slots, computed only from parser
+output and hub records: no screen and no herdr (§0). The separate-view alternative would need only
+the hub-side history listing (§11).
 
-The client renders a message block (chat.md A2b) only for ids the hub's owner-thread store holds for
-this agent; the first occurrence wins, later mentions are plain steps. Bodies and attachments always
-come from the hub, never from transcript text, so a forged id line can only move a block.
+**Slots:**
+
+| Chat element | Slot | Ids come from |
+|---|---|---|
+| Agent → owner | the agent's `noclip msg send --to owner`, `reply` or `ask` call | its result |
+| Owner → agent | the `noclip msg inbox`, `show` or `wait` call that read it; several per slot, in order | its result |
+| Reply | the turn's final assistant `text`, when the turn read owner messages without answering them | the hub's auto-reply record (below) |
+
+**Parser tags** (pure per row, te D3; the ids come from the full redacted text before clipping):
+- **Call:** the command is tokenized (quotes, pipes, `&&`, `||` and `;`; no expansion). If any simple
+  command has argv0 `noclip`, `hub`, or a path ending `/noclip` or `/hub`, followed by `msg <op>`, the
+  parser sets `ToolCall.channel = {op, to?, owner}`. `owner` is true for `--to owner` and for `ask`.
+  That covers `printf … | <L> msg send --to owner -`. A command that doesn't tokenize gets nothing.
+- **Result:** `ToolResult.channel = {msgs:[{msg, by:"agent"|"owner"}], refused?}`, in output order,
+  with at most 64 ids:
+  - `sent msg_… to the owner …` and `asked msg_… …` give `by:"agent"`, with the owner as recipient;
+  - `[noclip] message msg_… from the owner (paired device)` gives `by:"owner"`;
+  - `[noclip] message msg_… from agent …` gives an agent↔agent id, which is a Log row, not chat;
+  - `--json` output gives the same, from `"msg"` and `"from"`;
+  - `refused` comes from a v1 `code: message` line or a JSON `{"err":{"code"}}`.
+- Claude Bash `tool_result`s and Codex `CommandExecution` items are handled alike. The client pairs a
+  result with its call by `callId`, and uses a result's ids only when that call has `channel`.
+
+**Reply tagging** reuses v1's auto-reply path: `Channel.AutoReply`, run by the Stop handler before
+the doorbell, posting the Stop input's `last_assistant_message` (V1 for Codex) sanitized and cut at
+16 KiB.
+- **What qualifies,** for owner messages: those this agent read since the later of its last Stop and
+  its last UserPromptSubmit (V15), with nothing it sent to the owner since the read, while chat is on.
+  `awaits_reply` isn't required.
+- **The reply** is stored as an owner-thread message (`auto_reply = 1`) with `reply_to` = the newest
+  qualifying message, and it pushes like any chat message.
+- **Its slot:** at Stop, the coordinator attaches `lastText:{key, event}`, the newest assistant `text`
+  event in the stream that the agent holds open (a tail read through the injected function of §1.3).
+  The hub stores it as the message's `slot` (unverified that the row is written before Stop fires;
+  V19). Without a slot, the reply renders after the last event the client holds for that turn.
+- **Edge cases:**
+  - **Several owner messages read in one turn:** one reply, tagged to the newest. Unlike v1's
+    exactly-one rule for agent waits, there is only one recipient here, so nothing is ambiguous.
+  - **An explicit `send --to owner`, `reply` or `ask` after the read:** no auto-reply. The final text
+    stays a Log element.
+  - **An interrupted turn:** Claude runs no Stop after an interrupt [doc] (Codex: unverified; V19), so
+    nothing is tagged then. Its reads still qualify at the next Stop, unless a UserPromptSubmit starts
+    a new turn first.
+  - **An empty final text:** no auto-reply, unlike v1's "(no final message)". The owner message stays
+    Read.
+  - **A Stop that rings a doorbell** continues the turn, so the auto-reply waits for the Stop that
+    doesn't ring.
+
+**Pending owner messages** are owner→agent messages without a slot yet, kept in a small hub-side set,
+`Agent.chatPending: [msg]` (at most 64): those not yet `read`, plus those read in the last 10 min
+whose slot the hub hasn't relayed in a page or event batch.
+- Clients render them like today's pending sent cards, at the end of the scrollback, with bodies from
+  the `chat.msg` stream.
+- A client drops a card as soon as its own events contain the slot; the hub drops the id when it
+  relays the slot, or 10 min after the read.
+
+**Joins by id.** Bodies and attachments come from the hub copy, never from transcript text: bodies
+piped into `send -` aren't visible in the transcript, and under the Chat filter tool output isn't
+sent at all.
+- **On page frames.** `conv.page` and `conv.events` gain `chat: [ChatMeta]` for every owner-thread
+  message whose id appears in the frame's results, or whose `slot` lies in the frame's byte range.
+  `ChatMeta = {msg, dir, at, state, replyTo?, autoReply?, slot?, deleted?, attachments?}`, with
+  attachment urls minted for the connection. The hub reserves 4 KiB of the 64 KiB frame for it.
+- **Only this agent's messages:** the hub attaches only messages whose owner thread is that
+  conversation's terminal's.
+- **Bodies** come from the client's chat store, which the `chat.msg` stream fills. A missing body
+  (another device's history, an evicted cache) is fetched with
+  `{"t":"chat.get","id","msgs":["msg_…"]}` (at most 50) → `chat.page`.
+- **A fresh device** resumes the chat stream from the current version, with no backfill, so indefinite
+  retention never floods a connect.
+
+**The Chat filter.** `conv.open`, `conv.more`, `conv.before` and the live watch take `filter:"chat"`,
+which the hub passes to `transcript.read` and `transcript.watch` with `budget:{bytes, slots}` (default
+64 KiB or 50 slots).
+- **What it returns:** only owner chat-slot events, plus `boundary` events:
+  - calls with `channel.owner`, keeping `name`, `title` and `channel`, with no command text;
+  - results holding an owner id, keeping `callId`, `status` and `channel`, with no text, `more` or
+    diffs.
+- **Scanning:** the coordinator scans exactly as for an unfiltered read, with a raw scan cap of
+  16 MiB per call in both directions.
+- **Paging:** `start`, `cursor`, `fromStart` and `more` keep their unfiltered meaning, byte positions
+  of the scanned range, so cursors work under either filter; the reply echoes `filter`. An empty page
+  is valid when the scan cap is hit; `more` or `fromStart:false` tells the client to keep going.
+- **The client cache:** it records each covered range with its filter. A range covered only under
+  `chat` is a hole for All and Log, filled with unfiltered `before` or `since` reads when needed. All
+  and Log are client-side views of unfiltered pages.
+
+**Retention.** Owner-thread bodies are kept indefinitely in the hub (§6.5), while transcripts live
+only as long as the agent keeps them (Claude Code prunes old sessions by default [doc]). Beyond a
+transcript's lifetime, chat history is visible only through the hub copy.
+- **Fallback:** when a conversation's stream is `missing`, a Chat view calls `chat.history` with
+  `conv: <key>`, selecting messages by v1's `sender_conv` and `read_conv`, plus auto-replies.
+- It renders that list in time order, without slots, under "Transcript no longer available".
 
 ## 7. Attachments
 
@@ -1098,7 +1190,10 @@ the hold, fallback and unknown states.
   figures in `cmd/noclip/main.go`;
 - push: `internal/hub/notify` (the chat types, per-agent bursts) and `web/client/notification.ts`;
 - coordinator: a new `cmd/coord/files.go` (`agentsock.files`, `files.delete`);
-- transcript: `internal/transcript/tools.go` and `model.go` (the `channel` fields);
+- transcript: `internal/transcript/tools.go` and `model.go` (the `channel` fields), the Chat filter in
+  `internal/transcript/conv` and `cmd/coord/transcript.go`, and `lastText` on Stop;
+- hub: the owner variant of `Channel.AutoReply` in `delivery.go`, `chatPending`, and `ChatMeta` on
+  relayed pages in `internal/hub/api/streams.go`;
 - web: `app.ts`, `event.ts`, `grouping.ts`, `transcript.ts`, `agents.ts`, `settings.ts`, a new
   `viewer.ts`, `style.css`, `tokens.css`, `protocol.ts` and `mockhub.ts`.
 
@@ -1111,7 +1206,10 @@ the hold, fallback and unknown states.
 | H5 | impersonation | herdr names `owner` and `the owner's bot` get other labels; a body imitating the owner header stays quoted; no agent creates sender `owner` |
 | H6 | `msg ask --option A --option B --wait` | Needs you counts it; a `chat_question` push; `chat.answer` returns the picks to the CLI; a second device gets `too_late`; chat turned off gives exit 3 `question_closed` |
 | H7 | owner to an idle embedded Codex; the owner messages an agent that is waiting on another | the Codex message shows Queued until the harness prompts it, then rings once; the waiting agent exits 5 naming the owner |
-| H8 | matching | `send`, `inbox` and piped `send -` calls carry `channel` in both agents' events; a `chat_off` refusal is recognised; the web client renders the block in place from real CLI output |
+| H8 | slots | `send`, piped `send -`, `inbox` with two owner messages and `wait` carry `channel` in both agents' events, ids in order; a `chat_off` refusal is recognised; pages carry `ChatMeta` for exactly those ids; the web client renders each element at its slot from real CLI output |
+| H12 | reply tagging | a turn that reads two owner messages and ends with text posts one auto-reply tagged to the newest, slotted at that text; an explicit reply, an empty final text, an interrupted turn and a doorbell-continued Stop each behave as §6.7 says |
+| H13 | Chat filter | a long turn with large tool output pages under `filter:"chat"` with no tool text on the wire; cursors from filtered pages resume unfiltered reads with no gaps or duplicates; an empty filtered page continues with `more` |
+| H14 | pending and fallback | an unread owner message is in `chatPending` and leaves it when its `inbox` slot is relayed; with the transcript file removed, `chat.history{conv}` returns the conversation's messages |
 | H9 | pane reuse | a new agent process in the same pane neither sees the old owner thread nor inherits chat or Hold |
 | H10 | retention and delete | owner-thread bodies and blobs survive the retention jobs with the clock moved 100 days ahead; agent↔agent bodies are still wiped at read; `chat.delete` of a message and of a thread leaves tombstones, unlinks the blobs (410), removes the agent's cached files, and cancels a queued delivery; `noclip doctor` reports the counts before and after |
 | H11 | hostile images | over-cap canvases, frame counts and frame areas get `too_large`; a truncated RIFF, a size mismatch, misordered chunks, a bad PNG CRC and an SVG get `bad_type`; nothing is stored |
@@ -1141,18 +1239,16 @@ the work package that needs them.
 | V15 | Do PostToolUse and UserPromptSubmit `additionalContext` reach the model within the current turn on each agent, parse as non-prompt rows, and does PostToolUse fire for an AskUserQuestion answered at the terminal? | a Claude and a Codex turn with two tool calls and a question, with the hooks returning a fixture doorbell |
 | V17 | Can `noclip launch codex` bind a pane to a daemon thread, wake it by `codex queue` or `turn/start`, and tie that thread's hooks and CLI calls to it by unforgeable facts (§1.6)? | the wake and socket setups with a noclip-created thread; record each daemon-spawned command's ancestry, environment and namespace |
 | V18 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
+| V19 | Is the final assistant text's row written before Stop fires (both agents)? Does Codex run Stop after an interrupted turn? | H12's turns, with timestamps; an Esc during a Codex turn |
 | V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
 
-## 11. Open question for the owner
+## 11. Chat placement: the first experiment
 
-**Chat placement.** Chat stays interleaved in the conversation (chat.md A2) or moves to its own Chat
-view; a separate view is being mocked for comparison, and the chat UI parts of this spec stay as they
-are until that is settled. Where the choice reaches the client API:
-- **A per-agent Chat view** needs no hub change: `chat.history`, the `chat.msg` stream, `chat.seen`
-  and the push `url` with `msg=` work as specified. The transcript's `channel` fields (§6.7) then only
-  collapse the `noclip msg` tool rows instead of placing message blocks, and `anchor` is unused.
-- **A Chat view across agents** (an inbox) needs one addition: `{"t":"chat.threads","id","before"?,
-  "limit"?}` → `{"t":"chat.threads","re","threads":[{thread, m, term, label, ended, last:{msg, at,
-  dir, firstLine}, unread}],"more"}`. `chat.history` would also take a `thread`, because owner threads
-  outlive their agent process (§6.5), and a terminal can be reused.
-- `unreadChat`, the push payloads and `chat.delete` are unaffected either way.
+The first experiment is a **single scrollback** with client filters All · Chat · Log (§6.7), and the
+chat UI design follows it. It is not final.
+- **The separate-view alternative** needs only the hub-side history listing: `chat.history` (§6.6)
+  for one agent, plus `{"t":"chat.threads","id","before"?,"limit"?}` → `{"t":"chat.threads","re",
+  "threads":[{thread, m, term, label, ended, last:{msg, at, dir, firstLine}, unread}],"more"}` for a
+  view across agents.
+- In that alternative, the slot tags, `ChatMeta` on pages, and the Chat page filter go unused.
+- `unreadChat`, `chatPending`, push, auto-replies and `chat.delete` work the same either way.
