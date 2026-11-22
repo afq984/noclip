@@ -2,12 +2,13 @@
 
 Status: design, 2026-11-22. Pinned agents: Claude Code 2.1.330 and Codex CLI 0.167.0.
 
-**Supersedes in `channel.md`:** D1 (amended here by §1.5), D4 (chat exists), D6 (owner threads keep
+**Supersedes in `channel.md`:** D4 (chat exists), D6 (owner threads keep
 bodies, here §6.5); the §1 non-goals for approvals, questions, chat, attachments, Codex and
 cross-machine use; §3.1 steps 2 and 5; §4 (the owner as recipient); the §5.1 op table, `wait` and
 `Msg`; §5.3 (frame headers); §6.1–6.3; §7; §9 L1, L3, L4, L6 and L7; §10 Q6 (answered here in §6.6).
 Everything else holds: doorbell then pull, kernel attribution, addressing is not authority, hooks
-fail open, chat is opt-in.
+fail open, chat is opt-in. D1's "no agent text is typed" becomes stricter: the channel types nothing
+(§0).
 
 **Names.** CLI `noclip`; socket `$XDG_RUNTIME_DIR/noclip/agent.sock`; launcher `<L>` =
 `$XDG_DATA_HOME/noclip/agent-bin/noclip`; overrides `NOCLIP_AGENT_SOCK`, `NOCLIP_HOOK_TRACE`.
@@ -21,13 +22,55 @@ channel.md.
 
 ## 0. Decisions
 
+**Principle: the channel never touches the TUI.** The channel exists because typing into TUIs is
+unreliable, so it must not depend on typing.
+- **herdr is used only for agent identity:**
+  - pane → agent process (the attribution anchors, §1.1), which is also how an agent counts as live;
+  - agent and pane names (labels);
+  - terminal ids (managed-by links);
+  - the `HERDR_PANE_ID` presence check in hooks.
+- **It never** types into panes, never reads screens, and never uses herdr status to decide or verify
+  delivery.
+- **Delivery** happens only through hooks (§1.3–1.5) and pulls.
+- **Approvals:** observe mode answers by keys, so it lies outside this rule: it belongs to the
+  existing input path, not to the channel. Hold is the non-TUI answer path (§5.1). The defaults don't
+  change.
+
+**Enforcement.** The rule holds today. `go list -deps` of `internal/hub/channel`,
+`internal/agentsock`, `internal/agentcli` and `internal/agentwire` reaches none of `internal/input`,
+`internal/screen` or `internal/screen/profile`. `agentsock` calls only `AgentList`, `PaneList` and
+`ProcessInfo`, through its `anchorSource` interface, and the channel reads no `hub.Agent.Status`.
+Three guards keep it that way:
+- **Bazel `visibility`:**
+  - `//internal/input` narrows to `//cmd/coord:__pkg__`, its only consumer;
+  - `//internal/screen` and `//internal/screen/profile` narrow to their current consumers:
+    `//cmd/coord`, `//cmd/noclip`, `//internal/agentswatch`, `//internal/input`,
+    `//internal/screen:__subpackages__` and `//internal/transcript/conv`.
+
+  A direct dependency from a channel package then fails at analysis.
+- **A narrow herdr type:** `internal/herdrsock` gains `type Identity interface{ AgentList; PaneList;
+  ProcessInfo }`, and `agentsock.New` takes an `Identity` rather than a `Client`, so it can't send keys
+  or read panes.
+- **A dependency test,** `//internal/depcheck:depcheck_test`, using the stdlib's `go/build`,
+  `go/parser` and `go/types`. For the four packages plus `internal/hub/approvals`, it fails on:
+  - a **transitive** import of `internal/input`, `internal/screen/...` or `internal/transcript/conv`
+    (conv reads panes for daemon discovery);
+  - any `herdrsock` identifier other than `Identity`, `AgentInfo`, `PaneInfo` and `Process`;
+  - any selection of the `hub.Agent` fields `Status`, `StateSeq`, `CompletionSeq`, `Since`,
+    `TurnStartedAt`, `SettledAt`, `Ask`, `Answered` or `Line2`.
+
+  Visibility catches direct edges; the test catches transitive ones and method use.
+
+**Decisions:**
 - **N1.** Codex gets the channel in **embedded mode only**. Daemon-mode hooks and commands descend
   from the daemon, whose ancestry is the pane that started it [m hook tree, socket]; they are refused
   `codex_daemon` (§1.1–1.2).
-- **N2.** An idle embedded Codex is woken by a **fixed doorbell line** that the coordinator builds and
-  types through `input.send`, **only into an idle agent with an empty composer, never while it is
-  generating**. A busy agent gets the Stop doorbell at the end of its turn instead (§1.5). **N3.**
-  Stop doorbells are capped at 4 per turn, sharing state with Rewake (§1.4).
+- **N2.** **Mid-turn doorbells** come from PostToolUse `additionalContext`, turn-start doorbells from
+  UserPromptSubmit, and Stop is the backstop, for both agents. All paths share one ring state, so one
+  set of unread messages rings once (§1.5; unverified, V15). **N3.** Stop continuations are capped at
+  4 per turn (§1.4).
+- **Limitation:** an **idle embedded Codex is not woken**; its messages wait for its next turn. A
+  candidate idle wake without the TUI is sketched in §1.6 (V17).
 - **N4.** **Waits end early** when any other message arrives for the waiter: a bodiless notice, exit
   5 and the exact resume command (§2).
 - **N5.** **Headless hub:** `noclip serve --headless` runs coordinators and the channel with no HTTP
@@ -41,11 +84,12 @@ channel.md.
   agent process; **owner-thread bodies and attachments are kept indefinitely**, until the owner
   deletes a message or a thread (§6.5). Agent↔agent bodies are still wiped at read.
 - **N9.** Attachments are PNG, JPEG, GIF and WebP, animated ones included. Metadata is **stripped at
-  the container level without re-encoding**, after strict validation and caps; files are served
-  same-origin under capability tokens and materialized by the coordinator where sandboxed agents can
+  the container level without re-encoding**, after strict validation and caps. Files are served
+  same-origin under capability tokens, and materialized by the coordinator where sandboxed agents can
   read them (§7).
-- **N10.** Build order: **WP0 probes**, WP1 (Codex, waits, headless), then WP2 (approvals) and WP3
-  (chat) in parallel (§9). No PermissionRequest hook is installed before V2 passes.
+- **N10.** Build order: **WP0 probes**, WP1 (Codex, doorbells, waits, headless), then WP2 (approvals)
+  and WP3 (chat) in parallel (§9). No PermissionRequest hook is installed before V2 passes, and no
+  PostToolUse or UserPromptSubmit hook before V15 passes.
 
 **Settled questions:**
 - **Codex socket access:** managed Codex agents run with
@@ -55,8 +99,8 @@ channel.md.
   `daemon_auto_start = false` in `config.toml`, so plain `codex` runs embedded (unverified that the
   file setting acts like the `-c` override; V16). It is recorded in the manifest and undone by
   `uninstall`.
-- **The typed doorbell** (N2), **Hold approvals** (N7), **indefinite owner chat retention with
-  owner-initiated delete** (N8), and **WebP, animated included** (N9). HEIC stays refused.
+- **Hold approvals** (N7), **indefinite owner chat retention with owner-initiated delete** (N8), and
+  **WebP, animated included** (N9). HEIC stays refused.
 
 chat.md's open-question recommendations are adopted (the view routes Send, no `approve_always`, no
 attachments with chat off, chat pushes by default), and so are its data shapes, except where §5.4,
@@ -130,11 +174,12 @@ absent.
 
 **Managed Codex:** `codex --no-daemon -s workspace-write -a on-request -c
 sandbox_workspace_write.network_access=true "<role prompt>"`. Codex runs SessionStart only with its
-first turn [m wake], so a never-prompted Codex has no binding and no idle wake (§1.5).
+first turn [m wake], so a never-prompted Codex has no binding until its first turn (§1.5).
 
 ### 1.3 Hooks for Codex
 
-`<L> hook codex <Event>` for SessionStart and Stop (and PermissionRequest once V2 passes, §8),
+`<L> hook codex <Event>` for SessionStart and Stop, plus PermissionRequest once V2 passes and
+PostToolUse and UserPromptSubmit once V15 passes (§8),
 under channel.md §6.2's rules: exit at once without `HERDR_PANE_ID`, stdin ≤ 1 MiB with a 2 s
 deadline, any problem means exit 0 without output. `hello{client:"hook", v:2, agent:"codex"}`; the
 hub refuses `bad_request` unless the attributed kind matches. Forwarded: `session_id`, `turn_id`,
@@ -145,57 +190,93 @@ hub refuses `bad_request` unless the attributed kind matches. Forwarded: `sessio
   rewind segment). It prints the Claude JSON (channel.md §6.2) [m rollout: a developer message,
   `hooks.additional_context`].
 - **Stop** auto-replies as in v1 from `last_assistant_message` (unverified; V1). If the field is
-  absent, the coordinator reads the turn's last assistant `text` from the discovered rollout, a
-  backward scan of at most 1 MiB, cut at 16 KiB; the agent socket gets the coordinator's
-  `conv.Resolver` for this. To ring it prints `{"decision":"block","reason":"<doorbell>"}` [m Stop].
+  absent, the coordinator reads the turn's last assistant `text` from the rollout that the TUI holds
+  open (the embedded fd scan; no screen reads), a backward scan of at most 1 MiB, cut at 16 KiB.
+  `cmd/coord` injects this as a function, so `agentsock` imports no transcript discovery (§0). To
+  ring it prints `{"decision":"block","reason":"<doorbell>"}` [m Stop].
 
 ### 1.4 The Stop doorbell cap
 
 Codex has no continuation cap [m Stop: 12 blocks gave 13 model requests in one turn]. For both
-agents: `[channel] stop_rings_per_turn = 4`, counted per session, reset by a Stop with
-`stop_hook_active:false`. Stop, Rewake and the typed doorbell share one rung state per session
-(today `lastRung` and `lastWake` are separate in `service.go`). When the cap is hit, Stop prints
-nothing, logs `stop_cap`, and sets `capUntil = now + 60 s`; no path rings that session before
-`capUntil`, and then only for a set that differs from the last rung. Worst case per busy sender: 4
-continuations and one wake a minute, within its 30 sends a minute.
+agents: `[channel] stop_rings_per_turn = 4`, counted per session and reset by a Stop with
+`stop_hook_active:false`.
+- **One ring state.** Stop, Rewake, PostToolUse and UserPromptSubmit share one ring state per
+  session: the set last rung, `rung_at` and `capUntil`. Today `lastRung` and `lastWake` are separate
+  in `service.go`.
+- **At the cap,** Stop prints nothing, logs `stop_cap`, and sets `capUntil = now + 60 s`. No path rings
+  that session before `capUntil`, and after it only for a set that differs from the last rung.
+- **Worst case** per busy sender: 4 continuations and one wake a minute, within its 30 sends a minute.
 
-### 1.5 Waking an idle embedded Codex
+### 1.5 Delivery points
 
-Nothing else measured starts a turn there: `codex queue` doesn't in embedded mode [m wake], hook
-output can't [m wake, inferred], and `turn/start` exists only on the daemon's control socket [m
-wake]. So the coordinator types a fixed doorbell. This amends D1: still no agent or owner text is
-typed, and the hub supplies no text.
+| When | Claude | Codex |
+|---|---|---|
+| Session start | SessionStart context, with the doorbell line (v1) | the same [m rollout] |
+| Turn start | UserPromptSubmit `additionalContext` (V15) | UserPromptSubmit `additionalContext` (V15) |
+| After each tool call | PostToolUse `additionalContext` (V15) | PostToolUse `additionalContext` (V15) |
+| Turn end (the backstop) | Stop `additionalContext` continuation (v1) | Stop `decision:block` [m Stop] |
+| Idle | asyncRewake (v1) | **none**: messages wait for its next turn (§1.6) |
 
-- **Typed:** `[noclip] New messages are waiting. Read them with: <L> msg inbox`, built by the
-  coordinator from its own launcher; ASCII; `<L>` matches `^[A-Za-z0-9/._-]+$` (§8).
-- **Only into an idle agent with an empty composer, never while it is generating.** A busy agent gets
-  the Stop doorbell at the end of its turn instead (§1.3), and a draft blocks typing (below).
-- **When,** all of: Codex, embedded, bound session; status `idle` or `done` for **5 s** with no Ask
-  open, and the lane not `awaitWorking`; no queued or running owner input in the lane; an unread set
-  that differs from the session's last rung set; past `capUntil`; ≥ 30 s since the last typed ring
-  and ≤ 3 in 10 min.
-- **How:** an in-memory lane op (no `sends` row), serialized with owner input (api K6):
-  `input.send{op:"doorbell", terminal, agent:"codex", conv:{key}}`. Under the terminal lock the
-  coordinator snapshots the rollout's end offset as `after`, then runs the `text` checks
-  (`session_changed`, `busy`, `status_unknown`, `dialog_open`, `screen_changed`, `input_busy`, with
-  the composer empty on two consecutive reads) but not `conversation_moved`; types bare (< 1,000 B,
-  no newline); checks the echo; submits with `submitCodex`.
-- **Verified:** `delivered` when within 3 s the composer is empty **and** the status is `working` or a
-  rollout row after `after` parses as `notice{channel}` (§4) (unverified, including Codex ghost
-  suggestions; V7). On `delivered` the lane sets `awaitWorking` as for text sends.
-- **Outcomes:** `delivered` records the rung set and `rung_at`. A refusal before the first byte
-  spends no ring and retries at the next idle edge or after 30 s. `unconfirmed` or `unknown` counts as
-  a ring. `send.go` today returns `refused/not_submitted` after typing when the final Enter doesn't
-  clear the box; WP1 changes that to `unconfirmed/not_submitted`, since bytes were typed.
-- **Stranded line:** on `unconfirmed/not_echoed`, if the composer holds exactly the doorbell line, the
-  coordinator clears it with the verified clear of typed answers (`ctrl+u ctrl+k`, deletion-only
-  progress); otherwise it leaves the composer alone and typed rings stop for that agent for 10 min.
-- A draft is never typed over (`input_busy`). **Claude is unchanged** (asyncRewake).
+**How the new hooks ring:**
+- **Output:** `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"<doorbell>"}}`,
+  and the same with `UserPromptSubmit`.
+- **When:** only if the unread set is non-empty and differs from the session's last rung set (§1.4).
+  A ring by any path counts for all of them, so one set rings once.
+- **No cap needed:** these hooks add context without continuing a turn, so they can't loop. Stop's cap
+  still applies.
+- **Budget:** PostToolUse runs after every tool call, so it connects within 200 ms and finishes within
+  500 ms. Any problem means exit 0 with no output, and Stop still rings at the turn's end.
+- **Forwarded:** only `session_id`, `tool_name`, and for AskUserQuestion the `inputSha` (§5.3). Tool
+  input and output are never forwarded.
+
+**(unverified; V15):** that both agents accept `additionalContext` on these two events, give it to the
+model within the current turn, and record it as a non-prompt row (§4). Until V15 passes, the two hooks
+are not installed, and Stop is the only in-turn path.
+
+**Limitation: an idle embedded Codex is not woken.**
+- Nothing measured starts a turn there without the TUI: `codex queue` doesn't in embedded mode [m
+  wake]; hook output can't [m wake, inferred]; `turn/start` exists only on a daemon's control socket
+  [m wake]. The channel types nothing (§0).
+- A message to an idle Codex therefore waits for its next turn, and is delivered by UserPromptSubmit,
+  or by Stop until V15 passes.
+- `Agent.chat` gains `idleWake: false` for such an agent, so the composer hint can say it arrives at
+  the next turn instead of "gets it now". An agent's `send --wait` to it simply waits.
+- Managed Codex agents should be given their next prompt by whoever drives them.
+
+### 1.6 Candidate: a Codex idle wake without the TUI (sketch; V17)
+
+This is not a spec until V17 reports.
+1. **Launch:** `noclip launch codex [--name N] [-- <codex args>]` runs in the pane instead of `codex`.
+   - It starts or reuses an app-server daemon, and creates a thread over the daemon's control socket
+     (the method is unverified).
+   - Before handing the pane to the TUI, while it is still the pane's attributable foreground process
+     (§1.1), it records the pane ↔ thread binding with the hub.
+   - It then starts the TUI attached to that thread (the flags are unverified).
+2. **Wake:** a fixed doorbell goes in with `codex queue --thread <id>` or `turn/start`. Both started a
+   turn in an idle daemon TUI, and a busy one started a separate turn after the reply [m wake], so no
+   status is needed. The queued text matches the doorbell grammar and parses as a notice (§4).
+3. **Hook identity:** daemon hooks don't descend from the pane. A hook client is accepted when it is a
+   direct child of a daemon that `noclip launch` started (pid and starttime recorded), and its
+   `session_id` is a bound thread.
+4. **CLI identity, the open point:** commands that the daemon spawns descend from the daemon, which
+   may serve several threads. V17 measures whether a command can be tied to its thread by something
+   another thread's commands can't forge: for example, one private daemon per managed agent, so that
+   ancestry alone suffices, or a per-command credential that the daemon provides outside the sandbox.
+
+**Adopted as a later work package only if all of these hold:**
+- (a) the wake starts a turn in an idle TUI attached to a noclip-created thread, and the pane shows it;
+- (b) every hook is tied to exactly one bound thread by kernel facts plus `session_id`;
+- (c) every CLI call is tied to exactly one thread by facts the agent can't forge for another thread;
+- (d) nothing types into or reads the pane.
+
+If (c) fails, the sketch is dropped: hooks alone can ring, but an agent that can't pull can't read
+its messages.
 
 ## 2. Waits that end early
 
-**Problem.** A message to a busy agent waits for its next Stop, and `send --wait` and `wait` return
-only for the awaited thread and sender. An agent blocked in a foreground wait therefore never sees
+**Problem.** A busy agent gets messages only between tool calls (PostToolUse) or at its Stop, and
+`send --wait` and `wait` return only for the awaited thread and sender. A foreground wait is one long
+tool call. An agent blocked in a foreground wait therefore never sees
 other senders, the owner, or the same peer in another thread, and two agents that `send --wait` to
 each other stall until both time out. Nothing is expected to reach an agent during a foreground
 command (V14).
@@ -235,8 +316,7 @@ tool allows it.` Claude's variant adds "(Bash run_in_background)" [doc].
 `noclip serve --headless` runs the agent bus without the web UI.
 
 - **Runs:** the store (the same database and `serve.lock`), the local and configured coordinators,
-  `agents.watch` and the registry, the agent sockets and the channel, the send lanes (only for typed
-  Codex doorbells), retention, and the admin socket (`noclip agents manage`, `noclip approvals
+  `agents.watch` and the registry, the agent sockets and the channel, retention, and the admin socket (`noclip agents manage`, `noclip approvals
   release`).
 - **Doesn't run:** the HTTP listener, pairing (`noclip pair` exits 2 `headless`), Web Push and
   `notify`, screen and transcript viewers, and device sends.
@@ -259,18 +339,18 @@ A doorbell or hook prompt counted as `user{prompt}` moves `lastPrompt` (so the o
 refused `conversation_moved`), appears in Jump to prompt and in summaries. The pinned parser emitted
 owner prompts for the Stop wrapper and queued text; SessionStart context was excluded [m rollout].
 
-**Doorbell grammar** (whole normalized text): `^\[(noclip|hub)\] (\d+ new messages? from .{1,400}|New
-messages are waiting)\. Read (it|them) with: \S+ msg inbox$`.
+**Doorbell grammar** (whole normalized text): `^\[(noclip|hub)\] \d+ new messages? from .{1,400}\. Read
+(it|them) with: \S+ msg inbox$`.
 
 | Agent | Row | Today | v2 |
 |---|---|---|---|
 | Codex | `response_item/message`, role `user`, any `internal_chat_message_metadata_passthrough.content_item_metadata[].provenance` with `type == "harness"` and `hook == true` (Stop) [m rollout] | prompt | inner text of `<hook_prompt …>…</hook_prompt>`: doorbell → `notice{channel}`, else `notice{hook-prompt}` (a System step) |
 | Codex | role `user`, whole text wrapped in `<hook_prompt hook_run_id=…>`, no metadata | prompt | as above |
-| Codex | role `user`, provenance `user`, text matches the doorbell (§1.5) | prompt | `notice{channel}` |
 | Codex | `event_msg/item_completed` with `item.type == "HookPrompt"` [m rollout] | `unknown` | none (double-booked, like `UserMessage`) |
 | Codex | role `developer` (SessionStart context) | none | none |
-| Codex | queued with `codex queue` | prompt | prompt; noclip never queues, and no field tells it apart [m rollout] |
-| Claude | Stop `additionalContext`, SessionStart context, Rewake stderr | none expected (attachment or `isMeta` rows; unverified; V6) | none; any user text matching the doorbell → `notice{channel}` |
+| Codex | PostToolUse and UserPromptSubmit `additionalContext` | expected a `developer` row like SessionStart's (unverified; V15) | none |
+| Codex | queued with `codex queue` | prompt | prompt; noclip doesn't queue, and no field tells it apart [m rollout]; a queued doorbell (§1.6) would match the grammar → `notice{channel}` |
+| Claude | Stop, PostToolUse and UserPromptSubmit `additionalContext`, SessionStart context, Rewake stderr | none expected (attachment or `isMeta` rows; unverified; V6, V15) | none; any user text matching the doorbell → `notice{channel}` |
 
 Parser versions bump (`codex3`, Claude's next). `PromptShas` uses the same classification.
 `web/shared/protocol.ts` gains the notice codes `channel` and `hook-prompt`; the client hides
@@ -290,7 +370,8 @@ Parser versions bump (`codex3`, Claude's next). `PromptShas` uses the same class
 | Hub lost | nothing changes | the hook releases and the dialog appears |
 
 **Default: observe.** It leaves the desk unchanged, fails open, and answers on the measured key path,
-while the card still shows the exact input.
+while the card still shows the exact input. Because it answers by keys through `input.send`, observe
+lies outside the channel rule (§0): it is the existing input path. Hold is the non-TUI answer path.
 
 **Hold applies** when the agent's Hold approvals switch is on (set only from a paired device with
 `approvals.set`; bound to the agent process like chat, §6.1), the machine's channel is up, the input
@@ -379,18 +460,21 @@ episode (api §5.3); the `asks` row gains `source` and `input_sha`.
   into the open screen Ask by the same rule. No match: the screen card, and the record is dropped at
   5 s, logging metadata only.
 - **While a hook Ask is open** on `(m, term)` (held, or a question), `ObserveDialog` doesn't close or
-  replace it: a matching screen episode merges, and others are tracked for release detection only
-  (today `state.go` closes every other open ask when a new episode is minted).
+  replace it: a matching screen episode merges, and others are kept for display only (today
+  `state.go` closes every other open ask when a new episode is minted).
 - **Hold, gated tools.** No dialog appears, so the Ask is hook-only: `block_seq` is herdr's
   `stateSeq` at open, `dialog_hash` is `h` + the first 31 hex digits of `inputSha`, and the hub
   reports `status:"blocked"` whatever herdr says. On release, the next screen episode gets a new id
   with `state:"fallback"` and `prev`, so the client swaps cards (B4).
-- **Question holds end** on whichever comes first: the coordinator, which re-reads the screen every
-  second while a question hold is open, sees two reads in a row without the question's text; the
-  coordinator, which follows the discovered transcript while the hold is open, sees a `result` for
-  `callId`; or a Stop, or the status turning `idle` or `done`. Each
-  pushes `release` unless the hook already acked a decision. This also covers a desk answer given
-  before herdr ever reported `blocked`.
+- **Question holds end** on whichever comes first, none of which reads the screen or herdr status:
+  - a PostToolUse for AskUserQuestion with the same `inputSha` (V15), whoever answered;
+  - a Stop in that session;
+  - the hook's 3600 s timeout.
+
+  Each pushes `release` unless the hook already acked a decision, which also covers a desk answer
+  given before herdr ever reported `blocked`. If V15 fails, the coordinator reports instead a
+  transcript `result` for `callId`, read from the rollout or JSONL that the agent holds open (no pane
+  reads).
 - **Answered in the terminal.** Observe: the dialog closes with no spent hub send →
   `answered_elsewhere`, as today. Questions: as above; the terminal wins [m question].
 - **Why safe:** both agents show one approval at a time and fire PermissionRequest just before its
@@ -425,7 +509,7 @@ Screen-read Asks keep today's numeric `n`.
   `unknown/coordinator_lost`; the hook gone before the push → `refused/dialog_gone`. For an approval,
   `Agent.answered` is set at the ack. For a question, it is set only when the question hold ends,
   from the transcript's `result.answers`: "You chose …" when they equal ours, else "Answered at the
-  terminal" (unverified that a hook answer appears in `answers`; V15).
+  terminal" (unverified that a hook answer appears in `answers`; V18).
 - **Execute, observe:** today's key path, with the mapped option.
 - **At rest:** `sends.keys` holds only `{option}` or `{answers:[{q, picks}]}`. The `reason` and typed
   answer texts go in `sends.text` (JSON for answers), wiped at `done` with `text_sha` kept (api
@@ -508,7 +592,7 @@ before its first turn), `codex_daemon`, `headless` and `ended`.
 `chat.send` stores the message in the agent's **owner thread**: one per agent process, keyed by
 `(owner_of, owner_boot, owner_pid, owner_start)`. When another process binds the terminal, queued
 owner deliveries fail with `agent_restarted` ("Not delivered"), so a new process never pulls the old
-process's messages. It rings like any message (Stop, Rewake, §1.5), with the doorbell
+process's messages. It rings like any message (§1.5), with the doorbell
 `[noclip] 1 new message from the owner. Read it with: <L> msg inbox`. Refusals: `chat_off`,
 `agent_gone`, `codex_daemon`, `queue_full` (64 unread), `too_large` (16 KiB), `bad_body`,
 `rate_limited` (30 a minute).
@@ -830,10 +914,13 @@ backups, lock, checksums, the manifest at `$XDG_DATA_HOME/noclip/integrations.js
 uninstall keeps `<L>` and the manifest while the other agent's integration remains (today
 `install.go` removes both).
 
-- **The PermissionRequest handler is installed only once V2 has passed** (WP0, §9). Until WP2 lands it
-  always gives no decision.
-- **Claude** gains
-  `"PermissionRequest":[{"hooks":[{"type":"command","command":"<L>","args":["hook","claude","PermissionRequest"],"timeout":3600}]}]`.
+- **Gated handlers:**
+  - **PermissionRequest** is installed only once V2 has passed (WP0, §9); until WP2 lands, it always
+    gives no decision;
+  - **PostToolUse** and **UserPromptSubmit** are installed only once V15 has passed.
+- **Claude** gains, in exec form like v1's handlers:
+  `"PermissionRequest":[{"hooks":[{"type":"command","command":"<L>","args":["hook","claude","PermissionRequest"],"timeout":3600}]}]`,
+  plus `PostToolUse` (no matcher, timeout 5) and `UserPromptSubmit` (timeout 5).
 - **Codex** (`$CODEX_HOME`, default `~/.codex`):
 
 | File | Change | Ours if |
@@ -845,7 +932,9 @@ uninstall keeps `<L>` and the manifest while the other agent's integration remai
 {"hooks":{
  "SessionStart":[{"hooks":[{"type":"command","command":"<L> hook codex SessionStart","timeout":5}]}],
  "Stop":[{"hooks":[{"type":"command","command":"<L> hook codex Stop","timeout":10}]}],
- "PermissionRequest":[{"hooks":[{"type":"command","command":"<L> hook codex PermissionRequest","timeout":3600}]}]}}
+ "PermissionRequest":[{"hooks":[{"type":"command","command":"<L> hook codex PermissionRequest","timeout":3600}]}],
+ "PostToolUse":[{"hooks":[{"type":"command","command":"<L> hook codex PostToolUse","timeout":5}]}],
+ "UserPromptSubmit":[{"hooks":[{"type":"command","command":"<L> hook codex UserPromptSubmit","timeout":5}]}]}}
 ```
 
 ```toml
@@ -855,7 +944,8 @@ trusted_hash = "sha256:<hex>"
 
 **Trust records** [m trust]:
 - **The key** is `<absolute hooks.json path>:<event_name>:<group index>:<handler index>`, with
-  `event_name` in snake case (`session_start`, `stop`, `permission_request`). The path is absolute
+  `event_name` in snake case (`session_start`, `stop`, `permission_request`, `post_tool_use`,
+  `user_prompt_submit`). The path is absolute
   but symlinks are not resolved, as in the probe.
 - **The hash** is the SHA-256 of compact JSON with sorted keys and no HTML escaping, of
   `{"event_name":E,"hooks":[{"async":false,"command":C,"timeout":T,"type":"command"}]}`, plus
@@ -913,21 +1003,25 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 | V3 | what the terminal shows during a hold, and whether Esc or Ctrl+C ends the turn and the hook; the owner-facing hold copy (§5.1) |
 | V13 | whether `/proc/<pid>/exe` is readable for Codex's sandbox hops; the segment rule's form (§1.1) |
 | V14 | that nothing reaches an agent during a long foreground command (§2) |
+| V15 | whether PostToolUse and UserPromptSubmit `additionalContext` ring mid-turn on each agent; whether those handlers are installed (§1.5) |
 
-### WP1: Codex on the channel, waits, headless
+### WP1: Codex on the channel, doorbells, waits, headless
 
 **Files:**
 - attribution, socket and wire: `internal/agentsock/attribution.go` and `socket.go` (exe unknown,
   segment and daemon rules, `hold` replies, non-closing pushes), `internal/agentwire/wire.go`;
 - CLI and installer: `internal/agentcli/hooks.go`, `cli.go` (`wait --from`, exit 5), `install.go`,
   and the new `internal/agentcli/codexinstall/`;
-- hub: `internal/hub/channel/service.go` (shared rung state, the cap, interrupts, `hello` v2,
-  per-machine launcher), the new `wake.go`, `internal/hub/machines/machines.go` (the gate),
-  `internal/hub/sendq` (the doorbell op, `awaitWorking`);
+- hub: `internal/hub/channel/service.go` (shared ring state, the cap, the PostToolUse and
+  UserPromptSubmit rings, interrupts, `hello` v2, per-machine launcher) and
+  `internal/hub/machines/machines.go` (the gate);
 - `cmd/noclip/main.go` (`--headless`, the new settings sections);
-- coordinator: `cmd/coord` (`input.send` op `doorbell`, `codexMode`, `hello.launcher`,
-  `conv.Resolver` for the agent socket) and `internal/input/send.go` (`not_submitted` after typing
-  becomes `unconfirmed`);
+- coordinator: `cmd/coord` (`codexMode`, `hello.launcher`, the injected last-message function, and
+  passing a `herdrsock.Identity` to the agent socket);
+- the rule's guards (§0): `internal/herdrsock` (`Identity`), the `visibility` of `internal/input`,
+  `internal/screen` and `internal/screen/profile`, and the new `internal/depcheck`;
+- outside the channel, a fix in `internal/input/send.go`: a `not_submitted` after typing becomes
+  `unconfirmed`, since bytes were typed;
 - parsers: `internal/transcript/codex/parse.go`, `internal/transcript/claude/parse.go`; and
   `web/shared/protocol.ts` (the notice codes).
 
@@ -940,8 +1034,10 @@ Each records pass or fail, and its evidence, as integrations.md facts.
   an inline table refused);
 - parser goldens, including `HookPrompt`;
 - the cap and `capUntil` across Stop and Rewake;
-- a doorbell scheduler property test (never two rings for one set, never with owner input queued or
-  `awaitWorking`);
+- a ring-state property test: one unread set rings once across UserPromptSubmit, PostToolUse, Stop
+  and Rewake;
+- `depcheck` itself, against a fixture package that imports `internal/screen` and reads
+  `hub.Agent.Status`;
 - wait interrupts: once per message, reply priority, the exact resume command;
 - `--headless` opens no listener.
 
@@ -950,10 +1046,10 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 
 | # | Scenario | Must hold |
 |---|---|---|
-| K1 | idle handoff to Codex | exactly one `input.send{doorbell}`; R1's assertions (channel.md §8.2) |
-| K2 | busy handoff (`sleep 20`) | delivered by one Stop block; nothing typed |
-| K3 | 6 messages during one builder turn | at most 4 continuations; the rest delivered after `capUntil` |
-| K4 | a draft in the builder's composer | nothing typed (`input_busy`); the draft intact; delivered at the next Stop |
+| K1 | a message to an idle `builder` | not delivered while idle; the harness then prompts `builder`, and UserPromptSubmit rings once (Stop, if V15 failed); R1's assertions (channel.md §8.2) |
+| K2 | busy handoff: `builder` runs `sleep 20`, then a second tool | rung once by PostToolUse after the sleep; Stop doesn't ring again for the same set |
+| K3 | 6 messages during one builder turn of text only | at most 4 Stop continuations; the rest delivered after `capUntil` |
+| K4 | the hub's coordinator calls, every K and W scenario | no `input.send`, `screen.read`, or herdr send or read op is made by the channel; a draft in `builder`'s composer stays intact |
 | K5 | builder on the daemon, including a daemon started from another pane, and after the starter exits | `whoami` exits 3 `codex_daemon`; hooks print nothing; sends refused; never attributed to the starter |
 | K6 | the sandbox without network | `sandbox_blocked`, exit 3 |
 | K7 | parsing | no `user{prompt}` for doorbells or hook prompts; an owner send aimed before them isn't refused `conversation_moved` |
@@ -968,7 +1064,7 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 
 **Files:**
 - new: `internal/agentcli/approve.go`, `internal/agentwire/ask.go`, `internal/agentsock/ask.go`
-  (redaction, sha, `ExactInput`, the patch parse, the question screen watch) and
+  (redaction, sha, `ExactInput`, the patch parse) and
   `internal/hub/approvals/` (holds, states, release, the admin command);
 - changed: `internal/hub/state/state.go` (merge, no close while a hook Ask is open, the status
   override), `internal/hub/sendq/sendq.go` (semantic mapping, the hook route, `sends.text`),
@@ -1014,7 +1110,7 @@ the hold, fallback and unknown states.
 | H4 | chat off | `send`, `reply` and `--thread` to the owner are refused `chat_off`; `chat.set` from a device lets them through; no socket or admin path turns chat on |
 | H5 | impersonation | herdr names `owner` and `the owner's bot` get other labels; a body imitating the owner header stays quoted; no agent creates sender `owner` |
 | H6 | `msg ask --option A --option B --wait` | Needs you counts it; a `chat_question` push; `chat.answer` returns the picks to the CLI; a second device gets `too_late`; chat turned off gives exit 3 `question_closed` |
-| H7 | owner to an idle embedded Codex; the owner messages an agent that is waiting on another | the typed doorbell wakes the Codex; the waiting agent exits 5 naming the owner |
+| H7 | owner to an idle embedded Codex; the owner messages an agent that is waiting on another | the Codex message shows Queued until the harness prompts it, then rings once; the waiting agent exits 5 naming the owner |
 | H8 | matching | `send`, `inbox` and piped `send -` calls carry `channel` in both agents' events; a `chat_off` refusal is recognised; the web client renders the block in place from real CLI output |
 | H9 | pane reuse | a new agent process in the same pane neither sees the old owner thread nor inherits chat or Hold |
 | H10 | retention and delete | owner-thread bodies and blobs survive the retention jobs with the clock moved 100 days ahead; agent↔agent bodies are still wiped at read; `chat.delete` of a message and of a thread leaves tombstones, unlinks the blobs (410), removes the agent's cached files, and cancels a queued delivery; `noclip doctor` reports the counts before and after |
@@ -1024,7 +1120,8 @@ the hold, fallback and unknown states.
 
 ## 10. Probes
 
-WP0 runs V1, V2, V3, V13 and V14. The others run with the work package that needs them.
+WP0 runs V1, V2, V3, V13, V14 and V15. V17 is a separate investigation (§1.6). The others run with
+the work package that needs them.
 
 | Id | Question | Probe |
 |---|---|---|
@@ -1034,7 +1131,6 @@ WP0 runs V1, V2, V3, V13 and V14. The others run with the work package that need
 | V4 | Does the Codex trust hash cover the launcher's bytes? | reinstall with a new `--bin`; no trust prompt appears |
 | V5 | Are Edit, MultiEdit, Write, NotebookEdit, WebFetch, MCP and ExitPlanMode gated by a hold? What is MultiEdit's PermissionRequest input shape? | the other-dialog setups with a holding hook |
 | V6 | Do Claude's Stop and SessionStart `additionalContext` and Rewake stderr parse to no prompt? | parse the R1 and R2 transcripts |
-| V7 | Does the typed doorbell start a turn in an idle embedded Codex within 1 s, also with a ghost suggestion showing? | K1 with a frame trace |
 | V8 | Can sandboxed agents read materialized files (Codex workspace-write and read-only, Claude Read, a sandboxed Claude Bash)? | H3 variants |
 | V9 | Can a Codex exec-policy rule run `<L>` outside the sandbox, so network access can stay off? | the socket setup with a prefix rule and `network_access = false` |
 | V10 | Does iOS deliver JPEG for HEIC photos with `accept="image/*"`? | a manual device check |
@@ -1042,7 +1138,9 @@ WP0 runs V1, V2, V3, V13 and V14. The others run with the work package that need
 | V12 | Is the call row written before PermissionRequest fires (`callId` at `ask.open`)? | A1 and A4 timing |
 | V13 | Is `/proc/<pid>/exe` readable from the coordinator for every hop inside Codex's `bwrap`? | the socket setup, adding `stat` and `readlink` of each hop's `exe` |
 | V14 | Can Rewake or Stop (Claude), or Stop or `codex queue` (Codex), reach an agent during a long foreground command? Expected: no | a foreground `sleep 60` in each agent; message it at 5 s; watch the stub for a request before the sleep ends |
-| V15 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
+| V15 | Do PostToolUse and UserPromptSubmit `additionalContext` reach the model within the current turn on each agent, parse as non-prompt rows, and does PostToolUse fire for an AskUserQuestion answered at the terminal? | a Claude and a Codex turn with two tool calls and a question, with the hooks returning a fixture doorbell |
+| V17 | Can `noclip launch codex` bind a pane to a daemon thread, wake it by `codex queue` or `turn/start`, and tie that thread's hooks and CLI calls to it by unforgeable facts (§1.6)? | the wake and socket setups with a noclip-created thread; record each daemon-spawned command's ancestry, environment and namespace |
+| V18 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
 | V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
 
 ## 11. Open question for the owner
