@@ -28,6 +28,7 @@ Mockups are in `mockups/` (`chat*.html`, `agents-chat.html`, `approval-bash.html
   state is visible without opening ⋯.
 
 **A2. Chat lives in the conversation, interleaved, not in a separate view.**
+- Two alternatives, a separate Chat view and mixed with filters, are mocked and compared in §6.
 - Channel messages are blocks in the transcript, styled apart from prompts and prose.
 - Why:
   - The agent's `noclip msg` tool calls already sit at the right place in its transcript. A message
@@ -329,7 +330,7 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 - `delivery: { state: "sending" | "held" | "queued" | "delivered" | "read" | "refused" | "failed" | "expired" | "cancelled"; rungAt?; readAt?; reason?: string; cancellable: boolean }`.
 - `anchor?: { callId: string }`: the transcript call that sent or read it, used for placement
   (A2b).
-- **The body must stay readable after `read`** for owner threads. See §6, question 2.
+- **The body must stay readable after `read`** for owner threads. See §7, question 2.
 
 **Attachment:**
 - `id`, `name` (sanitized like labels, at most 120 characters), `media` (MIME), `bytes`,
@@ -639,7 +640,137 @@ and the pinned action row keeps Send clear of the composer. Send remained in vie
 light and dark mockup checks at 390 × 844, 390 × 450, and 1440 × 900. The phone mockups had
 no touch targets under 44 px, including at 390 × 450.
 
-## 6. Open questions
+## 6. Alternatives: where chat lives
+
+§1 A2 specifies the **mixed** design: messages in the transcript. Two alternatives were mocked so
+the owner can compare all three on the same states:
+- `chat-separate-*.html`: a separate Chat view;
+- `chat-filter-*.html`: mixed plus a filter.
+
+### 6.1 Alternative: separate Chat view
+
+- **A third view, only while chat is on.**
+  - Phone: a 44 px Chat icon toggle before the Screen toggle (`aria-pressed`). Its unread count is
+    an 18 px `--accent` pill at its top right with a 2 px `--bg-content` ring (`.view-badge`).
+    The title column narrows from 238 to 190 px; the meta line ellipsizes earlier.
+  - Desktop below 1280 px: the segmented control becomes Transcript | Chat | Screen, with an 18 px
+    count after "Chat". Ctrl/⌘+. cycles the three.
+- **Routing by view, with no exceptions.**
+  - The Transcript and Screen composers stay exactly as today (Send, Queue, Hold, Type), whatever
+    the chat setting. Turning chat on changes nothing there.
+  - The Chat composer always sends through the channel. It shows a hint only for timing, upload or
+    offline states, because the view already names the route.
+  - **Attach lives only in the Chat composer**, with the same paperclip, chips and errors as §1 A5.
+    A file dropped on the Transcript view shows "Drop to send in Chat" and opens Chat with the
+    file in its tray.
+- **The Chat view** replaces the transcript like Screen does (`.chat-view`, `--bg-app`, the
+  768 px column), with a "Today" separator.
+  - **Agent bubbles** are on the left: `--bg-content` with a 1 px `--border-subtle` border and
+    radius 10 10 10 4. **Your bubbles** are on the right: `--bg-selected`, radius 10 10 4 10, and
+    pending ones are dashed. Both are at most `min(85%, 560px)` wide, with padding 8 12, and keep
+    §1 A4's markdown, images and file rows.
+  - **Under each bubble** is a 12/16 caption: "builder · 14:21", or the delivery state ("✓✓ Read
+    14:06", "◷ Queued" + Cancel, …). A caption with an action is a 44 px row.
+  - **The agent's question** is the §1 A4 card, left-aligned, at most 560 px wide.
+  - **"Show in transcript"** is a 44 px icon button beside each bubble on its outer side. It is
+    absent until a message has a transcript position: an owner message gets one only once it is
+    read.
+  - **New messages while scrolled up** show a 44 px pill "↓ 2 new messages" above the dock.
+- **In the transcript**, each message is one chip (`.msg-chip`), 44 px tall (32 under
+  `pointer: fine`): the chat icon, "To you:", "You:" or "Asks you:" (amber, with "Waiting" or
+  "Answered"), the first line, the time or "Read 14:06", and ›.
+  - The chip sits where the `noclip msg` call was. Tapping it opens Chat with that bubble outlined
+    (2 px `--accent-border`).
+  - Agent↔agent rows and the chat-off row stay as in §1 A7 and A8.
+- **Where the unread count shows** (a message is seen once its bubble has been on screen in the
+  Chat view):
+
+  | The owner is in | Count shown on |
+  |---|---|
+  | This agent's Transcript or Screen | the Chat toggle (phone) or segment (desktop); the chip appears in the transcript too |
+  | This agent's Chat view, at the bottom | nowhere: the message is seen at once |
+  | This agent's Chat view, scrolled up | the "↓ N new messages" pill |
+  | Another agent, or the list | the agent row's badge and line 2 (§1 A6), plus a push |
+  | Away from the app | the push; tapping it opens Chat at the message |
+
+- **Desktop: a column from 1280 px. Recommended.**
+  - The Chat view becomes a 400 px column (`--chat-col`) beside the transcript, with its own
+    44 px head ("Chat with builder", Hide) and its own dock (`chat-separate-column.html`).
+  - The header swaps the Chat segment for a "Chat" toggle that shows or hides the column.
+    Hiding it is remembered per device.
+  - Below 1280 px, Chat stays the third view.
+  - The Ask card stays in the transcript's dock.
+  - Why:
+    - at 1440 px the transcript keeps 688 px of its 768 px column, and the column uses the blank
+      side space the owner flagged after round 3;
+    - chips open their bubble without leaving the transcript;
+    - each composer sits under what it talks to, so the route needs no explaining.
+  - It reverses round 2's "no side column" for this one case. That rule was about the terminal,
+    which is wide; a chat column is narrow.
+
+### 6.2 Alternative: mixed with filters
+
+- **The filter** is "All · Chat · Log". The obvious "Transcript" would clash with the Transcript |
+  Screen view control, and "Log" names what is left: the agent's own record, with raw calls.
+  - It is a tab row pinned between the header and the transcript, only while chat is on and only
+    in the Transcript view: 44 px tall (36 under `pointer: fine`), 2 px `--accent` underline on
+    the chosen tab, an unread count on "Chat".
+  - Not in the header: the phone header is full. Not in ⋯: the filter also picks where Send goes
+    (below), so it must always be visible.
+  - It is remembered per agent on the device; default All. A push or chip that opens a message
+    while the agent's filter is Log switches it to All, because Log hides messages.
+- **All** is the mixed design.
+- **Log** hides the message blocks and shows the raw `noclip msg` calls and their output again
+  (§1 A2b is not applied).
+- **Chat** shows only the owner thread, paged from the hub's store (`chat.history`, 50 a page,
+  `before` cursor), not from transcript pages.
+  - The top reads "Loading earlier messages…", or "Start of chat with ‹name› · turned on 13:58".
+  - Each message's head gains a quiet **Show in context**: a 44 px target that fits in the 20 px
+    head with −12 px vertical margins. It switches to All with that message at the same height.
+- **Routing.** The proposed rule (Chat → channel, Log → terminal, All → channel while chat is on)
+  **holds up**, with two conditions:
+  - It reads as one rule: *Send goes to chat whenever messages are on screen; hide them (Log) and
+    it types into the terminal.* Log is then the way to type into the terminal without leaving the
+    transcript, which the mixed design lacks.
+  - The filter must stay visible (hence the pinned row), and the hint line must keep naming the
+    route in every filter: "**Chat** · …" in All and Chat; in Log, "**Terminal** · typed into
+    ‹name›'s terminal, not chat", or "**Queue** · types into the terminal when the turn ends".
+  - I'd reject decoupling routing from the filter. A separate route toggle beside a filter would
+    be two three-way controls for one decision.
+- **Scroll anchoring on a filter switch.**
+  - **Anchor:** the topmost item at least half visible in the old filter (an event, a message
+    block or a raw call). Keep its counterpart at the same distance from the top.
+  - **Counterparts:**
+    - a message block and its raw `noclip msg` call are each other's;
+    - an event with no counterpart in Chat maps to the next message in time, else the previous;
+    - an unread owner message has no call yet, so in Log it maps to the end;
+    - in Chat, a message older than the loaded transcript window fetches the transcript around its
+      `createdAt` first.
+  - If the view was within 48 px of the bottom, it stays at the bottom. There is no animation.
+
+### 6.3 Complexity against the mixed design, and the recommendation
+
+| Variant | Complexity | Why |
+|---|---|---|
+| Mixed (§1) | baseline | one transcript renderer with the A2b substitution; the store supplies bodies; one composer whose route follows the view |
+| Separate Chat view | **moderate** | a third view in the view model, URL and shortcuts; a bubble list paged from `chat.history` (simpler than anchoring blocks); chips instead of in-place blocks; per-view seen tracking for the count; "Show in transcript" needs the call's transcript position, fetching a page when it isn't loaded; the column adds a second dock and composer from 1280 px |
+| Mixed with filters | **high** | everything in mixed, plus a second paging source for Chat beside transcript pages, a Log path that turns A2b off, counterpart-based scroll anchoring across three renderings, per-agent filter memory, the "Show in context" jump, and routing tied to the filter (each filter × agent state × chat on/off needs a test) |
+
+**Recommendation after building all three: the separate Chat view, as a column from 1280 px and
+a third view below that.**
+- It is the only variant where turning chat on leaves the transcript and its composer exactly as
+  they are. That is the opt-in the owner asked for.
+- On desktop, which is primary, the column shows work and messages together and fills the blank
+  side space.
+- Its costs are real but bounded: a fourth phone header icon, a chip per message, and a badge to
+  keep honest.
+- Mixed stays the simpler build and keeps each message next to the work it describes. It is the
+  fallback if the column is rejected.
+- Filters fold two decisions (what to show, where Send goes) into one control, at the highest
+  cost. I don't recommend them.
+- §1 A2 stays the specified design until the owner decides.
+
+## 7. Open questions
 
 1. **Should the view decide where Send goes** (Transcript = chat, Screen = terminal), or should
    the composer get its own Chat | Terminal toggle?

@@ -120,6 +120,9 @@
   --cmd-lines: 4;          /* exact subject: visual command lines shown before "Show all" (8 from 900 px) */
   --code-lines: 8;         /* exact subject: visual diff / JSON / file lines before "Show all" (12 from 900 px) */
   --preview-lines: 16;     /* question option preview: lines before it scrolls */
+  /* alternative: separate Chat view (chat.md, "Alternative: separate Chat view") */
+  --bubble-max: 560px;     /* a chat bubble's max width (also capped at 85 % of the view) */
+  --chat-col: 400px;       /* the Chat column beside the transcript, from 1280 px */
 
   /* --- elevation and motion --- */
   --shadow-1: 0 1px 2px hsl(var(--shadow-color) / 0.08);

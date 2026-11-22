@@ -599,3 +599,103 @@ kbd {
 .drop-demo .drop { inset: 0; }
 .jump-demo { position: relative; margin-top: 64px; }
 .specimen .ask { max-height: none; }
+
+/* ============ alternative: separate Chat view (../chat.md, "Alternative: separate Chat view") ============ */
+
+/* header: the Chat view is a third view. Phone: a 44 px icon toggle with a count badge; desktop: a third segment. */
+.view-toggle { position: relative; }
+.view-badge {
+  position: absolute; top: 3px; right: 1px; display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: var(--radius-full); background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--bg-content);
+  font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums;
+}
+.segmented button { display: inline-flex; align-items: center; gap: var(--space-1); }
+.segmented .badge { height: 18px; min-width: 18px; margin-left: 0; padding: 0 5px; vertical-align: 0; }
+.col-toggle { display: none; }
+
+/* the Chat view: replaces the transcript like Screen does; messenger layout on --bg-app */
+.chat-view { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-4) var(--space-5); background: var(--bg-app); }
+.chat-view .col { gap: 0; }
+.day { align-self: center; padding: 0 0 var(--space-3); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-strong); color: var(--text-muted); }
+.bubble-row { display: flex; align-items: flex-end; gap: var(--space-1); }
+.bubble-row--out { flex-direction: row-reverse; }
+.bubble-row + .bubble-row { margin-top: var(--space-1); }
+.bubble {
+  display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; max-width: min(85%, var(--bubble-max));
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md) var(--radius-md) var(--radius-md) var(--radius-xs);
+  background: var(--bg-content);
+}
+.bubble-row--out .bubble { border-color: var(--bg-selected); border-radius: var(--radius-md) var(--radius-md) var(--radius-xs) var(--radius-md); background: var(--bg-selected); }
+.bubble-row--out .bubble.pending { border: 1px dashed var(--border-strong); background: transparent; }
+.bubble.is-target { box-shadow: 0 0 0 2px var(--accent-border); }
+.bubble .chat-media, .bubble .chat-files { max-width: 100%; }
+.bubble .file { background: var(--bg-content); }
+.bubble-row .jump { flex: none; color: var(--text-muted); }
+.bubble-row .jump svg { width: 18px; height: 18px; }
+.bubble-meta {
+  display: flex; align-items: center; gap: var(--space-1); min-height: var(--leading-xs); margin: var(--space-1) 0 var(--space-4); padding: 0 var(--space-1);
+  font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+.bubble-meta--out { justify-content: flex-end; padding-right: calc(var(--target) + var(--space-2)); }
+.bubble-meta--danger { color: var(--danger); font-weight: var(--weight-medium); }
+.bubble-meta .btn-quiet { min-height: var(--target); margin: -14px 0; padding: 0 var(--space-2); font-size: var(--text-sm); }
+.bubble-meta b { color: var(--text); font-weight: var(--weight-medium); }
+.chat-view .chat--ask { align-self: flex-start; width: min(100%, var(--bubble-max)); margin-bottom: var(--space-4); }
+.chat-view .chat--ask .ask-actions { bottom: calc(-1 * var(--space-5)); }
+.new-pill {
+  position: absolute; left: 50%; bottom: calc(100% + var(--space-3)); z-index: 2; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--target); padding: 0 var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--bg-content); box-shadow: var(--shadow-2);
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium); color: var(--accent-text); white-space: nowrap;
+}
+
+/* in the transcript, each channel message is a one-line chip; tap opens Chat at that message */
+.msg-chip {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--target); padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-content); text-align: left; color: var(--text-muted);
+  font-size: var(--text-sm); line-height: var(--leading-sm);
+}
+.msg-chip:hover { background: var(--bg-hover); }
+@media (pointer: fine) { .msg-chip { min-height: var(--row-fine); } }
+.msg-chip > svg { flex: none; width: 16px; height: 16px; color: var(--accent-text); }
+.msg-chip b { flex: none; color: var(--text); font-weight: var(--weight-strong); }
+.msg-chip .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-chip .when { flex: none; font-variant-numeric: tabular-nums; }
+.msg-chip .chev { flex: none; width: 12px; text-align: center; }
+.msg-chip--ask { border-color: var(--attention-border); background: var(--attention-bg); }
+.msg-chip--ask b, .msg-chip--ask .when { color: var(--attention-text); font-weight: var(--weight-strong); }
+.msg-chip--ask .mark { width: 12px; height: 12px; }
+
+/* wide desktop: the Chat view sits beside the transcript as a column with its own composer */
+.split { flex: 1; min-height: 0; display: flex; }
+.split-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-col { display: none; }
+.chat-col-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--target); padding: 0 var(--space-1) 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-strong); }
+.chat-col-head > svg { flex: none; width: 16px; height: 16px; color: var(--accent-text); }
+.chat-col .dock-inner { max-width: none; }
+@media (min-width: 1280px) {
+  .chat-col { display: flex; flex-direction: column; flex: none; width: var(--chat-col); min-height: 0; border-left: 1px solid var(--border-subtle); background: var(--bg-app); }
+  .conv-pane--split .seg-chat { display: none; }
+  .conv-pane--split .col-toggle { display: inline-flex; min-height: 32px; padding: 0 var(--space-3); font-size: var(--text-sm); }
+  .conv-pane--split .col-toggle[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--accent-border); color: var(--accent-text); }
+}
+.drop-box .sub { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--text-muted); }
+
+/* ============ alternative: mixed with filters (../chat.md, "Alternative: mixed with filters") ============ */
+/* a tab row pinned between the header and the transcript, only while chat is on; never in Screen view */
+.filter-bar { flex: none; padding: 0 var(--space-4); border-bottom: 1px solid var(--border-subtle); background: var(--bg-content); }
+.filter-tabs { display: flex; gap: var(--space-1); max-width: var(--measure-conversation); margin: 0 auto; }
+.filter-tabs button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: 64px; min-height: var(--target); padding: 2px var(--space-3) 0;
+  border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted);
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium);
+}
+.filter-tabs button:hover { color: var(--text); }
+.filter-tabs button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--weight-strong); }
+.filter-tabs .badge { height: 18px; min-width: 18px; margin-left: 0; padding: 0 5px; vertical-align: 0; }
+@media (pointer: fine) { .filter-tabs button { min-height: 36px; } }
+/* Chat filter: "Show in context" sits at the right of each message's head row (44 px target, no extra height) */
+.chat-head .ctx { flex: none; min-height: var(--target); margin: -12px calc(-1 * var(--space-2)) -12px 0; padding: 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.chat-head .chat-time + .ctx { margin-left: var(--space-1); }
+.chat-edge { display: flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--target); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-strong); color: var(--text-muted); }
+.chat-edge .spinner { width: 14px; height: 14px; }
