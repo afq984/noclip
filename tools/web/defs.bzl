@@ -33,4 +33,6 @@ def web_test(name, mode, dist = None, hub = None, lit_dist = None):
         no_copy_to_bin = ["@chromium_linux_amd64//:files"] if dist else [],
         tags = ["browser"] if dist else [],
         size = "medium" if dist else "small",
+        # The two scroll viewports each allow several minutes of native wheel input.
+        timeout = "long" if mode == "acceptance" else None,
     )
