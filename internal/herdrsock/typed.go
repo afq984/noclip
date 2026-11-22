@@ -3,8 +3,16 @@ package herdrsock
 import (
 	"context"
 	"encoding/json"
+
 	"github.com/afq984/noclip/internal/proto"
 )
+
+// Identity is the herdr surface used to attribute channel peers.
+type Identity interface {
+	AgentList(context.Context) ([]AgentInfo, error)
+	PaneList(context.Context) ([]PaneInfo, error)
+	ProcessInfo(context.Context, string) ([]Process, error)
+}
 
 type AgentInfo struct {
 	Terminal      string `json:"terminal_id"`

@@ -70,19 +70,13 @@ type anchor struct {
 	term, label, name string
 }
 
-type anchorSource interface {
-	AgentList(context.Context) ([]herdrsock.AgentInfo, error)
-	PaneList(context.Context) ([]herdrsock.PaneInfo, error)
-	ProcessInfo(context.Context, string) ([]herdrsock.Process, error)
-}
-
 type processKey struct {
 	pid   int
 	start uint64
 }
 
 type attribution struct {
-	client     anchorSource
+	client     herdrsock.Identity
 	mu         sync.Mutex
 	refreshing chan struct{}
 	refreshed  time.Time

@@ -1,0 +1,23 @@
+# gazelle:exclude testdata/forbidden
+
+load("@rules_go//go:def.bzl", "go_test")
+load(":sources.bzl", "dependency_sources")
+
+dependency_sources(
+    name = "channel_sources",
+    roots = [
+        "//internal/agentcli",
+        "//internal/agentsock",
+        "//internal/agentwire",
+        "//internal/hub/channel",
+    ],
+)
+
+go_test(
+    name = "depcheck_test",
+    srcs = ["depcheck_test.go"],
+    data = [
+        "testdata/forbidden/fixture.go",
+        ":channel_sources",
+    ],
+)

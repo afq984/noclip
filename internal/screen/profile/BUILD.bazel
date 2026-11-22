@@ -4,7 +4,14 @@ go_library(
     name = "profile",
     srcs = ["profile.go"],
     importpath = "github.com/afq984/noclip/internal/screen/profile",
-    visibility = ["//:__subpackages__"],
+    visibility = [
+        "//cmd/coord:__pkg__",
+        "//cmd/noclip:__pkg__",
+        "//internal/agentswatch:__pkg__",
+        "//internal/input:__pkg__",
+        "//internal/screen:__subpackages__",
+        "//internal/transcript/conv:__pkg__",
+    ],
     deps = ["//internal/screen"],
 )
 

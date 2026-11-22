@@ -22,7 +22,7 @@ import (
 )
 
 type Server struct {
-	client herdrsock.Client
+	client herdrsock.Identity
 	mu     sync.Mutex
 	next   uint64
 	conns  map[uint64]*peerConn
@@ -45,7 +45,7 @@ type peerConn struct {
 	term    string
 }
 
-func New(client herdrsock.Client) *Server {
+func New(client herdrsock.Identity) *Server {
 	return &Server{client: client, conns: make(map[uint64]*peerConn), agents: make(map[string]int), pids: make(map[int]int)}
 }
 
