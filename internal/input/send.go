@@ -615,7 +615,7 @@ func (s Service) submitCodex(ctx context.Context, p coordapi.SendParams, agent h
 			return v, unconfirmed, nil
 		}
 	}
-	return v, result("refused", "not_submitted"), nil
+	return v, unconfirmed, nil
 }
 
 func beforeError(ctx context.Context) coordapi.SendResult {

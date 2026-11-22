@@ -577,7 +577,7 @@ func TestCodexRawSubmitConfirmsOrRetries(t *testing.T) {
 	}{
 		{"submitted", "", "delivered", 1},
 		{"burst absorbed Enter", "", "delivered", 2},
-		{"draft remains", "hello", "refused", 2},
+		{"draft remains", "hello", "unconfirmed", 2},
 		{"draft changed", "desk edit", "unconfirmed", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
