@@ -45,19 +45,15 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	}
 	budget := 2 * time.Second
 	switch event {
-	case "PermissionRequest":
-		outcome = "observe"
-		return 0
 	case "PostToolUse":
 		budget = 500 * time.Millisecond
-	case "SessionStart", "Stop", "UserPromptSubmit":
+	case "SessionStart", "Stop", "PermissionRequest", "UserPromptSubmit":
 	default:
 		return 0
 	}
-	if input, ok := t.in.(*os.File); ok {
-		_ = input.SetReadDeadline(start.Add(budget))
-	}
-	data, err := io.ReadAll(io.LimitReader(t.in, maxInput+1))
+	hookCtx, cancel := context.WithDeadline(ctx, start.Add(budget))
+	defer cancel()
+	data, err := readHookInput(hookCtx, t.in, maxInput+1)
 	var payload struct {
 		agentwire.HookInput
 		ToolInput json.RawMessage `json:"tool_input"`
@@ -89,13 +85,11 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		return t.wake(ctx, params, &outcome)
 	}
 
-	ctx, cancel := context.WithDeadline(ctx, start.Add(budget))
-	defer cancel()
 	hello := agentwire.Hello{Client: "hook", Version: 1}
 	if kind == "codex" {
 		hello.Version, hello.Agent = 2, kind
 	}
-	c, err := connectAs(ctx, hello, 200*time.Millisecond, nil)
+	c, err := connectAs(hookCtx, hello, 200*time.Millisecond, nil)
 	if err != nil {
 		outcome = hookError(err)
 		return 0
@@ -129,6 +123,32 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		}
 	}
 	return 0
+}
+
+func readHookInput(ctx context.Context, input io.Reader, limit int64) ([]byte, error) {
+	if file, ok := input.(*os.File); ok {
+		deadline, _ := ctx.Deadline()
+		if file.SetReadDeadline(deadline) == nil {
+			return io.ReadAll(io.LimitReader(input, limit))
+		}
+	}
+	// A pipe inherited as stdin may not honor SetReadDeadline. The hook
+	// process still exits at the deadline if the agent leaves it open.
+	type read struct {
+		data []byte
+		err  error
+	}
+	result := make(chan read, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(input, limit))
+		result <- read{data, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		return r.data, r.err
+	}
 }
 
 func (t terminal) wake(ctx context.Context, params agentwire.Wake, outcome *string) int {

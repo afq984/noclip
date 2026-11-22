@@ -245,6 +245,9 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 		if op == "status" {
 			fmt.Fprintf(out, "codex: %s (expected 0.167.0)\n", version)
 		}
+		if opts.embedded {
+			fmt.Fprintln(warnings, "warning: Codex 0.167.0 ignores daemon_auto_start in config.toml; launch with codex --no-daemon")
+		}
 	}
 	if op == "status" {
 		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, opts.backend)
@@ -800,6 +803,9 @@ func status(out io.Writer, files []edit, launcher, socket string, m manifest, wa
 		fmt.Fprintf(out, "%s: %s\n", e.path, state)
 	}
 	if codexIndex >= 0 {
+		if len(m.Codex) > 0 {
+			fmt.Fprintln(out, "codex: launch-time -c settings take precedence")
+		}
 		for _, key := range codex.Overrides(files[codexIndex+1].before) {
 			fmt.Fprintf(out, "codex: daemon auto-start override at %s\n", key)
 		}
