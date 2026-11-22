@@ -25,26 +25,44 @@ channel.md.
   from the daemon, whose ancestry is the pane that started it [m hook tree, socket]; they are refused
   `codex_daemon` (§1.1–1.2).
 - **N2.** An idle embedded Codex is woken by a **fixed doorbell line** that the coordinator builds and
-  types through `input.send` into an empty composer (§1.5). **N3.** Stop doorbells are capped at
-  4 per turn, sharing state with Rewake (§1.4).
+  types through `input.send`, **only into an idle agent with an empty composer, never while it is
+  generating**. A busy agent gets the Stop doorbell at the end of its turn instead (§1.5). **N3.**
+  Stop doorbells are capped at 4 per turn, sharing state with Rewake (§1.4).
 - **N4.** **Waits end early** when any other message arrives for the waiter: a bodiless notice, exit
   5 and the exact resume command (§2).
 - **N5.** **Headless hub:** `noclip serve --headless` runs coordinators and the channel with no HTTP
   listener, pairing or push (§3).
 - **N6.** Doorbells and hook prompts parse as **notices, not prompts** (§4).
-- **N7.** Approvals **observe** by default; a per-agent **Hold approvals** switch gates allowlisted
-  tools on the hook. AskUserQuestion always holds. Answers use **semantic option ids**
-  (`allow`, `deny`), which never map to a terminal option that widens permissions (§5).
+- **N7.** Approvals **observe** by default; a per-agent **Hold approvals** switch, off by default with
+  a 10-minute limit, gates allowlisted tools on the hook. AskUserQuestion always holds. Answers use
+  **semantic option ids** (`allow`, `deny`), which never map to a terminal option that widens
+  permissions (§5).
 - **N8.** Chat: `owner` comes only from device-authenticated requests; owner threads are bound to an
-  agent process; owner-thread bodies are kept 30 days (§6). **N9.** Attachments are PNG, JPEG and GIF,
-  re-encoded on the hub, served same-origin under capability tokens, and materialized by the
-  coordinator where sandboxed agents can read them (§7).
+  agent process; **owner-thread bodies and attachments are kept indefinitely**, until the owner
+  deletes a message or a thread (§6.5). Agent↔agent bodies are still wiped at read.
+- **N9.** Attachments are PNG, JPEG, GIF and WebP, animated ones included. Metadata is **stripped at
+  the container level without re-encoding**, after strict validation and caps; files are served
+  same-origin under capability tokens and materialized by the coordinator where sandboxed agents can
+  read them (§7).
 - **N10.** Build order: **WP0 probes**, WP1 (Codex, waits, headless), then WP2 (approvals) and WP3
   (chat) in parallel (§9). No PermissionRequest hook is installed before V2 passes.
 
+**Settled questions:**
+- **Codex socket access:** managed Codex agents run with
+  `-c sandbox_workspace_write.network_access=true`. V9 still checks whether an exec-policy rule could
+  replace it.
+- **`install --codex --embedded`:** an opt-in flag, off by default, that sets
+  `daemon_auto_start = false` in `config.toml`, so plain `codex` runs embedded (unverified that the
+  file setting acts like the `-c` override; V16). It is recorded in the manifest and undone by
+  `uninstall`.
+- **The typed doorbell** (N2), **Hold approvals** (N7), **indefinite owner chat retention with
+  owner-initiated delete** (N8), and **WebP, animated included** (N9). HEIC stays refused.
+
 chat.md's open-question recommendations are adopted (the view routes Send, no `approve_always`, no
-attachments with chat off, chat pushes by default, owner bodies kept), and so are its data shapes,
-except where §5.4, §5.6, §6.3, §6.6 and §7 say otherwise, with reasons.
+attachments with chat off, chat pushes by default), and so are its data shapes, except where §5.4,
+§5.6, §6.3, §6.6 and §7 say otherwise, with reasons. Owner bodies are kept indefinitely rather than
+for chat.md Q2's 30 days. Whether chat stays in the conversation or gets its own view is still open
+(§11).
 
 ## 1. Codex on the channel
 
@@ -150,6 +168,8 @@ typed, and the hub supplies no text.
 
 - **Typed:** `[noclip] New messages are waiting. Read them with: <L> msg inbox`, built by the
   coordinator from its own launcher; ASCII; `<L>` matches `^[A-Za-z0-9/._-]+$` (§8).
+- **Only into an idle agent with an empty composer, never while it is generating.** A busy agent gets
+  the Stop doorbell at the end of its turn instead (§1.3), and a draft blocks typing (below).
 - **When,** all of: Codex, embedded, bound session; status `idle` or `done` for **5 s** with no Ask
   open, and the lane not `awaitWorking`; no queued or running owner input in the lane; an unread set
   that differs from the session's last rung set; past `capUntil`; ≥ 30 s since the last typed ring
@@ -291,9 +311,13 @@ nothing, so it needs no paired device); `[approvals] hold_s = 600`; 15 s without
 hub, or socket EOF; hub shutdown. The Ask then becomes the screen card (chat.md B4 "fallback").
 
 **Meanwhile the terminal** shows the pending tool without a dialog, and Enter does nothing [m hold,
-approvals]; the rest is (unverified; V3). noclip draws nothing in the pane. Owner-facing: "With Hold
-approvals on, ‹name›'s approval prompts for commands wait up to 10 minutes for your devices. To
-answer at the desk, run `noclip approvals release`, tap Answer at the terminal on a device, or wait."
+approvals]; the rest is (unverified; V3). noclip draws nothing in the pane.
+
+**Owner-facing.** Off, the default: "With Hold approvals off, ‹name›'s approval prompts still show
+on your devices with their exact content, the terminal dialog stays live, the first answer wins, and
+your phone answers by pressing the dialog's key." On: "With Hold approvals on, ‹name›'s approval
+prompts for commands wait up to 10 minutes for your devices. To answer at the desk, run `noclip
+approvals release`, tap Answer at the terminal on a device, or wait."
 
 From v1 L1, the heartbeat stays and the EOF rule goes: Claude closes hook stdin at once [m hold,
 question]. Not used: the channel permission relay, which never fired [m relay], and the
@@ -551,7 +575,7 @@ noclip msg ask [--option LABEL [--hint TEXT]]... [--multi] [--wait] [--timeout D
 5. Every body line is quoted with `│ `, the owner's too; a forwarded or quoted message belongs to
    whoever sends it; the UI uses `dir:"out"` only for sender `owner`.
 
-### 6.5 Storage and retention
+### 6.5 Storage, retention and delete
 
 `internal/hub/store/migrations/0006_chat.sql`:
 
@@ -562,19 +586,21 @@ ALTER TABLE threads ADD COLUMN owner_pid INTEGER;
 ALTER TABLE threads ADD COLUMN owner_start INTEGER;
 ALTER TABLE messages ADD COLUMN question TEXT;     -- JSON {options:[{label,hint?}],multi,state,closed?}
 ALTER TABLE messages ADD COLUMN answer TEXT;       -- JSON {to,picks,labels,text?,by,at}
+ALTER TABLE messages ADD COLUMN deleted_at INTEGER;  -- owner delete; the row stays as a tombstone
 ALTER TABLE messages ADD COLUMN version INTEGER NOT NULL DEFAULT 0;  -- meta.chat_version at last change
 CREATE INDEX messages_chat_version ON messages(version) WHERE version > 0;
+CREATE INDEX threads_owner ON threads(owner_of) WHERE owner_of IS NOT NULL;
 CREATE TABLE chat_switch (machine TEXT NOT NULL, terminal TEXT NOT NULL,
   boot_id TEXT NOT NULL, agent_pid INTEGER NOT NULL, agent_start INTEGER NOT NULL,
   device_id TEXT NOT NULL REFERENCES devices(id), since INTEGER NOT NULL,
   PRIMARY KEY (machine, terminal)) WITHOUT ROWID;
 CREATE TABLE blobs (id TEXT PRIMARY KEY,           -- blb_ + 10 random bytes
-  state TEXT NOT NULL CHECK (state IN ('pending','ready','expired')),
+  state TEXT NOT NULL CHECK (state IN ('pending','ready','deleted')),
   uploader TEXT NOT NULL,                          -- dev_… or agent:m/term
   name TEXT NOT NULL, media TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('image','text')),
-  bytes INTEGER NOT NULL, sha256 BLOB NOT NULL,    -- of the stored bytes, after processing
-  width INTEGER, height INTEGER, attached INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+  bytes INTEGER NOT NULL, sha256 BLOB NOT NULL,    -- of the stored bytes, after stripping
+  width INTEGER, height INTEGER, frames INTEGER, attached INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, deleted_at INTEGER);
 CREATE TABLE message_blobs (msg TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   ord INTEGER NOT NULL, blob TEXT NOT NULL REFERENCES blobs(id),
   PRIMARY KEY (msg, ord)) WITHOUT ROWID;
@@ -582,24 +608,46 @@ ALTER TABLE notify_rules ADD COLUMN chat INTEGER NOT NULL DEFAULT 1;
 INSERT INTO meta VALUES ('chat_version', '0');
 ```
 
-- **Deliveries.** Agent to owner uses recipient `owner`, which becomes `read` when any device's
-  `chat.seen` covers it (no claim or lease); `unreadChat` counts queued owner deliveries per agent.
-  Owner deliveries expire after `owner_body_days`; deliveries to agents after 24 h, as in v1. Every
-  change to an owner-thread message **or its delivery** bumps `messages.version`.
-- **Bodies (chat.md Q2).** Owner-thread bodies are kept `[channel] owner_body_days = 30` and are
-  **not** wiped at read, `failed` or `expired` (today `finishDeliveries` wipes on both), so "Copy
-  text" and "Send again" work. Agent↔agent bodies are still wiped at read. This is a new, bounded
-  exception to api §1.1, beside unread bodies and queued sends: 16 KiB a body, 30 days, a 0600
-  database with `secure_delete`, metadata-only logs. Reading history back from transcripts would be
-  fragile: Claude spills long tool output to files, and Codex keeps it behind handles.
-- **Blobs.** At `blob_days` (30) the file is unlinked and the row becomes `expired` (HTTP 410). At
-  90 days messages are deleted (cascading `message_blobs`), then blobs no message references.
-- `chat_refusals` is dropped: chat.md A8's row comes from `ToolResult.channel.refused` (§6.7).
+**Retention: owner threads are kept indefinitely.**
+- **No job expires anything in an owner thread:** no body, attachment, message row, thread or
+  delivery. The v1 jobs skip every message whose thread has `owner_of` set: the wipe at read,
+  `finishDeliveries` on `failed` or `expired` (so "Copy text" and "Send again" keep working), and the
+  90-day row deletion.
+- **Deliveries.** Deliveries to `owner` never expire. They stay `queued` until a device's
+  `chat.seen` covers them, with no claim or lease; `unreadChat` counts them per agent. Deliveries
+  from the owner to an agent still expire after 24 h (v1), and keep their body. Every change to an
+  owner-thread message or its delivery bumps `messages.version`.
+- **Limits:** only the owner removes anything (below). When the 2 GiB attachment store is full, new
+  uploads are refused with `storage_full`.
+- **Agent↔agent** bodies are still wiped at read, and their rows still go after 90 days (v1).
+- **Why this is acceptable:** it is a new exception to api §1.1, beside unread bodies and queued
+  sends, limited to the owner's own conversations, 16 KiB a body, in the 0600 database with
+  `secure_delete`, with metadata-only logs. It is unbounded in time by the owner's choice. Reading
+  history back from transcripts instead would be fragile: Claude spills long tool output to files,
+  and Codex keeps it behind handles.
+
+**Delete,** owner-initiated only (`chat.delete`, §6.6), per message or per owner thread:
+- Each deleted message becomes a **tombstone**: `body`, `question` and `answer` are set to NULL,
+  `wiped_at` and `deleted_at` are set, and the row stays. The client then shows "Message deleted" at
+  the message's anchor, instead of falling back to transcript text.
+- Its attachments are unlinked, and their blob rows marked `deleted` (HTTP 410), in the same
+  transaction, followed by the WAL checkpoint (api §1.2).
+- A queued owner→agent delivery becomes `cancelled`. A message already claimed or read may have
+  reached the agent once.
+- The hub asks that machine's coordinator to remove `files/<term>/<msg>/` (`files.delete{term, msg}`,
+  best effort; the 7-day sweep catches misses).
+- The agent's own transcript is untouched: noclip never edits agent files.
+
+**Storage in `noclip doctor`.** The `doctor` reply gains `chat:{threads, messages, deleted,
+textBytes, attachments, blobBytes, storeBytes}`. The text form prints, for example,
+`chat: 37 owner threads, 1,204 messages (12 deleted), 3.1 MiB of text; 212 attachments, 486 MiB of
+2,048 MiB`.
 
 ### 6.6 Client API, push and settings
 
-**`Message`** is chat.md §3's, except: `attachments[].url` and `thumb` carry tokens minted per
-connection (§7); `answer?` is added; the client derives `anchor` (§6.7).
+**`Message`** is chat.md §3's, except: `attachments[].url` carries a token minted per connection,
+and there is no `thumb` (§7); `attachments[].frames?`, `answer?` and `deleted?: true` (a tombstone,
+with no body or attachments) are added; the client derives `anchor` (§6.7).
 
 | Client → hub | Reply |
 |---|---|
@@ -607,8 +655,9 @@ connection (§7); `answer?` is added; the client derives `anchor` (§6.7).
 | `{"t":"chat.send","id","cid","m","term","body","attachments":["blb_…"],"replyTo"?}` | `chat.msg` with `re`; same `cid` and request → the stored message; other request → `err{cid_conflict}` |
 | `{"t":"chat.answer","id","cid","msg","picks":[0],"text"?}` | `chat.msg` (the owner's reply), idempotent by `cid` as `chat.send`; `err{too_late}` |
 | `{"t":"chat.cancel","id","msg"}` | `chat.msg` (cancelled), or `err{too_late}` |
+| `{"t":"chat.delete","id","msg"}` or `{"t":"chat.delete","id","thread"}` (exactly one) | `{"t":"ok","re","deleted":n}`; the tombstones follow as `chat.msg`; `err{not_found}`; `err{bad_request}` for an agent↔agent thread or message |
 | `{"t":"chat.seen","m","term","upTo":"msg_…"}` | none (exempt from `needsID` in `api.go`); an agents delta clears `unreadChat` |
-| `{"t":"chat.history","id","m","term","before"?:"msg_…","limit"?:50}` | `{"t":"chat.page","re","msgs":[Message],"more":bool}` |
+| `{"t":"chat.history","id","m","term","before"?:"msg_…","limit"?:50}` | `{"t":"chat.page","re","msgs":[Message],"more":bool}`: the owner threads of every process that ran in that terminal, newest first |
 | `{"t":"blob.begin","id","name","media","bytes","sha256"}` | `{"t":"blob.ready","re","blob","put":"/v1/blob/blb_…?u=…"}`; `err{too_large \| bad_type \| storage_full}` |
 
 - **Stream.** `{"t":"chat.msg","re"?,"version","msg":Message}` goes to every device. `resume` gains
@@ -619,11 +668,12 @@ connection (§7); `answer?` is added; the client derives `anchor` (§6.7).
   `notify.go`'s cross-agent burst summary ("N agents need you") skips them: a chat burst collapses per
   agent instead ("‹name› sent you N messages", counting that agent's unseen messages from the last
   10 min). Title, body and `url` (`/a/<m>/<term>?s=<key>&msg=<id>`) follow chat.md A6. A managed
-  agent with chat on still pushes chat, but stays out of the Needs-you counts.
+  agent with chat on still pushes chat, but stays out of the Needs-you counts. Where delete appears
+  in the UI is left to the chat UI design (§11).
 - **Settings** (`cmd/noclip/main.go` accepts the new sections, values in MiB so they stay within its
-  integer limit): `[channel] owner_body_days = 30`, `stop_rings_per_turn = 4`; `[approvals] hold_s =
-  600`; `[attach] image_mib = 10`, `text_mib = 1`, `message_mib = 20`, `store_mib = 2048`,
-  `per_message = 10`, `blob_days = 30`.
+  integer limit): `[channel] stop_rings_per_turn = 4`; `[approvals] hold_s = 600`; `[attach]
+  image_mib = 10`, `text_mib = 1`, `message_mib = 20`, `store_mib = 2048`, `per_message = 10`. There
+  is no retention setting for owner threads.
 
 ### 6.7 Matching `noclip msg` calls in transcripts
 
@@ -646,50 +696,87 @@ come from the hub, never from transcript text, so a forged id line can only move
 ## 7. Attachments
 
 **Limits:** images 10 MiB, text 1 MiB, 10 per message, 20 MiB per message, 2 GiB stored
-(`storage_full`), 30 days (§6.6 settings; sent in `welcome.limits.attach`).
+(`storage_full`); kept until the owner deletes them (§6.5). They are set in §6.6 and sent in
+`welcome.limits.attach`.
 
-**Types** are sniffed from bytes, never taken from the name or client: **PNG, JPEG and GIF** (the
-first frame only, so an animation arrives still). Text is valid UTF-8 without NUL, with an extension from chat.md's list (plus `.yaml`,
-`.toml`, `.txt` and common source extensions) or sniffed `text/plain`. Refused with `bad_type`:
-SVG (it can carry scripts); WebP (Go's standard library has no WebP decoder, and v2 adds no image
-dependency); HEIC (no pure-Go decoder; iOS converts photos to
-JPEG for `accept="image/*"`, unverified; V10). chat.md's list drops `image/webp` and `image/heic`.
+**Types** are sniffed from bytes, never taken from the name or the client: **PNG, JPEG, GIF and
+WebP**, animated ones included (APNG, GIF, animated WebP). Text is valid UTF-8 without NUL, with an
+extension from chat.md's list (plus `.yaml`, `.toml`, `.txt` and common source extensions) or sniffed
+`text/plain`. Refused with `bad_type`: SVG, because it can carry scripts; HEIC, because most browsers
+can't display it, and iOS converts photos to JPEG for `accept="image/*"` (unverified; V10). chat.md's
+list drops `image/heic`.
 
 **Device upload.**
-1. `blob.begin` checks limits and returns a single-use `put` URL whose token lasts 10 min, bound to
-   blob, device, sha and size.
-2. `PUT /v1/blob/<id>?u=…`: a same-origin `fetch` of the raw bytes. The hub checks the `Origin`
-   (`api.go` gains `/v1/blob/` beside `/v1/ws` and `/v1/pair`), the Tailscale login, that the
-   device isn't revoked, `Content-Length`, and the sha of the upload.
-3. After processing: 201 `{blob, media, bytes, sha256, width?, height?}`, describing the stored
-   bytes; errors 400, 403, 409, 413, 415 or 507 with `{code}`.
-4. `chat.send` may reference only ready, unattached blobs this device uploaded within the hour; each
-   blob attaches once. Pending blobs are swept after an hour.
+1. `blob.begin` checks the limits and returns a single-use `put` URL. Its token lasts 10 min and is
+   bound to the blob, device, sha and size.
+2. `PUT /v1/blob/<id>?u=…` is a same-origin `fetch` of the raw bytes. The hub checks:
+   - the `Origin` (`api.go` gains `/v1/blob/` beside `/v1/ws` and `/v1/pair`);
+   - the Tailscale login, and that the device isn't revoked;
+   - `Content-Length`, and the sha of the upload.
+3. After processing, the hub replies 201 `{blob, media, bytes, sha256, width?, height?, frames?}`,
+   describing the stored bytes. Errors are 400, 403, 409, 413, 415 or 507, each with `{code}`.
+4. `chat.send` may reference only ready, unattached blobs that this device uploaded within the last
+   hour; each blob attaches once. Pending blobs are swept after an hour.
 
-**Agent upload** over the agent socket: `blob.put{name, bytes, sha256}` → `{blob, chunk:98304}`,
-then `blob.data{blob, off, data:<base64>}` in order (each frame < 256 KiB).
-- Refused `chat_off` unless chat is on for the caller; at most 2 pending blobs and 20 MiB pending per
-  agent.
-- The coordinator checks the CLI's sha against the raw bytes. It buffers a text blob (≤ 1 MiB),
-  redacts it whole, and forwards it to the hub with the **redacted** size and sha.
+**Agent upload,** over the agent socket:
+- `blob.put{name, bytes, sha256}` returns `{blob, chunk:98304}`. Then
+  `blob.data{blob, off, data:<base64>}` frames follow in order, each under 256 KiB.
+- Refused `chat_off` unless chat is on for the caller. An agent may have at most 2 pending blobs and
+  20 MiB pending.
+- The coordinator checks the CLI's sha against the raw bytes. It buffers a text blob (at most 1 MiB),
+  redacts it whole, and forwards it with the **redacted** size and sha.
 - `send` and `reply` accept only ready, unattached blobs whose `uploader` is the caller.
-- Images aren't redacted, and the context says attachments go to the owner's devices.
+- Images aren't redacted, and the context says that attachments go to the owner's devices.
 
-**Processing** (`internal/hub/blob`, standard library only):
-- **Limits:** at most 2 decodes at once. Decode the header first, and refuse `too_large` above 8,192 px
-  a side or 40 MP.
-- **JPEG:** read the EXIF orientation, decode, rotate, re-encode at quality 90 with no APP segments.
-  **PNG:** decode and re-encode, which drops `tEXt`, `iTXt`, `zTXt` and `eXIf`. **GIF:** `gif.Decode`
-  (the first frame only, so no frame bombs), stored as PNG.
-- A result over 10 MiB is refused `too_large`. Only decoded pixels are written, so EXIF stripping
-  holds by construction; a test checks that a JPEG with GPS EXIF and orientation 6 comes out rotated
-  with no APP1.
-- **Thumbnails:** at most 480 px on the long side, from a box downscale in the package, JPEG at
-  quality 80.
-- **Files:** `$XDG_STATE_HOME/noclip/blobs/<id>` and `<id>.thumb` (0600, directory 0700). `blobs.bytes`
-  and `sha256` describe these stored bytes.
+**Processing: metadata is stripped at the container level, without re-encoding,** for all four
+formats (`internal/hub/blob`, standard library only).
 
-**Serving: `GET /v1/blob/<id>?t=<token>[&v=thumb]`**, same-origin, so the CSP's `img-src 'self'`
+*Why:* WebP must be stripped this way anyway, so JPEG and PNG move to the same approach rather than
+keeping decode and re-encode. That is simpler and safer as one design:
+- the hub never decodes pixel data, so no image can exhaust its memory, and no image library is
+  needed;
+- quality, ICC colour profiles and animation are kept;
+- the stored sha that the coordinator checks is stable.
+
+*What keeps it safe:*
+- Each format has an **allowlist** of chunk or segment types; everything else is removed.
+- The structure is validated strictly; any violation is `bad_type`.
+- Bytes after the end marker are dropped.
+- Kept chunks are copied byte for byte.
+- Browsers decode the result as they would any image, served with `nosniff` and a sandbox CSP
+  (below).
+
+**Caps** (every format), refused `too_large`:
+- the canvas at most 8,192 px a side and 40 MP;
+- at most 500 frames;
+- at most 200 MP of total frame area, the sum of each frame's width × height.
+
+| Format | Kept | Dropped | Validated |
+|---|---|---|---|
+| JPEG | SOI; APP0 `JFIF`/`JFXX`; APP2 `ICC_PROFILE`; APP14 `Adobe`; DQT, DHT, DRI; one SOF0, SOF1 or SOF2; SOS with its entropy-coded data and RSTn; EOI | APP1 (EXIF, XMP, extended XMP); other APP2 (MPF, FlashPix); APP3–APP13 (Photoshop and IPTC); APP15; COM; everything after EOI (MPF images, appended data) | every segment length; one SOF, 1, 3 or 4 components; other SOF types refused; markers in entropy data found by `FF` not followed by `00` or RSTn; ICC chunk numbering |
+| PNG | IHDR, PLTE, IDAT, IEND, tRNS, gAMA, cHRM, sRGB, iCCP, sBIT, bKGD, pHYs; APNG acTL, fcTL, fdAT | tEXt, zTXt, iTXt, eXIf, tIME, every other chunk; anything after IEND | signature; CRCs; IHDR first, IEND last; contiguous IDAT; acTL before the first IDAT, fcTL sequence numbers, frame count equal to acTL's, frames inside the canvas |
+| GIF | header and logical screen descriptor, colour tables, image descriptors with their data, graphic control extensions, the `NETSCAPE2.0` and `ANIMEXTS1.0` loop extensions, the trailer | comment and plain-text extensions; every other application extension (XMP, ICC); anything after the trailer | sub-block structure; frames inside the canvas |
+| WebP | `RIFF`/`WEBP`; `VP8 ` or `VP8L` alone; or `VP8X`, `ICCP`, `ANIM`, `ANMF` (with its `ALPH`, `VP8 `, `VP8L`), `ALPH` with `VP8 `, or `VP8L` | `EXIF`, `XMP `, and every unknown chunk, also inside `ANMF` | RIFF size equal to the file; chunk sizes and padding; chunk order; `VP8X` flags agreeing with the chunks present; the `VP8 `/`VP8L` header dimensions; frames inside the canvas |
+
+**Fixes after stripping:**
+- **JPEG orientation:** when the source EXIF had an orientation of 2–8, the hub writes a fresh APP1
+  holding only that tag (a 32-byte EXIF payload built by the hub, with nothing copied from the
+  source), so photos stay upright.
+- **WebP:** the hub clears the `VP8X` EXIF (0x08) and XMP (0x04) flags and recomputes the RIFF size.
+  A simple `VP8 ` or `VP8L` file has no metadata and passes unchanged after validation.
+
+**Tests:** fuzz targets assert that every output re-parses under the same rules and holds no dropped
+type. Goldens cover a JPEG with GPS EXIF, XMP and MPF; a PNG with `tEXt` and `eXIf`; a GIF with a
+comment and an XMP extension; and a still and an animated WebP with `EXIF` and `XMP ` chunks. In each,
+the kept image bytes stay identical, the WebP flags and size are fixed, and the stdlib decoders, used
+in tests only, decode the JPEG, PNG and GIF outputs.
+
+**No thumbnails in v2:** making them would mean decoding (and a WebP decoder). `thumb` is omitted, the
+client scales `url` with lazy loading, and `width`, `height` and `frames` come from the headers.
+**Files:** `$XDG_STATE_HOME/noclip/blobs/<id>` (0600, directory 0700); `blobs.bytes` and `sha256`
+describe these stored bytes.
+
+**Serving: `GET /v1/blob/<id>?t=<token>`**, same-origin, so the CSP's `img-src 'self'`
 allows it; never a `blob:` URL (channel.md L4).
 - `<id>` must match `^blb_[a-z2-7]{16}$`, else 404.
 - **The token** is `<dev>.<exp>.<mac>`, where `mac` is the first 16 bytes of
@@ -701,7 +788,7 @@ allows it; never a `blob:` URL (channel.md L4).
   `X-Content-Type-Options: nosniff`; `Content-Security-Policy: default-src 'none'; img-src 'self';
   sandbox`; `Cross-Origin-Resource-Policy: same-origin`; `Referrer-Policy: no-referrer`;
   `Cache-Control: private, max-age=3600`.
-- Status codes: 403 for a bad token, 404 for an unknown blob, 410 once it is `expired`. The access log
+- Status codes: 403 for a bad token, 404 for an unknown blob, 410 once it is `deleted`. The access log
   drops the query string for `/v1/blob/`.
 
 **Owner files reach the agent's machine on pull,** where sandboxed agents can read them:
@@ -732,13 +819,13 @@ allows it; never a `blob:` URL (channel.md L4).
 - `Msg` gains `files[{path, name, media, bytes, width?, height?}]`, `question?` and `answer?`, and
   `from` may be `"owner"`;
 - pushes gain `decide`, `release` and `keepalive`;
-- the coordinator gains `agentsock.files`, non-closing pushes and `hold` replies, and advertises
-  `agentSock: 2` and `launcher`.
+- the coordinator gains `agentsock.files`, `files.delete`, non-closing pushes and `hold` replies, and
+  advertises `agentSock: 2` and `launcher`.
 
 ## 8. Installation
 
-`noclip integrations install [--claude] [--codex] [--bin PATH] [--dry-run]`, `uninstall [--claude]
-[--codex]`, `status`. With neither flag, every agent found. channel.md §7's rules hold (preview,
+`noclip integrations install [--claude] [--codex [--embedded]] [--bin PATH] [--dry-run]`, `uninstall
+[--claude] [--codex]`, `status`. With neither flag, every agent found. channel.md §7's rules hold (preview,
 backups, lock, checksums, the manifest at `$XDG_DATA_HOME/noclip/integrations.json`). A per-agent
 uninstall keeps `<L>` and the manifest while the other agent's integration remains (today
 `install.go` removes both).
@@ -792,8 +879,12 @@ trusted_hash = "sha256:<hex>"
 - `uninstall` removes our groups and records, and restores `features.hooks` to its recorded state.
 - `status` reports each file as absent, current, stale or modified, and checks `codex --version`
   against 0.167.0.
-- The installer never changes sandbox network access, daemon settings or `[mcp_servers]` (§11 Q1,
-  Q3).
+- **`--embedded`** (opt-in, off by default) also sets the top-level `daemon_auto_start = false` in
+  `config.toml`, so plain `codex` runs embedded (V16). The manifest records the key's prior state and
+  `uninstall` restores it. A `daemon_auto_start` set elsewhere (a profile, or `-c`) is left alone and
+  reported by `status`.
+- Otherwise the installer never changes daemon settings, sandbox network access (managed agents get
+  it from their launch flags, §1.2) or `[mcp_servers]`.
 
 ## 9. Build plan
 
@@ -867,6 +958,7 @@ Each records pass or fail, and its evidence, as integrations.md facts.
 | K6 | the sandbox without network | `sandbox_blocked`, exit 3 |
 | K7 | parsing | no `user{prompt}` for doorbells or hook prompts; an owner send aimed before them isn't refused `conversation_moved` |
 | K8 | install | no hook trust prompt; uninstall restores the bytes; `status` reports `stale` after a `hooks.json` edit |
+| K9 | `install --codex --embedded`, then plain `codex` | `codexMode` is `embedded` and the channel works (V16); uninstall restores `config.toml` |
 | W1 | `planner` and `helper` each `send --wait` to the other at once | both exit 5 naming the other; each reads, replies and resumes; both get their replies well before the timeout |
 | W2 | `planner` waits on `builder`; `helper` messages `planner` meanwhile | `planner` exits 5 naming `helper`, with no body; it runs `inbox`, resumes, and gets `builder`'s reply |
 | W3 | `noclip serve --headless`, then R1 and K1 | both pass; no web listener; `noclip pair` exits 2 `headless` |
@@ -905,10 +997,11 @@ the hold, fallback and unknown states.
   `internal/agentwire/chat.go`;
 - hub: `internal/hub/channel/channel.go` (`chat_switch` on every path to the owner, the labels),
   `delivery.go` (owner bodies kept, version bumps, `agent_restarted`), a new `owner.go`, a new
-  `internal/hub/blob/`, migration 0006, and a new `internal/hub/api/chat.go` (with the blob routes and
-  the `Origin` check);
+  `internal/hub/blob/` (per-format strippers and their fuzz targets), migration 0006, a new
+  `internal/hub/api/chat.go` (the blob routes, the `Origin` check, `chat.delete`), and the `doctor`
+  figures in `cmd/noclip/main.go`;
 - push: `internal/hub/notify` (the chat types, per-agent bursts) and `web/client/notification.ts`;
-- coordinator: a new `cmd/coord/files.go`;
+- coordinator: a new `cmd/coord/files.go` (`agentsock.files`, `files.delete`);
 - transcript: `internal/transcript/tools.go` and `model.go` (the `channel` fields);
 - web: `app.ts`, `event.ts`, `grouping.ts`, `transcript.ts`, `agents.ts`, `settings.ts`, a new
   `viewer.ts`, `style.css`, `tokens.css`, `protocol.ts` and `mockhub.ts`.
@@ -916,7 +1009,7 @@ the hold, fallback and unknown states.
 | # | Scenario | Must hold |
 |---|---|---|
 | H1 | owner to Claude, idle and busy | the header reads `from the owner (paired device)`; the doorbell names the owner; `read`; the body is kept after read |
-| H2 | Claude to the owner with `--attach` (a JPEG with GPS EXIF and orientation 6, and a `.log`) | the served image has no EXIF and is rotated; the text is a `text/plain` attachment; a `chat` push; `blob.put` refused while chat is off |
+| H2 | Claude to the owner with `--attach`: a JPEG with GPS EXIF, XMP and orientation 6, an animated WebP with `EXIF` and `XMP ` chunks, and a `.log` | the served JPEG has only the hub's orientation APP1; the WebP has no `EXIF` or `XMP ` chunk, its `VP8X` flags are cleared, its RIFF size is right, and its frames are byte-identical; the text is a `text/plain` attachment; a `chat` push; `blob.put` refused while chat is off |
 | H3 | an owner attachment to Claude and to Codex | the path is in the frame; Claude's Read opens the image; Codex `cat`s the text inside workspace-write (V8) |
 | H4 | chat off | `send`, `reply` and `--thread` to the owner are refused `chat_off`; `chat.set` from a device lets them through; no socket or admin path turns chat on |
 | H5 | impersonation | herdr names `owner` and `the owner's bot` get other labels; a body imitating the owner header stays quoted; no agent creates sender `owner` |
@@ -924,6 +1017,8 @@ the hold, fallback and unknown states.
 | H7 | owner to an idle embedded Codex; the owner messages an agent that is waiting on another | the typed doorbell wakes the Codex; the waiting agent exits 5 naming the owner |
 | H8 | matching | `send`, `inbox` and piped `send -` calls carry `channel` in both agents' events; a `chat_off` refusal is recognised; the web client renders the block in place from real CLI output |
 | H9 | pane reuse | a new agent process in the same pane neither sees the old owner thread nor inherits chat or Hold |
+| H10 | retention and delete | owner-thread bodies and blobs survive the retention jobs with the clock moved 100 days ahead; agent↔agent bodies are still wiped at read; `chat.delete` of a message and of a thread leaves tombstones, unlinks the blobs (410), removes the agent's cached files, and cancels a queued delivery; `noclip doctor` reports the counts before and after |
+| H11 | hostile images | over-cap canvases, frame counts and frame areas get `too_large`; a truncated RIFF, a size mismatch, misordered chunks, a bad PNG CRC and an SVG get `bad_type`; nothing is stored |
 
 **Web:** chat.md K8, plus the measurements of chat.md §5.
 
@@ -948,22 +1043,18 @@ WP0 runs V1, V2, V3, V13 and V14. The others run with the work package that need
 | V13 | Is `/proc/<pid>/exe` readable from the coordinator for every hop inside Codex's `bwrap`? | the socket setup, adding `stat` and `readlink` of each hop's `exe` |
 | V14 | Can Rewake or Stop (Claude), or Stop or `codex queue` (Codex), reach an agent during a long foreground command? Expected: no | a foreground `sleep 60` in each agent; message it at 5 s; watch the stub for a request before the sleep ends |
 | V15 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
+| V16 | Does a top-level `daemon_auto_start = false` in `config.toml` make plain `codex` run embedded, as the `-c` override does? | the hook-tree setup with the key in the file and no flags |
 
-## 11. Open questions for the owner
+## 11. Open question for the owner
 
-1. **Codex agents need sandbox network access for the socket** (§1.1), which opens the whole network
-   to their commands. *Recommendation:* accept `-c sandbox_workspace_write.network_access=true` for
-   managed Codex agents now; run V9, and switch to an exec-policy rule if it works.
-2. **The typed doorbell** is the first time the hub types text the owner didn't write: a fixed line,
-   into an empty composer, at most 3 times in 10 minutes. *Recommendation:* accept; without it, an
-   idle Codex gets its messages only at its next turn.
-3. **Should `install --codex` set `daemon_auto_start = false`,** so that plain `codex` runs embedded
-   and gets the channel? *Recommendation:* offer it as an opt-in `--embedded` flag, off by default; it
-   changes every Codex session and gives up the shared daemon.
-4. **Hold approvals:** a per-agent switch, off by default, with a 10-minute limit and an allowlist that
-   starts with Bash and the Codex tools. *Recommendation:* yes, suggested for managed agents; at the
-   desk, observe is better, and `noclip approvals release` frees a held prompt.
-5. **Keep owner-chat bodies and attachments for 30 days** (chat.md Q2)? *Recommendation:* yes,
-   configurable, with agent↔agent bodies still wiped at read.
-6. **Images: PNG, JPEG and still GIF only** (no WebP, HEIC or animation), so the hub needs no new image
-   dependency. *Recommendation:* yes, for v2; revisit if V10 fails or WebP turns out to be common.
+**Chat placement.** Chat stays interleaved in the conversation (chat.md A2) or moves to its own Chat
+view; a separate view is being mocked for comparison, and the chat UI parts of this spec stay as they
+are until that is settled. Where the choice reaches the client API:
+- **A per-agent Chat view** needs no hub change: `chat.history`, the `chat.msg` stream, `chat.seen`
+  and the push `url` with `msg=` work as specified. The transcript's `channel` fields (§6.7) then only
+  collapse the `noclip msg` tool rows instead of placing message blocks, and `anchor` is unused.
+- **A Chat view across agents** (an inbox) needs one addition: `{"t":"chat.threads","id","before"?,
+  "limit"?}` → `{"t":"chat.threads","re","threads":[{thread, m, term, label, ended, last:{msg, at,
+  dir, firstLine}, unread}],"more"}`. `chat.history` would also take a `thread`, because owner threads
+  outlive their agent process (§6.5), and a terminal can be reused.
+- `unreadChat`, the push payloads and `chat.delete` are unaffected either way.
