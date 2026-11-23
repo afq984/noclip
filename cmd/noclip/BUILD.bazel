@@ -3,6 +3,8 @@
 # gazelle:exclude real_agent_scenarios_test.go
 # gazelle:exclude real_agent_exact_asks_test.go
 # gazelle:exclude real_agent_channel_test.go
+# gazelle:exclude real_agent_chat_test.go
+# gazelle:exclude real_agent_chat_limit_test.go
 # gazelle:exclude real_agent_codex_test.go
 # gazelle:exclude real_agent_responses_test.go
 # gazelle:exclude real_agent_probe_fixture_test.go
@@ -60,7 +62,18 @@ real_agent_test(
     codex = True,
     exact_asks = True,
     mixed_channel = True,
-    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|HiddenPromptAnchor|TaskNotification|LongTurn)|TestRealChannelScenarios|TestRealExactAsks)$$",
+    owner_chat = True,
+    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|HiddenPromptAnchor|TaskNotification|LongTurn)|TestRealChannelScenarios|TestRealExactAsks|TestRealOwnerChat)$$",
+)
+
+real_agent_test(
+    name = "real_agent_chat_limit_test",
+    channel = True,
+    codex = True,
+    manual = True,
+    mixed_channel = True,
+    owner_chat = True,
+    test_pattern = "^TestRealOwnerNameGrammar$$",
 )
 
 real_agent_test(

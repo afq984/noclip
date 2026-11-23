@@ -2,7 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_test")
 
-def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False):
+def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False, owner_chat = False):
     data = [":noclip", "@herdr_linux_amd64//file"]
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
@@ -33,6 +33,7 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
                (["real_agent_channel_test.go"] if channel or cli_probes else []) +
                (["real_agent_mixed_channel_test.go"] if mixed_channel else []) +
                (["real_agent_exact_asks_test.go"] if exact_asks else []) +
+               (["real_agent_chat_test.go", "real_agent_chat_limit_test.go"] if owner_chat else []) +
                (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
         embed = [":noclip_lib"],
         args = ["-test.run=" + test_pattern, "-test.v"],
