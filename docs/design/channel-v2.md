@@ -824,7 +824,11 @@ sent at all.
 - **On page frames.** `conv.page` and `conv.events` gain `chat: [ChatMeta]` for every owner-thread
   message whose id appears in the frame's results, or whose `slot` lies in the frame's byte range.
   `ChatMeta = {msg, dir, at, state, replyTo?, autoReply?, slot?, deleted?, attachments?}`, with
-  attachment urls minted for the connection. The hub reserves 4 KiB of the 64 KiB frame for it.
+  attachment urls minted for the connection. The hub reserves 4 KiB of the 64 KiB frame for chat
+  metadata. If it runs out of space, it drops attachment descriptors first, then trailing
+  metadata entries. `chatMissing` lists the omitted message IDs so the client can recover them
+  with `chat.get`. Further batches can follow as `conv.events` with `chatRefs:true`, which
+  adds those references without moving the transcript cursor.
 - **Only this agent's messages:** the hub attaches only messages whose owner thread is that
   conversation's terminal's.
 - **Bodies** come from the client's chat store, which the `chat.msg` stream fills. A missing body
