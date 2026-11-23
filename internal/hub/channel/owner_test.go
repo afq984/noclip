@@ -13,17 +13,17 @@ import (
 )
 
 func TestOwnerRetentionAndRebinding(t *testing.T) {
-	c, now, planner, worker, agents := fixture(t)
+	c, now, planner, builder, agents := fixture(t)
 	ctx := t.Context()
 	s := NewService(c, func() []hub.Agent { return agents }, false)
 	p := ownerProcess{boot: "boot", pid: 2, start: 3}
-	if err := c.bind(ctx, ref(worker), p, "first"); err != nil {
+	if err := c.bind(ctx, ref(builder), p, "first"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetChat(ctx, worker, "dev_test", true); err != nil {
+	if err := s.SetChat(ctx, builder, "dev_test", true); err != nil {
 		t.Fatal(err)
 	}
 	data := []byte("indefinite attachment")
@@ -35,11 +35,11 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sent, err := s.SendOwner(ctx, worker, "dev_test", Send{CID: hub.ID("", 16), Body: "indefinite message", Attachments: []string{file.Blob}})
+	sent, err := s.SendOwner(ctx, builder, "dev_test", Send{CID: hub.ID("", 16), Body: "indefinite message", Attachments: []string{file.Blob}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, _, _, pending, _, err := c.AgentChat(ctx, worker)
+	view, _, _, pending, _, err := c.AgentChat(ctx, builder)
 	if err != nil || view.Unread != 1 || len(pending) != 1 {
 		t.Fatalf("unread before pull: %d, pending %d, %v", view.Unread, len(pending), err)
 	}
@@ -48,14 +48,14 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.Pull(ctx, ref(worker), Filter{Budget: InboxBudget, Process: &p})
+	out, err := c.Pull(ctx, ref(builder), Filter{Budget: InboxBudget, Process: &p})
 	if err != nil || len(out.Msgs) != 2 {
 		t.Fatalf("pull: %d messages, %v", len(out.Msgs), err)
 	}
-	if n, err := c.Ack(ctx, worker, out.Claim); err != nil || n != 2 {
+	if n, err := c.Ack(ctx, builder, out.Claim); err != nil || n != 2 {
 		t.Fatalf("ack: %d messages, %v", n, err)
 	}
-	view, _, _, pending, _, err = c.AgentChat(ctx, worker)
+	view, _, _, pending, _, err = c.AgentChat(ctx, builder)
 	if err != nil || view.Unread != 0 || len(pending) != 1 {
 		t.Fatalf("read message should only count as pending: %d, pending %d, %v", view.Unread, len(pending), err)
 	}
@@ -64,7 +64,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err := c.store.DB.QueryRowContext(ctx, `SELECT body IS NULL FROM messages WHERE id=?`, ordinary.Msg).Scan(&wiped); err != nil || !wiped {
 		t.Fatalf("agent thread retention: wiped=%t, %v", wiped, err)
 	}
-	outbound, err := c.send(ctx, worker, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, p)
+	outbound, err := c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,19 +90,19 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	} else {
 		file.Close()
 	}
-	queued, err := s.SendOwner(ctx, worker, "dev_test", Send{CID: hub.ID("", 16), Body: "old process"})
+	queued, err := s.SendOwner(ctx, builder, "dev_test", Send{CID: hub.ID("", 16), Body: "old process"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	replacement := ownerProcess{boot: p.boot, pid: p.pid, start: p.start + 1}
-	if err := c.bind(ctx, ref(worker), replacement, "second"); err != nil {
+	if err := c.bind(ctx, ref(builder), replacement, "second"); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := c.Message(ctx, queued.Msg)
 	if err != nil || failed.Delivery.State != "failed" || failed.Delivery.Reason != "agent_restarted" || failed.Body == nil {
 		t.Fatalf("rebound process delivery: %+v, %v", failed.Delivery, err)
 	}
-	_, err = c.send(ctx, worker, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, replacement)
+	_, err = c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, replacement)
 	checkCode(t, err, "chat_off")
 
 	deleted, err := c.Delete(ctx, sent.Msg, "")
