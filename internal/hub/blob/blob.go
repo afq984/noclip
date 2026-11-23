@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -79,7 +78,7 @@ func Sniff(name string, data []byte) (string, Processor) {
 
 func CleanName(name string) string {
 	name = strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || unicode.IsControl(r) {
+		if r == '/' || r == '\\' {
 			return -1
 		}
 		return r

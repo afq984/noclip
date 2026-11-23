@@ -89,6 +89,7 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 				return nil, err
 			}
 		}
+		m.escapeDisplay()
 		result = append(result, m)
 	}
 	if err := rows.Err(); err != nil {
@@ -108,6 +109,33 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 		}
 	}
 	return result, nil
+}
+
+func (m *Message) escapeDisplay() {
+	if m.Body != nil {
+		body := agentwire.AskDisplay(*m.Body)
+		m.Body = &body
+	}
+	if q := m.Question; q != nil {
+		q.Question = agentwire.AskDisplay(q.Question)
+		for i := range q.Options {
+			q.Options[i].Label = agentwire.AskDisplay(q.Options[i].Label)
+			q.Options[i].Hint = agentwire.AskDisplay(q.Options[i].Hint)
+		}
+		escapeChatAnswer(q.Answer)
+	}
+	escapeChatAnswer(m.Answer)
+}
+
+func escapeChatAnswer(a *agentwire.ChatAnswer) {
+	if a == nil {
+		return
+	}
+	a.Text = agentwire.AskDisplay(a.Text)
+	a.By.Name = agentwire.AskDisplay(a.By.Name)
+	for i := range a.Labels {
+		a.Labels[i] = agentwire.AskDisplay(a.Labels[i])
+	}
 }
 
 func (c *Channel) Message(ctx context.Context, msg string) (Message, error) {
@@ -319,7 +347,7 @@ func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 		return view, 0, nil, nil, "", err
 	}
 	if question != nil {
-		question.Text = agentwire.Clip(question.Text, 200)
+		question.Text = agentwire.Clip(agentwire.AskDisplay(question.Text), 200)
 	}
 	rows, err := c.store.DB.QueryContext(ctx, `SELECT m.id FROM messages m JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
 		WHERE t.owner_of=? AND m.sender='owner' AND m.deleted_at IS NULL
@@ -338,7 +366,7 @@ func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 		pending = append(pending, id)
 	}
 	line, _, _ := strings.Cut(first.String, "\n")
-	return view, unread, question, pending, agentwire.Clip(line, 160), rows.Err()
+	return view, unread, question, pending, agentwire.Clip(agentwire.AskDisplay(line), 160), rows.Err()
 }
 
 func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int64, ids []string) ([]Message, error) {

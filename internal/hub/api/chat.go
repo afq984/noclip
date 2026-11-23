@@ -196,7 +196,7 @@ func (x *connection) attachments(files []agentwire.File) []attachment {
 			expires = time.Now().Add(24 * time.Hour)
 		}
 		token := x.s.blobToken("blob", f.Blob, x.device, expires, "")
-		result = append(result, attachment{f.Blob, f.Name, f.Media, kind, f.Bytes, f.Width, f.Height, f.Frames, "/v1/blob/" + f.Blob + "?t=" + token})
+		result = append(result, attachment{f.Blob, agentwire.FilenameDisplay(f.Name), f.Media, kind, f.Bytes, f.Width, f.Height, f.Frames, "/v1/blob/" + f.Blob + "?t=" + token})
 	}
 	return result
 }
@@ -416,14 +416,15 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, id string) {
 	h.Set("Content-Disposition", "inline")
 	if u.File.Media == "text/plain" {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
+		name := agentwire.FilenameDisplay(u.File.Name)
 		fallback := strings.Map(func(r rune) rune {
 			if r > 127 {
 				return '_'
 			}
 			return r
-		}, u.File.Name)
+		}, name)
 		base := mime.FormatMediaType("attachment", map[string]string{"filename": fallback})
-		h.Set("Content-Disposition", base+"; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(u.File.Name), "+", "%20"))
+		h.Set("Content-Disposition", base+"; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(name), "+", "%20"))
 	}
 	h.Set("Content-Length", strconv.FormatInt(u.File.Bytes, 10))
 	_, _ = io.Copy(w, file)

@@ -332,3 +332,43 @@ for (const openContext of [false, true]) {
     await expect(card).toHaveAttribute("data-event-id", "210:0");
   });
 }
+
+test("attachment names show the escaped bidi control in text and download links", async ({
+  page,
+}) => {
+  await open(page);
+  const { events, messages } = slotCapture.claude;
+  const hostile = "invoice\u202egnp.sh";
+  const safe = "invoice\\u202egnp.sh";
+  const rows = [...messages] as ChatMessage[];
+  rows[2] = {
+    ...rows[2]!,
+    attachments: [
+      {
+        id: "blb_gggggggggggggggg",
+        name: hostile,
+        bytes: 4,
+        media: "text/plain",
+        kind: "text",
+        url: "/v1/blob/blb_gggggggggggggggg?t=fixture",
+      },
+    ],
+  };
+  await page.evaluate(
+    ({ events, rows }) => window.__mockHub!.replayChatTranscript(events, rows),
+    {
+      events: events as TranscriptEvent[],
+      rows,
+    },
+  );
+  const link = page
+    .getByTestId("transcript")
+    .getByRole("link")
+    .filter({ hasText: safe });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("download", safe);
+  await expect(link.locator(".file-detail b")).toHaveCSS(
+    "unicode-bidi",
+    "isolate",
+  );
+});

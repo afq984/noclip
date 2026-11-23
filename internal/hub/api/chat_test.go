@@ -38,7 +38,7 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 	}
 	const owner = "owner@example.invalid"
 	contents := []byte("fixture attachment")
-	u, err := c.BeginBlob(ctx, f.device.ID, agentwire.BlobPut{Name: "résumé + note.txt", Bytes: int64(len(contents)), SHA256: fmt.Sprintf("%x", sha256.Sum256(contents))}, "text/plain")
+	u, err := c.BeginBlob(ctx, f.device.ID, agentwire.BlobPut{Name: "résumé + invoice\u202egnp.sh", Bytes: int64(len(contents)), SHA256: fmt.Sprintf("%x", sha256.Sum256(contents))}, "text/plain")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 		headers.Get("Cross-Origin-Resource-Policy") != "same-origin" ||
 		headers.Get("Referrer-Policy") != "no-referrer" ||
 		headers.Get("Cache-Control") != "private, max-age=3600" ||
-		!strings.Contains(headers.Get("Content-Disposition"), "filename*=UTF-8''r%C3%A9sum%C3%A9%20%2B%20note.txt") {
+		!strings.Contains(headers.Get("Content-Disposition"), "filename*=UTF-8''r%C3%A9sum%C3%A9%20%2B%20invoice%5Cu202egnp.sh") {
 		t.Fatal("download headers do not match attachment policy")
 	}
 	if got := connectRequest(http.MethodGet, url, "https://other.test", owner, nil); got.Code != 403 {

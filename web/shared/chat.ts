@@ -146,3 +146,22 @@ export type ChatReply =
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean }
   | { t: "chat.ready" | "chat.more"; since: number }
   | { t: "blob.ready"; re: string; blob: string; put: string };
+
+// Match the hub's AskDisplay for locally staged and previously cached strings.
+export function chatDisplay(text: string) {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+      (char) => {
+        const code = char.charCodeAt(0);
+        if (code < 0x20) return String.fromCharCode(0x2400 + code);
+        if (code === 0x7f) return "␡";
+        return "\\u" + code.toString(16).padStart(4, "0");
+      },
+    );
+}
+
+export function attachmentName(name: string) {
+  return chatDisplay(name).replaceAll("\n", "␊").replaceAll("\t", "␉");
+}

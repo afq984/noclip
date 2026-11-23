@@ -1,3 +1,4 @@
+import { attachmentName } from "../shared/chat.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
@@ -83,7 +84,7 @@ export class HubChatViewer extends LitElement {
           ${icon("close")}
         </button>
         <span class="viewer-details"
-          ><b>${image.name}</b
+          ><b>${attachmentName(image.name)}</b
           ><small
             >${fileSize(image.bytes)} · from
             ${message.dir === "out" ? "you" : message.peer.label} ·
@@ -93,7 +94,7 @@ export class HubChatViewer extends LitElement {
         <a
           class="icon-btn"
           href=${image.url}
-          download=${image.name}
+          download=${attachmentName(image.name)}
           aria-label="Download image"
           >${icon("download")}</a
         >
@@ -101,7 +102,7 @@ export class HubChatViewer extends LitElement {
       <div class="viewer-stage">
         <img
           src=${image.url}
-          alt=${image.name}
+          alt=${attachmentName(image.name)}
           ${ref((e) => {
             if (e instanceof HTMLImageElement) e.draggable = false;
           })}

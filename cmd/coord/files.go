@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -36,11 +35,12 @@ func fileCachePath() (string, error) {
 
 func cacheName(name string) string {
 	name = strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || unicode.IsControl(r) {
+		if r == '/' || r == '\\' {
 			return -1
 		}
 		return r
 	}, name)
+	name = agentwire.FilenameDisplay(name)
 	name = strings.TrimLeft(name, ".-")
 	if len(name) > 120 {
 		end := 120

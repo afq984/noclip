@@ -92,6 +92,12 @@ func AskDisplay(text string) string {
 	return display.String()
 }
 
+// FilenameDisplay uses the same visible escapes as AskDisplay and keeps names
+// on one line for download attributes, headers, and the attachment cache.
+func FilenameDisplay(name string) string {
+	return strings.NewReplacer("\n", "␊", "\t", "␉").Replace(AskDisplay(name))
+}
+
 func AskHash(tool string, raw json.RawMessage) string {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()

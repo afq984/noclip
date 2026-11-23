@@ -1,3 +1,4 @@
+import { attachmentName } from "../shared/chat.ts";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 import type { Agent } from "../shared/protocol.ts";
@@ -116,17 +117,18 @@ export function attachmentTray(m: HubStore) {
                 type="button"
                 @click=${() => m.chat.retry(chip)}
               >
-                <b>${chip.file.name}</b><small>${chipMeta(chip, m)}</small>
+                <b>${attachmentName(chip.file.name)}</b
+                ><small>${chipMeta(chip, m)}</small>
               </button>`
             : html`<span class="att-text"
-                ><b>${chip.file.name}</b
+                ><b>${attachmentName(chip.file.name)}</b
                 ><small>${chipMeta(chip, m)}</small></span
               >`
         }
         <button
           type="button"
           class="icon-btn"
-          aria-label=${`${chip.state === "uploading" ? "Cancel upload of" : "Remove"} ${chip.file.name}`}
+          aria-label=${`${chip.state === "uploading" ? "Cancel upload of" : "Remove"} ${attachmentName(chip.file.name)}`}
           @click=${() => m.chat.remove(chip)}
         >
           ${icon("close")}

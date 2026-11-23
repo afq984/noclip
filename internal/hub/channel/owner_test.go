@@ -256,3 +256,22 @@ func TestDeleteCancelsClaimBeforeDoorbell(t *testing.T) {
 		}
 	}
 }
+
+func TestChatWireEscapesBodiesAndReceipts(t *testing.T) {
+	body := "message\u202e"
+	msg := Message{
+		Body: &body,
+		Question: &agentwire.ChatQuestion{
+			Options: []agentwire.ChatOption{{Label: "choice\u2066"}},
+			Answer: &agentwire.ChatAnswer{
+				Labels: []string{"choice\u2066"},
+				By:     agentwire.Answerer{Name: "phone\u200f"},
+			},
+		},
+	}
+	msg.escapeDisplay()
+	if *msg.Body != `message\u202e` || msg.Question.Options[0].Label != `choice\u2066` ||
+		msg.Question.Answer.Labels[0] != `choice\u2066` || msg.Question.Answer.By.Name != `phone\u200f` {
+		t.Fatalf("unsafe chat display: %+v", msg.Question.Answer)
+	}
+}

@@ -3100,3 +3100,12 @@ hub-chat-message {
   text-align: left;
   min-height: var(--target);
 }
+
+.chat .prose,
+.chat .opt :is(strong, small),
+.chat-answer-receipt,
+.chat .file-detail b,
+.att b,
+.viewer-details b {
+  unicode-bidi: isolate;
+}

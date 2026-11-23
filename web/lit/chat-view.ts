@@ -1,6 +1,7 @@
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { attachmentName, chatDisplay } from "../shared/chat.ts";
 import type { ChatFilter, ChatMessage } from "../shared/chat.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import { holdMillis } from "./chat-model.ts";
@@ -251,10 +252,10 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
         ${
           question.state === "answered" && answer
             ? html`✓
-              ${answer.by.device === this.model.chat.deviceId ? "You" : answer.by.name}
-              ${answer.labels.length ? html`chose <b>${answer.labels.join(", ")}</b>` : "typed an answer"}
+              ${answer.by.device === this.model.chat.deviceId ? "You" : chatDisplay(answer.by.name)}
+              ${answer.labels.length ? html`chose <b>${answer.labels.map(chatDisplay).join(", ")}</b>` : "typed an answer"}
               · ${time(answer.at)} ·
-              ${answer.by.device === this.model.chat.deviceId ? "this phone" : answer.by.name}`
+              ${answer.by.device === this.model.chat.deviceId ? "this phone" : chatDisplay(answer.by.name)}`
             : question.state === "expired"
               ? "Expired · unanswered for 24 hours"
               : question.closed === "chat_off"
@@ -294,8 +295,8 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                     @click=${() => this.select(i, question.multiSelect)}
                   >
                     <span>${i + 1}</span
-                    ><strong>${option.label}</strong
-                    >${option.hint ? html`<small>${option.hint}</small>` : nothing}
+                    ><strong>${chatDisplay(option.label)}</strong
+                    >${option.hint ? html`<small>${chatDisplay(option.hint)}</small>` : nothing}
                   </button>`,
               )}
             </div>`
@@ -371,7 +372,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
           ${this.model.chat.filter === "chat" && this.event ? html`<button class="ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
         </div>
         <div class=${open ? "prose ask-q" : "prose"}>
-          ${m.deleted ? "Message deleted" : markdown(m.body ?? "")}
+          ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""))}
         </div>
         ${
           imgs.length
@@ -383,12 +384,12 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                     html`<button
                       type="button"
                       class="thumb"
-                      aria-label=${`Open image: ${image.name}`}
+                      aria-label=${`Open image: ${attachmentName(image.name)}`}
                       @click=${(event: Event) => this.media(m, i, event)}
                     >
                       <img
                         src=${image.url}
-                        alt=${image.name}
+                        alt=${attachmentName(image.name)}
                         loading="lazy"
                         width=${image.width ?? 1}
                         height=${image.height ?? 1}
@@ -401,12 +402,16 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
         }
         ${files.map(
           (a) =>
-            html`<a class="file" href=${a.url} download=${a.name}>
+            html`<a
+              class="file"
+              href=${a.url}
+              download=${attachmentName(a.name)}
+            >
               <span class="file-ext"
                 >${a.name.split(".").at(-1)?.slice(0, 4).toUpperCase()}</span
               >
               <span class="file-detail"
-                ><b>${a.name}</b
+                ><b>${attachmentName(a.name)}</b
                 ><small>${fileSize(a.bytes)} · text</small></span
               >
               <span class="file-download" aria-label="Download"
