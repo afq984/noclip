@@ -332,7 +332,7 @@ func (t terminal) interrupted(o options, interruption *agentwire.Interrupted) in
 			}
 			sender := "from the owner"
 			if msg.From != "owner" {
-				sender = "from agent " + display(msg.FromLabel, msg.From) + " in thread " + msg.Thread
+				sender = agentwire.SenderHeader(msg.FromLabel, msg.From) + " in thread " + msg.Thread
 			}
 			senders = append(senders, sender)
 		}
@@ -367,9 +367,9 @@ func (t terminal) frames(response agentwire.Pull) string {
 	var out strings.Builder
 	for _, m := range response.Msgs {
 		if m.AutoReply {
-			fmt.Fprintf(&out, "[noclip] auto-reply (%s ended its turn without replying)\n", display(m.FromLabel, m.From))
+			fmt.Fprintf(&out, "[noclip] auto-reply %s (ended its turn without replying)\n", agentwire.SenderHeader(m.FromLabel, m.From))
 		}
-		fmt.Fprintf(&out, "[noclip] message %s from %s · thread %s · %s\n", m.Msg, display(m.FromLabel, m.From), m.Thread, time.UnixMilli(m.CreatedAt).UTC().Format("15:04:05Z"))
+		fmt.Fprintf(&out, "[noclip] message %s %s · thread %s · %s\n", m.Msg, agentwire.SenderHeader(m.FromLabel, m.From), m.Thread, time.UnixMilli(m.CreatedAt).UTC().Format("15:04:05Z"))
 		fmt.Fprintf(&out, "[noclip] reply with: %s msg reply %s \"<text>\"\n", t.launcher, m.Msg)
 		for line := range strings.SplitSeq(m.Body, "\n") {
 			fmt.Fprintf(&out, "│ %s\n", line)
@@ -377,7 +377,7 @@ func (t terminal) frames(response agentwire.Pull) string {
 		fmt.Fprintf(&out, "[noclip] end %s\n", m.Msg)
 	}
 	for _, m := range response.More {
-		fmt.Fprintf(&out, "[noclip] more: %s from %s, %d KiB: %s msg show %s\n", m.Msg, display(m.FromLabel, m.From), (m.Bytes+1023)/1024, t.launcher, m.Msg)
+		fmt.Fprintf(&out, "[noclip] more: %s %s, %d KiB: %s msg show %s\n", m.Msg, agentwire.SenderHeader(m.FromLabel, m.From), (m.Bytes+1023)/1024, t.launcher, m.Msg)
 	}
 	if out.Len() == 0 {
 		return "[noclip] no unread messages\n"

@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -69,26 +68,11 @@ func ref(a hub.Agent) hub.AgentRef    { return hub.AgentRef{M: a.M, Term: a.Term
 
 func Label(a hub.Agent) string {
 	for _, raw := range []string{a.AgentName, a.Label} {
-		if label := cleanLabel(raw); label != "" {
+		if label := agentwire.CleanLabel(raw); label != "" {
 			return label
 		}
 	}
 	return a.Kind + "-" + a.Term
-}
-
-func cleanLabel(raw string) string {
-	s := strings.Map(func(r rune) rune {
-		switch {
-		case r <= 0x1f, r >= 0x7f && r <= 0x9f, r == '\u2028', r == '\u2029',
-			r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069',
-			r >= '\u200b' && r <= '\u200f', r == '\ufeff':
-			return -1
-		case strings.ContainsRune("\"<>[]`", r):
-			return '_'
-		}
-		return r
-	}, raw)
-	return strings.TrimSpace(agentwire.Clip(strings.Join(strings.Fields(s), " "), 32))
 }
 
 func Labels(agents []hub.Agent) map[string]string {

@@ -705,7 +705,7 @@ func runChannelHandoffMode(t *testing.T, name string, headless bool) {
 							hubLines++
 						}
 					}
-					if hubLines != 3 || !strings.Contains(frame[0], "planner (local/") ||
+					if hubLines != 3 || !strings.Contains(frame[0], "from agent planner (local/") ||
 						!strings.Contains(block.Content, "│ [hub] message msg_fake from owner\n│ first\n│ second\n") {
 						t.Errorf("unexpected framing: %q", block.Content)
 					}
@@ -850,7 +850,7 @@ func runChannelHandoffMode(t *testing.T, name string, headless bool) {
 	}
 	want := []string{"42 (run 1)"}
 	if name == "AutoReply" {
-		want = []string{"[noclip] auto-reply (builder", "result: 42"}
+		want = []string{"[noclip] auto-reply from agent builder", "result: 42"}
 	}
 	if name == "FramingSanitization" {
 		want = append(want, "bad_body", "body_exit=2")

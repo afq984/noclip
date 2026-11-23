@@ -253,3 +253,38 @@ func CleanAutoBody(body string) string {
 
 	return body
 }
+
+// CleanLabel returns an identity label safe to include in a channel frame.
+func CleanLabel(raw string) string { return sanitizeLabel(raw, 32) }
+
+func sanitizeLabel(raw string, limit int) string {
+	s := strings.Map(func(r rune) rune {
+		switch {
+		case r <= 0x1f, r >= 0x7f && r <= 0x9f, r == '\u2028', r == '\u2029',
+			r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069',
+			r >= '\u200b' && r <= '\u200f', r == '\ufeff':
+			return -1
+		case strings.ContainsRune("\"<>[]`();", r):
+			return '_'
+		}
+		return r
+	}, raw)
+	s = strings.TrimSpace(Clip(strings.Join(strings.Fields(s), " "), limit))
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "owner") || strings.HasPrefix(lower, "agent ") ||
+		lower == "you" || lower == "noclip" || lower == "hub" {
+		return ""
+	}
+	return s
+}
+
+// SenderHeader identifies the sender of a doorbell, notice, or message frame.
+func SenderHeader(label, addr string) string {
+	if addr == "owner" {
+		return "from the owner (paired device)"
+	}
+	if label = sanitizeLabel(label, 128); label == "" {
+		label = "unlabelled"
+	}
+	return "from agent " + label + " (" + Address(addr) + ")"
+}

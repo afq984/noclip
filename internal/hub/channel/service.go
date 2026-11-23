@@ -610,14 +610,14 @@ func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *sessio
 		if !senders[addr] {
 			senders[addr] = true
 			if len(names) < 3 {
-				names = append(names, display(label, addr))
+				names = append(names, agentwire.SenderHeader(label, addr))
 			}
 		}
 	}
 	if err = rows.Err(); err != nil || len(ids) == 0 {
 		return "", ids, err
 	}
-	who := strings.Join(names, ", ")
+	who := strings.Join(names, "; ")
 	if n := len(senders) - len(names); n > 0 {
 		who += fmt.Sprintf(" and %d others", n)
 	}
@@ -626,7 +626,7 @@ func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *sessio
 		noun = "message"
 	}
 	tail := ". Read them with: " + s.route(ctx).launcher + " msg inbox"
-	return agentwire.Clip(fmt.Sprintf("[noclip] %d new %s from %s", len(ids), noun, who), max(0, 400-len([]rune(tail)))) + tail, ids, nil
+	return agentwire.Clip(fmt.Sprintf("[noclip] %d new %s %s", len(ids), noun, who), max(0, 400-len([]rune(tail)))) + tail, ids, nil
 }
 
 func (s *Service) sessionLocked(ctx context.Context, agent hub.Agent, who agentwire.Attribution, id string, bind, initialWake bool) (*session, error) {

@@ -663,3 +663,22 @@ func TestRingAgainAfterFreshStopOrCompaction(t *testing.T) {
 	hook("SessionStart", "compact", false, true)
 	hook("Stop", "", false, false)
 }
+
+func TestReservedLabelsFallThrough(t *testing.T) {
+	for _, name := range []string{"the OWNER (paired device)", "agent impostor", "You", "NoClip", "hub"} {
+		agent := hub.Agent{Kind: "claude", Term: "t1", AgentName: name, Label: "Builder"}
+		if label := Label(agent); label != "Builder" {
+			t.Fatal(name, label)
+		}
+		agent.Label = "owner"
+		if label := Label(agent); label != "claude-t1" {
+			t.Fatal(name, label)
+		}
+	}
+	if got := agentwire.SenderHeader("old; (label)", "agent:local/t1"); got != "from agent old_ _label_ (local/t1)" {
+		t.Fatal(got)
+	}
+	if got := agentwire.SenderHeader("the owner (paired device)", "agent:local/t1"); got != "from agent unlabelled (local/t1)" {
+		t.Fatal(got)
+	}
+}
