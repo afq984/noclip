@@ -109,7 +109,7 @@ func editConfig(data []byte, own ownership, oldKeys []string, records []trust, i
 	var features, hooks, daemon *statement
 	var rootEnd int = len(data)
 	var featureEntries int
-	ownedTable := false
+	ownedTable, featuresTable := false, false
 	pending := make(map[string]string, len(records))
 	for _, record := range records {
 		pending[record.key] = record.hash
@@ -129,7 +129,8 @@ func editConfig(data []byte, own ownership, oldKeys []string, records []trust, i
 					ownedTable = tableHasHash(stmts[i+1:], hash)
 				}
 			}
-			if slices.Equal(st.key, []string{"features"}) {
+			featuresTable = slices.Equal(st.key, []string{"features"})
+			if featuresTable {
 				features = st
 			}
 		}
@@ -145,7 +146,7 @@ func editConfig(data []byte, own ownership, oldKeys []string, records []trust, i
 			hooks = st
 		case slices.Equal(st.key, []string{"daemon_auto_start"}):
 			daemon = st
-		case st.key[0] == "features":
+		case featuresTable:
 			featureEntries++
 		}
 	}

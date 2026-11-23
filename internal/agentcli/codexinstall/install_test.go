@@ -113,3 +113,16 @@ func TestForeignHookBytesSurviveInstallAndUninstall(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallEmptyFeaturesParentKeepsSubtable(t *testing.T) {
+	const path, launcher = "/config/hooks.json", "/agent-bin/noclip"
+	original := []byte("[features.experimental]\nother = true\n")
+	hooks, config, own, err := Edit(nil, original, path, launcher, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, removed, _, err := Edit(hooks, config, path, launcher, false, own)
+	if err != nil || strings.TrimSpace(string(removed)) != strings.TrimSpace(string(original)) {
+		t.Fatalf("uninstall: %v, config %q", err, removed)
+	}
+}
