@@ -210,9 +210,20 @@ func (f *channelFixture) stopHub(t *testing.T, kill bool) {
 
 func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler, permissionFlags ...string) {
 	t.Helper()
+	m := f.planner
+	switch role {
+	case "builder":
+		m = f.builder
+	case "helper":
+		m = f.helper
+	}
+	f.launchIn(t, m, role, f.planner.Home+"/"+role, stub, permissionFlags...)
+}
+
+func (f *channelFixture) launchIn(t *testing.T, m *testherdr.Machine, role, project string, stub http.Handler, permissionFlags ...string) {
+	t.Helper()
 	api := httptest.NewServer(stub)
 	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
-	project := f.planner.Home + "/" + role
 	env := append(append([]string{}, f.env...), "ANTHROPIC_BASE_URL="+api.URL, "ANTHROPIC_API_KEY=realagent-dummy",
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_AUTOUPDATER=1",
 		"HTTP_PROXY="+api.URL, "HTTPS_PROXY="+api.URL, "ALL_PROXY="+api.URL, "NO_PROXY=127.0.0.1,localhost")
@@ -220,13 +231,6 @@ func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler, pe
 	version.Env = env
 	if out, err := version.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != realClaudeVersion+" (Claude Code)" {
 		t.Fatalf("CLI pin: %q %v", out, err)
-	}
-	m := f.planner
-	switch role {
-	case "builder":
-		m = f.builder
-	case "helper":
-		m = f.helper
 	}
 	if len(permissionFlags) == 0 {
 		permissionFlags = []string{"--permission-mode", "default", "--allowedTools", "Bash"}

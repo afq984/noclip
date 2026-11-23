@@ -419,6 +419,7 @@ func run() error {
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
 	approvalService := approvals.New(db, registry, cfg.HoldDuration)
 	channelService.Approvals = approvalService
+	registry.ExactGone = approvalService.Gone
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention

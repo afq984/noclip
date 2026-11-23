@@ -105,9 +105,6 @@ func (s *Service) changes() <-chan struct{} {
 }
 
 func (s *Service) Gone(ctx context.Context, m, term string) {
-	if s.Approvals != nil {
-		s.Approvals.Gone(ctx, hub.AgentRef{M: m, Term: term})
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ref := hub.AgentRef{M: m, Term: term}

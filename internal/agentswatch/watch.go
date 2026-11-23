@@ -110,6 +110,10 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 		}
 		seen := map[string]bool{}
 		for _, a := range agents {
+			// A named pane can remain in agent.list after the agent exits.
+			if a.Agent == "" {
+				continue
+			}
 			seen[a.Terminal] = true
 			old := state[a.Terminal]
 			fresh := old == nil

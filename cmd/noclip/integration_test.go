@@ -226,6 +226,11 @@ func (p *phone) until(t *testing.T, predicate func() bool) {
 				field := "agents"
 				if typ == "agents.delta" {
 					field = "upsert"
+					for _, item := range value[[]struct{ M, Term string }](m, "remove") {
+						delete(p.agents, item.M+"/"+item.Term)
+					}
+				} else {
+					clear(p.agents)
 				}
 				for _, a := range value[[]hub.Agent](m, field) {
 					p.agents[a.M+"/"+a.Term] = a

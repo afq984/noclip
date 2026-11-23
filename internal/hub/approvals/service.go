@@ -259,9 +259,12 @@ func (s *Service) ReleaseAgent(ref *hub.AgentRef) int {
 	return count
 }
 
-func (s *Service) Gone(ctx context.Context, ref hub.AgentRef) {
-	s.ReleaseAgent(&ref)
-	_, _ = s.store.DB.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term)
+func (s *Service) Gone(dialog string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h := s.held[dialog]; h != nil {
+		s.finish(h, "released", !h.deciding)
+	}
 }
 
 func (s *Service) Decide(ctx context.Context, ref hub.AgentRef, id, device, label string, sendID int64, decision agentwire.Decision) coordapi.SendResult {

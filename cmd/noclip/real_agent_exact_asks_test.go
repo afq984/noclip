@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func TestRealExactAsks(t *testing.T) {
 		{"A2/admin-release", func(t *testing.T) { exactHoldClaude(t, "admin") }},
 		{"A2/timeout", func(t *testing.T) { exactHoldClaude(t, "timeout") }},
 		{"A2/hub-killed", func(t *testing.T) { exactHoldClaude(t, "killed") }},
+		{"A2/agent-exit-and-terminal-reuse", exactReuseAfterExit},
 		{"A3/device-first", func(t *testing.T) { exactQuestionScenario(t, "device") }},
 		{"A3/terminal-first", func(t *testing.T) { exactQuestionScenario(t, "terminal") }},
 		{"A3/terminal-before-status", func(t *testing.T) { exactQuestionScenario(t, "early") }},
@@ -387,6 +389,33 @@ func exactHoldClaude(t *testing.T, mode string) {
 		submitApproval(t, p, m, ask, "after-release", map[string]any{"option": "allow"}, "refused", "dialog_changed")
 		realWait(t, "hook released silently", func() bool { return hookOutcome("release") })
 	}
+}
+
+func exactReuseAfterExit(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_exit", "printf first > first.marker && cat first.marker"), textReply("Completed."))
+	p := approvalActor(t, f, stub, true)
+	realPrompt(t, m, exactPrompt)
+	first := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Hold != nil })
+	if err := syscall.Kill(agentPID(t, m), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	p.until(t, func() bool { _, exists := p.agents["local/"+m.Terminal]; return !exists })
+
+	replacement := newScenarioStub(t, bashReply("toolu_reuse", "printf replacement > replacement.marker && cat replacement.marker"), textReply("Completed."))
+	f.launchIn(t, m, "replacement", m.Home+"/planner", replacement, "--permission-mode", "default")
+	m.Report(t, "claude", "idle")
+	p.until(t, func() bool {
+		a := p.agents["local/"+m.Terminal]
+		return a.Kind == "claude" && a.Status == "idle" && a.Ask == nil && !a.Approvals.Hold
+	})
+	realPrompt(t, m, exactPrompt)
+	bashApprovalDialog(t, m)
+	m.Report(t, "claude", "blocked")
+	waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool {
+		return d.ID != first.ID && d.Source == "hook" && d.Hold == nil
+	})
 }
 
 func hookOutcome(want ...string) bool {

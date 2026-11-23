@@ -132,3 +132,51 @@ func TestObserveMatchContent(t *testing.T) {
 		})
 	}
 }
+
+func TestExactRemovalAllowsTerminalReuse(t *testing.T) {
+	for _, snapshot := range []bool{false, true} {
+		t.Run(map[bool]string{false: "gone", true: "snapshot"}[snapshot], func(t *testing.T) {
+			ctx := context.Background()
+			db := hubtest.Store(t)
+			r := state.New(db)
+			ref, a, open := approvalFixture()
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			id, err := r.OpenExact(ctx, ref, open, time.Now().Add(time.Minute))
+			if err != nil || id == "" {
+				t.Fatalf("first hold: %s %v", id, err)
+			}
+			var released string
+			r.ExactGone = func(dialog string) {
+				released = dialog
+				r.ExactState(ref, dialog, "released", "", "")
+			}
+			if snapshot {
+				err = r.Snapshot(ctx, ref.M, nil)
+			} else {
+				err = r.Gone(ctx, ref.M, ref.Term)
+			}
+			if err != nil || released != id {
+				t.Fatalf("removal released %s, want %s: %v", released, id, err)
+			}
+			var closed bool
+			if err := db.DB.QueryRow("SELECT closed_at IS NOT NULL FROM asks WHERE id=?", id).Scan(&closed); err != nil || !closed {
+				t.Fatalf("old hold remains open: %v", err)
+			}
+			a.Conv = &hub.Conv{Key: "claude/new"}
+			a.Status, a.Ask = "idle", nil
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ := r.Get(ref.M, ref.Term)
+			if got.Status != "idle" || got.Ask != nil {
+				t.Fatalf("reused terminal inherited hold: %+v", got)
+			}
+			open.SessionID = "new"
+			if id2, err := r.OpenExact(ctx, ref, open, time.Now().Add(time.Minute)); err != nil || id2 == "" || id2 == id {
+				t.Fatalf("new hold: %s %v", id2, err)
+			}
+		})
+	}
+}

@@ -57,6 +57,7 @@ type Registry struct {
 	lastMetadata  map[string]time.Time
 	pending       map[string]bool
 	LockLane      func(string, string) func()
+	ExactGone     func(string)
 	mu            sync.Mutex
 	Store         *store.Store
 	Epoch         string
@@ -300,6 +301,12 @@ func nullTime(n int64) any {
 }
 func clip(s string, n int) string { r := []rune(s); return string(r[:min(n, len(r))]) }
 func (r *Registry) Gone(ctx context.Context, m, t string) error {
+	var heldID string
+	defer func() {
+		if heldID != "" && r.ExactGone != nil {
+			r.ExactGone(heldID)
+		}
+	}()
 	if r.LockLane != nil {
 		unlock := r.LockLane(m, t)
 		defer unlock()
@@ -338,6 +345,9 @@ func (r *Registry) Gone(ctx context.Context, m, t string) error {
 		if _, e := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, m, t); e != nil {
 			return e
 		}
+		if _, e := c.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", m, t); e != nil {
+			return e
+		}
 		_, e := c.ExecContext(ctx, "UPDATE sightings SET ended_at=? WHERE machine=? AND terminal=? AND ended_at IS NULL", now, m, t)
 		return e
 	})
@@ -345,9 +355,17 @@ func (r *Registry) Gone(ctx context.Context, m, t string) error {
 		return e
 	}
 	r.Store.Checkpoint()
-	delete(r.agents, key(m, t))
-	delete(r.pending, key(m, t))
-	delete(r.lastMetadata, key(m, t))
+	k := key(m, t)
+	if ep := r.exact[k]; ep != nil && ep.until != 0 {
+		heldID = ep.id
+	}
+	delete(r.exact, k)
+	delete(r.screen, k)
+	delete(r.screenSubject, k)
+	delete(r.rawStatus, k)
+	delete(r.agents, k)
+	delete(r.pending, k)
+	delete(r.lastMetadata, k)
 	r.publish(Delta{Remove: []Removed{{m, t, now}}})
 	return nil
 }
