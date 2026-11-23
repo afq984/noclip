@@ -354,11 +354,12 @@ lies outside the channel rule (§0): it is the existing input path. Hold is the 
 
 **Hold applies** when the agent's Hold approvals switch is on (set only from a paired device with
 `approvals.set`; bound to the agent process like chat, §6.1), the machine's channel is up, the input
-is ≤ 192 KiB, and the tool is on the **hold allowlist**: Claude `Bash`, Codex `Bash` and
-`apply_patch` (measured gating). `Edit`, `MultiEdit`, `Write`, `NotebookEdit`, `WebFetch` and
-`mcp__*` join after V5; everything else, ExitPlanMode included, observes. **AskUserQuestion always
-holds:** its dialog stays live and the terminal wins [m question], so nothing is hidden and the phone
-gets multi-select, previews and typed answers.
+is ≤ 192 KiB, and the tool is on the **hold allowlist**. Claude `Bash`, `Edit`, `Write`,
+`WebFetch` and `mcp__*` hold, as do Codex `Bash` and `apply_patch` [m V2, V5].
+The pinned Claude fixtures for `MultiEdit` and `NotebookEdit` returned a result without a
+PermissionRequest, so they remain in observe with other tools, including ExitPlanMode.
+**AskUserQuestion always holds.** Its dialog stays live and the terminal wins [m question], so
+the phone gets multi-select, previews and typed answers.
 
 **"No decision"** means exit 0 without output on both pinned agents. Silent release leaves a normal
 terminal dialog on Claude Bash and Codex exec and patch [m V2].
@@ -518,7 +519,8 @@ forms in one write [m question]. Codex `request_user_input` has no hook and stay
 "answered" | "answered_elsewhere" | "unknown" | "fallback"`, `tool?: {name, kind}`, `input?`
 (clipped), `more?: true`, `questions?` and `hold?: {until}`. `ExactInput` is chat.md §3's with three
 changes: Codex exec is `{command, reason?, cwd}`, a string, since the payload has no argv or sandbox
-policy [m approvals]; Codex patch is `{files: FileDiff[]}`, parsed from the `*** Begin Patch` text
+policy [m approvals]. The coordinator maps the hook input’s `description` to `reason`. Codex patch is
+`{files: FileDiff[]}`, parsed from the `*** Begin Patch` text in `tool_input.command`
 (no `grantRoot`); Write is `{path, exists, content}`, where the coordinator only `lstat`s the path:
 it reads no files, so there is no diff against the current file in v2.
 

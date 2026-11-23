@@ -502,6 +502,15 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
   “Conversation interrupted” and recorded `event_msg` with
   `payload:{type:"turn_aborted",reason:"interrupted",…}`. The key trials ran before the dialog
   appeared and no dialog appeared during the three-second post-release observation.
+- **V5 partial — holds on other Claude permissions.** While PermissionRequest waited, Edit, Write,
+  WebFetch and the MCP tool produced no result during the 400 ms observation window. Each forwarded
+  the hook's custom denial to the next model request after the decision. ExitPlanMode also forwarded
+  the denial in the probe and remains in observe mode by design. The NotebookEdit and MultiEdit
+  fixtures produced a result without invoking PermissionRequest, so the probe supplied no hold
+  evidence for those tools.
+- **Held Codex denial reasons.** In embedded Codex, the next model request after rejecting an exec
+  call or patch carried the message from the PermissionRequest deny decision. Observe-mode Reject
+  uses Escape. In both approval menus this interrupted the turn and produced no next model request.
 - **V13 passed — Codex sandbox executable identity.** The socket probe did `stat` and `readlink`
   from the coordinator's UID and PID namespace while the fixture peer was still alive. From the
   peer upward, `codex-linux-sandbox → bwrap --as-pid-1 → codex-linux-sandbox → codex` had exe
