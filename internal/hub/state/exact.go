@@ -18,17 +18,20 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 )
 
+const observeWindow = 5 * time.Second
+
 type exactEpisode struct {
-	hookEpisode bool
-	claimed     *hub.Dialog
-	conflicted  bool
-	recovered   bool
-	open        agentwire.AskOpen
-	id          string
-	at          int64
-	until       int64
-	state       string
-	screen      *hub.Dialog
+	hookEpisode  bool
+	claimed      *hub.Dialog
+	conflicted   bool
+	recovered    bool
+	open         agentwire.AskOpen
+	id           string
+	at           int64
+	until        int64
+	releaseUntil int64
+	state        string
+	screen       *hub.Dialog
 }
 
 type AskDetail struct {
@@ -123,7 +126,7 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 	if until.IsZero() && current != nil {
 		ep.claimed = current
 	}
-	if !open.Clipped && matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= 5000 {
+	if !open.Clipped && matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= observeWindow.Milliseconds() {
 		ep.screen = current
 		ep.id, ep.at = current.ID, current.OpenedAt
 	}
@@ -161,7 +164,7 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 		r.projectExact(k, a, ep, now)
 	}
 	if ep.state == "" && ep.claimed == nil {
-		time.AfterFunc(5*time.Second, func() { r.expireExact(k, ep) })
+		time.AfterFunc(observeWindow, func() { r.expireExact(k, ep) })
 	}
 	return ep.id, nil
 }
@@ -543,11 +546,25 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 		if a.Status == "blocked" {
 			a.Status = "working"
 		}
-		if status == "released" && r.screen[k] != nil && r.screen[k].Kind == askKind(ep.open) {
-			if err := r.fallback(context.Background(), k, a, ep, r.screen[k], now); err == nil {
-				return
-			} else {
-				log.Printf("record approval fallback: %v", err)
+		if status == "released" {
+			ep.releaseUntil = now + observeWindow.Milliseconds()
+			if screen := r.screen[k]; matches(a, screen, r.screenSubject[k], ep.open) {
+				ctx := context.Background()
+				err := r.Store.Tx(ctx, func(c *sql.Conn) error { return r.fallback(ctx, c, k, &a, ep, screen, now) })
+				if err != nil {
+					log.Printf("record approval fallback: %v", err)
+				}
+			} else if ep.screen != nil || r.screen[k] != nil {
+				delete(r.exact, k)
+			}
+			if r.exact[k] == ep {
+				time.AfterFunc(observeWindow, func() {
+					r.mu.Lock()
+					defer r.mu.Unlock()
+					if r.exact[k] == ep && ep.state == "released" {
+						delete(r.exact, k)
+					}
+				})
 			}
 		}
 		r.agents[k] = a
@@ -557,19 +574,20 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 	}
 }
 
-func (r *Registry) fallback(ctx context.Context, k string, a hub.Agent, ep *exactEpisode, screen *hub.Dialog, now int64) error {
+func (r *Registry) fallback(ctx context.Context, c *sql.Conn, k string, a *hub.Agent, ep *exactEpisode, screen *hub.Dialog, now int64) error {
 	d := *screen
 	d.ID, d.Prev, d.Source, d.State, d.OpenedAt, d.AsOf = hub.ID("dlg_", 10), ep.id, "screen", "fallback", now, now
-	_, err := r.Store.DB.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)",
-		d.ID, a.M, a.Term, convKey(a), a.StateSeq, d.Hash, d.Kind, now, d.CallID)
+	if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, a.M, a.Term); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)",
+		d.ID, a.M, a.Term, convKey(*a), a.StateSeq, d.Hash, d.Kind, now, d.CallID)
 	if err != nil {
 		return err
 	}
 	a.Ask, a.Status, a.Since = &d, "blocked", now
 	r.screen[k] = &d
 	delete(r.exact, k)
-	r.agents[k] = a
-	r.publish(Delta{Upsert: []hub.Agent{a}})
 	return nil
 }
 
@@ -608,18 +626,11 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		return true, nil
 	}
 	if ep.state == "released" {
-		if screen != nil && screen.Kind == askKind(ep.open) {
-			d := *screen
-			d.ID, d.Prev, d.Source, d.State, d.OpenedAt, d.AsOf = hub.ID("dlg_", 10), ep.id, "screen", "fallback", now, now
-			_, err := c.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)",
-				d.ID, a.M, a.Term, convKey(*a), a.StateSeq, d.Hash, d.Kind, now, d.CallID)
-			if err != nil {
-				return false, err
-			}
-			a.Ask, a.Since = &d, now
-			r.screen[k] = &d
+		if now < ep.releaseUntil && matches(*a, screen, r.screenSubject[k], ep.open) {
+			return false, r.fallback(ctx, c, k, a, ep, screen, now)
+		}
+		if now >= ep.releaseUntil || screen != nil || ep.screen != nil {
 			delete(r.exact, k)
-			return false, nil
 		}
 		return true, nil
 	}
@@ -631,7 +642,7 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		delete(r.exact, k)
 		return true, nil
 	}
-	if matches(*a, screen, r.screenSubject[k], ep.open) && (ep.until != 0 || ep.screen != nil || now-ep.at <= 5000) {
+	if matches(*a, screen, r.screenSubject[k], ep.open) && (ep.until != 0 || ep.screen != nil || now-ep.at <= observeWindow.Milliseconds()) {
 		d := *screen
 		d.ID, d.OpenedAt, d.AsOf, d.Source = ep.id, ep.at, now, "screen"
 		if ep.screen == nil || d.Hash != ep.screen.Hash {

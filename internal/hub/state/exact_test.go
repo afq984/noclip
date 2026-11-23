@@ -214,3 +214,72 @@ func TestExactWriteCountsAndDetailSize(t *testing.T) {
 		t.Fatalf("detail counts: %+v; encoded %d", truncated, len(shown))
 	}
 }
+
+func TestReleasedEpisodeTransition(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		seen, match, wait bool
+	}{
+		{"matching existing screen row", true, true, false},
+		{"matching newly rendered screen", false, true, false},
+		{"unrelated screen", false, false, false},
+		{"matching screen after TTL", false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			db := hubtest.Store(t)
+			r := state.New(db)
+			ref, a, open := approvalFixture()
+			initial := a
+			initial.Status, initial.Ask = "working", nil
+			if err := r.Observe(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+			if tc.seen {
+				if err := r.Observe(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := r.OpenExact(ctx, ref, open, time.Now().Add(time.Minute))
+			if err != nil || id == "" {
+				t.Fatalf("hold: %s %v", id, err)
+			}
+			if tc.seen {
+				// A held dialog can have a separate screen row before release.
+				if _, err := db.DB.Exec("UPDATE asks SET dialog_hash=? WHERE id=?", "hook-hash", id); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.DB.Exec(`INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at)
+					VALUES('screen-preexisting',?,?,?,?,?,?,1)`, a.M, a.Term, a.Conv.Key, a.StateSeq, a.Ask.Hash, a.Ask.Kind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.ExactState(ref, id, "released", "", "")
+			if tc.wait {
+				deadline := time.Now().Add(6 * time.Second)
+				for r.WasReleased(ref, id) && time.Now().Before(deadline) {
+					time.Sleep(20 * time.Millisecond)
+				}
+				if r.WasReleased(ref, id) {
+					t.Fatal("release did not expire")
+				}
+			}
+			if !tc.match {
+				a.Ask.ApprovalMatch = &coordapi.ApprovalMatch{Family: "bash", Lines: []string{"true"}}
+			}
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ := r.Get(ref.M, ref.Term)
+			fallback := tc.match && !tc.wait
+			if got.Ask == nil || got.Ask.ID == id || (got.Ask.State == "fallback") != fallback || (got.Ask.Prev == id) != fallback {
+				t.Fatalf("wrong released projection %+v", got.Ask)
+			}
+			var count int
+			if err := db.DB.QueryRow("SELECT COUNT(*) FROM asks WHERE closed_at IS NULL").Scan(&count); err != nil || count != 1 {
+				t.Fatalf("open rows=%d %v", count, err)
+			}
+		})
+	}
+}
