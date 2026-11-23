@@ -374,6 +374,15 @@ func (s *Service) Ack(ref hub.AgentRef, conn uint64) error {
 			s.registry.ExactState(h.ref, h.id, "answered", h.by, h.expected["label"])
 		} else if h.result != nil {
 			s.questionReceipt(h, h.result.Answers)
+		} else {
+			// The coordinator follows the transcript briefly after the ACK.
+			time.AfterFunc(4*time.Second, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.held[h.id] == h {
+					s.questionReceipt(h, nil)
+				}
+			})
 		}
 		return nil
 	}
@@ -400,6 +409,10 @@ func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResu
 }
 
 func (s *Service) questionReceipt(h *held, answers map[string]string) {
+	if len(answers) == 0 {
+		s.finish(h, "unknown", false)
+		return
+	}
 	matched := len(answers) > 0 && len(answers) == len(h.expected)
 	for q, answer := range answers {
 		matched = matched && h.expected[q] == answer

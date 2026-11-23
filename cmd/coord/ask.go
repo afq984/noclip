@@ -80,42 +80,24 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 	var call string
 	var boundary int64
 	if who.Kind == "claude" {
-		call, boundary = claudeAskCall(lookup, svc.Path, req, -1)
+		call, boundary = claudeAskCall(lookup, svc.Path, req)
 	} else {
 		call = find(lookup)
 	}
 	if who.Kind != "claude" || req.ToolName != "Bash" && req.ToolName != "AskUserQuestion" {
 		return call, nil
 	}
-	// The initial transcript row is optional. Claude may flush it just after
-	// invoking PermissionRequest, so retry lookup while the hook is held.
+	// Claude may flush the tool-use row after PermissionRequest. The watcher
+	// advances from the opening boundary and recognizes both calls and results.
 	return call, func(wait context.Context) *agentwire.AskResult {
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
-		var follower conv.Follower
+		watcher := claudeAskWatcher{call: call, offset: boundary, boundary: boundary, early: map[string]int64{}}
 		for {
 			if svc.Path == "" {
 				svc = resolve()
 			}
-			if call == "" {
-				var end int64
-				call, end = claudeAskCall(wait, svc.Path, req, boundary)
-				if boundary < 0 {
-					boundary = end
-				}
-			}
-			var result *agentwire.AskResult
-			if call != "" {
-				_ = follower.Scan(wait, svc, func() {}, func(e transcript.Event) {
-					if e.Result != nil && e.Result.CallID == call {
-						result = &agentwire.AskResult{SessionID: req.SessionID, CallID: call, Answers: map[string]string{}}
-						for _, answer := range e.Result.Answers {
-							result.Answers[answer.Question] = answer.Answer
-						}
-					}
-				})
-			}
-			if result != nil {
+			if result := watcher.scan(wait, svc, req); result != nil {
 				return result
 			}
 			select {
@@ -127,48 +109,170 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 	}
 }
 
-func claudeAskCall(ctx context.Context, path string, request agentwire.AskRequest, boundary int64) (string, int64) {
+const askTranscriptTail = 2 << 20
+
+type claudeAskWatcher struct {
+	call     string
+	offset   int64
+	boundary int64
+	info     os.FileInfo
+	gen      string
+	early    map[string]int64
+}
+
+func (w *claudeAskWatcher) scan(ctx context.Context, svc conv.Service, request agentwire.AskRequest) *agentwire.AskResult {
+	if svc.Path == "" || ctx.Err() != nil {
+		return nil
+	}
+	info, err := os.Stat(svc.Path)
+	if err != nil || jsonl.SameSnapshot(w.info, info) {
+		return nil
+	}
+	r, err := jsonl.Open(svc.Path)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	fromTail := w.offset < 0 || w.offset > r.End || w.info != nil && (!os.SameFile(w.info, r.Info) || w.gen != r.Gen)
+	if fromTail {
+		w.offset = max(0, r.End-askTranscriptTail)
+		w.boundary = -1
+		w.call = ""
+		clear(w.early)
+	}
+	w.gen = r.Gen
+	for w.offset < r.End && ctx.Err() == nil {
+		row, ok, err := r.Next(w.offset)
+		if err != nil {
+			break
+		}
+		if !ok {
+			w.offset = r.End
+			break
+		}
+		w.offset = row.Next
+		for _, block := range claudeAskBlocks(row) {
+			if (w.call == "" || fromTail) && block.matches(request) {
+				w.call = block.ID
+			}
+			if block.Type != "tool_result" || block.ResultID == "" || len(block.ResultID) > 256 ||
+				!fromTail && w.call != "" && block.ResultID != w.call {
+				continue
+			}
+			if len(w.early) >= 64 {
+				clear(w.early)
+			}
+			w.early[block.ResultID] = row.Off
+		}
+	}
+	if w.offset >= r.End {
+		w.info = r.Info
+	}
+	if w.call == "" && w.boundary >= 0 {
+		// If the opening lookup ran out of time, the call can precede
+		// the forward cursor. Results after that boundary are still live.
+		w.call = claudeAskOnReader(ctx, r, request, w.boundary)
+	}
+	if offset, ok := w.early[w.call]; ok {
+		if row, ok, err := r.Next(offset); err == nil && ok && row.Off == offset {
+			for _, result := range claudeAskResults(row, svc.Redactor, request.SessionID) {
+				if result.CallID == w.call && (request.ToolName != "AskUserQuestion" || len(result.Answers) != 0) {
+					return &result
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type claudeAskBlock struct {
+	Type     string
+	ID       string
+	Name     string
+	Input    json.RawMessage
+	ResultID string `json:"tool_use_id"`
+}
+
+func (b claudeAskBlock) matches(request agentwire.AskRequest) bool {
+	if b.Type != "tool_use" || b.ID == "" || b.Name != request.ToolName {
+		return false
+	}
+	if agentwire.AskHash(b.Name, b.Input) == request.InputSHA {
+		return true
+	}
+	// Claude can persist the tool-use row with the updatedInput from a
+	// PermissionRequest decision. The answers are output from this episode.
+	var input map[string]json.RawMessage
+	if b.Name != "AskUserQuestion" || json.Unmarshal(b.Input, &input) != nil || input["answers"] == nil {
+		return false
+	}
+	delete(input, "answers")
+	raw, err := json.Marshal(input)
+	return err == nil && agentwire.AskHash(b.Name, raw) == request.InputSHA
+}
+
+func claudeAskBlocks(row jsonl.Row) []claudeAskBlock {
+	var envelope struct {
+		Type      string
+		Sidechain bool `json:"isSidechain"`
+		Message   struct{ Content []claudeAskBlock }
+	}
+	if row.TooLarge || json.Unmarshal(row.Data, &envelope) != nil || envelope.Sidechain {
+		return nil
+	}
+	// Request logs can echo tool blocks. Only transcript messages carry
+	// evidence, and only they can advance the receipt lookup.
+	if envelope.Type != "assistant" && envelope.Type != "user" {
+		return nil
+	}
+	return envelope.Message.Content
+}
+
+func claudeAskResults(row jsonl.Row, redactor transcript.Redactor, session string) []agentwire.AskResult {
+	v, err := transcript.Decode(row.Data)
+	if err != nil {
+		return nil
+	}
+	transcript.Redact(v, redactor)
+	var results []agentwire.AskResult
+	for _, event := range claude.Parse(v, transcript.Context{Off: row.Off}) {
+		if event.Result == nil {
+			continue
+		}
+		result := agentwire.AskResult{SessionID: session, CallID: event.Result.CallID, Answers: map[string]string{}}
+		for _, answer := range event.Result.Answers {
+			result.Answers[answer.Question] = answer.Answer
+		}
+		results = append(results, result)
+	}
+	return results
+}
+
+func claudeAskCall(ctx context.Context, path string, request agentwire.AskRequest) (string, int64) {
 	r, err := jsonl.Open(path)
 	if err != nil {
 		return "", -1
 	}
 	defer r.Close()
-	if boundary < 0 {
-		boundary = r.End
-	}
-	r.Max = 256 << 10
-	const search = 2 << 20
+	return claudeAskOnReader(ctx, r, request, r.End), r.End
+}
+
+func claudeAskOnReader(ctx context.Context, r *jsonl.Reader, request agentwire.AskRequest, boundary int64) string {
 	finished := make(map[string]bool)
-	for offset := r.End; offset > 0 && r.End-offset < search && ctx.Err() == nil; {
+	for offset := r.End; offset > 0 && r.End-offset < askTranscriptTail && ctx.Err() == nil; {
 		row, ok, err := r.Prev(offset)
 		if err != nil || !ok {
 			break
 		}
 		offset = row.Off
-		var envelope struct {
-			Message struct {
-				Content []struct {
-					Type     string
-					ID       string
-					Name     string
-					Input    json.RawMessage
-					ResultID string `json:"tool_use_id"`
-				}
+		for _, block := range claudeAskBlocks(row) {
+			if block.matches(request) && !finished[block.ID] {
+				return block.ID
 			}
-		}
-		if row.TooLarge || json.Unmarshal(row.Data, &envelope) != nil {
-			continue
-		}
-		for _, block := range envelope.Message.Content {
-			if block.Type == "tool_use" && !finished[block.ID] && block.Name == request.ToolName && agentwire.AskHash(block.Name, block.Input) == request.InputSHA {
-				return block.ID, r.End
-			}
-			// On retry a result appended after PermissionRequest belongs to
-			// the episode that opened this watcher.
 			if block.Type == "tool_result" && block.ResultID != "" && row.Off < boundary {
 				finished[block.ResultID] = true
 			}
 		}
 	}
-	return "", r.End
+	return ""
 }

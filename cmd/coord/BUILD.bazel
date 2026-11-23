@@ -44,6 +44,7 @@ go_test(
     name = "coord_test",
     srcs = [
         "agentsock_test.go",
+        "ask_test.go",
         "main_test.go",
         "perf_test.go",
         "transcript_test.go",
