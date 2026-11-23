@@ -12,8 +12,7 @@ func JPEG(data []byte) ([]byte, Image, error) {
 	}
 	out := []byte{0xff, 0xd8}
 	var orientation byte
-	var iccCount int
-	icc := make(map[byte]bool)
+	var icc jpegICC
 	var components []byte
 	var progressive, scanned bool
 	for pos := 2; pos < len(data); {
@@ -24,9 +23,10 @@ func JPEG(data []byte) ([]byte, Image, error) {
 		}
 		pos = next
 		if marker == 0xd9 {
-			if !scanned || len(icc) != iccCount {
+			if !scanned {
 				break
 			}
+			out = icc.insert(out)
 			if orientation >= 2 && orientation <= 8 {
 				exif := []byte{'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8,
 					0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0}
@@ -47,26 +47,26 @@ func JPEG(data []byte) ([]byte, Image, error) {
 		pos += size
 		switch marker {
 		case 0xe0:
-			if !bytes.HasPrefix(p, []byte("JFIF\x00")) && !bytes.HasPrefix(p, []byte("JFXX\x00")) {
+			if !bytes.HasPrefix(p, []byte("JFIF\x00")) {
 				continue
 			}
-			if !jpegAPP0(p) {
+			if len(p) < 14 || p[7] > 2 || len(p) != 14+3*int(p[12])*int(p[13]) {
 				return nil, image, ErrType
 			}
+			out = append(out, 0xff, 0xe0, 0, 16)
+			out = append(out, p[:12]...)
+			out = append(out, 0, 0)
+			continue
 		case 0xe1:
 			if orientation == 0 {
 				orientation = jpegOrientation(p)
 			}
 			continue
 		case 0xe2:
-			if !bytes.HasPrefix(p, []byte("ICC_PROFILE\x00")) {
-				continue
+			if bytes.HasPrefix(p, []byte("ICC_PROFILE\x00")) {
+				icc.add(p[12:], data[start:pos], len(out))
 			}
-			if len(p) < 14 || p[12] == 0 || p[12] > p[13] ||
-				iccCount != 0 && iccCount != int(p[13]) || icc[p[12]] {
-				return nil, image, ErrType
-			}
-			icc[p[12]], iccCount = true, int(p[13])
+			continue
 		case 0xee:
 			if !bytes.HasPrefix(p, []byte("Adobe")) {
 				continue
@@ -231,21 +231,49 @@ func jpegOrientation(p []byte) byte {
 	return 0
 }
 
-func jpegAPP0(p []byte) bool {
-	if bytes.HasPrefix(p, []byte("JFIF\x00")) {
-		return len(p) >= 14 && p[7] <= 2 && len(p) == 14+3*int(p[12])*int(p[13])
+type jpegICC struct {
+	parts, segments [][]byte
+	size, offset    int
+	bad             bool
+}
+
+func (icc *jpegICC) add(part, segment []byte, offset int) {
+	if icc.bad {
+		return
 	}
-	if len(p) < 8 {
-		return false
+	if len(part) < 3 || part[0] == 0 || part[0] > part[1] ||
+		icc.parts != nil && len(icc.parts) != int(part[1]) {
+		icc.bad = true
+		return
 	}
-	pixels := int(p[6]) * int(p[7])
-	switch p[5] {
-	case 0x10:
-		return len(p) > 9 && p[6] == 0xff && p[7] == 0xd8 && p[len(p)-2] == 0xff && p[len(p)-1] == 0xd9
-	case 0x11:
-		return pixels > 0 && len(p) == 8+768+pixels
-	case 0x13:
-		return pixels > 0 && len(p) == 8+3*pixels
+	if icc.parts == nil {
+		icc.parts = make([][]byte, part[1])
+		icc.offset = offset
 	}
-	return false
+	index := part[0] - 1
+	if icc.parts[index] != nil || len(part)-2 > iccLimit-icc.size {
+		icc.bad = true
+		return
+	}
+	icc.parts[index] = part[2:]
+	icc.segments = append(icc.segments, segment)
+	icc.size += len(part) - 2
+}
+
+func (icc *jpegICC) insert(image []byte) []byte {
+	if icc.bad || len(icc.parts) == 0 || len(icc.parts) != len(icc.segments) {
+		return image
+	}
+	profile := make([]byte, 0, icc.size)
+	for _, part := range icc.parts {
+		profile = append(profile, part...)
+	}
+	if !validICC(profile) {
+		return image
+	}
+	out := append([]byte(nil), image[:icc.offset]...)
+	for _, segment := range icc.segments {
+		out = append(out, segment...)
+	}
+	return append(out, image[icc.offset:]...)
 }

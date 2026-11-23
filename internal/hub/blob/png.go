@@ -108,7 +108,11 @@ func PNG(data []byte) ([]byte, Image, error) {
 			}
 			sequence++
 			frameData = frameData || n > 4
-		case "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs":
+		case "iCCP":
+			if seen[kind] || seen["IDAT"] || seen["sRGB"] || palette != 0 || !validPNGICC(p) {
+				continue
+			}
+		case "tRNS", "gAMA", "cHRM", "sRGB", "sBIT", "bKGD", "pHYs":
 			if seen[kind] || seen["IDAT"] || !pngMetadata(kind, p, color, depth, palette, seen) {
 				return nil, image, ErrType
 			}
@@ -161,9 +165,6 @@ func pngMetadata(kind string, p []byte, color, depth byte, palette int, seen map
 		return palette == 0 && n == 32
 	case "sRGB":
 		return palette == 0 && !seen["iCCP"] && n == 1 && p[0] <= 3
-	case "iCCP":
-		i := bytes.IndexByte(p, 0)
-		return palette == 0 && !seen["sRGB"] && i >= 1 && i <= 79 && n > i+2 && p[i+1] == 0
 	case "sBIT":
 		channels := map[byte]int{0: 1, 2: 3, 3: 3, 4: 2, 6: 4}
 		if color == 3 {

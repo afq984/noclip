@@ -19,7 +19,7 @@ func WebP(data []byte) ([]byte, Image, error) {
 	}
 	out := append([]byte(nil), data[:12]...)
 	var flags, actual byte
-	var extended, animated, still, separateAlpha bool
+	var extended, animated, still, separateAlpha, stripICC bool
 	var area int64
 	for rest := data[12:]; len(rest) > 0; {
 		kind, p, chunk := webpChunk(rest)
@@ -38,10 +38,14 @@ func WebP(data []byte) ([]byte, Image, error) {
 				return nil, image, err
 			}
 		case "ICCP":
-			if !extended || animated || still || separateAlpha || actual&webpICC != 0 || len(p) == 0 {
+			if !extended || animated || still || separateAlpha || actual&webpICC != 0 {
 				return nil, image, ErrType
 			}
 			actual |= webpICC
+			if !validICC(p) {
+				stripICC = true
+				continue
+			}
 		case "ANIM":
 			if !extended || still || separateAlpha || animated || len(p) != 6 {
 				return nil, image, ErrType
@@ -115,6 +119,9 @@ func WebP(data []byte) ([]byte, Image, error) {
 	}
 	if extended {
 		out[20] &^= webpExif | webpXMP
+		if stripICC {
+			out[20] &^= webpICC
+		}
 		le.PutUint32(out[4:], uint32(len(out)-8))
 	}
 	return out, image, nil

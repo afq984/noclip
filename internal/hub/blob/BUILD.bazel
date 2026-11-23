@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "blob.go",
         "gif.go",
+        "icc.go",
         "jpeg.go",
         "png.go",
         "webp.go",
@@ -15,6 +16,9 @@ go_library(
 
 go_test(
     name = "blob_test",
-    srcs = ["blob_test.go"],
+    srcs = [
+        "blob_test.go",
+        "icc_test.go",
+    ],
     embed = [":blob"],
 )

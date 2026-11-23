@@ -189,7 +189,22 @@ func fuzzStrip(f *testing.F, process Processor, seeds ...fixture) {
 	})
 }
 
-func FuzzJPEG(f *testing.F) { fuzzStrip(f, JPEG, jpegFixture()) }
-func FuzzPNG(f *testing.F)  { fuzzStrip(f, PNG, pngFixture()) }
-func FuzzGIF(f *testing.F)  { fuzzStrip(f, GIF, gifFixture()) }
-func FuzzWebP(f *testing.F) { fuzzStrip(f, WebP, webpFixture(false), webpFixture(true)) }
+func FuzzJPEG(f *testing.F) {
+	img := jpegFixture()
+	f.Add(jpegWith(img.want, jpegProfile(1, 1, fixtureICC())))
+	fuzzStrip(f, JPEG, img)
+}
+func FuzzPNG(f *testing.F) {
+	img := pngFixture()
+	seed := append(bytes.Clone(img.want[:33]), pngChunk("iCCP", pngProfile("Fixture", fixtureICC()))...)
+	f.Add(append(seed, img.want[33:]...))
+	fuzzStrip(f, PNG, img)
+}
+func FuzzGIF(f *testing.F) { fuzzStrip(f, GIF, gifFixture()) }
+func FuzzWebP(f *testing.F) {
+	img := webpFixture(false)
+	header := bytes.Clone(img.want[12:30])
+	header[8] |= webpICC
+	f.Add(riff(header, webpTestChunk("ICCP", fixtureICC()), img.want[30:]))
+	fuzzStrip(f, WebP, img, webpFixture(true))
+}
