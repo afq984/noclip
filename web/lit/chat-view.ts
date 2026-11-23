@@ -329,7 +329,8 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
   protected render() {
     const m =
       this.model.chat.messages.get(this.msg) ??
-      this.model.chat.pendingCards.find((m) => m.msg === this.msg);
+      this.model.chat.pendingCards.find((m) => m.msg === this.msg) ??
+      this.model.chat.localReceipts.find((m) => m.msg === this.msg);
     if (!m) return nothing;
     const out = m.dir === "out";
     const open =

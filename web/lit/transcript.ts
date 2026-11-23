@@ -569,6 +569,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           }
           ${(slots.cards.get("") ?? []).map((id) => chatBlock(id, "", m))}
           ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+          ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
           ${!chatOnly ? inputNotice(m, "stop") : nothing}
         </div>
       </div>

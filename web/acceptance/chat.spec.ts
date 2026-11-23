@@ -53,9 +53,16 @@ test("chat occupies transcript slots and the filter routes the same draft", asyn
   await page.getByTestId("filter-all").click();
   await expect(page.getByTestId("chat-attach")).toBeVisible();
   await page.getByTestId("composer-send").click();
-  await expect(log.getByTestId("chat-pending")).toContainText(
-    "Preserve this draft",
-  );
+  const queued = log
+    .getByTestId("chat-pending")
+    .getByTestId("chat-message")
+    .filter({ hasText: "Preserve this draft" });
+  await expect(queued).toHaveAttribute("data-delivery", "queued");
+  await queued
+    .locator("+ .chat-meta")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(queued).toHaveCount(0);
   await expect(page.getByTestId("composer-input")).toHaveValue("");
   expect(
     await page.evaluate(() => window.__mockHub!.inspect().sends),

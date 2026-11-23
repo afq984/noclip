@@ -126,14 +126,17 @@ export class ChatModel {
         m.peer.addr === this.agentID &&
         m.dir === "out" &&
         !m.deleted &&
-        (ids.has(m.msg) ||
-          ["queued", "delivered", "failed", "expired", "cancelled"].includes(
-            m.delivery.state,
-          )),
+        (m.delivery.state === "queued" ||
+          m.delivery.state === "delivered" ||
+          (m.delivery.state === "read" && ids.has(m.msg))),
     );
     return [
       ...cards,
-      ...this.pending.get().filter((m) => m.peer.addr === this.agentID),
+      ...this.pending
+        .get()
+        .filter(
+          (m) => m.peer.addr === this.agentID && m.delivery.state === "sending",
+        ),
       ...this.held
         .get()
         .flatMap((entry) =>
@@ -143,6 +146,13 @@ export class ChatModel {
             : [],
         ),
     ].sort((a, b) => a.createdAt - b.createdAt);
+  }
+  get localReceipts() {
+    return this.pending
+      .get()
+      .filter(
+        (m) => m.peer.addr === this.agentID && m.delivery.state !== "sending",
+      );
   }
   async restore() {
     this.held.set((await this.host.storage.get<HeldChat[]>("heldChat")) ?? []);
