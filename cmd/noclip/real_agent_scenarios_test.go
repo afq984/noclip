@@ -24,6 +24,7 @@ import (
 type scenarioReply struct {
 	blocks []map[string]any
 	slow   bool
+	before func(context.Context) bool
 }
 type scenarioRequest struct {
 	At       time.Time `json:"-"`
@@ -32,7 +33,8 @@ type scenarioRequest struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"messages"`
-	Stream bool `json:"stream"`
+	System json.RawMessage `json:"system"`
+	Stream bool            `json:"stream"`
 }
 type scenarioStub struct {
 	mu         sync.Mutex
@@ -99,6 +101,9 @@ func (s *scenarioStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewEncoder(s.log).Encode(map[string]any{"method": r.Method, "path": r.URL.Path, "model": req.Model, "stream": req.Stream, "messages": len(req.Messages), "last": requestShape(req)})
 	s.mu.Unlock()
+	if reply.before != nil && !reply.before(r.Context()) {
+		return
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	event := func(typ string, data map[string]any) {
 		data["type"] = typ

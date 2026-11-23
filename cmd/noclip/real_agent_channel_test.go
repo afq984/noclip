@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,7 +29,8 @@ import (
 
 type channelFixture struct {
 	inputCalls                                              atomic.Int64
-	allowInput                                              bool
+	expectedInputs                                          int
+	allowInputRetry                                         bool
 	headless                                                bool
 	coordinator                                             string
 	helper                                                  *testherdr.Machine
@@ -97,7 +99,7 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 	t.Cleanup(func() {
 		cancel()
 		listener.Close()
-		if n := f.inputCalls.Load(); n != 0 && !f.allowInput {
+		if n := f.inputCalls.Load(); n != 0 && f.expectedInputs == 0 {
 			t.Errorf("coordinator sent %d input calls", n)
 		}
 	})
@@ -334,6 +336,11 @@ func hookTrace() string {
 
 func (f *channelFixture) stopOnly(t *testing.T) {
 	t.Helper()
+	f.pruneClaudeHooks(t, "PostToolUse", "UserPromptSubmit")
+}
+
+func (f *channelFixture) pruneClaudeHooks(t *testing.T, events ...string) {
+	t.Helper()
 	path := f.config + "/settings.json"
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -350,7 +357,7 @@ func (f *channelFixture) stopOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for event, groups := range hooks {
-		if event == "PostToolUse" || event == "UserPromptSubmit" {
+		if slices.Contains(events, event) {
 			delete(hooks, event)
 			continue
 		}

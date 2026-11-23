@@ -19,6 +19,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
 )
 
@@ -41,6 +42,10 @@ func TestRealMixedChannel(t *testing.T) {
 		{"ConcurrentWaits", mixedConcurrentWaits},
 		{"ThirdPartyWaitInterrupt", func(t *testing.T) { mixedHandoff(t, "interrupt") }},
 		{"HeadlessHandoffs", mixedHeadless},
+		{"ClaudeCompactionDoorbell", func(t *testing.T) { mixedClaudeRering(t, true) }},
+		{"ClaudeIgnoredDoorbell", func(t *testing.T) { mixedClaudeRering(t, false) }},
+		{"CodexIgnoredDoorbell", mixedCodexRering},
+		{"OwnerSendDuringCompaction", mixedOwnerCompaction},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +92,7 @@ tee >(sed -u -n -E 's/^\{"id":"[^"]+","method":"([^"]+)".*/\1/p' >> /evidence/co
 				input++
 			}
 		}
-		if screen != 0 || input != 0 && !f.allowInput || f.allowInput && input != 1 {
+		if screen != 0 || input < f.expectedInputs || (input > f.expectedInputs && !f.allowInputRetry) {
 			t.Errorf("unexpected coordinator calls, input.send=%d screen.read=%d", input, screen)
 		}
 	})
@@ -502,7 +507,7 @@ func mixedSandbox(t *testing.T) {
 
 func mixedPromptAim(t *testing.T) {
 	f := mixedFixture(t)
-	f.allowInput = true
+	f.expectedInputs = 1
 	const prompt = "Finish a turn after its channel task arrives"
 	const phonePrompt = "This owner prompt keeps its previous aim"
 	stub := newResponsesStub(t,
@@ -707,4 +712,284 @@ func assertHeadlessChannel(t *testing.T, f *channelFixture) {
 func mixedHeadless(t *testing.T) {
 	t.Run("Claude", func(t *testing.T) { runChannelHandoffMode(t, "IdleHandoff", true) })
 	t.Run("Codex", func(t *testing.T) { mixedHandoff(t, "headless") })
+}
+
+const reringTask = "Recover this unread fixture task"
+const reringRead = "Read the recovered fixture task."
+const compactSummary = "<summary>Earlier work finished in the isolated fixture.</summary>"
+
+func mixedReringPlanner(t *testing.T, f *channelFixture) *scenarioStub {
+	stub := channelStub(t, "planner", func(_ scenarioRequest, n int) scenarioReply {
+		if n == 0 {
+			return bashReply("toolu_queue_rering", f.launcher+" msg send --to builder "+testherdr.Quote(reringTask))
+		}
+		return textReply("Queued the recovery task.")
+	})
+	f.launch(t, "planner", stub)
+	return stub
+}
+
+func queueReringTask(t *testing.T, f *channelFixture, planner *scenarioStub) {
+	t.Helper()
+	realPrompt(t, f.planner, "Queue one unread task")
+	waitResult(t, planner, "toolu_queue_rering", "sent msg_")
+}
+
+func hookCount(event, outcome, suffix string, pid int) int {
+	pattern := regexp.MustCompile(fmt.Sprintf("(?m)^%s %s ms=[0-9]+ ppid=%d %s$", event, outcome, pid, suffix))
+	return len(pattern.FindAllString(hookTrace(), -1))
+}
+
+func assertReringRead(t *testing.T, f *channelFixture) {
+	t.Helper()
+	rows := channelMetadata(t, f)
+	if len(rows) != 1 || rows[0]["rings"] != 2 || rows[0]["state"] != "read" {
+		t.Fatalf("want one read delivery with two rings, got %+v", rows)
+	}
+}
+
+func claudeDoorbellCount(r scenarioRequest) int {
+	count := len(doorbellPattern.FindAll(r.System, -1))
+	for _, m := range r.Messages {
+		count += len(doorbellPattern.FindAll(m.Content, -1))
+	}
+	return count
+}
+
+func mixedClaudeRering(t *testing.T, compact bool) {
+	f := mixedFixture(t)
+	f.pruneClaudeHooks(t)
+	project := f.builder.Home + "/builder"
+	var firstRing, secondRing, stopPrompt int
+	builder := channelStub(t, "builder", func(r scenarioRequest, n int) scenarioReply {
+		switch n {
+		case 0:
+			return bashReply("toolu_gate_rering", "touch bash-started; for i in $(seq 1 200); do test -f release-bash && exit 0; sleep 0.1; done; exit 1")
+		case 1:
+			firstRing = claudeDoorbellCount(r)
+			return textReply("The first doorbell was ignored.")
+		case 2:
+			if compact {
+				return textReply(compactSummary)
+			}
+			stopPrompt = claudeDoorbellCount(r)
+			return textReply("The next fresh Stop should ring.")
+		case 3:
+			secondRing = claudeDoorbellCount(r)
+			return bashReply("toolu_read_rering", f.launcher+" msg inbox")
+		default:
+			return textReply(reringRead)
+		}
+	})
+	f.startHub(t, false)
+	f.launch(t, "builder", builder)
+	planner := mixedReringPlanner(t, f)
+	f.manage(t)
+	pid := agentPID(t, f.builder)
+	realPrompt(t, f.builder, "Start gated work before the doorbell")
+	realWait(t, "Bash reached the gate", func() bool {
+		_, err := os.Stat(project + "/bash-started")
+		return err == nil
+	})
+	queueReringTask(t, f, planner)
+	write(t, project+"/release-bash", nil, 0600)
+	realWait(t, "first doorbell delivered through PostToolUse and ignored at Stop", func() bool {
+		return traced("PostToolUse", "output", pid) && hookCount("Stop", "ok", "active=false", pid) >= 1
+	})
+	if compact {
+		realPrompt(t, f.builder, "/compact")
+		realWait(t, "Claude compacted and invoked SessionStart", func() bool {
+			return hookCount("SessionStart", "output", "active=false source=compact", pid) == 1
+		})
+		realPrompt(t, f.builder, "Continue after compaction")
+	} else {
+		realPrompt(t, f.builder, "Finish the next turn without reading")
+	}
+	waitResult(t, builder, "toolu_read_rering", reringTask)
+	realWait(t, "the inbox turn finished without another ring", func() bool {
+		return strings.Contains(realScreen(f.builder), reringRead) &&
+			hookCount("Stop", "ok", "active=false", pid)+hookCount("Stop", "ok", "active=true", pid) >= 2
+	})
+	builder.mu.Lock()
+	defer builder.mu.Unlock()
+	if firstRing != 1 || compact && secondRing != 1 || !compact && (secondRing != stopPrompt+1 || hookCount("Stop", "output", "active=false", pid) != 1) ||
+		len(builder.requests) != 5 {
+		t.Fatalf("Claude requests=%d first ring=%d next turn before Stop=%d recovery=%d", len(builder.requests), firstRing, stopPrompt, secondRing)
+	}
+	assertReringRead(t, f)
+}
+
+func mixedCodexRering(t *testing.T) {
+	f := mixedFixture(t)
+	stub := newResponsesStub(t,
+		responsesReply{text: "Codex warmed up."},
+		responsesReply{text: "The first doorbell was ignored."},
+		responsesReply{text: "The next fresh Stop should ring."},
+		mixedExec("read_rering", f.launcher+" msg inbox"),
+		responsesReply{text: reringRead})
+	launch := f.codexLaunch(t, stub)
+	f.integration(t, "install", "--codex")
+	f.startHub(t, false)
+	launch(f.builder, "builder", embeddedFlags)
+	planner := mixedReringPlanner(t, f)
+	f.manage(t)
+	pid := panePID(t, f.builder, "codex")
+	realPrompt(t, f.builder, "Warm up before receiving the doorbell")
+	realWait(t, "warm Codex turn ended", func() bool { return hookCount("Stop", "ok", "active=false", pid) >= 1 })
+	queueReringTask(t, f, planner)
+	realPrompt(t, f.builder, "Ignore the first doorbell")
+	realWait(t, "Codex ignores the first ring and finishes", func() bool {
+		return hookCount("Stop", "ok", "active=false", pid) >= 2
+	})
+	realPrompt(t, f.builder, "Finish the next turn without reading")
+	realWait(t, "Codex read the task and stopped", func() bool {
+		return strings.Contains(mixedResult(stub, "read_rering"), reringTask) &&
+			strings.Contains(realScreen(f.builder), reringRead) && hookCount("Stop", "ok", "active=true", pid) >= 1
+	})
+	rs := stub.snapshot()
+	if len(rs) != 5 || codexDoorbells(rs[0]) != 0 || codexDoorbells(rs[1]) != 1 ||
+		codexDoorbells(rs[3]) != codexDoorbells(rs[2])+1 || hookCount("Stop", "output", "active=false", pid) != 1 {
+		t.Fatalf("Codex requests=%d doorbells=%v", len(rs), reringCodexCounts(rs))
+	}
+	assertReringRead(t, f)
+}
+
+func reringCodexCounts(rs []responsesRequest) []int {
+	counts := make([]int, 0, len(rs))
+	for _, r := range rs {
+		counts = append(counts, codexDoorbells(r))
+	}
+	return counts
+}
+
+func mixedOwnerCompaction(t *testing.T) {
+	f := mixedFixture(t)
+	f.expectedInputs = 2
+	// The owner queue may retry an RPC that returned busy before typing.
+	f.allowInputRetry = true
+	const sent = "Owner fixture submitted during compaction"
+	const second = "Owner fixture follow-up from the same device"
+	compacting, release := make(chan struct{}), make(chan struct{})
+	builder := channelStub(t, "builder", func(_ scenarioRequest, n int) scenarioReply {
+		switch n {
+		case 0:
+			return textReply("Claude is ready to compact.")
+		case 1:
+			summary := textReply(compactSummary)
+			summary.before = func(ctx context.Context) bool {
+				close(compacting)
+				select {
+				case <-release:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			}
+			return summary
+		case 2:
+			return textReply("The first owner prompt reached Claude.")
+		default:
+			return textReply("The second owner prompt reached Claude.")
+		}
+	})
+	f.startHub(t, false)
+	f.launch(t, "builder", builder)
+	pid := agentPID(t, f.builder)
+	realPrompt(t, f.builder, "Prepare a conversation for compaction")
+	realWait(t, "initial Claude turn stopped", func() bool { return traced("Stop", "ok", pid) })
+	p := f.phone(t)
+	agentKey := "local/" + f.builder.Terminal
+	p.until(t, func() bool { return p.agents[agentKey].Conv != nil })
+	key := p.agents[agentKey].Conv.Key
+	last := phonePromptByKey(t, p, key)
+	sid, ok := strings.CutPrefix(key, "claude/")
+	if !ok {
+		t.Fatalf("unexpected Claude conversation key %q", key)
+	}
+	path, err := claude.Find(f.builder.Home, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			logClaudeCompactionShape(t, path)
+		}
+	})
+	realPrompt(t, f.builder, "/compact")
+	realWait(t, "Claude entered the compaction API request", func() bool {
+		select {
+		case <-compacting:
+			return true
+		default:
+			return false
+		}
+	})
+	send := func(rid, prompt string) {
+		p.send(t, map[string]any{"t": "send", "rid": rid, "m": "local", "term": f.builder.Terminal, "kind": "text",
+			"aim": map[string]any{"conv": key, "lastPrompt": last, "dialog": nil}, "payload": map[string]any{"text": prompt}})
+	}
+	send("owner-during-compact", sent)
+	p.until(t, func() bool { return p.sends["owner-during-compact"] != nil })
+	t.Logf("K12 state while the summary request was held=%s", value[string](p.sends["owner-during-compact"], "state"))
+	close(release)
+	p.until(t, func() bool { return value[string](p.sends["owner-during-compact"], "state") == "done" })
+	first := p.sends["owner-during-compact"]
+	if outcome := value[string](first, "outcome"); outcome != "delivered" && outcome != "unconfirmed" {
+		t.Fatalf("compact owner send: %s", mustJSON(first))
+	}
+	realWait(t, "first owner turn finished", func() bool {
+		return strings.Contains(realScreen(f.builder), "The first owner prompt reached Claude.") &&
+			hookCount("Stop", "ok", "active=false", pid) >= 2
+	})
+	got := 0
+	for _, row := range claudeRolloutRows(t, path) {
+		for _, ev := range claude.Parse(row, transcript.Context{}) {
+			if ev.User != nil && ev.User.Source == "prompt" && ev.User.Text == sent {
+				got++
+			}
+		}
+	}
+	if got != 1 {
+		t.Fatalf("want one owner prompt in transcript, got %d", got)
+	}
+	send("owner-after-compact", second)
+	realDelivered(t, p, "owner-after-compact")
+	realWait(t, "second owner turn finished", func() bool {
+		return strings.Contains(realScreen(f.builder), "The second owner prompt reached Claude.")
+	})
+	builder.mu.Lock()
+	defer builder.mu.Unlock()
+	if len(builder.requests) != 4 || strings.Count(latest(builder.requests[2]), sent) != 1 || strings.Count(latest(builder.requests[3]), second) != 1 {
+		t.Fatalf("want two exactly-once owner submissions after the summary, got %d model requests", len(builder.requests))
+	}
+	t.Logf("K12 first outcome=%s second outcome=delivered", value[string](first, "outcome"))
+}
+
+func claudeRolloutRows(t *testing.T, path string) []*transcript.Value {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []*transcript.Value
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+		row, err := transcript.Decode(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func logClaudeCompactionShape(t *testing.T, path string) {
+	for i, row := range claudeRolloutRows(t, path) {
+		var blocks []string
+		for _, b := range row.Get("message").Get("content").List() {
+			blocks = append(blocks, b.Get("type").String())
+		}
+		t.Logf("rollout[%d] type=%s subtype=%s meta=%v summary=%v attachment=%s operation=%s blocks=%v",
+			i, row.Get("type").String(), row.Get("subtype").String(), row.Get("isMeta").Scalar,
+			row.Get("isCompactSummary").Scalar, row.Get("attachment").Get("type").String(), row.Get("operation").String(), blocks)
+	}
 }
