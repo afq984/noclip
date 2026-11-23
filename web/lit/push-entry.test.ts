@@ -71,3 +71,14 @@ test("push distinguishes a new session and an ended agent from a changed dialog"
   entry.clear();
   assert.equal(entry.value, undefined);
 });
+
+test("hook push compares its input digest after screen merge", () => {
+  const entry = new PushEntry();
+  const hook: Ask = { ...ask, source: "hook", inputSha: "original" };
+  entry.open({ t: "push.open", url: "/a/local/one", ask: hook });
+  entry.reconcile([agent({ ...hook, hash: "screen" })]);
+  assert.equal(entry.value?.phase, "live");
+  entry.reconcile([agent({ ...hook, inputSha: "different" })]);
+  assert.equal(entry.value?.phase, "changed");
+  entry.dispose();
+});

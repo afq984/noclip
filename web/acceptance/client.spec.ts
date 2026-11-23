@@ -213,15 +213,7 @@ for (const closeCode of [4403, 4426])
     ).toBeNull();
   });
 
-test("push copy paints inert before the hub and reconciles with live state", async ({
-  page,
-}) => {
-  await page.goto("/?mock=1");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  const ask = agents.agents.find(
-    (a) => a.m === "devbox" && a.term === "permission",
-  )!.ask!;
-  const url = new URL("/a/devbox/permission?mock=1&turn=42", page.url()).href;
+async function storePushCopy(page: Page, url: string, ask: unknown) {
   await page.evaluate(
     async ({ ask, url }) => {
       await new Promise<void>((resolve, reject) => {
@@ -232,7 +224,7 @@ test("push copy paints inert before the hub and reconciles with live state", asy
             {
               t: "push.open",
               url,
-              ask: { ...ask, title: "Notification preview" },
+              ask,
             },
             url,
           );
@@ -246,6 +238,57 @@ test("push copy paints inert before the hub and reconciles with live state", asy
     },
     { ask, url },
   );
+}
+
+test("exact question push shows its subject while reconciling", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const ask = agents.agents.find(
+    (a) => a.m === "devbox" && a.term === "permission",
+  )!.ask!;
+  const url = new URL("/a/devbox/permission?mock=1&turn=43", page.url()).href;
+  await storePushCopy(page, url, {
+    ...ask,
+    source: "hook",
+    inputSha: "digest",
+    kind: "question",
+    tool: { name: "AskUserQuestion", kind: "question" },
+    title: "Question preview",
+    subject: "Which fixture color?",
+    options: [],
+  });
+  let release!: () => void;
+  const stalled = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/fixtures/agents.json", async (route) => {
+    await stalled;
+    await route.fulfill({ json: agents });
+  });
+  try {
+    await page.goto(url);
+    const card = page.getByTestId("ask-card");
+    await expect(card.locator(".ask-subject")).toHaveText(
+      "Which fixture color?",
+    );
+    await expect(card.locator(".xs, .count")).toHaveCount(0);
+  } finally {
+    release();
+  }
+});
+
+test("push copy paints inert before the hub and reconciles with live state", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const ask = agents.agents.find(
+    (a) => a.m === "devbox" && a.term === "permission",
+  )!.ask!;
+  const url = new URL("/a/devbox/permission?mock=1&turn=42", page.url()).href;
+  await storePushCopy(page, url, { ...ask, title: "Notification preview" });
   let release!: () => void;
   const stalled = new Promise<void>((resolve) => {
     release = resolve;

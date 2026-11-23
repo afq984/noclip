@@ -5,7 +5,8 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { inputNotice } from "./input-notice.ts";
 import { icon } from "./icons.ts";
-import { exactQuestion, exactSubject, exactTitle } from "./exact-ask.ts";
+import { askBinding } from "./push-entry.ts";
+import { exactQuestion, exactSubject, exactText, exactTitle } from "./exact-ask.ts";
 import { time } from "./presentation.ts";
 import type {
   Ask,
@@ -142,7 +143,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.inputSha = ask?.inputSha;
       if (ask?.state === "fallback" && !navigating) this.changed();
     }
-    const binding = ask?.source === "hook" ? ask.inputSha : ask?.hash;
+    const binding = askBinding(ask);
     if (
       navigating ||
       ask?.id !== this.dialog ||
@@ -581,7 +582,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
       a?.kind === "codex"
         ? "Optional · Codex gets it with the Reject"
         : "Optional · Claude gets it with the No";
-    const exactQuestions = exact && ask?.tool?.kind === "question";
+    const exactPreview = exact && m.push.pending && m.push.value?.route === m.route;
+    const exactQuestions = exact && !exactPreview && ask?.tool?.kind === "question";
     const questions = ask && exactQuestions ? this.questions(ask) : [];
     const answerCount = this.answers(questions).length;
     const machine = m.machines.find((entry) => entry.m === a?.m);
@@ -650,7 +652,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
               data-collapsed=${this.collapsed}
               data-state=${state}
               role="group"
-              aria-label=${(exact ? exactTitle(ask) : ask.title) || kind}
+              aria-label=${(exact && !exactPreview ? exactTitle(ask) : ask.title) || kind}
               @keydown=${(e: KeyboardEvent) => this.keydown(e, ask)}
             >
               <button
@@ -669,7 +671,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 ><span class="kind"
                   >${this.collapsed ? kind.split(" · ")[0] : kind}</span
                 >
-                ${this.collapsed ? html`<span class="title">${(exact ? exactTitle(ask) : !ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || html`<hub-age .since=${ask.openedAt} .now=${m.now}></hub-age>`}</span>` : html`<span class="wait">waiting <hub-age .since=${ask.openedAt} .now=${m.now}></hub-age></span>`}
+                ${this.collapsed ? html`<span class="title">${(exact && !exactPreview ? exactTitle(ask) : exactPreview || !ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || html`<hub-age .since=${ask.openedAt} .now=${m.now}></hub-age>`}</span>` : html`<span class="wait">waiting <hub-age .since=${ask.openedAt} .now=${m.now}></hub-age></span>`}
                 ${icon(this.collapsed ? "chev-up" : "chev-down")}
               </button>
               <div
@@ -677,9 +679,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 id=${`ask-body-${ask.id}`}
                 ?hidden=${this.collapsed}
               >
-                ${exactQuestions ? nothing : exact ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
+                ${exactQuestions ? nothing : exact && !exactPreview ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
                 ${m.push.checking ? html`<p role="status">Checking it’s still waiting…</p>` : nothing}
-                ${exact && !exactQuestions ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
+                ${exactPreview && ask.subject ? html`<pre class="ask-subject">${exactText(ask.subject)}</pre>` : exact && !exactQuestions && !exactPreview ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
                 ${unknown ? html`<p class="ask-note ask-note--muted" role="status">Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.</p>` : nothing}
                 ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt (the hook timed out). Answer through the screen now.</p>` : nothing}
                 ${

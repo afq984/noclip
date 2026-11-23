@@ -2,6 +2,10 @@ import { Signal } from "signal-polyfill";
 import type { Agent, Ask } from "../shared/protocol.ts";
 import type { PushOpen } from "../client/index.ts";
 
+export function askBinding(ask?: Ask) {
+  return ask?.source === "hook" ? ask.inputSha : ask?.hash;
+}
+
 /** A notification is a preview, never authority to deliver an answer. */
 export class PushEntry {
   private state = new Signal.State<
@@ -79,6 +83,7 @@ export class PushEntry {
     const current = this.value;
     if (!current) return;
     const a = agents.find((a) => `/a/${a.m}/${a.term}` === current.route);
+    const binding = askBinding(current.ask);
     clearTimeout(this.timer);
     this.state.set({
       ...current,
@@ -89,7 +94,9 @@ export class PushEntry {
             ? "new-session"
             : !a.ask
               ? "gone"
-              : a.ask.id === current.ask.id && a.ask.hash === current.ask.hash
+              : a.ask.id === current.ask.id &&
+                  binding &&
+                  askBinding(a.ask) === binding
                 ? "live"
                 : "changed",
     });

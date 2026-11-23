@@ -283,3 +283,20 @@ func TestReleasedEpisodeTransition(t *testing.T) {
 		})
 	}
 }
+
+func TestHookOnlyTitleUsesToolSummary(t *testing.T) {
+	r := state.New(hubtest.Store(t))
+	ref, a, open := approvalFixture()
+	a.Status, a.Ask = "working", nil
+	if err := r.Observe(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	open.Input = json.RawMessage(`{"command":"false","description":"Run the fixture"}`)
+	if id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute)); err != nil || id == "" {
+		t.Fatal(id, err)
+	}
+	got, _, _ := r.Get(ref.M, ref.Term)
+	if got.Ask.Title != "Run the fixture" || got.Ask.Subject != "false" {
+		t.Fatalf("title or subject: %+v", got.Ask)
+	}
+}

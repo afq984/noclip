@@ -306,6 +306,65 @@ func (r *Registry) projectExact(k string, a hub.Agent, ep *exactEpisode, now int
 	r.publish(Delta{Upsert: []hub.Agent{a}})
 }
 
+func exactSummary(open agentwire.AskOpen) string {
+	var input struct {
+		Command, Description, Path, URL, Server, Tool string
+		Edits                                         int
+		Exists                                        bool
+		Diff                                          struct{ Added, Removed int }
+		Files                                         []struct{ Added, Removed int }
+	}
+	_ = json.Unmarshal(open.Input, &input)
+	switch open.Tool.Kind {
+	case "bash", "codex_exec":
+		if open.Tool.Kind == "bash" && input.Description != "" {
+			return input.Description
+		}
+		for _, line := range strings.Split(input.Command, "\n") {
+			if strings.TrimSpace(line) != "" {
+				return strings.TrimSpace(line)
+			}
+		}
+	case "edit":
+		return fmt.Sprintf("Edit %s · +%d −%d", input.Path, input.Diff.Added, input.Diff.Removed)
+	case "multiedit":
+		return fmt.Sprintf("%d edits · %s", input.Edits, input.Path)
+	case "notebookedit":
+		return "Edit " + input.Path
+	case "write":
+		if input.Exists {
+			return "Replace " + input.Path
+		}
+		return "Create " + input.Path
+	case "webfetch":
+		if len(open.Targets) != 0 {
+			return "Fetch " + open.Targets[0]
+		}
+		return "Fetch " + input.URL
+	case "mcp":
+		return input.Server + " › " + input.Tool
+	case "codex_patch":
+		if len(input.Files) == 0 {
+			return "Apply this patch?"
+		}
+		var added, removed int
+		for _, file := range input.Files {
+			added += file.Added
+			removed += file.Removed
+		}
+		return fmt.Sprintf("Patch %d files · +%d −%d", len(input.Files), added, removed)
+	case "question":
+		switch len(open.Questions) {
+		case 0:
+		case 1:
+			return open.Questions[0].Question
+		default:
+			return fmt.Sprintf("%d questions · %s", len(open.Questions), open.Questions[0].Question)
+		}
+	}
+	return open.Tool.Name
+}
+
 func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 	a.Ask = nil
 	agentBytes, _ := json.Marshal(a)
@@ -319,6 +378,7 @@ func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 			d.CallID = ep.screen.CallID
 		}
 	} else {
+		d.Title = exactSummary(open)
 		d.Subject = strings.Join(open.Targets, " · ")
 		var input struct{ Command string }
 		if json.Unmarshal(open.Input, &input) == nil && input.Command != "" {
@@ -343,6 +403,9 @@ func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 		d.Options = []hub.Option{{N: "allow", Label: allow, Role: "approve"}, {N: "deny", Label: deny, Role: "deny", Reason: d.Hold != nil}}
 	}
 	d.Title = cutText(agentwire.AskDisplay(d.Title), 640)
+	if d.Subject == "" && ep.screen == nil {
+		d.Subject = d.Title
+	}
 	d.Subject = cutText(agentwire.AskDisplay(d.Subject), 640)
 	d.Question = cutText(agentwire.AskDisplay(d.Question), 480)
 	d.Input, d.Questions = clipExact(open, 3000, false)
