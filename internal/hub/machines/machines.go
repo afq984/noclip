@@ -366,10 +366,14 @@ func (l agentSocketLink) WriteAgentFrame(ctx context.Context, frame agentwire.Re
 
 func agentSocketCoordinator(link hub.Coordinator) channel.Coordinator {
 	return agentSocketLink{
-		open: func(ctx context.Context) (hub.Stream, error) {
-			return link.Watch(ctx, "agentsock.serve", struct{}{})
-		},
+		open: func(ctx context.Context) (hub.Stream, error) { return link.Watch(ctx, "agentsock.serve", struct{}{}) },
 		write: func(ctx context.Context, relay agentwire.Relay) error {
+			if relay.File != nil {
+				var response struct{ Path string }
+				err := link.Call(ctx, "agentsock.files", relay.File, &response)
+				relay.File.File.Path = response.Path
+				return err
+			}
 			method := "agentsock.reply"
 			if relay.ID == 0 {
 				method = "agentsock.push"

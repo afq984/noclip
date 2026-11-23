@@ -35,7 +35,15 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		x.err(id, "machine_unreachable")
 		return
 	}
+	filter := get[string](req, "filter")
+	if filter != "" && filter != "all" && filter != "chat" {
+		x.err(id, "bad_request")
+		return
+	}
 	params := map[string]any{"key": key}
+	if filter != "" {
+		params["filter"] = filter
+	}
 	method := "transcript.read"
 	replyType := "conv.page"
 	budget := get[map[string]int](req, "budget")
@@ -47,6 +55,11 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	}
 	if budget["turns"] <= 0 {
 		budget["turns"] = 3
+	}
+	if filter == "chat" {
+		if budget["slots"] <= 0 || budget["slots"] > 50 {
+			budget["slots"] = 50
+		}
 	}
 	params["budget"] = budget
 	if t == "conv.open" {
@@ -98,6 +111,9 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	if replyType == "conv.text" {
 		params["envelopeBytes"] = envelope
 	} else {
+		if x.s.Chat != nil {
+			envelope += 4 << 10
+		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
 	}
@@ -110,7 +126,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		return
 	}
 	if replyType == "conv.page" && !get[bool](page, "more") && t != "conv.before" {
-		x.watchConversation(c, m, key, watchKey, page["cursor"])
+		x.watchConversation(c, m, key, watchKey, page["cursor"], filter)
 	}
 }
 
@@ -131,6 +147,14 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	if id != "" {
 		page["re"], _ = json.Marshal(id)
 	}
+	var chatIDs []string
+	if t == "conv.page" || t == "conv.events" {
+		for _, m := range x.pageChat(m, key, page) {
+			if m.Dir == "out" {
+				chatIDs = append(chatIDs, m.Msg)
+			}
+		}
+	}
 	b, _ := json.Marshal(page)
 	limit := 64 << 10
 	if t == "conv.text" {
@@ -142,9 +166,12 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		return false
 	}
 	x.out.push(page, 2)
+	if x.s.Chat != nil {
+		x.s.Chat.MarkSlots(chatIDs)
+	}
 	return true
 }
-func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
+func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage, filters ...string) {
 	x.mu.Lock()
 	if stop := x.watches[watchKey]; stop != nil {
 		stop()
@@ -172,7 +199,15 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 	x.order = append(x.order, watchKey)
 	x.mu.Unlock()
 	go func() {
-		stream, e := c.Watch(ctx, "transcript.watch", map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-convEnvelopeBytes("", m, key, "conv.events")), "turns": 3, "envelopeBytes": convEnvelopeBytes("", m, key, "conv.events")}})
+		envelope := convEnvelopeBytes("", m, key, "conv.events")
+		if x.s.Chat != nil {
+			envelope += 4 << 10
+		}
+		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
+		if len(filters) > 0 && filters[0] != "" {
+			params["filter"] = filters[0]
+		}
+		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {
 			x.err("", "coordinator")
 			return
@@ -261,7 +296,7 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 					candidate["agents"], _ = json.Marshal(merged)
 				}
 				raw, _ := json.Marshal(candidate)
-				if len(raw)+convEnvelopeBytes("", m, key, "conv.events") > 64<<10 {
+				if len(raw)+envelope > 64<<10 || len(filters) > 0 && filters[0] == "chat" {
 					flush()
 					pending = page
 				} else {

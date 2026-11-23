@@ -32,6 +32,7 @@ type Presence struct {
 type Rules struct {
 	NeedsYou    bool   `json:"needsYou"`
 	Finished    bool   `json:"finished"`
+	Chat        bool   `json:"chat"`
 	Errors      bool   `json:"errors"`
 	Unreachable bool   `json:"unreachable"`
 	ShowText    bool   `json:"showText"`
@@ -84,7 +85,7 @@ func (n *Manager) visible(a hub.Agent, now time.Time) bool {
 }
 func (n *Manager) Rules(ctx context.Context, device string) (Rules, error) {
 	var r Rules
-	e := n.Store.DB.QueryRowContext(ctx, "SELECT needs_you,finished,errors,unreachable,show_text,snooze_until FROM notify_rules WHERE device_id=?", device).Scan(&r.NeedsYou, &r.Finished, &r.Errors, &r.Unreachable, &r.ShowText, &r.SnoozeUntil)
+	e := n.Store.DB.QueryRowContext(ctx, "SELECT needs_you,finished,errors,unreachable,show_text,snooze_until,chat FROM notify_rules WHERE device_id=?", device).Scan(&r.NeedsYou, &r.Finished, &r.Errors, &r.Unreachable, &r.ShowText, &r.SnoozeUntil, &r.Chat)
 	return r, e
 }
 func (n *Manager) SetRules(ctx context.Context, device string, patch map[string]json.RawMessage) (Rules, error) {
@@ -99,6 +100,8 @@ func (n *Manager) SetRules(ctx context.Context, device string, patch map[string]
 			dst = &r.NeedsYou
 		case "finished":
 			dst = &r.Finished
+		case "chat":
+			dst = &r.Chat
 		case "errors":
 			dst = &r.Errors
 		case "unreachable":
@@ -117,7 +120,7 @@ func (n *Manager) SetRules(ctx context.Context, device string, patch map[string]
 			return r, errors.New("bad_request")
 		}
 	}
-	_, e = n.Store.DB.ExecContext(ctx, "UPDATE notify_rules SET needs_you=?,finished=?,errors=?,unreachable=?,show_text=?,snooze_until=?,updated_at=? WHERE device_id=?", r.NeedsYou, r.Finished, r.Errors, r.Unreachable, r.ShowText, r.SnoozeUntil, time.Now().UnixMilli(), device)
+	_, e = n.Store.DB.ExecContext(ctx, "UPDATE notify_rules SET needs_you=?,finished=?,errors=?,unreachable=?,show_text=?,snooze_until=?,chat=?,updated_at=? WHERE device_id=?", r.NeedsYou, r.Finished, r.Errors, r.Unreachable, r.ShowText, r.SnoozeUntil, r.Chat, time.Now().UnixMilli(), device)
 	return r, e
 }
 func (n *Manager) Subscribe(ctx context.Context, device, endpoint, pub, auth, replaces string) error {
@@ -195,7 +198,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	badge := 0
 	resolved := []string{}
 	for _, a := range agents {
-		if a.Status == "blocked" && a.Managed == nil {
+		if (a.Status == "blocked" || a.ChatQuestion != nil) && a.Managed == nil {
 			badge++
 		} else if len(resolved) < 20 {
 			resolved = append(resolved, "agent:"+a.M+":"+a.Term)
@@ -205,7 +208,19 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		return e
 	}
 	for _, a := range agents {
-		if a.Stale || a.Managed != nil {
+		if a.Stale {
+			continue
+		}
+		chat, err := n.chatPushes(ctx, a, now)
+		if err != nil {
+			return err
+		}
+		for _, message := range chat {
+			if err := n.decide(ctx, now, a, "m"+message.id, message.kind, badge, resolved, message); err != nil {
+				return err
+			}
+		}
+		if a.Managed != nil {
 			continue
 		}
 		if a.Status == "blocked" && now.Sub(time.UnixMilli(a.Since)) >= n.NeedsDelay {
@@ -223,7 +238,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 				}
 			}
 		}
-		if (a.Status == "idle" || a.Status == "done") && a.TurnStartedAt > 0 && a.SettledAt-a.TurnStartedAt >= 60000 && now.Sub(time.UnixMilli(a.SettledAt)) >= n.FinishedDelay {
+		if (a.Status == "idle" || a.Status == "done") && a.TurnStartedAt > 0 && a.SettledAt-a.TurnStartedAt >= 60000 && now.Sub(time.UnixMilli(a.SettledAt)) >= n.FinishedDelay && !n.hasChatReply(ctx, a) {
 			ep := fmt.Sprintf("c%d", a.CompletionSeq)
 			if a.CompletionSeq == 0 {
 				ep = fmt.Sprintf("s%d", a.StateSeq)
@@ -242,7 +257,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	}
 	return n.summaries(ctx, now, badge)
 }
-func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episode, kind string, badge int, resolved []string) error {
+func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episode, kind string, badge int, resolved []string, chat ...chatPush) error {
 	visible := kind != "reminder" && n.visible(a, now)
 	claimed := false
 	e := n.Store.Tx(ctx, func(c *sql.Conn) error {
@@ -300,6 +315,9 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 		if kind == "unreachable" {
 			enabled = rules.Unreachable
 		}
+		if kind == "chat" {
+			enabled = rules.Chat
+		}
 		if !enabled {
 			continue
 		}
@@ -311,17 +329,21 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 			continue
 		}
 		payload := n.payload(a, kind, rules.ShowText, badge, resolved, now)
-		b := n.bursts[device]
-		if b == nil || now.Sub(b.start) >= 10*time.Second {
-			b = &burst{start: now}
-			n.bursts[device] = b
-		}
-		b.count++
-		b.names = append(b.names, a.Name)
-		b.tags = append(b.tags, "agent:"+a.M+":"+a.Term)
-		if b.count >= 3 {
-			result = "sent"
-			continue
+		if len(chat) > 0 {
+			chat[0].apply(payload, a, rules.ShowText)
+		} else {
+			b := n.bursts[device]
+			if b == nil || now.Sub(b.start) >= 10*time.Second {
+				b = &burst{start: now}
+				n.bursts[device] = b
+			}
+			b.count++
+			b.names = append(b.names, a.Name)
+			b.tags = append(b.tags, "agent:"+a.M+":"+a.Term)
+			if b.count >= 3 {
+				result = "sent"
+				continue
+			}
 		}
 		subs, e := n.subscriptions(ctx, device)
 		if e != nil {

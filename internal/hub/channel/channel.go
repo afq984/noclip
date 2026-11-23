@@ -8,10 +8,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -24,10 +26,11 @@ const (
 
 type Limits struct {
 	BodyBytes, Unread, PerMinute, BodyDays, StopRingsPerTurn int
+	Attach                                                   blob.Limits
 }
 
 func DefaultLimits() Limits {
-	return Limits{BodyBytes: MaxBody, Unread: 64, PerMinute: 30, StopRingsPerTurn: 4}
+	return Limits{BodyBytes: MaxBody, Unread: 64, PerMinute: 30, StopRingsPerTurn: 4, Attach: blob.DefaultLimits()}
 }
 
 func refuse(code string) error { return agentwire.Refuse(code) }
@@ -39,9 +42,10 @@ type Msg = agentwire.Msg
 type More = agentwire.More
 type Pull = agentwire.Pull
 type Filter struct {
-	Thread, From, Msg string
-	One               bool
-	Budget            int
+	Thread, From, Msg, ReplyTo string
+	One                        bool
+	Budget                     int
+	Process                    *ownerProcess
 }
 
 type Channel struct {
@@ -54,6 +58,9 @@ type Channel struct {
 func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {
 	if limits.StopRingsPerTurn <= 0 {
 		limits.StopRingsPerTurn = DefaultLimits().StopRingsPerTurn
+	}
+	if limits.Attach == (blob.Limits{}) {
+		limits.Attach = blob.DefaultLimits()
 	}
 	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
 	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
@@ -68,7 +75,10 @@ func ref(a hub.Agent) hub.AgentRef    { return hub.AgentRef{M: a.M, Term: a.Term
 
 func Label(a hub.Agent) string {
 	for _, raw := range []string{a.AgentName, a.Label} {
-		if label := agentwire.CleanLabel(raw); label != "" {
+		label := agentwire.CleanLabel(raw)
+		lower := strings.ToLower(label)
+		if label != "" && !strings.Contains(lower, "owner") && !strings.HasPrefix(lower, "agent ") &&
+			lower != "you" && lower != "noclip" && lower != "hub" {
 			return label
 		}
 	}
@@ -147,11 +157,15 @@ func linked(a, b hub.Agent) bool {
 }
 
 func (c *Channel) Send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send) (Sent, error) {
-	return c.send(ctx, sender, agents, req, nil, nil)
+	return c.send(ctx, sender, agents, req, nil, nil, ownerProcess{})
 }
 
-func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int) (Sent, error) {
+func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int, processes ...ownerProcess) (Sent, error) {
 	var sent Sent
+	var process ownerProcess
+	if len(processes) > 0 {
+		process = processes[0]
+	}
 	if len(req.CID) < 16 || len(req.CID) > 64 || (req.Thread != "" && req.ReplyTo != "") {
 		return sent, refuse("bad_request")
 	}
@@ -178,6 +192,26 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 				return refuse("cid_conflict")
 			}
 			sent.Dup = true
+			if previousRecipient == Owner {
+				since, err := switchOn(ctx, db, ref(sender), process)
+				if err != nil {
+					return err
+				}
+				if since == 0 {
+					return refuse("chat_off")
+				}
+				var same bool
+				if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND owner_boot=? AND owner_pid=? AND owner_start=?)`,
+					sent.Thread, process.boot, process.pid, process.start).Scan(&same); err != nil {
+					return err
+				}
+				if !same {
+					return refuse("not_member")
+				}
+				sent.Owner, sent.To = true, Owner
+				sent.Files, err = chatFiles(ctx, db, sent.Msg)
+				return err
+			}
 			if req.AwaitsReply {
 				sent.To = agentwire.Address(previousRecipient)
 			}
@@ -207,7 +241,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 			case original != p:
 				return refuse("not_member")
 			}
-			if req.To != "" {
+			if req.To != "" && !(req.To == Owner && to == Owner) {
 				target, e := resolve(sender, req.To, agents, labels)
 				if e != nil {
 					return e
@@ -216,6 +250,24 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 					return refuse("not_member")
 				}
 			}
+		}
+		if req.Thread != "" && to != Owner {
+			var ownerOf sql.NullString
+			if err := db.QueryRowContext(ctx, `SELECT owner_of FROM threads WHERE id=?`, req.Thread).Scan(&ownerOf); err == nil && ownerOf.Valid {
+				if ownerOf.String != p {
+					return refuse("not_member")
+				}
+				if to != "" {
+					return refuse("not_member")
+				}
+				to = Owner
+			}
+		}
+		if to == Owner {
+			return c.sendToOwner(ctx, db, sender, process, labels[p], cid, sha, req, rawBytes, now, &sent)
+		}
+		if len(req.Attachments) > 0 || req.Question != nil {
+			return refuse("bad_request")
 		}
 		recipient, err := resolve(sender, to, agents, labels)
 		if err != nil {
@@ -266,7 +318,10 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 }
 
 func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {
-	p := Principal(ref(sender))
+	return c.insertAs(ctx, db, Principal(ref(sender)), conv(sender), label, recipient, cid, sha, req, auto, now, sent)
+}
+
+func (c *Channel) insertAs(ctx context.Context, db *sql.Conn, p string, senderConv any, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {
 	sent.Msg, sent.Thread = hub.ID("msg_", 10), req.Thread
 	if sent.Thread == "" {
 		sent.Thread = hub.ID("thr_", 10)
@@ -280,7 +335,7 @@ func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, la
 	bodySHA := sha256.Sum256([]byte(req.Body))
 	_, err := db.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,cid,req_sha,reply_to,
 		awaits_reply,auto_reply,body,body_sha,body_bytes,created_at,expires_at) VALUES(?,?,?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,?,?)`,
-		sent.Msg, sent.Thread, sent.Seq, p, conv(sender), label, cid, sha[:], req.ReplyTo,
+		sent.Msg, sent.Thread, sent.Seq, p, senderConv, label, cid, sha[:], req.ReplyTo,
 		req.AwaitsReply, auto, req.Body, bodySHA[:], len(req.Body), now, now+day.Milliseconds())
 	if err != nil {
 		return err

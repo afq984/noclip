@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -43,6 +44,7 @@ type Server struct {
 	State           *state.Registry
 	Queue           *sendq.Queue
 	Notify          *notify.Manager
+	Chat            *channel.Service
 	Coords          hub.Coordinators
 	PublicURL       string
 	TailscaleLogins []string
@@ -72,6 +74,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	isBlob := strings.HasPrefix(r.URL.Path, "/v1/blob/")
 	if strings.HasPrefix(r.URL.Path, "/v1/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
@@ -89,7 +92,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				login = "none"
 			}
 			log.Printf("Tailscale login refused: login=%q X-Forwarded-For=%q", login, r.Header.Get("X-Forwarded-For"))
-			http.Error(w, "This hub only accepts its owner's Tailscale account.", http.StatusForbidden)
+			if isBlob {
+				writeJSON(w, 403, map[string]string{"code": "forbidden"})
+			} else {
+				http.Error(w, "This hub only accepts its owner's Tailscale account.", http.StatusForbidden)
+			}
 			return
 		}
 	}
@@ -102,13 +109,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected Host", 421)
 		return
 	}
-	if r.URL.Path == "/v1/ws" || r.URL.Path == "/v1/pair" {
+	if r.URL.Path == "/v1/ws" || r.URL.Path == "/v1/pair" || isBlob && (r.Method != http.MethodGet || r.Header.Get("Origin") != "") {
 		origin := r.Header.Get("Origin")
 		u, e := url.Parse(origin)
 		if e != nil || origin == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (origin != public.Scheme+"://"+public.Host && !(s.Dev && (u.Scheme == "http" || u.Scheme == "https") && loopback(u.Host))) {
-			http.Error(w, "unexpected Origin", 403)
+			if isBlob {
+				writeJSON(w, 403, map[string]string{"code": "forbidden"})
+			} else {
+				http.Error(w, "unexpected Origin", 403)
+			}
 			return
 		}
+	}
+	if isBlob {
+		s.serveBlob(w, r)
+		return
 	}
 	switch r.URL.Path {
 	case "/v1/meta":
@@ -212,6 +227,9 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 
 type connection struct {
 	sendPaused   bool
+	chatPaused   bool
+	chatVersion  int64
+	blobExpires  int64
 	s            *Server
 	c            *websocket.Conn
 	out          *outbound
@@ -297,7 +315,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
@@ -309,7 +327,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		x.mu.Unlock()
 	}()
-	if e = writeWS(ctx, c, map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": map[string]int{"textBytes": s.Queue.Limits.TextBytes, "queuePerAgent": s.Queue.Limits.PerAgent}, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}); e != nil {
+	limits := map[string]any{"textBytes": s.Queue.Limits.TextBytes, "queuePerAgent": s.Queue.Limits.PerAgent}
+	if s.Chat != nil {
+		limits["attach"] = s.Chat.Chat().AttachmentLimits()
+	}
+	if e = writeWS(ctx, c, map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}); e != nil {
 		return
 	}
 	go func() {
@@ -399,7 +421,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 	}
-	needsID := t != "ping" && t != "presence" && t != "screen.view" && t != "conv.close"
+	needsID := t != "ping" && t != "presence" && t != "screen.view" && t != "conv.close" && t != "chat.seen"
 	if needsID && id == "" {
 		x.err("", "bad_request")
 		return
@@ -416,6 +438,9 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.ids[id] = true
 	}
 	m, term := get[string](req, "m"), get[string](req, "term")
+	if x.chatRequest(t, id, m, term, req) {
+		return
+	}
 	switch t {
 	case "ping":
 		x.s.Notify.Ping(x.id)
@@ -439,6 +464,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.av = ar.V
 		x.sv = sr.Since
 		x.sendPaused = false
+		x.resumeChat(req)
 		x.catchup()
 		x.mu.Unlock()
 		if p, ok := req["presence"]; ok {
@@ -653,6 +679,7 @@ func (x *connection) publisher() {
 // Subscribe-before-read is provided by the publisher's serialized cursor: any
 // state committed during catch-up is included by this read or the next read.
 func (x *connection) catchup() {
+	x.catchupChat()
 	for _, v := range x.s.State.Catchup(x.epoch, x.av) {
 		x.out.push(v, 1)
 		switch d := v.(type) {

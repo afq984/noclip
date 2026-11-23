@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ const sweepBatch = 128
 
 const expireDeliveries = `UPDATE deliveries SET state='expired',claim=NULL,lease_until=NULL
 	WHERE (msg,recipient) IN (SELECT msg,recipient FROM deliveries
-	WHERE state IN ('queued','claimed') AND expires_at<=? ORDER BY expires_at LIMIT ?) RETURNING msg`
+	WHERE recipient!='owner' AND state IN ('queued','claimed') AND expires_at<=? ORDER BY expires_at LIMIT ?) RETURNING msg`
 const releaseClaims = `UPDATE deliveries SET state='queued',claim=NULL,lease_until=NULL,attempts=attempts+1
 	WHERE (msg,recipient) IN (SELECT msg,recipient FROM deliveries
 	WHERE state='claimed' AND lease_until<=? ORDER BY lease_until LIMIT ?)`
@@ -24,7 +25,11 @@ func maintain(ctx context.Context, db *sql.Conn, now int64) error {
 	if err := finishDeliveries(ctx, db, now, expireDeliveries, now, sweepBatch); err != nil {
 		return err
 	}
-	_, err := db.ExecContext(ctx, releaseClaims, now, sweepBatch)
+	if _, err := db.ExecContext(ctx, releaseClaims, now, sweepBatch); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `UPDATE messages SET question=json_set(question,'$.state','expired')
+		WHERE version>0 AND expires_at<=? AND json_extract(question,'$.state')='open'`, now)
 	return err
 }
 
@@ -46,7 +51,7 @@ func finishDeliveries(ctx context.Context, db *sql.Conn, now int64, query string
 		return err
 	}
 	for _, id := range ids {
-		if _, err = db.ExecContext(ctx, `UPDATE messages SET body=NULL,wiped_at=? WHERE id=? AND body IS NOT NULL`, now, id); err != nil {
+		if _, err = db.ExecContext(ctx, `UPDATE messages SET body=NULL,wiped_at=? WHERE id=? AND version=0 AND body IS NOT NULL`, now, id); err != nil {
 			return err
 		}
 	}
@@ -55,7 +60,19 @@ func finishDeliveries(ctx context.Context, db *sql.Conn, now int64, query string
 
 func (c *Channel) Sweep(ctx context.Context) error {
 	now := c.now().UnixMilli()
-	return c.store.Tx(ctx, func(db *sql.Conn) error { return maintain(ctx, db, now) })
+	var ids []string
+	err := c.store.Tx(ctx, func(db *sql.Conn) error {
+		if err := maintain(ctx, db, now); err != nil {
+			return err
+		}
+		var err error
+		ids, err = c.sweepBlobs(ctx, db, now)
+		return err
+	})
+	if err == nil {
+		c.removeBlobs(ids)
+	}
+	return err
 }
 
 func (c *Channel) Retain(ctx context.Context) error {
@@ -65,13 +82,13 @@ func (c *Channel) Retain(ctx context.Context) error {
 			sql  string
 			args []any
 		}{
-			{`UPDATE messages SET cid=NULL WHERE cid IS NOT NULL AND created_at<=?`, []any{now.Add(-day).UnixMilli()}},
-			{`UPDATE messages SET body=NULL,wiped_at=? WHERE body IS NOT NULL AND id IN
+			{`UPDATE messages SET cid=NULL WHERE version=0 AND cid IS NOT NULL AND created_at<=?`, []any{now.Add(-day).UnixMilli()}},
+			{`UPDATE messages SET body=NULL,wiped_at=? WHERE version=0 AND body IS NOT NULL AND id IN
 				(SELECT msg FROM deliveries WHERE state='read' AND read_at<=?)`,
 				[]any{now.UnixMilli(), now.Add(-time.Duration(c.limits.BodyDays) * day).UnixMilli()}},
-			{`UPDATE messages SET reply_to=NULL WHERE reply_to IN (SELECT id FROM messages WHERE created_at<=?)`, []any{now.Add(-90 * day).UnixMilli()}},
-			{`DELETE FROM deliveries WHERE msg IN (SELECT id FROM messages WHERE created_at<=?)`, []any{now.Add(-90 * day).UnixMilli()}},
-			{`DELETE FROM messages WHERE created_at<=?`, []any{now.Add(-90 * day).UnixMilli()}},
+			{`UPDATE messages SET reply_to=NULL WHERE reply_to IN (SELECT id FROM messages WHERE version=0 AND created_at<=?)`, []any{now.Add(-90 * day).UnixMilli()}},
+			{`DELETE FROM deliveries WHERE msg IN (SELECT id FROM messages WHERE version=0 AND created_at<=?)`, []any{now.Add(-90 * day).UnixMilli()}},
+			{`DELETE FROM messages WHERE version=0 AND created_at<=?`, []any{now.Add(-90 * day).UnixMilli()}},
 			{`DELETE FROM threads WHERE id NOT IN (SELECT thread FROM messages)`, nil},
 		} {
 			if _, err := db.ExecContext(ctx, q.sql, q.args...); err != nil {
@@ -84,6 +101,12 @@ func (c *Channel) Retain(ctx context.Context) error {
 
 func (c *Channel) Gone(ctx context.Context, a hub.AgentRef) error {
 	return c.store.Tx(ctx, func(db *sql.Conn) error {
+		if err := closeQuestions(ctx, db, Principal(a), "agent_gone"); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM chat_switch WHERE machine=? AND terminal=?`, a.M, a.Term); err != nil {
+			return err
+		}
 		if _, err := db.ExecContext(ctx, `DELETE FROM channel_sessions WHERE principal=?`, Principal(a)); err != nil {
 			return err
 		}
@@ -98,9 +121,13 @@ type claimedError struct{ until int64 }
 func (e *claimedError) Error() string { return "message still claimed" }
 
 func unreadQuery(a hub.AgentRef, filter Filter, now int64) (string, []any) {
-	query := ` FROM deliveries JOIN messages ON id=msg WHERE recipient=? AND state IN ('queued','claimed') AND deliveries.expires_at>?`
+	query := ` FROM deliveries JOIN messages ON id=msg WHERE recipient=? AND state IN ('queued','claimed') AND deliveries.expires_at>? AND deleted_at IS NULL`
 	args := []any{Principal(a), now}
-	for _, f := range []struct{ col, value string }{{"thread", filter.Thread}, {"sender", filter.From}, {"id", filter.Msg}} {
+	if filter.Process != nil {
+		query += ` AND (sender!='owner' OR EXISTS (SELECT 1 FROM threads t WHERE t.id=messages.thread AND t.owner_boot=? AND t.owner_pid=? AND t.owner_start=?))`
+		args = append(args, filter.Process.boot, filter.Process.pid, filter.Process.start)
+	}
+	for _, f := range []struct{ col, value string }{{"thread", filter.Thread}, {"sender", filter.From}, {"id", filter.Msg}, {"reply_to", filter.ReplyTo}} {
 		if f.value != "" {
 			query += " AND " + f.col + "=?"
 			args = append(args, f.value)
@@ -118,9 +145,9 @@ func (c *Channel) nextPull(ctx context.Context, a hub.AgentRef, filter Filter) (
 }
 
 func (c *Channel) interruptMessages(ctx context.Context, a hub.AgentRef, filter Filter, seen, pending map[string]bool) ([]agentwire.InterruptMessage, error) {
-	query, args := unreadQuery(a, Filter{}, c.now().UnixMilli())
+	query, args := unreadQuery(a, Filter{Process: filter.Process}, c.now().UnixMilli())
 	query = `SELECT id,sender,sender_label,thread,body_bytes` + query +
-		` AND ((?<>'' AND thread<>?) OR (?<>'' AND sender<>?)) ORDER BY created_at,id`
+		` AND ((?<>'' AND thread<>?) OR (?<>'' AND sender<>?)) ORDER BY created_at,CASE WHEN sender='owner' THEN messages.rowid END,id`
 	rows, err := c.store.DB.QueryContext(ctx, query, append(args, filter.Thread, filter.Thread, filter.From, filter.From)...)
 	if err != nil {
 		return nil, err
@@ -171,10 +198,10 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 			}
 		}
 		query, args := unreadQuery(a, filter, now)
-		query = `SELECT id,thread,seq,sender,sender_label,COALESCE(reply_to,''),auto_reply,created_at,body,body_bytes` + query +
+		query = `SELECT id,thread,seq,sender,sender_label,COALESCE(reply_to,''),auto_reply,created_at,body,body_bytes,question,answer` + query +
 			` AND (state='queued' OR lease_until<=?)`
 		args = append(args, now)
-		query += " ORDER BY created_at,id"
+		query += " ORDER BY created_at,CASE WHEN sender='owner' THEN messages.rowid END,id"
 		if filter.One {
 			query += " LIMIT 1"
 		}
@@ -187,13 +214,24 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 		for rows.Next() {
 			var m Msg
 			var n int
-			if err = rows.Scan(&m.Msg, &m.Thread, &m.Seq, &m.From, &m.FromLabel, &m.ReplyTo, &m.AutoReply, &m.CreatedAt, &m.Body, &n); err != nil {
+			var q, a []byte
+			if err = rows.Scan(&m.Msg, &m.Thread, &m.Seq, &m.From, &m.FromLabel, &m.ReplyTo, &m.AutoReply, &m.CreatedAt, &m.Body, &n, &q, &a); err != nil {
 				return err
 			}
 			if !filter.One && n > budget {
 				out.More = append(out.More, More{Msg: m.Msg, FromLabel: m.FromLabel, From: m.From, Bytes: n})
 				budget = -1
 			} else {
+				if q != nil {
+					if err := json.Unmarshal(q, &m.Question); err != nil {
+						return err
+					}
+				}
+				if a != nil {
+					if err := json.Unmarshal(a, &m.Answer); err != nil {
+						return err
+					}
+				}
 				out.Msgs = append(out.Msgs, m)
 				budget -= n
 			}
@@ -204,7 +242,15 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 		if len(out.Msgs) == 0 {
 			return nil
 		}
-		if waiter != nil && out.Msgs[0].ReplyTo != "" {
+		for i := range out.Msgs {
+			if out.Msgs[i].From == Owner {
+				out.Msgs[i].Files, err = chatFiles(ctx, db, out.Msgs[i].Msg)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if waiter != nil && out.Msgs[0].ReplyTo != "" && out.Msgs[0].From != Owner {
 			// A wait pulls one message. Consume the reply before the Stop hook
 			// or the asynchronous waiter can see it as unread again.
 			id := out.Msgs[0].Msg
@@ -259,7 +305,7 @@ func (c *Channel) wipeReadBodies(ctx context.Context, db *sql.Conn, now int64, i
 		return nil
 	}
 	for _, id := range ids {
-		if _, err := db.ExecContext(ctx, `UPDATE messages SET body=NULL,wiped_at=? WHERE id=?`, now, id); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE messages SET body=NULL,wiped_at=? WHERE id=? AND version=0`, now, id); err != nil {
 			return err
 		}
 	}
@@ -272,7 +318,7 @@ func (c *Channel) AutoReply(ctx context.Context, agent hub.Agent, label string, 
 	recipient := ""
 	err := c.store.Tx(ctx, func(db *sql.Conn) error {
 		rows, err := db.QueryContext(ctx, `SELECT m.id,m.thread,m.sender FROM messages m JOIN deliveries d ON d.msg=m.id
-			WHERE d.recipient=? AND d.state='read' AND d.read_at>=? AND m.awaits_reply=1 AND NOT EXISTS (
+			WHERE d.recipient=? AND d.state='read' AND d.read_at>=? AND m.version=0 AND m.awaits_reply=1 AND NOT EXISTS (
 				SELECT 1 FROM messages r WHERE r.thread=m.thread AND r.sender=? AND r.created_at>=d.read_at
 				AND r.seq>m.seq)`, p, max(lastStop, c.started), p)
 		if err != nil {

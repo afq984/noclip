@@ -36,6 +36,7 @@ import (
 )
 
 type server struct {
+	files        fileCache
 	agentSocket  *agentsock.Server
 	debug        bool
 	transcripts  *conv.Resolver
@@ -100,6 +101,7 @@ func main() {
 	}
 	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc)}
 	s.agentSocket = agentsock.New(s.client.Identity())
+	s.agentSocket.LastText = s.lastText
 	s.agentSocket.FindAskCall = s.findAskCall
 	if err := s.serve(os.Stdin); err != nil {
 		fatal(err)
@@ -116,6 +118,9 @@ func wireError(err error) *proto.Error {
 func (s *server) serve(in io.Reader) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if s.agentSocket != nil {
+		s.wg.Go(func() { s.files.sweep(ctx) })
+	}
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 4096), proto.MaxFrame)
 	for scanner.Scan() {
@@ -235,6 +240,23 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			return
 		}
 		err = s.agentSocket.Serve(ctx, send)
+	case "agentsock.files":
+		var chunk agentwire.FileChunk
+		if err = json.Unmarshal(req.Params, &chunk); err != nil {
+			reply(nil, err)
+			return
+		}
+		path, err := s.files.write(chunk)
+		reply(map[string]string{"path": path}, attachmentCacheError(err))
+		return
+	case "files.delete":
+		var p struct{ Term, Msg string }
+		if err = json.Unmarshal(req.Params, &p); err != nil {
+			reply(nil, err)
+			return
+		}
+		reply(struct{}{}, attachmentCacheError(s.files.delete(p.Term, p.Msg)))
+		return
 	case "agentsock.reply", "agentsock.push":
 		var relay agentwire.Relay
 		if s.agentSocket == nil || json.Unmarshal(req.Params, &relay) != nil {
@@ -319,9 +341,11 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		var p struct {
 			Key    string            `json:"key"`
 			Cursor transcript.Cursor `json:"cursor"`
+			Filter string            `json:"filter"`
 			Budget conv.Budget       `json:"budget"`
 		}
 		if err = json.Unmarshal(req.Params, &p); err == nil {
+			p.Budget.Filter = p.Filter
 			err = s.transcriptResolver().Watch(ctx, p.Key, p.Cursor, nil, send, p.Budget)
 		}
 	case "herdr.watch":

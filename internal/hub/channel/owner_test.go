@@ -1,0 +1,191 @@
+package channel
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+func TestOwnerRetentionAndRebinding(t *testing.T) {
+	c, now, planner, worker, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	p := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(worker), p, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, worker, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("indefinite attachment")
+	upload, err := c.BeginBlob(ctx, "dev_test", agentwire.BlobPut{Name: "data.log", Bytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := c.FinishBlob(ctx, upload, data, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := s.SendOwner(ctx, worker, "dev_test", Send{CID: hub.ID("", 16), Body: "indefinite message", Attachments: []string{file.Blob}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := c.Send(ctx, planner, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "ephemeral message"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Pull(ctx, ref(worker), Filter{Budget: InboxBudget, Process: &p})
+	if err != nil || len(out.Msgs) != 2 {
+		t.Fatalf("pull: %d messages, %v", len(out.Msgs), err)
+	}
+	if n, err := c.Ack(ctx, worker, out.Claim); err != nil || n != 2 {
+		t.Fatalf("ack: %d messages, %v", n, err)
+	}
+	var wiped bool
+	if err := c.store.DB.QueryRowContext(ctx, `SELECT body IS NULL FROM messages WHERE id=?`, ordinary.Msg).Scan(&wiped); err != nil || !wiped {
+		t.Fatalf("agent thread retention: wiped=%t, %v", wiped, err)
+	}
+	outbound, err := c.send(ctx, worker, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	*now = now.Add(100 * day)
+	if err := c.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := c.Message(ctx, sent.Msg)
+	if err != nil || owner.Body == nil || *owner.Body != "indefinite message" || len(owner.Attachments) != 1 ||
+		owner.Delivery.State != "read" {
+		t.Fatalf("owner retention: %+v, %v", owner.Delivery, err)
+	}
+	unseen, err := c.Message(ctx, outbound.Msg)
+	if err != nil || unseen.Delivery.State != "queued" {
+		t.Fatalf("owner unread expired: %+v, %v", unseen.Delivery, err)
+	}
+	if file, err := c.OpenBlob(file.Blob); err != nil {
+		t.Fatal(err)
+	} else {
+		file.Close()
+	}
+	queued, err := s.SendOwner(ctx, worker, "dev_test", Send{CID: hub.ID("", 16), Body: "old process"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ownerProcess{boot: p.boot, pid: p.pid, start: p.start + 1}
+	if err := c.bind(ctx, ref(worker), replacement, "second"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := c.Message(ctx, queued.Msg)
+	if err != nil || failed.Delivery.State != "failed" || failed.Delivery.Reason != "agent_restarted" || failed.Body == nil {
+		t.Fatalf("rebound process delivery: %+v, %v", failed.Delivery, err)
+	}
+	_, err = c.send(ctx, worker, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, replacement)
+	checkCode(t, err, "chat_off")
+
+	deleted, err := c.Delete(ctx, sent.Msg, "")
+	if err != nil || len(deleted) != 1 {
+		t.Fatalf("delete count: %d, %v", len(deleted), err)
+	}
+	tomb, err := c.Message(ctx, sent.Msg)
+	if err != nil || !tomb.Deleted || tomb.Body != nil || len(tomb.Attachments) != 0 {
+		t.Fatal("deleted message was not a tombstone")
+	}
+	blob, err := c.Blob(ctx, file.Blob)
+	if err != nil || blob.State != "deleted" {
+		t.Fatalf("blob deletion state: %s, %v", blob.State, err)
+	}
+}
+
+func TestOwnerReplyWaitsForContinuedStopAndNewPromptClearsRead(t *testing.T) {
+	c, now, _, a, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	who := agentwire.Attribution{Term: a.Term, AgentPID: 5, AgentStart: 10}
+	ctx = context.WithValue(ctx, routeKey{}, agentRoute{bootID: "boot", launcher: "noclip"})
+	id := agentwire.Identity{Who: agentwire.Who{Kind: a.Kind, Label: Label(a)}}
+	hook := func(event, text string, continued bool) hookReply {
+		t.Helper()
+		reply, err := s.hook(ctx, a, who, id, agentwire.Hook{
+			Event: event, Input: agentwire.HookInput{SessionID: "session", LastAssistantMessage: text, StopHookActive: continued},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply.finish(ctx, true)
+		return reply
+	}
+	hook("SessionStart", "", false)
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, a, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	send := func(body string) Message {
+		t.Helper()
+		msg, err := s.SendOwner(ctx, a, "dev_test", Send{CID: hub.ID("", 16), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	read := func() {
+		t.Helper()
+		out, err := c.Pull(ctx, ref(a), Filter{Budget: InboxBudget})
+		if err != nil || len(out.Msgs) != 1 {
+			t.Fatal("fixture read", err)
+		}
+		if _, err := c.Ack(ctx, a, out.Claim); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auto := func() []Message {
+		t.Helper()
+		rows, err := c.list(ctx, " AND m.auto_reply=1 ORDER BY m.rowid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	send("First owner message")
+	read()
+	*now = now.Add(time.Millisecond)
+	last := send("Owner message delivered by the first Stop")
+	if got := hook("Stop", "The intermediate text", false); got.Stdout == "" {
+		t.Fatal("first Stop did not ring the queued message")
+	}
+	if len(auto()) != 0 {
+		t.Fatal("Stop that rings should leave the reply open")
+	}
+	read()
+	if got := hook("Stop", "The continued final answer", true); got.Stdout != "" {
+		t.Fatal("continued Stop rang an already read message")
+	}
+	replies := auto()
+	if len(replies) != 1 || replies[0].ReplyTo != last.Msg || *replies[0].Body != "The continued final answer" {
+		t.Fatal("continued Stop did not tag the newest read")
+	}
+
+	*now = now.Add(time.Millisecond)
+	send("Owner message read in a turn without Stop")
+	read()
+	*now = now.Add(time.Millisecond)
+	hook("UserPromptSubmit", "", false)
+	hook("Stop", "Unrelated text from a different turn", false)
+	if len(auto()) != 1 {
+		t.Fatal("a new user prompt did not clear reads from the interrupted turn")
+	}
+}

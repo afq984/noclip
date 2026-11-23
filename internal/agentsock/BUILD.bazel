@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "ask.go",
         "attribution.go",
+        "chat.go",
         "socket.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentsock",

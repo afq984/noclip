@@ -78,7 +78,7 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" && line != "[approvals]" {
+			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" && line != "[attach]" && line != "[approvals]" {
 				return errors.New("unsupported settings section")
 			}
 			section = strings.Trim(line, "[]")
@@ -168,6 +168,31 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				c.Channel.PerMinute = n
 			case "channel.body_days":
 				c.Channel.BodyDays = min(n, 90)
+			case "attach.image_mib":
+				if n > 10 {
+					return errors.New("image_mib exceeds attachment limit")
+				}
+				c.Channel.Attach.Image = int64(n) << 20
+			case "attach.text_mib":
+				if n > 1 {
+					return errors.New("text_mib exceeds attachment limit")
+				}
+				c.Channel.Attach.Text = int64(n) << 20
+			case "attach.message_mib":
+				if n > 20 {
+					return errors.New("message_mib exceeds attachment limit")
+				}
+				c.Channel.Attach.Message = int64(n) << 20
+			case "attach.store_mib":
+				if n > 2048 {
+					return errors.New("store_mib exceeds attachment limit")
+				}
+				c.Channel.Attach.Store = int64(n) << 20
+			case "attach.per_message":
+				if n > 10 {
+					return errors.New("per_message exceeds attachment limit")
+				}
+				c.Channel.Attach.PerMessage = n
 			case "channel.stop_rings_per_turn":
 				c.Channel.StopRingsPerTurn = n
 			case "limits.queue_expiry_hours":
@@ -345,7 +370,7 @@ func run() error {
 			method, params = request.Method, request.Params
 		case len(args) == 1 && args[0] == "pair":
 			method = "pair"
-		case len(args) == 1 && args[0] == "doctor":
+		case args[0] == "doctor" && (len(args) == 1 || len(args) == 2 && args[1] == "--text"):
 			method = "doctor"
 		case len(args) == 2 && args[0] == "devices" && args[1] == "list":
 			method = "devices.list"
@@ -361,7 +386,17 @@ func run() error {
 		if e != nil {
 			return e
 		}
-		fmt.Println(string(out))
+		if method == "doctor" && len(args) == 2 {
+			var v struct{ Chat channel.Stats }
+			if err := json.Unmarshal(out, &v); err != nil {
+				return err
+			}
+			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
+				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
+				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
+		} else {
+			fmt.Println(string(out))
+		}
 		return nil
 	}
 	if len(args) != 1 {
@@ -417,6 +452,7 @@ func run() error {
 		return e
 	}
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
+	channelService.Headless = *headless
 	var approvalService *approvals.Service
 	registry.IgnoreApprovalSettings = *headless
 	manager.AgentSocket = channelService.Serve
@@ -428,7 +464,7 @@ func run() error {
 		channelService.Approvals = approvalService
 		registry.ExactGone = approvalService.Gone
 		manager.LinkLost = approvalService.LinkLost
-		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, approvalService)
+		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, channelService, approvalService)
 		if e != nil {
 			return e
 		}
@@ -465,8 +501,12 @@ func run() error {
 			}
 			return modes, nil
 		case "doctor":
+			stats, err := agentChannel.Stats(ctx)
+			if err != nil {
+				return nil, err
+			}
 			info := map[string]any{
-				"headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
+				"chat": stats, "headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
 				"coordinatorIntegration": "v2 negotiated; amd64/arm64 selected on target",
 			}
 			if web != nil {
@@ -498,6 +538,20 @@ func run() error {
 	}()
 	workers.Go(func() { manager.Run(bg) })
 	workers.Go(func() { retention(bg, db, agentChannel) })
+	if web != nil {
+		workers.Go(func() {
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				web.handler.RefreshChat(bg)
+				select {
+				case <-bg.Done():
+					return
+				case <-t.C:
+				}
+			}
+		})
+	}
 	if web == nil {
 		<-ctx.Done()
 		return nil
@@ -529,7 +583,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, approvalService *approvals.Service) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -564,7 +618,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if cfg.Assets != "" {
 		handler.Assets = os.DirFS(cfg.Assets)
 	}

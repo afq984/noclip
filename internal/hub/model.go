@@ -89,6 +89,17 @@ type AgentRef struct {
 type Managed struct {
 	By *AgentRef `json:"by,omitempty"`
 }
+type ChatView struct {
+	State    string `json:"state"`
+	Reason   string `json:"reason,omitempty"`
+	Since    int64  `json:"since,omitempty"`
+	IdleWake bool   `json:"idleWake"`
+}
+type ChatQuestion struct {
+	Msg  string `json:"msg"`
+	Text string `json:"text"`
+	At   int64  `json:"at"`
+}
 type Agent struct {
 	Approvals     ApprovalSettings `json:"approvals"`
 	AgentName     string           `json:"-"`
@@ -111,6 +122,11 @@ type Agent struct {
 	TurnStartedAt int64            `json:"turnStartedAt,omitempty"`
 	SettledAt     int64            `json:"settledAt,omitempty"`
 	Conv          *Conv            `json:"conv,omitempty"`
+	Chat          *ChatView        `json:"chat,omitempty"`
+	ChatQuestion  *ChatQuestion    `json:"chatQuestion,omitempty"`
+	ChatPending   []string         `json:"chatPending,omitempty"`
+	UnreadChat    int              `json:"unreadChat,omitempty"`
+	ChatLine      string           `json:"-"`
 	Ask           *Dialog          `json:"ask,omitempty"`
 	Line2         json.RawMessage  `json:"line2,omitempty"`
 	Queued        int              `json:"queued"`

@@ -80,15 +80,24 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 
 func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
-	s, err := Open(dir)
+	if err := PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	v1, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec("DROP TABLE approval_holds; ALTER TABLE asks DROP COLUMN source; ALTER TABLE asks DROP COLUMN input_sha; DROP TABLE channel_sessions; DROP TABLE deliveries; DROP TABLE messages; DROP TABLE threads; DROP TABLE managed_agents; PRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
+	initial, err := schema.ReadFile("migrations/0001_init.sql")
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
-	s, err = Open(dir)
+	if _, err = v1.Exec(string(initial) + "\nPRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

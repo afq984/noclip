@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "notify",
-    srcs = ["notify.go"],
+    srcs = [
+        "chat.go",
+        "notify.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/hub/notify",
     visibility = ["//:__subpackages__"],
     deps = [

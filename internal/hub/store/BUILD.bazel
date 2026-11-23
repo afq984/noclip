@@ -8,6 +8,7 @@ go_library(
         "migrations/0002_managed.sql",
         "migrations/0003_channel.sql",
         "migrations/0004_channel_limits.sql",
+        "migrations/0006_chat.sql",
         "migrations/0005_exact_asks.sql",
         "schema.sql",
     ],

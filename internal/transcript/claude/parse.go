@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const Version = "claude6"
+const Version = "claude7"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -273,7 +273,7 @@ func scalarString(v *t.Value) (string, bool) {
 func result(row, b *t.Value) t.Event {
 	raw := row.Get("toolUseResult")
 	text := t.StripANSI(t.Flatten(b.Get("content")))
-	r := &t.ToolResult{CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 	switch {
 	case raw.Get("status").String() == "async_launched" || raw.Get("isAsync").Bool() || b.Get("isAsync").Bool():
 		r.Status = "running"

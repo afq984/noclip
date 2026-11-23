@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"encoding/json"
 	t "github.com/afq984/noclip/internal/transcript"
 	"regexp"
 	"sort"
@@ -10,7 +11,7 @@ import (
 	"strings"
 )
 
-const Version = "codex4"
+const Version = "codex5"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -81,7 +82,16 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			name := p.Get("name").String()
 			id := t.Pick(p, "call_id", "id")
 			if sub == "custom_tool_call" && name == "exec" {
-				out = []t.Event{{Kind: "call", Call: &t.ToolCall{CallID: id, Name: name, Tool: "other", Quiet: true, Title: t.FirstLine(p.Get("input").String())}}}
+				script := p.Get("input").String()
+				call := &t.ToolCall{CallID: id, Name: name, Tool: "other", Quiet: true, Title: t.FirstLine(script)}
+				if command := codeModeCommand(script); command != "" {
+					if channel := t.ParseChannelCall(command); channel != nil {
+						call.Tool, call.Quiet, call.Title = "exec", false, t.FirstLine(command)
+						call.Command = &t.Clip{Text: command}
+						call.Channel = channel
+					}
+				}
+				out = []t.Event{{Kind: "call", Call: call}}
 				break
 			}
 			arg := p.Get("arguments")
@@ -110,10 +120,12 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			if refused.MatchString(text) {
 				status = "denied"
 			}
-			r := &t.ToolResult{CallID: t.Pick(p, "call_id", "id"), Status: status, Clip: t.Clip{Text: t.StripANSI(text)}, Lines: t.Lines(t.StripANSI(text)), Exit: exit}
+			r := &t.ToolResult{Channel: t.ParseChannelResult(t.StripANSI(text)), CallID: t.Pick(p, "call_id", "id"), Status: status, Clip: t.Clip{Text: t.StripANSI(text)}, Lines: t.Lines(t.StripANSI(text)), Exit: exit}
 			if sub == "custom_tool_call_output" && (p.Get("name").String() == "" || p.Get("name").String() == "exec") {
-				r.More = &t.More{}
-				r.Status = "ok"
+				if r.Channel == nil {
+					r.More = &t.More{}
+					r.Status = "ok"
+				}
 			}
 			out = []t.Event{{Kind: "result", Result: r}}
 		default:
@@ -171,6 +183,11 @@ func Output(v *t.Value) (string, *int) {
 	}
 	wrapped, e := t.Decode([]byte(raw))
 	if e != nil || !wrapped.Has("output") {
+		if strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") {
+			if output := codeModeOutput(wrapped); output != "" {
+				return output, nil
+			}
+		}
 		return raw, nil
 	}
 	text := wrapped.Get("output").String()
@@ -193,7 +210,7 @@ func command(v *t.Value) []t.Event {
 	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
 		s = argv[2]
 	}
-	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "exec_command", Tool: "exec", Title: t.FirstLine(s), Command: &t.Clip{Text: s}}
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "exec_command", Tool: "exec", Title: t.FirstLine(s), Channel: t.ParseChannelCall(s), Command: &t.Clip{Text: s}}
 	parsed := v.Get("parsed_cmd").List()
 	read := len(parsed) > 0
 	for _, x := range parsed {
@@ -216,7 +233,7 @@ func command(v *t.Value) []t.Event {
 		status = "ok"
 	}
 	text := t.StripANSI(v.Get("aggregated_output").String())
-	r := &t.ToolResult{CallID: c.CallID, Status: status, Exit: exit, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: c.CallID, Status: status, Exit: exit, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 	return []t.Event{{Kind: "call", Call: c}, {Kind: "result", Result: r}}
 }
 func fileChange(v *t.Value) []t.Event {
@@ -354,4 +371,33 @@ func extension(v *t.Value) []t.Event {
 	}
 	text := strings.Join(results, "\n\n")
 	return []t.Event{{Kind: "call", Call: c}, {Kind: "result", Result: &t.ToolResult{CallID: c.CallID, Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}}}
+}
+
+func codeModeCommand(script string) string {
+	const call = "tools.exec_command("
+	_, body, ok := strings.Cut(script, call)
+	if !ok {
+		return ""
+	}
+	var args struct{ Cmd string }
+	if json.NewDecoder(strings.NewReader(body)).Decode(&args) != nil {
+		return ""
+	}
+	return args.Cmd
+}
+
+func codeModeOutput(value *t.Value) string {
+	for _, key := range []string{"stdout", "text", "content"} {
+		if out := value.Get(key); out != nil {
+			if text := out.String(); text != "" {
+				if inner, err := t.Decode([]byte(text)); err == nil {
+					if nested := inner.Get("output").String(); nested != "" {
+						return nested
+					}
+				}
+				return text
+			}
+		}
+	}
+	return ""
 }

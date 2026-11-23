@@ -14,18 +14,19 @@ type EventID struct {
 	N   int
 }
 type Event struct {
-	ID       EventID
-	TS       time.Time
-	Kind     Kind
-	User     *UserMsg
-	Text     *Text
-	Thinking *Thinking
-	Call     *ToolCall
-	Result   *ToolResult
-	Task     *TaskUpdate
-	Notice   *Notice
-	Boundary *Boundary
-	Unknown  *Unknown
+	ChannelOnly bool
+	ID          EventID
+	TS          time.Time
+	Kind        Kind
+	User        *UserMsg
+	Text        *Text
+	Thinking    *Thinking
+	Call        *ToolCall
+	Result      *ToolResult
+	Task        *TaskUpdate
+	Notice      *Notice
+	Boundary    *Boundary
+	Unknown     *Unknown
 }
 type Clip struct {
 	Text string `json:"text"`
@@ -53,23 +54,24 @@ type Thinking struct {
 	Ms     int  `json:"ms,omitempty"`
 }
 type ToolCall struct {
-	CallID     string     `json:"callId"`
-	Name       string     `json:"name"`
-	Tool       string     `json:"tool"`
-	Title      string     `json:"title"`
-	Path       string     `json:"path,omitempty"`
-	To         string     `json:"to,omitempty"`
-	Command    *Clip      `json:"command,omitempty"`
-	Range      *[2]int    `json:"range,omitempty"`
-	Query      string     `json:"query,omitempty"`
-	Where      string     `json:"where,omitempty"`
-	URL        string     `json:"url,omitempty"`
-	Diff       *Diff      `json:"diff,omitempty"`
-	ReplaceAll bool       `json:"replaceAll,omitempty"`
-	Agent      *AgentRef  `json:"agent,omitempty"`
-	Questions  []Question `json:"questions,omitempty"`
-	Plan       []PlanItem `json:"plan,omitempty"`
-	Quiet      bool       `json:"quiet,omitempty"`
+	Channel    *ChannelCall `json:"channel,omitempty"`
+	CallID     string       `json:"callId"`
+	Name       string       `json:"name"`
+	Tool       string       `json:"tool"`
+	Title      string       `json:"title"`
+	Path       string       `json:"path,omitempty"`
+	To         string       `json:"to,omitempty"`
+	Command    *Clip        `json:"command,omitempty"`
+	Range      *[2]int      `json:"range,omitempty"`
+	Query      string       `json:"query,omitempty"`
+	Where      string       `json:"where,omitempty"`
+	URL        string       `json:"url,omitempty"`
+	Diff       *Diff        `json:"diff,omitempty"`
+	ReplaceAll bool         `json:"replaceAll,omitempty"`
+	Agent      *AgentRef    `json:"agent,omitempty"`
+	Questions  []Question   `json:"questions,omitempty"`
+	Plan       []PlanItem   `json:"plan,omitempty"`
+	Quiet      bool         `json:"quiet,omitempty"`
 }
 type AgentRef struct {
 	Type   string `json:"type,omitempty"`
@@ -91,8 +93,9 @@ type PlanItem struct {
 	Status string `json:"status"`
 }
 type ToolResult struct {
-	CallID string `json:"callId"`
-	Status string `json:"status"`
+	Channel *ChannelResult `json:"channel,omitempty"`
+	CallID  string         `json:"callId"`
+	Status  string         `json:"status"`
 	Clip
 	Lines   int     `json:"lines"`
 	Exit    *int    `json:"exit,omitempty"`
@@ -178,6 +181,16 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	m["kind"], _ = json.Marshal(e.Kind)
+	if e.ChannelOnly {
+		switch e.Kind {
+		case "call":
+			delete(m, "tool")
+			delete(m, "title")
+		case "result":
+			delete(m, "text")
+			delete(m, "lines")
+		}
+	}
 	if !e.TS.IsZero() {
 		m["ts"], _ = json.Marshal(e.TS)
 	}

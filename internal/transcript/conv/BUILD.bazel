@@ -4,6 +4,7 @@ go_library(
     name = "conv",
     srcs = [
         "budget.go",
+        "chat.go",
         "fetch.go",
         "follow.go",
         "locate.go",

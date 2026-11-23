@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -107,7 +108,7 @@ func (r *Registry) All() []hub.Agent { r.mu.Lock(); defer r.mu.Unlock(); return 
 func (r *Registry) all() []hub.Agent {
 	out := make([]hub.Agent, 0, len(r.agents))
 	for _, a := range r.agents {
-		out = append(out, a)
+		out = append(out, chatLine(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return key(out[i].M, out[i].Term) < key(out[j].M, out[j].Term) })
 	return out
@@ -196,6 +197,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			a.SettledAt = now
 		}
 	}
+	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = old.Chat, old.UnreadChat, old.ChatQuestion, old.ChatPending, old.ChatLine
 	a.Approvals = old.Approvals
 	if r.IgnoreApprovalSettings {
 		a.Approvals = hub.ApprovalSettings{}
@@ -426,7 +428,7 @@ func (r *Registry) SetQueued(m, t string, n int) {
 	}
 	a.Queued = n
 	r.agents[k] = a
-	r.publish(Delta{Upsert: []hub.Agent{a}})
+	r.publish(Delta{Upsert: []hub.Agent{chatLine(a)}})
 }
 func (r *Registry) Answered(m, t, dialog, by, label string, typed ...bool) {
 	r.mu.Lock()
@@ -562,7 +564,7 @@ func (r *Registry) emitAgent(a hub.Agent, urgent bool) {
 	if urgent || time.Since(r.lastMetadata[k]) >= time.Second {
 		delete(r.pending, k)
 		r.lastMetadata[k] = time.Now()
-		r.publish(Delta{Upsert: []hub.Agent{a}})
+		r.publish(Delta{Upsert: []hub.Agent{chatLine(a)}})
 	} else {
 		r.pending[k] = true
 	}
@@ -671,4 +673,32 @@ func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func (r *Registry) SetChat(m, t string, view hub.ChatView, unread int, question *hub.ChatQuestion, pending []string, firstLine string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(m, t)
+	a, ok := r.agents[k]
+	if !ok {
+		return
+	}
+	if a.Chat != nil && *a.Chat == view && a.UnreadChat == unread &&
+		equalChatQuestion(a.ChatQuestion, question) && slices.Equal(a.ChatPending, pending) && a.ChatLine == firstLine {
+		return
+	}
+	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = &view, unread, question, pending, firstLine
+	r.agents[k] = a
+	r.emitAgent(a, true)
+}
+
+func equalChatQuestion(a, b *hub.ChatQuestion) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func chatLine(a hub.Agent) hub.Agent {
+	if a.UnreadChat != 0 {
+		a.Line2, _ = json.Marshal(map[string]string{"src": "chat", "text": a.ChatLine})
+	}
+	return a
 }

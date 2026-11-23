@@ -36,12 +36,14 @@ func Refuse(code string) *Refusal {
 }
 
 type Send struct {
-	CID         string `json:"cid,omitempty"`
-	To          string `json:"to,omitempty"`
-	Thread      string `json:"thread,omitempty"`
-	ReplyTo     string `json:"replyTo,omitempty"`
-	Body        string `json:"body"`
-	AwaitsReply bool   `json:"awaitsReply"`
+	CID         string        `json:"cid,omitempty"`
+	To          string        `json:"to,omitempty"`
+	Thread      string        `json:"thread,omitempty"`
+	ReplyTo     string        `json:"replyTo,omitempty"`
+	Body        string        `json:"body"`
+	AwaitsReply bool          `json:"awaitsReply"`
+	Attachments []string      `json:"attachments,omitempty"`
+	Question    *ChatQuestion `json:"question,omitempty"`
 }
 
 type Sent struct {
@@ -50,18 +52,23 @@ type Sent struct {
 	Thread string `json:"thread"`
 	Seq    int64  `json:"seq"`
 	Dup    bool   `json:"dup"`
+	Owner  bool   `json:"owner,omitempty"`
+	Files  []File `json:"files,omitempty"`
 }
 
 type Msg struct {
-	Msg       string `json:"msg"`
-	Thread    string `json:"thread"`
-	Seq       int64  `json:"seq"`
-	From      string `json:"from"`
-	FromLabel string `json:"fromLabel"`
-	ReplyTo   string `json:"replyTo,omitempty"`
-	AutoReply bool   `json:"autoReply"`
-	CreatedAt int64  `json:"createdAt"`
-	Body      string `json:"body"`
+	Msg       string        `json:"msg"`
+	Thread    string        `json:"thread"`
+	Seq       int64         `json:"seq"`
+	From      string        `json:"from"`
+	FromLabel string        `json:"fromLabel"`
+	ReplyTo   string        `json:"replyTo,omitempty"`
+	AutoReply bool          `json:"autoReply"`
+	CreatedAt int64         `json:"createdAt"`
+	Body      string        `json:"body"`
+	Files     []File        `json:"files,omitempty"`
+	Question  *ChatQuestion `json:"question,omitempty"`
+	Answer    *ChatAnswer   `json:"answer,omitempty"`
 }
 
 type More struct {
@@ -171,15 +178,17 @@ type Event struct {
 	Conn uint64      `json:"conn"`
 	Who  Attribution `json:"who,omitempty"`
 	Request
-	BodyBytes *int      `json:"bodyBytes,omitempty"`
-	ReqSHA    *[32]byte `json:"reqSha,omitempty"`
+	BodyBytes    *int      `json:"bodyBytes,omitempty"`
+	ReqSHA       *[32]byte `json:"reqSha,omitempty"`
+	RedactedBlob bool      `json:"redactedBlob,omitempty"`
 }
 
 type Relay struct {
 	Conn uint64 `json:"conn"`
 	Frame
-	Close bool `json:"close,omitempty"`
-	Hold  bool `json:"hold,omitempty"`
+	Close bool       `json:"close,omitempty"`
+	Hold  bool       `json:"hold,omitempty"`
+	File  *FileChunk `json:"-"`
 }
 
 type Hello struct {
@@ -197,6 +206,8 @@ type Identity struct {
 	Who       Who         `json:"who"`
 	ManagedBy *Principal  `json:"managedBy,omitempty"`
 	Manages   []Principal `json:"manages"`
+	Chat      string      `json:"chat,omitempty"`
+	Mode      string      `json:"mode,omitempty"`
 }
 
 type Who struct {
@@ -217,8 +228,9 @@ type HookInput struct {
 }
 
 type Hook struct {
-	Event string    `json:"event"`
-	Input HookInput `json:"input"`
+	Event    string    `json:"event"`
+	Input    HookInput `json:"input"`
+	LastText *LastText `json:"lastText,omitempty"`
 }
 
 type Wake struct {
@@ -234,6 +246,7 @@ type Wait struct {
 	Thread    string `json:"thread,omitempty"`
 	From      string `json:"from,omitempty"`
 	TimeoutMS int64  `json:"timeoutMs"`
+	Question  string `json:"question,omitempty"`
 }
 
 func Launcher() string {

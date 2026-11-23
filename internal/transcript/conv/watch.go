@@ -118,6 +118,10 @@ func (r Resolver) Watch(ctx context.Context, key string, c transcript.Cursor, cl
 					return e
 				}
 			}
+			reply.Filter = b.Filter
+			if b.Filter == "chat" && reply.Liveness.State == "none" {
+				reply.Liveness.State = "missing"
+			}
 			meta, _ := json.Marshal(struct {
 				L Liveness
 				A map[string]AgentInfo

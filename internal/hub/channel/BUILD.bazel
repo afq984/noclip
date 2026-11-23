@@ -3,8 +3,11 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "channel",
     srcs = [
+        "blobs.go",
         "channel.go",
         "delivery.go",
+        "history.go",
+        "owner.go",
         "service.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/channel",
@@ -14,13 +17,17 @@ go_library(
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/approvals",
+        "//internal/hub/blob",
         "//internal/hub/store",
     ],
 )
 
 go_test(
     name = "channel_test",
-    srcs = ["channel_test.go"],
+    srcs = [
+        "channel_test.go",
+        "owner_test.go",
+    ],
     embed = [":channel"],
     deps = [
         "//internal/agentwire",

@@ -314,3 +314,19 @@ func (r Resolver) Service(l Located) Service {
 	}
 	return s
 }
+
+// ForStop locates the attributed process's transcript without consulting its pane.
+func (r Resolver) ForStop(kind, id string, pid int) Located {
+	key := kind + "/" + id
+	if _, err := transcript.ParseKey(key); err != nil {
+		return Located{}
+	}
+	if kind == "codex" {
+		home, proc := r.roots()
+		path, got := codex.FD(home, proc, pid)
+		if path != "" && (got == key || strings.HasPrefix(got, key+"_")) {
+			return Located{Path: path, Key: got}
+		}
+	}
+	return r.ByKey(key)
+}

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
+	"strings"
+	"time"
 )
 
 func (s *server) transcriptResolver() conv.Resolver {
@@ -88,6 +91,7 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 		var p struct {
 			Key    string             `json:"key"`
 			Mode   string             `json:"mode"`
+			Filter string             `json:"filter"`
 			Cursor *transcript.Cursor `json:"cursor"`
 			Before *transcript.Pos    `json:"before"`
 			Budget conv.Budget        `json:"budget"`
@@ -98,16 +102,27 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 		if _, e := transcript.ParseKey(p.Key); e != nil {
 			return nil, e
 		}
+		if p.Filter != "" && p.Filter != "all" && p.Filter != "chat" {
+			return nil, fmt.Errorf("invalid transcript filter")
+		}
+		p.Budget.Filter = p.Filter
 		loc, _ := r.Lookup(ctx, p.Key)
 		svc := r.Service(loc)
 		if svc.Path == "" {
+			if p.Filter == "chat" && (svc.Liveness.State == "none" || svc.Liveness.State == "pending") {
+				svc.Liveness.State = "missing"
+			}
 			if p.Mode == "since" && p.Cursor != nil {
-				return svc.Empty(*p.Cursor), nil
+				out := svc.Empty(*p.Cursor)
+				out.Filter = p.Filter
+				return out, nil
 			}
 			if p.Mode == "tail" {
 				header, _ := svc.Header()
 				c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV, RV: header.RV}
-				return svc.Empty(c), nil
+				out := svc.Empty(c)
+				out.Filter = p.Filter
+				return out, nil
 			}
 			return nil, fmt.Errorf("transcript unavailable")
 		}
@@ -145,4 +160,31 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 		return r.Service(loc).Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
 	}
 	return nil, fmt.Errorf("unknown transcript method")
+}
+
+func (s *server) lastText(ctx context.Context, who agentwire.Attribution, session, body string) *agentwire.LastText {
+	if ctx.Err() != nil || session == "" {
+		return nil
+	}
+	r := s.transcriptResolver()
+	deadline := time.NewTimer(175 * time.Millisecond)
+	defer deadline.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		loc := r.ForStop(who.Kind, session, who.AgentPID)
+		if loc.Path != "" && strings.HasPrefix(loc.Key, who.Kind+"/") {
+			event, err := r.Service(loc).LastText(body)
+			if err == nil && event != "" {
+				return &agentwire.LastText{Key: loc.Key, Event: event}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-deadline.C:
+			return nil
+		case <-ticker.C:
+		}
+	}
 }

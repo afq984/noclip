@@ -4,6 +4,7 @@ go_library(
     name = "agentwire",
     srcs = [
         "ask.go",
+        "chat.go",
         "wire.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentwire",

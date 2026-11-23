@@ -141,10 +141,11 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v > 5 {
+	const latest = 6
+	if v > latest {
 		return errors.New("database schema is newer than this hub")
 	}
-	if v == 5 {
+	if v == latest {
 		return nil
 	}
 	backup := filepath.Join(s.dir, "hub.db.pre-"+strconv.Itoa(v))
@@ -160,8 +161,8 @@ func (s *Store) migrate() error {
 		}
 	}
 	return s.Tx(context.Background(), func(c *sql.Conn) error {
-		for next := v + 1; next <= 5; next++ {
-			name := map[int]string{1: "migrations/0001_init.sql", 2: "migrations/0002_managed.sql", 3: "migrations/0003_channel.sql", 4: "migrations/0004_channel_limits.sql", 5: "migrations/0005_exact_asks.sql"}[next]
+		for next := v + 1; next <= latest; next++ {
+			name := map[int]string{1: "migrations/0001_init.sql", 2: "migrations/0002_managed.sql", 3: "migrations/0003_channel.sql", 4: "migrations/0004_channel_limits.sql", 5: "migrations/0005_exact_asks.sql", 6: "migrations/0006_chat.sql"}[next]
 			b, err := schema.ReadFile(name)
 			if err != nil {
 				return err
@@ -217,3 +218,12 @@ func (s *Store) Retain(ctx context.Context, now time.Time) error {
 	s.Checkpoint()
 	return nil
 }
+
+func (s *Store) ChatCheckpoint() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastCheckpoint = time.Now()
+	s.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+}
+
+func (s *Store) BlobDir() string { return filepath.Join(s.dir, "blobs") }

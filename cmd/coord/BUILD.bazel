@@ -4,6 +4,7 @@ go_library(
     name = "coord_lib",
     srcs = [
         "ask.go",
+        "files.go",
         "main.go",
         "screen.go",
         "summaries.go",
@@ -30,6 +31,7 @@ go_library(
         "//internal/transcript/codex",
         "//internal/transcript/conv",
         "//internal/transcript/jsonl",
+        "@org_golang_x_sys//unix",
     ],
 )
 

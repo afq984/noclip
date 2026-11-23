@@ -69,7 +69,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		return t.write(text.String())
 	}
 	if len(args) < 2 {
-		return t.usage("msg send|reply|wait|inbox|show")
+		return t.usage("msg send|reply|ask|wait|inbox|show")
 	}
 	opts, err := parse(args[2:], args[1])
 	if err != nil {
@@ -77,12 +77,12 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	}
 	t.json = opts.json
 	switch args[1] {
-	case "send", "reply":
+	case "send", "reply", "ask":
 		return t.send(ctx, args[1], opts)
 	case "inbox", "show", "wait":
 		return t.pull(ctx, args[1], opts)
 	}
-	return t.usage("msg send|reply|wait|inbox|show")
+	return t.usage("msg send|reply|ask|wait|inbox|show")
 }
 
 func connectIdentity(ctx context.Context, out *agentwire.Identity) (*client, error) {
@@ -95,6 +95,10 @@ type options struct {
 	timeout                      time.Duration
 	timeoutArg                   string
 	args                         []string
+	files                        []string
+	options                      []agentwire.ChatOption
+	multi                        bool
+	question                     string
 }
 
 func parse(args []string, command string) (options, error) {
@@ -103,9 +107,9 @@ func parse(args []string, command string) (options, error) {
 	switch command {
 	case "send":
 		flags = map[string]*string{"--to": &o.to, "--thread": &o.thread, "--reply-to": &o.reply, "--cid": &o.cid}
-	case "reply":
+	case "reply", "ask":
 	case "wait":
-		flags = map[string]*string{"--thread": &o.thread, "--from": &o.from}
+		flags = map[string]*string{"--thread": &o.thread, "--from": &o.from, "--question": &o.question}
 	case "inbox", "show":
 	default:
 		return o, errors.New("unknown msg command")
@@ -122,24 +126,29 @@ func parse(args []string, command string) (options, error) {
 			continue
 		}
 		name, val, inline := strings.Cut(arg, "=")
-		if seen[name] {
+		repeated := name == "--attach" || name == "--option" || name == "--hint"
+		if seen[name] && !repeated {
 			return o, fmt.Errorf("duplicate option %s", name)
 		}
 		seen[name] = true
-		if name == "--json" || name == "--wait" && (command == "send" || command == "reply") {
+		if name == "--json" || name == "--wait" && (command == "send" || command == "reply" || command == "ask") || name == "--multi" && command == "ask" {
 			if inline {
 				return o, fmt.Errorf("invalid option %s", arg)
 			}
 			if name == "--json" {
 				o.json = true
+			} else if name == "--multi" {
+				o.multi = true
 			} else {
 				o.wait = true
 			}
 			continue
 		}
 		dest := flags[name]
-		duration := name == "--timeout" && (command == "send" || command == "reply" || command == "wait")
-		if dest == nil && !duration {
+		duration := name == "--timeout" && (command == "send" || command == "reply" || command == "wait" || command == "ask")
+		attachment := name == "--attach" && (command == "send" || command == "reply")
+		option := command == "ask" && (name == "--option" || name == "--hint")
+		if dest == nil && !duration && !attachment && !option {
 			return o, fmt.Errorf("unknown option %s", name)
 		}
 		if !inline {
@@ -158,7 +167,19 @@ func parse(args []string, command string) (options, error) {
 		} else if val == "" {
 			return o, fmt.Errorf("missing value for %s", name)
 		} else {
-			*dest = val
+			switch {
+			case attachment:
+				o.files = append(o.files, val)
+			case option && name == "--option":
+				o.options = append(o.options, agentwire.ChatOption{Label: val})
+			case option:
+				if len(o.options) == 0 || o.options[len(o.options)-1].Hint != "" {
+					return o, errors.New("--hint needs an option")
+				}
+				o.options[len(o.options)-1].Hint = val
+			default:
+				*dest = val
+			}
 		}
 	}
 	return o, nil
@@ -171,7 +192,12 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 		}
 		o.reply = o.args[0]
 		o.args = o.args[1:]
-	} else if len(o.args) != 1 || o.to == "" || o.thread != "" && o.reply != "" {
+	} else if command == "ask" {
+		if len(o.args) != 1 {
+			return t.usage("msg ask [--option LABEL [--hint TEXT]] [--multi] [--wait] QUESTION")
+		}
+		o.to = "owner"
+	} else if len(o.args) != 1 || o.to == "" && o.thread == "" || o.thread != "" && o.reply != "" {
 		return t.usage("msg send --to ADDR [--thread T | --reply-to M] [--wait] [--timeout D] [--cid C] TEXT")
 	}
 	body := o.args[0]
@@ -195,8 +221,18 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 		return t.usage("cid must contain 16 to 64 bytes")
 	}
 	req := agentwire.Send{CID: o.cid, To: o.to, Thread: o.thread, ReplyTo: o.reply, Body: body, AwaitsReply: o.wait}
+	op := "send"
+	if command == "ask" {
+		op = "ask"
+		req.Question = &agentwire.ChatQuestion{Options: o.options, Multi: o.multi}
+	}
+	files, err := uploadFiles(ctx, o.files)
+	if err != nil {
+		return t.failure(err, o.thread, "")
+	}
+	req.Attachments = files
 	var sent agentwire.Sent
-	if err := call(ctx, false, "send", req, &sent); err != nil {
+	if err := call(ctx, false, op, req, &sent); err != nil {
 		hint := o.cid
 		if command == "reply" {
 			hint = ""
@@ -207,7 +243,13 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 		return t.writeJSON(sent)
 	}
 	if !t.json {
-		if code := t.write(fmt.Sprintf("sent %s in thread %s\n", sent.Msg, sent.Thread)); code != 0 {
+		verb, target := "sent", ""
+		if command == "ask" {
+			verb = "asked"
+		} else if sent.Owner {
+			target = " to the owner"
+		}
+		if code := t.write(fmt.Sprintf("%s %s%s in thread %s\n", verb, sent.Msg, target, sent.Thread)); code != 0 {
 			return code
 		}
 	}
@@ -215,6 +257,9 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 		return 0
 	}
 	o.thread, o.from = sent.Thread, sent.To
+	if sent.Owner && o.wait {
+		o.question = sent.Msg
+	}
 	o.args = nil
 	return t.pull(ctx, "wait", o)
 }
@@ -264,7 +309,7 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 			if time.Until(deadline) <= 0 {
 				return agentwire.Refuse("hub_unreachable")
 			}
-			err = c.call(op, agentwire.Wait{Thread: o.thread, From: o.from, TimeoutMS: max(1, time.Until(deadline).Milliseconds())}, &response)
+			err = c.call(op, agentwire.Wait{Thread: o.thread, From: o.from, TimeoutMS: max(1, time.Until(deadline).Milliseconds()), Question: o.question}, &response)
 			if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return agentwire.Refuse("timeout")
 			}
@@ -288,9 +333,10 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 			response.More = []agentwire.More{}
 		}
 		result = t.writeJSON(struct {
-			Messages []agentwire.Msg  `json:"messages"`
-			More     []agentwire.More `json:"more"`
-		}{response.Msgs, response.More})
+			Messages []agentwire.Msg       `json:"messages"`
+			More     []agentwire.More      `json:"more"`
+			Answer   *agentwire.ChatAnswer `json:"answer,omitempty"`
+		}{response.Msgs, response.More, firstAnswer(response.Msgs)})
 	} else {
 		result = t.write(t.frames(response))
 	}
@@ -306,7 +352,7 @@ func (t terminal) pull(ctx context.Context, op string, o options) int {
 func (t terminal) interrupted(o options, interruption *agentwire.Interrupted) int {
 	cmd := commandWord(t.launcher) + " msg wait"
 	for _, flag := range []struct{ key, value string }{
-		{"--thread", o.thread}, {"--from", o.from}, {"--timeout", o.timeoutArg},
+		{"--thread", o.thread}, {"--from", o.from}, {"--timeout", o.timeoutArg}, {"--question", o.question},
 	} {
 		if flag.value != "" {
 			cmd += " " + flag.key + " " + commandWord(flag.value)
@@ -371,6 +417,16 @@ func (t terminal) frames(response agentwire.Pull) string {
 		}
 		fmt.Fprintf(&out, "[noclip] message %s %s · thread %s · %s\n", m.Msg, agentwire.SenderHeader(m.FromLabel, m.From), m.Thread, time.UnixMilli(m.CreatedAt).UTC().Format("15:04:05Z"))
 		fmt.Fprintf(&out, "[noclip] reply with: %s msg reply %s \"<text>\"\n", t.launcher, m.Msg)
+		if m.Answer != nil && m.From == "owner" {
+			fmt.Fprintf(&out, "[noclip] answer from the owner (paired device) to %s\n", m.Answer.To)
+		}
+		for _, file := range m.Files {
+			dimensions := ""
+			if file.Width > 0 {
+				dimensions = fmt.Sprintf(", %d×%d", file.Width, file.Height)
+			}
+			fmt.Fprintf(&out, "[noclip] file: %s (%s%s, %d KB)\n", file.Path, file.Media, dimensions, (file.Bytes+1023)/1024)
+		}
 		for line := range strings.SplitSeq(m.Body, "\n") {
 			fmt.Fprintf(&out, "│ %s\n", line)
 		}
@@ -418,7 +474,7 @@ func (t terminal) failure(err error, thread, cid string) int {
 	switch failure.Code {
 	case "internal":
 		code = 1
-	case "bad_body", "too_large", "bad_request":
+	case "bad_body", "too_large", "bad_request", "bad_attachment", "too_many_files", "bad_type":
 		code = 2
 	case "timeout":
 		code = 4

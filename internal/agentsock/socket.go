@@ -22,6 +22,7 @@ import (
 )
 
 type Server struct {
+	LastText    func(context.Context, agentwire.Attribution, string, string) *agentwire.LastText
 	FindAskCall FindAskCall
 	client      herdrsock.Identity
 	mu          sync.Mutex
@@ -40,6 +41,10 @@ const (
 )
 
 type peerConn struct {
+	beginUpload *agentwire.BlobPut
+	uploads     map[string]*upload
+	hello       bool
+	chat        bool
 	*net.UnixConn
 	mu      sync.Mutex
 	pending uint64
@@ -279,6 +284,8 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			return
 		}
 		conn.pending = req.ID
+		conn.hello = req.Op == "hello"
+		chat := conn.chat
 		if req.Op == "wait" || req.Op == "show" || req.Op == "doorbell.wait" || req.Op == "subscribe" || req.Op == "ask.open" {
 			conn.SetReadDeadline(time.Time{})
 		} else {
@@ -287,7 +294,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 		conn.mu.Unlock()
 		event := agentwire.Event{Type: "call", Conn: id, Who: who, Request: req}
 		switch req.Op {
-		case "send":
+		case "send", "ask":
 			var p agentwire.Send
 			if json.Unmarshal(req.Params, &p) != nil {
 				_ = s.Reply(agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("bad_request")}})
@@ -305,7 +312,22 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			event.BodyBytes = &rawBytes
 			p.CID = cid
 			p.Body = redact.Text(p.Body)
+			if p.Question != nil {
+				for i := range p.Question.Options {
+					p.Question.Options[i].Label = redact.Text(p.Question.Options[i].Label)
+					p.Question.Options[i].Hint = redact.Text(p.Question.Options[i].Hint)
+				}
+			}
 			event.Params, _ = json.Marshal(p)
+		case "blob.put", "blob.data":
+			relay, err := s.chatUpload(conn, &event)
+			if !relay {
+				_ = s.Reply(agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: err, OK: []byte("{}")}})
+				if !scanner.Scan() {
+					return
+				}
+				continue
+			}
 		case "ask.open":
 			var p agentwire.AskRequest
 			if json.Unmarshal(req.Params, &p) != nil {
@@ -354,6 +376,11 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
 			default:
 				p.Input.LastAssistantMessage = ""
+			}
+			if p.Event == "Stop" && chat && p.Input.LastAssistantMessage != "" && s.LastText != nil {
+				p.LastText = s.LastText(ctx, who, p.Input.SessionID, p.Input.LastAssistantMessage)
+			} else {
+				p.LastText = nil
 			}
 			event.Params, _ = json.Marshal(p)
 		}
@@ -414,6 +441,11 @@ func (s *Server) Reply(relay agentwire.Relay) error {
 		return err
 	}
 	if relay.ID != 0 {
+		if conn.hello && relay.Err == nil {
+			var identity agentwire.Identity
+			conn.chat = json.Unmarshal(relay.OK, &identity) == nil && identity.Chat == "on"
+		}
+		conn.rememberUpload(relay.Frame)
 		conn.pending = 0
 		if relay.Hold {
 			conn.SetReadDeadline(time.Time{})
