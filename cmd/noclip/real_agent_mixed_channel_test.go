@@ -551,6 +551,10 @@ func mixedPromptAim(t *testing.T) {
 	})
 	f.launch(t, "planner", planner)
 	realPrompt(t, f.builder, prompt)
+	realWait(t, "owner aim prompt reached the gated model request", func() bool {
+		rs := stub.snapshot()
+		return len(rs) == 1 && rs[0].promptCount(prompt) == 1
+	})
 	p := f.phone(t)
 	path, key := codexRollout(t, f.builder, p)
 	last := phonePromptByKey(t, p, key)
