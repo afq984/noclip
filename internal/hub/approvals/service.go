@@ -107,9 +107,6 @@ func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold
 
 func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution, open agentwire.AskOpen, conn uint64, write WriteFrame) (agentwire.AskMode, func(bool), error) {
 	mode := agentwire.AskMode{Mode: "observe"}
-	if open.Clipped {
-		return mode, nil, nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
@@ -123,6 +120,9 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 		if s.bound(ctx, ref, boot, who) {
 			until = time.Now().Add(s.duration)
 		}
+	}
+	if open.Clipped {
+		until = time.Time{}
 	}
 	id, err := s.registry.OpenExact(ctx, ref, open, until)
 	if err != nil || id == "" || until.IsZero() {

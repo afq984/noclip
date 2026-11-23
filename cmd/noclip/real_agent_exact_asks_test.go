@@ -39,7 +39,8 @@ func TestRealExactAsks(t *testing.T) {
 		name string
 		run  func(*testing.T)
 	}{
-		{"A1", exactObserveClaude},
+		{"A1/exact-preview", exactObserveClaude},
+		{"A1/repeated-observation", exactObserveClaudeTwice},
 		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
 		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
 		{"A2/device-release", func(t *testing.T) { exactHoldClaude(t, "device") }},
@@ -258,6 +259,61 @@ func exactObserveClaude(t *testing.T) {
 		t.Fatalf("observed approval outcome=%s", outcome)
 	}
 	realWait(t, "tool executed", func() bool { return strings.Contains(string(stub.results()["toolu_exact"]), exactSentinel) })
+}
+
+// Exercise the live conflict path with two genuine observe hooks.
+func exactObserveClaudeTwice(t *testing.T) {
+	f := approvalFixture(t, "")
+	settingsPath := f.config + "/settings.json"
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	var hooks map[string][]struct {
+		Hooks []map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(settings["hooks"], &hooks); err != nil {
+		t.Fatal(err)
+	}
+	groups := hooks["PermissionRequest"]
+	if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+		t.Fatal("expected one installed permission hook")
+	}
+	original := groups[0].Hooks[0]
+	duplicate := f.launcher + "-duplicate"
+	if err := os.Symlink(f.launcher, duplicate); err != nil {
+		t.Fatal(err)
+	}
+	groups[0].Hooks = append(groups[0].Hooks, map[string]any{
+		"type": original["type"], "command": duplicate, "args": original["args"], "timeout": original["timeout"],
+	})
+	settings["hooks"], _ = json.Marshal(hooks)
+	write(t, settingsPath, []byte(mustJSON(settings)), 0600)
+
+	keys := assertApprovalKeys(t, f)
+	stub := newScenarioStub(t, bashReply("toolu_duplicate", "printf "+exactSentinel+" > approval.marker && cat approval.marker"), textReply("Completed."))
+	p := approvalActor(t, f, stub, false)
+	realPrompt(t, f.planner, exactPrompt)
+	bashApprovalDialog(t, f.planner)
+	f.planner.Report(t, "claude", "blocked")
+	realWait(t, "two observed hooks and metadata conflict", func() bool {
+		body, _ := os.ReadFile(f.log.Name())
+		return strings.Count(hookTrace(), "PermissionRequest observe ") == 2 && strings.Contains(string(body), "exact_conflict")
+	})
+	ask := waitApprovalAsk(t, p, f.planner, func(d *hub.Dialog) bool { return d.Source == "screen" })
+	if ask.InputSHA != "" || ask.Tool != nil || len(ask.Input) != 0 || len(ask.Options) == 0 || ask.Options[0].N != "1" {
+		t.Fatalf("conflict retained hook content: %+v", ask)
+	}
+	time.Sleep(750 * time.Millisecond)
+	p.send(t, map[string]any{"t": "send", "rid": "screen-allow", "m": "local", "term": f.planner.Terminal, "kind": "ask",
+		"aim": map[string]any{"dialog": ask.ID, "hash": ask.Hash}, "payload": map[string]any{"option": "1"}})
+	p.until(t, func() bool { return value[string](p.sends["screen-allow"], "state") == "done" })
+	keys("1")
+	realWait(t, "the displayed command ran", func() bool { return strings.Contains(string(stub.results()["toolu_duplicate"]), exactSentinel) })
 }
 
 func exactHoldClaude(t *testing.T, mode string) {

@@ -12,7 +12,10 @@ go_library(
         "//internal/screen:__subpackages__",
         "//internal/transcript/conv:__pkg__",
     ],
-    deps = ["//internal/screen"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/screen",
+    ],
 )
 
 go_test(

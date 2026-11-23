@@ -37,21 +37,30 @@ type Option struct {
 	NeedsText bool   `json:"needsText"`
 	Pointer   bool   `json:"pointer"`
 }
+
+// ApprovalMatch is the content extracted by the terminal profile for correlation.
+type ApprovalMatch struct {
+	Family    string   `json:"family"`
+	Lines     []string `json:"lines"`
+	Truncated bool     `json:"truncated,omitempty"`
+}
+
 type Dialog struct {
-	Parsed     bool     `json:"parsed"`
-	Kind       string   `json:"kind,omitempty"`
-	Title      string   `json:"title,omitempty"`
-	Subject    string   `json:"subject,omitempty"`
-	Question   string   `json:"question,omitempty"`
-	Options    []Option `json:"options,omitempty"`
-	FooterKeys []string `json:"footerKeys,omitempty"`
-	Multi      *[2]int  `json:"multi,omitempty"`
-	Hash       string   `json:"hash"`
-	Exact      string   `json:"exact"`
-	Rows       [2]int   `json:"rows"`
-	Walk       bool     `json:"walk"`
-	Enter      bool     `json:"enter"`
-	CallID     string   `json:"callId,omitempty"`
+	ApprovalMatch *ApprovalMatch `json:"approvalMatch,omitempty"`
+	Parsed        bool           `json:"parsed"`
+	Kind          string         `json:"kind,omitempty"`
+	Title         string         `json:"title,omitempty"`
+	Subject       string         `json:"subject,omitempty"`
+	Question      string         `json:"question,omitempty"`
+	Options       []Option       `json:"options,omitempty"`
+	FooterKeys    []string       `json:"footerKeys,omitempty"`
+	Multi         *[2]int        `json:"multi,omitempty"`
+	Hash          string         `json:"hash"`
+	Exact         string         `json:"exact"`
+	Rows          [2]int         `json:"rows"`
+	Walk          bool           `json:"walk"`
+	Enter         bool           `json:"enter"`
+	CallID        string         `json:"callId,omitempty"`
 }
 type Input struct {
 	Found bool `json:"found"`

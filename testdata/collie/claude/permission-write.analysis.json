@@ -2,6 +2,12 @@
   "Stable": "c26839ca3c163387e740e9567b0e4dc9",
   "Volatile": null,
   "Dialog": {
+    "approvalMatch": {
+      "family": "file",
+      "lines": [
+        "docs/lab-notes.md"
+      ]
+    },
     "parsed": true,
     "kind": "permission",
     "title": "Create file",

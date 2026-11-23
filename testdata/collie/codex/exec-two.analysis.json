@@ -2,6 +2,15 @@
   "Stable": "7a687f9d223dba9cf945bd1d9d1b65eb",
   "Volatile": null,
   "Dialog": {
+    "approvalMatch": {
+      "family": "codex_exec",
+      "lines": [
+        "cat \u003c\u003c'EOF' \u003e multi.txt",
+        "line one",
+        "line two",
+        "EOF"
+      ]
+    },
     "parsed": true,
     "kind": "permission",
     "title": "Would you like to run the following command?",

@@ -19,6 +19,8 @@ import (
 
 type exactEpisode struct {
 	hookEpisode bool
+	claimed     *hub.Dialog
+	conflicted  bool
 	open        agentwire.AskOpen
 	id          string
 	at          int64
@@ -42,7 +44,7 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ep := range r.exact {
-		if ep.id != dialog || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
+		if ep.id != dialog || ep.conflicted || ep.open.Clipped || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
 		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: ep.open.Questions}
@@ -85,11 +87,16 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 	defer r.mu.Unlock()
 	k := key(ref.M, ref.Term)
 	a, ok := r.agents[k]
-	if !ok || a.Stale || open.Clipped {
+	if !ok || a.Stale {
 		return "", nil
 	}
-	if old := r.exact[k]; old != nil && (old.state == "holding" || old.state == "sending") {
-		return "", nil
+	if old := r.exact[k]; old != nil {
+		if old.until == 0 {
+			return "", r.conflictExact(ctx, k, a, old)
+		}
+		if old.state == "holding" || old.state == "sending" {
+			return "", nil
+		}
 	}
 	now := time.Now().UnixMilli()
 	ep := &exactEpisode{open: open, at: now, id: hub.ID("dlg_", 10)}
@@ -97,7 +104,10 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 		ep.until, ep.state = until.UnixMilli(), "holding"
 	}
 	current := r.screen[k]
-	if matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= 5000 {
+	if until.IsZero() && current != nil {
+		ep.claimed = current
+	}
+	if !open.Clipped && matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= 5000 {
 		ep.screen = current
 		ep.id, ep.at = current.ID, current.OpenedAt
 	}
@@ -134,7 +144,7 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 	if ep.screen != nil || ep.state == "holding" {
 		r.projectExact(k, a, ep, now)
 	}
-	if ep.state == "" && ep.screen == nil {
+	if ep.state == "" && ep.claimed == nil {
 		time.AfterFunc(5*time.Second, func() { r.expireExact(k, ep) })
 	}
 	return ep.id, nil
@@ -162,26 +172,104 @@ func normalizeSubject(subject string) string {
 	return strings.Join(strings.Fields(coordapi.Normalize(subject)), " ")
 }
 
-func matches(a hub.Agent, screen *hub.Dialog, haystack string, open agentwire.AskOpen) bool {
-	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || a.Conv == nil || len(open.Targets) == 0 {
+func sameDialog(a, b *hub.Dialog) bool {
+	return a != nil && b != nil && a.Hash == b.Hash && a.Kind == b.Kind
+}
+
+func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, open agentwire.AskOpen) bool {
+	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || a.Conv == nil || open.Clipped {
 		return false
 	}
 	wanted := conversation(open, a.Kind)
 	if a.Conv.Key != wanted && !(a.Kind == "codex" && strings.HasPrefix(a.Conv.Key, wanted+"_")) {
 		return false
 	}
-	for _, target := range open.Targets {
-		if !strings.Contains(haystack, target) {
+	if screen.Kind == "question" {
+		return len(open.Targets) == 1 && normalizeSubject(screen.Question) == normalizeSubject(open.Targets[0])
+	}
+	if content == nil || len(content.Lines) == 0 {
+		return false
+	}
+	switch content.Family {
+	case "bash", "codex_exec":
+		var input struct{ Command string }
+		return open.Tool.Kind == content.Family && json.Unmarshal(open.Input, &input) == nil && commandMatches(content, input.Command)
+	case "file", "codex_patch":
+		switch open.Tool.Kind {
+		case "edit", "multiedit", "write", "notebookedit":
+			if content.Family != "file" {
+				return false
+			}
+		case "codex_patch":
+			if content.Family != "codex_patch" {
+				return false
+			}
+		default:
 			return false
 		}
+		if len(content.Lines) != 1 || len(open.Targets) != 1 {
+			return false
+		}
+		path, target := content.Lines[0], open.Targets[0]
+		return path != "" && (path == target || !strings.HasPrefix(path, "/") && strings.HasSuffix(target, "/"+path))
+	case "webfetch":
+		return open.Tool.Kind == "webfetch" && len(open.Targets) == 1 && len(content.Lines) == 1 && strings.EqualFold(content.Lines[0], open.Targets[0])
+	case "mcp":
+		if open.Tool.Kind != "mcp" || len(open.Targets) != 2 || len(content.Lines) != 2 {
+			return false
+		}
+		return strings.EqualFold(content.Lines[0], open.Targets[0]) &&
+			strings.EqualFold(content.Lines[1], strings.ReplaceAll(open.Targets[1], "_", " "))
 	}
-	return true
+	return false
+}
+
+func commandMatches(content *coordapi.ApprovalMatch, command string) bool {
+	shown := content.Lines
+	lines := strings.Split(strings.TrimSuffix(command, "\n"), "\n")
+	if len(shown) > len(lines) {
+		return false
+	}
+	for i, line := range shown {
+		got := strings.TrimSpace(coordapi.Normalize(line))
+		want := strings.TrimSpace(coordapi.Normalize(lines[i]))
+		if got == want {
+			continue
+		}
+		prefix, cut := strings.CutSuffix(got, "…")
+		if !content.Truncated || !cut || prefix == "" || !strings.HasPrefix(want, prefix) {
+			return false
+		}
+		if i == len(shown)-1 {
+			return true
+		}
+	}
+	return len(shown) == len(lines) || content.Truncated
+}
+
+func (r *Registry) conflictExact(ctx context.Context, k string, a hub.Agent, ep *exactEpisode) error {
+	if ep.conflicted {
+		return nil
+	}
+	if ep.screen != nil {
+		if _, err := r.Store.DB.ExecContext(ctx, "UPDATE asks SET source='screen',input_sha=NULL,call_id=? WHERE id=?", ep.screen.CallID, ep.id); err != nil {
+			return err
+		}
+	}
+	ep.conflicted = true
+	log.Printf("exact_conflict machine=%s terminal=%s dialog=%s", a.M, a.Term, ep.id)
+	if ep.screen != nil {
+		a.Ask = ep.screen
+		r.agents[k] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+	}
+	return nil
 }
 
 func (r *Registry) expireExact(k string, ep *exactEpisode) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.exact[k] != ep || ep.screen != nil || ep.state != "" {
+	if r.exact[k] != ep || ep.claimed != nil || ep.screen != nil || ep.state != "" {
 		return
 	}
 	delete(r.exact, k)
@@ -431,6 +519,21 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		screen = nil
 	}
 	r.screen[k] = screen
+	if ep.until == 0 {
+		if ep.claimed != nil && !sameDialog(ep.claimed, screen) {
+			if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
+				return false, err
+			}
+			delete(r.exact, k)
+			return true, nil
+		}
+		if screen != nil && ep.claimed == nil {
+			ep.claimed = screen
+		}
+		if ep.conflicted {
+			return true, nil
+		}
+	}
 	if ep.state == "unknown" && a.Status != "unknown" && a.Status != "blocked" {
 		if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
 			return false, err
@@ -464,7 +567,7 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 	}
 	if matches(*a, screen, r.screenSubject[k], ep.open) && (ep.until != 0 || ep.screen != nil || now-ep.at <= 5000) {
 		d := *screen
-		d.ID, d.OpenedAt, d.AsOf = ep.id, ep.at, now
+		d.ID, d.OpenedAt, d.AsOf, d.Source = ep.id, ep.at, now, "screen"
 		if ep.screen == nil || d.Hash != ep.screen.Hash {
 			if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND id<>? AND closed_at IS NULL", now, a.M, a.Term, ep.id); err != nil {
 				return false, err
@@ -510,7 +613,7 @@ func (r *Registry) ObserveOption(ref hub.AgentRef, id, semantic string) (string,
 	defer r.mu.Unlock()
 	k := key(ref.M, ref.Term)
 	ep := r.exact[k]
-	if ep == nil || ep.id != id || ep.screen == nil {
+	if ep == nil || ep.id != id || ep.screen == nil || ep.conflicted {
 		return "", errors.New("screen episode missing")
 	}
 	role := "reject"

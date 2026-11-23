@@ -151,6 +151,7 @@ func Convert(terminal, ansi string, p Profile, scrolled bool, status ...string) 
 			out.Title = masked.Title
 			out.Subject = masked.Subject
 			out.Question = masked.Question
+			out.ApprovalMatch = masked.ApprovalMatch
 			labels := map[string]Option{}
 			for _, o := range masked.Options {
 				labels[o.N] = o
@@ -180,6 +181,7 @@ func SafeDialog(d *Dialog) *Dialog {
 	}
 	v := *d
 	v.Title = redact.Text(v.Title)
+	v.ApprovalMatch = nil // Only the redacted grid supplies matching content.
 	v.Subject = strings.Join(maskRows(Text(strings.Split(v.Subject, "\n"))), "\n")
 	v.Question = strings.Join(maskRows(Text(strings.Split(v.Question, "\n"))), "\n")
 	v.Options = append([]Option{}, d.Options...)

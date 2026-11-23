@@ -2,6 +2,12 @@
   "Stable": "d758efd040a066a309c6be619f833afc",
   "Volatile": null,
   "Dialog": {
+    "approvalMatch": {
+      "family": "file",
+      "lines": [
+        "docs/notes.txt"
+      ]
+    },
     "parsed": true,
     "kind": "permission",
     "title": "Edit file",

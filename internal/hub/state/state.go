@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"path/filepath"
@@ -48,7 +49,7 @@ type Snapshot struct {
 	Machines []hub.Machine `json:"machines"`
 }
 type Registry struct {
-	screenSubject map[string]string
+	screenSubject map[string]*coordapi.ApprovalMatch
 	exact         map[string]*exactEpisode
 	screen        map[string]*hub.Dialog
 	rawStatus     map[string]string
@@ -68,7 +69,7 @@ type Registry struct {
 }
 
 func New(s *store.Store) *Registry {
-	return &Registry{screenSubject: map[string]string{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
@@ -207,7 +208,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	a.Queued = old.Queued
 	k := key(a.M, a.Term)
 	if a.Ask != nil && a.Status == "blocked" {
-		r.screenSubject[k] = normalizeSubject(a.Ask.Subject + " " + a.Ask.Question)
+		r.screenSubject[k] = a.Ask.ApprovalMatch
 	} else {
 		delete(r.screenSubject, k)
 	}

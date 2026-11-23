@@ -175,7 +175,7 @@ export interface Ask {
   hold?: { until: number };
   tool?: {
     name: string;
-    kind: "bash" | "edit" | "multiedit" | "write" | "webfetch" | "mcp" | "codex_exec" | "codex_patch" | "question" | "other";
+    kind: "bash" | "edit" | "multiedit" | "notebookedit" | "write" | "webfetch" | "mcp" | "codex_exec" | "codex_patch" | "question" | "other";
   };
   input?: AskInput;
   questions?: AskQuestion[];

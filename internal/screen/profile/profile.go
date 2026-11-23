@@ -3,12 +3,14 @@ package profile
 
 import (
 	"fmt"
-	"github.com/afq984/noclip/internal/screen"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/screen"
 )
 
 type agent string
@@ -421,9 +423,96 @@ func dialog(g screen.Grid, p agent) *screen.Dialog {
 			}
 		}
 	}
+	if d.Kind == "permission" {
+		d.ApprovalMatch = approvalMatch(d.Title, t[start:first])
+	}
 	hashes(d, t, optionRows)
 	return d
 }
+
+var omittedCommandLines = regexp.MustCompile(`^… \+[1-9][0-9]* lines?(?: \(ctrl\+o to expand\))?$`)
+
+func approvalCommand(family string, lines []string) *coordapi.ApprovalMatch {
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	cut := omittedCommandLines.MatchString(lines[len(lines)-1])
+	if cut {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return &coordapi.ApprovalMatch{Family: family, Lines: lines, Truncated: cut}
+}
+
+// Extract only the content fields identified by the approval layout. Leave
+// unrecognized layouts eligible for the existing screen-only card.
+func approvalMatch(title string, rows []string) *coordapi.ApprovalMatch {
+	content := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if trimmed := strings.TrimSpace(row); trimmed != "" && !strings.HasPrefix(trimmed, "─") {
+			content = append(content, trimmed)
+		}
+	}
+	if len(content) < 2 || content[0] != title {
+		return nil
+	}
+	row := content[1]
+	switch title {
+	case "Bash command":
+		first := -1
+		for i, line := range rows {
+			if !rule(line) || !strings.ContainsRune(line, '╌') {
+				continue
+			}
+			if first < 0 {
+				first = i + 1
+				continue
+			}
+			lines := make([]string, 0, i-first)
+			for _, command := range rows[first:i] {
+				lines = append(lines, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(command), "│")))
+			}
+			return approvalCommand("bash", lines)
+		}
+	case "Would you like to run the following command?":
+		for i, line := range rows {
+			if command, ok := strings.CutPrefix(strings.TrimSpace(line), "$ "); ok {
+				lines := []string{command}
+				for _, continuation := range rows[i+1:] {
+					lines = append(lines, strings.TrimSpace(continuation))
+				}
+				return approvalCommand("codex_exec", lines)
+			}
+		}
+	case "Edit file", "Create file", "Overwrite file", "Edit notebook":
+		if !rule(row) && !strings.HasPrefix(row, "Do you want to ") {
+			return &coordapi.ApprovalMatch{Family: "file", Lines: []string{row}}
+		}
+	case "Would you like to make the following edits?":
+		for _, line := range content[1:] {
+			if path, ok := strings.CutPrefix(line, "Destination: "); ok {
+				return &coordapi.ApprovalMatch{Family: "codex_patch", Lines: []string{path}}
+			}
+		}
+	case "Fetch":
+		if host, ok := strings.CutPrefix(row, "Claude wants to fetch content from "); ok {
+			return &coordapi.ApprovalMatch{Family: "webfetch", Lines: []string{host}}
+		}
+	case "Tool use", "MCP tool":
+		if label, ok := strings.CutSuffix(row, ": (MCP)"); ok {
+			if server, tool, ok := strings.Cut(label, " — "); ok {
+				return &coordapi.ApprovalMatch{Family: "mcp", Lines: []string{server, strings.TrimSuffix(tool, " Tool")}}
+			}
+		}
+	}
+	return nil
+}
+
 func codexNotesFocus(footer string) bool {
 	return strings.HasPrefix(footer, "tab or esc to clear notes | enter to submit")
 }

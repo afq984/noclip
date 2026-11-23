@@ -76,9 +76,10 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		if tool == "NotebookEdit" {
 			path = str("notebook_path")
 		}
-		targets = []string{base(path)}
+		targets = []string{path}
 		input["path"] = redact.Text(path)
 		if tool == "NotebookEdit" {
+			open.Tool.Kind = "notebookedit"
 			break
 		}
 		type edit struct {
@@ -115,7 +116,7 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 	case "Write":
 		open.Tool.Kind = "write"
 		path := str("file_path")
-		targets = []string{base(path)}
+		targets = []string{path}
 		local := path
 		if !filepath.IsAbs(local) {
 			local = filepath.Join(request.Cwd, local)
@@ -140,7 +141,11 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		patch := str("command")
 		files := parsePatch(patch)
 		if len(files) > 0 {
-			targets = []string{base(files[0].Path)}
+			path := files[0].Path
+			if !filepath.IsAbs(path) && filepath.IsAbs(request.Cwd) {
+				path = filepath.Join(request.Cwd, path)
+			}
+			targets = []string{path}
 		}
 		input["files"] = files
 	case "AskUserQuestion":
@@ -166,14 +171,14 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 			input["server"], input["tool"] = redact.Text(server), redact.Text(name)
 		}
 	}
-	if open.Tool.Kind == "mcp" || open.Tool.Kind == "other" {
+	if open.Tool.Kind == "mcp" || open.Tool.Kind == "other" || open.Tool.Kind == "notebookedit" {
 		var pretty bytes.Buffer
 		_ = json.Indent(&pretty, request.Raw, "", "  ")
 		input["json"] = redact.Text(pretty.String())
 	}
 	for _, target := range targets {
 		target = redact.Text(target)
-		target = strings.Join(strings.Fields(coordapi.Normalize(target)), " ")
+		target = strings.TrimSpace(coordapi.Normalize(target))
 		if target != "" {
 			open.Targets = append(open.Targets, target)
 		}
@@ -191,13 +196,6 @@ func clipBytes(s string, limit int) string {
 		i--
 	}
 	return s[:i]
-}
-
-func base(path string) string {
-	if path == "" {
-		return ""
-	}
-	return filepath.Base(path)
 }
 
 func lines(text string) []string {

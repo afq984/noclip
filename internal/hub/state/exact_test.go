@@ -1,0 +1,134 @@
+package state_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/afq984/noclip/internal/hub/state"
+)
+
+func approvalFixture() (hub.AgentRef, hub.Agent, agentwire.AskOpen) {
+	ref := hub.AgentRef{M: "local", Term: "t"}
+	a := hub.Agent{M: ref.M, Term: ref.Term, Kind: "claude", Status: "blocked", StateSeq: 1, Conv: &hub.Conv{Key: "claude/s"}}
+	a.Ask = &hub.Dialog{Hash: "dialog", Parsed: true, Kind: "permission", Subject: "Bash command\nfalse\nDo you want to proceed?",
+		Options: []hub.Option{{N: "1", ScreenRole: "approve_once"}}, ApprovalMatch: &coordapi.ApprovalMatch{Family: "bash", Lines: []string{"false"}}}
+	open := agentwire.AskOpen{SessionID: "s", InputSHA: strings.Repeat("a", 64), Input: json.RawMessage(`{"command":"false"}`), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+	return ref, a, open
+}
+
+func TestObserveClaims(t *testing.T) {
+	for _, steps := range [][]string{
+		{"screen", "other", "real"},
+		{"screen", "real", "other"},
+		{"other", "real", "screen"},
+		{"real", "real", "screen"},
+		{"screen", "real", "real"},
+	} {
+		t.Run(strings.Join(steps, "-"), func(t *testing.T) {
+			ctx := context.Background()
+			db := hubtest.Store(t)
+			r := state.New(db)
+			ref, a, real := approvalFixture()
+			other := real
+			other.InputSHA = strings.Repeat("b", 64)
+			other.Input = json.RawMessage(`{"command":"true"}`)
+			initial := a
+			initial.Status, initial.Ask = "working", nil
+			if err := r.Observe(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, step := range steps {
+				switch step {
+				case "screen":
+					if err := r.Observe(ctx, a); err != nil {
+						t.Fatal(err)
+					}
+				case "real":
+					if _, err := r.OpenExact(ctx, ref, real, time.Time{}); err != nil {
+						t.Fatal(err)
+					}
+				case "other":
+					if _, err := r.OpenExact(ctx, ref, other, time.Time{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ := r.Get(ref.M, ref.Term)
+			if got.Ask == nil || got.Ask.Source != "screen" || got.Ask.InputSHA != "" || got.Ask.Options[0].N != "1" {
+				t.Fatalf("want screen-only numeric approval, got %+v", got.Ask)
+			}
+			if _, ok := r.AskDetail(got.Ask.ID); ok {
+				t.Fatal("conflict served hook detail")
+			}
+			if _, err := r.ObserveOption(ref, got.Ask.ID, "allow"); err == nil {
+				t.Fatal("conflict used semantic approval")
+			}
+			if err := r.Observe(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+			a.StateSeq++
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.OpenExact(ctx, ref, real, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ = r.Get(ref.M, ref.Term)
+			if got.Ask == nil || got.Ask.Source != "hook" {
+				t.Fatalf("new dialog did not bind: %+v", got.Ask)
+			}
+		})
+	}
+}
+
+func TestObserveMatchContent(t *testing.T) {
+	for _, tc := range []struct {
+		name, family, tool, target, command string
+		shown                               []string
+		want                                bool
+	}{
+		{"path suffix", "file", "edit", "/src/docs/README.md", "", []string{"docs/README.md"}, true},
+		{"basename from boilerplate", "bash", "edit", "/src/README.md", "", []string{"cat README.md"}, false},
+		{"one letter", "bash", "write", "/src/a", "", []string{"cat notes"}, false},
+		{"boilerplate word", "bash", "write", "/src/proceed", "", []string{"cat notes"}, false},
+		{"substring", "file", "edit", "/src/NOTREADME.md", "", []string{"README.md"}, false},
+		{"other directory", "file", "edit", "/src/other/README.md", "", []string{"docs/README.md"}, false},
+		{"full bash", "bash", "bash", "", "printf a\nprintf b", []string{"printf a", "printf b"}, true},
+		{"different later line", "bash", "bash", "", "printf a\nprintf b", []string{"printf a", "printf c"}, false},
+		{"missing later line", "bash", "bash", "", "printf a\nprintf b", []string{"printf a"}, false},
+		{"cut line", "bash", "bash", "", "printf abc", []string{"printf a…"}, true},
+		{"literal ellipsis", "bash", "bash", "", "printf abc", []string{"printf a…"}, false},
+		{"long shared prefix", "bash", "bash", "", strings.Repeat("a", 70) + "b", []string{strings.Repeat("a", 70) + "c"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := state.New(hubtest.Store(t))
+			ref, a, open := approvalFixture()
+			a.Ask.ApprovalMatch = &coordapi.ApprovalMatch{Family: tc.family, Lines: tc.shown, Truncated: tc.name == "cut line"}
+			open.Tool.Kind = tc.tool
+			open.Targets = []string{tc.target}
+			open.Input, _ = json.Marshal(map[string]string{"command": tc.command})
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.OpenExact(ctx, ref, open, time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+			got, _, _ := r.Get(ref.M, ref.Term)
+			if (got.Ask.Source == "hook") != tc.want {
+				t.Fatalf("source=%s want hook=%v", got.Ask.Source, tc.want)
+			}
+		})
+	}
+}

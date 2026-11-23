@@ -2,6 +2,12 @@
   "Stable": "d584e85cff5db324f2411cb1654ad76f",
   "Volatile": null,
   "Dialog": {
+    "approvalMatch": {
+      "family": "codex_patch",
+      "lines": [
+        "/tmp/collie-codex-debug/hello.py"
+      ]
+    },
     "parsed": true,
     "kind": "permission",
     "title": "Would you like to make the following edits?",

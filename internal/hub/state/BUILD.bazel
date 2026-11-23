@@ -18,9 +18,14 @@ go_library(
 
 go_test(
     name = "state_test",
-    srcs = ["state_test.go"],
+    srcs = [
+        "exact_test.go",
+        "state_test.go",
+    ],
     deps = [
         ":state",
+        "//internal/agentwire",
+        "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/hubtest",
     ],

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 )
 
 type Stream interface {
@@ -34,31 +35,32 @@ type ApprovalSettings struct {
 	Hold bool `json:"hold"`
 }
 type Dialog struct {
-	Lines      int                  `json:"lines,omitempty"`
-	Source     string               `json:"source,omitempty"`
-	InputSHA   string               `json:"inputSha,omitempty"`
-	Prev       string               `json:"prev,omitempty"`
-	State      string               `json:"state,omitempty"`
-	Tool       *agentwire.Tool      `json:"tool,omitempty"`
-	Input      json.RawMessage      `json:"input,omitempty"`
-	More       bool                 `json:"more,omitempty"`
-	Questions  []agentwire.Question `json:"questions,omitempty"`
-	Hold       *AskHold             `json:"hold,omitempty"`
-	HookOnly   bool                 `json:"-"`
-	ID         string               `json:"id,omitempty"`
-	Hash       string               `json:"hash"`
-	Exact      string               `json:"exact"`
-	Kind       string               `json:"kind"`
-	Parsed     bool                 `json:"parsed"`
-	Title      string               `json:"title"`
-	Subject    string               `json:"subject,omitempty"`
-	Question   string               `json:"question,omitempty"`
-	Options    []Option             `json:"options"`
-	FooterKeys []string             `json:"footerKeys,omitempty"`
-	Multi      *[2]int              `json:"multi,omitempty"`
-	CallID     string               `json:"callId,omitempty"`
-	OpenedAt   int64                `json:"openedAt,omitempty"`
-	AsOf       int64                `json:"asOf,omitempty"`
+	ApprovalMatch *coordapi.ApprovalMatch `json:"-"`
+	Lines         int                     `json:"lines,omitempty"`
+	Source        string                  `json:"source,omitempty"`
+	InputSHA      string                  `json:"inputSha,omitempty"`
+	Prev          string                  `json:"prev,omitempty"`
+	State         string                  `json:"state,omitempty"`
+	Tool          *agentwire.Tool         `json:"tool,omitempty"`
+	Input         json.RawMessage         `json:"input,omitempty"`
+	More          bool                    `json:"more,omitempty"`
+	Questions     []agentwire.Question    `json:"questions,omitempty"`
+	Hold          *AskHold                `json:"hold,omitempty"`
+	HookOnly      bool                    `json:"-"`
+	ID            string                  `json:"id,omitempty"`
+	Hash          string                  `json:"hash"`
+	Exact         string                  `json:"exact"`
+	Kind          string                  `json:"kind"`
+	Parsed        bool                    `json:"parsed"`
+	Title         string                  `json:"title"`
+	Subject       string                  `json:"subject,omitempty"`
+	Question      string                  `json:"question,omitempty"`
+	Options       []Option                `json:"options"`
+	FooterKeys    []string                `json:"footerKeys,omitempty"`
+	Multi         *[2]int                 `json:"multi,omitempty"`
+	CallID        string                  `json:"callId,omitempty"`
+	OpenedAt      int64                   `json:"openedAt,omitempty"`
+	AsOf          int64                   `json:"asOf,omitempty"`
 }
 type Option struct {
 	ScreenRole string `json:"-"`

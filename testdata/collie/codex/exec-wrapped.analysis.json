@@ -2,6 +2,12 @@
   "Stable": "82ee8078e5170e92af890b9a1254886d",
   "Volatile": null,
   "Dialog": {
+    "approvalMatch": {
+      "family": "codex_exec",
+      "lines": [
+        "touch narrow-approval-test.txt"
+      ]
+    },
     "parsed": true,
     "kind": "permission",
     "title": "Would you like to run the following command?",
