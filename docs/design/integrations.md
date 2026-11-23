@@ -511,6 +511,9 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
 - **Held Codex denial reasons.** In embedded Codex, the next model request after rejecting an exec
   call or patch carried the message from the PermissionRequest deny decision. Observe-mode Reject
   uses Escape. In both approval menus this interrupted the turn and produced no next model request.
+- **V12 partial — the call can appear after PermissionRequest.** The exact Ask can open before
+  the coordinator finds the call row. The question watcher retries within the attributed session
+  and uses the transcript's byte position at hook open to tell prior results from later ones.
 - **V13 passed — Codex sandbox executable identity.** The socket probe did `stat` and `readlink`
   from the coordinator's UID and PID namespace while the fixture peer was still alive. From the
   peer upward, `codex-linux-sandbox → bwrap --as-pid-1 → codex-linux-sandbox → codex` had exe
@@ -600,6 +603,11 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
     --message …`, the same command with `--resume`, and `turn/start` reached the stub at
     99, 103 and 60 ms, respectively. Their replies were visible in the attached pane at the
     111, 119 and 121 ms polls, respectively. No screen matching was used for thread identity.
+
+- **V18 passed — Claude records phone answers.** After the hook supplied `updatedInput.answers`,
+  the transcript result carried the two answers in `toolUseResult.answers`. The exact Ask uses
+  this result for its receipt. A terminal answer also produced a result and released the hook
+  before a blocked status was needed.
 
 ## Known limitations
 
