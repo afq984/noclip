@@ -714,7 +714,8 @@ func (s *Service) waitTakesReply(principal string, session *session, thread, fro
 
 func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *session, queuedOnly bool) (string, []string, error) {
 	query := `SELECT m.id,m.sender,m.sender_label,m.thread,m.reply_to IS NOT NULL FROM messages m JOIN deliveries d ON d.msg=m.id
-		WHERE d.recipient=? AND m.expires_at>? AND (d.state='queued' OR (d.state='claimed' AND (?=0 OR d.lease_until<=?)))
+		WHERE d.recipient=? AND m.deleted_at IS NULL AND m.expires_at>?
+		AND (d.state='queued' OR (d.state='claimed' AND (?=0 OR d.lease_until<=?)))
 		ORDER BY m.created_at,m.id`
 	now := s.channel.now().UnixMilli()
 	p := Principal(ref(agent))

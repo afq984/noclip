@@ -239,7 +239,8 @@ func (c *Channel) Delete(ctx context.Context, msg, thread string) ([]Deleted, er
 			}{
 				{`UPDATE blobs SET state='deleted',deleted_at=? WHERE id IN (SELECT blob FROM message_blobs WHERE msg=?)`, []any{now, d.Msg}},
 				{`DELETE FROM message_blobs WHERE msg=?`, []any{d.Msg}},
-				{`UPDATE deliveries SET state='cancelled' WHERE msg=? AND state='queued' AND recipient!='owner'`, []any{d.Msg}},
+				{`UPDATE deliveries SET state='cancelled',claim=NULL,lease_until=NULL
+					WHERE msg=? AND state IN ('queued','claimed') AND recipient!='owner'`, []any{d.Msg}},
 			} {
 				if _, err := db.ExecContext(ctx, q.text, q.args...); err != nil {
 					return err

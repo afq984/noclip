@@ -205,3 +205,54 @@ func TestFinishBlobRequiresCoordinatorRedactionForAgentText(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeleteCancelsClaimBeforeDoorbell(t *testing.T) {
+	c, now, _, builder, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(builder), process, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, builder, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := s.SendOwner(ctx, builder, "dev_test", Send{CID: hub.ID("", 16), Body: "Remove during pull"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull, err := c.Pull(ctx, ref(builder), Filter{Budget: InboxBudget, Process: &process})
+	if err != nil || pull.Claim == "" || len(pull.Msgs) != 1 || pull.Msgs[0].Msg != sent.Msg {
+		t.Fatalf("did not claim the message: %v", err)
+	}
+	if _, err := c.Delete(ctx, sent.Msg, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.Ack(ctx, builder, pull.Claim); err != nil || n != 0 {
+		t.Fatalf("deleted delivery acknowledged: %d, %v", n, err)
+	}
+	*now = now.Add(time.Minute)
+	if err := c.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, err := c.Message(ctx, sent.Msg)
+	if err != nil || !row.Deleted || row.Delivery.State != "cancelled" {
+		t.Fatalf("deleted delivery after lease expiry: %v, %v", row.Delivery.State, err)
+	}
+	// A tombstone from an earlier build may already have been put back in the queue.
+	for _, state := range []string{"cancelled", "queued"} {
+		if _, err := c.store.DB.ExecContext(ctx, "UPDATE deliveries SET state=? WHERE msg=?", state, sent.Msg); err != nil {
+			t.Fatal(err)
+		}
+		for _, queuedOnly := range []bool{false, true} {
+			bell, ids, err := s.doorbell(ctx, builder, nil, queuedOnly)
+			if err != nil || bell != "" || len(ids) != 0 {
+				t.Fatalf("tombstone rang in %s: got %d IDs, %v", state, len(ids), err)
+			}
+		}
+	}
+}
