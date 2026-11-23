@@ -109,7 +109,7 @@ Codex 0.167.0 has two execution modes with different file-descriptor ownership:
 
 | Mode | Trigger flags / config | Who holds rollout FDs | Discovery mechanism |
 |---|---|---|---|
-| Embedded | `--no-daemon`, `daemon_auto_start=false`, `-c`, `--profile`, `--oss` | The TUI process in the pane | Direct `/proc/<pid>/fd/*` scan inside `~/.codex/sessions` for `rollout-*-<uuid>(_segment)?.jsonl` (greatest filename wins). |
+| Embedded | `--no-daemon`, `-c`, `--profile`, `--oss` | The TUI process in the pane | Direct `/proc/<pid>/fd/*` scan inside `~/.codex/sessions` for `rollout-*-<uuid>(_segment)?.jsonl` (greatest filename wins). |
 | Shared app-server daemon **(0.167.0 default)** | Plain `codex`, or with `-s`, `-a`, `--add-dir` | Shared daemon PID in `~/.codex/app-server-daemon/{daemon.pid,app-server.pid}` | Verified Unix-peer check + unique styled-prompt match + sibling-pane ambiguity check (`internal/transcript/codex/daemon.go`, `conv/locate.go`). |
 
 Because the shared daemon exposes no mapping from a Unix peer connection to a foreground thread,
@@ -643,3 +643,9 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
     cross-built and ELF-checked. Runtime tests cover amd64.
   - Same-UID processes share host trust boundaries (herdr socket, config files, `hub.db`, `ptrace`)
     until per-agent sandboxing or separate UIDs are introduced ([channel.md §3.4](channel.md#34-residual-risks)).
+
+### Codex daemon configuration (V16)
+
+Codex 0.167.0 warned that it ignored top-level `daemon_auto_start = false` in `config.toml`.
+With that file setting and no launch flags it still connected to the shared daemon, and
+`noclip whoami` returned exit 3 `codex_daemon`. Launch with `codex --no-daemon` for embedded mode.

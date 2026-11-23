@@ -36,38 +36,22 @@ unreliable, so it must not depend on typing.
   existing input path, not to the channel. Hold is the non-TUI answer path (§5.1). The defaults don't
   change.
 
-**Enforcement.** The rule holds today. `go list -deps` of `internal/hub/channel`,
-`internal/agentsock`, `internal/agentcli` and `internal/agentwire` reaches none of `internal/input`,
-`internal/screen` or `internal/screen/profile`. `agentsock` calls only `AgentList`, `PaneList` and
-`ProcessInfo`, through its `anchorSource` interface, and the channel reads no `hub.Agent.Status`.
-Three guards keep it that way:
-- **Bazel `visibility`:**
-  - `//internal/input` narrows to `//cmd/coord:__pkg__`, its only consumer;
-  - `//internal/screen` and `//internal/screen/profile` narrow to their current consumers:
-    `//cmd/coord`, `//cmd/noclip`, `//internal/agentswatch`, `//internal/input`,
-    `//internal/screen:__subpackages__` and `//internal/transcript/conv`.
+**Enforcement.** Bazel restricts `internal/input` to `cmd/coord`. The screen libraries are visible
+only to their existing coordinator, input, watch and transcript consumers. The agent socket uses
+a three-method herdr identity wrapper. The hub channel uses a coordinator interface dedicated to
+serving the agent socket and writing its frames.
 
-  A direct dependency from a channel package then fails at analysis.
-- **A narrow herdr type:** `internal/herdrsock` gains `type Identity interface{ AgentList; PaneList;
-  ProcessInfo }`, and `agentsock.New` takes an `Identity` rather than a `Client`, so it can't send keys
-  or read panes.
-- **A dependency test,** `//internal/depcheck:depcheck_test`, using the stdlib's `go/build`,
-  `go/parser` and `go/types`. For the four packages plus `internal/hub/approvals`, it fails on:
-  - a **transitive** import of `internal/input`, `internal/screen/...` or `internal/transcript/conv`
-    (conv reads panes for daemon discovery);
-  - any `herdrsock` identifier other than `Identity`, `AgentInfo`, `PaneInfo` and `Process`;
-  - any selection of the `hub.Agent` fields `Status`, `StateSeq`, `CompletionSeq`, `Since`,
-    `TurnStartedAt`, `SettledAt`, `Ask`, `Answered` or `Line2`.
-
-  Visibility catches direct edges; the test catches transitive ones and method use.
+The dependency test inspects the channel libraries, the Codex installer, approvals when present,
+and their internal dependency graph. It rejects imports of input, screen, transcript discovery,
+`reflect`, and `unsafe`. It allows only herdr identity types and fields, and detects reads of
+non-identity `hub.Agent` fields through defined types as well as through the original type.
 
 **Decisions:**
 - **N1.** Codex gets the channel in **embedded mode only**. Daemon-mode hooks and commands descend
   from the daemon, whose ancestry is the pane that started it [m hook tree, socket]; they are refused
   `codex_daemon` (§1.1–1.2).
 - **N2.** **Mid-turn doorbells** come from PostToolUse `additionalContext`, turn-start doorbells from
-  UserPromptSubmit, and Stop is the backstop, for both agents. All paths share one ring state, so one
-  set of unread messages rings once (§1.5). **N3.** Stop continuations are capped at
+  UserPromptSubmit, and Stop is the backstop, for both agents. All paths share one ring state (§1.4). **N3.** Stop continuations are capped at
   4 per turn (§1.4).
 - **Limitation:** an **idle embedded Codex is not woken**; its messages wait for its next turn. A
   shared-daemon wake lacks verified command attribution [m V17] (§1.6).
@@ -95,10 +79,8 @@ Three guards keep it that way:
 - **Codex socket access:** managed Codex agents run with
   `-c sandbox_workspace_write.network_access=true`. V9 still checks whether an exec-policy rule could
   replace it.
-- **`install --codex --embedded`:** an opt-in flag, off by default, that sets
-  `daemon_auto_start = false` in `config.toml`. Codex 0.167.0 reports that it ignores this file
-  setting and starts the shared daemon [m V16]. Use `codex --no-daemon` for embedded mode on that
-  version. The file edit is recorded in the manifest and undone by `uninstall`.
+- **Embedded Codex:** launch `codex --no-daemon`. Integration status reports the mode observed
+  by the coordinator. Codex 0.167.0 ignores the `daemon_auto_start` file setting [m V16].
 - **Hold approvals** (N7), **indefinite owner chat retention with owner-initiated delete** (N8), and
   **WebP, animated included** (N9). HEIC stays refused.
 
@@ -165,11 +147,11 @@ exit 3 `codex_daemon` ("this Codex uses the shared app-server daemon; the channe
 `Agent.chat` is unavailable with reason `codex_daemon` (proposed copy: "Needs Codex in embedded
 mode: restart ‹name› with `codex --no-daemon`").
 
-**Mode detection** doesn't depend on rollout discovery, which skips fresh or ambiguous daemon panes
-(`conv/locate.go`): on every discovery pass the coordinator sets `CAgent.codexMode` to `daemon` when
-the TUI holds a live Unix peer to the pid in `app-server-daemon/daemon.pid` (the existing
-`unixPeer` check), else `embedded`. The hub carries it as `Agent.codexMode` even when `conv` is
-absent.
+**Mode detection** works independently of rollout discovery. The coordinator checks the pane
+process's Codex home for `app-server-daemon/daemon.pid` or `app-server.pid` and looks for a live Unix
+peer to the daemon. It reports `unknown` until it can inspect the process. The hub carries
+`Agent.codexMode` even without a conversation. Sends to an unknown Codex are temporarily refused
+with `codex_mode_unknown`.
 
 **Managed Codex:** `codex --no-daemon -s workspace-write -a on-request -c
 sandbox_workspace_write.network_access=true "<role prompt>"`. Codex runs SessionStart only with its
@@ -197,11 +179,17 @@ agents) the coordinator adds `lastText:{key, event}` for reply slots (§6.7).
 Codex has no continuation cap [m Stop: 12 blocks gave 13 model requests in one turn]. For both
 agents: `[channel] stop_rings_per_turn = 4`, counted per session and reset by a Stop with
 `stop_hook_active:false`.
-- **One ring state.** Stop, Rewake, PostToolUse and UserPromptSubmit share one ring state per
-  session: the set last rung, `rung_at` and `capUntil`. Today `lastRung` and `lastWake` are separate
-  in `service.go`.
-- **At the cap,** Stop prints nothing, logs `stop_cap`, and sets `capUntil = now + 60 s`. No path rings
-  that session before `capUntil`, and after it only for a set that differs from the last rung.
+- **One ring state.** SessionStart, Stop, Rewake, PostToolUse and UserPromptSubmit share the last
+  unread set, its turn, `rung_at`, and `capUntil`. A fresh Stop ends the turn. A fresh Stop can
+  ring the same set if it last rang in an earlier turn. A set that rang earlier in the current
+  turn does not ring again at Stop.
+- **Compaction.** A SessionStart with `source:"compact"` clears the last rung set and carries the
+  current unread set in its context, subject to the cooldown. Use an equivalent Codex signal if
+  available. Otherwise Codex relies on a later fresh Stop.
+- **At the cap,** Stop prints nothing, logs `stop_cap`, and sets `capUntil = now + 60 s`. All
+  delivery points respect that cooldown before applying their usual ring rules.
+- A ring is recorded only when its socket frame is written. A failed write leaves the same set
+  eligible at a subsequent delivery point.
 - **Worst case** per busy sender: 4 continuations and one wake a minute, within its 30 sends a minute.
 
 ### 1.5 Delivery points
@@ -218,7 +206,7 @@ agents: `[channel] stop_rings_per_turn = 4`, counted per session and reset by a 
 - **Output:** `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"<doorbell>"}}`,
   and the same with `UserPromptSubmit`.
 - **When:** only if the unread set is non-empty and differs from the session's last rung set (§1.4).
-  A ring by any path counts for all of them, so one set rings once.
+  Any earlier ring counts for both hooks. SessionStart after compaction and fresh Stop use §1.4.
 - **No cap needed:** these hooks add context without continuing a turn, so they can't loop. Stop's cap
   still applies.
 - **Budget:** PostToolUse runs after every tool call, so it connects within 200 ms and finishes within
@@ -272,7 +260,8 @@ in another thread, and two agents that `send --wait` to each other stall until b
 that has not yet ended a wait in this session. The hub checks at wait start and whenever a message is
 queued for the waiter.
 - The awaited reply still wins: when it is ready, the wait returns it as in v1 (exit 0).
-- Each message ends at most one wait per session (an in-memory set; a hub restart may repeat one).
+- Each message ends at most one wait per session once its interruption frame has been written
+  (an in-memory set that is cleared on hub restart).
 - Nothing is claimed or read: the interrupting messages stay unread, and ring as usual afterwards.
 - A plain `msg wait` with no filter returns the first message, as in v1, and is never interrupted.
 
@@ -326,7 +315,7 @@ refused `conversation_moved`), appears in Jump to prompt and in summaries. The p
 owner prompts for the Stop wrapper and queued text; SessionStart context was excluded [m rollout].
 
 **Doorbell grammar** (whole normalized text): `^\[(noclip|hub)\] \d+ new messages? from .{1,400}\. Read
-(it|them) with: \S+ msg inbox$`.
+(it|them) with: .+ msg inbox$`.
 
 | Agent | Row | Today | v2 |
 |---|---|---|---|
@@ -993,7 +982,7 @@ allows it; never a `blob:` URL (channel.md L4).
 
 ## 8. Installation
 
-`noclip integrations install [--claude] [--codex [--embedded]] [--bin PATH] [--dry-run]`, `uninstall
+`noclip integrations install [--claude] [--codex] [--bin PATH] [--dry-run]`, `uninstall
 [--claude] [--codex]`, `status`. With neither flag, every agent found. channel.md §7's rules hold (preview,
 backups, lock, checksums, the manifest at `$XDG_DATA_HOME/noclip/integrations.json`). A per-agent
 uninstall keeps `<L>` and the manifest while the other agent's integration remains (today
@@ -1053,12 +1042,9 @@ trusted_hash = "sha256:<hex>"
 - `uninstall` removes our groups and records, and restores `features.hooks` to its recorded state.
 - `status` reports each file as absent, current, stale or modified, and checks `codex --version`
   against 0.167.0.
-- **`--embedded`** (opt-in, off by default) also sets the top-level `daemon_auto_start = false` in
-  `config.toml`. The installer warns that Codex 0.167.0 ignores the file key [m V16]. The manifest
-  records the key's prior state and `uninstall` restores it. `status` lists profile settings and
-  reports that launch-time `-c` settings take precedence.
-- Otherwise the installer never changes daemon settings, sandbox network access (managed agents get
-  it from their launch flags, §1.2) or `[mcp_servers]`.
+- Embedded mode means launching `codex --no-daemon`. `status` reports the mode observed by the
+  coordinator. The installer leaves daemon settings, sandbox network access (§1.2) and
+  `[mcp_servers]` alone. Uninstall restores the daemon setting recorded by earlier installers.
 
 ## 9. Build plan
 
@@ -1132,14 +1118,16 @@ Each records pass, fail or partial and its evidence in [integrations.md](integra
 | # | Scenario | Must hold |
 |---|---|---|
 | K1 | a message to an idle `builder` | not delivered while idle; the harness then prompts `builder`, and UserPromptSubmit rings once; R1's assertions (channel.md §8.2) |
-| K2 | busy handoff: `builder` runs `sleep 20`, then a second tool | rung once by PostToolUse after the sleep; Stop doesn't ring again for the same set |
+| K2 | busy handoff: `builder` runs `sleep 20`, then a second tool | rung once by PostToolUse after the sleep; the same turn's Stop doesn't ring the same set again |
 | K3 | 6 messages during one builder turn of text only | at most 4 Stop continuations; the rest delivered after `capUntil` |
 | K4 | the hub's coordinator calls, every K and W scenario | no `input.send`, `screen.read`, or herdr send or read op is made by the channel; a draft in `builder`'s composer stays intact |
 | K5 | builder on the daemon, including a daemon started from another pane, and after the starter exits | `whoami` exits 3 `codex_daemon`; hooks print nothing; sends refused; never attributed to the starter |
 | K6 | the sandbox without network | `sandbox_blocked`, exit 3 |
 | K7 | parsing | no `user{prompt}` for doorbells or hook prompts; an owner send aimed before them isn't refused `conversation_moved` |
 | K8 | install | no hook trust prompt; uninstall restores the bytes; `status` reports `stale` after a `hooks.json` edit |
-| K9 (manual) | `install --codex --embedded`, then plain `codex` | `codexMode` is `embedded` and the channel works (V16); uninstall restores `config.toml` |
+| K10 | Claude compacts after PostToolUse rings | SessionStart carries the unread doorbell even when the summary omits it |
+| K11 | Claude and Codex ignore a ring | the next turn's fresh Stop repeats it once, then the agent reads it |
+| K12 | an owner send during Claude compaction | the prompt is delivered once and appears once in the transcript, with a delivered or unconfirmed outcome; the next send keeps a valid aim |
 | W1 | `planner` and `helper` each `send --wait` to the other at once | both exit 5 naming the other; each reads, replies and resumes; both get their replies well before the timeout |
 | W2 | `planner` waits on `builder`; `helper` messages `planner` meanwhile | `planner` exits 5 naming `helper`, with no body; it runs `inbox`, resumes, and gets `builder`'s reply |
 | W3 | `noclip serve --headless`, then R1 and K1 | both pass; no web listener; `noclip pair` exits 2 `headless` |
