@@ -36,16 +36,23 @@ func DefaultLimits() Limits {
 
 type Processor func([]byte) ([]byte, Image, error)
 
-func Sniff(name string, data []byte) (string, Processor) {
+func SniffImage(data []byte) (string, Processor) {
 	switch {
 	case bytes.HasPrefix(data, pngSignature):
 		return "image/png", PNG
-	case bytes.HasPrefix(data, []byte{0xff, 0xd8}):
+	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
 		return "image/jpeg", JPEG
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
 		return "image/gif", GIF
 	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		return "image/webp", WebP
+	}
+	return "", nil
+}
+
+func Sniff(name string, data []byte) (string, Processor) {
+	if media, process := SniffImage(data); process != nil {
+		return media, process
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return "", nil

@@ -91,21 +91,23 @@ func (c *Channel) FinishBlob(ctx context.Context, u Upload, data []byte, transfo
 	if !ValidBlob(f.Blob) || u.State != "pending" {
 		return f, refuse("conflict")
 	}
-	sum := sha256.Sum256(data)
-	if !transformed && (int64(len(data)) != f.Bytes || f.SHA256 != hex.EncodeToString(sum[:])) {
-		return f, refuse("bad_attachment")
-	}
-	media, process := blob.Sniff(f.Name, data)
-	if media == "" || transformed && process != nil {
-		return f, refuse("bad_type")
-	}
+	media, process := blob.SniffImage(data)
 	limits := c.limits.Attach
 	limit, kind := limits.Text, "text"
 	if process != nil {
 		limit, kind = limits.Image, "image"
+		if transformed {
+			return f, refuse("bad_type")
+		}
+	} else if !transformed && strings.HasPrefix(u.Upl, "agent:") {
+		return f, refuse("bad_type")
 	}
 	if int64(len(data)) > limit {
 		return f, refuse("too_large")
+	}
+	sum := sha256.Sum256(data)
+	if !transformed && (int64(len(data)) != f.Bytes || f.SHA256 != hex.EncodeToString(sum[:])) {
+		return f, refuse("bad_attachment")
 	}
 	if process != nil {
 		out, image, err := process(data)
@@ -114,6 +116,11 @@ func (c *Channel) FinishBlob(ctx context.Context, u Upload, data []byte, transfo
 		}
 		data = out
 		f.Width, f.Height, f.Frames = image.Width, image.Height, image.Frames
+	} else {
+		media, _ = blob.Sniff(f.Name, data)
+		if media == "" {
+			return f, refuse("bad_type")
+		}
 	}
 	sum = sha256.Sum256(data)
 	f.Media, f.SHA256, f.Bytes = media, hex.EncodeToString(sum[:]), int64(len(data))
@@ -291,6 +298,20 @@ func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProces
 		if u == nil || data.Off != int64(len(u.data)) {
 			return nil, refuse("bad_attachment")
 		}
+		if event.RedactedBlob {
+			if data.Off != 0 || int64(len(data.Data)) > c.limits.Attach.Text {
+				return nil, refuse("too_large")
+			}
+		} else if data.Off == 0 {
+			if _, process := blob.SniffImage(data.Data); process == nil {
+				c.dropSocketUpload(ctx, queue, data.Blob)
+				return nil, refuse("bad_type")
+			}
+			if u.blob.File.Bytes > c.limits.Attach.Image {
+				c.dropSocketUpload(ctx, queue, data.Blob)
+				return nil, refuse("too_large")
+			}
+		}
 		if !event.RedactedBlob {
 			if len(data.Data) > agentwire.BlobChunk || data.Off+int64(len(data.Data)) > u.blob.File.Bytes {
 				return nil, refuse("bad_attachment")
@@ -312,4 +333,9 @@ func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProces
 		return f, err
 	}
 	return nil, refuse("bad_request")
+}
+
+func (c *Channel) dropSocketUpload(ctx context.Context, queue map[string]*socketUpload, id string) {
+	delete(queue, id)
+	_, _ = c.store.DB.ExecContext(ctx, `DELETE FROM blobs WHERE id=? AND state='pending'`, id)
 }

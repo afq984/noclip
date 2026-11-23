@@ -189,3 +189,19 @@ func TestOwnerReplyWaitsForContinuedStopAndNewPromptClearsRead(t *testing.T) {
 		t.Fatal("a new user prompt did not clear reads from the interrupted turn")
 	}
 }
+
+func TestFinishBlobRequiresCoordinatorRedactionForAgentText(t *testing.T) {
+	c, _, _, builder, _ := fixture(t)
+	raw := []byte("BM supplied text")
+	u, err := c.BeginBlob(t.Context(), Principal(ref(builder)), agentwire.BlobPut{
+		Name: "fixture.log", Bytes: int64(len(raw)), SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.FinishBlob(t.Context(), u, raw, false)
+	checkCode(t, err, "bad_type")
+	if _, err := c.FinishBlob(t.Context(), u, raw, true); err != nil {
+		t.Fatal(err)
+	}
+}

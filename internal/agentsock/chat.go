@@ -6,12 +6,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hash"
-	"net/http"
-	"strings"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/redact"
 )
+
+func supportedImage(data []byte) bool {
+	return bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) ||
+		bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) ||
+		bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")) ||
+		len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
 
 type upload struct {
 	req   agentwire.BlobPut
@@ -43,8 +48,8 @@ func (s *Server) chatUpload(conn *peerConn, event *agentwire.Event) (bool, *agen
 		}
 		if u.off == 0 {
 			// The hub checks the content again using the strict parser.
-			u.image = strings.HasPrefix(http.DetectContentType(part.Data), "image/")
-			if !u.image && u.req.Bytes > 1<<20 {
+			u.image = supportedImage(part.Data)
+			if !u.image && u.req.Bytes > 1<<20 || u.image && u.req.Bytes > 10<<20 {
 				delete(conn.uploads, part.Blob)
 				return false, agentwire.Refuse("too_large")
 			}

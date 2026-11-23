@@ -25,6 +25,7 @@ go_test(
     srcs = [
         "ask_test.go",
         "attribution_test.go",
+        "chat_test.go",
     ],
     embed = [":agentsock"],
     deps = [
