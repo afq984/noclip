@@ -87,6 +87,10 @@ func (c *Channel) Blob(ctx context.Context, id string) (Upload, error) {
 }
 
 func (c *Channel) FinishBlob(ctx context.Context, u Upload, data []byte, transformed bool) (agentwire.File, error) {
+	return c.finishBlob(ctx, u, data, transformed, nil)
+}
+
+func (c *Channel) finishBlob(ctx context.Context, u Upload, data []byte, transformed bool, authorize func(*sql.Conn) error) (agentwire.File, error) {
 	f := u.File
 	if !ValidBlob(f.Blob) || u.State != "pending" {
 		return f, refuse("conflict")
@@ -143,6 +147,11 @@ func (c *Channel) FinishBlob(ctx context.Context, u Upload, data []byte, transfo
 	}
 	path := filepath.Join(dir, f.Blob)
 	err = c.store.Tx(ctx, func(db *sql.Conn) error {
+		if authorize != nil {
+			if err := authorize(db); err != nil {
+				return err
+			}
+		}
 		var allowed bool
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM blobs WHERE id=? AND uploader=? AND state='pending' AND created_at>?)`,
 			f.Blob, u.Upl, c.now().Add(-time.Hour).UnixMilli()).Scan(&allowed); err != nil {
@@ -258,13 +267,12 @@ func (c *Channel) relayFile(ctx context.Context, target Coordinator, term, msg s
 
 type uploadsKey struct{}
 type socketUpload struct {
-	blob Upload
-	data []byte
+	blob  Upload
+	data  []byte
+	since int64
 }
 
 func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProcess, event agentwire.Event) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	c := s.channel
 	since, err := switchOn(ctx, c.store.DB, ref(agent), p)
 	if err != nil {
@@ -287,7 +295,7 @@ func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProces
 		if err != nil {
 			return nil, err
 		}
-		queue[u.File.Blob] = &socketUpload{blob: u}
+		queue[u.File.Blob] = &socketUpload{blob: u, since: since}
 		return agentwire.BlobReady{Blob: u.File.Blob, Chunk: agentwire.BlobChunk}, nil
 	case "blob.data":
 		var data agentwire.BlobData
@@ -297,6 +305,10 @@ func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProces
 		u := queue[data.Blob]
 		if u == nil || data.Off != int64(len(u.data)) {
 			return nil, refuse("bad_attachment")
+		}
+		if since != u.since {
+			c.dropSocketUpload(ctx, queue, data.Blob)
+			return nil, refuse("chat_off")
 		}
 		if event.RedactedBlob {
 			if data.Off != 0 || int64(len(data.Data)) > c.limits.Attach.Text {
@@ -323,7 +335,13 @@ func (s *Service) socketBlob(ctx context.Context, agent hub.Agent, p ownerProces
 			data.Data = u.data
 		}
 		delete(queue, data.Blob)
-		f, err := c.FinishBlob(ctx, u.blob, data.Data, event.RedactedBlob)
+		f, err := c.finishBlob(ctx, u.blob, data.Data, event.RedactedBlob, func(db *sql.Conn) error {
+			current, err := switchOn(ctx, db, ref(agent), p)
+			if err == nil && current != u.since {
+				return refuse("chat_off")
+			}
+			return err
+		})
 		if err != nil {
 			_, _ = c.store.DB.ExecContext(ctx, `DELETE FROM blobs WHERE id=? AND state='pending'`, u.blob.File.Blob)
 			if e, ok := err.(*agentwire.Refusal); ok && e.Code == "bad_type" {

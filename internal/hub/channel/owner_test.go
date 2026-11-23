@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -273,5 +274,45 @@ func TestChatWireEscapesBodiesAndReceipts(t *testing.T) {
 	if *msg.Body != `message\u202e` || msg.Question.Options[0].Label != `choice\u2066` ||
 		msg.Question.Answer.Labels[0] != `choice\u2066` || msg.Question.Answer.By.Name != `phone\u200f` {
 		t.Fatalf("unsafe chat display: %+v", msg.Question.Answer)
+	}
+}
+
+func TestSocketUploadDoesNotWaitForServiceLock(t *testing.T) {
+	c, _, _, builder, agents := fixture(t)
+	ctx := context.WithValue(t.Context(), uploadsKey{}, make(map[string]*socketUpload))
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(builder), process, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, builder, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("upload fixture")
+	put, _ := json.Marshal(agentwire.BlobPut{Name: "fixture.log", Bytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))})
+	start, err := s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.put", Params: put})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := start.(agentwire.BlobReady)
+	part, _ := json.Marshal(agentwire.BlobData{Blob: group.Blob, Data: data})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.data", Params: part, RedactedBlob: true})
+		finished <- err
+	}()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upload completion waited for the service lock")
 	}
 }
