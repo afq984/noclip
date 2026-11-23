@@ -279,3 +279,17 @@ func TestDaemonDoesNotChargePaneLimit(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestHerdrIdentityHasNoTerminalOperations(t *testing.T) {
+	identity := (herdrsock.Client{}).Identity()
+	if _, ok := identity.(interface {
+		SendText(context.Context, string, string) error
+	}); ok {
+		t.Fatal("identity can send text")
+	}
+	if _, ok := identity.(interface {
+		PaneRead(context.Context, string, string, int) (string, error)
+	}); ok {
+		t.Fatal("identity can read panes")
+	}
+}

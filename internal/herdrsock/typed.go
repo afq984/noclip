@@ -14,6 +14,37 @@ type Identity interface {
 	ProcessInfo(context.Context, string) ([]Process, error)
 }
 
+type identityMethods struct {
+	agents func(context.Context) ([]AgentInfo, error)
+	panes  func(context.Context) ([]PaneInfo, error)
+	procs  func(context.Context, string) ([]Process, error)
+}
+
+// Identity exposes the bound identity methods without the client's other operations.
+func (c Client) Identity() Identity {
+	return identityMethods{c.AgentList, c.PaneList, c.ProcessInfo}
+}
+
+func (i identityMethods) AgentList(ctx context.Context) ([]AgentInfo, error) {
+	agents, err := i.agents(ctx)
+	for n, a := range agents {
+		agents[n] = AgentInfo{Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Name: a.Name}
+	}
+	return agents, err
+}
+
+func (i identityMethods) PaneList(ctx context.Context) ([]PaneInfo, error) {
+	panes, err := i.panes(ctx)
+	for n, p := range panes {
+		panes[n] = PaneInfo{ID: p.ID, Terminal: p.Terminal, Agent: p.Agent, Label: p.Label}
+	}
+	return panes, err
+}
+
+func (i identityMethods) ProcessInfo(ctx context.Context, pane string) ([]Process, error) {
+	return i.procs(ctx, pane)
+}
+
 type AgentInfo struct {
 	Terminal      string `json:"terminal_id"`
 	Pane          string `json:"pane_id"`

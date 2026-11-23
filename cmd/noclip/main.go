@@ -401,7 +401,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	channelService := channel.NewService(agentChannel, registry, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
+	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention

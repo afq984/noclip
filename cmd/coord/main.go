@@ -98,7 +98,7 @@ func main() {
 		fatal(err)
 	}
 	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc)}
-	s.agentSocket = agentsock.New(s.client)
+	s.agentSocket = agentsock.New(s.client.Identity())
 	if err := s.serve(os.Stdin); err != nil {
 		fatal(err)
 	}

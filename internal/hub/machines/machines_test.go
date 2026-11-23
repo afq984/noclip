@@ -5,8 +5,10 @@ import (
 	"errors"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -93,7 +95,7 @@ func TestStderrNeverForwardsSecrets(t *testing.T) {
 func TestAgentSocketRestartsOnSameLink(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var starts []time.Time
-	m := &Manager{AgentSocket: func(_ context.Context, machine string, link hub.Coordinator, _ coordapi.Hello) error {
+	m := &Manager{AgentSocket: func(_ context.Context, machine string, link channel.Coordinator, _ coordapi.Hello) error {
 		if machine != "local" {
 			t.Fatal(machine)
 		}
@@ -137,7 +139,7 @@ func TestAgentSocketStartsOnEveryCapableMachine(t *testing.T) {
 		return fakeLink{fake, stream}, nil
 	}
 	m := New(registry, list, connect)
-	m.AgentSocket = func(ctx context.Context, machine string, _ hub.Coordinator, info coordapi.Hello) error {
+	m.AgentSocket = func(ctx context.Context, machine string, _ channel.Coordinator, info coordapi.Hello) error {
 		ready <- struct {
 			machine string
 			hello   coordapi.Hello
@@ -162,5 +164,18 @@ func TestAgentSocketStartsOnEveryCapableMachine(t *testing.T) {
 	}
 	if hellos["local"].AgentSock != 1 || hellos["remote"].AgentSock != 2 || hellos["remote"].Launcher != "/agent-bin/noclip" {
 		t.Fatal(hellos)
+	}
+}
+
+func TestAgentSocketCoordinatorHasOnlySocketOperations(t *testing.T) {
+	socket := agentSocketCoordinator(nil)
+	typ := reflect.TypeOf(socket)
+	if typ.NumMethod() != 2 {
+		t.Fatal(typ)
+	}
+	for _, name := range []string{"AgentSocketEvents", "WriteAgentFrame"} {
+		if _, ok := typ.MethodByName(name); !ok {
+			t.Fatal(name)
+		}
 	}
 }

@@ -14,7 +14,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/redact"
 )
@@ -411,7 +410,7 @@ func TestAutoReplySkipsGoneSender(t *testing.T) {
 func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
 	c, _, sender, recipient, agents := fixture(t)
 	ctx := t.Context()
-	s := NewService(c, state.New(c.store), false)
+	s := NewService(c, func() []hub.Agent { return agents }, false)
 	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 100, Direct: true}
 	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"}); err != nil {
 		t.Fatal(err)
@@ -432,7 +431,7 @@ func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
 		t.Fatal("successful push not recorded")
 	}
 
-	restarted := NewService(c, state.New(c.store), false)
+	restarted := NewService(c, func() []hub.Agent { return agents }, false)
 	restarted.mu.Lock()
 	bound, err := restarted.sessionLocked(ctx, recipient, who, params.SessionID, false, false)
 	restarted.mu.Unlock()
@@ -488,7 +487,7 @@ func TestSweepUsesBoundedIndexedBatches(t *testing.T) {
 
 func TestDeliveryPointsShareRingState(t *testing.T) {
 	c, now, sender, recipient, agents := fixture(t)
-	s := NewService(c, state.New(c.store), false)
+	s := NewService(c, func() []hub.Agent { return agents }, false)
 	ctx := context.WithValue(t.Context(), routeKey{}, agentRoute{launcher: "/agent-bin/noclip"})
 	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
 	hook := func(event string, active bool) string {
@@ -607,7 +606,7 @@ func TestFilteredWaitInterruptOnceAndPreferReply(t *testing.T) {
 func TestDroppedHookReplyLeavesRingAvailable(t *testing.T) {
 	c, _, sender, recipient, agents := fixture(t)
 	ctx := t.Context()
-	s := NewService(c, state.New(c.store), false)
+	s := NewService(c, func() []hub.Agent { return agents }, false)
 	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
 	hook := func(event string) hookReply {
 		t.Helper()
@@ -639,7 +638,7 @@ func TestDroppedHookReplyLeavesRingAvailable(t *testing.T) {
 func TestRingAgainAfterFreshStopOrCompaction(t *testing.T) {
 	c, _, sender, recipient, agents := fixture(t)
 	ctx := t.Context()
-	s := NewService(c, state.New(c.store), false)
+	s := NewService(c, func() []hub.Agent { return agents }, false)
 	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
 	hook := func(event, source string, active, ring bool) {
 		t.Helper()

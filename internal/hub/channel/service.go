@@ -17,12 +17,17 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/state"
 )
+
+// Coordinator relays only agent socket events and frames.
+type Coordinator interface {
+	AgentSocketEvents(context.Context) (hub.Stream, error)
+	WriteAgentFrame(context.Context, agentwire.Relay) error
+}
 
 type Service struct {
 	channel  *Channel
-	registry *state.Registry
+	snapshot func() []hub.Agent
 	fault    atomic.Bool
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -79,9 +84,9 @@ func (w *activeWait) fromSession(s *session) bool {
 	return s != nil && w.pid == s.pid && w.start == s.start && (w.session == nil || w.session == s)
 }
 
-func NewService(c *Channel, registry *state.Registry, dropAfterCommit bool) *Service {
+func NewService(c *Channel, snapshot func() []hub.Agent, dropAfterCommit bool) *Service {
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	s := &Service{bootID: strings.TrimSpace(string(boot)), waits: make(map[string]map[*activeWait]struct{}), channel: c, registry: registry, sessions: make(map[string]*session), changed: make(chan struct{})}
+	s := &Service{bootID: strings.TrimSpace(string(boot)), waits: make(map[string]map[*activeWait]struct{}), channel: c, snapshot: snapshot, sessions: make(map[string]*session), changed: make(chan struct{})}
 	s.fault.Store(dropAfterCommit)
 	return s
 }
@@ -113,7 +118,10 @@ func (s *Service) Gone(ctx context.Context, m, term string) {
 
 func (s *Service) agents() []hub.Agent {
 	var agents []hub.Agent
-	for _, a := range s.registry.All() {
+	if s.snapshot == nil {
+		return nil
+	}
+	for _, a := range s.snapshot() {
 		if a.Stale || a.Kind != "claude" && a.Kind != "codex" {
 			continue
 		}
@@ -160,7 +168,7 @@ func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent
 	return a, agents, out
 }
 
-func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coordinator, info coordapi.Hello) error {
+func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordinator, info coordapi.Hello) error {
 	route := agentRoute{launcher: info.Launcher, bootID: info.AgentBoot}
 	if info.AgentSock == 1 {
 		// Legacy Claude SessionStart puts the coordinator's launcher on PATH.
@@ -172,7 +180,7 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 		return errors.New("coordinator did not advertise an absolute agent launcher")
 	}
 	ctx = context.WithValue(ctx, routeKey{}, route)
-	stream, err := coordinator.Watch(ctx, "agentsock.serve", struct{}{})
+	stream, err := coordinator.AgentSocketEvents(ctx)
 	if err != nil {
 		return err
 	}
@@ -222,17 +230,17 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 			calls.Go(func() {
 				sendCtx, stop := context.WithTimeout(ctx, time.Second)
 				defer stop()
-				_ = coordinator.Call(sendCtx, "agentsock.push", agentwire.Relay{Conn: event.Conn, Close: true}, nil)
+				_ = coordinator.WriteAgentFrame(sendCtx, agentwire.Relay{Conn: event.Conn, Close: true})
 			})
 			continue
 		}
 		calls.Add(1)
 		go func() {
 			defer calls.Done()
-			reply := func(method string, frame agentwire.Frame, close bool) error {
+			reply := func(frame agentwire.Frame, close bool) error {
 				sendCtx, stop := context.WithTimeout(ctx, time.Second)
 				defer stop()
-				return coordinator.Call(sendCtx, method, agentwire.Relay{Conn: event.Conn, Frame: frame, Close: close}, nil)
+				return coordinator.WriteAgentFrame(sendCtx, agentwire.Relay{Conn: event.Conn, Frame: frame, Close: close})
 			}
 			if event.Op == "hello" {
 				var hello agentwire.Hello
@@ -249,7 +257,7 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 			var push *pushed
 			if errors.As(err, &push) {
 				c.active.Store(false)
-				sent := c.ctx.Err() == nil && reply("agentsock.push", push.frame, true) == nil
+				sent := c.ctx.Err() == nil && reply(push.frame, true) == nil
 				if push.done != nil {
 					push.done(ctx, sent)
 				}
@@ -275,10 +283,10 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 			}
 			c.active.Store(false)
 			if sent, ok := result.(Sent); ok && !sent.Dup && s.fault.Swap(false) {
-				reply("agentsock.push", agentwire.Frame{}, true)
+				reply(agentwire.Frame{}, true)
 				return
 			}
-			written = reply("agentsock.reply", frame, false) == nil
+			written = reply(frame, false) == nil
 		}()
 	}
 }

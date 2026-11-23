@@ -6,8 +6,10 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/machines",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentwire",
         "//internal/coordapi",
         "//internal/hub",
+        "//internal/hub/channel",
         "//internal/hub/state",
         "//internal/transport",
     ],
@@ -20,6 +22,7 @@ go_test(
     deps = [
         "//internal/coordapi",
         "//internal/hub",
+        "//internal/hub/channel",
         "//internal/hub/hubtest",
         "//internal/hub/state",
     ],

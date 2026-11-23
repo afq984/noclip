@@ -13,7 +13,6 @@ go_library(
         "//internal/agentwire",
         "//internal/coordapi",
         "//internal/hub",
-        "//internal/hub/state",
         "//internal/hub/store",
     ],
 )
@@ -25,7 +24,6 @@ go_test(
     deps = [
         "//internal/agentwire",
         "//internal/hub",
-        "//internal/hub/state",
         "//internal/hub/store",
         "//internal/redact",
     ],

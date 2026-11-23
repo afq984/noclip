@@ -9,6 +9,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ const hub = module + "internal/hub"
 const herdr = module + "internal/herdrsock"
 
 var roots = []string{
-	"internal/agentcli", "internal/agentsock", "internal/agentwire", "internal/hub/channel",
+	"internal/agentcli", "internal/agentsock", "internal/agentwire", "internal/hub/channel", "internal/agentcli/codexinstall",
 	"internal/hub/approvals",
 }
 
@@ -36,8 +37,9 @@ func TestChannelDependencies(t *testing.T) {
 			}
 		}
 		c.inspectImports(module + dir)
-		c.inspectTypes(module + dir)
 	}
+	c.inspectAllTypes()
+	sort.Strings(c.violations)
 	for _, violation := range c.violations {
 		t.Error(violation)
 	}
@@ -46,10 +48,15 @@ func TestChannelDependencies(t *testing.T) {
 func TestForbiddenDependencies(t *testing.T) {
 	c := newChecker(t, filepath.Join("..", ".."))
 	c.inspectImports(module + "internal/depcheck/testdata/forbidden")
-	c.inspectTypes(module + "internal/depcheck/testdata/forbidden")
+	c.inspectAllTypes()
 	sort.Strings(c.violations)
 	got := strings.Join(c.violations, "\n")
-	for _, want := range []string{"imports internal/screen", "uses herdrsock.Client", "reads hub.Agent.Status"} {
+	for _, want := range []string{
+		"imports internal/screen", "uses herdrsock.Client", "reads hub.Agent.Status",
+		"forbidden/helper reads hub.Agent.Status", "reads herdrsock.AgentInfo.Ready",
+		"via AgentView reads hub.Agent.Status", "asserts access to SendText",
+		"uses hub.Coordinator", "asserts access to Call", "imports reflect", "imports unsafe",
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
@@ -63,15 +70,19 @@ type checker struct {
 	packages   map[string]*types.Package
 	parsed     map[string][]*ast.File
 	seen       map[string]bool
+	typeInfo   map[string]*types.Info
 	violations []string
 }
 
 func newChecker(t *testing.T, root string) *checker {
 	return &checker{t: t, root: root, files: token.NewFileSet(), packages: make(map[string]*types.Package),
-		parsed: make(map[string][]*ast.File), seen: make(map[string]bool)}
+		parsed: make(map[string][]*ast.File), seen: make(map[string]bool), typeInfo: make(map[string]*types.Info)}
 }
 
 func blocked(path string) bool {
+	if !strings.HasPrefix(path, module) {
+		return path == "reflect" || path == "unsafe"
+	}
 	path = strings.TrimPrefix(path, module)
 	for _, prefix := range []string{"internal/input", "internal/screen", "internal/transcript/conv"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
@@ -117,14 +128,16 @@ func (c *checker) Import(path string) (*types.Package, error) {
 		pkg.MarkComplete()
 		return pkg, nil
 	}
-	return c.check(path, nil), nil
-}
-
-func (c *checker) check(path string, info *types.Info) *types.Package {
-	cfg := types.Config{Importer: c, IgnoreFuncBodies: info == nil, Error: func(error) {}}
+	info := &types.Info{
+		Uses:       make(map[*ast.Ident]types.Object),
+		Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		Types:      make(map[ast.Expr]types.TypeAndValue),
+	}
+	cfg := types.Config{Importer: c, Error: func(error) {}}
 	pkg, _ := cfg.Check(path, c.files, c.load(path), info)
 	c.packages[path] = pkg
-	return pkg
+	c.typeInfo[path] = info
+	return pkg, nil
 }
 
 func (c *checker) inspectImports(path string) {
@@ -149,34 +162,107 @@ func (c *checker) report(path, format string, args ...any) {
 	c.violations = append(c.violations, strings.TrimPrefix(path, module)+" "+fmt.Sprintf(format, args...))
 }
 
-func (c *checker) inspectTypes(path string) {
-	info := &types.Info{Uses: make(map[*ast.Ident]types.Object), Selections: make(map[*ast.SelectorExpr]*types.Selection)}
-	c.check(path, info)
+func (c *checker) inspectAllTypes() {
+	for path := range c.seen {
+		_, _ = c.Import(path)
+	}
+	for path := range c.seen {
+		c.inspectTypes(path, c.typeInfo[path])
+	}
+}
+
+func (c *checker) inspectTypes(path string, info *types.Info) {
 	for _, obj := range info.Uses {
-		if obj.Pkg() == nil || obj.Pkg().Path() != herdr || obj.Parent() != obj.Pkg().Scope() {
+		if obj.Pkg() == nil || obj.Parent() != obj.Pkg().Scope() {
 			continue
 		}
-		switch obj.Name() {
-		case "Identity", "AgentInfo", "PaneInfo", "Process":
-		default:
-			c.report(path, "uses herdrsock.%s", obj.Name())
+		switch obj.Pkg().Path() {
+		case hub:
+			if path != hub && obj.Name() == "Coordinator" {
+				c.report(path, "uses hub.Coordinator")
+			}
+		case herdr:
+			if path == herdr {
+				continue
+			}
+			switch obj.Name() {
+			case "Identity", "AgentInfo", "PaneInfo", "Process":
+			default:
+				c.report(path, "uses herdrsock.%s", obj.Name())
+			}
 		}
 	}
 	for _, sel := range info.Selections {
+		if method, ok := sel.Obj().(*types.Func); ok && method.Pkg() != nil && method.Pkg().Path() == hub &&
+			(method.Name() == "Call" || method.Name() == "Watch") {
+			c.report(path, "calls hub.Coordinator.%s", method.Name())
+		}
 		field, ok := sel.Obj().(*types.Var)
-		if !ok || !field.IsField() || field.Pkg() == nil || field.Pkg().Path() != hub {
+		if !ok || !field.IsField() {
 			continue
 		}
-		switch field.Name() {
-		case "Status", "StateSeq", "CompletionSeq", "Since", "TurnStartedAt", "SettledAt", "Ask", "Answered", "Line2":
-			// A promoted field can belong to Agent even when the receiver is a wrapper.
-			recv := sel.Recv()
-			for _, index := range sel.Index()[:len(sel.Index())-1] {
-				recv = indirect(recv).Underlying().(*types.Struct).Field(index).Type()
+		// Walk promoted fields to the type declaring the final selection.
+		recv := sel.Recv()
+		for _, index := range sel.Index()[:len(sel.Index())-1] {
+			recv = indirect(recv).Underlying().(*types.Struct).Field(index).Type()
+		}
+		recv = indirect(recv)
+		name := field.Name()
+		switch {
+		case c.sameStruct(recv, hub, "Agent") && slices.Contains([]string{
+			"Status", "StateSeq", "CompletionSeq", "Since", "TurnStartedAt", "SettledAt", "Ask", "Answered", "Line2",
+		}, name):
+			via := ""
+			if named, ok := recv.(*types.Named); ok && named.Obj().Name() != "Agent" {
+				via = "via " + named.Obj().Name() + " "
 			}
-			if named, ok := indirect(recv).(*types.Named); ok && named.Obj().Name() == "Agent" && named.Obj().Pkg().Path() == hub {
-				c.report(path, "reads hub.Agent.%s", field.Name())
+			c.report(path, "%sreads hub.Agent.%s", via, name)
+		case c.sameStruct(recv, herdr, "AgentInfo") && !slices.Contains([]string{"Terminal", "Pane", "Agent", "Name"}, name):
+			c.report(path, "reads herdrsock.AgentInfo.%s", name)
+		case c.sameStruct(recv, herdr, "PaneInfo") && !slices.Contains([]string{"ID", "Terminal", "Agent", "Label"}, name):
+			c.report(path, "reads herdrsock.PaneInfo.%s", name)
+		}
+	}
+	for _, file := range c.load(path) {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch stmt := node.(type) {
+			case *ast.TypeAssertExpr:
+				if stmt.Type != nil {
+					c.inspectAssertion(path, info.TypeOf(stmt.Type))
+				}
+			case *ast.TypeSwitchStmt:
+				for _, clause := range stmt.Body.List {
+					for _, expr := range clause.(*ast.CaseClause).List {
+						c.inspectAssertion(path, info.TypeOf(expr))
+					}
+				}
 			}
+			return true
+		})
+	}
+}
+
+func (c *checker) sameStruct(recv types.Type, path, name string) bool {
+	if pkg := c.packages[path]; pkg != nil {
+		if obj := pkg.Scope().Lookup(name); obj != nil {
+			return types.Identical(recv.Underlying(), obj.Type().Underlying())
+		}
+	}
+	return false
+}
+
+func (c *checker) inspectAssertion(path string, typ types.Type) {
+	if typ == nil {
+		return
+	}
+	iface, ok := typ.Underlying().(*types.Interface)
+	if !ok {
+		return
+	}
+	for method := range iface.Methods() {
+		switch method.Name() {
+		case "SendText", "SendKeys", "PaneRead", "Call", "Watch":
+			c.report(path, "asserts access to %s", method.Name())
 		}
 	}
 }

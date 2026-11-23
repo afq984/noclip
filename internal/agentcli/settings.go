@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -201,7 +200,7 @@ func editEvent(groups []json.RawMessage, launcher string, wanted []json.RawMessa
 
 func jsonEqual(a, b []byte) bool {
 	var left, right any
-	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
+	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && bytes.Equal(settingsJSON(left), settingsJSON(right))
 }
 
 func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, error) {

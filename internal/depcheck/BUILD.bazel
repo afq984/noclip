@@ -7,6 +7,7 @@ dependency_sources(
     name = "channel_sources",
     roots = [
         "//internal/agentcli",
+        "//internal/agentcli/codexinstall",
         "//internal/agentsock",
         "//internal/agentwire",
         "//internal/hub/channel",
@@ -16,8 +17,5 @@ dependency_sources(
 go_test(
     name = "depcheck_test",
     srcs = ["depcheck_test.go"],
-    data = [
-        "testdata/forbidden/fixture.go",
-        ":channel_sources",
-    ],
+    data = glob(["testdata/forbidden/**/*.go"]) + [":channel_sources"],  # keep
 )

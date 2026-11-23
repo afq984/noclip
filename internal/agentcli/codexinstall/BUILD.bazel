@@ -7,7 +7,10 @@ go_library(
         "install.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentcli/codexinstall",
-    visibility = ["//cmd/noclip:__pkg__"],
+    visibility = [
+        "//cmd/noclip:__pkg__",
+        "//internal/depcheck:__pkg__",
+    ],
     deps = [
         "@com_github_pelletier_go_toml_v2//:go-toml",
         "@com_github_pelletier_go_toml_v2//unstable",

@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transport"
 	"io"
@@ -32,7 +34,7 @@ type Manager struct {
 	List        ListFunc
 	Connect     ConnectFunc
 	OnReady     func(context.Context, string)
-	AgentSocket func(context.Context, string, hub.Coordinator, coordapi.Hello) error
+	AgentSocket func(context.Context, string, channel.Coordinator, coordapi.Hello) error
 	AgentGone   func(context.Context, string, string)
 	mu          sync.Mutex
 	links       map[string]Link
@@ -339,11 +341,40 @@ func (w *SafeStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type agentSocketLink struct {
+	open  func(context.Context) (hub.Stream, error)
+	write func(context.Context, agentwire.Relay) error
+}
+
+func (l agentSocketLink) AgentSocketEvents(ctx context.Context) (hub.Stream, error) {
+	return l.open(ctx)
+}
+
+func (l agentSocketLink) WriteAgentFrame(ctx context.Context, frame agentwire.Relay) error {
+	return l.write(ctx, frame)
+}
+
+func agentSocketCoordinator(link hub.Coordinator) channel.Coordinator {
+	return agentSocketLink{
+		open: func(ctx context.Context) (hub.Stream, error) {
+			return link.Watch(ctx, "agentsock.serve", struct{}{})
+		},
+		write: func(ctx context.Context, relay agentwire.Relay) error {
+			method := "agentsock.reply"
+			if relay.ID == 0 {
+				method = "agentsock.push"
+			}
+			return link.Call(ctx, method, relay, nil)
+		},
+	}
+}
+
 func (m *Manager) serveAgentSocket(ctx context.Context, machine string, link hub.Coordinator, hello coordapi.Hello) {
 	delay := 100 * time.Millisecond
+	socket := agentSocketCoordinator(link)
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := m.AgentSocket(ctx, machine, link, hello)
+		err := m.AgentSocket(ctx, machine, socket, hello)
 		if ctx.Err() != nil {
 			return
 		}
