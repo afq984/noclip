@@ -180,3 +180,37 @@ func TestExactRemovalAllowsTerminalReuse(t *testing.T) {
 		})
 	}
 }
+
+func TestExactWriteCountsAndDetailSize(t *testing.T) {
+	ctx := t.Context()
+	r := state.New(hubtest.Store(t))
+	ref, a, open := approvalFixture()
+	if err := r.Observe(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	open.Tool = agentwire.Tool{Name: "Write", Kind: "write"}
+	open.Input, _ = json.Marshal(map[string]any{"content": map[string]string{"text": strings.Repeat("fixture \u202econtent\r", 6000)}})
+	id, err := r.OpenExact(ctx, ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("hold: %s %v", id, err)
+	}
+	agent, _, _ := r.Get(ref.M, ref.Term)
+	if !agent.Ask.More || agent.Ask.Lines != 6000 {
+		t.Fatalf("preview line count: %+v", agent.Ask)
+	}
+	detail, ok := r.AskDetail(id)
+	if !ok || detail.Truncated == nil {
+		t.Fatal("expected clipped detail")
+	}
+	var represented struct{ Content struct{ Text string } }
+	if err := json.Unmarshal(detail.Input, &represented); err != nil || !strings.HasPrefix(represented.Content.Text, "fixture \\u202econtent\n") ||
+		strings.ContainsAny(represented.Content.Text, "\r\u202e") {
+		t.Fatalf("unsafe detail prefix: %q %v", represented.Content.Text[:min(20, len(represented.Content.Text))], err)
+	}
+	truncated := *detail.Truncated
+	detail.Truncated = nil
+	shown, _ := json.Marshal(detail)
+	if truncated.Lines != 6000 || truncated.ShownBytes != len(shown) || truncated.ShownBytes >= truncated.Bytes || truncated.ShownBytes >= 64<<10 {
+		t.Fatalf("detail counts: %+v; encoded %d", truncated, len(shown))
+	}
+}

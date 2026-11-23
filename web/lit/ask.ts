@@ -646,6 +646,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
               class="ask ask-card"
               data-testid="ask-card"
               data-dialog=${ask.id}
+              data-source=${ask.source ?? "screen"}
               data-collapsed=${this.collapsed}
               data-state=${state}
               role="group"

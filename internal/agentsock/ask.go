@@ -44,7 +44,7 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 	}
 	input := map[string]any{}
 	tool := request.ToolName
-	open.Tool = agentwire.Tool{Name: redact.Text(tool), Kind: "other"}
+	open.Tool = agentwire.Tool{Name: display(tool), Kind: "other"}
 	var targets []string
 	switch tool {
 	case "Bash":
@@ -53,17 +53,17 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		if cwd == "" {
 			cwd = request.Cwd
 		}
-		input["command"], input["cwd"] = redact.Text(command), redact.Text(cwd)
-		targets = []string{firstLine(redact.Text(command))}
+		input["command"], input["cwd"] = display(command), display(cwd)
+		targets = []string{firstLine(display(command))}
 		if kind == "codex" {
 			open.Tool.Kind = "codex_exec"
-			input["reason"] = redact.Text(str("reason"))
+			input["reason"] = display(str("reason"))
 			if input["reason"] == "" {
-				input["reason"] = redact.Text(str("description"))
+				input["reason"] = display(str("description"))
 			}
 		} else {
 			open.Tool.Kind = "bash"
-			input["description"] = redact.Text(str("description"))
+			input["description"] = display(str("description"))
 			// Only accept the expected scalars, never copy arbitrary JSON.
 			var timeout int64
 			var background bool
@@ -77,7 +77,7 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 			path = str("notebook_path")
 		}
 		targets = []string{path}
-		input["path"] = redact.Text(path)
+		input["path"] = display(path)
 		if tool == "NotebookEdit" {
 			open.Tool.Kind = "notebookedit"
 			break
@@ -98,9 +98,9 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 			open.Tool.Kind = "multiedit"
 			input["edits"] = len(edits)
 		}
-		diff := transcript.FileDiff{Path: redact.Text(path), Op: "modify"}
+		diff := transcript.FileDiff{Path: display(path), Op: "modify"}
 		for _, e := range edits {
-			old, newText := lines(redact.Text(e.Old)), lines(redact.Text(e.New))
+			old, newText := lines(display(e.Old)), lines(display(e.New))
 			hunk := transcript.Hunk{Old: [2]int{0, len(old)}, New: [2]int{0, len(newText)}}
 			for _, line := range old {
 				hunk.Lines = append(hunk.Lines, "-"+line)
@@ -123,8 +123,8 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		}
 		_, err := os.Lstat(local)
 		input["exists"] = err == nil
-		input["path"] = redact.Text(path)
-		input["content"] = transcript.Clip{Text: redact.Text(str("content"))}
+		input["path"] = display(path)
+		input["content"] = transcript.Clip{Text: display(str("content"))}
 	case "WebFetch":
 		open.Tool.Kind = "webfetch"
 		rawURL := str("url")
@@ -135,7 +135,7 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 				rawURL = parsed.String()
 			}
 		}
-		input["url"], input["prompt"] = redact.Text(rawURL), redact.Text(str("prompt"))
+		input["url"], input["prompt"] = display(rawURL), display(str("prompt"))
 	case "apply_patch":
 		open.Tool.Kind = "codex_patch"
 		patch := str("command")
@@ -147,7 +147,11 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 			}
 			targets = []string{path}
 		}
-		input["files"] = files
+		if len(files) == 0 {
+			input["patch"] = display(patch)
+		} else {
+			input["files"] = files
+		}
 	case "AskUserQuestion":
 		open.Tool.Kind = "question"
 		if json.Unmarshal(raw["questions"], &open.Questions) != nil || len(open.Questions) == 0 {
@@ -168,16 +172,16 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		if server, name, ok := strings.Cut(strings.TrimPrefix(tool, "mcp__"), "__"); strings.HasPrefix(tool, "mcp__") && ok {
 			open.Tool.Kind = "mcp"
 			targets = []string{server, name}
-			input["server"], input["tool"] = redact.Text(server), redact.Text(name)
+			input["server"], input["tool"] = display(server), display(name)
 		}
 	}
 	if open.Tool.Kind == "mcp" || open.Tool.Kind == "other" || open.Tool.Kind == "notebookedit" {
 		var pretty bytes.Buffer
 		_ = json.Indent(&pretty, request.Raw, "", "  ")
-		input["json"] = redact.Text(pretty.String())
+		input["json"] = display(pretty.String())
 	}
 	for _, target := range targets {
-		target = redact.Text(target)
+		target = display(target)
 		target = strings.TrimSpace(coordapi.Normalize(target))
 		if target != "" {
 			open.Targets = append(open.Targets, target)
@@ -185,6 +189,10 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 	}
 	open.Input, _ = json.Marshal(input)
 	return open, true
+}
+
+func display(text string) string {
+	return agentwire.AskDisplay(redact.Text(text))
 }
 
 func clipBytes(s string, limit int) string {
@@ -206,7 +214,7 @@ func lines(text string) []string {
 }
 
 func firstLine(command string) string {
-	for _, line := range strings.Split(command, "\n") {
+	for _, line := range strings.Split(agentwire.AskDisplay(command), "\n") {
 		if line = strings.Join(strings.Fields(coordapi.Normalize(line)), " "); line != "" {
 			return agentwire.Clip(line, 60)
 		}
@@ -218,7 +226,11 @@ func parsePatch(patch string) []transcript.FileDiff {
 	var files []transcript.FileDiff
 	var file *transcript.FileDiff
 	var hunk *transcript.Hunk
-	for _, line := range strings.Split(redact.Text(patch), "\n") {
+	rows := strings.Split(strings.TrimRight(display(patch), "\n"), "\n")
+	if len(rows) < 3 || rows[0] != "*** Begin Patch" || rows[len(rows)-1] != "*** End Patch" {
+		return nil
+	}
+	for _, line := range rows[1 : len(rows)-1] {
 		switch {
 		case strings.HasPrefix(line, "*** Add File: "), strings.HasPrefix(line, "*** Delete File: "), strings.HasPrefix(line, "*** Update File: "):
 			action, path, _ := strings.Cut(strings.TrimPrefix(line, "*** "), " File: ")
@@ -229,6 +241,7 @@ func parsePatch(patch string) []transcript.FileDiff {
 			}
 			hunk = nil
 		case file == nil:
+			return nil
 		case strings.HasPrefix(line, "*** Move to: "):
 			file.MoveTo = strings.TrimPrefix(line, "*** Move to: ")
 			file.Op = "move"
@@ -252,6 +265,9 @@ func parsePatch(patch string) []transcript.FileDiff {
 			if line[0] == '-' {
 				file.Removed++
 			}
+		case line == "*** End of File":
+		default:
+			return nil
 		}
 	}
 	return files

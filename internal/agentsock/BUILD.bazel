@@ -21,7 +21,10 @@ go_library(
 
 go_test(
     name = "agentsock_test",
-    srcs = ["attribution_test.go"],
+    srcs = [
+        "ask_test.go",
+        "attribution_test.go",
+    ],
     embed = [":agentsock"],
     deps = [
         "//internal/agentwire",

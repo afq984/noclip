@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -69,6 +70,26 @@ type Decision struct {
 	Behavior string   `json:"behavior"`
 	Message  string   `json:"message,omitempty"`
 	Answers  []Answer `json:"answers,omitempty"`
+}
+
+// AskDisplay renders tool text independently of the raw input used for the digest.
+func AskDisplay(text string) string {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	var display strings.Builder
+	for _, char := range text {
+		switch {
+		case char < ' ' && char != '\n' && char != '\t':
+			display.WriteRune(0x2400 + char)
+		case char == 0x7f:
+			display.WriteRune('␡')
+		case char >= 0x80 && char <= 0x9f, char >= 0x202a && char <= 0x202e,
+			char >= 0x2066 && char <= 0x2069, char == 0x200e, char == 0x200f, char == 0x061c:
+			fmt.Fprintf(&display, "\\u%04x", char)
+		default:
+			display.WriteRune(char)
+		}
+	}
+	return display.String()
 }
 
 func AskHash(tool string, raw json.RawMessage) string {

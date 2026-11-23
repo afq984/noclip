@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -34,10 +35,13 @@ type AskDetail struct {
 	InputSHA  string               `json:"inputSha"`
 	Input     json.RawMessage      `json:"input"`
 	Questions []agentwire.Question `json:"questions,omitempty"`
-	Truncated *struct {
-		Bytes int `json:"bytes"`
-		Lines int `json:"lines"`
-	} `json:"truncated,omitempty"`
+	Truncated *askTruncation       `json:"truncated,omitempty"`
+}
+
+type askTruncation struct {
+	Bytes      int `json:"bytes"`
+	ShownBytes int `json:"shownBytes"`
+	Lines      int `json:"lines"`
 }
 
 func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
@@ -47,26 +51,31 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 		if ep.id != dialog || ep.conflicted || ep.open.Clipped || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
-		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: ep.open.Questions}
+		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: displayQuestions(ep.open.Questions)}
 		b, _ := json.Marshal(d)
 		if len(b) > (64<<10)-256 {
-			d.Truncated = &struct {
-				Bytes int `json:"bytes"`
-				Lines int `json:"lines"`
-			}{len(b), contentLines(ep.open.Input)}
+			d.Truncated = &askTruncation{Bytes: len(b), Lines: contentLines(ep.open.Input)}
 			for limit := 48 << 10; limit > 0; limit /= 2 {
 				d.Input, d.Questions = clipExact(ep.open, limit, true)
+				d.Truncated.ShownBytes = detailSize(d)
 				if b, _ = json.Marshal(d); len(b) <= (64<<10)-256 {
 					break
 				}
 			}
 			if len(b) > (64<<10)-256 {
 				d.Input, d.Questions = json.RawMessage(`{}`), nil
+				d.Truncated.ShownBytes = detailSize(d)
 			}
 		}
 		return d, true
 	}
 	return AskDetail{}, false
+}
+
+func detailSize(d AskDetail) int {
+	d.Truncated = nil
+	b, _ := json.Marshal(d)
+	return len(b)
 }
 
 func (r *Registry) SetApprovalHold(m, term string, hold bool) {
@@ -97,6 +106,12 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 		if old.state == "holding" || old.state == "sending" {
 			return "", nil
 		}
+	}
+	open.Input = displayInput(open.Input)
+	open.Tool.Name = agentwire.AskDisplay(open.Tool.Name)
+	open.Targets = append([]string(nil), open.Targets...)
+	for i := range open.Targets {
+		open.Targets[i] = agentwire.AskDisplay(open.Targets[i])
 	}
 	now := time.Now().UnixMilli()
 	ep := &exactEpisode{open: open, at: now, id: hub.ID("dlg_", 10)}
@@ -185,7 +200,7 @@ func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, o
 		return false
 	}
 	if screen.Kind == "question" {
-		return len(open.Targets) == 1 && normalizeSubject(screen.Question) == normalizeSubject(open.Targets[0])
+		return len(open.Targets) == 1 && normalizeSubject(agentwire.AskDisplay(screen.Question)) == normalizeSubject(open.Targets[0])
 	}
 	if content == nil || len(content.Lines) == 0 {
 		return false
@@ -210,7 +225,7 @@ func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, o
 		if len(content.Lines) != 1 || len(open.Targets) != 1 {
 			return false
 		}
-		path, target := content.Lines[0], open.Targets[0]
+		path, target := agentwire.AskDisplay(content.Lines[0]), open.Targets[0]
 		return path != "" && (path == target || !strings.HasPrefix(path, "/") && strings.HasSuffix(target, "/"+path))
 	case "webfetch":
 		return open.Tool.Kind == "webfetch" && len(open.Targets) == 1 && len(content.Lines) == 1 && strings.EqualFold(content.Lines[0], open.Targets[0])
@@ -231,7 +246,7 @@ func commandMatches(content *coordapi.ApprovalMatch, command string) bool {
 		return false
 	}
 	for i, line := range shown {
-		got := strings.TrimSpace(coordapi.Normalize(line))
+		got := strings.TrimSpace(coordapi.Normalize(agentwire.AskDisplay(line)))
 		want := strings.TrimSpace(coordapi.Normalize(lines[i]))
 		if got == want {
 			continue
@@ -323,13 +338,14 @@ func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 		}
 		d.Options = []hub.Option{{N: "allow", Label: allow, Role: "approve"}, {N: "deny", Label: deny, Role: "deny", Reason: d.Hold != nil}}
 	}
-	d.Subject = cutText(d.Subject, 640)
-	d.Question = cutText(d.Question, 480)
+	d.Title = cutText(agentwire.AskDisplay(d.Title), 640)
+	d.Subject = cutText(agentwire.AskDisplay(d.Subject), 640)
+	d.Question = cutText(agentwire.AskDisplay(d.Question), 480)
 	d.Input, d.Questions = clipExact(open, 3000, false)
 	var fullInput map[string]any
 	_ = json.Unmarshal(open.Input, &fullInput)
 	canonical, _ := json.Marshal(fullInput)
-	if string(d.Input) != string(canonical) || hasQuestionDetail(open.Questions, d.Questions) {
+	if string(d.Input) != string(canonical) || hasQuestionDetail(displayQuestions(open.Questions), d.Questions) {
 		d.More = true
 		d.Lines = contentLines(open.Input)
 	}
@@ -364,6 +380,7 @@ func cutText(text string, limit int) string {
 func contentLines(input json.RawMessage) int {
 	var content struct {
 		Command string
+		Patch   string
 		Prompt  string
 		JSON    string
 		Content struct{ Text string }
@@ -371,9 +388,9 @@ func contentLines(input json.RawMessage) int {
 		Files   []struct{ Hunks []struct{ Lines []string } }
 	}
 	_ = json.Unmarshal(input, &content)
-	for _, text := range []string{content.Command, content.Prompt, content.JSON, content.Content.Text} {
+	for _, text := range []string{content.Command, content.Patch, content.Prompt, content.JSON, content.Content.Text} {
 		if text != "" {
-			return strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
+			return strings.Count(strings.TrimSuffix(agentwire.AskDisplay(text), "\n"), "\n") + 1
 		}
 	}
 	lines := 0
@@ -433,10 +450,10 @@ func clipExact(open agentwire.AskOpen, budget int, detail bool) (json.RawMessage
 		text, _ := content["text"].(string)
 		content["text"] = cutText(text, budget)
 	}
-	var questions []agentwire.Question
-	for _, q := range open.Questions {
+	questions := displayQuestions(open.Questions)
+	for j := range questions {
+		q := &questions[j]
 		q.Header, q.Question = cutText(q.Header, budget), cutText(q.Question, budget)
-		q.Options = append([]agentwire.QuestionOption{}, q.Options...)
 		for i := range q.Options {
 			o := &q.Options[i]
 			o.Label = cutText(o.Label, budget)
@@ -450,10 +467,58 @@ func clipExact(open agentwire.AskOpen, budget int, detail bool) (json.RawMessage
 				o.Preview = ""
 			}
 		}
-		questions = append(questions, q)
 	}
 	b, _ := json.Marshal(input)
 	return b, questions
+}
+
+// Older coordinators can relay display fields before escaping terminal controls.
+func displayInput(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return nil
+	}
+	safe, _ := json.Marshal(displayValue(value))
+	return safe
+}
+
+func displayValue(value any) any {
+	switch item := value.(type) {
+	case string:
+		return agentwire.AskDisplay(item)
+	case []any:
+		for i, child := range item {
+			item[i] = displayValue(child)
+		}
+	case map[string]any:
+		projected := make(map[string]any, len(item))
+		for key, child := range item {
+			projected[agentwire.AskDisplay(key)] = displayValue(child)
+		}
+		return projected
+	}
+	return value
+}
+
+func displayQuestions(full []agentwire.Question) []agentwire.Question {
+	questions := append([]agentwire.Question(nil), full...)
+	for i := range questions {
+		q := &questions[i]
+		q.Header, q.Question = agentwire.AskDisplay(q.Header), agentwire.AskDisplay(q.Question)
+		q.Options = append([]agentwire.QuestionOption{}, q.Options...)
+		for j := range q.Options {
+			o := &q.Options[j]
+			o.Label = agentwire.AskDisplay(o.Label)
+			o.Description = agentwire.AskDisplay(o.Description)
+			o.Preview = agentwire.AskDisplay(o.Preview)
+		}
+	}
+	return questions
 }
 
 func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {

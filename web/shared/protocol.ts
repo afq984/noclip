@@ -128,6 +128,7 @@ export interface AskInput {
   tool?: string;
   json?: string;
   files?: FileDiff[];
+  patch?: string;
 }
 export interface AskQuestion {
   header?: string;
@@ -147,7 +148,7 @@ export interface AskDetail {
   inputSha: string;
   input: AskInput;
   questions?: AskQuestion[];
-  truncated?: { bytes: number; lines: number };
+  truncated?: { bytes: number; shownBytes?: number; lines: number };
 }
 export interface AskOption {
   reason?: boolean;

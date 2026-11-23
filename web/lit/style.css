@@ -2055,6 +2055,17 @@ details > summary.step + .step-body {
 }
 
 /* ---------- exact approvals: structured subjects ---------- */
+.xs,
+.xs .dl > span:last-child,
+.ask[data-source="hook"] .qblock {
+  unicode-bidi: isolate;
+}
+.xs-code,
+.ask[data-source="hook"] .ask-subject,
+.ask[data-source="hook"] .preview pre {
+  unicode-bidi: plaintext;
+}
+
 .xs {
   display: flex;
   flex-direction: column;

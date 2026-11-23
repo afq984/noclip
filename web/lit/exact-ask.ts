@@ -13,8 +13,26 @@ function counts(file: FileDiff) {
   return `+${file.added} −${file.removed}`;
 }
 
+export function exactText(text = "") {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(
+      /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069]/g,
+      (char) => {
+        const code = char.charCodeAt(0);
+        if (code < 32) return String.fromCharCode(0x2400 + code);
+        if (code === 127) return "␡";
+        return "\\u" + code.toString(16).padStart(4, "0");
+      },
+    );
+}
+
 function firstLine(command?: string) {
-  return command?.split("\n").find((line) => line.trim()) ?? "";
+  return (
+    exactText(command)
+      .split("\n")
+      .find((line) => line.trim()) ?? ""
+  );
 }
 
 export function exactTitle(ask: Ask) {
@@ -39,6 +57,7 @@ export function exactTitle(ask: Ask) {
       const files = input?.files ?? [];
       const added = files.reduce((n, file) => n + file.added, 0);
       const removed = files.reduce((n, file) => n + file.removed, 0);
+      if (!files.length) return "Apply this patch?";
       return `Patch ${files.length} files · +${added} −${removed}`;
     }
     case "question": {
@@ -71,7 +90,9 @@ export function exactQuestion(ask: Ask) {
     case "mcp":
       return html`Use <code>${i?.server} › ${i?.tool}</code>?`;
     case "codex_patch":
-      return `Apply these changes to ${i?.files?.length ?? 0} files?`;
+      return i?.files?.length
+        ? `Apply these changes to ${i.files.length} files?`
+        : "Apply this patch?";
     default:
       return `Use ${ask.tool?.name ?? "this tool"}?`;
   }
@@ -152,10 +173,10 @@ export function exactSubject(
   switch (ask.tool.kind) {
     case "bash":
     case "codex_exec":
-      count = logicalLines(i.command ?? "");
+      count = logicalLines(exactText(i.command));
       body = html`<pre
         class="xs-code"
-      ><span class=${clip}>${i.command}</span></pre>`;
+      ><span class=${clip}>${exactText(i.command)}</span></pre>`;
       tags =
         i.cwd || i.timeoutMs || i.background
           ? html`<span class="xs-tags"
@@ -175,14 +196,14 @@ export function exactSubject(
       );
       break;
     case "write": {
-      const text = i.content?.text ?? "";
+      const text = exactText(i.content?.text);
       count = logicalLines(text);
       body = html`<div class=${`diff ${clip}`}>
         <div class="diff-file">
           <span class="path">${i.path}</span
           ><span class="chip"
-            >${i.exists ? "Replaces the file" : "New file"} · ${count}
-            lines</span
+            >${i.exists ? "Replaces the file" : "New file"} ·
+            ${ask.lines ?? count} lines</span
           >
         </div>
         ${(text ? text.replace(/\n$/, "").split("\n") : []).map(
@@ -215,7 +236,16 @@ export function exactSubject(
       break;
     }
     case "codex_patch": {
-      const files = i.files ?? [];
+      const files = i.files ?? ask.input?.files ?? [];
+      if (!files.length) {
+        const patch = exactText(i.patch);
+        count = logicalLines(patch);
+        body = html`<span class="xs-label">Couldn't parse this patch</span>
+          <pre
+            class="xs-code xs-code--data"
+          ><span class=${clip}>${patch}</span></pre>`;
+        break;
+      }
       count = files.reduce(
         (n, file) =>
           n +
@@ -241,6 +271,7 @@ export function exactSubject(
       break;
     }
     case "mcp":
+    case "notebookedit":
     case "other": {
       const text = i.json ?? "";
       count = logicalLines(text);
@@ -257,7 +288,7 @@ export function exactSubject(
       overflow || ask.more || expanded || tags !== nothing
         ? html`<div class="xs-more">
             ${overflow || ask.more || expanded ? html`<button type="button" class="btn-quiet" data-testid="ask-show-all" aria-busy=${loading} ?disabled=${loading} @click=${toggle}>${loading ? "Loading…" : expanded ? "Show less" : `Show all · ${ask.lines ?? count} lines`}</button>` : nothing}
-            ${detail?.truncated ? `Showing 64 KB of ${Math.ceil(detail.truncated.bytes / 1024)} KB · check Screen` : tags}
+            ${detail?.truncated?.shownBytes !== undefined ? `Showing ${Math.ceil(detail.truncated.shownBytes / 1024)} KB of ${Math.ceil(detail.truncated.bytes / 1024)} KB · check Screen` : tags}
           </div>`
         : nothing
     }

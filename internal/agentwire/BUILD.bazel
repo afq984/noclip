@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "agentwire",
@@ -8,4 +8,10 @@ go_library(
     ],
     importpath = "github.com/afq984/noclip/internal/agentwire",
     visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "agentwire_test",
+    srcs = ["ask_test.go"],
+    embed = [":agentwire"],
 )

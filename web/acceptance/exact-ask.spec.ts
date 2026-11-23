@@ -127,3 +127,42 @@ test("conversation sheet toggles Hold approvals", async ({ page }) => {
   await hold.click();
   await expect(hold).toHaveAttribute("aria-checked", "true");
 });
+
+test("tool input shows visible escapes and counts mixed line endings", async ({
+  page,
+}) => {
+  await open(page, "bash");
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({
+      tool: { name: "Write", kind: "write" },
+      input: {
+        path: "fixture.txt",
+        content: { text: "one\rtwo\r\nthree\nfour\u202e\u001b" },
+      },
+      more: true,
+      lines: 12,
+    }),
+  );
+  const card = page.getByTestId("ask-card");
+  await expect(card.locator(".dl--code")).toHaveCount(4);
+  await expect(card).toContainText("four\\u202e␛");
+  await expect(card.locator(".diff-file")).toContainText("12 lines");
+  await expect(page.getByTestId("ask-show-all")).toHaveText(
+    "Show all · 12 lines",
+  );
+  await expect(card.locator(".xs")).toHaveCSS("unicode-bidi", "isolate");
+});
+
+test("unparsed patch keeps its original text visible", async ({ page }) => {
+  await open(page, "bash");
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({
+      tool: { name: "apply_patch", kind: "codex_patch" },
+      input: { patch: "unrecognized patch text" },
+    }),
+  );
+  const card = page.getByTestId("ask-card");
+  await expect(card).toContainText("Apply this patch?");
+  await expect(card).toContainText("Couldn't parse this patch");
+  await expect(card).toContainText("unrecognized patch text");
+});
