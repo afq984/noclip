@@ -5,7 +5,15 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { inputNotice } from "./input-notice.ts";
 import { icon } from "./icons.ts";
-import type { Ask, AskOption } from "../shared/protocol.ts";
+import { exactQuestion, exactSubject, exactTitle } from "./exact-ask.ts";
+import { time } from "./presentation.ts";
+import type {
+  Ask,
+  AskAnswer,
+  AskDetail,
+  AskOption,
+  AskQuestion,
+} from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
 @customElement("hub-ask")
@@ -27,6 +35,23 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (!this.collapsed) this.makeInert();
   }
   @state() accessor text = "";
+  @state() accessor reason = "";
+  @state() accessor choices: {
+    picks: number[];
+    typing: boolean;
+    text: string;
+    active?: number | undefined;
+  }[] = [];
+  @state() accessor expanded = false;
+  @state() accessor overflow = false;
+  @state() accessor detail: AskDetail | undefined;
+  @state() accessor loading = false;
+  @state() accessor releasing = false;
+  @state() accessor askError = "";
+  private requestFor = "";
+  private inputSha: string | undefined;
+  private resize?: ResizeObserver;
+  private clips: Element[] = [];
   @state() accessor selected = "";
   @state() accessor inertUntil = 0;
   private feedbackRID = "";
@@ -46,6 +71,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   disconnectedCallback() {
     super.disconnectedCallback();
     clearTimeout(this.inertTimer);
+    this.resize?.disconnect();
+    this.clips = [];
   }
   protected willUpdate() {
     const ask =
@@ -98,7 +125,29 @@ export class HubAsk extends SignalWatcher(LitElement) {
         this.pendingChange = "";
       }
     }
-    if (navigating || ask?.id !== this.dialog || ask?.hash !== this.hash) {
+    if (
+      navigating ||
+      ask?.id !== this.dialog ||
+      ask?.inputSha !== this.inputSha
+    ) {
+      this.detail = undefined;
+      this.loading = false;
+      this.releasing = false;
+      this.askError = "";
+      this.requestFor = "";
+      this.expanded = false;
+      this.overflow = false;
+      this.reason = "";
+      this.choices = [];
+      this.inputSha = ask?.inputSha;
+      if (ask?.state === "fallback" && !navigating) this.changed();
+    }
+    const binding = ask?.hold ? ask.inputSha : ask?.hash;
+    if (
+      navigating ||
+      ask?.id !== this.dialog ||
+      (binding ?? "") !== this.hash
+    ) {
       if (!navigating && this.ready && this.model.ready && ask && this.dialog) {
         const own = this.model.sends.findLast(
           (p) =>
@@ -117,7 +166,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       if (navigating || ask?.id !== this.dialog) this.text = "";
       this.route = this.model.route;
       this.dialog = ask?.id ?? "";
-      this.hash = ask?.hash ?? "";
+      this.hash = binding ?? "";
       this.selected = "";
     }
     const feedback = this.model.sends.find(
@@ -132,6 +181,203 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }
     if (ask) this.wizardStep = !!ask.multi && ask.multi[0] < ask.multi[1];
     this.ready = this.model.ready;
+  }
+  protected updated() {
+    this.resize ??= new ResizeObserver(() => this.measure());
+    const clips = [...this.querySelectorAll(".xs .clip")];
+    if (
+      clips.length !== this.clips.length ||
+      clips.some((node, i) => node !== this.clips[i])
+    ) {
+      this.resize.disconnect();
+      this.clips = clips;
+      for (const node of clips) this.resize.observe(node);
+    }
+    this.measure();
+    const ask = this.model.agent?.ask;
+    if (
+      !this.collapsed &&
+      this.model.online &&
+      ask?.tool?.kind === "question" &&
+      ask.more &&
+      this.requestFor !== ask.id
+    ) {
+      void this.fetch(ask);
+    }
+  }
+  private measure() {
+    if (!this.collapsed && !this.expanded) {
+      this.overflow = this.clips.some(
+        (node) =>
+          node.clientHeight > 0 && node.scrollHeight > node.clientHeight,
+      );
+    }
+  }
+  private async fetch(ask: Ask) {
+    this.requestFor = ask.id;
+    this.loading = true;
+    const model = this.model;
+    const result = await model.askRequest({
+      t: "ask.fetch",
+      id: model.id(),
+      dialog: ask.id,
+    });
+    if (this.dialog !== ask.id || this.inputSha !== ask.inputSha) return false;
+    this.loading = false;
+    if (
+      result?.t === "ask.detail" &&
+      result.dialog === ask.id &&
+      result.inputSha === ask.inputSha
+    ) {
+      this.detail = result;
+      return true;
+    }
+    this.askError = "Couldn’t load the full prompt. Check Screen.";
+    return false;
+  }
+  private async showAll(ask: Ask) {
+    if (this.expanded) {
+      this.expanded = false;
+      return;
+    }
+    if (ask.more && !this.detail && !(await this.fetch(ask))) return;
+    if (this.dialog === ask.id) this.expanded = true;
+  }
+  private async release(ask: Ask) {
+    this.releasing = true;
+    const m = this.model;
+    const reply = await m.askRequest({
+      t: "ask.release",
+      id: m.id(),
+      dialog: ask.id,
+    });
+    if (this.dialog !== ask.id) return;
+    this.releasing = false;
+    if (reply?.t !== "ok") this.askError = "Couldn’t release the prompt.";
+  }
+  private questions(ask: Ask) {
+    return this.detail?.questions ?? ask.questions ?? [];
+  }
+  private answers(questions: AskQuestion[]): AskAnswer[] {
+    return questions.flatMap((_, q) => {
+      const choice = this.choices[q];
+      const text = choice?.typing ? choice.text.trim() : "";
+      const picks = choice?.picks ?? [];
+      if ((!picks.length && !text) || (choice?.typing && !text)) return [];
+      return [{ q, picks, ...(text ? { text } : {}) }];
+    });
+  }
+  private selectQuestion(
+    question: AskQuestion,
+    q: number,
+    pick: number | "text",
+    text?: string,
+  ) {
+    const current = this.choices[q] ?? { picks: [], typing: false, text: "" };
+    const next = { ...current };
+    if (pick === "text") {
+      next.typing =
+        text !== undefined || !question.multiSelect || !current.typing;
+      if (text !== undefined) next.text = text;
+      if (!question.multiSelect) {
+        next.picks = [];
+        next.active = undefined;
+      }
+    } else if (question.multiSelect && current.picks.includes(pick)) {
+      next.picks = current.picks.filter((value) => value !== pick);
+      next.active = next.picks.at(-1);
+    } else {
+      next.picks = question.multiSelect ? [...current.picks, pick] : [pick];
+      next.active = pick;
+      if (!question.multiSelect) next.typing = false;
+    }
+    const choices = this.choices.slice();
+    choices[q] = next;
+    this.choices = choices;
+  }
+  private questionBlocks(ask: Ask, locked: boolean) {
+    return this.questions(ask).map((q, index) => {
+      const id = `question-${ask.id}-${index}`;
+      const choice = this.choices[index];
+      const preview = q.options[choice?.active ?? 0];
+      const hasPreview = q.options.some((option) => !!option.preview);
+      return html`<div class="qblock">
+        <p class="ask-q" id=${id}>
+          ${q.header ? html`<span class="qchip">${q.header}</span>` : nothing}${q.question}
+          ${q.multiSelect ? html`<span class="qhint">Choose any</span>` : nothing}
+        </p>
+        <div class=${hasPreview ? "qgrid qgrid--preview" : "qgrid"}>
+          <div
+            class="options"
+            role=${q.multiSelect ? "group" : "radiogroup"}
+            aria-labelledby=${id}
+          >
+            ${q.options.map(
+              (option, pick) =>
+                html`<label class="opt">
+                  <input
+                    type=${q.multiSelect ? "checkbox" : "radio"}
+                    name=${id}
+                    .checked=${!!choice?.picks.includes(pick)}
+                    ?disabled=${locked}
+                    data-testid="ask-option"
+                    @change=${() => this.selectQuestion(q, index, pick)}
+                  />
+                  <kbd>${pick + 1}</kbd
+                  ><span class="label">${option.label}</span><span></span>
+                  ${option.description ? html`<span class="desc">${option.description}</span>` : nothing}
+                </label>`,
+            )}
+            <div class="opt opt--text">
+              <label class="opt-pick">
+                <input
+                  type=${q.multiSelect ? "checkbox" : "radio"}
+                  name=${id}
+                  .checked=${!!choice?.typing}
+                  ?disabled=${locked}
+                  data-testid="ask-option"
+                  @change=${() => this.selectQuestion(q, index, "text")}
+                />
+                <kbd>${q.options.length + 1}</kbd
+                ><span class="sr-only">Type an answer…</span>
+              </label>
+              <textarea
+                class="answer"
+                data-testid="ask-text"
+                rows="1"
+                enterkeyhint="send"
+                placeholder="Type an answer…"
+                aria-label="Type an answer"
+                .value=${choice?.text ?? ""}
+                ?disabled=${locked}
+                @input=${(e: Event) => this.selectQuestion(q, index, "text", (e.target as HTMLTextAreaElement).value)}
+                @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
+              ></textarea>
+            </div>
+          </div>
+          ${
+            hasPreview && preview?.preview
+              ? html`<div
+                  class="preview"
+                  data-testid="ask-preview"
+                  aria-live="polite"
+                >
+                  <div class="preview-head">
+                    Preview · <b>${preview.label}</b>
+                  </div>
+                  <pre>${preview.preview}</pre>
+                </div>`
+              : nothing
+          }
+        </div>
+      </div>`;
+    });
+  }
+  private sendOnEnter(e: KeyboardEvent, ask: Ask) {
+    if (e.key === "Enter" && !e.isComposing && !e.shiftKey) {
+      e.preventDefault();
+      this.submit(ask);
+    }
   }
   private changed() {
     this.promptChanged = true;
@@ -154,6 +400,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   }
   private choose(ask: Ask, option: AskOption) {
     if (
+      ask.state === "unknown" ||
+      ask.state === "sending" ||
       this.model.push.checking ||
       this.model.askLocked ||
       (option.needsText && (!this.supportsText(ask) || option.clipped)) ||
@@ -164,6 +412,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.promptChanged = false;
   }
   private submit(ask: Ask) {
+    if (ask.state === "unknown" || ask.state === "sending" || this.releasing)
+      return;
+    if (ask.tool?.kind === "question") {
+      const questions = this.questions(ask);
+      const answers = this.answers(questions);
+      if (
+        questions.length &&
+        answers.length === questions.length &&
+        !this.model.askLocked &&
+        !this.model.push.checking &&
+        Date.now() >= this.inertUntil
+      ) {
+        void this.model.answerQuestions(ask, answers);
+      }
+      return;
+    }
     const option = ask.options.find((o) => o.n === this.selected);
     if (
       !option ||
@@ -175,6 +439,17 @@ export class HubAsk extends SignalWatcher(LitElement) {
       Date.now() < this.inertUntil
     )
       return;
+    if (ask.source === "hook") {
+      const reason = option.reason ? this.reason.trim() : "";
+      if (new TextEncoder().encode(reason).length <= 16384) {
+        void this.model.answerExact(
+          ask,
+          { option: option.n, ...(reason ? { reason } : {}) },
+          option.label,
+        );
+      }
+      return;
+    }
     void this.model
       .answer(
         ask,
@@ -207,6 +482,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }
     if (this.collapsed) return;
     const radios = ask.options;
+    if (!radios.length) return;
     const arrow =
       event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     const radio = (event.target as HTMLElement).closest<HTMLElement>(
@@ -271,47 +547,80 @@ export class HubAsk extends SignalWatcher(LitElement) {
       refused?.request.kind === "ask" && refused.request.aim.dialog === ask?.id
         ? refused
         : undefined;
-    const state = pending
-      ? pending.state === "held"
-        ? "held"
-        : "sending"
-      : this.promptChanged
-        ? "changed"
-        : failure
-          ? "refused"
-          : "ready";
+    const unknown = ask?.state === "unknown" || !!(ask?.hold && a?.stale);
+    const state = unknown
+      ? "unknown"
+      : ask?.state === "sending"
+        ? "sending"
+        : pending
+          ? pending.state === "held"
+            ? "held"
+            : "sending"
+          : this.promptChanged
+            ? "changed"
+            : failure
+              ? "refused"
+              : "ready";
     const locked =
-      m.askLocked || m.push.checking || this.inertUntil > Date.now();
+      unknown ||
+      state === "sending" ||
+      this.releasing ||
+      m.askLocked ||
+      m.push.checking ||
+      this.inertUntil > Date.now();
     const selected = ask?.options.find((o) => o.n === this.selected);
     const call = m.page?.events.find(
       (e) => e.kind === "call" && e.callId === ask?.callId,
     );
+    const exact = ask?.source === "hook";
+    const reasonPlaceholder =
+      a?.kind === "codex"
+        ? "Tell Codex what to do instead"
+        : "Tell Claude what to do instead";
+    const reasonHint =
+      a?.kind === "codex"
+        ? "Optional · Codex gets it with the Reject"
+        : "Optional · Claude gets it with the No";
+    const exactQuestions = exact && ask?.tool?.kind === "question";
+    const questions = ask && exactQuestions ? this.questions(ask) : [];
+    const answerCount = this.answers(questions).length;
+    const machine = m.machines.find((entry) => entry.m === a?.m);
     const kind =
       ask?.kind === "question"
-        ? "Question"
+        ? exactQuestions && questions.length > 1
+          ? `Question · ${questions.length}`
+          : "Question"
         : ask?.kind === "permission"
           ? a?.kind === "codex"
-            ? "Codex · exec"
-            : `Permission · ${call?.kind === "call" ? call.name : "Bash"}`
+            ? `Codex · ${ask.tool?.kind === "codex_patch" ? "apply_patch" : "exec"}`
+            : `Permission · ${ask.tool?.name ?? (call?.kind === "call" ? call.name : "Bash")}`
           : ask?.kind
             ? ask.kind[0]!.toUpperCase() + ask.kind.slice(1)
             : "Permission";
     const bar =
-      state === "sending"
-        ? "Sending…"
-        : state === "held"
-          ? "Held"
-          : state === "changed"
-            ? "Changed"
-            : state === "refused"
-              ? "Not sent"
-              : "";
+      state === "unknown"
+        ? "Unknown"
+        : ask?.state === "fallback"
+          ? "Changed"
+          : state === "sending"
+            ? "Sending…"
+            : state === "held"
+              ? "Held"
+              : state === "changed"
+                ? "Changed"
+                : state === "refused"
+                  ? "Not sent"
+                  : "";
     const disabled =
-      !selected ||
-      (selected.needsText &&
-        (!this.text.trim() ||
-          new TextEncoder().encode(this.text).length > 16384)) ||
-      locked;
+      locked ||
+      (exactQuestions
+        ? !questions.length || answerCount !== questions.length
+        : !selected ||
+          (selected.needsText &&
+            (!this.text.trim() ||
+              new TextEncoder().encode(this.text).length > 16384)) ||
+          (selected.reason &&
+            new TextEncoder().encode(this.reason).length > 16384));
     return html`
       ${
         m.push.value?.route === m.route && m.push.value.phase === "new-session"
@@ -340,7 +649,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
               data-collapsed=${this.collapsed}
               data-state=${state}
               role="group"
-              aria-label=${ask.title}
+              aria-label=${(exact ? exactTitle(ask) : ask.title) || kind}
               @keydown=${(e: KeyboardEvent) => this.keydown(e, ask)}
             >
               <button
@@ -352,11 +661,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 title=${this.collapsed ? "Show the prompt" : "Hide the prompt; it keeps waiting"}
                 @click=${() => this.toggle()}
               >
-                <span class="mark mark--blocked" aria-hidden="true"></span
+                <span
+                  class=${`mark ${unknown ? "mark--unknown" : "mark--blocked"}`}
+                  aria-hidden="true"
+                ></span
                 ><span class="kind"
                   >${this.collapsed ? kind.split(" · ")[0] : kind}</span
                 >
-                ${this.collapsed ? html`<span class="title">${(!ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || html`<hub-age .since=${ask.openedAt} .now=${m.now}></hub-age>`}</span>` : html`<span class="wait">waiting <hub-age .since=${ask.openedAt} .now=${m.now}></hub-age></span>`}
+                ${this.collapsed ? html`<span class="title">${(exact ? exactTitle(ask) : !ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || html`<hub-age .since=${ask.openedAt} .now=${m.now}></hub-age>`}</span>` : html`<span class="wait">waiting <hub-age .since=${ask.openedAt} .now=${m.now}></hub-age></span>`}
                 ${icon(this.collapsed ? "chev-up" : "chev-down")}
               </button>
               <div
@@ -364,128 +676,183 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 id=${`ask-body-${ask.id}`}
                 ?hidden=${this.collapsed}
               >
-                ${!ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
+                ${exactQuestions ? nothing : exact ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
                 ${m.push.checking ? html`<p role="status">Checking it’s still waiting…</p>` : nothing}
-                ${ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
-                ${this.promptChanged ? html`<p class="ask-note ask-note--attention" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
+                ${exact && !exactQuestions ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
+                ${unknown ? html`<p class="ask-note ask-note--muted" role="status">Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.</p>` : nothing}
+                ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt (the hook timed out). Answer through the screen now.</p>` : nothing}
+                ${
+                  !exact
+                    ? html`<p class="prov">
+                        <span
+                          ><b>From the screen</b> · long commands may be cut;
+                          check Screen.</span
+                        >
+                      </p>`
+                    : nothing
+                }
+                ${this.askError ? html`<p class="ask-note ask-note--muted" role="status">${this.askError}</p>` : nothing}
+                ${this.promptChanged && ask.state !== "fallback" ? html`<p class="ask-note ask-note--attention" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
                 ${failure?.result?.state === "done" ? html`<p class="ask-note ask-note--danger" role="alert">${recoveryText(failure.result)}</p>` : nothing}
                 ${
-                  ask.parsed
-                    ? html`<div
-                        class="options"
-                        role="radiogroup"
-                        aria-label="Answer"
-                      >
-                        ${ask.options.map((o) => {
-                          const unavailable =
-                            !!o.needsText &&
-                            (!this.supportsText(ask) || !!o.clipped);
-                          const pick = html`<span
-                              class="radio"
-                              aria-hidden="true"
-                            ></span
-                            ><kbd>${o.key || o.n}</kbd>`;
-                          const why =
-                            o.clipped && o.needsText
-                              ? "The full terminal value could not be shown. Use Screen."
-                              : o.needsText && !this.supportsText(ask)
-                                ? "For this field, use Screen and Keys."
-                                : o.hint;
-                          return o.needsText
-                            ? html`<div
-                                class="opt opt--text"
-                                data-selected=${this.selected === o.n}
-                              >
+                  exactQuestions
+                    ? this.questionBlocks(ask, locked)
+                    : ask.parsed
+                      ? html`<div
+                          class="options"
+                          role="radiogroup"
+                          aria-label="Answer"
+                        >
+                          ${ask.options.map((o) => {
+                            const unavailable =
+                              !!o.needsText &&
+                              (!this.supportsText(ask) || !!o.clipped);
+                            const pick = html`<span
+                                class="radio"
+                                aria-hidden="true"
+                              ></span
+                              >${exact ? html`<span></span>` : html`<kbd>${o.key || o.n}</kbd>`}`;
+                            const why =
+                              o.clipped && o.needsText
+                                ? "The full terminal value could not be shown. Use Screen."
+                                : o.needsText && !this.supportsText(ask)
+                                  ? "For this field, use Screen and Keys."
+                                  : o.hint;
+                            if (o.reason && this.selected === o.n)
+                              return html`<div class="opt" data-selected="true">
                                 <button
-                                  class="opt-pick"
+                                  class="opt-reason-pick"
+                                  type="button"
                                   role="radio"
-                                  data-testid="ask-option"
+                                  aria-checked="true"
                                   data-option=${o.n}
-                                  aria-checked=${this.selected === o.n}
-                                  ?disabled=${locked || unavailable}
+                                  data-testid="ask-option"
+                                  ?disabled=${locked}
                                   @click=${() => this.choose(ask, o)}
                                 >
-                                  ${pick}<span class="sr-only">${o.label}</span>
+                                  ${pick}<span class="label">${o.label}</span>
                                 </button>
                                 <textarea
-                                  class="answer"
-                                  data-testid="ask-text"
+                                  class="reason"
                                   rows="1"
+                                  data-testid="ask-reason"
+                                  placeholder=${reasonPlaceholder}
+                                  aria-label=${reasonPlaceholder}
                                   enterkeyhint="send"
-                                  placeholder=${o.label}
-                                  aria-label="Type an answer"
-                                  .value=${this.text}
-                                  ?disabled=${locked || unavailable}
-                                  @pointerdown=${() => this.choose(ask, o)}
+                                  .value=${this.reason}
+                                  ?disabled=${locked}
                                   @input=${(e: Event) => {
-                                    this.choose(ask, o);
-                                    const field =
-                                      e.target as HTMLTextAreaElement;
-                                    this.text = field.value.replace(
-                                      /[\r\n]+/g,
-                                      " ",
-                                    );
-                                    field.value = this.text;
-                                    field.style.height = "auto";
-                                    field.style.height = `${Math.min(field.scrollHeight + 2, 116)}px`;
+                                    this.reason = (
+                                      e.target as HTMLTextAreaElement
+                                    ).value;
                                   }}
-                                  @keydown=${(e: KeyboardEvent) => {
-                                    if (e.isComposing) return;
-                                    if (e.key === "Enter") {
-                                      e.preventDefault();
-                                      if (!e.shiftKey) this.submit(ask);
-                                    } else if (e.key === "Escape") {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      this.querySelector<HTMLElement>(
-                                        `[data-option="${o.n}"]`,
-                                      )?.focus();
-                                    }
-                                  }}
+                                  @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
                                 ></textarea>
-                                ${why ? html`<p class="why">${why}</p>` : nothing}
-                              </div>`
-                            : html`<button
-                                class="opt"
-                                data-testid="ask-option"
-                                data-option=${o.n}
-                                role="radio"
-                                aria-checked=${this.selected === o.n}
-                                ?disabled=${locked}
-                                @click=${() => this.choose(ask, o)}
-                              >
-                                ${pick}<span class="label">${o.label}</span
-                                >${o.def ? html`<span class="tag">Enter</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: Claude stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells Claude what to do instead</span>` : nothing}
-                              </button>`;
-                        })}
-                      </div>`
-                    : html`<div class="notice notice--muted">
-                        Can't show this prompt as buttons.
-                      </div>`
+                                <span class="why">${reasonHint}</span>
+                              </div>`;
+                            return o.needsText
+                              ? html`<div
+                                  class="opt opt--text"
+                                  data-selected=${this.selected === o.n}
+                                >
+                                  <button
+                                    class="opt-pick"
+                                    role="radio"
+                                    data-testid="ask-option"
+                                    data-option=${o.n}
+                                    aria-checked=${this.selected === o.n}
+                                    ?disabled=${locked || unavailable}
+                                    @click=${() => this.choose(ask, o)}
+                                  >
+                                    ${pick}<span class="sr-only"
+                                      >${o.label}</span
+                                    >
+                                  </button>
+                                  <textarea
+                                    class="answer"
+                                    data-testid="ask-text"
+                                    rows="1"
+                                    enterkeyhint="send"
+                                    placeholder=${o.label}
+                                    aria-label="Type an answer"
+                                    .value=${this.text}
+                                    ?disabled=${locked || unavailable}
+                                    @pointerdown=${() => this.choose(ask, o)}
+                                    @input=${(e: Event) => {
+                                      this.choose(ask, o);
+                                      const field =
+                                        e.target as HTMLTextAreaElement;
+                                      this.text = field.value.replace(
+                                        /[\r\n]+/g,
+                                        " ",
+                                      );
+                                      field.value = this.text;
+                                      field.style.height = "auto";
+                                      field.style.height = `${Math.min(field.scrollHeight + 2, 116)}px`;
+                                    }}
+                                    @keydown=${(e: KeyboardEvent) => {
+                                      if (e.isComposing) return;
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        if (!e.shiftKey) this.submit(ask);
+                                      } else if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        this.querySelector<HTMLElement>(
+                                          `[data-option="${o.n}"]`,
+                                        )?.focus();
+                                      }
+                                    }}
+                                  ></textarea>
+                                  ${why ? html`<p class="why">${why}</p>` : nothing}
+                                </div>`
+                              : html`<button
+                                  class="opt"
+                                  data-testid="ask-option"
+                                  data-option=${o.n}
+                                  role="radio"
+                                  aria-checked=${this.selected === o.n}
+                                  ?disabled=${locked}
+                                  @click=${() => this.choose(ask, o)}
+                                >
+                                  ${pick}<span class="label">${o.label}</span
+                                  >${o.def ? html`<span class="tag">Enter</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: Claude stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells Claude what to do instead</span>` : nothing}
+                                </button>`;
+                          })}
+                        </div>`
+                      : html`<div class="notice notice--muted">
+                          Can't show this prompt as buttons.
+                        </div>`
                 }
                 ${state === "held" ? html`<p class="ask-note ask-note--muted">Offline · held on this device · expires in 5 min</p>` : nothing}
-                <div class="ask-actions">
-                  ${
-                    state === "held"
-                      ? html`<button
-                          class="btn btn-quiet"
-                          @click=${() => {
-                            if (pending) m.cancel(pending);
-                          }}
-                        >
-                          Cancel
-                        </button>`
-                      : state === "sending"
-                        ? nothing
-                        : html` ${m.view !== "screen" ? html`<button class="btn btn-quiet" aria-label="Show screen" @click=${() => m.setView("screen")}>Screen</button>` : nothing}
-                          ${ask.footerKeys?.includes("Escape") ? html`<button class="btn btn-quiet" aria-label="Send Escape: cancel the prompt" ?disabled=${locked || !m.online || m.interruptPending} @click=${() => m.keypress("Escape", "ask")}>Esc</button>` : nothing}
-                          ${!ask.parsed ? html`<button class="btn btn-quiet" aria-label="Keys: open the key pad on the screen" @click=${() => this.dispatchEvent(new CustomEvent("open-keys", { bubbles: true }))}>Keys</button>` : nothing}`
-                  }
-                  <span class="spacer"></span>
-                  ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : selected?.needsText ? "Send answer" : "Send"}<kbd class="hint-fine">↵</kbd></button>` : nothing}
-                </div>
                 ${inputNotice(m, "ask")}
                 ${m.push.value?.phase === "unconfirmed" ? html`<p role="status">Can’t confirm it’s still waiting. Answers will be held.<button @click=${() => m.refreshPush()}>Retry</button></p>` : nothing}
+              </div>
+              <div
+                class="ask-actions"
+                data-testid="ask-actions"
+                ?hidden=${this.collapsed}
+              >
+                ${
+                  state === "held"
+                    ? html`<button
+                        class="btn btn-quiet"
+                        @click=${() => {
+                          if (pending) m.cancel(pending);
+                        }}
+                      >
+                        Cancel
+                      </button>`
+                    : state === "sending"
+                      ? nothing
+                      : html` ${m.view !== "screen" ? html`<button class="btn btn-quiet" aria-label="Show screen" @click=${() => m.setView("screen")}>Screen</button>` : nothing}
+                        ${!unknown && ask.footerKeys?.includes("Escape") ? html`<button class="btn btn-quiet" aria-label="Send Escape: cancel the prompt" ?disabled=${locked || !m.online || m.interruptPending} @click=${() => m.keypress("Escape", "ask")}>Esc</button>` : nothing}
+                        ${!unknown && !ask.parsed ? html`<button class="btn btn-quiet" aria-label="Keys: open the key pad on the screen" @click=${() => this.dispatchEvent(new CustomEvent("open-keys", { bubbles: true }))}>Keys</button>` : nothing}`
+                }
+                <span class="spacer"></span>
+                ${ask.hold && !unknown && state !== "sending" && state !== "held" ? html`<button class="btn btn-quiet ask-release" data-testid="ask-release" ?disabled=${!m.online || locked} @click=${() => void this.release(ask)}>Answer at the terminal</button>` : nothing}
+                ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}<kbd class="hint-fine">↵</kbd></button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}

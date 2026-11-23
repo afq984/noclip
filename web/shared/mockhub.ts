@@ -404,6 +404,32 @@ export class MockHub {
       return;
     }
     switch (q.t) {
+      case "approvals.set": {
+        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
+        if (!a) { err("not_found"); break; }
+        a.approvals = { hold: q.hold };
+        this.delta(a);
+        this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "ask.fetch": {
+        const a = this.agents.find((a) => a.ask?.id === q.dialog);
+        const ask = a?.ask;
+        if (!ask?.inputSha) { err("not_found"); break; }
+        const full = ask.kind === "question" ? exactQuestionFixture : exactBashFixture;
+        this.emit(c, { t: "ask.detail", re: q.id, dialog: ask.id, inputSha: ask.inputSha,
+          input: full.input ?? {}, ...(full.questions ? { questions: clone(full.questions) } : {}) });
+        break;
+      }
+      case "ask.release": {
+        const a = this.agents.find((a) => a.ask?.id === q.dialog);
+        if (!a?.ask?.hold) { err("not_found"); break; }
+        const fallback = clone(a.ask.kind === "question" ? this.fixtures.asks.question : this.fixtures.asks.permission);
+        a.ask = { ...fallback, id: `${q.dialog}_fallback`, prev: q.dialog, state: "fallback", source: "screen" };
+        this.delta(a);
+        this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
       case "agent.manage": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
         if (!a) { err("not_found"); break; }
@@ -883,6 +909,10 @@ export class MockHub {
       }
     }
     if ((q.kind === "ask" || q.kind === "keys") && "dialog" in q.aim) {
+      if (q.kind === "ask" && this.spent.has(q.aim.dialog)) {
+        refuse("dialog_gone", this.spent.get(q.aim.dialog));
+        return;
+      }
       if (!a.ask) {
         refuse("dialog_gone", this.spent.get(q.aim.dialog));
         return;
@@ -892,11 +922,13 @@ export class MockHub {
         return;
       }
       if (q.kind === "ask") {
-        if (q.aim.hash !== a.ask.hash) {
+        if (q.aim.inputSha !== a.ask.inputSha || !a.ask.hold && q.aim.hash !== a.ask.hash) {
           refuse("dialog_changed", { dialog: a.ask.id });
           return;
         }
-        const option = a.ask.options.find((o) => o.n === q.payload.option);
+        const option = q.payload.answers && a.ask.tool?.kind === "question"
+          ? { n: "", label: "your answers", needsText: false, clipped: false }
+          : a.ask.options.find((o) => o.n === q.payload.option);
         if (!option || !!option.needsText !== (q.payload.text !== undefined) || option.needsText && ((a.kind !== "claude" && a.kind !== "codex") || a.ask.kind !== "question" || !a.ask.parsed)) {
           refuse("not_supported");
           return;
@@ -1181,6 +1213,32 @@ declare global {
     __mockHub?: MockControl;
   }
 }
+const exactBashFixture: Pick<Ask, "input" | "tool" | "options" | "questions"> = {
+  tool: { name: "Bash", kind: "bash" },
+  input: {
+    command: ["set -euo pipefail", "go test ./auth/...", "go test ./login/...", "go test ./session/...",
+      "go test ./refresh/...", "go test ./devices/...", "go test ./config/...", "go test ./storage/...",
+      "go test ./server/...", "go test ./client/...", "git diff --check", "git diff --stat"].join("\n"),
+    description: "Run the authentication tests?", cwd: "~/src/api", timeoutMs: 600000,
+  },
+  options: [{ n: "allow", label: "Yes", role: "approve" }, { n: "deny", label: "No", role: "deny", reason: true }],
+};
+
+const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"> = {
+  tool: { name: "AskUserQuestion", kind: "question" },
+  input: {},
+  options: [],
+  questions: [
+    { header: "Generator", question: "Which site generator should the docs use?", multiSelect: false, options: [
+        { label: "Astro", description: "Islands, Markdown and MDX", preview: "// astro.config.mjs\nexport default {};" },
+        { label: "Hugo", description: "One binary", preview: "# hugo.toml\nbaseURL = '/'" },
+    ] },
+    { header: "Extras", question: "Which extras should the first version have?", multiSelect: true, options: [
+        { label: "Search", description: "A static index" }, { label: "Dark mode" }, { label: "Versioned docs" },
+    ] },
+  ],
+};
+
 export async function createMockTransport(): Promise<Transport> {
   const scenario = new URLSearchParams(location.search).get("scenario");
   const fixtures = await loadFixtures(scenario === "long");
@@ -1195,6 +1253,16 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
+  if (scenario === "exact-bash") {
+    const input = exactBashFixture.input!;
+    hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },
+      source: "hook", state: "pending", inputSha: "a".repeat(64), lines: 12, more: true, hold: { until: Date.now() + 600000 } });
+  }
+  if (scenario === "exact-question") {
+    hub.patchAsk({ ...exactQuestionFixture, questions: exactQuestionFixture.questions!.map((q) =>
+      ({ ...q, options: q.options.map(({ label, description }) => ({ label, ...(description ? { description } : {}) })) })),
+      source: "hook", state: "pending", inputSha: "b".repeat(64), more: true, hold: { until: Date.now() + 3600000 } }, "devbox", "question");
+  }
   if (scenario === "scroll-growing") hub.setStatus("local", "claude", "working");
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;

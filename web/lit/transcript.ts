@@ -375,7 +375,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             )
             .filter((p) => !echoCovered(p, page))
             .map((p) => pendingView(p, m))}
-          ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}</span></div>` : nothing}
+          ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.elsewhere ? `Answered at the terminal · ${time(m.agent.answered.at)}` : html`${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}`}</span></div>` : nothing}
           ${
             m.agent?.status === "working"
               ? html`<div class="working working-row">

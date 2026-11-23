@@ -1,0 +1,129 @@
+import { test, expect, type Page } from "../shared/browser-test.ts";
+
+async function open(page: Page, scenario: "bash" | "question") {
+  const agent = scenario === "bash" ? "permission" : "question";
+  await page.goto(`/a/devbox/${agent}?mock=1&scenario=exact-${scenario}`);
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [390, 450],
+  [1440, 900],
+] as const) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`exact Ask pins Send at ${width}×${height} in ${colorScheme}`, async ({
+      newPage,
+    }) => {
+      const page = await newPage({ viewport: { width, height }, colorScheme });
+      await open(page, "bash");
+      const card = page.getByTestId("ask-card");
+      await expect(card).not.toContainText("From the screen");
+      const showAll = page.getByTestId("ask-show-all");
+      await expect(showAll).toHaveText("Show all · 12 lines");
+      await showAll.click();
+      await expect(card).toContainText("git diff --stat");
+      await expect(showAll).toHaveText("Show less");
+      const send = page.getByTestId("ask-send");
+      const actions = page.getByTestId("ask-actions");
+      await expect(actions).toHaveCSS("position", "sticky");
+      await expect(send).toBeInViewport();
+      await expect(send).toBeDisabled();
+      expect(
+        await send.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const card = el.closest(".ask")!.getBoundingClientRect();
+          const composer = document
+            .querySelector(".composer")!
+            .getBoundingClientRect();
+          const center = document.elementFromPoint(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+          );
+          return (
+            box.top >= card.top &&
+            box.bottom <= card.bottom &&
+            box.bottom <= composer.top &&
+            box.bottom <= window.innerHeight &&
+            (center === el || el.contains(center))
+          );
+        }),
+      ).toBe(true);
+    });
+  }
+}
+
+test("held approval sends the selected semantic option with the reason", async ({
+  page,
+}) => {
+  await open(page, "bash");
+  const no = page.getByRole("radio", { name: "No", exact: true });
+  await no.click();
+  const reason = page.getByTestId("ask-reason");
+  await reason.fill("Use the local fixture.");
+  await page.getByRole("radio", { name: "Yes", exact: true }).click();
+  await expect(reason).toHaveCount(0);
+  await page.getByRole("radio", { name: "No", exact: true }).click();
+  await expect(reason).toHaveValue("Use the local fixture.");
+  await reason.press("Enter");
+  await expect(page.getByTestId("ask-receipt")).toContainText("No");
+  const [sent] = await page.evaluate(() => window.__mockHub!.inspect().sends);
+  expect(sent?.request.payload).toMatchObject({
+    option: "deny",
+    reason: "Use the local fixture.",
+  });
+});
+
+test("exact questions use previews, typed answers, and indexed choices", async ({
+  page,
+}) => {
+  await open(page, "question");
+  const card = page.getByTestId("ask-card");
+  await expect(page.getByTestId("ask-preview")).toContainText(
+    "astro.config.mjs",
+  );
+  await card.getByRole("radio", { name: /Hugo/ }).check();
+  await expect(page.getByTestId("ask-preview")).toContainText("hugo.toml");
+  await expect(card.getByText("1 of 2 answered")).toBeVisible();
+  await card.getByRole("checkbox", { name: /Search/ }).check();
+  await card.getByRole("checkbox", { name: /Dark mode/ }).check();
+  await card.getByTestId("ask-text").last().fill("Feeds");
+  await page.getByRole("button", { name: "Send answers" }).click();
+  await expect(page.getByTestId("ask-receipt")).toContainText("your answers");
+  const [sent] = await page.evaluate(() => window.__mockHub!.inspect().sends);
+  expect(sent?.request.payload).toMatchObject({
+    answers: [
+      { q: 0, picks: [1] },
+      { q: 1, picks: [0, 1], text: "Feeds" },
+    ],
+  });
+});
+
+test("held Ask releases to a fresh screen prompt and locks while unknown", async ({
+  page,
+}) => {
+  await open(page, "bash");
+  const card = page.getByTestId("ask-card");
+  await page.getByRole("radio", { name: "Yes", exact: true }).click();
+  await page.evaluate(() => window.__mockHub!.patchAsk({ state: "unknown" }));
+  await expect(card).toHaveAttribute("data-state", "unknown");
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  await expect(page.getByTestId("ask-release")).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.patchAsk({ state: "pending" }));
+  await page.getByTestId("ask-release").click();
+  await expect(card).toContainText(
+    "The hub lost its direct link to this prompt",
+  );
+  await expect(card).toContainText("From the screen");
+  await expect(page.getByTestId("ask-send")).toBeDisabled();
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+});
+
+test("conversation sheet toggles Hold approvals", async ({ page }) => {
+  await open(page, "bash");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const hold = page.getByTestId("hold-switch");
+  await expect(hold).toHaveAttribute("aria-checked", "false");
+  await hold.click();
+  await expect(hold).toHaveAttribute("aria-checked", "true");
+});

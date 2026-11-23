@@ -109,7 +109,48 @@ type EventBody =
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
 export type TranscriptEvent = { id: EventID; ts?: string } & EventBody;
+export interface AskInput {
+  command?: string;
+  description?: string;
+  reason?: string;
+  cwd?: string;
+  timeoutMs?: number;
+  background?: boolean;
+  path?: string;
+  diff?: FileDiff;
+  edits?: number;
+  replaceAll?: boolean;
+  exists?: boolean;
+  content?: Clip;
+  url?: string;
+  prompt?: string;
+  server?: string;
+  tool?: string;
+  json?: string;
+  files?: FileDiff[];
+}
+export interface AskQuestion {
+  header?: string;
+  question: string;
+  multiSelect: boolean;
+  options: { label: string; description?: string; preview?: string }[];
+}
+export interface AskAnswer {
+  q: number;
+  picks: number[];
+  text?: string;
+}
+export interface AskDetail {
+  t: "ask.detail";
+  re: string;
+  dialog: string;
+  inputSha: string;
+  input: AskInput;
+  questions?: AskQuestion[];
+  truncated?: { bytes: number; lines: number };
+}
 export interface AskOption {
+  reason?: boolean;
   clipped?: boolean;
   hint?: string;
   n: string;
@@ -127,6 +168,19 @@ export interface AskOption {
   needsText?: boolean;
 }
 export interface Ask {
+  source?: "hook" | "screen";
+  state?: "pending" | "sending" | "answered" | "answered_elsewhere" | "unknown" | "fallback";
+  inputSha?: string;
+  prev?: string;
+  hold?: { until: number };
+  tool?: {
+    name: string;
+    kind: "bash" | "edit" | "multiedit" | "write" | "webfetch" | "mcp" | "codex_exec" | "codex_patch" | "question" | "other";
+  };
+  input?: AskInput;
+  questions?: AskQuestion[];
+  more?: boolean;
+  lines?: number;
   id: string;
   hash: string;
   exact: string;
@@ -150,6 +204,7 @@ export interface Machine {
   error?: string;
 }
 export interface Agent {
+  approvals?: { hold: boolean };
   managed?: { by?: { m: string; term: string } };
   m: string;
   term: string;
@@ -174,6 +229,7 @@ export interface Agent {
     by: string;
     label: string;
     typed?: boolean;
+    elsewhere?: boolean;
     at: number;
   };
   queued: number;
@@ -273,8 +329,9 @@ export type SendInput =
     }
   | {
       kind: "ask";
-      aim: { dialog: string; hash: string };
-      payload: { option: string; text?: string };
+      aim: { dialog: string; hash?: string; inputSha?: string };
+      payload: { option: string; text?: string; reason?: string; answers?: never } |
+        { answers: AskAnswer[]; option?: never; text?: never; reason?: never };
     }
   | {
       kind: "keys";
@@ -444,6 +501,8 @@ export type PairError = {
     | "internal";
 };
 export type ClientMessage =
+  | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
+  | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean }
   | { t: "agent.manage"; id: string; m: string; term: string; managed: boolean }
   | { t: "auth"; proto: 1; device: string; sig: string; shell: string }
   | {
@@ -521,6 +580,7 @@ export type ClientMessage =
   | { t: "devices.list"; id: string }
   | { t: "devices.revoke"; id: string; device: string };
 export type HubMessage =
+  | AskDetail
   | { t: "hello"; proto: 1; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";

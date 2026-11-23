@@ -27,6 +27,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
+  @state() accessor holdBusy = false;
+  @state() accessor holdFailed = false;
   @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   private composerField: HTMLTextAreaElement | null = null;
@@ -497,6 +499,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       }
     </section>`;
   }
+  private async setHold() {
+    const model = this.hub;
+    const agent = model.agent;
+    if (!agent || !model.online || agent.stale || this.holdBusy) return;
+    this.holdBusy = true;
+    this.holdFailed = false;
+    const result = await model.askRequest({
+      t: "approvals.set",
+      id: model.id(),
+      m: agent.m,
+      term: agent.term,
+      hold: !agent.approvals?.hold,
+    });
+    this.holdBusy = false;
+    this.holdFailed = result?.t !== "ok";
+  }
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
@@ -571,21 +589,40 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${
                   m.agent
                     ? html`<button
-                        class="btn btn-quiet"
-                        @click=${() => {
-                          const a = m.agent!;
-                          m.send({
-                            t: "agent.manage",
-                            id: m.id(),
-                            m: a.m,
-                            term: a.term,
-                            managed: !a.managed,
-                          });
-                          this.promptsOpen = false;
-                        }}
-                      >
-                        ${m.agent.managed ? "Mark as mine" : "Mark as managed"}
-                      </button>`
+                          type="button"
+                          class="switch-row"
+                          role="switch"
+                          data-testid="hold-switch"
+                          aria-checked=${!!m.agent.approvals?.hold}
+                          aria-busy=${this.holdBusy}
+                          aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
+                          @click=${() => void this.setHold()}
+                        >
+                          <span class="label">Hold approvals for noclip</span
+                          ><span class="switch" aria-hidden="true"></span>
+                          <span class="explain"
+                            >${m.agent.name}’s command approvals wait up to 10
+                            minutes for your devices. Claude may show a dialog
+                            during the hold.</span
+                          >
+                          ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}
+                        </button>
+                        <button
+                          class="btn btn-quiet"
+                          @click=${() => {
+                            const a = m.agent!;
+                            m.send({
+                              t: "agent.manage",
+                              id: m.id(),
+                              m: a.m,
+                              term: a.term,
+                              managed: !a.managed,
+                            });
+                            this.promptsOpen = false;
+                          }}
+                        >
+                          ${m.agent.managed ? "Mark as mine" : "Mark as managed"}
+                        </button>`
                     : nothing
                 }`
         }

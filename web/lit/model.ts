@@ -6,6 +6,7 @@ import { HubState } from "./state.ts";
 import type {
   Agent,
   Ask,
+  AskAnswer,
   ClientMessage,
   Device,
   Diff,
@@ -311,7 +312,33 @@ export class HubStore extends HubState {
   send(message: ClientMessage) {
     if (this.online) this.transport?.send(message);
   }
+  private askReplies = new Map<string, (m?: HubMessage) => void>();
+  askRequest(message: ClientMessage & { id: string }) {
+    return new Promise<HubMessage | undefined>((resolve) => {
+      if (!this.online) {
+        resolve(undefined);
+        return;
+      }
+      const timeout = setTimeout(() => {
+        this.askReplies.delete(message.id);
+        resolve(undefined);
+      }, 10_000);
+      this.askReplies.set(message.id, (response) => {
+        clearTimeout(timeout);
+        resolve(response);
+      });
+      this.send(message);
+    });
+  }
   private receive(m: HubMessage) {
+    if ("re" in m && m.re) {
+      const finish = this.askReplies.get(m.re);
+      if (finish) {
+        this.askReplies.delete(m.re);
+        finish(m);
+        return;
+      }
+    }
     switch (m.t) {
       case "welcome":
         this.authenticated = true;
@@ -812,6 +839,28 @@ export class HubStore extends HubState {
         },
         label,
       );
+  }
+  answerExact(
+    ask: Ask,
+    payload: Extract<SendInput, { kind: "ask" }>["payload"],
+    label: string,
+  ) {
+    if (!ask.inputSha || this.push.checking || this.askLocked) return;
+    return this.enqueue(
+      {
+        kind: "ask",
+        aim: {
+          dialog: ask.id,
+          inputSha: ask.inputSha,
+          ...(ask.hold ? {} : { hash: ask.hash }),
+        },
+        payload,
+      },
+      label,
+    );
+  }
+  answerQuestions(ask: Ask, answers: AskAnswer[]) {
+    return this.answerExact(ask, { answers }, "Send answers");
   }
   private async flush() {
     if (

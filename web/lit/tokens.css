@@ -10,6 +10,12 @@
  */
 :root {
   color-scheme: light;
+  --cmd-lines: 4;
+  --code-lines: 8;
+  --preview-lines: 16;
+  --switch-w: 40px;
+  --switch-h: 24px;
+  --control-off: var(--slate-9);
   /* --- primitives: Radix slate / indigo / amber / red / green, light --- */
   --slate-1: #fcfcfd;
   --slate-2: #f9f9fb;
@@ -308,4 +314,11 @@
   --white: #111113;
   --on-accent: #ffffff;
   --shadow-color: 0 0% 0%;
+}
+
+@media (min-width: 900px) {
+  :root {
+    --cmd-lines: 8;
+    --code-lines: 12;
+  }
 }
