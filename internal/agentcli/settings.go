@@ -1,98 +1,11 @@
 package agentcli
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strconv"
-	"strings"
+
+	"github.com/afq984/noclip/internal/agentcli/hookjson"
 )
-
-func settingsJSON(value any) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(value)
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
-}
-
-type field struct {
-	key   string
-	value json.RawMessage
-}
-type object []field
-
-func readObject(data []byte) (object, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
-		return nil, errors.New("expected JSON object")
-	}
-	var out object
-	seen := map[string]bool{}
-	for dec.More() {
-		token, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := token.(string)
-		if !ok || seen[key] {
-			return nil, errors.New("invalid or duplicate settings key")
-		}
-		seen[key] = true
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return nil, err
-		}
-		out = append(out, field{key, value})
-	}
-	if _, err = dec.Token(); err != nil || !json.Valid(data) {
-		return nil, errors.New("invalid JSON object")
-	}
-	return out, nil
-}
-
-func (o object) get(key string) json.RawMessage {
-	for _, f := range o {
-		if f.key == key {
-			return f.value
-		}
-	}
-	return nil
-}
-
-func (o *object) set(key string, value json.RawMessage) {
-	for i, f := range *o {
-		if f.key == key {
-			if value == nil {
-				*o = append((*o)[:i], (*o)[i+1:]...)
-			} else {
-				(*o)[i].value = value
-			}
-			return
-		}
-	}
-	if value != nil {
-		*o = append(*o, field{key, value})
-	}
-}
-
-func (o object) json() json.RawMessage {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, f := range o {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		key := settingsJSON(f.key)
-		b.Write(key)
-		b.WriteByte(':')
-		b.Write(f.value)
-	}
-	b.WriteByte('}')
-	return b.Bytes()
-}
 
 type handler struct {
 	Type        string   `json:"type"`
@@ -111,11 +24,11 @@ func wantedHandlers(launcher, event string, waiter bool) []json.RawMessage {
 		timeout = 3600
 	}
 	sync := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event}, Timeout: timeout}
-	raw := settingsJSON(sync)
+	raw := hookjson.Encode(sync)
 	wanted := []json.RawMessage{raw}
 	if waiter && (event == "Stop" || event == "SessionStart") {
 		wake := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event, "--wake"}, AsyncRewake: true, Timeout: 86400}
-		raw = settingsJSON(wake)
+		raw = hookjson.Encode(wake)
 		wanted = append(wanted, raw)
 	}
 	return wanted
@@ -137,11 +50,11 @@ func editEvent(groups []json.RawMessage, launcher string, wanted []json.RawMessa
 	seen := make([]bool, len(wanted))
 	changed := false
 	for _, raw := range groups {
-		group, err := readObject(raw)
+		group, err := hookjson.ReadObject(raw)
 		if err != nil {
 			return nil, false, err
 		}
-		list := group.get("hooks")
+		list := group.Get("hooks")
 		if list == nil {
 			out = append(out, raw)
 			continue
@@ -160,7 +73,7 @@ func editEvent(groups []json.RawMessage, launcher string, wanted []json.RawMessa
 			}
 			if index < len(wanted) && !seen[index] {
 				seen[index] = true
-				if jsonEqual(entry, wanted[index]) {
+				if hookjson.Equal(entry, wanted[index]) {
 					updated = append(updated, entry)
 				} else {
 					updated = append(updated, wanted[index])
@@ -178,9 +91,9 @@ func editEvent(groups []json.RawMessage, launcher string, wanted []json.RawMessa
 		if len(updated) == 0 {
 			continue
 		}
-		value := rawArray(updated)
-		group.set("hooks", value)
-		out = append(out, group.json())
+		value := hookjson.Array(updated)
+		group.Set("hooks", value)
+		out = append(out, group.JSON())
 	}
 	var missing []json.RawMessage
 	for i, raw := range wanted {
@@ -189,18 +102,13 @@ func editEvent(groups []json.RawMessage, launcher string, wanted []json.RawMessa
 		}
 	}
 	if len(missing) > 0 {
-		raw := settingsJSON(struct {
+		raw := hookjson.Encode(struct {
 			Hooks []json.RawMessage `json:"hooks"`
 		}{missing})
 		out = append(out, raw)
 		changed = true
 	}
 	return out, changed, nil
-}
-
-func jsonEqual(a, b []byte) bool {
-	var left, right any
-	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && bytes.Equal(settingsJSON(left), settingsJSON(right))
 }
 
 func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, error) {
@@ -210,13 +118,13 @@ func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, e
 		}
 		data = []byte("{}")
 	}
-	root, err := readObject(data)
+	root, err := hookjson.ReadObject(data)
 	if err != nil {
 		return nil, err
 	}
-	var hooks object
-	if existing := root.get("hooks"); existing != nil {
-		hooks, err = readObject(existing)
+	var hooks hookjson.Object
+	if existing := root.Get("hooks"); existing != nil {
+		hooks, err = hookjson.ReadObject(existing)
 		if err != nil {
 			return nil, fmt.Errorf("settings hooks: %w", err)
 		}
@@ -225,13 +133,13 @@ func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, e
 	if !install {
 		events = nil
 		for _, field := range hooks {
-			events = append(events, field.key)
+			events = append(events, field.Key)
 		}
 	}
 	changed := false
 	for _, event := range events {
 		var groups []json.RawMessage
-		if before := hooks.get(event); before != nil {
+		if before := hooks.Get(event); before != nil {
 			if err = json.Unmarshal(before, &groups); err != nil {
 				return nil, fmt.Errorf("settings %s: %w", event, err)
 			}
@@ -250,9 +158,9 @@ func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, e
 		changed = true
 		var raw json.RawMessage
 		if len(out) > 0 {
-			raw = rawArray(out)
+			raw = hookjson.Array(out)
 		}
-		hooks.set(event, raw)
+		hooks.Set(event, raw)
 	}
 	if !changed {
 		return data, nil
@@ -260,63 +168,39 @@ func editSettings(data []byte, launcher string, install, rewake bool) ([]byte, e
 	return formatSettings(root, hooks, launcher, data)
 }
 
-func rawArray(entries []json.RawMessage) json.RawMessage {
-	var b bytes.Buffer
-	b.WriteByte('[')
-	for i, entry := range entries {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(entry)
-	}
-	b.WriteByte(']')
-	return b.Bytes()
-}
-
 // Indent the surrounding settings while retaining the literal bytes of each
 // foreign handler, including its escapes and whitespace.
-func formatSettings(root, hooks object, launcher string, original []byte) ([]byte, error) {
-	prefix := "noclip-foreign-handler-"
-	for bytes.Contains(original, []byte(prefix)) || strings.Contains(launcher, prefix) {
-		prefix += "-"
-	}
-	var replacements []string
+func formatSettings(root, hooks hookjson.Object, launcher string, original []byte) ([]byte, error) {
+	formatter := hookjson.NewFormatter(original, launcher)
 	for i, event := range hooks {
 		var groups []json.RawMessage
-		if json.Unmarshal(event.value, &groups) != nil || len(groups) == 0 {
+		if json.Unmarshal(event.Value, &groups) != nil || len(groups) == 0 {
 			continue
 		}
 		for j, raw := range groups {
-			group, err := readObject(raw)
+			group, err := hookjson.ReadObject(raw)
 			if err != nil {
 				continue
 			}
 			var entries []json.RawMessage
-			if json.Unmarshal(group.get("hooks"), &entries) != nil || entries == nil {
+			if json.Unmarshal(group.Get("hooks"), &entries) != nil || entries == nil {
 				continue
 			}
 			for k, entry := range entries {
 				if ours, _ := owned(entry, launcher); ours {
 					continue
 				}
-				token := strconv.Quote(prefix + strconv.Itoa(len(replacements)))
-				replacements = append(replacements, token, string(entry))
-				entries[k] = json.RawMessage(token)
+				entries[k] = formatter.Preserve(entry)
 			}
-			group.set("hooks", rawArray(entries))
-			groups[j] = group.json()
+			group.Set("hooks", hookjson.Array(entries))
+			groups[j] = group.JSON()
 		}
-		hooks[i].value = rawArray(groups)
+		hooks[i].Value = hookjson.Array(groups)
 	}
 	var raw json.RawMessage
 	if len(hooks) > 0 {
-		raw = hooks.json()
+		raw = hooks.JSON()
 	}
-	root.set("hooks", raw)
-	var output bytes.Buffer
-	if err := json.Indent(&output, root.json(), "", "  "); err != nil {
-		return nil, err
-	}
-	output.WriteByte('\n')
-	return []byte(strings.NewReplacer(replacements...).Replace(output.String())), nil
+	root.Set("hooks", raw)
+	return formatter.Format(root)
 }

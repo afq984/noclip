@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+
+	"github.com/afq984/noclip/internal/agentcli/hookjson"
 )
 
 var launcherPattern = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
@@ -80,40 +82,44 @@ func Edit(hooks, config []byte, path, launcher string, install bool, saved json.
 }
 
 func editHooks(data []byte, path, launcher string, install bool) ([]byte, []string, []trust, error) {
-	root := map[string]json.RawMessage{}
+	formatter := hookjson.NewFormatter(data, launcher)
+	var root, hooks hookjson.Object
+	var err error
 	if data != nil {
-		if err := json.Unmarshal(data, &root); err != nil || root == nil {
-			return nil, nil, nil, fmt.Errorf("expected a JSON object")
+		root, err = hookjson.ReadObject(data)
+		if err != nil {
+			return nil, nil, nil, err
 		}
 	}
-	hooks := map[string]json.RawMessage{}
-	if raw := root["hooks"]; raw != nil {
-		if err := json.Unmarshal(raw, &hooks); err != nil || hooks == nil {
-			return nil, nil, nil, fmt.Errorf("hooks must be an object")
+	if raw := root.Get("hooks"); raw != nil {
+		hooks, err = hookjson.ReadObject(raw)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("hooks: %w", err)
 		}
 	}
+	changes := make(map[string]bool)
 	var oldKeys []string
 	var records []trust
 	updated := false
 	for _, e := range events {
 		var groups []json.RawMessage
-		if raw := hooks[e.name]; raw != nil {
+		if raw := hooks.Get(e.name); raw != nil {
 			if err := json.Unmarshal(raw, &groups); err != nil {
 				return nil, nil, nil, err
 			}
 		}
 		command := launcher + " hook codex " + e.name
 		want := map[string]any{"type": "command", "command": command, "timeout": e.timeout}
-		wantBytes, _ := json.Marshal(want)
+		wantBytes := json.RawMessage(hookjson.Encode(want))
 		var kept []json.RawMessage
 		found, changed := false, false
 		for i, raw := range groups {
-			var group map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &group); err != nil || group == nil {
-				return nil, nil, nil, fmt.Errorf("%s group must be an object", e.name)
+			group, err := hookjson.ReadObject(raw)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%s group: %w", e.name, err)
 			}
 			var handlers []json.RawMessage
-			if list := group["hooks"]; list != nil {
+			if list := group.Get("hooks"); list != nil {
 				if err := json.Unmarshal(list, &handlers); err != nil {
 					return nil, nil, nil, err
 				}
@@ -126,54 +132,57 @@ func editHooks(data []byte, path, launcher string, install bool) ([]byte, []stri
 					return nil, nil, nil, err
 				}
 				if h.Command != command {
-					keep = append(keep, entry)
+					keep = append(keep, formatter.Preserve(entry))
 					continue
 				}
 				oldKeys = append(oldKeys, fmt.Sprintf("%s:%s:%d:%d", path, e.key, i, j))
 				// A no-matcher group gives coverage for the entire event.
-				if install && !found && group["matcher"] == nil {
+				if install && !found && group.Get("matcher") == nil {
 					found = true
 					records = append(records, trust{fmt.Sprintf("%s:%s:%d:%d", path, e.key, len(kept), len(keep)), trustHash(e, command)})
 					keep = append(keep, wantBytes)
-					var compact bytes.Buffer
-					_ = json.Compact(&compact, entry)
-					groupChanged = groupChanged || !bytes.Equal(compact.Bytes(), wantBytes)
+					groupChanged = groupChanged || !hookjson.Equal(entry, wantBytes)
 				} else {
 					groupChanged = true
 				}
 			}
 			if !groupChanged {
-				kept = append(kept, raw)
+				kept = append(kept, formatter.Preserve(raw))
 			} else if len(keep) > 0 {
-				group["hooks"], _ = json.Marshal(keep)
-				next, _ := json.Marshal(group)
-				kept = append(kept, next)
+				group.Set("hooks", hookjson.Array(keep))
+				kept = append(kept, group.JSON())
 			}
 			changed = changed || groupChanged
 		}
 		if install && !found {
 			records = append(records, trust{fmt.Sprintf("%s:%s:%d:0", path, e.key, len(kept)), trustHash(e, command)})
-			group, _ := json.Marshal(map[string][]json.RawMessage{"hooks": {wantBytes}})
+			group := hookjson.Encode(map[string][]json.RawMessage{"hooks": {wantBytes}})
 			kept = append(kept, group)
 			changed = true
 		}
 		if changed {
 			updated = true
-			if len(kept) == 0 {
-				delete(hooks, e.name)
-			} else {
-				hooks[e.name], _ = json.Marshal(kept)
+			changes[e.name] = true
+			var next json.RawMessage
+			if len(kept) > 0 {
+				next = hookjson.Array(kept)
 			}
+			hooks.Set(e.name, next)
 		}
 	}
 	if !updated {
 		return data, oldKeys, records, nil
 	}
-	if len(hooks) == 0 {
-		delete(root, "hooks")
-	} else {
-		root["hooks"], _ = json.Marshal(hooks)
+	for i := range hooks {
+		if !changes[hooks[i].Key] {
+			hooks[i].Value = formatter.Preserve(hooks[i].Value)
+		}
 	}
-	out, err := json.MarshalIndent(root, "", "  ")
-	return append(out, '\n'), oldKeys, records, err
+	var newHooks json.RawMessage
+	if len(hooks) != 0 {
+		newHooks = hooks.JSON()
+	}
+	root.Set("hooks", newHooks)
+	out, err := formatter.Format(root)
+	return out, oldKeys, records, err
 }

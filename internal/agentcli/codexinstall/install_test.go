@@ -93,3 +93,23 @@ func TestLegacyDaemonSettingIsRestoredOnlyOnUninstall(t *testing.T) {
 		t.Fatal(err, string(restored))
 	}
 }
+
+func TestForeignHookBytesSurviveInstallAndUninstall(t *testing.T) {
+	const foreign = `{ "matcher" : "Bash", "hooks" : [ { "type": "command", "command": "echo a && echo b > /tmp/out", "timeout": 7 } ] }`
+	before := []byte(`{"z-first":null,"hooks":{"Stop":[` + foreign + `]},"a-last":true}`)
+	const path, launcher = "/config/hooks.json", "/agent-bin/noclip"
+	installed, config, state, err := Edit(before, nil, path, launcher, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, _, _, err := Edit(installed, config, path, launcher, false, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range [][]byte{installed, removed} {
+		first, hooks, last := bytes.Index(file, []byte(`"z-first"`)), bytes.Index(file, []byte(foreign)), bytes.Index(file, []byte(`"a-last"`))
+		if first < 0 || hooks <= first || last <= hooks || bytes.Contains(file, []byte(`\u0026`)) {
+			t.Fatal(string(file))
+		}
+	}
+}

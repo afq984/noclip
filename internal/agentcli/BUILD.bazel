@@ -12,6 +12,7 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/agentcli",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentcli/hookjson",
         "//internal/agentwire",
         "//internal/hub",
     ],

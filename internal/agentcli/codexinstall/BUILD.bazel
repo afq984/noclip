@@ -12,6 +12,7 @@ go_library(
         "//internal/depcheck:__pkg__",
     ],
     deps = [
+        "//internal/agentcli/hookjson",
         "@com_github_pelletier_go_toml_v2//:go-toml",
         "@com_github_pelletier_go_toml_v2//unstable",
     ],
