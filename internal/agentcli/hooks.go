@@ -25,7 +25,11 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		if path := os.Getenv("NOCLIP_HOOK_TRACE"); path != "" {
 			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 			if err == nil {
-				fmt.Fprintf(f, "%s %s ms=%d ppid=%d active=%t\n", event, outcome, time.Since(start).Milliseconds(), os.Getppid(), input.StopHookActive)
+				source := ""
+				if input.Source == "compact" {
+					source = " source=compact"
+				}
+				fmt.Fprintf(f, "%s %s ms=%d ppid=%d active=%t%s\n", event, outcome, time.Since(start).Milliseconds(), os.Getppid(), input.StopHookActive, source)
 				f.Close()
 			}
 		}

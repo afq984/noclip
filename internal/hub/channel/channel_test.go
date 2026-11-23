@@ -522,12 +522,12 @@ func TestDeliveryPointsShareRingState(t *testing.T) {
 			out := ""
 			if ev == "Rewake" {
 				bound := s.sessions[Principal(ref(recipient))]
-				text, ids, err := s.ringCandidate(ctx, recipient, bound, ev)
+				text, ids, err := s.ringCandidate(ctx, recipient, bound, ev, false)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if text != "" {
-					if err := s.recordRing(ctx, recipient, bound, ev, ids); err != nil {
+					if err := s.recordRing(ctx, recipient, bound, ev, ids, bound.turn); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -554,7 +554,7 @@ func TestDeliveryPointsShareRingState(t *testing.T) {
 	if bound.ring.capUntil != now.Add(time.Minute) || hook("PostToolUse", false) != "" || hook("UserPromptSubmit", false) != "" {
 		t.Fatal("hook ignored the cap")
 	}
-	if text, _, err := s.ringCandidate(ctx, recipient, bound, "Rewake"); text != "" || err != nil {
+	if text, _, err := s.ringCandidate(ctx, recipient, bound, "Rewake", false); text != "" || err != nil {
 		t.Fatal(text, err)
 	}
 	*now = now.Add(time.Minute)
@@ -634,4 +634,33 @@ func TestDroppedHookReplyLeavesRingAvailable(t *testing.T) {
 	if last := s.sessions[Principal(ref(recipient))].ring.last; last == "" {
 		t.Fatal("successful Stop ring was not recorded")
 	}
+}
+
+func TestRingAgainAfterFreshStopOrCompaction(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, state.New(c.store), false)
+	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	hook := func(event, source string, active, ring bool) {
+		t.Helper()
+		out, err := s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{
+			Event: event, Input: agentwire.HookInput{SessionID: "session", Source: source, StopHookActive: active},
+		})
+		if err != nil || strings.Contains(out.Stdout, "1 new message from") != ring {
+			t.Fatalf("%s: %s, %v", event, out.Stdout, err)
+		}
+		out.finish(ctx, true)
+	}
+	hook("SessionStart", "startup", false, false)
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	hook("PostToolUse", "", false, true)
+	hook("Stop", "", false, false)
+	hook("UserPromptSubmit", "", false, false)
+	hook("Stop", "", false, true)
+	hook("Stop", "", true, false)
+	hook("SessionStart", "resume", false, false)
+	hook("SessionStart", "compact", false, true)
+	hook("Stop", "", false, false)
 }

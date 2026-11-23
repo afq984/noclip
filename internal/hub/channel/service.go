@@ -36,6 +36,7 @@ type session struct {
 	pid              int
 	start            uint64
 	lastStop         int64
+	turn             uint64
 	ring             ringState
 	interrupted      map[string]bool
 	interruptPending map[string]bool
@@ -44,6 +45,7 @@ type session struct {
 
 type ringState struct {
 	last      string
+	turn      uint64
 	rungAt    time.Time
 	capUntil  time.Time
 	stopCount int
@@ -729,7 +731,7 @@ func (s *Service) wake(ctx context.Context, agent hub.Agent, who agentwire.Attri
 			return &pushed{frame: agentwire.Frame{Push: "superseded"}}
 		}
 		changed := s.changed
-		text, ids, err := s.ringCandidate(ctx, agent, session, "Rewake")
+		text, ids, err := s.ringCandidate(ctx, agent, session, "Rewake", false)
 		var done replyCompletion
 		if text != "" {
 			done = s.reserveRing(agent, session, "Rewake", ids)
@@ -787,10 +789,15 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 			return result, ctx.Err()
 		}
 	}
+	freshStop := hook.Event == "Stop" && !hook.Input.StopHookActive
+	if freshStop {
+		session.ring.stopCount = 0
+		defer func() { session.turn++ }()
+	}
+	if hook.Event == "SessionStart" && hook.Input.Source == "compact" {
+		session.ring.last = ""
+	}
 	if hook.Event == "Stop" {
-		if !hook.Input.StopHookActive {
-			session.ring.stopCount = 0
-		}
 		now := s.channel.now().UnixMilli()
 		live := make(map[string]bool)
 		for _, candidate := range s.agents() {
@@ -806,7 +813,7 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 			s.changedLocked()
 		}
 	}
-	text, ids, err := s.ringCandidate(ctx, agent, session, hook.Event)
+	text, ids, err := s.ringCandidate(ctx, agent, session, hook.Event, freshStop)
 	if err != nil {
 		return result, err
 	}
@@ -830,13 +837,16 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 }
 
 // Ring selection and reservation run with the service lock.
-func (s *Service) ringCandidate(ctx context.Context, agent hub.Agent, session *session, event string) (string, []string, error) {
+func (s *Service) ringCandidate(ctx context.Context, agent hub.Agent, session *session, event string, freshStop bool) (string, []string, error) {
 	now := s.channel.now()
 	if session.ring.pending != nil || now.Before(session.ring.capUntil) {
 		return "", nil, nil
 	}
 	text, ids, err := s.doorbell(ctx, agent, session, event == "Rewake")
-	if err != nil || text == "" || strings.Join(ids, ",") == session.ring.last {
+	if err != nil || text == "" {
+		return "", nil, err
+	}
+	if strings.Join(ids, ",") == session.ring.last && (!freshStop || session.ring.turn == session.turn) {
 		return "", nil, err
 	}
 	if event == "Stop" && session.ring.stopCount >= s.channel.limits.StopRingsPerTurn {
@@ -850,13 +860,14 @@ func (s *Service) ringCandidate(ctx context.Context, agent hub.Agent, session *s
 func (s *Service) reserveRing(agent hub.Agent, session *session, event string, ids []string) replyCompletion {
 	pending := make(chan struct{})
 	session.ring.pending = pending
+	turn := session.turn
 	return func(link context.Context, delivered bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		session.ring.pending = nil
 		close(pending)
 		if delivered && link.Err() == nil {
-			if err := s.recordRing(link, agent, session, event, ids); err != nil && link.Err() == nil {
+			if err := s.recordRing(link, agent, session, event, ids, turn); err != nil && link.Err() == nil {
 				log.Printf("channel ring bookkeeping: %v", err)
 			}
 		}
@@ -864,8 +875,9 @@ func (s *Service) reserveRing(agent hub.Agent, session *session, event string, i
 	}
 }
 
-func (s *Service) recordRing(ctx context.Context, agent hub.Agent, session *session, event string, ids []string) error {
+func (s *Service) recordRing(ctx context.Context, agent hub.Agent, session *session, event string, ids []string, turn uint64) error {
 	session.ring.last = strings.Join(ids, ",")
+	session.ring.turn = turn
 	session.ring.rungAt = s.channel.now()
 	if event == "Stop" {
 		session.ring.stopCount++
