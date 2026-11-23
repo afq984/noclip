@@ -460,6 +460,8 @@ func chatAttachmentPull(t *testing.T) {
 	f.expectedInputs = 1
 	f.allowInputRetry = true
 	awaitDialog(t, f.builder, p, "permission")
+	// Claude can render the menu before its shortcuts are registered.
+	time.Sleep(750 * time.Millisecond)
 	answerReal(t, f.builder, p, p.agents["local/"+f.builder.Terminal].Ask.Options[0].N, "")
 	realWait(t, "Claude Read produced image content", func() bool {
 		stub.mu.Lock()
