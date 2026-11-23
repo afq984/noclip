@@ -432,27 +432,30 @@ All three shapes are measured [m hold, question, approvals].
 An episode is one Ask with one `dlg_` id, minted by the first of a hook's `ask.open` and a screen
 episode (api §5.3); the `asks` row gains `source` and `input_sha`.
 
-- **The match** between a hook record and a screen dialog: same terminal and session; the dialog
-  kind is `permission` for approval tools and `question` for AskUserQuestion (`profile.go` has no
-  other kinds for these); and every **hook target** occurs in the normalized `Dialog.Subject` plus
-  `Dialog.Question`. Targets: Bash and Codex exec, the first non-blank command line (normalized, its
-  first 60 characters); Edit, MultiEdit, Write and NotebookEdit, the path's basename; apply_patch,
-  the first file's basename; WebFetch, the URL host; MCP, the server and tool names; a question, the
-  first question's text. `Subject` starts with header boilerplate ("Bash command", "Would you like to
-  run the following command?"), so the target is searched inside it, never the reverse.
-- **Observe.** The hub keeps a pending record `(m, term, session, inputSha, tool, at)`. A screen
-  episode on that terminal within 5 s that matches reuses the record's id (filling `block_seq` and
-  the hash): a `source:"hook"` Ask with the screen's options. A record arriving while blocked merges
-  into the open screen Ask by the same rule. No match: the screen card, and the record is dropped at
-  5 s, logging metadata only.
+- **The match** requires the same terminal, session, and dialog kind. For approvals, the
+  coordinator identifies the screen's tool family and extracts its content from the recognized
+  dialog layout. Headers, descriptions, hints, and footers supply no matching evidence.
+  - Bash and Codex exec match only their own family. Every shown command line must match the
+    corresponding normalized hook command line. Only a visible truncation marker permits a prefix.
+  - File approvals match Edit, MultiEdit, Write, or NotebookEdit. A Codex patch matches the Codex
+    patch dialog. The screen path must match whole trailing components of the hook path.
+  - WebFetch matches the displayed host. MCP matches the displayed server and tool. A question
+    matches the first question's text in the question content.
+- **Observe.** The first claim for a terminal reserves its episode while pending and through the
+  open screen dialog. A screen episode within 5 s can adopt the claim's id and screen options, and
+  a claim can attach to a matching open screen episode in the same window. A second claim conflicts
+  with the first, even when its input is identical. The hub logs `exact_conflict` with metadata
+  only and shows the screen-only card until that dialog closes. An unbound record expires after
+  5 s. Observe answers still use the hash-checked key path. Held answers remain bound to their
+  individual hook connections.
 - **While a hook Ask is open** on `(m, term)` (held, or a question), `ObserveDialog` doesn't close or
   replace it: a matching screen episode merges, and others are kept for display only (today
   `state.go` closes every other open ask when a new episode is minted).
 - **Hold, gated tools.** While the Ask is hook-only, `block_seq` is herdr's `stateSeq` at open,
   `dialog_hash` is `h` + the first 31 hex digits of `inputSha`, and the hub reports
   `status:"blocked"` whatever herdr says. Claude Bash can open a matching dialog during the hold
-  [m V3]. On release, the next screen episode gets a new id with `state:"fallback"` and `prev`, so
-  the client swaps cards (B4).
+  [m V3]. On release, a matching screen episode gets a new id with `state:"fallback"` and `prev`, so
+  the client swaps cards (B4). A release waiting for its screen expires after 5 s.
 - **Question holds end** on whichever comes first, none of which reads the screen or herdr status:
   - a transcript `result` for `callId`, read from the rollout or JSONL that the agent holds open;
   - a Stop in that session;
@@ -526,7 +529,7 @@ it reads no files, so there is no diff against the current file in v2.
 
 **Budgets.** `Agent.ask` ≤ 6 KiB (`agents.delta` ≤ 6.5 KiB): command 2 KiB, diff or content 3 KiB,
 descriptions 200 characters, no previews. `{"t":"ask.fetch","id","dialog"}` returns
-`{"t":"ask.detail","re","dialog","inputSha","input","questions"?,"truncated"?:{"bytes","lines"}}`
+`{"t":"ask.detail","re","dialog","inputSha","input","questions"?,"truncated"?:{"bytes","shownBytes","lines"}}`
 (≤ 64 KiB). Exact content stays in hub memory (api §1.1). `CompactAsk` strips `input`, `questions`,
 `more` and `hold` before sizing the push `ask`, whose `subject` is the command's first lines.
 
@@ -542,8 +545,8 @@ herdr's `stateSeq` doesn't move between two held approvals in one turn; other As
 approvals wait up to 10 minutes for your devices. Claude may show a dialog during the hold." (test id
 `hold-switch`); an **Answer at the terminal** `btn-quiet` in a held Ask's pinned action row, left of
 Send (`ask-release`); **Show all** on an Ask with `more` sends `ask.fetch` and reads "Loading…" with
-`aria-busy` until `ask.detail` arrives; with `truncated`, the more row reads "Showing 64 KB of
-210 KB · check Screen".
+`aria-busy` until `ask.detail` arrives; with `truncated`, the more row reports the actual returned and full sizes,
+for example "Showing 48 KB of 210 KB · check Screen".
 
 `internal/hub/store/migrations/0005_exact_asks.sql`:
 
