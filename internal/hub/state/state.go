@@ -136,6 +136,9 @@ func (r *Registry) Machine(m hub.Machine) {
 	for k, a := range r.agents {
 		if a.M == m.M {
 			a.Stale = m.State != "up"
+			if a.Stale {
+				a.Chat = nil
+			}
 			r.agents[k] = a
 			changed = append(changed, a)
 		}
@@ -680,7 +683,7 @@ func (r *Registry) SetChat(m, t string, view hub.ChatView, unread int, question 
 	defer r.mu.Unlock()
 	k := key(m, t)
 	a, ok := r.agents[k]
-	if !ok {
+	if !ok || a.Stale || !r.ready[m] {
 		return
 	}
 	if a.Chat != nil && *a.Chat == view && a.UnreadChat == unread &&

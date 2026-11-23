@@ -254,7 +254,18 @@ test("offline chat has a cancellable Hold and sends remaining cards on reconnect
     .getByTestId("chat-message")
     .filter({ hasText: "Send this message on reconnect" });
   await expect(second).toHaveAttribute("data-delivery", "held");
-  await page.evaluate(() => window.__mockHub!.online(true));
+  await page.evaluate(() => {
+    window.__mockHub!.chatReadiness("connecting");
+    window.__mockHub!.online(true);
+  });
+  await expect(page.getByTestId("connection-state")).toBeHidden();
+  await expect(second).toHaveAttribute("data-delivery", "held");
+  await page.evaluate(() => window.__mockHub!.chatReadiness("unrefreshed"));
+  await expect(page.getByTestId("filter-all")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().chatRequests),
+  ).toHaveLength(0);
+  await page.evaluate(() => window.__mockHub!.chatReadiness("ready"));
   await expect(second).toHaveAttribute("data-delivery", "queued");
   await expect(second).toHaveCount(1);
 });
@@ -371,4 +382,53 @@ test("attachment names show the escaped bidi control in text and download links"
     "unicode-bidi",
     "isolate",
   );
+});
+
+test("Retry uses the refused message's attachments and a new client ID", async ({
+  page,
+}) => {
+  await page.route("**/v1/blob/**", (route) =>
+    route.fulfill({ status: 201, contentType: "application/json", body: "{}" }),
+  );
+  await open(page);
+  const input = page.locator("input[type=file]");
+  await input.setInputFiles({
+    name: "original.log",
+    mimeType: "text/plain",
+    buffer: Buffer.from("original"),
+  });
+  await page.getByTestId("composer-input").fill("Original draft");
+  const send = page.getByTestId("composer-send");
+  await expect(send).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.failNextChat());
+  await send.click();
+  const failed = page
+    .getByTestId("chat-message")
+    .filter({ hasText: "Original draft" });
+  await expect(failed).toHaveAttribute("data-delivery", "refused");
+  await page.getByRole("button", { name: "Remove original.log" }).click();
+  await input.setInputFiles({
+    name: "other.log",
+    mimeType: "text/plain",
+    buffer: Buffer.from("other"),
+  });
+  await page.getByTestId("composer-input").fill("Unrelated draft");
+  await expect(send).toBeEnabled();
+  await failed
+    .locator("+ .chat-meta")
+    .getByRole("button", { name: "Retry" })
+    .click();
+  await expect(failed).toHaveAttribute("data-delivery", "queued");
+  const requests = await page.evaluate(
+    () => window.__mockHub!.inspect().chatRequests,
+  );
+  expect(requests).toHaveLength(2);
+  expect(requests[0]!.attachments).toHaveLength(1);
+  expect(requests[1]!.attachments).toEqual(requests[0]!.attachments);
+  expect(requests[1]!.body).toBe("Original draft");
+  expect(requests[1]!.cid).not.toBe(requests[0]!.cid);
+  await expect(page.getByTestId("composer-input")).toHaveValue(
+    "Unrelated draft",
+  );
+  await expect(page.getByTestId("chat-tray")).toContainText("other.log");
 });

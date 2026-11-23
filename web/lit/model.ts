@@ -407,7 +407,7 @@ export class HubStore extends HubState {
         this.chat.openFromLink();
         this.openRoute();
         this.chat.syncAgent();
-        void this.chat.flushHeld();
+        this.chat.agentsSnapshot();
         void this.storage
           .set("agents", { agents: this.agents, machines: this.machines })
           .then(() => {

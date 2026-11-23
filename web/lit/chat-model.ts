@@ -40,7 +40,9 @@ export class ChatModel {
   private rows = new Signal.State(new Map<string, ChatMessage>());
   private pending = new Signal.State<ChatMessage[]>([]);
   private held = new Signal.State<HeldChat[]>([]);
+  private heldSnapshot = false;
   private flushing = false;
+  private sendAttempts = new Map<string, Omit<ChatSend, "id">>();
   private tray = new Signal.State<Record<string, UploadChip[]>>({});
   private attempts = new Map<string, AbortController>();
   private versions = new Map<string, number>();
@@ -151,6 +153,7 @@ export class ChatModel {
     );
   }
   reset() {
+    this.sendAttempts.clear();
     this.rows.set(new Map());
     this.pending.set([]);
     this.held.set([]);
@@ -164,6 +167,7 @@ export class ChatModel {
     this.disconnect();
   }
   disconnect() {
+    this.heldSnapshot = false;
     const attempts = this.attempts;
     for (const abort of attempts.values()) abort.abort();
     if (attempts.size) {
@@ -379,14 +383,14 @@ export class ChatModel {
     this.seenUpTo.set(this.agentID, m.msg);
     this.host.send({ t: "chat.seen", m: a.m, term: a.term, upTo: m.msg });
   }
-  async send(a: Agent, body: string, attach: UploadChip[], cid = uuid4()) {
+  async send(a: Agent, body: string, attach: UploadChip[]) {
     const agent = `${a.m}/${a.term}`;
     if (
       (!body.trim() && attach.length === 0) ||
       attach.some((x) => x.state !== "ready")
     )
       return;
-    const live = this.host.online && this.host.authenticated;
+    const cid = uuid4();
     const local: ChatMessage = {
       msg: cid,
       thread: "",
@@ -398,7 +402,7 @@ export class ChatModel {
       attachments: [],
       awaitsReply: false,
       autoReply: false,
-      delivery: { state: live ? "sending" : "held", cancellable: !live },
+      delivery: { state: "sending", cancellable: false },
     };
     const request: Omit<ChatSend, "id"> = {
       t: "chat.send",
@@ -408,28 +412,55 @@ export class ChatModel {
       body,
       attachments: attach.flatMap((x) => (x.blob ? [x.blob] : [])),
     };
-    if (!live) {
-      const since = a.chat?.since;
+    if (await this.submit(request, local, a.chat?.since))
+      this.finishDraft(agent, body, attach);
+  }
+  async retryMessage(message: ChatMessage) {
+    const original = this.sendAttempts.get(message.msg);
+    if (!original) return;
+    this.sendAttempts.delete(message.msg);
+    this.pending.set(
+      this.pending.get().filter((row) => row.msg !== message.msg),
+    );
+    const cid = uuid4();
+    const target = this.host.agents.find(
+      (a) => a.m === original.m && a.term === original.term,
+    );
+    await this.submit(
+      { ...original, cid },
+      { ...message, msg: cid, createdAt: Date.now() },
+      target?.chat?.since,
+    );
+  }
+  private async submit(
+    request: Omit<ChatSend, "id">,
+    local: ChatMessage,
+    since?: number,
+  ) {
+    const cid = request.cid;
+    if (!this.host.online || !this.host.authenticated) {
       await this.persistHeld([
         ...this.held.get().filter((entry) => entry.request.cid !== cid),
         {
           request,
-          local,
+          local: { ...local, delivery: { state: "held", cancellable: true } },
           ...(since !== undefined ? { since } : {}),
         },
       ]);
-      this.finishDraft(agent, body, attach);
-      return;
+      return true;
     }
+    local.delivery = { state: "sending", cancellable: false };
     this.pending.set([
       ...this.pending.get().filter((m) => m.msg !== cid),
       local,
     ]);
     const reply = await this.request({ ...request, id: this.host.id() });
+    if (!this.pending.get().some((row) => row.msg === cid)) return false;
     if (reply?.t === "chat.msg") {
       this.pending.set(this.pending.get().filter((m) => m.msg !== cid));
-      this.finishDraft(agent, body, attach);
+      return true;
     } else {
+      this.sendAttempts.set(cid, request);
       local.delivery = {
         state: "refused",
         reason: reply?.t === "err" ? reply.code : "connection_lost",
@@ -438,6 +469,7 @@ export class ChatModel {
       this.pending.set(
         this.pending.get().map((m) => (m.msg === cid ? { ...local } : m)),
       );
+      return false;
     }
   }
   private finishDraft(agent: string, body: string, attach: UploadChip[]) {
@@ -458,12 +490,23 @@ export class ChatModel {
       this.held.get().filter((entry) => entry.request.cid !== cid),
     );
   }
+  agentsSnapshot() {
+    this.heldSnapshot = true;
+    void this.flushHeld();
+  }
   async flushHeld() {
-    if (this.flushing || !this.host.online || !this.host.authenticated) return;
+    if (
+      this.flushing ||
+      !this.heldSnapshot ||
+      !this.host.online ||
+      !this.host.authenticated
+    )
+      return;
     this.flushing = true;
     try {
-      while (this.host.online && this.held.get().length) {
-        const entry = this.held.get()[0]!;
+      for (const entry of this.held.get()) {
+        if (!this.host.online || !this.host.authenticated) break;
+        if (!this.held.get().includes(entry)) continue;
         const cid = entry.request.cid;
         const agent = this.host.agents.find(
           (a) => `${a.m}/${a.term}` === entry.local.peer.addr,
@@ -473,10 +516,16 @@ export class ChatModel {
         if (Date.now() - entry.local.createdAt > holdMillis) {
           state = "expired";
           reason = "held_too_long";
-        } else if (!agent) {
-          state = "failed";
-          reason = "agent_gone";
-        } else if (agent.chat?.state !== "on") {
+        } else if (
+          !agent?.chat ||
+          agent.stale ||
+          !this.host.machines.some(
+            (machine) =>
+              machine.m === entry.request.m && machine.state === "up",
+          )
+        ) {
+          continue;
+        } else if (agent.chat.state !== "on") {
           reason = "chat_off";
         } else if (entry.since !== agent.chat.since) {
           state = "failed";
@@ -498,9 +547,10 @@ export class ChatModel {
             await this.discardHeld(cid);
             continue;
           }
-          if (!this.host.online) break;
-          reason = reply?.t === "err" ? reply.code : "connection_lost";
+          if (!reply || !this.host.online) break;
+          reason = reply.t === "err" ? reply.code : "connection_lost";
         }
+        if (state === "refused") this.sendAttempts.set(cid, entry.request);
         this.pending.set([
           ...this.pending.get(),
           { ...entry.local, delivery: { state, reason, cancellable: false } },

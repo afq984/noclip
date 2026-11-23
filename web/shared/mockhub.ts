@@ -75,6 +75,9 @@ export class MockHub {
   private sendVersion = 0;
   private chatVersion = 0;
   private chats = new Map<string, { version: number; message: ChatMessage }>();
+  private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
+  private refuseNextChat = false;
+  private savedChat: Agent["chat"];
   private chatCids = new Map<string, string>();
   private clock = 1794016800000;
   private agents: Agent[];
@@ -173,6 +176,19 @@ export class MockHub {
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     page.fromStart = true;
   }
+  chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
+    const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
+    const machine = this.fixtures.agents.machines.find((m) => m.m === "local")!;
+    if (agent.chat) this.savedChat = agent.chat;
+    machine.state = stage === "connecting" ? "connecting" : "up";
+    agent.stale = stage === "connecting";
+    if (stage === "unrefreshed") delete agent.chat;
+    if (stage === "ready" && this.savedChat) agent.chat = this.savedChat;
+    this.delta(agent, [machine]);
+  }
+  failNextChat() {
+    this.refuseNextChat = true;
+  }
   advanceChatTail() {
     const page = this.pages.get("local/claude/builder")!;
     const call = page.events.find((e) => e.id === "10:0")!;
@@ -217,6 +233,7 @@ export class MockHub {
   inspect() {
     return clone({
       agents: this.agents,
+      chatRequests: this.chatRequests,
       sends: [...this.sends.values()].map((x) => ({
         device: x.device,
         request: x.request,
@@ -234,7 +251,7 @@ export class MockHub {
   private emit(c: MockTransport, m: HubMessage) {
     c.emit(clone(m));
   }
-  private delta(a: Agent) {
+  private delta(a: Agent, machines?: Extract<HubMessage, { t: "agents.delta" }>["machines"]) {
     a.asOf = this.clock;
     const d: Extract<HubMessage, { t: "agents.delta" }> = {
       t: "agents.delta",
@@ -242,6 +259,7 @@ export class MockHub {
       v: ++this.version,
       upsert: [clone(a)],
       remove: [],
+      ...(machines ? { machines: clone(machines) } : {}),
     };
     this.journal.push(d);
     if (this.journal.length > 1024) this.journal.shift();
@@ -543,6 +561,12 @@ export class MockHub {
         break;
       }
       case "chat.send": {
+        this.chatRequests.push(q);
+        if (this.refuseNextChat) {
+          this.refuseNextChat = false;
+          err("rate_limited");
+          break;
+        }
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
         if (a?.chat?.state !== "on") { err("chat_off"); break; }
         const existing = this.chatCids.get(q.cid);
@@ -1329,6 +1353,8 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 export interface MockControl {
+  chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
+  failNextChat(): void;
   advanceChatTail(): void;
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
@@ -1411,6 +1437,8 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
+    chatReadiness: (stage) => hub.chatReadiness(stage),
+    failNextChat: () => hub.failNextChat(),
     advanceChatTail: () => hub.advanceChatTail(),
     replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),

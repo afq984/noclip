@@ -437,7 +437,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                   : status === "refused"
                     ? html`${(m.delivery.reason ?? "Connection lost").replaceAll("_", " ")}
                         <button
-                          @click=${() => this.model.agent && this.model.chat.send(this.model.agent, m.body ?? "", this.model.chat.chips, m.msg)}
+                          @click=${() => void this.model.chat.retryMessage(m)}
                         >
                           Retry
                         </button>`
