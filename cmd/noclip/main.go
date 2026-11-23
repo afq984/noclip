@@ -417,14 +417,16 @@ func run() error {
 		return e
 	}
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
-	approvalService := approvals.New(db, registry, cfg.HoldDuration)
-	channelService.Approvals = approvalService
-	registry.ExactGone = approvalService.Gone
+	var approvalService *approvals.Service
+	registry.IgnoreApprovalSettings = *headless
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
 	var web *webHub
 	if !*headless {
+		approvalService = approvals.New(db, registry, cfg.HoldDuration)
+		channelService.Approvals = approvalService
+		registry.ExactGone = approvalService.Gone
 		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, approvalService)
 		if e != nil {
 			return e
@@ -434,6 +436,9 @@ func run() error {
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
 		case "approvals.release":
+			if approvalService == nil {
+				return map[string]int{"released": 0}, nil
+			}
 			var target *hub.AgentRef
 			if r.Params["all"] != "true" {
 				ref, err := registry.Resolve(r.Params["machine"], r.Params["target"])
@@ -484,7 +489,9 @@ func run() error {
 	bg, stop := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	defer func() {
-		approvalService.ReleaseAgent(nil)
+		if approvalService != nil {
+			approvalService.ReleaseAgent(nil)
+		}
 		stop()
 		workers.Wait()
 	}()

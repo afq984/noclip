@@ -49,24 +49,25 @@ type Snapshot struct {
 	Machines []hub.Machine `json:"machines"`
 }
 type Registry struct {
-	screenSubject map[string]*coordapi.ApprovalMatch
-	exact         map[string]*exactEpisode
-	screen        map[string]*hub.Dialog
-	rawStatus     map[string]string
-	absent        map[string]time.Time
-	lastMetadata  map[string]time.Time
-	pending       map[string]bool
-	LockLane      func(string, string) func()
-	ExactGone     func(string)
-	mu            sync.Mutex
-	Store         *store.Store
-	Epoch         string
-	v             int64
-	agents        map[string]hub.Agent
-	machines      map[string]hub.Machine
-	ready         map[string]bool
-	journal       []Delta
-	subs          map[chan struct{}]bool
+	screenSubject          map[string]*coordapi.ApprovalMatch
+	exact                  map[string]*exactEpisode
+	screen                 map[string]*hub.Dialog
+	rawStatus              map[string]string
+	absent                 map[string]time.Time
+	lastMetadata           map[string]time.Time
+	pending                map[string]bool
+	LockLane               func(string, string) func()
+	ExactGone              func(string)
+	IgnoreApprovalSettings bool
+	mu                     sync.Mutex
+	Store                  *store.Store
+	Epoch                  string
+	v                      int64
+	agents                 map[string]hub.Agent
+	machines               map[string]hub.Machine
+	ready                  map[string]bool
+	journal                []Delta
+	subs                   map[chan struct{}]bool
 }
 
 func New(s *store.Store) *Registry {
@@ -196,7 +197,9 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 		}
 	}
 	a.Approvals = old.Approvals
-	if a.Conv != nil {
+	if r.IgnoreApprovalSettings {
+		a.Approvals = hub.ApprovalSettings{}
+	} else if a.Conv != nil {
 		if err := r.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM approval_holds h JOIN channel_sessions s
 			ON s.principal=? AND s.boot_id=h.boot_id AND s.pid=h.agent_pid AND s.start=h.agent_start

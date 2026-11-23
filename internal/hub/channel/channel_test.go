@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -695,5 +696,26 @@ func TestCodexNeedsObservedEmbeddedModeToReceive(t *testing.T) {
 	agents[1].CodexMode = "embedded"
 	if _, err := c.Send(t.Context(), sender, agents, req); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHeadlessHookObservesDespitePersistedHold(t *testing.T) {
+	c, _, a, _, agents := fixture(t)
+	if _, err := c.store.DB.Exec("INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES(?,?,X'00',X'00',1,1)", "device", "Phone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.Exec("INSERT INTO approval_holds VALUES(?,?,?,?,?,?,?)", a.M, a.Term, "boot", 2, 3, "device", 1); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	for _, kind := range []string{"bash", "question"} {
+		t.Run(kind, func(t *testing.T) {
+			body, _ := json.Marshal(agentwire.AskOpen{SessionID: "s", Tool: agentwire.Tool{Kind: kind}})
+			event := agentwire.Event{Op: "ask.open", Who: agentwire.Attribution{Term: a.Term, Kind: a.Kind, Direct: true, AgentPID: 2, AgentStart: 3}, Params: body}
+			got, err := s.handle(t.Context(), a.M, event, "hook")
+			if err != nil || got != (agentwire.AskMode{Mode: "observe"}) {
+				t.Fatalf("headless response: %+v %v", got, err)
+			}
+		})
 	}
 }

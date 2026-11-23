@@ -239,6 +239,9 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "approvals.release", Params: map[string]string{"all": "true"}}); err != nil || string(got) != `{"released":0}` {
+		t.Fatalf("headless release: %s %v", got, err)
+	}
 	if _, err = os.Lstat(httpSocket); !os.IsNotExist(err) {
 		t.Fatalf("HTTP socket status: %v", err)
 	}
