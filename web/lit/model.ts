@@ -32,6 +32,18 @@ export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 const pageID = (m: string, key: string, filter?: string) =>
   conversationID(m, key) + (filter === "chat" ? "#chat" : "");
+export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
+  const start = Number(page.start.split(":").at(-1));
+  const parts = page.cursor.split(":");
+  const end = Number(parts[5]);
+  if (
+    parts.length === 7 &&
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(end)
+  )
+    return { start, end };
+  return undefined;
+}
 function mergeChatMeta(a: Page["chat"], b: Page["chat"]): Page["chat"] {
   if (!a?.length) return b;
   if (!b?.length) return a;
@@ -438,8 +450,15 @@ export class HubStore extends HubState {
         if (earlier) this.chat.earlierLoading = false;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
-        if (earlier && generationChanged) break;
-        const replace = !!m.reset || generationChanged;
+        const oldRange = previous && transcriptRange(previous);
+        const newRange = transcriptRange(m);
+        const gap = !!(
+          oldRange &&
+          newRange &&
+          (oldRange.end < newRange.start || newRange.end < oldRange.start)
+        );
+        if (earlier && (generationChanged || gap)) break;
+        const replace = !!m.reset || generationChanged || gap;
         if (
           previous &&
           (m.reset?.reason === "truncated" || m.reset?.reason === "rewritten")
@@ -462,13 +481,13 @@ export class HubStore extends HubState {
             void this.persistPending();
           }
         }
+        const oldStartsFirst =
+          oldRange && newRange ? oldRange.start <= newRange.start : !earlier;
+        const keep = replace ? undefined : previous;
         const page: Page = {
           ...m,
-          start: !replace && !earlier ? (previous?.start ?? m.start) : m.start,
-          fromStart:
-            !replace && !earlier
-              ? (previous?.fromStart ?? m.fromStart)
-              : m.fromStart,
+          start: keep && oldStartsFirst ? keep.start : m.start,
+          fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
           previousPrompt: replace

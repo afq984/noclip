@@ -295,3 +295,40 @@ for (const [kind, positions] of [
     }
   });
 }
+
+for (const openContext of [false, true]) {
+  test(`fills an unfiltered paging gap ${openContext ? "from Show in context" : "through Load earlier"}`, async ({
+    page,
+  }) => {
+    await page.goto("/a/local/builder?mock=1&scenario=chat-gap");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const transcript = page.getByTestId("transcript");
+    await expect(
+      transcript.getByText("Running the auth tests first to see the failure."),
+    ).toBeVisible();
+    await page.evaluate(() => window.__mockHub!.advanceChatTail());
+    await page.getByTestId("filter-chat").click();
+    const card = transcript.locator('[data-chat-msg="msg_aaaaaaaaaaaaaaaa"]');
+    await expect(card).toHaveAttribute("data-event-id", "210:0");
+    if (openContext) {
+      await card.getByTestId("chat-context").click();
+    } else {
+      await page.getByTestId("filter-all").click();
+      await expect(transcript.getByText("The new tail")).toBeVisible();
+      await expect(
+        transcript.getByText("An ordinary event in the gap"),
+      ).toHaveCount(0);
+      await transcript
+        .getByRole("button", { name: "Load earlier messages" })
+        .click();
+    }
+    await expect(page.getByTestId("filter-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(
+      transcript.getByText("An ordinary event in the gap"),
+    ).toBeVisible();
+    await expect(card).toHaveAttribute("data-event-id", "210:0");
+  });
+}

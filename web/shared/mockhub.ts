@@ -83,6 +83,7 @@ export class MockHub {
   private clients = new Set<MockTransport>();
   private pages: Map<string, Page>;
   pageRows = 0;
+  private chatTailStart = 0;
   private cursors = new Map<string, Map<string, number>>();
   private prompts = new Map<
     string,
@@ -165,6 +166,26 @@ export class MockHub {
     this.pages.set(`${builder.m}/${chatPage.key}`, chatPage);
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
+  }
+  prepareChatGap() {
+    const page = this.pages.get("local/claude/builder")!;
+    page.start = "fixture:gen:0";
+    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    page.fromStart = true;
+  }
+  advanceChatTail() {
+    const page = this.pages.get("local/claude/builder")!;
+    const call = page.events.find((e) => e.id === "10:0")!;
+    const result = page.events.find((e) => e.id === "20:0")!;
+    page.events = [
+      ...page.events.filter((event) => event !== call && event !== result),
+      { id: "200:0", kind: "text", text: "An ordinary event in the gap" },
+      { ...call, id: "210:0" },
+      { ...result, id: "220:0" },
+      { id: "300:0", kind: "text", text: "The new tail" },
+    ];
+    page.cursor = "cursor:fixture:gen:pv:rv:400:anchor";
+    this.chatTailStart = 300;
   }
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata = messages.length) {
     const page = this.pages.get("local/claude/builder");
@@ -596,6 +617,11 @@ export class MockHub {
             (e) =>
               Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
           );
+        const gapTail = this.chatTailStart > 0 && key === "claude/builder" &&
+          q.t === "conv.open" && q.filter !== "chat" && !q.cursor;
+        if (gapTail) events = events.filter(
+          (event) => Number(event.id.split(":")[0]) >= this.chatTailStart,
+        );
         const originalEvents = events;
         if (q.filter === "chat") events = events.flatMap((e): TranscriptEvent[] => {
           if (e.kind === "call" && e.channel) {
@@ -610,13 +636,18 @@ export class MockHub {
         )?.id;
         if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
           events = events.slice(-this.pageRows);
-        const start = this.pageRows && events.length
+        const start = gapTail
+          ? `fixture:gen:${this.chatTailStart}`
+          : this.pageRows && events.length
           ? `${p.start.split(":").slice(0, -1).join(":")}:${events[0]!.id.split(":")[0]}`
           : p.start;
         this.emit(c, {
           ...clone(p),
           start,
-          fromStart: this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
+          fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
+          ...(this.chatTailStart && q.t === "conv.before" && key === "claude/builder"
+            ? { cursor: `cursor:fixture:gen:pv:rv:${q.before.split(":").at(-1)}:anchor` }
+            : {}),
           m: q.m,
           t: "conv.page",
           ...(q.filter ? { filter: q.filter } : {}),
@@ -1298,6 +1329,7 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 export interface MockControl {
+  advanceChatTail(): void;
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string): void;
@@ -1361,7 +1393,8 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
-  if (scenario === "chat" || scenario === "chat-backward") hub.enableChat();
+  if (scenario === "chat" || scenario === "chat-backward" || scenario === "chat-gap") hub.enableChat();
+  if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-backward") hub.pageRows = 1;
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
@@ -1378,6 +1411,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
+    advanceChatTail: () => hub.advanceChatTail(),
     replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text) => {

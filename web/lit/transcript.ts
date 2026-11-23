@@ -9,7 +9,7 @@ import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore, Pending } from "./model.ts";
-import { echoCovered } from "./model.ts";
+import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
 import { inputNotice } from "./input-notice.ts";
@@ -132,6 +132,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!target || !log || !page) return;
     const start = Number(page.start.split(":").at(-1));
     const targetOffset = Number(target.id.split(":")[0]);
+    const range = transcriptRange(page);
+    if (range && targetOffset >= range.end) return;
     if (targetOffset < start && !page.fromStart) {
       this.model.earlier();
       return;
