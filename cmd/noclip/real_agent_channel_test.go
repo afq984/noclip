@@ -28,6 +28,7 @@ import (
 )
 
 type channelFixture struct {
+	withholdBlockedStatus                                   atomic.Bool
 	inputCalls                                              atomic.Int64
 	observeKeys                                             func([]string)
 	expectedInputs                                          int
@@ -142,7 +143,14 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 				}
 				done := make(chan struct{})
 				go func() { io.Copy(herdr, reader); herdr.Close(); close(done) }()
-				io.Copy(peer, herdr)
+				if req.Method == "agent.list" && f.withholdBlockedStatus.Load() {
+					response, _ := bufio.NewReader(herdr).ReadBytes('\n')
+					// Keep the real agent identity and sequence while withholding
+					// the blocked status from the coordinator's poll.
+					_, _ = peer.Write(bytes.ReplaceAll(response, []byte(`"agent_status":"blocked"`), []byte(`"agent_status":"working"`)))
+				} else {
+					_, _ = io.Copy(peer, herdr)
+				}
 				peer.Close()
 				<-done
 			}()

@@ -351,6 +351,7 @@ func exactQuestionScenario(t *testing.T, mode string) {
 		questions = append(questions, map[string]any{"question": "What is the fixture name?", "header": "Name", "multiSelect": false, "options": options})
 	}
 	f := approvalFixture(t, "")
+	f.withholdBlockedStatus.Store(mode == "early")
 	m := f.planner
 	stub := newScenarioStub(t, scenarioReply{blocks: []map[string]any{toolBlock("toolu_question", "AskUserQuestion", map[string]any{"questions": questions})}}, textReply("Question completed."))
 	p := approvalActor(t, f, stub, false)
@@ -384,8 +385,6 @@ func exactQuestionScenario(t *testing.T, mode string) {
 	if mode == "terminal" {
 		m.Report(t, "claude", "blocked")
 		waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.ID == ask.ID && !strings.HasPrefix(d.Hash, "h") })
-	} else if live, err := m.Client.Resolve(t.Context(), m.Terminal); err != nil || live.Status == "blocked" {
-		t.Fatalf("terminal reported blocked before the early answer: %v", err)
 	}
 	exactKeys(t, m, "Enter")
 	time.Sleep(200 * time.Millisecond)
@@ -398,6 +397,18 @@ func exactQuestionScenario(t *testing.T, mode string) {
 		return a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
 	})
 	realWait(t, "terminal question hook released", func() bool { return hookOutcome("release") })
+	if mode == "early" {
+		db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var dialogHash string
+		if err := db.QueryRow("SELECT dialog_hash FROM asks WHERE id=?", ask.ID).Scan(&dialogHash); err != nil ||
+			dialogHash != "h"+ask.InputSHA[:31] {
+			t.Fatalf("the early answer followed a screen merge: %v", err)
+		}
+	}
 }
 
 func transcriptAnswerCount(t *testing.T, m *testherdr.Machine, a hub.Agent, call string) int {
