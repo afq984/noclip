@@ -1,0 +1,296 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "../shared/browser-test.ts";
+import type { ChatMessage } from "../shared/chat.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+import slotCapture from "./fixtures/chat-slots.json" with { type: "json" };
+
+const open = async (page: Page) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("filter-all")).toBeVisible();
+};
+
+test("chat occupies transcript slots and the filter routes the same draft", async ({
+  page,
+}) => {
+  await open(page);
+  const log = page.getByTestId("transcript");
+  await expect(log.getByTestId("chat-reply")).toHaveCount(1);
+  await expect(log.getByTestId("chat-pending")).toContainText("◷ Queued");
+  await expect(
+    log.getByText("Running the auth tests first to see the failure."),
+  ).toBeVisible();
+  await page.getByTestId("composer-input").fill("Preserve this draft");
+  await page.getByTestId("filter-chat").click();
+  await expect(log.getByTestId("chat-reply")).toHaveCount(1);
+  await expect(
+    log.getByText("Running the auth tests first to see the failure."),
+  ).toHaveCount(0);
+  await expect(
+    log.getByText("Also check what users see when the refresh fails."),
+  ).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toHaveValue(
+    "Preserve this draft",
+  );
+  await log
+    .getByTestId("chat-message")
+    .filter({ hasText: "Fixed." })
+    .getByTestId("chat-context")
+    .click();
+  await expect(page.getByTestId("filter-all")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByTestId("filter-log").click();
+  await expect(log.getByTestId("chat-message")).toHaveCount(0);
+  await expect(
+    log.getByText("Running the auth tests first to see the failure."),
+  ).toBeVisible();
+  await expect(page.getByTestId("chat-attach")).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toHaveValue(
+    "Preserve this draft",
+  );
+  await page.getByTestId("filter-all").click();
+  await expect(page.getByTestId("chat-attach")).toBeVisible();
+  await page.getByTestId("composer-send").click();
+  await expect(log.getByTestId("chat-pending")).toContainText(
+    "Preserve this draft",
+  );
+  await expect(page.getByTestId("composer-input")).toHaveValue("");
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().sends),
+  ).toHaveLength(0);
+});
+
+test("chat question can be answered from the transcript", async ({ page }) => {
+  await open(page);
+  const card = page
+    .getByTestId("chat-message")
+    .filter({ hasText: "Open the draft now?" });
+  await expect(card.getByTestId("chat-send")).toBeDisabled();
+  await card
+    .getByTestId("chat-option")
+    .filter({ hasText: "Open it now" })
+    .click();
+  await expect(card.getByTestId("chat-send")).toBeEnabled();
+  await card.getByTestId("chat-send").click();
+  await expect(card).toContainText("You chose Open it now");
+  await expect(card.getByTestId("chat-option")).toHaveCount(0);
+});
+
+test("chat chrome follows the touch and desktop measurements", async ({
+  newPage,
+}) => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const [width, height] of [
+      [390, 844],
+      [390, 450],
+      [1440, 900],
+    ] as const) {
+      const touch = width === 390;
+      const page = await newPage({
+        viewport: { width, height },
+        colorScheme,
+        hasTouch: touch,
+        deviceScaleFactor: touch ? 2 : 1,
+      });
+      await open(page);
+      const chrome = async () =>
+        page.evaluate(() => {
+          const box = (selector: string) =>
+            document.querySelector(selector)?.getBoundingClientRect();
+          return {
+            header: box(".conv-header")?.height ?? 0,
+            filter: box(".filter-bar")?.height ?? 0,
+            dock: box(".conversation-dock")?.height ?? 0,
+            attach: box("[data-testid=chat-attach]")?.width ?? 0,
+            field: box("[data-testid=composer-input]")?.width ?? 0,
+          };
+        });
+      const on = await chrome();
+      expect(on.header).toBe(52);
+      expect(on.filter).toBe(touch ? 45 : 37);
+      expect(on.attach).toBe(44);
+      if (touch) expect(on.field).toBe(262);
+      const send = page.getByTestId("chat-send");
+      await send.scrollIntoViewIfNeeded();
+      const pin = await send.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        const dock = document
+          .querySelector(".conversation-dock")!
+          .getBoundingClientRect();
+        return (
+          r.bottom <= dock.top &&
+          r.top >= 0 &&
+          button.contains(
+            document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+          )
+        );
+      });
+      expect(pin).toBe(true);
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      const prompt = page.locator(".sheet-prompts .prompt-row");
+      await expect(prompt.locator("time")).toHaveText(/\d\d:\d\d/);
+      await expect
+        .poll(async () => (await prompt.boundingBox())?.height ?? 0)
+        .toBeGreaterThanOrEqual(touch ? 44 : 36);
+      await page.getByTestId("chat-switch").click();
+      await expect(page.getByTestId("filter-all")).toHaveCount(0);
+      await page.getByRole("button", { name: "Close dialog" }).click();
+      await page.evaluate(() =>
+        window.__mockHub!.setStatus("local", "builder", "idle"),
+      );
+      await expect(page.locator("#composer-hint")).toHaveCount(0);
+      const off = await chrome();
+      console.log(JSON.stringify({ width, height, colorScheme, on, off }));
+      expect(on.dock - off.dock).toBe(24);
+      await page.close();
+    }
+  }
+});
+
+test("attachment controls show the tray and the keyboard-accessible viewer", async ({
+  page,
+}) => {
+  await page.route("**/v1/blob/**", async (route) => {
+    if (route.request().method() === "PUT") {
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: "{}",
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+hcKEAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+  });
+  await open(page);
+  const thumb = page.getByRole("button", { name: "Open image: Sign-in.png" });
+  await thumb.click();
+  const viewer = page.getByTestId("viewer");
+  await expect(viewer).toContainText("1 of 2");
+  await page.keyboard.press("ArrowRight");
+  await expect(viewer).toContainText("2 of 2");
+  await expect(viewer).toContainText("Expired.png");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(thumb).toBeFocused();
+  await page.locator("input[type=file]").setInputFiles([
+    { name: "first.log", mimeType: "text/plain", buffer: Buffer.from("First") },
+    {
+      name: "second.log",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Second"),
+    },
+  ]);
+  const chips = page.getByTestId("chat-tray").getByTestId("chat-chip");
+  await expect(chips).toHaveCount(2);
+  await expect(chips.first()).toContainText("5 B");
+  const draft =
+    "Also check what users see when the refresh fails. Before and after the token expires:";
+  await page.getByTestId("composer-input").fill(draft);
+  for (const [width, height, expected] of [
+    [390, 844, 185],
+    [1440, 900, 137],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(
+        async () =>
+          (await page.locator(".conversation-dock").boundingBox())?.height,
+      )
+      .toBe(expected);
+    console.log(
+      JSON.stringify({ width, height, attachments: 2, dock: expected }),
+    );
+  }
+  await page.getByRole("button", { name: "Remove first.log" }).click();
+  await expect(chips).toHaveCount(1);
+});
+
+test("a filtered result waits for its call on an earlier page", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-backward");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByTestId("filter-chat").click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByTestId("chat-question")).toHaveCount(0);
+  await transcript
+    .getByRole("button", { name: "Load earlier messages" })
+    .click();
+  await expect(transcript.getByTestId("chat-question")).toBeVisible();
+});
+
+test("offline chat has a cancellable Hold and sends remaining cards on reconnect", async ({
+  page,
+}) => {
+  await open(page);
+  const log = page.getByTestId("transcript");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(page.getByTestId("connection-state")).toBeVisible();
+  const field = page.getByTestId("composer-input"),
+    send = page.getByTestId("composer-send");
+  await field.fill("Cancel this held message");
+  await send.click();
+  const first = log
+    .getByTestId("chat-message")
+    .filter({ hasText: "Cancel this held message" });
+  await expect(first).toHaveAttribute("data-delivery", "held");
+  await first
+    .locator("+ .chat-meta")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(first).toHaveCount(0);
+  await field.fill("Send this message on reconnect");
+  await send.click();
+  const second = log
+    .getByTestId("chat-message")
+    .filter({ hasText: "Send this message on reconnect" });
+  await expect(second).toHaveAttribute("data-delivery", "held");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(second).toHaveAttribute("data-delivery", "queued");
+  await expect(second).toHaveCount(1);
+});
+
+// The capture keeps the wire tags, slot ordering and message bodies from the
+// isolated CLIs. Offsets and identities are normalized and command text omitted.
+for (const [kind, positions] of [
+  ["claude", ["20:0", "40:0", "60:0", "60:0", "80:0", "100:0"]],
+  ["codex", ["30:0", "60:0", "90:0", "90:0", "120:0", "140:0"]],
+] as const) {
+  test(`renders ${kind} CLI chat cards at the captured slots`, async ({
+    page,
+  }) => {
+    await open(page);
+    const { events, messages } = slotCapture[kind];
+    await page.evaluate(
+      ({ events, messages }) =>
+        window.__mockHub!.replayChatTranscript(events, messages),
+      {
+        events: events as TranscriptEvent[],
+        messages: messages as ChatMessage[],
+      },
+    );
+    const cards = page
+      .getByTestId("transcript")
+      .locator(
+        '[data-testid=chat-message][data-event-id]:not([data-event-id=""])',
+      );
+    for (const filter of ["all", "chat"]) {
+      await page.getByTestId(`filter-${filter}`).click();
+      await expect(cards).toHaveCount(positions.length);
+      for (const [index, messageIndex] of [2, 3, 0, 1, 4, 5].entries()) {
+        const card = cards.nth(index);
+        await expect(card).toHaveAttribute("data-event-id", positions[index]!);
+        await expect(card).toContainText(messages[messageIndex]!.body);
+      }
+    }
+  });
+}

@@ -1,0 +1,148 @@
+import type { EventID } from "./protocol.ts";
+
+export type ChatFilter = "all" | "chat" | "log";
+export interface ChatSlot {
+  key: string;
+  event: EventID;
+}
+export interface ChannelCall {
+  op: string;
+  to?: string;
+  owner: boolean;
+}
+export interface ChannelResult {
+  msgs: { msg: string; by: "agent" | "owner"; owner?: boolean }[];
+  refused?: string;
+}
+export type ChatDelivery =
+  | "sending"
+  | "held"
+  | "queued"
+  | "delivered"
+  | "read"
+  | "refused"
+  | "failed"
+  | "expired"
+  | "cancelled";
+export interface Attachment {
+  id: string;
+  name: string;
+  media: string;
+  bytes: number;
+  kind: "image" | "text";
+  url: string;
+  width?: number;
+  height?: number;
+  frames?: number;
+}
+export interface ChatAnswer {
+  to: string;
+  picks: number[];
+  labels: string[];
+  text?: string;
+  by: { device: string; name: string };
+  at: number;
+}
+export interface ChatMessage {
+  msg: string;
+  thread: string;
+  seq: number;
+  dir: "in" | "out";
+  peer: { addr: string; label: string };
+  createdAt: number;
+  body?: string;
+  attachments: Attachment[];
+  replyTo?: string;
+  awaitsReply: boolean;
+  autoReply: boolean;
+  slot?: ChatSlot;
+  deleted?: true;
+  question?: {
+    question: string;
+    options?: { label: string; hint?: string }[];
+    multiSelect?: boolean;
+    allowText: boolean;
+    state: "open" | "answered" | "closed" | "expired";
+    closed?: string;
+    answer?: ChatAnswer;
+  };
+  answer?: ChatAnswer;
+  delivery: {
+    state: ChatDelivery;
+    rungAt?: number;
+    readAt?: number;
+    reason?: string;
+    cancellable: boolean;
+  };
+}
+export interface ChatMeta {
+  msg: string;
+  dir: "in" | "out";
+  at: number;
+  state: ChatDelivery;
+  replyTo?: string;
+  autoReply?: boolean;
+  slot?: ChatSlot;
+  deleted?: true;
+  attachments?: Attachment[];
+}
+export interface AttachLimits {
+  imageBytes: number;
+  textBytes: number;
+  messageBytes: number;
+  perMessage: number;
+}
+export interface ChatAgent {
+  chat?: {
+    state: "off" | "on" | "unavailable";
+    reason?: "no_hooks" | "codex_daemon" | "headless" | "ended";
+    since?: number;
+    idleWake: boolean;
+  };
+  unreadChat?: number;
+  chatPending?: string[];
+  chatQuestion?: { msg: string; text: string; at: number };
+}
+type AgentRef = { m: string; term: string };
+export type ChatRequest =
+  | ({ t: "chat.set"; id: string; on: boolean } & AgentRef)
+  | ({
+      t: "chat.send";
+      id: string;
+      cid: string;
+      body: string;
+      attachments: string[];
+      replyTo?: string;
+    } & AgentRef)
+  | {
+      t: "chat.answer";
+      id: string;
+      cid: string;
+      msg: string;
+      picks: number[];
+      text?: string;
+    }
+  | { t: "chat.cancel"; id: string; msg: string }
+  | { t: "chat.delete"; id: string; msg?: string; thread?: string }
+  | ({ t: "chat.seen"; upTo: string } & AgentRef)
+  | ({
+      t: "chat.history";
+      id: string;
+      conv?: string;
+      before?: string;
+      limit?: number;
+    } & AgentRef)
+  | { t: "chat.get"; id: string; msgs: string[] }
+  | {
+      t: "blob.begin";
+      id: string;
+      name: string;
+      media: string;
+      bytes: number;
+      sha256: string;
+    };
+export type ChatReply =
+  | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
+  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean }
+  | { t: "chat.ready" | "chat.more"; since: number }
+  | { t: "blob.ready"; re: string; blob: string; put: string };

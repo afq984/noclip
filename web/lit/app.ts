@@ -1,8 +1,18 @@
+import type { ChatFilter } from "../shared/chat.ts";
+import {
+  attachmentTray,
+  attachButton,
+  chatHint,
+  chatSwitch,
+} from "./chat-controls.ts";
+import { agentHasNeed, filterBar } from "./chat-view.ts";
+import type { MediaSelection } from "./viewer.ts";
+import "./viewer.ts";
 import type { Agent } from "../shared/protocol.ts";
 import "./screen.ts";
 import "./settings.ts";
 import "./agents.ts";
-import { status, statusWords } from "./presentation.ts";
+import { status, statusWords, time } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -31,8 +41,16 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor holdFailed = false;
   @state() accessor ctrlArmed = false;
   @state() accessor query = "";
+  @state() private accessor dragFiles = false;
+  @state() private accessor media: MediaSelection | undefined;
   private composerField: HTMLTextAreaElement | null = null;
   private composerValue = "";
+  private composerWidth = 0;
+  private composerResize = new ResizeObserver(() => {
+    const field = this.composerField;
+    if (field && field.clientWidth !== this.composerWidth)
+      this.resizeComposer(field);
+  });
   private ctrlTimer: ReturnType<typeof setTimeout> | undefined;
   protected createRenderRoot() {
     return this;
@@ -45,15 +63,20 @@ export class HubApp extends SignalWatcher(LitElement) {
     navigator.serviceWorker?.addEventListener("message", this.pushOpen);
     window.addEventListener("pagehide", this.saveDrafts);
     window.addEventListener("keydown", this.keyboard);
+    this.addEventListener("paste", this.paste);
+    this.addEventListener("open-chat-switch", this.openChatSwitch);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.composerResize.disconnect();
     this.hub.dispose();
     this.connection.dispose();
     navigator.serviceWorker?.removeEventListener("message", this.pushOpen);
     clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
     window.removeEventListener("keydown", this.keyboard);
+    this.removeEventListener("paste", this.paste);
+    this.removeEventListener("open-chat-switch", this.openChatSwitch);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (event.data?.t !== "push.open" || event.data.url !== location.href)
@@ -70,6 +93,25 @@ export class HubApp extends SignalWatcher(LitElement) {
       void this.hub.storage.set("drafts", this.hub.drafts);
   };
   private keyboard = (e: KeyboardEvent) => {
+    if (this.media) return;
+    if (
+      this.hub.chat.on &&
+      this.hub.view === "transcript" &&
+      e.altKey &&
+      !(
+        e.target instanceof HTMLElement &&
+        e.target.closest("input,textarea,[contenteditable]")
+      )
+    ) {
+      const filter = ({ "1": "all", "2": "chat", "3": "log" } as const)[
+        e.key as "1" | "2" | "3"
+      ];
+      if (filter) {
+        e.preventDefault();
+        this.chooseFilter(filter);
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === ".") {
       e.preventDefault();
       this.dock = "";
@@ -91,9 +133,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const agents = this.hub.agents;
     let a: Agent | undefined;
     if (e.key === "n") {
-      a = agents
-        .filter((agent) => agent.status === "blocked" && !agent.managed)
-        .sort((a, b) => a.since - b.since)[0];
+      a = agents.filter(agentHasNeed).sort((a, b) => a.since - b.since)[0];
     } else {
       const step = e.key === "ArrowUp" ? -1 : 1;
       const current = agents.indexOf(this.hub.agent!);
@@ -145,6 +185,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     field.style.overflowY = height >= 164 ? "auto" : "hidden";
     this.composerField = field;
     this.composerValue = field.value;
+    this.composerWidth = field.clientWidth;
   }
   private key(key: Key, label: string) {
     if (key === "ctrl+c") {
@@ -161,11 +202,66 @@ export class HubApp extends SignalWatcher(LitElement) {
     }
     this.hub.keypress(key, "keys", key === "ctrl+c" ? "^C" : label);
   }
+  private chooseFilter(filter: ChatFilter, event?: string) {
+    const transcript = this.querySelector<HubTranscript>("hub-transcript");
+    transcript?.switchFilter(filter, event);
+  }
+  private dragEnter(event: DragEvent) {
+    if (
+      !matchMedia("(pointer: fine)").matches ||
+      !event.dataTransfer?.types.includes("Files")
+    )
+      return;
+    event.preventDefault();
+    if (this.hub.chat.route || !this.hub.chat.on) this.dragFiles = true;
+  }
+  private dragLeave(event: DragEvent) {
+    if (
+      !(event.relatedTarget instanceof Node) ||
+      !(event.currentTarget as HTMLElement).contains(event.relatedTarget)
+    )
+      this.dragFiles = false;
+  }
+  private drop(event: DragEvent) {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    this.dragFiles = false;
+    this.hub.chat.add([...event.dataTransfer.files]);
+  }
+  private openChatSwitch = () => {
+    this.promptsOpen = true;
+    void this.updateComplete.then(() =>
+      this.querySelector<HTMLButtonElement>(
+        "[data-testid=chat-switch]",
+      )?.focus(),
+    );
+  };
+  private paste = (event: ClipboardEvent) => {
+    if (
+      !this.hub.chat.route ||
+      !(event.target instanceof HTMLElement) ||
+      !event.target.matches("[data-testid=composer-input]")
+    )
+      return;
+    const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    if (!images.length) return;
+    event.preventDefault();
+    const now = new Date().toTimeString().slice(0, 5);
+    this.hub.chat.add(
+      images.map(
+        (file) =>
+          new File([file], `Pasted image ${now}.png`, { type: file.type }),
+      ),
+    );
+  };
   private composer() {
     const m = this.hub,
       a = m.agent;
     if (!a) return nothing;
     if (
+      !m.chat.route &&
       !m.push.pending &&
       (!a?.conv ||
         a.conv.liveness === "exited" ||
@@ -188,6 +284,12 @@ export class HubApp extends SignalWatcher(LitElement) {
               ? "answer the prompt first; sends when done"
               : "sends when the turn ends"
             : "";
+    const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
+    const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
+    const disabled = m.chat.route
+      ? (!m.draft.trim() && !m.chat.chips.length) ||
+        m.chat.chips.some((x) => x.state !== "ready")
+      : !m.key || !m.draft.trim();
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
         <hub-ask
@@ -242,6 +344,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 </div>`
             : nothing
         }
+        ${attachmentTray(m)}
         <form
           class="composer"
           id="composer"
@@ -255,13 +358,14 @@ export class HubApp extends SignalWatcher(LitElement) {
               );
           }}
         >
+          ${attachButton(m)}
           <textarea
             class="field"
             aria-label=${`Message ${a.name}`}
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${this.feedbackPlaceholder ? "Tell Claude what to do instead" : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
+            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? "Tell Claude what to do instead" : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
             rows="1"
             enterkeyhint="enter"
             @input=${(e: Event) => {
@@ -277,12 +381,12 @@ export class HubApp extends SignalWatcher(LitElement) {
               this.composerFocused = true;
               if (matchMedia("(pointer: coarse)").matches)
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
-              if (a.status === "unknown") m.setView("screen");
+              if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                void m.compose();
+                if (!disabled) void m.compose();
               }
             }}
           ></textarea>
@@ -290,17 +394,17 @@ export class HubApp extends SignalWatcher(LitElement) {
             type="submit"
             class="btn btn-primary send"
             data-testid="composer-send"
-            ?disabled=${!m.key || !m.draft.trim()}
-            title=${`${m.sendLabel} (Ctrl+Enter)`}
-            aria-describedby=${hint ? "composer-hint" : nothing}
+            ?disabled=${disabled}
+            title=${`${sendLabel} (Ctrl+Enter)`}
+            aria-describedby=${hint || chat ? "composer-hint" : nothing}
           >
-            ${icon(m.sendLabel === "Type" ? "term" : m.sendLabel === "Queue" ? "queue" : m.sendLabel === "Hold" ? "hold" : "send")}<span
+            ${icon(sendLabel === "Type" ? "term" : sendLabel === "Queue" ? "queue" : sendLabel === "Hold" ? "hold" : "send")}<span
               class="sr-only"
-              >${m.sendLabel}</span
+              >${sendLabel}</span
             >
           </button>
         </form>
-        ${hint ? html`<p class="composer-hint" id="composer-hint">${!m.key ? hint : html`<b>${m.sendLabel}</b> · ${hint}`}</p>` : nothing}
+        ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${!m.key ? hint : html`<b>${m.sendLabel}</b> · ${hint}`}</p>` : nothing}
       </div>
     </div>`;
   }
@@ -311,6 +415,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       class="conversation conv-pane"
       data-testid="conversation"
       data-agent=${a ? `${a.m}/${a.term}` : ""}
+      @dragenter=${this.dragEnter}
+      @dragleave=${this.dragLeave}
+      @dragover=${(event: DragEvent) => {
+        if (this.dragFiles) event.preventDefault();
+      }}
+      @drop=${this.drop}
+      @chat-context=${(event: CustomEvent<string>) => this.chooseFilter("all", event.detail)}
+      @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
     >
       <header class="conv-header">
         <button
@@ -374,8 +486,23 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${icon("more")}
         </button>
       </header>
+      ${filterBar(m, (filter) => this.chooseFilter(filter))}
       ${!m.online || m.slow ? html`<div class="strip" data-testid="connection-state" role="status">${m.online ? "Slow connection" : this.connection.label + " · showing saved state"}<span class="spacer"></span><button class="btn btn-quiet" @click=${() => this.connection.connect()}>Retry</button></div>` : nothing}
       <div class="conversation-body">
+        ${
+          this.dragFiles
+            ? html`<div class=${`drop ${m.chat.route ? "" : "drop--off"}`}>
+                <div class="drop-box">
+                  <b
+                    >${m.chat.route ? "Drop to attach" : `Chat is off for ${a?.label ?? a?.name ?? ""}`}</b
+                  >
+                  <span
+                    >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : "Turn on chat in ⋯ to send files"}</span
+                  >
+                </div>
+              </div>`
+            : nothing
+        }
         <hub-transcript
           ?hidden=${m.view !== "transcript"}
           .model=${m}
@@ -423,7 +550,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private emptyConversation() {
     const needs = this.hub.agents
-      .filter((a) => a.status === "blocked" && !a.managed)
+      .filter(agentHasNeed)
       .sort((a, b) => a.since - b.since);
     return html`<section class="conv-pane desktop-empty">
       <div class="empty">
@@ -441,6 +568,10 @@ export class HubApp extends SignalWatcher(LitElement) {
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
     );
+    if (field !== this.composerField) {
+      this.composerResize.disconnect();
+      if (field) this.composerResize.observe(field);
+    }
     if (
       field &&
       (field !== this.composerField || field.value !== this.composerValue)
@@ -533,7 +664,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         role="dialog"
         aria-modal="true"
         aria-label=${this.healthOpen ? "Connection details" : "Conversation"}
-        class="sheet"
+        class=${this.healthOpen ? "sheet" : "sheet chat-sheet"}
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Escape") {
@@ -543,6 +674,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       >
         <div class="sheet-handle"></div>
+        ${!this.healthOpen && m.agent?.chat ? html`<div class="chat-sheet-head"><span>${m.agent.label || m.agent.name}</span></div>` : nothing}
         <button
           class="sheet-close icon-button"
           aria-label="Close dialog"
@@ -552,7 +684,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             this.promptsOpen = false;
           }}
         >
-          ×
+          ${!this.healthOpen && m.agent?.chat ? icon("close") : "×"}
         </button>
         ${
           this.healthOpen
@@ -573,12 +705,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`<h2>Jump to prompt</h2>
-                ${m.page?.events
-                  .filter((e) => e.kind === "user" && e.source === "prompt")
-                  .map(
-                    (e) =>
-                      html`<button
+            : html`${chatSwitch(m)}
+                <section class="sheet-prompts">
+                  <h2>Jump to prompt</h2>
+                  ${m.page?.events
+                    .filter((e) => e.kind === "user" && e.source === "prompt")
+                    .map((e) => {
+                      const at = Date.parse(e.ts ?? "");
+                      return html`<button
                         class="prompt-row"
                         @click=${() => {
                           this.promptsOpen = false;
@@ -587,9 +721,11 @@ export class HubApp extends SignalWatcher(LitElement) {
                           )?.jumpTo(e.id);
                         }}
                       >
-                        ${"text" in e ? e.text : "Prompt"}
-                      </button>`,
-                  )}
+                        <span>${"text" in e ? e.text : "Prompt"}</span>
+                        ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
+                      </button>`;
+                    })}
+                </section>
                 ${
                   m.agent
                     ? html`<button
@@ -654,7 +790,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         class=${`app-shell ${conversation ? "in-conversation" : ""}`}
       >
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${statusWords[m.agent.status]}` : `${m.agents.filter((a) => a.status === "blocked" && !a.managed).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${statusWords[m.agent.status]}` : `${m.agents.filter(agentHasNeed).length} agents need you`}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${
@@ -748,7 +884,10 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.sheets()}`;
+      ${this.sheets()}<hub-chat-viewer
+        .selection=${this.media}
+        @close=${() => (this.media = undefined)}
+      ></hub-chat-viewer>`;
   }
 }
 

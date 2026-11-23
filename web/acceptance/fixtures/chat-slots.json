@@ -1,0 +1,50 @@
+{
+  "claude": {
+    "events": [
+      {"id":"10:0","kind":"text","text":"Claude is ready."},
+      {"id":"20:0","kind":"call","callId":"call-1","name":"Bash","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"30:0","kind":"result","callId":"call-1","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_iiiiiiiiiiiiiiii","by":"agent","owner":true}]}},
+      {"id":"40:0","kind":"call","callId":"call-2","name":"Bash","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"50:0","kind":"result","callId":"call-2","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_jjjjjjjjjjjjjjjj","by":"agent","owner":true}]}},
+      {"id":"60:0","kind":"call","callId":"call-3","name":"Bash","tool":"exec","channel":{"op":"inbox","owner":false}},
+      {"id":"70:0","kind":"result","callId":"call-3","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_gggggggggggggggg","by":"owner","owner":true},{"msg":"msg_hhhhhhhhhhhhhhhh","by":"owner","owner":true}]}},
+      {"id":"80:0","kind":"call","callId":"call-4","name":"Bash","tool":"exec","channel":{"op":"wait","owner":false}},
+      {"id":"90:0","kind":"result","callId":"call-4","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_kkkkkkkkkkkkkkkk","by":"owner","owner":true}]}},
+      {"id":"100:0","kind":"text","text":"Claude completed the slots."}
+    ],
+    "messages": [
+      {"seq":1,"dir":"out","body":"First Claude owner message","awaitsReply":false,"autoReply":false,"msg":"msg_gggggggggggggggg","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":2,"dir":"out","body":"Second Claude owner message","awaitsReply":false,"autoReply":false,"msg":"msg_hhhhhhhhhhhhhhhh","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":3,"dir":"in","body":"Sent at the slot","awaitsReply":false,"autoReply":false,"msg":"msg_iiiiiiiiiiiiiiii","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false}},
+      {"seq":4,"dir":"in","body":"Piped body at a slot","awaitsReply":false,"autoReply":false,"msg":"msg_jjjjjjjjjjjjjjjj","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false}},
+      {"seq":5,"dir":"out","body":"Third Claude owner message","awaitsReply":false,"autoReply":false,"msg":"msg_kkkkkkkkkkkkkkkk","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":6,"dir":"in","body":"Claude completed the slots.","awaitsReply":false,"autoReply":true,"msg":"msg_llllllllllllllll","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false},"replyTo":"msg_kkkkkkkkkkkkkkkk","slot":{"key":"claude/builder","event":"100:0"}}
+    ]
+  },
+  "codex": {
+    "events": [
+      {"id":"10:0","kind":"text","text":"Codex ready."},
+      {"id":"20:0","kind":"call","callId":"call-1","name":"exec","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"30:0","kind":"call","callId":"call-2","name":"exec_command","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"40:0","kind":"result","callId":"call-2","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_iiiiiiiiiiiiiiii","by":"agent","owner":true}]}},
+      {"id":"50:0","kind":"call","callId":"call-3","name":"exec","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"60:0","kind":"call","callId":"call-4","name":"exec_command","tool":"exec","channel":{"op":"send","to":"owner","owner":true}},
+      {"id":"70:0","kind":"result","callId":"call-4","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_jjjjjjjjjjjjjjjj","by":"agent","owner":true}]}},
+      {"id":"80:0","kind":"call","callId":"call-5","name":"exec","tool":"exec","channel":{"op":"inbox","owner":false}},
+      {"id":"90:0","kind":"call","callId":"call-6","name":"exec_command","tool":"exec","channel":{"op":"inbox","owner":false}},
+      {"id":"100:0","kind":"result","callId":"call-6","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_gggggggggggggggg","by":"owner","owner":true},{"msg":"msg_hhhhhhhhhhhhhhhh","by":"owner","owner":true}]}},
+      {"id":"110:0","kind":"call","callId":"call-7","name":"exec","tool":"exec","channel":{"op":"wait","owner":false}},
+      {"id":"120:0","kind":"call","callId":"call-8","name":"exec_command","tool":"exec","channel":{"op":"wait","owner":false}},
+      {"id":"130:0","kind":"result","callId":"call-8","status":"ok","text":"","lines":0,"channel":{"msgs":[{"msg":"msg_kkkkkkkkkkkkkkkk","by":"owner","owner":true}]}},
+      {"id":"140:0","kind":"text","text":"Codex finished the slots."}
+    ],
+    "messages": [
+      {"seq":1,"dir":"out","body":"First Codex owner message","awaitsReply":false,"autoReply":false,"msg":"msg_gggggggggggggggg","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":2,"dir":"out","body":"Second Codex owner message","awaitsReply":false,"autoReply":false,"msg":"msg_hhhhhhhhhhhhhhhh","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":3,"dir":"in","body":"Codex sent at the slot","awaitsReply":false,"autoReply":false,"msg":"msg_iiiiiiiiiiiiiiii","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false}},
+      {"seq":4,"dir":"in","body":"Piped into Codex","awaitsReply":false,"autoReply":false,"msg":"msg_jjjjjjjjjjjjjjjj","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false}},
+      {"seq":5,"dir":"out","body":"Third Codex owner message","awaitsReply":false,"autoReply":false,"msg":"msg_kkkkkkkkkkkkkkkk","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"read","cancellable":false}},
+      {"seq":6,"dir":"in","body":"Codex finished the slots.","awaitsReply":false,"autoReply":true,"msg":"msg_llllllllllllllll","thread":"thr_aaaaaaaaaaaaaaaa","peer":{"addr":"local/builder","label":"builder"},"createdAt":1794016800000,"attachments":[],"delivery":{"state":"queued","cancellable":false},"replyTo":"msg_kkkkkkkkkkkkkkkk","slot":{"key":"claude/builder","event":"140:0"}}
+    ]
+  }
+}

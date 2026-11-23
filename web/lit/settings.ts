@@ -44,6 +44,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
         [
           ["needsYou", "Needs you"],
           ["finished", "Finished"],
+          ["chat", "Chat messages"],
           ["showText", "Show message text"],
           ["unreachable", "Machine unreachable"],
         ] as const
@@ -53,7 +54,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
             ><span>${label}</span
             ><input
               type="checkbox"
-              .checked=${m.rules?.[key] ?? false}
+              .checked=${m.rules?.[key] ?? key === "chat"}
               ?disabled=${!m.online || !m.rules}
               @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })}
           /></label>`,

@@ -4,13 +4,52 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
 import { groupEvents } from "./grouping.ts";
+import { chatBlock, messageRow } from "./chat-view.ts";
+import type { ChatSlots } from "./chat-view.ts";
 
 /** Group consecutive calls/results without changing event identities or their order. */
-export function blocks(events: TranscriptEvent[], model: HubStore) {
+export function blocks(
+  events: TranscriptEvent[],
+  model: HubStore,
+  chat?: ChatSlots,
+) {
+  const chatOnly = model.chat.filter === "chat";
+  const replaces = (event: TranscriptEvent) =>
+    !!(
+      chat?.cards.has(event.id) ||
+      (event.kind === "call" &&
+        (() => {
+          const result = chat?.result.get(event.id)?.channel;
+          return (
+            result?.refused === "chat_off" || result?.msgs.some((m) => !m.owner)
+          );
+        })())
+    );
+  events = events.filter(
+    (e) => !chat?.skipped.has(e.id) && (!chatOnly || chat?.cards.has(e.id)),
+  );
   return repeat(
-    groupEvents(events),
+    groupEvents(events, replaces),
     (chunk) => chunk[0]!.id,
     (chunk) => {
+      const first = chunk[0]!;
+      const cards = chat?.cards.get(first.id);
+      if (cards?.length) {
+        const result = chat?.result.get(first.id);
+        return html`${cards.map((id) => chatBlock(id, first.id, model))}
+        ${!chatOnly && first.kind === "call" && result ? messageRow(first, result, model) : null}`;
+      }
+      if (first.kind === "call") {
+        const result = chat?.result.get(first.id);
+        if (result) {
+          const row = messageRow(first, result, model);
+          if (
+            result.channel?.refused === "chat_off" ||
+            result.channel?.msgs.some((m) => !m.owner)
+          )
+            return row;
+        }
+      }
       const calls = chunk.filter((e) => e.kind === "call");
       const render = () =>
         chunk.map((e) => {

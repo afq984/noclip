@@ -1,3 +1,4 @@
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatMeta, ChatReply, ChatRequest } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = "claude" | "codex";
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -41,6 +42,7 @@ export interface PlanItem {
   status: "pending" | "in_progress" | "done" | "blocked" | "dropped";
 }
 export interface ToolCall {
+  channel?: ChannelCall;
   callId: string;
   name: string;
   tool:
@@ -81,6 +83,7 @@ type EventBody =
   | ({ kind: "call" } & ToolCall)
   | ({
       kind: "result";
+      channel?: ChannelResult;
       callId: string;
       status: "ok" | "error" | "denied" | "running";
       lines: number;
@@ -204,7 +207,7 @@ export interface Machine {
   since?: number;
   error?: string;
 }
-export interface Agent {
+export interface Agent extends ChatAgent {
   approvals?: { hold: boolean };
   managed?: { by?: { m: string; term: string } };
   m: string;
@@ -219,7 +222,7 @@ export interface Agent {
   turnStartedAt?: number;
   settledAt?: number;
   completionSeq: number;
-  line2?: { text: string; src: "dialog" | "step" | "reply" };
+  line2?: { text: string; src: "dialog" | "step" | "reply" | "chat" };
   conv?: {
     key: string;
     liveness?: "live" | "exited" | "missing" | "stale" | "none";
@@ -260,10 +263,13 @@ export interface AgentInfo {
   desc?: string;
 }
 export interface Budget {
+  slots?: number;
   bytes: number;
   turns: number;
 }
 export interface Page {
+  filter?: "all" | "chat";
+  chat?: ChatMeta[] | undefined;
   m: string;
   key: string;
   stream: Stream;
@@ -438,6 +444,7 @@ export type SendState = {
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
+  chat?: boolean;
   errors: boolean;
   unreachable: boolean;
   showText: boolean;
@@ -474,7 +481,9 @@ export type ErrorCode =
   | "coordinator"
   | "rate_limited"
   | "verification_pending"
-  | "verification_required";
+  | "verification_required"
+  | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
+  | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict";
 export interface Meta {
   hubId: string;
   version: string | number;
@@ -504,6 +513,7 @@ export type PairError = {
 export type ClientMessage =
   | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean }
+  | ChatRequest
   | { t: "agent.manage"; id: string; m: string; term: string; managed: boolean }
   | { t: "auth"; proto: 1; device: string; sig: string; shell: string }
   | {
@@ -511,6 +521,7 @@ export type ClientMessage =
       id: string;
       agents?: { epoch: string; v: number };
       sends?: { since: number };
+      chat?: { since: number };
       presence?: Presence;
     }
   | { t: "ping"; id: string }
@@ -520,18 +531,20 @@ export type ClientMessage =
       id: string;
       m: string;
       cursor?: Cursor;
+      filter?: "all" | "chat";
       budget?: Budget;
     } & (
       | { key: string; parent?: never }
       | { key?: never; parent: { key: string; toolUseId: string } }
     ))
-  | { t: "conv.more"; id: string; m: string; key: string; cursor: Cursor }
+  | { t: "conv.more"; id: string; m: string; key: string; cursor: Cursor; filter?: "all" | "chat" }
   | {
       t: "conv.before";
       id: string;
       m: string;
       key: string;
       before: Pos;
+      filter?: "all" | "chat";
       budget?: Budget;
     }
   | {
@@ -582,6 +595,7 @@ export type ClientMessage =
   | { t: "devices.revoke"; id: string; device: string };
 export type HubMessage =
   | AskDetail
+  | ChatReply
   | { t: "hello"; proto: 1; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
@@ -589,7 +603,7 @@ export type HubMessage =
       epoch: string;
       now: number;
       vapidKey: string;
-      limits: { textBytes: number; queuePerAgent: number };
+      limits: { textBytes: number; queuePerAgent: number; attach?: AttachLimits };
       settings: {
         delays: { needsYouS: number };
       };
@@ -600,7 +614,7 @@ export type HubMessage =
       re?: string;
       code: ErrorCode;
       msg: string;
-      detail?: { code?: string };
+      detail?: { code?: string; reason?: string };
       retry?: boolean;
     }
   | { t: "ok"; re: string }
@@ -624,6 +638,8 @@ export type HubMessage =
   | ({ t: "conv.page"; re?: string } & Page)
   | {
       t: "conv.events";
+      filter?: "all" | "chat";
+      chat?: ChatMeta[] | undefined;
       m: string;
       key: string;
       stream?: Stream;

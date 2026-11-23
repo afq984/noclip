@@ -7,6 +7,7 @@ import { conversationID } from "./model.ts";
 import { statusWords, time } from "./presentation.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
+import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
@@ -35,10 +36,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const key = a.conv && conversationID(a.m, a.conv.key);
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
     const stale = a.stale || !m.online;
-    const compact = a.status === "blocked" && !needs;
+    const compact = (a.status === "blocked" || !!a.chatQuestion) && !needs;
     const current = m.agent?.m === a.m && m.agent?.term === a.term && !compact;
     const word =
-      a.ask?.kind === "question"
+      a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
@@ -52,23 +53,40 @@ export class HubAgents extends SignalWatcher(LitElement) {
     >
       <span class=${`mark mark--${a.status}`} aria-hidden="true"></span>
       <span class="row-name"
-        >${a.label || a.name}<span class="flags"
+        >${a.label || a.name}${badge(a.unreadChat ?? 0)}<span class="flags"
           >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
       <span
-        class=${`row-state ${a.status === "blocked" ? "row-state--attention" : ""}`}
+        class=${`row-state ${a.status === "blocked" || a.chatQuestion ? "row-state--attention" : ""}`}
         >${word} ·
         ${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
       >
-      ${compact ? nothing : html`<span class="row-line2">${needs ? `${m.machines.find((machine) => machine.m === a.m)?.label ?? a.m} · ` : ""}${a.ask?.title ?? a.line2?.text ?? (a.status === "unknown" ? "Status unknown" : "No recent output")}</span>`}
+      ${
+        compact
+          ? nothing
+          : html`<span
+              class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+              >${needs ? `${m.machines.find((machine) => machine.m === a.m)?.label ?? a.m} · ` : ""}${
+                a.chatQuestion
+                  ? `Asks in chat: ${a.chatQuestion.text}`
+                  : a.unreadChat && a.line2?.src === "chat"
+                    ? html`<b>New message:</b> ${a.line2.text}`
+                    : (a.ask?.title ??
+                      a.line2?.text ??
+                      (a.status === "unknown"
+                        ? "Status unknown"
+                        : "No recent output"))
+              }</span
+            >`
+      }
     </button>`;
   }
 
   protected render() {
     const m = this.model;
     const next = m.agents
-      .filter((a) => a.status === "blocked" && !a.managed)
+      .filter(agentHasNeed)
       .sort((a, b) => a.since - b.since);
     if (Date.now() > this.listBusyUntil || !this.displayedNeeds.length)
       this.displayedNeeds = next;

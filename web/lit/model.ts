@@ -2,6 +2,7 @@ import { uuid4 } from "../shared/uuid.ts";
 import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import { PushEntry } from "./push-entry.ts";
+import { ChatModel } from "./chat-model.ts";
 import { HubState } from "./state.ts";
 import type {
   Agent,
@@ -29,6 +30,13 @@ import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
+const pageID = (m: string, key: string, filter?: string) =>
+  conversationID(m, key) + (filter === "chat" ? "#chat" : "");
+function mergeChatMeta(a: Page["chat"], b: Page["chat"]): Page["chat"] {
+  if (!a?.length) return b;
+  if (!b?.length) return a;
+  return [...new Map([...a, ...b].map((m) => [m.msg, m])).values()];
+}
 export function lastPrompt(
   events: TranscriptEvent[],
   previousPrompt?: EventID,
@@ -93,13 +101,17 @@ export function echoCovered(pending: Pending, page: Page | undefined): boolean {
 export class HubStore extends HubState {
   readonly storage = new LocalData();
   readonly push = new PushEntry();
+  readonly chat = new ChatModel(this);
   private agentsCursor: { epoch: string; v: number } | undefined;
   private sendsSince = 0;
   resume = () => ({
-    ...(!this.push.pending && this.agentsCursor
+    ...(!this.push.pending && !this.chat.hasHeld && this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
     sends: { since: this.sendsSince },
+    ...(this.chat.since !== undefined
+      ? { chat: { since: this.chat.since } }
+      : {}),
   });
   private beforeRequests = new Set<string>();
   fetching = new Map<string, { handle: string; m: string; key: string }>();
@@ -170,7 +182,7 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  private opened: { m: string; key: string } | undefined;
+  private opened: { m: string; key: string; filter?: "chat" } | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
@@ -212,7 +224,7 @@ export class HubStore extends HubState {
   }
   get page() {
     return this.machine && this.key
-      ? this.pages.get(conversationID(this.machine, this.key))
+      ? this.pages.get(pageID(this.machine, this.key, this.chat.wireFilter))
       : undefined;
   }
   get draftKey() {
@@ -260,6 +272,7 @@ export class HubStore extends HubState {
   }
   dispose() {
     this.stopScreen();
+    this.chat.disconnect();
     this.push.dispose();
     for (const fn of this.cleanup) fn();
     this.transport?.close();
@@ -289,6 +302,7 @@ export class HubStore extends HubState {
     this.read = read ?? {};
     this.folded = { managed: true, ...folded };
     this.thinkingHidden = hidden ?? false;
+    await this.chat.restore();
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -304,6 +318,8 @@ export class HubStore extends HubState {
         if (!online) {
           this.authenticated = false;
           this.screenAgent = undefined;
+          this.opened = undefined;
+          this.chat.disconnect();
         }
       }),
     );
@@ -331,6 +347,7 @@ export class HubStore extends HubState {
     });
   }
   private receive(m: HubMessage) {
+    if (this.chat.receive(m)) return;
     if ("re" in m && m.re) {
       const finish = this.askReplies.get(m.re);
       if (finish) {
@@ -370,7 +387,10 @@ export class HubStore extends HubState {
 
         this.push.reconcile(this.agents);
         this.ready = true;
+        this.chat.openFromLink();
         this.openRoute();
+        this.chat.syncAgent();
+        void this.chat.flushHeld();
         void this.storage
           .set("agents", { agents: this.agents, machines: this.machines })
           .then(() => {
@@ -381,7 +401,8 @@ export class HubStore extends HubState {
       case "agents.delta": {
         const upsert = m.upsert ?? [],
           remove = m.remove ?? [],
-          previousKey = this.key;
+          previousKey = this.key,
+          previousFilter = this.chat.wireFilter;
         this.agents = this.agents
           .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
           .filter((a) => !remove.some((b) => identity(a) === identity(b)));
@@ -390,7 +411,11 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
-        if (this.key !== previousKey) this.openRoute();
+        if (this.key !== previousKey || this.chat.wireFilter !== previousFilter)
+          this.openRoute();
+        this.chat.openFromLink();
+        this.chat.syncAgent();
+        void this.chat.flushHeld();
 
         this.push.reconcile(this.agents);
         void this.flush();
@@ -402,9 +427,10 @@ export class HubStore extends HubState {
         break;
       }
       case "conv.page": {
-        const id = conversationID(m.m, m.key),
+        const id = pageID(m.m, m.key, m.filter),
           previous = this.pages.get(id);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
+        if (earlier) this.chat.earlierLoading = false;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
         if (earlier && generationChanged) break;
@@ -449,13 +475,29 @@ export class HubStore extends HubState {
           events: replace
             ? m.events
             : mergeEvents(previous?.events ?? [], m.events),
+          chat: replace ? m.chat : mergeChatMeta(previous?.chat, m.chat),
         };
         this.pages = new Map(this.pages).set(id, page);
         void this.storage.set(`page:${id}`, page);
+        this.chat.syncPage(page);
+        if (
+          m.filter === "chat" &&
+          m.more &&
+          !earlier &&
+          this.chat.filter === "chat"
+        )
+          this.send({
+            t: "conv.more",
+            id: this.id(),
+            m: m.m,
+            key: m.key,
+            cursor: m.cursor,
+            filter: "chat",
+          });
         break;
       }
       case "conv.events": {
-        const id = conversationID(m.m, m.key),
+        const id = pageID(m.m, m.key, m.filter),
           page = this.pages.get(id);
         if (page) {
           const next = {
@@ -464,9 +506,12 @@ export class HubStore extends HubState {
             events: mergeEvents(page.events, m.events),
             cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
+            chat: mergeChatMeta(page.chat, m.chat),
+            liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
           void this.storage.set(`page:${id}`, next);
+          this.chat.syncPage(next);
         }
         break;
       }
@@ -547,7 +592,8 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          this.beforeRequests.delete(m.re);
+          if (this.beforeRequests.delete(m.re))
+            this.chat.earlierLoading = false;
           this.fetching.delete(m.re);
         }
         if (
@@ -591,7 +637,7 @@ export class HubStore extends HubState {
       this.send({
         t: "resume",
         id: this.id(),
-        sends: { since: this.sendsSince },
+        ...this.resume(),
       });
     else this.transport?.connect();
   }
@@ -606,18 +652,34 @@ export class HubStore extends HubState {
     history.pushState(null, "", `${path}${query}`);
     this.route = path;
     this.view = "transcript";
-    this.openRoute();
+    if (this.agent?.unreadChat && this.chat.filter === "log")
+      this.chat.setFilter("all");
+    else this.openRoute();
   }
   openRoute() {
     const m = this.machine,
-      key = this.key;
-    if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
-      this.send({ t: "conv.close", ...this.opened });
+      key = this.key,
+      filter = this.chat.wireFilter;
+    if (
+      this.opened &&
+      (this.opened.m !== m ||
+        this.opened.key !== key ||
+        this.opened.filter !== filter)
+    ) {
+      this.send({ t: "conv.close", m: this.opened.m, key: this.opened.key });
       this.opened = undefined;
     }
     if (m && key && this.online) {
-      this.opened = { m, key };
-      this.send({ t: "conv.open", id: this.id(), m, key });
+      if (!this.opened || !this.ready)
+        this.send({
+          t: "conv.open",
+          id: this.id(),
+          m,
+          key,
+          ...(filter ? { filter } : {}),
+        });
+      this.opened = { m, key, ...(filter ? { filter } : {}) };
+      this.chat.syncAgent();
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
     }
@@ -676,6 +738,7 @@ export class HubStore extends HubState {
     clearTimeout(this.persistTimer);
     this.agentsCursor = undefined;
     this.sendsSince = 0;
+    this.chat.reset();
     this.drafts = {};
     this.pending = [];
     this.inputNotices = {};
@@ -776,6 +839,13 @@ export class HubStore extends HubState {
   }
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
+    if (a && this.chat.route) {
+      if (new TextEncoder().encode(text).length > 16384) {
+        this.error = "Too long to send from here, max 16 KB";
+        return;
+      }
+      return this.chat.send(a, text, this.chat.chips);
+    }
     if (!a || !this.key || !text.trim()) return;
     if (new TextEncoder().encode(text).length > 16384) {
       this.error = "Too long to send from here, max 16 KB";
@@ -991,15 +1061,21 @@ export class HubStore extends HubState {
   }
   earlier() {
     const page = this.page;
-    if (page) {
+    if (page?.liveness.state === "missing" && this.chat.filter === "chat") {
+      void this.chat.loadHistory(page.key, true);
+      return;
+    }
+    if (page && this.online && !page.fromStart && !this.chat.earlierLoading) {
       const id = this.id();
       this.beforeRequests.add(id);
+      if (this.chat.on) this.chat.earlierLoading = true;
       this.send({
         t: "conv.before",
         id,
         m: page.m,
         key: page.key,
         before: page.start,
+        ...(page.filter === "chat" ? { filter: "chat" as const } : {}),
         budget: { bytes: 65536, turns: 3 },
       });
     }

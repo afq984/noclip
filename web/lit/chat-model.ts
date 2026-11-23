@@ -1,0 +1,655 @@
+import { Signal } from "signal-polyfill";
+import type {
+  AttachLimits,
+  ChatFilter,
+  ChatMessage,
+  ChatRequest,
+} from "../shared/chat.ts";
+import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
+import { uuid4 } from "../shared/uuid.ts";
+import type { HubStore } from "./model.ts";
+
+export interface UploadChip {
+  id: string;
+  file: File;
+  state: "uploading" | "ready" | "error";
+  progress: number;
+  blob?: string;
+  error?: string | undefined;
+}
+
+type ChatSend = Extract<ChatRequest, { t: "chat.send" }>;
+interface HeldChat {
+  request: Omit<ChatSend, "id">;
+  local: ChatMessage;
+  since?: number;
+}
+
+export const holdMillis = 30 * 60_000;
+
+type RequestReply = Extract<HubMessage, { re?: string }>;
+const limits: AttachLimits = {
+  imageBytes: 10 << 20,
+  textBytes: 1 << 20,
+  messageBytes: 20 << 20,
+  perMessage: 10,
+};
+
+export class ChatModel {
+  private filters = new Signal.State<Record<string, ChatFilter>>({});
+  private rows = new Signal.State(new Map<string, ChatMessage>());
+  private pending = new Signal.State<ChatMessage[]>([]);
+  private held = new Signal.State<HeldChat[]>([]);
+  private flushing = false;
+  private tray = new Signal.State<Record<string, UploadChip[]>>({});
+  private attempts = new Map<string, AbortController>();
+  private versions = new Map<string, number>();
+  private fetches = new Set<string>();
+  private requests = new Map<string, (reply?: RequestReply) => void>();
+  private seenUpTo = new Map<string, string>();
+  private fallback = new Signal.State<
+    Record<string, { rows: ChatMessage[]; more: boolean }>
+  >({});
+  private historyLoading = new Set<string>();
+  private loadingEarlier = new Signal.State(false);
+  private lastLink = "";
+  private knownFallback = new Set<string>();
+  private notices = new Signal.State<Record<string, string>>({});
+  private switches = new Signal.State<
+    Record<string, { target?: boolean; error?: string }>
+  >({});
+  private device = "";
+  private boundary = new Signal.State<number | undefined>(undefined);
+  limits = limits;
+
+  private readonly host: HubStore;
+  constructor(host: HubStore) {
+    this.host = host;
+  }
+  get hasHeld() {
+    return this.held.get().length > 0;
+  }
+  get since() {
+    return this.boundary.get();
+  }
+  get deviceId() {
+    return this.device;
+  }
+  get messages() {
+    return this.rows.get();
+  }
+  get on() {
+    return this.host.agent?.chat?.state === "on";
+  }
+  get filter() {
+    return this.on ? (this.filters.get()[this.agentID] ?? "all") : "all";
+  }
+  get route() {
+    return this.on && this.host.view === "transcript" && this.filter !== "log";
+  }
+  get chips() {
+    return this.tray.get()[this.agentID] ?? [];
+  }
+  get notice() {
+    return this.notices.get()[this.agentID] ?? "";
+  }
+  get switching() {
+    return this.switches.get()[this.agentID];
+  }
+  get history() {
+    return this.fallback.get()[this.host.draftKey]?.rows ?? [];
+  }
+  get historyMore() {
+    return this.fallback.get()[this.host.draftKey]?.more ?? false;
+  }
+  get earlierLoading() {
+    return this.loadingEarlier.get();
+  }
+  set earlierLoading(value: boolean) {
+    this.loadingEarlier.set(value);
+  }
+  get agentID() {
+    const a = this.host.agent;
+    return a ? `${a.m}/${a.term}` : "";
+  }
+  get wireFilter() {
+    return this.filter === "chat" ? "chat" : undefined;
+  }
+  get pendingCards() {
+    const a = this.host.agent;
+    if (!a) return [];
+    const ids = new Set(a.chatPending);
+    const cards = [...this.messages.values()].filter(
+      (m) =>
+        m.peer.addr === this.agentID &&
+        m.dir === "out" &&
+        !m.deleted &&
+        (ids.has(m.msg) ||
+          ["queued", "delivered", "failed", "expired", "cancelled"].includes(
+            m.delivery.state,
+          )),
+    );
+    return [
+      ...cards,
+      ...this.pending.get().filter((m) => m.peer.addr === this.agentID),
+      ...this.held
+        .get()
+        .flatMap((entry) =>
+          entry.local.peer.addr === this.agentID &&
+          !this.pending.get().some((row) => row.msg === entry.local.msg)
+            ? [entry.local]
+            : [],
+        ),
+    ].sort((a, b) => a.createdAt - b.createdAt);
+  }
+  async restore() {
+    this.held.set((await this.host.storage.get<HeldChat[]>("heldChat")) ?? []);
+    this.filters.set(
+      (await this.host.storage.get<Record<string, ChatFilter>>(
+        "chatFilters",
+      )) ?? {},
+    );
+  }
+  reset() {
+    this.rows.set(new Map());
+    this.pending.set([]);
+    this.held.set([]);
+    this.tray.set({});
+    this.filters.set({});
+    this.versions.clear();
+    this.seenUpTo.clear();
+    this.boundary.set(undefined);
+    this.knownFallback.clear();
+    this.fallback.set({});
+    this.disconnect();
+  }
+  disconnect() {
+    const attempts = this.attempts;
+    for (const abort of attempts.values()) abort.abort();
+    if (attempts.size) {
+      const tray = this.tray.get();
+      this.tray.set(
+        Object.fromEntries(
+          Object.entries(tray).map(([key, chips]) => [
+            key,
+            chips.map((chip) =>
+              attempts.has(chip.id)
+                ? { ...chip, state: "error", error: "failed" }
+                : chip,
+            ),
+          ]),
+        ),
+      );
+    }
+    for (const resolve of this.requests.values()) resolve();
+    this.requests.clear();
+    this.fetches.clear();
+    this.seenUpTo.clear();
+    this.earlierLoading = false;
+  }
+  setFilter(filter: ChatFilter) {
+    if (!this.on || this.filter === filter) return;
+    this.filters.set({ ...this.filters.get(), [this.agentID]: filter });
+    void this.host.storage.set("chatFilters", this.filters.get());
+    this.host.openRoute();
+  }
+  openFromLink() {
+    if (typeof location === "undefined" || !this.host.agent) return;
+    const msg = new URLSearchParams(location.search).get("msg");
+    if (!msg) return;
+    const key = `${this.host.entryVersion}:${this.agentID}:${msg}`;
+    if (key === this.lastLink) return;
+    this.lastLink = key;
+    if (this.filter === "log") this.setFilter("all");
+    this.ensure([msg]);
+  }
+  receive(m: HubMessage): boolean {
+    if ("re" in m && m.re) {
+      const resolve = this.requests.get(m.re);
+      if (resolve) {
+        this.requests.delete(m.re);
+        resolve(m);
+        if (m.t === "err" || m.t === "ok" || m.t === "blob.ready") return true;
+      }
+    }
+    switch (m.t) {
+      case "welcome":
+        this.limits = m.limits.attach ?? limits;
+        this.device = m.device.id;
+        return false;
+      case "chat.msg":
+        this.put([m.msg], m.version);
+        if (!m.re) this.boundary.set(Math.max(m.version, this.since ?? 0));
+        return true;
+      case "chat.page":
+        this.put(m.msgs);
+        return true;
+      case "chat.ready":
+        this.boundary.set(m.since);
+        return true;
+      case "chat.more":
+        this.boundary.set(m.since);
+        this.host.send({
+          t: "resume",
+          id: this.host.id(),
+          ...this.host.resume(),
+        });
+        return true;
+      default:
+        return false;
+    }
+  }
+  private put(msgs: ChatMessage[], version?: number) {
+    const map = new Map(this.messages);
+    for (const m of msgs) {
+      const previous = this.versions.get(m.msg);
+      // HTTP capabilities may be refreshed by a fetch. A tombstone is final.
+      if (map.get(m.msg)?.deleted && !m.deleted) continue;
+      if (version !== undefined && previous !== undefined && previous > version)
+        continue;
+      if (version !== undefined) this.versions.set(m.msg, version);
+      map.set(m.msg, m);
+    }
+    this.rows.set(map);
+  }
+  request(
+    message: ChatRequest & { id: string },
+  ): Promise<RequestReply | undefined> {
+    if (!this.host.online) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        this.requests.delete(message.id);
+        resolve(undefined);
+      }, 10_000);
+      this.requests.set(message.id, (reply) => {
+        clearTimeout(timeout);
+        resolve(reply);
+      });
+      this.host.send(message);
+    });
+  }
+  ensure(ids: string[]) {
+    const missing = [...new Set(ids)].filter(
+      (id) => !this.messages.has(id) && !this.fetches.has(id),
+    );
+    for (let i = 0; i < missing.length; i += 50) {
+      const msgs = missing.slice(i, i + 50);
+      for (const id of msgs) this.fetches.add(id);
+      void this.request({ t: "chat.get", id: this.host.id(), msgs }).then(
+        (reply) => {
+          if (reply?.t !== "chat.page")
+            for (const id of msgs) this.fetches.delete(id);
+          if (reply?.t === "chat.page" && reply.more) {
+            for (const id of msgs) this.fetches.delete(id);
+            this.ensure(
+              msgs.filter((id) => !reply.msgs.some((m) => m.msg === id)),
+            );
+          }
+        },
+      );
+    }
+  }
+  syncAgent() {
+    const a = this.host.agent;
+    if (!a || !this.host.online) return;
+    this.ensure([
+      ...(a.chatPending ?? []),
+      ...(a.chatQuestion ? [a.chatQuestion.msg] : []),
+    ]);
+  }
+  syncPage(page: Page) {
+    this.ensure(page.chat?.map((m) => m.msg) ?? []);
+    if (page.liveness.state === "missing" && this.filter === "chat")
+      void this.loadHistory(page.key);
+  }
+  async loadHistory(key: string, earlier = false) {
+    const a = this.host.agent,
+      id = this.host.draftKey;
+    const current = this.fallback.get()[id];
+    if (
+      !a ||
+      this.historyLoading.has(id) ||
+      (earlier ? !current?.more : this.knownFallback.has(id))
+    )
+      return;
+    this.historyLoading.add(id);
+    this.earlierLoading = earlier;
+    const before = earlier ? current?.rows[0]?.msg : undefined;
+    const reply = await this.request({
+      t: "chat.history",
+      id: this.host.id(),
+      m: a.m,
+      term: a.term,
+      conv: key,
+      ...(before ? { before } : {}),
+    });
+    this.historyLoading.delete(id);
+    this.earlierLoading = false;
+    if (reply?.t === "chat.page") {
+      this.knownFallback.add(id);
+      this.fallback.set({
+        ...this.fallback.get(),
+        [id]: {
+          rows: [...reply.msgs].reverse().concat(current?.rows ?? []),
+          more: reply.more,
+        },
+      });
+    }
+  }
+  async setOn(on: boolean) {
+    const a = this.host.agent,
+      key = this.agentID;
+    if (!a || !this.host.online || a.chat?.state === "unavailable") return;
+    this.switches.set({ ...this.switches.get(), [key]: { target: on } });
+    const reply = await this.request({
+      t: "chat.set",
+      id: this.host.id(),
+      m: a.m,
+      term: a.term,
+      on,
+    });
+    const error =
+      reply?.t === "ok"
+        ? undefined
+        : reply?.t === "err"
+          ? (reply.detail?.reason ?? reply.code).replaceAll("_", " ")
+          : "the hub did not respond";
+    this.switches.set({
+      ...this.switches.get(),
+      [key]: { ...(error ? { error } : {}) },
+    });
+  }
+  seen(m: ChatMessage) {
+    const a = this.host.agent;
+    if (
+      !a ||
+      !this.on ||
+      this.filter === "log" ||
+      !this.host.online ||
+      m.dir !== "in" ||
+      m.peer.addr !== this.agentID ||
+      m.delivery.state !== "queued" ||
+      this.seenUpTo.get(this.agentID) === m.msg ||
+      (typeof document !== "undefined" && document.hidden)
+    )
+      return;
+    this.seenUpTo.set(this.agentID, m.msg);
+    this.host.send({ t: "chat.seen", m: a.m, term: a.term, upTo: m.msg });
+  }
+  async send(a: Agent, body: string, attach: UploadChip[], cid = uuid4()) {
+    const agent = `${a.m}/${a.term}`;
+    if (
+      (!body.trim() && attach.length === 0) ||
+      attach.some((x) => x.state !== "ready")
+    )
+      return;
+    const live = this.host.online && this.host.authenticated;
+    const local: ChatMessage = {
+      msg: cid,
+      thread: "",
+      seq: 0,
+      dir: "out",
+      peer: { addr: agent, label: a.label || a.name },
+      createdAt: Date.now(),
+      body,
+      attachments: [],
+      awaitsReply: false,
+      autoReply: false,
+      delivery: { state: live ? "sending" : "held", cancellable: !live },
+    };
+    const request: Omit<ChatSend, "id"> = {
+      t: "chat.send",
+      cid,
+      m: a.m,
+      term: a.term,
+      body,
+      attachments: attach.flatMap((x) => (x.blob ? [x.blob] : [])),
+    };
+    if (!live) {
+      const since = a.chat?.since;
+      await this.persistHeld([
+        ...this.held.get().filter((entry) => entry.request.cid !== cid),
+        {
+          request,
+          local,
+          ...(since !== undefined ? { since } : {}),
+        },
+      ]);
+      this.finishDraft(agent, body, attach);
+      return;
+    }
+    this.pending.set([
+      ...this.pending.get().filter((m) => m.msg !== cid),
+      local,
+    ]);
+    const reply = await this.request({ ...request, id: this.host.id() });
+    if (reply?.t === "chat.msg") {
+      this.pending.set(this.pending.get().filter((m) => m.msg !== cid));
+      this.finishDraft(agent, body, attach);
+    } else {
+      local.delivery = {
+        state: "refused",
+        reason: reply?.t === "err" ? reply.code : "connection_lost",
+        cancellable: false,
+      };
+      this.pending.set(
+        this.pending.get().map((m) => (m.msg === cid ? { ...local } : m)),
+      );
+    }
+  }
+  private finishDraft(agent: string, body: string, attach: UploadChip[]) {
+    const used = new Set(attach.map((chip) => chip.id));
+    this.setChips(
+      agent,
+      (this.tray.get()[agent] ?? []).filter((x) => !used.has(x.id)),
+    );
+    if (this.agentID === agent && this.host.draft === body)
+      this.host.setDraft("");
+  }
+  private persistHeld(rows: HeldChat[]) {
+    this.held.set(rows);
+    return this.host.storage.set("heldChat", rows);
+  }
+  private discardHeld(cid: string) {
+    return this.persistHeld(
+      this.held.get().filter((entry) => entry.request.cid !== cid),
+    );
+  }
+  async flushHeld() {
+    if (this.flushing || !this.host.online || !this.host.authenticated) return;
+    this.flushing = true;
+    try {
+      while (this.host.online && this.held.get().length) {
+        const entry = this.held.get()[0]!;
+        const cid = entry.request.cid;
+        const agent = this.host.agents.find(
+          (a) => `${a.m}/${a.term}` === entry.local.peer.addr,
+        );
+        let reason = "",
+          state: "expired" | "failed" | "refused" = "refused";
+        if (Date.now() - entry.local.createdAt > holdMillis) {
+          state = "expired";
+          reason = "held_too_long";
+        } else if (!agent) {
+          state = "failed";
+          reason = "agent_gone";
+        } else if (agent.chat?.state !== "on") {
+          reason = "chat_off";
+        } else if (entry.since !== agent.chat.since) {
+          state = "failed";
+          reason = "agent_restarted";
+        } else {
+          this.pending.set([
+            ...this.pending.get(),
+            {
+              ...entry.local,
+              delivery: { state: "sending", cancellable: false },
+            },
+          ]);
+          const reply = await this.request({
+            ...entry.request,
+            id: this.host.id(),
+          });
+          this.pending.set(this.pending.get().filter((m) => m.msg !== cid));
+          if (reply?.t === "chat.msg") {
+            await this.discardHeld(cid);
+            continue;
+          }
+          if (!this.host.online) break;
+          reason = reply?.t === "err" ? reply.code : "connection_lost";
+        }
+        this.pending.set([
+          ...this.pending.get(),
+          { ...entry.local, delivery: { state, reason, cancellable: false } },
+        ]);
+        await this.discardHeld(cid);
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+  async answer(msg: string, picks: number[], text: string) {
+    const reply = await this.request({
+      t: "chat.answer",
+      id: this.host.id(),
+      cid: uuid4(),
+      msg,
+      picks,
+      text,
+    });
+    if (reply?.t === "chat.msg") return "";
+    if (reply?.t === "err" && reply.code === "too_late") {
+      await this.request({ t: "chat.get", id: this.host.id(), msgs: [msg] });
+      return "Already answered";
+    }
+    return "Couldn't send answer. Try again.";
+  }
+  cancel(msg: string) {
+    if (this.held.get().some((entry) => entry.request.cid === msg))
+      return this.discardHeld(msg);
+    return this.request({ t: "chat.cancel", id: this.host.id(), msg });
+  }
+  private setChips(key: string, chips: UploadChip[]) {
+    this.tray.set({ ...this.tray.get(), [key]: chips });
+  }
+  private patchChip(key: string, id: string, patch: Partial<UploadChip>) {
+    this.setChips(
+      key,
+      (this.tray.get()[key] ?? []).map((x) =>
+        x.id === id ? { ...x, ...patch } : x,
+      ),
+    );
+  }
+  add(files: File[]) {
+    const key = this.agentID;
+    if (!key || !this.route) return;
+    const available = this.limits.perMessage - this.chips.length;
+    const next = files.slice(0, available).map((file) => ({
+      id: uuid4(),
+      file,
+      progress: 0,
+      state: "uploading" as const,
+    }));
+    if (files.length > available) {
+      this.notices.set({
+        ...this.notices.get(),
+        [key]: `up to ${this.limits.perMessage} files per message`,
+      });
+      setTimeout(
+        () => this.notices.set({ ...this.notices.get(), [key]: "" }),
+        4000,
+      );
+    }
+    this.setChips(key, [...this.chips, ...next]);
+    for (const chip of next) void this.upload(key, chip);
+  }
+  remove(chip: UploadChip) {
+    this.attempts.get(chip.id)?.abort();
+    this.setChips(
+      this.agentID,
+      this.chips.filter((x) => x.id !== chip.id),
+    );
+  }
+  retry(chip: UploadChip) {
+    void this.upload(this.agentID, chip);
+  }
+  private async upload(key: string, chip: UploadChip) {
+    const file = chip.file,
+      abort = new AbortController();
+    this.attempts.set(chip.id, abort);
+    this.patchChip(key, chip.id, {
+      state: "uploading",
+      progress: 0,
+      error: undefined,
+    });
+    try {
+      const max = file.type.startsWith("text/")
+        ? this.limits.textBytes
+        : this.limits.imageBytes;
+      if (
+        file.size > max ||
+        (this.tray.get()[key] ?? []).reduce((n, x) => n + x.file.size, 0) >
+          this.limits.messageBytes
+      )
+        throw new Error("too_large");
+      const sha256 = Array.from(
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
+        ),
+        (n) => n.toString(16).padStart(2, "0"),
+      ).join("");
+      if (abort.signal.aborted) return;
+      const reply = await this.request({
+        t: "blob.begin",
+        id: this.host.id(),
+        name: file.name,
+        media: file.type,
+        bytes: file.size,
+        sha256,
+      });
+      if (abort.signal.aborted) return;
+      if (reply?.t !== "blob.ready")
+        throw new Error(reply?.t === "err" ? reply.code : "failed");
+      if (!/^\/v1\/blob\/blb_[a-z2-7]{16}\?u=/.test(reply.put))
+        throw new Error("failed");
+      const url = reply.put;
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const stop = () => xhr.abort();
+        abort.signal.addEventListener("abort", stop, { once: true });
+        xhr.open("PUT", url);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable)
+            this.patchChip(key, chip.id, {
+              progress: Math.round((ev.loaded / ev.total) * 100),
+            });
+        };
+        xhr.onload = () => {
+          if (xhr.status === 201) resolve();
+          else {
+            let code = "failed";
+            try {
+              code = JSON.parse(xhr.responseText).code ?? code;
+            } catch {
+              /* failed response */
+            }
+            reject(new Error(code));
+          }
+        };
+        xhr.onerror = xhr.onabort = () => reject(new Error("failed"));
+        xhr.onloadend = () => abort.signal.removeEventListener("abort", stop);
+        xhr.send(file);
+      });
+      this.patchChip(key, chip.id, {
+        state: "ready",
+        progress: 100,
+        blob: reply.blob,
+      });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : "failed";
+      this.patchChip(key, chip.id, { state: "error", error });
+    } finally {
+      if (this.attempts.get(chip.id) === abort) this.attempts.delete(chip.id);
+    }
+  }
+}

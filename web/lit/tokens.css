@@ -146,6 +146,22 @@
   --weight-medium: 500;
   --weight-strong: 600;
   --measure: 68ch; /* prose column cap: about 80 characters of 15px text */
+  --control-off: var(--slate-9);
+  --viewer-bg: hsl(var(--shadow-color) / 0.94);
+  --viewer-text: var(--on-accent);
+  --viewer-muted: hsl(0 0% 100% / 0.72);
+  --viewer-hover: hsl(0 0% 100% / 0.14);
+  --switch-w: 40px;
+  --switch-h: 24px;
+  --thumb-cell: 120px;
+  --thumb-max: 240px;
+  --media-max: 480px;
+  --chip-thumb: 32px;
+  --chip-max: 176px;
+  --file-row: 52px;
+  --cmd-lines: 4;
+  --code-lines: 8;
+  --preview-lines: 16;
   --measure-conversation: 768px; /* transcript, Ask card and composer column */
 
   /* --- space: 4 px grid --- */
