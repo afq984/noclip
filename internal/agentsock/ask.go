@@ -130,12 +130,8 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		rawURL := str("url")
 		if parsed, err := url.Parse(rawURL); err == nil {
 			targets = []string{parsed.Hostname()}
-			if parsed.User != nil {
-				parsed.User = url.User("••••")
-				rawURL = parsed.String()
-			}
 		}
-		input["url"], input["prompt"] = display(rawURL), display(str("prompt"))
+		input["url"], input["prompt"] = display(fetchURL(rawURL)), display(str("prompt"))
 	case "apply_patch":
 		open.Tool.Kind = "codex_patch"
 		patch := str("command")
@@ -189,6 +185,25 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 	}
 	open.Input, _ = json.Marshal(input)
 	return open, true
+}
+
+// fetchURL masks the authority's userinfo independently of URL validation:
+// malformed escapes elsewhere in the URL must not expose credentials.
+func fetchURL(raw string) string {
+	start := 0
+	if scheme := strings.Index(raw, "://"); scheme >= 0 {
+		start = scheme + 3
+	} else if strings.HasPrefix(raw, "//") {
+		start = 2
+	}
+	authority := raw[start:]
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		return raw[:start] + "‹redacted›@" + raw[start+at+1:]
+	}
+	return raw
 }
 
 func display(text string) string {

@@ -44,3 +44,21 @@ func TestAskDisplayProjection(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWebFetchMasksUserinfoOnMalformedURLs(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"https://user:secret@host/%ZZ", "https://‹redacted›@host/%ZZ"},
+		{"https://u%ZZ:p@host/ok", "https://‹redacted›@host/ok"},
+		{"https://user:p@ss@host/path", "https://‹redacted›@host/path"},
+		{"https://host/path@domain", "https://host/path@domain"},
+	} {
+		open, input := askFixture(t, "claude", "WebFetch", map[string]string{"url": tc.raw})
+		var got string
+		if err := json.Unmarshal(input["url"], &got); err != nil || got != tc.want {
+			t.Fatalf("URL %q: %q %v", tc.raw, got, err)
+		}
+		if len(open.Targets) > 0 && open.Targets[0] != "host" {
+			t.Fatalf("host target: %+v", open.Targets)
+		}
+	}
+}
