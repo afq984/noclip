@@ -117,7 +117,7 @@ func (c *Channel) nextPull(ctx context.Context, a hub.AgentRef, filter Filter) (
 	return when, err
 }
 
-func (c *Channel) interruptMessages(ctx context.Context, a hub.AgentRef, filter Filter, seen map[string]bool) ([]agentwire.InterruptMessage, error) {
+func (c *Channel) interruptMessages(ctx context.Context, a hub.AgentRef, filter Filter, seen, pending map[string]bool) ([]agentwire.InterruptMessage, error) {
 	query, args := unreadQuery(a, Filter{}, c.now().UnixMilli())
 	query = `SELECT id,sender,sender_label,thread,body_bytes` + query +
 		` AND ((?<>'' AND thread<>?) OR (?<>'' AND sender<>?)) ORDER BY created_at,id`
@@ -132,7 +132,7 @@ func (c *Channel) interruptMessages(ctx context.Context, a hub.AgentRef, filter 
 		if err := rows.Scan(&m.Msg, &m.From, &m.FromLabel, &m.Thread, &m.Bytes); err != nil {
 			return nil, err
 		}
-		if !seen[m.Msg] {
+		if !seen[m.Msg] && !pending[m.Msg] {
 			msgs = append(msgs, m)
 		}
 	}

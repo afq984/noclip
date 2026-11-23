@@ -418,7 +418,7 @@ func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
 	}
 	params := agentwire.Wake{SessionID: "fixture-session", SessionStart: true}
 	var ring *pushed
-	for range 2 {
+	for i := range 2 {
 		err := s.wake(ctx, recipient, who, params)
 		if !errors.As(err, &ring) || ring.frame.Push != "ring" || ring.done == nil {
 			t.Fatal(err)
@@ -426,9 +426,8 @@ func TestWakeRingRecordedOnlyAfterPush(t *testing.T) {
 		if s.sessions[Principal(ref(recipient))].ring.last != "" {
 			t.Fatal("recorded before successful push")
 		}
-		ring.done(ctx, false)
+		ring.done(ctx, i == 1)
 	}
-	ring.done(ctx, true)
 	if s.sessions[Principal(ref(recipient))].ring.last == "" {
 		t.Fatal("successful push not recorded")
 	}
@@ -500,6 +499,7 @@ func TestDeliveryPointsShareRingState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		result.finish(ctx, true)
 		return result.Stdout
 	}
 	send := func() Sent {
@@ -585,10 +585,15 @@ func TestFilteredWaitInterruptOnceAndPreferReply(t *testing.T) {
 	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != reply.Msg || out.Interrupted != nil {
 		t.Fatal(out, err)
 	}
-	out, err = s.wait(ctx, sender, who, params)
-	if err != nil || out.Interrupted == nil || len(out.Interrupted.Msgs) != 1 || out.Interrupted.Msgs[0].Msg != note.Msg ||
-		out.Interrupted.Msgs[0].Bytes != len("other message") || out.Claim != "" {
-		t.Fatal(out, err)
+	for _, delivered := range []bool{false, false, true} {
+		out, err = s.wait(ctx, sender, who, params)
+		if err != nil || out.Interrupted == nil || len(out.Interrupted.Msgs) != 1 || out.Interrupted.Msgs[0].Msg != note.Msg ||
+			out.Interrupted.Msgs[0].Bytes != len("other message") || out.Claim != "" {
+			t.Fatal(out, err)
+		}
+		link, cancel := context.WithCancel(ctx)
+		out.finish(link, delivered)
+		cancel()
 	}
 	params.TimeoutMS = 10
 	_, err = s.wait(ctx, sender, who, params)
@@ -596,5 +601,37 @@ func TestFilteredWaitInterruptOnceAndPreferReply(t *testing.T) {
 	out, err = s.wait(ctx, sender, who, agentwire.Wait{TimeoutMS: 100})
 	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != note.Msg || out.Interrupted != nil {
 		t.Fatal(out, err)
+	}
+}
+
+func TestDroppedHookReplyLeavesRingAvailable(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	s := NewService(c, state.New(c.store), false)
+	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	hook := func(event string) hookReply {
+		t.Helper()
+		out, err := s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{
+			Event: event, Input: agentwire.HookInput{SessionID: "session"},
+		})
+		if err != nil || out.Stdout == "" {
+			t.Fatal(out, err)
+		}
+		return out
+	}
+	hook("SessionStart").finish(ctx, true)
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	hook("PostToolUse").finish(ctx, false)
+	link, cancel := context.WithCancel(ctx)
+	cancel()
+	hook("PostToolUse").finish(link, true)
+	if last := s.sessions[Principal(ref(recipient))].ring.last; last != "" {
+		t.Fatal(last)
+	}
+	hook("Stop").finish(ctx, true)
+	if last := s.sessions[Principal(ref(recipient))].ring.last; last == "" {
+		t.Fatal("successful Stop ring was not recorded")
 	}
 }

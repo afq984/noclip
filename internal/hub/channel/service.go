@@ -32,13 +32,14 @@ type Service struct {
 }
 
 type session struct {
-	id          string
-	pid         int
-	start       uint64
-	lastStop    int64
-	ring        ringState
-	interrupted map[string]bool
-	waiter      chan struct{}
+	id               string
+	pid              int
+	start            uint64
+	lastStop         int64
+	ring             ringState
+	interrupted      map[string]bool
+	interruptPending map[string]bool
+	waiter           chan struct{}
 }
 
 type ringState struct {
@@ -46,7 +47,7 @@ type ringState struct {
 	rungAt    time.Time
 	capUntil  time.Time
 	stopCount int
-	pending   bool
+	pending   chan struct{}
 }
 
 type agentRoute struct {
@@ -252,6 +253,11 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 				}
 				return
 			}
+			completed, _ := result.(interface{ finish(context.Context, bool) })
+			written := false
+			if completed != nil {
+				defer func() { completed.finish(ctx, written) }()
+			}
 			if c.ctx.Err() != nil {
 				c.active.Store(false)
 				return
@@ -270,7 +276,7 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator hub.Coo
 				reply("agentsock.push", agentwire.Frame{}, true)
 				return
 			}
-			reply("agentsock.reply", frame, false)
+			written = reply("agentsock.reply", frame, false) == nil
 		}()
 	}
 }
@@ -401,7 +407,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 
 const maxWaits = 4
 
-func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attribution, params agentwire.Wait) (Pull, error) {
+func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attribution, params agentwire.Wait) (waitReply, error) {
 	p := Principal(ref(agent))
 	ctx, stop := context.WithTimeout(ctx, time.Duration(params.TimeoutMS)*time.Millisecond)
 	defer stop()
@@ -411,7 +417,7 @@ func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	waits := s.waits[p]
 	if len(waits) >= maxWaits {
 		s.mu.Unlock()
-		return Pull{}, refuse("wait_limit")
+		return waitReply{}, refuse("wait_limit")
 	}
 	if waits == nil {
 		waits = make(map[*activeWait]struct{})
@@ -452,34 +458,51 @@ func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		}
 		s.waitForChange(ctx, changed, when)
 	}
-	return Pull{}, refuse("timeout")
+	return waitReply{}, refuse("timeout")
 }
 
 // Send and automatic replies take the same lock, so a ready reply wins over
 // an interruption even when both messages are queued before the waiter runs.
-func (s *Service) checkWait(ctx context.Context, agent hub.Agent, w *activeWait) (Pull, sql.NullInt64, error) {
+func (s *Service) checkWait(ctx context.Context, agent hub.Agent, w *activeWait) (waitReply, sql.NullInt64, error) {
 	when, err := s.channel.nextPull(ctx, ref(agent), w.filter)
 	if err != nil {
-		return Pull{}, when, err
+		return waitReply{}, when, err
 	}
 	if when.Valid && when.Int64 <= s.channel.now().UnixMilli() {
 		out, err := s.channel.pullWait(ctx, agent, w.filter)
-		return out, when, err
+		return waitReply{Pull: out}, when, err
 	}
 	if ctx.Value(legacyWaitKey{}) != nil || w.filter.Thread == "" && w.filter.From == "" {
-		return Pull{}, when, nil
+		return waitReply{}, when, nil
 	}
-	msgs, err := s.channel.interruptMessages(ctx, ref(agent), w.filter, w.session.interrupted)
+	msgs, err := s.channel.interruptMessages(ctx, ref(agent), w.filter, w.session.interrupted, w.session.interruptPending)
 	if len(msgs) == 0 || err != nil {
-		return Pull{}, when, err
+		return waitReply{}, when, err
 	}
-	if w.session.interrupted == nil {
-		w.session.interrupted = make(map[string]bool)
+	bound := w.session
+	if bound.interruptPending == nil {
+		bound.interruptPending = make(map[string]bool)
 	}
 	for _, m := range msgs {
-		w.session.interrupted[m.Msg] = true
+		bound.interruptPending[m.Msg] = true
 	}
-	return Pull{Interrupted: &agentwire.Interrupted{Msgs: msgs}, WaitFrom: agentwire.Address(w.filter.From)}, when, nil
+	commit := func(link context.Context, delivered bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delivered = delivered && link.Err() == nil
+		if delivered && bound.interrupted == nil {
+			bound.interrupted = make(map[string]bool)
+		}
+		for _, m := range msgs {
+			delete(bound.interruptPending, m.Msg)
+			if delivered {
+				bound.interrupted[m.Msg] = true
+			}
+		}
+		s.changedLocked()
+	}
+	out := Pull{Interrupted: &agentwire.Interrupted{Msgs: msgs}, WaitFrom: agentwire.Address(w.filter.From)}
+	return waitReply{Pull: out, replyCompletion: commit}, when, nil
 }
 
 func (s *Service) show(ctx context.Context, agent hub.AgentRef, msg string) (Pull, error) {
@@ -509,6 +532,24 @@ func (s *Service) waitForChange(ctx context.Context, changed <-chan struct{}, wh
 	case <-changed:
 	case <-alarm:
 	}
+}
+
+type replyCompletion func(context.Context, bool)
+
+func (complete replyCompletion) finish(ctx context.Context, written bool) {
+	if complete != nil {
+		complete(ctx, written)
+	}
+}
+
+type waitReply struct {
+	Pull
+	replyCompletion
+}
+
+type hookReply struct {
+	agentwire.HookResult
+	replyCompletion
 }
 
 type pushed struct {
@@ -689,25 +730,16 @@ func (s *Service) wake(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		}
 		changed := s.changed
 		text, ids, err := s.ringCandidate(ctx, agent, session, "Rewake")
+		var done replyCompletion
 		if text != "" {
-			session.ring.pending = true
+			done = s.reserveRing(agent, session, "Rewake", ids)
 		}
 		s.mu.Unlock()
 		if err != nil {
 			return err
 		}
 		if text != "" {
-			return &pushed{frame: agentwire.Frame{Push: "ring", Text: text}, done: func(link context.Context, delivered bool) {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				session.ring.pending = false
-				if delivered {
-					if err := s.recordRing(link, agent, session, "Rewake", ids); err != nil && link.Err() == nil {
-						log.Printf("channel ring bookkeeping: %v", err)
-					}
-				}
-				s.changedLocked()
-			}}
+			return &pushed{frame: agentwire.Frame{Push: "ring", Text: text}, done: done}
 		}
 		select {
 		case <-ctx.Done():
@@ -720,8 +752,8 @@ func (s *Service) wake(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	}
 }
 
-func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attribution, identity agentwire.Identity, hook agentwire.Hook) (agentwire.HookResult, error) {
-	var result agentwire.HookResult
+func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attribution, identity agentwire.Identity, hook agentwire.Hook) (hookReply, error) {
+	var result hookReply
 	switch hook.Event {
 	case "PermissionRequest":
 		return result, nil
@@ -731,12 +763,29 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	session, err := s.sessionLocked(ctx, agent, who, hook.Input.SessionID, hook.Event == "SessionStart", false)
-	if err != nil {
-		return result, err
-	}
-	if session == nil {
-		return result, refuse("session_mismatch")
+	var session *session
+	for {
+		var err error
+		session, err = s.sessionLocked(ctx, agent, who, hook.Input.SessionID, hook.Event == "SessionStart", false)
+		if err != nil {
+			return result, err
+		}
+		if session == nil {
+			return result, refuse("session_mismatch")
+		}
+		pending := session.ring.pending
+		if pending == nil {
+			break
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-pending:
+		}
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 	}
 	if hook.Event == "Stop" {
 		if !hook.Input.StopHookActive {
@@ -762,9 +811,7 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		return result, err
 	}
 	if text != "" {
-		if err = s.recordRing(ctx, agent, session, hook.Event, ids); err != nil {
-			return result, err
-		}
+		result.replyCompletion = s.reserveRing(agent, session, hook.Event, ids)
 	}
 	switch {
 	case hook.Event == "SessionStart":
@@ -782,11 +829,10 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	return result, nil
 }
 
-// ringCandidate and recordRing run with the service lock. Rewake reserves the
-// state until the coordinator confirms the push was written.
+// Ring selection and reservation run with the service lock.
 func (s *Service) ringCandidate(ctx context.Context, agent hub.Agent, session *session, event string) (string, []string, error) {
 	now := s.channel.now()
-	if session.ring.pending || now.Before(session.ring.capUntil) {
+	if session.ring.pending != nil || now.Before(session.ring.capUntil) {
 		return "", nil, nil
 	}
 	text, ids, err := s.doorbell(ctx, agent, session, event == "Rewake")
@@ -801,16 +847,30 @@ func (s *Service) ringCandidate(ctx context.Context, agent hub.Agent, session *s
 	return text, ids, nil
 }
 
-func (s *Service) recordRing(ctx context.Context, agent hub.Agent, session *session, event string, ids []string) error {
-	if err := s.channel.rung(ctx, ref(agent), ids); err != nil {
-		return err
+func (s *Service) reserveRing(agent hub.Agent, session *session, event string, ids []string) replyCompletion {
+	pending := make(chan struct{})
+	session.ring.pending = pending
+	return func(link context.Context, delivered bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		session.ring.pending = nil
+		close(pending)
+		if delivered && link.Err() == nil {
+			if err := s.recordRing(link, agent, session, event, ids); err != nil && link.Err() == nil {
+				log.Printf("channel ring bookkeeping: %v", err)
+			}
+		}
+		s.changedLocked()
 	}
+}
+
+func (s *Service) recordRing(ctx context.Context, agent hub.Agent, session *session, event string, ids []string) error {
 	session.ring.last = strings.Join(ids, ",")
 	session.ring.rungAt = s.channel.now()
 	if event == "Stop" {
 		session.ring.stopCount++
 	}
-	return nil
+	return s.channel.rung(ctx, ref(agent), ids)
 }
 
 func hookJSON(event, text string) string {
