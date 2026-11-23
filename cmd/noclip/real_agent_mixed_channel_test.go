@@ -565,6 +565,7 @@ func mixedPromptAim(t *testing.T) {
 
 func mixedInstall(t *testing.T) {
 	f := mixedFixture(t)
+	f.adminSocket = filepath.Join(f.planner.Home, "runtime_dir", "noclip", "admin.sock")
 	stub := newResponsesStub(t, mixedExec("identity", f.launcher+" whoami"), responsesReply{text: "Trusted hooks ran."})
 	launch := f.codexLaunch(t, stub)
 	dir := filepath.Join(f.planner.Home, ".codex")
@@ -591,8 +592,17 @@ func mixedInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, dir+"/hooks.json", append(bytes.Clone(hooks), ' '), 0600)
-	if status := f.integration(t, "status", "--codex"); !strings.Contains(status, "hooks.json: stale") {
+	status := f.integration(t, "status", "--codex")
+	if !strings.Contains(status, "codex mode local/"+f.builder.Terminal+": embedded") {
+		t.Fatal(status)
+	}
+	changed := bytes.Replace(hooks, []byte(`"Stop": [`), []byte(`"Stop": [{"hooks":[{"type":"command","command":"foreign"}]},`), 1)
+	if bytes.Equal(changed, hooks) {
+		t.Fatal("did not move the Stop hook index")
+	}
+	write(t, dir+"/hooks.json", changed, 0600)
+	status = f.integration(t, "status", "--codex")
+	if !strings.Contains(status, "hooks.json: stale") || !strings.Contains(status, "config.toml: stale") {
 		t.Fatal(status)
 	}
 	write(t, dir+"/hooks.json", hooks, 0600)

@@ -263,7 +263,7 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 
 	}
 	if op == "status" {
-		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex)
+		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, opts.backend)
 	}
 	if opts.claude {
 		data := files[claudeIndex].before
@@ -779,7 +779,13 @@ func syncDir(path string) error {
 	return d.Sync()
 }
 
-func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int) error {
+func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int, codex CodexIntegration) error {
+	var expectedHooks, expectedConfig []byte
+	var codexErr error
+	if codexIndex >= 0 {
+		hooks, config := files[codexIndex], files[codexIndex+1]
+		expectedHooks, expectedConfig, _, codexErr = codex.Edit(hooks.before, config.before, hooks.path, launcher, true, m.Codex)
+	}
 	for i, e := range files {
 		if i == 1 {
 			continue
@@ -794,6 +800,8 @@ func status(out io.Writer, files []edit, launcher, socket string, m manifest, wa
 					state = "current"
 				}
 			case record.Path == "":
+			case codexIndex >= 0 && i == codexIndex && (codexErr != nil || !bytes.Equal(e.before, expectedHooks)):
+			case codexIndex >= 0 && i == codexIndex+1 && (codexErr != nil || !bytes.Equal(e.before, expectedConfig)):
 			case record.After != sum(e.before):
 				if i != codexIndex {
 					state = "modified"
