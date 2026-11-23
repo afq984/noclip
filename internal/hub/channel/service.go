@@ -193,7 +193,12 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 	ctx, cancel := context.WithCancel(ctx)
 	var calls sync.WaitGroup
 	defer calls.Wait()
-	defer cancel()
+	defer func() {
+		if s.Approvals != nil {
+			s.Approvals.LinkLost(machine)
+		}
+		cancel()
+	}()
 	type client struct {
 		ctx     context.Context
 		stop    context.CancelFunc

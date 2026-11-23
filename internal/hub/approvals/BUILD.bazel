@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "approvals",
@@ -15,5 +15,15 @@ go_library(
         "//internal/hub/store",
         "//internal/proto",
         "//internal/redact",
+    ],
+)
+
+go_test(
+    name = "approvals_test",
+    srcs = ["service_test.go"],
+    embed = [":approvals"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/hub",
     ],
 )

@@ -142,7 +142,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.inputSha = ask?.inputSha;
       if (ask?.state === "fallback" && !navigating) this.changed();
     }
-    const binding = ask?.hold ? ask.inputSha : ask?.hash;
+    const binding = ask?.source === "hook" ? ask.inputSha : ask?.hash;
     if (
       navigating ||
       ask?.id !== this.dialog ||

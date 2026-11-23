@@ -457,13 +457,20 @@ func exactQuestionScenario(t *testing.T, mode string) {
 			result := string(stub.results()["toolu_question"])
 			return strings.Contains(result, "Blue, Green") && strings.Contains(result, "Ultraviolet")
 		})
-		p.until(t, func() bool { return p.agents["local/"+m.Terminal].Answered != nil })
+		p.until(t, func() bool {
+			a := p.agents["local/"+m.Terminal]
+			return a.Answered != nil || a.Ask != nil && a.Ask.State == "unknown"
+		})
 		agent := p.agents["local/"+m.Terminal]
 		answerCount := transcriptAnswerCount(t, m, agent, "toolu_question")
-		if agent.Answered.Elsewhere != (answerCount != 2) {
-			t.Fatalf("question receipt disagrees with transcript answer evidence: call=%s answers=%d", ask.CallID, answerCount)
+		if answerCount == 0 {
+			if agent.Answered != nil || agent.Ask.State != "unknown" {
+				t.Fatal("question without transcript answer evidence did not stay unknown")
+			}
+		} else if agent.Answered == nil || agent.Answered.Elsewhere != (answerCount != 2) {
+			t.Fatalf("question receipt disagrees with transcript answer evidence: opened call=%q, answers=%d, receipt=%+v", ask.CallID, answerCount, agent.Answered)
 		}
-		t.Logf("question transcript answer count=%d receipt elsewhere=%t", answerCount, agent.Answered.Elsewhere)
+		t.Logf("question transcript answer count=%d (open call=%q)", answerCount, ask.CallID)
 		return
 	}
 	realWait(t, "terminal question", func() bool { return strings.Contains(realScreen(m), "Which fixture color?") })

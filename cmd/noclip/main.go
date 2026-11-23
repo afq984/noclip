@@ -427,6 +427,7 @@ func run() error {
 		approvalService = approvals.New(db, registry, cfg.HoldDuration)
 		channelService.Approvals = approvalService
 		registry.ExactGone = approvalService.Gone
+		manager.LinkLost = approvalService.LinkLost
 		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, approvalService)
 		if e != nil {
 			return e

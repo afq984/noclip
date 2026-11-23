@@ -187,24 +187,24 @@ func (s *Service) keepalive(h *held) {
 			}
 		case h.deciding:
 			if trigger == "closed" {
-				s.finish(h, "unknown", false)
+				go s.closedHook(h)
 			}
-		case trigger == "keepalive":
+		case trigger == "keepalive" && closed != nil:
 			if h.frame(agentwire.Frame{Push: "keepalive"}, false) != nil {
 				s.finish(h, "released", false)
 			}
-		case trigger == "closed" && h.open.Tool.Kind == "question":
+		case trigger == "closed" && (h.open.Tool.Kind == "question" || h.open.Tool.Kind != "codex_exec" && h.open.Tool.Kind != "codex_patch"):
 			// The terminal may have killed the hook just before writing its
 			// result. Wait briefly for the transcript or Stop to identify it.
-			go s.closedQuestion(h)
-		default:
+			go s.closedHook(h)
+		case trigger != "keepalive":
 			s.finish(h, "released", trigger == "expired")
 		}
 		s.mu.Unlock()
 	}
 }
 
-func (s *Service) closedQuestion(h *held) {
+func (s *Service) closedHook(h *held) {
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	select {
@@ -214,9 +214,14 @@ func (s *Service) closedQuestion(h *held) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.held[h.id] == h && !h.deciding {
-		s.finish(h, "released", false)
+	if s.held[h.id] != h || h.answered {
+		return
 	}
+	state := "released"
+	if h.deciding || h.open.Tool.Kind == "question" {
+		state = "unknown"
+	}
+	s.finish(h, state, false)
 }
 
 func (s *Service) finish(h *held, state string, push bool) {
@@ -264,6 +269,16 @@ func (s *Service) Gone(dialog string) {
 	defer s.mu.Unlock()
 	if h := s.held[dialog]; h != nil {
 		s.finish(h, "released", !h.deciding)
+	}
+}
+
+func (s *Service) LinkLost(machine string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.held {
+		if h.ref.M == machine {
+			s.finish(h, "unknown", false)
+		}
 	}
 }
 
@@ -431,20 +446,11 @@ func (s *Service) Stop(ref hub.AgentRef, session string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, h := range s.held {
-		if h.ref != ref || h.open.SessionID != session {
+		if h.ref != ref || h.open.SessionID != session || h.open.Tool.Kind != "question" {
 			continue
 		}
 		if !h.deciding {
 			s.finish(h, "answered_elsewhere", true)
-		} else if h.answered && h.open.Tool.Kind == "question" {
-			h := h
-			time.AfterFunc(time.Second, func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if s.held[h.id] == h {
-					s.questionReceipt(h, nil)
-				}
-			})
 		}
 	}
 }

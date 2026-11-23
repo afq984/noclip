@@ -36,6 +36,7 @@ type Manager struct {
 	OnReady     func(context.Context, string)
 	AgentSocket func(context.Context, string, channel.Coordinator, coordapi.Hello) error
 	AgentGone   func(context.Context, string, string)
+	LinkLost    func(string)
 	mu          sync.Mutex
 	links       map[string]Link
 	workers     map[string]context.CancelFunc
@@ -235,6 +236,15 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 					}
 				}
 				stream.Close()
+			}
+			if ctx.Err() == nil {
+				if downSince == 0 {
+					downSince = time.Now().UnixMilli()
+				}
+				m.State.Machine(hub.Machine{M: p.ID, Label: p.Name, State: "down", Since: downSince, Error: "coordinator connection lost"})
+				if m.LinkLost != nil {
+					m.LinkLost(p.ID)
+				}
 			}
 			stopLink()
 			socketWorker.Wait()

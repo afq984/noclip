@@ -84,7 +84,7 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 	} else {
 		call = find(lookup)
 	}
-	if who.Kind != "claude" || req.ToolName != "Bash" && req.ToolName != "AskUserQuestion" {
+	if who.Kind != "claude" || !watchClaudeAsk(req.ToolName) {
 		return call, nil
 	}
 	// Claude may flush the tool-use row after PermissionRequest. The watcher
@@ -106,6 +106,15 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 			case <-ticker.C:
 			}
 		}
+	}
+}
+
+func watchClaudeAsk(tool string) bool {
+	switch tool {
+	case "Bash", "Edit", "Write", "WebFetch", "AskUserQuestion":
+		return true
+	default:
+		return strings.HasPrefix(tool, "mcp__")
 	}
 }
 
