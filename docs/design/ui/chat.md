@@ -228,9 +228,12 @@ scrolls under it.
 **B2. Answers: select, then Send. The options come from data.**
 - The hook source sends `Yes` / `No` for Claude and `Approve once` / `Reject` for Codex.
   `approve_always` is never offered (channel.md L1; see question 3).
-- An option with `reason: true` (Claude's No) grows a field inside its row when selected:
-  - placeholder "Tell Claude what to do instead", and under it "Optional · Claude gets it with the
-    No";
+- An option with `reason: true` grows a field inside its row when selected. The hook must
+  forward the reason to the model.
+  - Claude's No uses the placeholder "Tell Claude what to do instead" and the note
+    "Optional · Claude gets it with the No".
+  - Codex's Reject uses "Tell Codex what to do instead" and the note
+    "Optional · Codex gets it with the Reject".
   - 44 px tall, it grows to 4 lines; Enter sends.
   - The deny and its reason go together in one answer. That replaces today's two-step
     `deny_feedback`.
@@ -691,7 +694,7 @@ and `tokens.css`.
   - the focus ring is 2 px `--focus-ring` with offset −1;
   - it's rendered only while that option is chosen, and its text is kept if the owner switches
     away and back;
-  - the `.why` under it reads "Optional · Claude gets it with the No";
+  - the `.why` under it uses the agent-specific note in B2;
   - Enter sends, and the field's text goes as `reason`.
 - **Question blocks** (`.qblock`):
   - the header chip `.qchip` is 20 px tall, padding 0 8, margin-right 8, radius full,
