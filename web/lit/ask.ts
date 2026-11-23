@@ -6,7 +6,12 @@ import { customElement, property, state } from "lit/decorators.js";
 import { inputNotice } from "./input-notice.ts";
 import { icon } from "./icons.ts";
 import { askBinding } from "./push-entry.ts";
-import { exactQuestion, exactSubject, exactText, exactTitle } from "./exact-ask.ts";
+import {
+  exactQuestion,
+  exactSubject,
+  exactText,
+  exactTitle,
+} from "./exact-ask.ts";
 import { time } from "./presentation.ts";
 import type {
   Ask,
@@ -324,8 +329,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
                     data-testid="ask-option"
                     @change=${() => this.selectQuestion(q, index, pick)}
                   />
-                  <kbd>${pick + 1}</kbd
-                  ><span class="label">${option.label}</span><span></span>
+                  <span></span><span class="label">${option.label}</span
+                  ><span></span>
                   ${option.description ? html`<span class="desc">${option.description}</span>` : nothing}
                 </label>`,
             )}
@@ -339,8 +344,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                   data-testid="ask-option"
                   @change=${() => this.selectQuestion(q, index, "text")}
                 />
-                <kbd>${q.options.length + 1}</kbd
-                ><span class="sr-only">Type an answer…</span>
+                <span class="sr-only">Type an answer…</span>
               </label>
               <textarea
                 class="answer"
@@ -582,8 +586,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
       a?.kind === "codex"
         ? "Optional · Codex gets it with the Reject"
         : "Optional · Claude gets it with the No";
-    const exactPreview = exact && m.push.pending && m.push.value?.route === m.route;
-    const exactQuestions = exact && !exactPreview && ask?.tool?.kind === "question";
+    const exactPreview =
+      exact && m.push.pending && m.push.value?.route === m.route;
+    const exactQuestions =
+      exact && !exactPreview && ask?.tool?.kind === "question";
     const questions = ask && exactQuestions ? this.questions(ask) : [];
     const answerCount = this.answers(questions).length;
     const machine = m.machines.find((entry) => entry.m === a?.m);
@@ -855,7 +861,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 <span class="spacer"></span>
                 ${ask.hold && !unknown && state !== "sending" && state !== "held" ? html`<button class="btn btn-quiet ask-release" data-testid="ask-release" ?disabled=${!m.online || locked} @click=${() => void this.release(ask)}>Answer at the terminal</button>` : nothing}
                 ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
-                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}<kbd class="hint-fine">↵</kbd></button>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}${exactQuestions ? nothing : html`<kbd class="hint-fine">↵</kbd>`}</button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}

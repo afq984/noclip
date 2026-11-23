@@ -79,6 +79,7 @@ test("exact questions use previews, typed answers, and indexed choices", async (
 }) => {
   await open(page, "question");
   const card = page.getByTestId("ask-card");
+  await expect(card.locator(".qblock kbd")).toHaveCount(0);
   await expect(page.getByTestId("ask-preview")).toContainText(
     "astro.config.mjs",
   );

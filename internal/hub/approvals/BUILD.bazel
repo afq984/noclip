@@ -25,5 +25,6 @@ go_test(
     deps = [
         "//internal/agentwire",
         "//internal/hub",
+        "//internal/hub/store",
     ],
 )

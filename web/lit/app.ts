@@ -129,6 +129,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.hub.terminalInput = false;
       this.composerFocused = false;
       this.feedbackPlaceholder = false;
+      this.holdBusy = false;
+      this.holdFailed = false;
     }
     if (this.hub.view !== "screen") {
       this.dock = "";
@@ -505,6 +507,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!agent || !model.online || agent.stale || this.holdBusy) return;
     this.holdBusy = true;
     this.holdFailed = false;
+    const entryVersion = model.entryVersion;
     const result = await model.askRequest({
       t: "approvals.set",
       id: model.id(),
@@ -512,6 +515,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       term: agent.term,
       hold: !agent.approvals?.hold,
     });
+    if (model.entryVersion !== entryVersion) return;
     this.holdBusy = false;
     this.holdFailed = result?.t !== "ok";
   }
