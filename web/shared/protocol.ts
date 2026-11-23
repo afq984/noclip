@@ -270,6 +270,7 @@ export interface Budget {
 export interface Page {
   filter?: "all" | "chat";
   chat?: ChatMeta[] | undefined;
+  chatMissing?: string[] | undefined;
   m: string;
   key: string;
   stream: Stream;
@@ -640,6 +641,8 @@ export type HubMessage =
       t: "conv.events";
       filter?: "all" | "chat";
       chat?: ChatMeta[] | undefined;
+      chatMissing?: string[] | undefined;
+      chatRefs?: true;
       m: string;
       key: string;
       stream?: Stream;

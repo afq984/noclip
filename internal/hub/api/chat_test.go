@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -82,5 +83,40 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 	}
 	if got := get(); got.Code != 403 {
 		t.Fatal("revoked token downloaded the blob")
+	}
+}
+
+func TestConversationChatMetadataFitsFiftySlots(t *testing.T) {
+	cards := make([]chatMeta, 50)
+	for i := range cards {
+		cards[i] = chatMeta{
+			Msg: fmt.Sprintf("msg_%016d", i), Dir: "in", At: 1800000000000, State: "read",
+			ReplyTo: "msg_abcdefghijklmnop", AutoReply: true,
+			Slot:        &agentwire.LastText{Key: "claude/fixture", Event: fmt.Sprintf("%d:0", i)},
+			Attachments: []attachment{{Name: "fixture.log", URL: "/v1/blob/fixture"}},
+		}
+	}
+	page := map[string]json.RawMessage{"events": json.RawMessage(`["` + strings.Repeat("a", (60<<10)-15) + `"]`)}
+	if extra := fitPageChat(page, cards); len(extra) > 0 {
+		t.Fatalf("50 slots should fit with inline refs, got %d extra", len(extra))
+	}
+	full, _ := json.Marshal(page)
+	if len(full) > 64<<10 {
+		t.Fatalf("frame exceeds its limit: %d bytes", len(full))
+	}
+	meta := get[[]chatMeta](page, "chat")
+	missing := get[[]string](page, "chatMissing")
+	if len(meta) == 0 || len(missing) == 0 || len(meta)+len(missing) != len(cards) {
+		t.Fatalf("%d metadata rows + %d refs, want 50 slots", len(meta), len(missing))
+	}
+	for i, row := range meta {
+		if len(row.Attachments) != 0 || row.Msg != cards[i].Msg {
+			t.Fatalf("metadata was not trimmed in order: %+v", row)
+		}
+	}
+	for i, msg := range missing {
+		if msg != cards[len(meta)+i].Msg {
+			t.Fatalf("unexpected trailing reference %q", msg)
+		}
 	}
 }

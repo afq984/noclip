@@ -37,6 +37,11 @@ function mergeChatMeta(a: Page["chat"], b: Page["chat"]): Page["chat"] {
   if (!b?.length) return a;
   return [...new Map([...a, ...b].map((m) => [m.msg, m])).values()];
 }
+function mergeChatRefs(a?: string[], b?: string[]): string[] | undefined {
+  if (!a?.length) return b;
+  if (!b?.length) return a;
+  return [...new Set([...a, ...b])];
+}
 export function lastPrompt(
   events: TranscriptEvent[],
   previousPrompt?: EventID,
@@ -476,6 +481,9 @@ export class HubStore extends HubState {
             ? m.events
             : mergeEvents(previous?.events ?? [], m.events),
           chat: replace ? m.chat : mergeChatMeta(previous?.chat, m.chat),
+          chatMissing: replace
+            ? m.chatMissing
+            : mergeChatRefs(previous?.chatMissing, m.chatMissing),
         };
         this.pages = new Map(this.pages).set(id, page);
         void this.storage.set(`page:${id}`, page);
@@ -504,9 +512,10 @@ export class HubStore extends HubState {
             ...page,
             stream: m.stream ?? page.stream,
             events: mergeEvents(page.events, m.events),
-            cursor: m.cursor,
+            cursor: m.chatRefs ? page.cursor : m.cursor,
             agents: { ...page.agents, ...m.agents },
             chat: mergeChatMeta(page.chat, m.chat),
+            chatMissing: mergeChatRefs(page.chatMissing, m.chatMissing),
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);

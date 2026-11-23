@@ -112,7 +112,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		params["envelopeBytes"] = envelope
 	} else {
 		if x.s.Chat != nil {
-			envelope += 4 << 10
+			envelope += pageChatBudget
 		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
@@ -148,8 +148,11 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		page["re"], _ = json.Marshal(id)
 	}
 	var chatIDs []string
+	var extraRefs []string
 	if t == "conv.page" || t == "conv.events" {
-		for _, m := range x.pageChat(m, key, page) {
+		msgs, missing := x.pageChat(m, key, page)
+		extraRefs = missing
+		for _, m := range msgs {
 			if m.Dir == "out" {
 				chatIDs = append(chatIDs, m.Msg)
 			}
@@ -166,6 +169,14 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		return false
 	}
 	x.out.push(page, 2)
+	for len(extraRefs) > 0 {
+		n := min(pageChatRefBatch, len(extraRefs))
+		// Keep exceptional metadata overflow on the same ordered stream.
+		x.out.push(map[string]any{"t": "conv.events", "m": m, "key": key,
+			"cursor": page["cursor"], "filter": get[string](page, "filter"),
+			"events": []any{}, "chatMissing": extraRefs[:n], "chatRefs": true}, 2)
+		extraRefs = extraRefs[n:]
+	}
 	if x.s.Chat != nil {
 		x.s.Chat.MarkSlots(chatIDs)
 	}
@@ -201,7 +212,7 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
 		if x.s.Chat != nil {
-			envelope += 4 << 10
+			envelope += pageChatBudget
 		}
 		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		if len(filters) > 0 && filters[0] != "" {

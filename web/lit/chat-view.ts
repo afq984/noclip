@@ -484,7 +484,13 @@ export function transcriptChats(
     slots.attached.add(msg);
     slots.cards.set(id, [...(slots.cards.get(id) ?? []), msg]);
   };
-  const known = new Map(model.page?.chat?.map((m) => [m.msg, m]) ?? []);
+  const known = new Map<string, Pick<ChatMessage, "msg" | "dir" | "slot">>(
+    model.page?.chat?.map((m) => [m.msg, m]),
+  );
+  for (const id of model.page?.chatMissing ?? []) {
+    const row = model.chat.messages.get(id);
+    if (row) known.set(id, row);
+  }
   for (const event of events) {
     if (event.kind !== "result" || !event.channel) continue;
     const call = calls.get(event.callId);

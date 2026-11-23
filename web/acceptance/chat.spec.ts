@@ -271,11 +271,12 @@ for (const [kind, positions] of [
     await open(page);
     const { events, messages } = slotCapture[kind];
     await page.evaluate(
-      ({ events, messages }) =>
-        window.__mockHub!.replayChatTranscript(events, messages),
+      ({ events, messages, metadata }) =>
+        window.__mockHub!.replayChatTranscript(events, messages, metadata),
       {
         events: events as TranscriptEvent[],
         messages: messages as ChatMessage[],
+        metadata: kind === "codex" ? 2 : undefined,
       },
     );
     const cards = page

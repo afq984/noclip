@@ -166,11 +166,12 @@ export class MockHub {
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[]) {
+  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata = messages.length) {
     const page = this.pages.get("local/claude/builder");
     if (!page) throw new Error("Chat fixture is missing");
     page.events = events;
-    page.chat = messages.map(chatMeta);
+    page.chat = messages.slice(0, metadata).map(chatMeta);
+    page.chatMissing = messages.slice(metadata).map((row) => row.msg);
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
     this.resetPage("local", "claude/builder");
@@ -1297,7 +1298,7 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 export interface MockControl {
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[]): void;
+  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string): void;
   resetPage(m: string, key: string): void;
@@ -1377,7 +1378,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
-    replayChatTranscript: (events, messages) => hub.replayChatTranscript(events, messages),
+    replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text) => {
       hub.append(m, key, text);

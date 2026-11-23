@@ -298,7 +298,10 @@ export class ChatModel {
     ]);
   }
   syncPage(page: Page) {
-    this.ensure(page.chat?.map((m) => m.msg) ?? []);
+    this.ensure([
+      ...(page.chat?.map((m) => m.msg) ?? []),
+      ...(page.chatMissing ?? []),
+    ]);
     if (page.liveness.state === "missing" && this.filter === "chat")
       void this.loadHistory(page.key);
   }

@@ -453,9 +453,12 @@ type chatMeta struct {
 	Attachments []attachment        `json:"attachments,omitempty"`
 }
 
-func (x *connection) pageChat(machine, key string, page map[string]json.RawMessage) []channel.Message {
+const pageChatBudget = 4 << 10
+const pageChatRefBatch = 50
+
+func (x *connection) pageChat(machine, key string, page map[string]json.RawMessage) ([]channel.Message, []string) {
 	if x.s.Chat == nil || page["events"] == nil {
-		return nil
+		return nil, nil
 	}
 	events := get[[]struct {
 		Channel *struct {
@@ -485,21 +488,64 @@ func (x *connection) pageChat(machine, key string, page map[string]json.RawMessa
 	}
 	msgs, err := x.s.Chat.Chat().Slots(x.ctx, machine, term, key, start.Off, cursor.Off, ids)
 	if err != nil || len(msgs) == 0 {
-		return nil
+		return nil, nil
 	}
 	meta := make([]chatMeta, 0, len(msgs))
 	for _, m := range msgs {
 		meta = append(meta, chatMeta{m.Msg, m.Dir, m.CreatedAt, m.Delivery.State, m.ReplyTo, m.AutoReply, m.Slot, m.Deleted, x.attachments(m.Attachments)})
 	}
+	return msgs, fitPageChat(page, meta)
+}
+
+func fitPageChat(page map[string]json.RawMessage, meta []chatMeta) []string {
+	const chatField = len(`,"chat":`)
 	raw, _ := json.Marshal(meta)
-	if len(raw) > 4<<10 {
-		for i := range meta {
-			meta[i].Attachments = nil
-		}
-		raw, _ = json.Marshal(meta)
+	if len(raw)+chatField <= pageChatBudget {
+		page["chat"] = raw
+		return nil
 	}
-	page["chat"] = raw
-	return msgs
+	sizes := make([]int, 0, len(meta))
+	size := chatField + 2
+	for i := range meta {
+		meta[i].Attachments = nil
+		row, _ := json.Marshal(meta[i])
+		sizes = append(sizes, len(row))
+		size += len(row)
+		if i != 0 {
+			size++
+		}
+	}
+	n, refsSize := len(meta), 0
+	for size+refsSize > pageChatBudget {
+		n--
+		size -= sizes[n]
+		if n != 0 {
+			size--
+		} else {
+			size = 0
+		}
+		if dropped := len(meta) - n; dropped <= pageChatRefBatch {
+			// Message IDs are ASCII with a fixed format.
+			if dropped == 1 {
+				refsSize = len(`,"chatMissing":[]`) + len(meta[n].Msg) + 2
+			} else {
+				refsSize += len(meta[n].Msg) + 3
+			}
+		}
+	}
+	if n > 0 {
+		page["chat"], _ = json.Marshal(meta[:n])
+	}
+	if n == len(meta) {
+		return nil
+	}
+	missing := make([]string, 0, len(meta)-n)
+	for _, row := range meta[n:] {
+		missing = append(missing, row.Msg)
+	}
+	inline := min(pageChatRefBatch, len(missing))
+	page["chatMissing"], _ = json.Marshal(missing[:inline])
+	return missing[inline:]
 }
 
 func (s *Server) agentForConversation(machine, key string) hub.Agent {
