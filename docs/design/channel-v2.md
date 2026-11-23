@@ -900,7 +900,7 @@ formats (`internal/hub/blob`, standard library only).
 keeping decode and re-encode. That is simpler and safer as one design:
 - the hub never decodes pixel data, so no image can exhaust its memory, and no image library is
   needed;
-- quality, ICC colour profiles and animation are kept;
+- quality, validated ICC colour profiles and animation are kept;
 - the stored sha that the coordinator checks is stable.
 
 *What keeps it safe:*
@@ -918,16 +918,27 @@ keeping decode and re-encode. That is simpler and safer as one design:
 
 | Format | Kept | Dropped | Validated |
 |---|---|---|---|
-| JPEG | SOI; APP0 `JFIF`/`JFXX`; APP2 `ICC_PROFILE`; APP14 `Adobe`; DQT, DHT, DRI; one SOF0, SOF1 or SOF2; SOS with its entropy-coded data and RSTn; EOI | APP1 (EXIF, XMP, extended XMP); other APP2 (MPF, FlashPix); APP3–APP13 (Photoshop and IPTC); APP15; COM; everything after EOI (MPF images, appended data) | every segment length; one SOF, 1, 3 or 4 components; other SOF types refused; markers in entropy data found by `FF` not followed by `00` or RSTn; ICC chunk numbering |
-| PNG | IHDR, PLTE, IDAT, IEND, tRNS, gAMA, cHRM, sRGB, iCCP, sBIT, bKGD, pHYs; APNG acTL, fcTL, fdAT | tEXt, zTXt, iTXt, eXIf, tIME, every other chunk; anything after IEND | signature; CRCs; IHDR first, IEND last; contiguous IDAT; acTL before the first IDAT, fcTL sequence numbers, frame count equal to acTL's, frames inside the canvas |
+| JPEG | SOI; APP0 `JFIF` with the thumbnail removed; validated APP2 `ICC_PROFILE`; APP14 `Adobe`; DQT, DHT, DRI; one SOF0, SOF1 or SOF2; SOS with its entropy-coded data and RSTn; EOI | APP0 `JFXX`; APP1 (EXIF, XMP, extended XMP); invalid ICC profiles and other APP2 (MPF, FlashPix); APP3–APP13 (Photoshop and IPTC); APP15; COM; everything after EOI (MPF images, appended data) | every segment length; one SOF, 1, 3 or 4 components; other SOF types refused; markers in entropy data found by `FF` not followed by `00` or RSTn; ICC chunk numbering |
+| PNG | IHDR, PLTE, IDAT, IEND, tRNS, gAMA, cHRM, sRGB, validated iCCP, sBIT, bKGD, pHYs; APNG acTL, fcTL, fdAT | tEXt, zTXt, iTXt, eXIf, tIME, every other chunk; anything after IEND | signature; CRCs; IHDR first, IEND last; contiguous IDAT; acTL before the first IDAT, fcTL sequence numbers, frame count equal to acTL's, frames inside the canvas |
 | GIF | header and logical screen descriptor, colour tables, image descriptors with their data, graphic control extensions, the `NETSCAPE2.0` and `ANIMEXTS1.0` loop extensions, the trailer | comment and plain-text extensions; every other application extension (XMP, ICC); anything after the trailer | sub-block structure; frames inside the canvas |
-| WebP | `RIFF`/`WEBP`; `VP8 ` or `VP8L` alone; or `VP8X`, `ICCP`, `ANIM`, `ANMF` (with its `ALPH`, `VP8 `, `VP8L`), `ALPH` with `VP8 `, or `VP8L` | `EXIF`, `XMP `, and every unknown chunk, also inside `ANMF` | RIFF size equal to the file; chunk sizes and padding; chunk order; `VP8X` flags agreeing with the chunks present; the `VP8 `/`VP8L` header dimensions; frames inside the canvas |
+| WebP | `RIFF`/`WEBP`; `VP8 ` or `VP8L` alone; or `VP8X`, validated `ICCP`, `ANIM`, `ANMF` (with its `ALPH`, `VP8 `, `VP8L`), `ALPH` with `VP8 `, or `VP8L` | `EXIF`, `XMP `, and every unknown chunk, also inside `ANMF` | RIFF size equal to the file; chunk sizes and padding; chunk order; `VP8X` flags agreeing with the chunks present; the `VP8 `/`VP8L` header dimensions; frames inside the canvas |
+
+**ICC profiles:** Assemble JPEG APP2 segments by index. In all formats, keep a profile only when
+its assembled size is at most 1 MiB, its header size equals the assembled length, `acsp` is at
+offset 36, and the tag table and tag data fit inside the profile. For PNG `iCCP`, the profile name
+is 1–79 printable Latin-1 characters, the compression method is 0, and inflation is bounded to
+1 MiB. Invalid profiles are dropped without rejecting the image. Text inside valid ICC tags is
+accepted as colour data.
 
 **Fixes after stripping:**
+- **JPEG thumbnails:** Set both JFIF thumbnail dimensions to zero, remove the thumbnail bytes and
+  rewrite the segment length. Drop all JFXX segments.
+
 - **JPEG orientation:** when the source EXIF had an orientation of 2–8, the hub writes a fresh APP1
   holding only that tag (a 32-byte EXIF payload built by the hub, with nothing copied from the
   source), so photos stay upright.
-- **WebP:** the hub clears the `VP8X` EXIF (0x08) and XMP (0x04) flags and recomputes the RIFF size.
+- **WebP:** the hub clears the `VP8X` EXIF (0x08) and XMP (0x04) flags, clears the ICC flag
+  (0x20) for a dropped profile, and recomputes the RIFF size.
   A simple `VP8 ` or `VP8L` file has no metadata and passes unchanged after validation.
 
 **Tests:** fuzz targets assert that every output re-parses under the same rules and holds no dropped
