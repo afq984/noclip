@@ -235,6 +235,14 @@ test("offline chat has a cancellable Hold and sends remaining cards on reconnect
   const log = page.getByTestId("transcript");
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(page.getByTestId("connection-state")).toBeVisible();
+  expect(
+    await page.getByTestId("filter-all").evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(
+        document.elementFromPoint(x + width / 2, y + height / 2),
+      );
+    }),
+  ).toBe(true);
   const field = page.getByTestId("composer-input"),
     send = page.getByTestId("composer-send");
   await field.fill("Cancel this held message");

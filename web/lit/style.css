@@ -533,6 +533,9 @@ kbd {
 .strip .btn-quiet {
   min-height: var(--target);
 }
+.filter-bar + .strip {
+  top: calc(var(--header-h) + var(--filter-target) + 1px);
+}
 
 /* ---------- transcript ---------- */
 .transcript {
@@ -2564,6 +2567,9 @@ details > summary.step + .step-body {
   font-weight: var(--weight-medium);
 }
 
+.conv-pane {
+  --filter-target: var(--target);
+}
 .filter-bar {
   flex: none;
   padding: 0 var(--space-4);
@@ -2582,7 +2588,7 @@ details > summary.step + .step-body {
   justify-content: center;
   gap: var(--space-1);
   min-width: 64px;
-  min-height: var(--target);
+  min-height: var(--filter-target);
   padding: 2px var(--space-3) 0;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -2608,8 +2614,8 @@ details > summary.step + .step-body {
   vertical-align: 0;
 }
 @media (pointer: fine) {
-  .filter-tabs button {
-    min-height: 36px;
+  .conv-pane {
+    --filter-target: 36px;
   }
 }
 /* Chat filter: "Show in context" sits at the right of each message's head row (44 px target, no extra height) */
