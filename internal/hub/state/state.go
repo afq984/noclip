@@ -76,6 +76,9 @@ func New(s *store.Store) *Registry {
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
+	for i, a := range d.Upsert {
+		d.Upsert[i] = chatLine(a)
+	}
 	r.v++
 	d.T = "agents.delta"
 	d.Epoch = r.Epoch
@@ -431,7 +434,7 @@ func (r *Registry) SetQueued(m, t string, n int) {
 	}
 	a.Queued = n
 	r.agents[k] = a
-	r.publish(Delta{Upsert: []hub.Agent{chatLine(a)}})
+	r.publish(Delta{Upsert: []hub.Agent{a}})
 }
 func (r *Registry) Answered(m, t, dialog, by, label string, typed ...bool) {
 	r.mu.Lock()
@@ -567,7 +570,7 @@ func (r *Registry) emitAgent(a hub.Agent, urgent bool) {
 	if urgent || time.Since(r.lastMetadata[k]) >= time.Second {
 		delete(r.pending, k)
 		r.lastMetadata[k] = time.Now()
-		r.publish(Delta{Upsert: []hub.Agent{chatLine(a)}})
+		r.publish(Delta{Upsert: []hub.Agent{a}})
 	} else {
 		r.pending[k] = true
 	}

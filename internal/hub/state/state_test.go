@@ -348,3 +348,34 @@ func TestManagedDurabilityPaneReuseAndCleanup(t *testing.T) {
 		t.Fatal("expired mark reapplied")
 	}
 }
+
+func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
+	ctx := t.Context()
+	r := state.New(hubtest.Store(t))
+	ref := hub.AgentRef{M: "local", Term: "t"}
+	r.Machine(hub.Machine{M: ref.M, State: "up"})
+	a := hub.Agent{M: ref.M, Term: ref.Term, Kind: "claude", Status: "working",
+		Line2: json.RawMessage(`{"src":"step","text":"running"}`)}
+	if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+		t.Fatal(err)
+	}
+	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, nil, "new preview")
+	baseline := r.Catchup("", 0)[0].(state.Snapshot).V
+	r.Answered(ref.M, ref.Term, "dialog", "Phone", "Yes")
+	r.SetApprovalHold(ref.M, ref.Term, true)
+	if err := r.Manage(ctx, ref, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.Machine(hub.Machine{M: ref.M, State: "down"})
+	deltas := r.Catchup(r.Epoch, baseline)
+	if len(deltas) != 4 {
+		t.Fatalf("got %d updates, want 4", len(deltas))
+	}
+	for _, d := range deltas {
+		up := d.(state.Delta).Upsert
+		if len(up) != 1 || !strings.Contains(string(up[0].Line2), `"src":"chat"`) ||
+			!strings.Contains(string(up[0].Line2), "new preview") {
+			t.Fatalf("chat preview missing from update: %+v", up)
+		}
+	}
+}
