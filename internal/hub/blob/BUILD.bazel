@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "blob",
+    srcs = [
+        "blob.go",
+        "gif.go",
+        "jpeg.go",
+        "png.go",
+        "webp.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/hub/blob",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "blob_test",
+    srcs = ["blob_test.go"],
+    embed = [":blob"],
+)
