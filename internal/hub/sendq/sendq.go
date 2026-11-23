@@ -435,6 +435,7 @@ func (q *Queue) Submit(ctx context.Context, device string, r Request) (Send, err
 	return q.Query(ctx, device, r.RID)
 }
 func (q *Queue) transition(ctx context.Context, s Send, to string, result coordapi.SendResult, completion int64) error {
+	recoverObserve := false
 	e := q.Store.Tx(ctx, func(c *sql.Conn) error {
 		v, e := store.Version(ctx, c)
 		if e != nil {
@@ -470,6 +471,7 @@ func (q *Queue) transition(ctx context.Context, s Send, to string, result coorda
 		}
 		if s.Kind == "ask" && to == "done" && (result.Outcome == "delivered" || result.Outcome == "unconfirmed" || result.Outcome == "unknown") {
 			_, e = c.ExecContext(ctx, "UPDATE asks SET spent_by=? WHERE id=? AND spent_by IS NULL", s.ID, str(s.Aim, "dialog"))
+			recoverObserve = result.Outcome == "unconfirmed" || result.Outcome == "unknown"
 		}
 		if e == nil && (to == "queued" || s.State == "queued") {
 			rows, err := c.QueryContext(ctx, "SELECT id FROM sends WHERE machine=? AND terminal=? AND state='queued' AND id<>? ORDER BY accepted_at,id", s.M, s.Term, s.ID)
@@ -504,6 +506,12 @@ func (q *Queue) transition(ctx context.Context, s Send, to string, result coorda
 		return e
 	})
 	if e == nil {
+		if recoverObserve {
+			ref := hub.AgentRef{M: s.M, Term: s.Term}
+			if err := q.State.RecoverObserve(ctx, ref, str(s.Aim, "dialog")); err != nil {
+				return err
+			}
+		}
 		q.signal()
 		q.publishQueued(s.M, s.Term)
 		if to == "done" {

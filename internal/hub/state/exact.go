@@ -22,6 +22,7 @@ type exactEpisode struct {
 	hookEpisode bool
 	claimed     *hub.Dialog
 	conflicted  bool
+	recovered   bool
 	open        agentwire.AskOpen
 	id          string
 	at          int64
@@ -48,7 +49,7 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ep := range r.exact {
-		if ep.id != dialog || ep.conflicted || ep.open.Clipped || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
+		if ep.id != dialog || ep.conflicted || ep.recovered || ep.open.Clipped || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
 		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: displayQuestions(ep.open.Questions)}
@@ -595,7 +596,7 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		if screen != nil && ep.claimed == nil {
 			ep.claimed = screen
 		}
-		if ep.conflicted {
+		if ep.conflicted || ep.recovered {
 			return true, nil
 		}
 	}
@@ -650,10 +651,16 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 	if ep.screen != nil {
 		if matches(*a, screen, r.screenSubject[k], ep.open) {
 			var spent bool
-			if err := c.QueryRowContext(ctx, "SELECT spent_by IS NOT NULL FROM asks WHERE id=?", ep.id).Scan(&spent); err != nil {
+			var outcome string
+			if err := c.QueryRowContext(ctx, `SELECT a.spent_by IS NOT NULL,COALESCE(s.outcome,'')
+				FROM asks a LEFT JOIN sends s ON s.id=a.spent_by WHERE a.id=?`, ep.id).Scan(&spent, &outcome); err != nil {
 				return false, err
 			}
 			if spent {
+				if outcome == "unconfirmed" || outcome == "unknown" {
+					ep.recovered = true
+					return true, nil
+				}
 				a.Ask, a.Status = nil, "working"
 				return false, nil
 			}
@@ -673,12 +680,39 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 	return true, nil
 }
 
+// RecoverObserve keeps a still-visible terminal dialog answerable after its
+// exact send became uncertain. Recording a new screen Ask preserves the spent
+// binding and prevents a retry from reusing it.
+func (r *Registry) RecoverObserve(ctx context.Context, ref hub.AgentRef, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(ref.M, ref.Term)
+	ep, a := r.exact[k], r.agents[k]
+	if ep == nil || ep.id != id || ep.until != 0 || ep.recovered || a.Stale || a.Ask == nil || a.Ask.ID != id ||
+		r.rawStatus[k] != "blocked" || !sameDialog(ep.claimed, r.screen[k]) {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	previous := a.Ask
+	a.Ask = r.screen[k]
+	if err := r.Store.Tx(ctx, func(c *sql.Conn) error {
+		return r.recordScreenAsk(ctx, c, k, &a, previous, now)
+	}); err != nil {
+		return err
+	}
+	ep.recovered = true
+	a.Since = a.Ask.OpenedAt
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+	return nil
+}
+
 func (r *Registry) ObserveOption(ref hub.AgentRef, id, semantic string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := key(ref.M, ref.Term)
 	ep := r.exact[k]
-	if ep == nil || ep.id != id || ep.screen == nil || ep.conflicted {
+	if ep == nil || ep.id != id || ep.screen == nil || ep.conflicted || ep.recovered {
 		return "", errors.New("screen episode missing")
 	}
 	role := "reject"

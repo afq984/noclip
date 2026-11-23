@@ -233,35 +233,9 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			return err
 		}
 		if recordScreen && a.Status == "blocked" {
-			if a.Ask == nil {
-				a.Ask = &hub.Dialog{Kind: "unknown", Options: []hub.Option{}}
+			if err := r.recordScreenAsk(ctx, c, k, &a, old.Ask, now); err != nil {
+				return err
 			}
-			d := *a.Ask
-			a.Ask = &d
-			var id string
-			var opened int64
-			e := c.QueryRowContext(ctx, "SELECT id,opened_at FROM asks WHERE machine=? AND terminal=? AND block_seq=? AND dialog_hash=? AND closed_at IS NULL AND spent_by IS NULL", a.M, a.Term, a.StateSeq, a.Ask.Hash).Scan(&id, &opened)
-			if e != nil && e != sql.ErrNoRows {
-				return e
-			}
-			if e == sql.ErrNoRows {
-				id = hub.ID("dlg_", 10)
-				opened = now
-			}
-			if _, e = c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>? AND id<>?", now, a.M, a.Term, id, pendingExactID(r.exact[k])); e != nil {
-				return e
-			}
-			if _, e = c.ExecContext(ctx, "INSERT OR IGNORE INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)", id, a.M, a.Term, convKey(a), a.StateSeq, a.Ask.Hash, a.Ask.Kind, opened, a.Ask.CallID); e != nil {
-				return e
-			}
-			a.Ask.ID = id
-			a.Ask.OpenedAt = opened
-			a.Ask.AsOf = now
-			a.Ask.Source = "screen"
-			if old.Ask != nil && old.Ask.ID == id && old.Ask.State == "fallback" {
-				a.Ask.State, a.Ask.Prev = old.Ask.State, old.Ask.Prev
-			}
-			r.screen[k] = a.Ask
 		} else if recordScreen {
 			delete(r.screen, k)
 			a.Ask = nil
@@ -290,6 +264,39 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	}
 	return nil
 }
+func (r *Registry) recordScreenAsk(ctx context.Context, c *sql.Conn, k string, a *hub.Agent, previous *hub.Dialog, now int64) error {
+	if a.Ask == nil {
+		a.Ask = &hub.Dialog{Kind: "unknown", Options: []hub.Option{}}
+	}
+	d := *a.Ask
+	a.Ask = &d
+	var id string
+	var opened int64
+	e := c.QueryRowContext(ctx, "SELECT id,opened_at FROM asks WHERE machine=? AND terminal=? AND block_seq=? AND dialog_hash=? AND closed_at IS NULL AND spent_by IS NULL", a.M, a.Term, a.StateSeq, a.Ask.Hash).Scan(&id, &opened)
+	if e != nil && e != sql.ErrNoRows {
+		return e
+	}
+	if e == sql.ErrNoRows {
+		id = hub.ID("dlg_", 10)
+		opened = now
+	}
+	if _, e = c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>? AND id<>?", now, a.M, a.Term, id, pendingExactID(r.exact[k])); e != nil {
+		return e
+	}
+	if _, e = c.ExecContext(ctx, "INSERT OR IGNORE INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)", id, a.M, a.Term, convKey(*a), a.StateSeq, a.Ask.Hash, a.Ask.Kind, opened, a.Ask.CallID); e != nil {
+		return e
+	}
+	a.Ask.ID = id
+	a.Ask.OpenedAt = opened
+	a.Ask.AsOf = now
+	a.Ask.Source = "screen"
+	if previous != nil && previous.ID == id && previous.State == "fallback" {
+		a.Ask.State, a.Ask.Prev = previous.State, previous.Prev
+	}
+	r.screen[k] = a.Ask
+	return nil
+}
+
 func convKey(a hub.Agent) any {
 	if a.Conv == nil {
 		return nil

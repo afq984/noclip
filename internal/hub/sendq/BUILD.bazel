@@ -24,6 +24,7 @@ go_library(
 go_test(
     name = "sendq_test",
     srcs = [
+        "exact_test.go",
         "sendq_test.go",
         "verification_e2e_test.go",
         "verification_test.go",
@@ -32,6 +33,7 @@ go_test(
     env = {"NOCLIP_COORD_BIN": "$(rootpath //cmd/coord:coord)"},  # keep
     deps = [
         ":sendq",
+        "//internal/agentwire",
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/hubtest",
