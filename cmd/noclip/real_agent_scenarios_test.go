@@ -346,19 +346,29 @@ func TestRealAgentStop(t *testing.T) {
 func phonePromptByKey(t *testing.T, p *phone, key string) string {
 	t.Helper()
 	delete(p.last, "conv.page")
+	delete(p.last, "conv.events")
 	p.send(t, map[string]any{"t": "conv.open", "m": "local", "key": key})
-	p.until(t, func() bool { return p.last["conv.page"] != nil })
 	last := ""
-	for _, e := range value[[]transcript.Event](p.last["conv.page"], "events") {
-		if e.User != nil && e.User.Source == "prompt" {
-			last = e.ID.String()
+	p.until(t, func() bool {
+		page := p.last["conv.page"]
+		if value[string](page, "key") != key {
+			return false
 		}
-	}
-	if last == "" {
-		t.Fatal("phone must see real prompt")
-	}
+		for _, update := range []map[string]json.RawMessage{page, p.last["conv.events"]} {
+			if value[string](update, "key") != key {
+				continue
+			}
+			for _, e := range value[[]transcript.Event](update, "events") {
+				if e.User != nil && e.User.Source == "prompt" {
+					last = e.ID.String()
+				}
+			}
+		}
+		return last != ""
+	})
 	return last
 }
+
 func TestRealAgentQueuedSend(t *testing.T) {
 	if !scenarioStart(t) {
 		return

@@ -921,7 +921,10 @@ func mixedOwnerCompaction(t *testing.T) {
 	realWait(t, "initial Claude turn stopped", func() bool { return traced("Stop", "ok", pid) })
 	p := f.phone(t)
 	agentKey := "local/" + f.builder.Terminal
-	p.until(t, func() bool { return p.agents[agentKey].Conv != nil })
+	p.until(t, func() bool {
+		conv := p.agents[agentKey].Conv
+		return conv != nil && conv.Liveness == "live"
+	})
 	key := p.agents[agentKey].Conv.Key
 	last := phonePromptByKey(t, p, key)
 	sid, ok := strings.CutPrefix(key, "claude/")
