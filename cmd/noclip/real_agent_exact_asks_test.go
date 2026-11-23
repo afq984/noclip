@@ -1,0 +1,708 @@
+package main
+
+import (
+	"bufio"
+	"crypto/ecdh"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/claude"
+)
+
+const exactOrigin = "http://127.0.0.1:4260"
+const exactPrompt = "Run the approval fixture"
+const exactSentinel = "approved-by-fixture"
+
+func TestRealExactAsks(t *testing.T) {
+	scenarios := []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"A1", exactObserveClaude},
+		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
+		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
+		{"A2/device-release", func(t *testing.T) { exactHoldClaude(t, "device") }},
+		{"A2/admin-release", func(t *testing.T) { exactHoldClaude(t, "admin") }},
+		{"A2/timeout", func(t *testing.T) { exactHoldClaude(t, "timeout") }},
+		{"A2/hub-killed", func(t *testing.T) { exactHoldClaude(t, "killed") }},
+		{"A3/device-first", func(t *testing.T) { exactQuestionScenario(t, "device") }},
+		{"A3/terminal-first", func(t *testing.T) { exactQuestionScenario(t, "terminal") }},
+		{"A3/terminal-before-status", func(t *testing.T) { exactQuestionScenario(t, "early") }},
+		{"A6", exactHubStopped},
+		{"A7", exactTwoPushes},
+	}
+	for _, tool := range []struct{ name, wire string }{{"edit", "Edit"}, {"write", "Write"}, {"webfetch", "WebFetch"}, {"mcp", "mcp__fixture__fixture"}} {
+		for _, hold := range []bool{false, true} {
+			mode := "observe"
+			if hold {
+				mode = "hold"
+			}
+			scenarios = append(scenarios, struct {
+				name string
+				run  func(*testing.T)
+			}{"A5/" + tool.name + "_" + mode, func(t *testing.T) { exactOther(t, tool.wire, hold) }})
+		}
+	}
+	for _, tool := range []string{"exec", "patch"} {
+		for _, hold := range []bool{false, true} {
+			for _, answer := range []string{"allow", "deny"} {
+				mode := "observe"
+				if hold {
+					mode = "hold"
+				}
+				scenarios = append(scenarios, struct {
+					name string
+					run  func(*testing.T)
+				}{"A4/" + tool + "/" + mode + "/" + answer, func(t *testing.T) { exactCodex(t, tool, answer, hold) }})
+			}
+		}
+	}
+	slots := make(chan struct{}, 3)
+	for _, group := range []string{"A1", "A2", "A3", "A4", "A5", "A6", "A7"} {
+		t.Run(group, func(t *testing.T) {
+			if os.Getenv("NOCLIP_REALAGENT_INSIDE") != "1" {
+				t.Parallel()
+				slots <- struct{}{}
+				defer func() { <-slots }()
+			}
+			for _, scenario := range scenarios {
+				name, test, nested := strings.Cut(scenario.name, "/")
+				if name != group {
+					continue
+				}
+				run := func(t *testing.T) {
+					agent := "claude"
+					if name == "A4" {
+						agent = "both"
+					}
+					if realAgentNamespace(t, agent) {
+						return
+					}
+					start := time.Now()
+					t.Cleanup(func() { t.Logf("scenario runtime: %s", time.Since(start)) })
+					scenario.run(t)
+				}
+				if nested {
+					t.Run(strings.ReplaceAll(test, "/", "_"), run)
+				} else {
+					run(t)
+				}
+			}
+		})
+	}
+}
+
+func approvalFixture(t *testing.T, opts string) *channelFixture {
+	t.Helper()
+	f := newChannelFixtureIn(t, false, "/home")
+	cfg, err := os.ReadFile(f.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.conf, []byte(fmt.Sprintf("public_url = %q\n%s\n%s", exactOrigin, cfg, opts)), 0600)
+	return f
+}
+
+func approvalPhone(t *testing.T, f *channelFixture) *phone {
+	t.Helper()
+	info, err := admin.Call(t.Context(), f.adminSocket, admin.Request{Method: "doctor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := admin.Call(t.Context(), f.adminSocket, admin.Request{Method: "pair"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct{ Listen string }
+	var p struct{ Code string }
+	_ = json.Unmarshal(info, &d)
+	_ = json.Unmarshal(pair, &p)
+	return connectPhone(t, "http://"+d.Listen, exactOrigin, p.Code, http.DefaultClient, nil)
+}
+
+func approvalActor(t *testing.T, f *channelFixture, stub http.Handler, hold bool, flags ...string) *phone {
+	t.Helper()
+	f.startHub(t, false)
+	if len(flags) == 0 {
+		flags = []string{"--permission-mode", "default"}
+	}
+	f.launch(t, "planner", stub, flags...)
+	p := approvalPhone(t, f)
+	p.until(t, func() bool { return p.agents["local/"+f.planner.Terminal].Kind == "claude" })
+	if hold {
+		setApprovalHold(t, f, p, f.planner)
+	}
+	return p
+}
+
+func setApprovalHold(t *testing.T, f *channelFixture, p *phone, m *testherdr.Machine) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	realWait(t, "attributed approval settings session", func() bool {
+		var count int
+		return db.QueryRow("SELECT COUNT(*) FROM channel_sessions WHERE principal=?", "agent:local/"+m.Terminal).Scan(&count) == nil && count == 1
+	})
+	p.send(t, map[string]any{"t": "approvals.set", "m": "local", "term": m.Terminal, "hold": true})
+	p.until(t, func() bool { return p.agents["local/"+m.Terminal].Approvals.Hold })
+}
+
+func waitApprovalAsk(t *testing.T, p *phone, m *testherdr.Machine, valid func(*hub.Dialog) bool) *hub.Dialog {
+	t.Helper()
+	p.until(t, func() bool {
+		a := p.agents["local/"+m.Terminal]
+		return a.Status == "blocked" && a.Ask != nil && valid(a.Ask)
+	})
+	return p.agents["local/"+m.Terminal].Ask
+}
+
+func sendApproval(t *testing.T, p *phone, m *testherdr.Machine, ask *hub.Dialog, rid string, payload map[string]any) map[string]json.RawMessage {
+	t.Helper()
+	aim := map[string]any{"dialog": ask.ID, "inputSha": ask.InputSHA}
+	if ask.Hold == nil {
+		aim["hash"] = ask.Hash
+	}
+	p.send(t, map[string]any{"t": "send", "rid": rid, "m": "local", "term": m.Terminal, "kind": "ask", "aim": aim, "payload": payload})
+	p.until(t, func() bool { return value[string](p.sends[rid], "state") == "done" })
+	result := p.sends[rid]
+	return result
+}
+
+func submitApproval(t *testing.T, p *phone, m *testherdr.Machine, ask *hub.Dialog, rid string, payload map[string]any, outcome, reason string) map[string]json.RawMessage {
+	t.Helper()
+	result := sendApproval(t, p, m, ask, rid, payload)
+	if value[string](result, "outcome") != outcome || value[string](result, "reason") != reason {
+		t.Fatalf("send outcome=%s reason=%s, want %s/%s", value[string](result, "outcome"), value[string](result, "reason"), outcome, reason)
+	}
+	return result
+}
+
+func assertApprovalKeys(t *testing.T, f *channelFixture) func(...string) {
+	t.Helper()
+	var mu sync.Mutex
+	var sent []string
+	f.expectedInputs = 1
+	f.observeKeys = func(keys []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		sent = append(sent, keys...)
+	}
+	return func(want ...string) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(sent, want) {
+			t.Fatalf("approval keys=%v, want %v", sent, want)
+		}
+	}
+}
+
+func bashApprovalDialog(t *testing.T, m *testherdr.Machine) {
+	t.Helper()
+	realWait(t, "normal Claude permission dialog", func() bool {
+		return strings.Contains(realScreen(m), "Do you want to proceed?")
+	})
+}
+
+func exactObserveClaude(t *testing.T) {
+	const command = "printf approved-by-fixture > approval.marker\ncat approval.marker\n# line 3\n# line 4\n# line 5\n# line 6\n# line 7\n# line 8\n# line 9\n# line 10\n# line 11\n# line 12"
+	f := approvalFixture(t, "")
+	keys := assertApprovalKeys(t, f)
+	stub := newScenarioStub(t, bashReply("toolu_exact", command), textReply("Approval completed."))
+	p := approvalActor(t, f, stub, false)
+	realPrompt(t, f.planner, exactPrompt)
+	bashApprovalDialog(t, f.planner)
+	f.planner.Report(t, "claude", "blocked")
+	ask := waitApprovalAsk(t, p, f.planner, func(d *hub.Dialog) bool { return d.Source == "hook" })
+	if ask.Hold != nil || ask.Tool.Name != "Bash" || !strings.HasPrefix(ask.ID, "dlg_") || strings.HasPrefix(ask.Hash, "h") ||
+		approvalInputString(ask, "command") != command {
+		t.Fatal("matched approval does not carry the exact 12-line input and screen identity")
+	}
+	// A ready menu lets the pinned CLI register its shortcuts after rendering.
+	time.Sleep(750 * time.Millisecond)
+	result := sendApproval(t, p, f.planner, ask, "observed-allow", map[string]any{"option": "allow"})
+	keys("1")
+	if outcome := value[string](result, "outcome"); outcome != "delivered" {
+		exactKeys(t, f.planner, "1")
+		executed := realAwait(500*time.Millisecond, func() bool { return len(stub.results()["toolu_exact"]) > 0 })
+		t.Logf("desk numeric shortcut executed the command=%t", executed)
+		if !executed {
+			exactKeys(t, f.planner, "Enter")
+			executed = realAwait(time.Second, func() bool { return len(stub.results()["toolu_exact"]) > 0 })
+			t.Logf("desk Enter executed the command=%t", executed)
+		}
+		t.Fatalf("observed approval outcome=%s", outcome)
+	}
+	realWait(t, "tool executed", func() bool { return strings.Contains(string(stub.results()["toolu_exact"]), exactSentinel) })
+}
+
+func exactHoldClaude(t *testing.T, mode string) {
+	opts := ""
+	if mode == "timeout" {
+		opts = "[approvals]\nhold_s = 5\n"
+	}
+	f := approvalFixture(t, opts)
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_hold", "printf "+exactSentinel+" > approval.marker && cat approval.marker"), textReply("Approval completed."))
+	p := approvalActor(t, f, stub, true)
+	var second *phone
+	if mode == "deny" {
+		second = approvalPhone(t, f)
+	}
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	switch mode {
+	case "keepalive":
+		timer := time.NewTimer(11 * time.Second)
+		<-timer.C
+		submitApproval(t, p, m, ask, "held-approved", map[string]any{"option": "allow"}, "delivered", "")
+		realWait(t, "tool executed", func() bool { return strings.Contains(string(stub.results()["toolu_hold"]), exactSentinel) })
+	case "deny":
+		stale := *ask
+		stale.InputSHA = strings.Repeat("0", 64)
+		submitApproval(t, p, m, &stale, "stale-binding", map[string]any{"option": "allow"}, "refused", "dialog_changed")
+		const reason = "Please use the local fixture database instead."
+		submitApproval(t, p, m, ask, "held-denied", map[string]any{"option": "deny", "reason": reason}, "delivered", "")
+		result := submitApproval(t, second, m, ask, "competing-device", map[string]any{"option": "allow"}, "refused", "dialog_gone")
+		if value[string](value[map[string]json.RawMessage](result, "detail"), "by") == "" {
+			t.Fatal("second device did not receive the winning device name")
+		}
+		realWait(t, "denial reason in tool result", func() bool { return approvalRejected(stub, "toolu_hold", reason) })
+		db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var cleared bool
+		var keys []byte
+		if err := db.QueryRow("SELECT text IS NULL,keys FROM sends WHERE rid='held-denied'").Scan(&cleared, &keys); err != nil || !cleared || strings.Contains(string(keys), reason) {
+			t.Fatalf("denial text not wiped: %v", err)
+		}
+	case "killed":
+		start := time.Now()
+		f.stopHub(t, true)
+		if !realAwait(20*time.Second-time.Since(start), func() bool {
+			return strings.Contains(realScreen(m), "Do you want to proceed?") && hookOutcome("release", "hub_unreachable", "error")
+		}) {
+			t.Fatal("hub loss did not release the approval within 20 seconds")
+		}
+	default:
+		if mode == "device" {
+			p.send(t, map[string]any{"t": "ask.release", "dialog": ask.ID})
+			p.until(t, func() bool { return p.last["ok"] != nil && value[string](p.last["ok"], "re") == strconv.Itoa(p.id) })
+		}
+		if mode == "admin" {
+			cmd := exec.CommandContext(t.Context(), "/opt/noclip", "--admin", f.adminSocket, "approvals", "release", m.Terminal)
+			cmd.Env = f.env
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), `"released":1`) {
+				t.Fatalf("admin release: %v", err)
+			}
+		}
+		bashApprovalDialog(t, m)
+		m.Report(t, "claude", "blocked")
+		fallback := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "screen" && d.Prev == ask.ID && d.State == "fallback" })
+		if fallback.ID == ask.ID {
+			t.Fatal("fallback reused the held id")
+		}
+		submitApproval(t, p, m, ask, "after-release", map[string]any{"option": "allow"}, "refused", "dialog_changed")
+		realWait(t, "hook released silently", func() bool { return hookOutcome("release") })
+	}
+}
+
+func hookOutcome(want ...string) bool {
+	body, _ := os.ReadFile("/evidence/hooks.log")
+	for _, text := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(text)
+		if len(fields) >= 3 && fields[0] == "PermissionRequest" && slices.Contains(want, fields[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func exactQuestionScenario(t *testing.T, mode string) {
+	options := []map[string]string{{"label": "Blue", "description": "First option", "preview": "Blue preview"}, {"label": "Green", "description": "Second option", "preview": "Green preview"}}
+	questions := []map[string]any{{"question": "Which fixture color?", "header": "Color", "multiSelect": mode == "device", "options": options}}
+	if mode == "device" {
+		questions = append(questions, map[string]any{"question": "What is the fixture name?", "header": "Name", "multiSelect": false, "options": options})
+	}
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := newScenarioStub(t, scenarioReply{blocks: []map[string]any{toolBlock("toolu_question", "AskUserQuestion", map[string]any{"questions": questions})}}, textReply("Question completed."))
+	p := approvalActor(t, f, stub, false)
+	realPrompt(t, m, "Ask a fixture question")
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil && d.Kind == "question" })
+	if mode == "device" {
+		if len(ask.Questions) != 2 || !ask.Questions[0].MultiSelect || ask.Questions[0].Options[0].Preview != "" {
+			t.Fatal("question preview or shape in the agent snapshot is wrong")
+		}
+		p.send(t, map[string]any{"t": "ask.fetch", "dialog": ask.ID})
+		p.until(t, func() bool { return p.last["ask.detail"] != nil })
+		detail := value[[]agentwire.Question](p.last["ask.detail"], "questions")
+		if len(detail) != 2 || detail[0].Options[0].Preview != "Blue preview" {
+			t.Fatal("question detail is missing previews")
+		}
+		submitApproval(t, p, m, ask, "question-answer", map[string]any{"answers": []agentwire.Answer{{Q: 0, Picks: []int{0, 1}}, {Q: 1, Picks: []int{}, Text: "Ultraviolet"}}}, "delivered", "")
+		realWait(t, "question results", func() bool {
+			result := string(stub.results()["toolu_question"])
+			return strings.Contains(result, "Blue, Green") && strings.Contains(result, "Ultraviolet")
+		})
+		p.until(t, func() bool { return p.agents["local/"+m.Terminal].Answered != nil })
+		agent := p.agents["local/"+m.Terminal]
+		answerCount := transcriptAnswerCount(t, m, agent, "toolu_question")
+		if agent.Answered.Elsewhere != (answerCount != 2) {
+			t.Fatalf("question receipt disagrees with transcript answer evidence: call=%s answers=%d", ask.CallID, answerCount)
+		}
+		t.Logf("question transcript answer count=%d receipt elsewhere=%t", answerCount, agent.Answered.Elsewhere)
+		return
+	}
+	realWait(t, "terminal question", func() bool { return strings.Contains(realScreen(m), "Which fixture color?") })
+	if mode == "terminal" {
+		m.Report(t, "claude", "blocked")
+		waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.ID == ask.ID && !strings.HasPrefix(d.Hash, "h") })
+	} else if live, err := m.Client.Resolve(t.Context(), m.Terminal); err != nil || live.Status == "blocked" {
+		t.Fatalf("terminal reported blocked before the early answer: %v", err)
+	}
+	exactKeys(t, m, "Enter")
+	time.Sleep(200 * time.Millisecond)
+	if strings.Contains(realScreen(m), "Which fixture color?") {
+		exactKeys(t, m, "Enter")
+	}
+	realWait(t, "terminal question result", func() bool { return strings.Contains(string(stub.results()["toolu_question"]), "Blue") })
+	p.until(t, func() bool {
+		a := p.agents["local/"+m.Terminal]
+		return a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
+	})
+	realWait(t, "terminal question hook released", func() bool { return hookOutcome("release") })
+}
+
+func transcriptAnswerCount(t *testing.T, m *testherdr.Machine, a hub.Agent, call string) int {
+	t.Helper()
+	if a.Conv == nil {
+		t.Fatal("missing question transcript")
+	}
+	path, err := claude.Find(m.Home, strings.TrimPrefix(a.Conv.Key, "claude/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	in := bufio.NewScanner(f)
+	in.Buffer(make([]byte, 4096), 1<<20)
+	for in.Scan() {
+		record, err := transcript.Decode(in.Bytes())
+		if err != nil {
+			continue
+		}
+		for _, event := range claude.Parse(record, transcript.Context{}) {
+			if event.Result != nil && event.Result.CallID == call {
+				return len(event.Result.Answers)
+			}
+		}
+	}
+	t.Fatal("missing question result in the transcript")
+	return 0
+}
+
+func exactKeys(t *testing.T, m *testherdr.Machine, keys ...string) {
+	t.Helper()
+	if err := m.Client.SendKeys(t.Context(), m.Pane, keys); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exactCodex(t *testing.T, tool, answer string, hold bool) {
+	f := approvalFixture(t, "")
+	m := f.builder
+	script := "text(await tools.exec_command(" + mustJSON(map[string]string{
+		"cmd": "printf " + exactSentinel, "sandbox_permissions": "require_escalated", "justification": "Print fixture sentinel",
+	}) + "));"
+	flags := "--no-daemon -a on-request -s workspace-write"
+	dialog := "Would you like to run the following command?"
+	if tool == "patch" {
+		script = "text(await tools.apply_patch(" + mustJSON("*** Begin Patch\n*** Add File: approved.txt\n+"+exactSentinel+"\n*** End Patch\n") + "));"
+		flags = "--no-daemon -a on-request -s read-only"
+		dialog = "Would you like to make the following edits?"
+	}
+	replies := []responsesReply{{items: []map[string]any{responsesCustomTool("exec", "approval", script)}}, {text: "Approval completed."}}
+	if hold {
+		replies = append([]responsesReply{{text: "Ready for the approval fixture."}}, replies...)
+	}
+	stub := newResponsesStub(t, replies...)
+	launch := f.codexLaunch(t, stub)
+	f.integration(t, "install", "--codex")
+	var keys func(...string)
+	if !hold {
+		keys = assertApprovalKeys(t, f)
+	}
+	f.startHub(t, false)
+	launch(m, "builder", flags)
+	p := approvalPhone(t, f)
+	p.until(t, func() bool { return p.agents["local/"+m.Terminal].Kind == "codex" })
+	if hold {
+		realPrompt(t, m, "Initialize the fixture session")
+		realWait(t, "Codex session start and initial reply", func() bool {
+			return strings.Contains(realScreen(m), "Ready for the approval fixture.")
+		})
+		setApprovalHold(t, f, p, m)
+	}
+	realPrompt(t, m, exactPrompt)
+	if !hold {
+		realWait(t, "Codex permission dialog", func() bool { return strings.Contains(realScreen(m), dialog) })
+		m.Report(t, "codex", "blocked")
+	}
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && (d.Hold != nil) == hold })
+	const reason = "Use the alternate local fixture instead."
+	payload := map[string]any{"option": answer}
+	if hold && answer == "deny" {
+		payload["reason"] = reason
+	}
+	submitApproval(t, p, m, ask, "codex-approval", payload, "delivered", "")
+	if !hold {
+		if answer == "deny" {
+			keys("Escape")
+		} else {
+			keys("y")
+		}
+	}
+	if answer == "deny" && !hold {
+		realWait(t, "Codex rejected the terminal approval", func() bool {
+			return strings.Contains(realScreen(m), "Conversation interrupted") &&
+				!strings.Contains(realScreen(m), dialog)
+		})
+	} else {
+		realWait(t, "Codex tool result", func() bool { return mixedResult(stub, "approval") != "" })
+	}
+	got := mixedResult(stub, "approval")
+	if hold && answer == "deny" {
+		carried := false
+		for _, request := range stub.snapshot() {
+			for _, item := range request.Input {
+				if strings.Contains(mustJSON(item), reason) {
+					carried = true
+				}
+			}
+		}
+		t.Logf("held Codex denial carries its reason in the next model request=%t", carried)
+		if !carried {
+			t.Fatal("Codex did not forward the held denial reason")
+		}
+	}
+	if tool == "patch" {
+		var input struct{ Files []struct{ Path, Op string } }
+		if json.Unmarshal(ask.Input, &input) != nil || len(input.Files) != 1 || input.Files[0].Path != "approved.txt" || input.Files[0].Op != "add" {
+			t.Fatal("missing Codex patch subject")
+		}
+		_, err := os.Stat(m.Home + "/project/approved.txt")
+		if (err == nil) != (answer == "allow") {
+			t.Fatal("Codex patch did not match the answer")
+		}
+	} else if approvalInputString(ask, "reason") != "Print fixture sentinel" || strings.Contains(got, exactSentinel) != (answer == "allow") {
+		t.Fatal("Codex execution did not match the answer")
+	}
+}
+
+func init() {
+	if len(os.Args) == 2 && os.Args[0] == "/opt/probe" && os.Args[1] == "approval-fixture-mcp" {
+		os.Exit(approvalFixtureMCP())
+	}
+}
+
+func approvalFixtureMCP() int {
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.Unmarshal(in.Bytes(), &req) != nil || req.ID == nil {
+			continue
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-03-26", "serverInfo": map[string]string{"name": "fixture", "version": "1.0.0"}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			result["tools"] = []any{map[string]any{"name": "fixture", "description": "Return a fixture sentinel", "inputSchema": map[string]any{"type": "object"}}}
+		case "tools/call":
+			result["content"] = []map[string]string{{"type": "text", "text": "Fixture tool ran"}}
+		}
+		fmt.Println(mustJSON(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}))
+	}
+	return 0
+}
+
+func exactOther(t *testing.T, tool string, hold bool) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	flags := []string{"--permission-mode", "default"}
+	var input map[string]any
+	switch tool {
+	case "Edit":
+		input = map[string]any{"file_path": "README.txt", "old_string": "Isolated channel fixture.", "new_string": "Edited fixture."}
+	case "Write":
+		input = map[string]any{"file_path": "fixture.txt", "content": "New fixture."}
+	case "WebFetch":
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "Local fixture") }))
+		t.Cleanup(api.Close)
+		input = map[string]any{"url": api.URL + "/fixture", "prompt": "Summarize the fixture"}
+	default:
+		config := mustJSON(map[string]any{"mcpServers": map[string]any{"fixture": map[string]any{"command": "/opt/probe", "args": []string{"approval-fixture-mcp"}}}})
+		flags = append(flags, "--mcp-config", config)
+		input = map[string]any{}
+	}
+	stub := newScenarioStub(t, scenarioReply{blocks: []map[string]any{toolBlock("toolu_other", tool, input)}}, textReply("Fixture completed."))
+	p := approvalActor(t, f, stub, hold, flags...)
+	realPrompt(t, m, exactPrompt)
+	if hold {
+		ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Hold != nil && d.Source == "hook" })
+		if ask.Tool == nil || ask.Tool.Name != tool || len(ask.Input) == 0 || len(stub.results()["toolu_other"]) != 0 {
+			t.Fatal("held tool omitted the exact subject or ran before the decision")
+		}
+		const reason = "Stop the fixture tool."
+		submitApproval(t, p, m, ask, "other-tool-denied", map[string]any{"option": "deny", "reason": reason}, "delivered", "")
+		realWait(t, "held tool used the decision", func() bool { return approvalRejected(stub, "toolu_other", reason) })
+		t.Logf("tool=%s source=%s hold=%t", tool, ask.Source, true)
+		return
+	}
+	realWait(t, "tool dialog or product result", func() bool {
+		screen := realScreen(m)
+		return strings.Contains(screen, "Do you want") || strings.Contains(screen, "Esc to cancel") || len(stub.results()["toolu_other"]) > 0
+	})
+	if len(stub.results()["toolu_other"]) > 0 {
+		t.Fatalf("%s returned directly without an approval dialog", tool)
+	}
+	m.Report(t, "claude", "blocked")
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Parsed && d.Kind == "permission" })
+	if ask.Hold != nil || ask.Source == "hook" && ask.Tool.Name != tool {
+		t.Fatal("tool had an unexpected hold or exact subject")
+	}
+	if ask.Source == "hook" {
+		var input map[string]json.RawMessage
+		if json.Unmarshal(ask.Input, &input) != nil || len(input) == 0 {
+			t.Fatal("missing structured input")
+		}
+	}
+	t.Logf("tool=%s source=%s hold=%t", tool, ask.Source, ask.Hold != nil)
+}
+
+func exactHubStopped(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_offline", "printf "+exactSentinel+" > approval.marker && cat approval.marker"), textReply("Fixture completed."))
+	approvalActor(t, f, stub, true)
+	f.stopHub(t, false)
+	realPrompt(t, m, exactPrompt)
+	bashApprovalDialog(t, m)
+	realWait(t, "offline hook trace", func() bool { return hookOutcome("hub_unreachable") })
+	body, _ := os.ReadFile("/evidence/hooks.log")
+	match := regexp.MustCompile(`(?m)^PermissionRequest hub_unreachable ms=([0-9]+)`).FindSubmatch(body)
+	if len(match) != 2 {
+		t.Fatal("missing offline hook timing")
+	}
+	ms, err := strconv.Atoi(string(match[1]))
+	if err != nil || ms > 1000 {
+		t.Fatalf("offline hook took %d ms", ms)
+	}
+}
+
+func exactTwoPushes(t *testing.T) {
+	var pushes atomic.Int64
+	sink := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.Header.Get("Content-Encoding") == "aes128gcm" {
+			pushes.Add(1)
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(sink.Close)
+	f := approvalFixture(t, "")
+	cfg, err := os.ReadFile(f.conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.conf, append([]byte("push_subject = \"mailto:fixture@example.invalid\"\n"), append(cfg, []byte("\n[delays]\nneeds_you_s = 1\n")...)...), 0600)
+	cert := f.planner.Home + "/push-cert.pem"
+	write(t, cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: sink.Certificate().Raw}), 0600)
+	f.env = append(f.env, "SSL_CERT_FILE="+cert)
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_first", "printf approval-first > first.marker"), bashReply("toolu_second", "printf approval-second > second.marker"), textReply("Both approvals completed."))
+	p := approvalActor(t, f, stub, true)
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.send(t, map[string]any{"t": "push.subscribe", "endpoint": sink.URL + "/push", "keys": map[string]string{"p256dh": base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), "auth": base64.RawURLEncoding.EncodeToString(make([]byte, 16))}})
+	p.until(t, func() bool { return p.last["ok"] != nil && value[string](p.last["ok"], "re") == strconv.Itoa(p.id) })
+	realPrompt(t, m, exactPrompt)
+	prior := ""
+	db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i := range 2 {
+		ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Hold != nil && d.ID != prior })
+		prior = ask.ID
+		realWait(t, "distinct hook-only push episode", func() bool {
+			var pushed int
+			return db.QueryRow("SELECT pushed FROM notifications WHERE machine='local' AND terminal=? AND episode=? AND kind='needs_you'", m.Terminal, "a"+ask.ID).Scan(&pushed) == nil && pushed == 1 && pushes.Load() == int64(i+1)
+		})
+		submitApproval(t, p, m, ask, "answer-push-"+strconv.Itoa(i), map[string]any{"option": "allow"}, "delivered", "")
+	}
+}
+
+func approvalInputString(ask *hub.Dialog, field string) string {
+	var input map[string]json.RawMessage
+	_ = json.Unmarshal(ask.Input, &input)
+	return value[string](input, field)
+}
+
+func approvalRejected(stub *scenarioStub, id, reason string) bool {
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	for _, req := range stub.requests {
+		if len(req.Messages) == 0 {
+			continue
+		}
+		var blocks []struct {
+			Type    string
+			ID      string `json:"tool_use_id"`
+			IsError bool   `json:"is_error"`
+			Content json.RawMessage
+		}
+		_ = json.Unmarshal(req.Messages[len(req.Messages)-1].Content, &blocks)
+		for _, block := range blocks {
+			if block.Type == "tool_result" && block.ID == id && block.IsError && strings.Contains(string(block.Content), reason) {
+				return true
+			}
+		}
+	}
+	return false
+}

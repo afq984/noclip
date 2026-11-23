@@ -20,6 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -99,6 +100,7 @@ func main() {
 	}
 	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc)}
 	s.agentSocket = agentsock.New(s.client.Identity())
+	s.agentSocket.FindAskCall = s.findAskCall
 	if err := s.serve(os.Stdin); err != nil {
 		fatal(err)
 	}
@@ -239,7 +241,11 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			reply(nil, fmt.Errorf("invalid agent socket relay"))
 			return
 		}
-		reply(struct{}{}, s.agentSocket.Reply(relay))
+		err = s.agentSocket.Reply(relay)
+		if errors.Is(err, net.ErrClosed) {
+			err = &proto.Error{Code: "agent_socket_gone", Message: "agent socket connection closed"}
+		}
+		reply(struct{}{}, err)
 		return
 	case "agents.watch":
 		err = (agentswatch.Service{Client: s.client, Resolver: s.transcriptResolver()}).Watch(ctx, send)

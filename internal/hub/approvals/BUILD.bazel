@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "approvals",
+    srcs = ["admin.go", "service.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/approvals",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/hub/store",
+        "//internal/proto",
+        "//internal/redact",
+    ],
+)

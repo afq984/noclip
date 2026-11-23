@@ -3,6 +3,7 @@ package agentcli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,6 +79,19 @@ func (c *client) close() {
 
 func (c *client) request(op string, params any) error {
 	c.next++
+	if op == "ask.open" {
+		// JSON escaping must not turn an input within the protocol budget into
+		// an oversized socket frame.
+		var raw bytes.Buffer
+		encoder := json.NewEncoder(&raw)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(params); err != nil {
+			return err
+		}
+		frame := json.NewEncoder(c.conn)
+		frame.SetEscapeHTML(false)
+		return frame.Encode(agentwire.Request{ID: c.next, Op: op, Params: raw.Bytes()})
+	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err

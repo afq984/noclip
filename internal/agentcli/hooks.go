@@ -1,9 +1,7 @@
 package agentcli
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,7 +49,9 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	switch event {
 	case "PostToolUse":
 		budget = 500 * time.Millisecond
-	case "SessionStart", "Stop", "PermissionRequest", "UserPromptSubmit":
+	case "PermissionRequest":
+		budget = time.Second
+	case "SessionStart", "Stop", "UserPromptSubmit":
 	default:
 		return 0
 	}
@@ -60,7 +60,9 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	data, err := readHookInput(hookCtx, t.in, maxInput+1)
 	var payload struct {
 		agentwire.HookInput
-		ToolInput json.RawMessage `json:"tool_input"`
+		ToolInput      json.RawMessage `json:"tool_input"`
+		Cwd            string          `json:"cwd"`
+		PermissionMode string          `json:"permission_mode"`
 	}
 	if err != nil || len(data) > maxInput || json.Unmarshal(data, &payload) != nil || payload.SessionID == "" {
 		return 0
@@ -71,7 +73,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	case "PostToolUse", "UserPromptSubmit":
 		input = agentwire.HookInput{SessionID: input.SessionID, ToolName: input.ToolName}
 		if event == "PostToolUse" && input.ToolName == "AskUserQuestion" {
-			input.InputSHA = questionHash(payload.ToolInput)
+			input.InputSHA = agentwire.AskHash(input.ToolName, payload.ToolInput)
 		}
 	default:
 		input.ToolName = ""
@@ -92,6 +94,10 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	hello := agentwire.Hello{Client: "hook", Version: 1}
 	if kind == "codex" {
 		hello.Version, hello.Agent = 2, kind
+	}
+	if event == "PermissionRequest" {
+		t.approve(ctx, hookCtx, hello, agentwire.AskRequest{SessionID: payload.SessionID, TurnID: payload.TurnID, Cwd: payload.Cwd, PermissionMode: payload.PermissionMode, ToolName: payload.ToolName, Raw: payload.ToolInput}, &outcome)
+		return 0
 	}
 	c, err := connectAs(hookCtx, hello, 200*time.Millisecond, nil)
 	if err != nil {
@@ -220,20 +226,4 @@ func hookError(err error) string {
 		return "hub_unreachable"
 	}
 	return "error"
-}
-
-func questionHash(raw json.RawMessage) string {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var input any
-	if dec.Decode(&input) != nil {
-		return ""
-	}
-	var canonical bytes.Buffer
-	enc := json.NewEncoder(&canonical)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(map[string]any{"tool_name": "AskUserQuestion", "tool_input": input}) != nil {
-		return ""
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(canonical.Bytes(), []byte{'\n'})))
 }

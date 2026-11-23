@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_cross_binary", "go_library", "go_
 go_library(
     name = "coord_lib",
     srcs = [
+        "ask.go",
         "main.go",
         "screen.go",
         "summaries.go",
@@ -28,6 +29,7 @@ go_library(
         "//internal/transcript/claude",
         "//internal/transcript/codex",
         "//internal/transcript/conv",
+        "//internal/transcript/jsonl",
     ],
 )
 

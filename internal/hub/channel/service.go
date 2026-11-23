@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/approvals"
 )
 
 // Coordinator relays only agent socket events and frames.
@@ -26,14 +27,15 @@ type Coordinator interface {
 }
 
 type Service struct {
-	channel  *Channel
-	snapshot func() []hub.Agent
-	fault    atomic.Bool
-	mu       sync.Mutex
-	sessions map[string]*session
-	changed  chan struct{}
-	waits    map[string]map[*activeWait]struct{}
-	bootID   string
+	Approvals *approvals.Service
+	channel   *Channel
+	snapshot  func() []hub.Agent
+	fault     atomic.Bool
+	mu        sync.Mutex
+	sessions  map[string]*session
+	changed   chan struct{}
+	waits     map[string]map[*activeWait]struct{}
+	bootID    string
 }
 
 type session struct {
@@ -103,6 +105,9 @@ func (s *Service) changes() <-chan struct{} {
 }
 
 func (s *Service) Gone(ctx context.Context, m, term string) {
+	if s.Approvals != nil {
+		s.Approvals.Gone(ctx, hub.AgentRef{M: m, Term: term})
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ref := hub.AgentRef{M: m, Term: term}
@@ -216,6 +221,13 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 			}
 			continue
 		}
+		if event.Type == "ask.result" && s.Approvals != nil {
+			var result agentwire.AskResult
+			if json.Unmarshal(event.Params, &result) == nil {
+				s.Approvals.Result(hub.AgentRef{M: machine, Term: event.Who.Term}, event.Conn, result)
+			}
+			continue
+		}
 		if event.Type != "call" {
 			return errors.New("unknown agent socket event")
 		}
@@ -257,6 +269,12 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 				callCtx = context.WithValue(callCtx, legacyWaitKey{}, true)
 			}
 			result, err := s.handle(callCtx, machine, event, c.kind)
+			var holdReply func(bool)
+			closeReply := event.Op == "ask.ack"
+			if event.Op == "ask.open" && err == nil && s.Approvals != nil {
+				open := result.(agentwire.AskOpen)
+				result, holdReply, err = s.Approvals.Open(callCtx, hub.AgentRef{M: machine, Term: event.Who.Term}, route.bootID, event.Who, open, event.Conn, coordinator.WriteAgentFrame)
+			}
 			var push *pushed
 			if errors.As(err, &push) {
 				c.active.Store(false)
@@ -273,6 +291,9 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 			}
 			if c.ctx.Err() != nil {
 				c.active.Store(false)
+				if holdReply != nil {
+					holdReply(false)
+				}
 				return
 			}
 			frame := agentwire.Frame{ID: event.ID}
@@ -289,7 +310,14 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 				reply(agentwire.Frame{}, true)
 				return
 			}
-			written = reply(frame, false) == nil
+			if holdReply != nil {
+				sendCtx, stop := context.WithTimeout(ctx, time.Second)
+				written = coordinator.WriteAgentFrame(sendCtx, agentwire.Relay{Conn: event.Conn, Frame: frame, Hold: true}) == nil
+				stop()
+				holdReply(written)
+			} else {
+				written = reply(frame, closeReply) == nil
+			}
 		}()
 	}
 }
@@ -338,6 +366,32 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 	}
 	switch client {
 	case "hook":
+		if event.Op == "ask.open" {
+			var open agentwire.AskOpen
+			if json.Unmarshal(event.Params, &open) != nil {
+				return nil, refuse("bad_request")
+			}
+			if s.Approvals == nil {
+				return agentwire.AskMode{Mode: "observe"}, nil
+			}
+			s.mu.Lock()
+			session, err := s.sessionLocked(ctx, agent, event.Who, open.SessionID, false, false)
+			s.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			if session == nil {
+				return nil, refuse("session_mismatch")
+			}
+			s.Approvals.Refresh(ctx, ref(agent), s.route(ctx).bootID, event.Who)
+			return open, nil
+		}
+		if event.Op == "ask.ack" && s.Approvals != nil {
+			if s.Approvals.Ack(ref(agent), event.Conn) != nil {
+				return nil, refuse("not_found")
+			}
+			return struct{}{}, nil
+		}
 		var data agentwire.Hook
 		if event.Op != "hook" || json.Unmarshal(event.Params, &data) != nil {
 			return nil, refuse("bad_request")
@@ -798,6 +852,14 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		s.mu.Lock()
 		if ctx.Err() != nil {
 			return result, ctx.Err()
+		}
+	}
+	if s.Approvals != nil {
+		switch hook.Event {
+		case "SessionStart":
+			s.Approvals.Refresh(ctx, ref(agent), s.route(ctx).bootID, who)
+		case "Stop":
+			s.Approvals.Stop(ref(agent), hook.Input.SessionID)
 		}
 	}
 	freshStop := hook.Event == "Stop" && !hook.Input.StopHookActive

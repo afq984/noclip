@@ -1,0 +1,545 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+type exactEpisode struct {
+	hookEpisode bool
+	open        agentwire.AskOpen
+	id          string
+	at          int64
+	until       int64
+	state       string
+	screen      *hub.Dialog
+}
+
+type AskDetail struct {
+	Dialog    string               `json:"dialog"`
+	InputSHA  string               `json:"inputSha"`
+	Input     json.RawMessage      `json:"input"`
+	Questions []agentwire.Question `json:"questions,omitempty"`
+	Truncated *struct {
+		Bytes int `json:"bytes"`
+		Lines int `json:"lines"`
+	} `json:"truncated,omitempty"`
+}
+
+func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, ep := range r.exact {
+		if ep.id != dialog || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
+			continue
+		}
+		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: ep.open.Questions}
+		b, _ := json.Marshal(d)
+		if len(b) > (64<<10)-256 {
+			d.Truncated = &struct {
+				Bytes int `json:"bytes"`
+				Lines int `json:"lines"`
+			}{len(b), contentLines(ep.open.Input)}
+			for limit := 48 << 10; limit > 0; limit /= 2 {
+				d.Input, d.Questions = clipExact(ep.open, limit, true)
+				if b, _ = json.Marshal(d); len(b) <= (64<<10)-256 {
+					break
+				}
+			}
+			if len(b) > (64<<10)-256 {
+				d.Input, d.Questions = json.RawMessage(`{}`), nil
+			}
+		}
+		return d, true
+	}
+	return AskDetail{}, false
+}
+
+func (r *Registry) SetApprovalHold(m, term string, hold bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(m, term)
+	a, ok := r.agents[k]
+	if !ok || a.Approvals.Hold == hold {
+		return
+	}
+	a.Approvals.Hold = hold
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+}
+
+func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwire.AskOpen, until time.Time) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(ref.M, ref.Term)
+	a, ok := r.agents[k]
+	if !ok || a.Stale || open.Clipped {
+		return "", nil
+	}
+	if old := r.exact[k]; old != nil && (old.state == "holding" || old.state == "sending") {
+		return "", nil
+	}
+	now := time.Now().UnixMilli()
+	ep := &exactEpisode{open: open, at: now, id: hub.ID("dlg_", 10)}
+	if !until.IsZero() {
+		ep.until, ep.state = until.UnixMilli(), "holding"
+	}
+	current := r.screen[k]
+	if matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= 5000 {
+		ep.screen = current
+		ep.id, ep.at = current.ID, current.OpenedAt
+	}
+	ep.hookEpisode = ep.until != 0 && ep.screen == nil
+	sum, _ := hex.DecodeString(open.InputSHA)
+	if len(sum) != 32 {
+		return "", errors.New("invalid exact approval input digest")
+	}
+	err := r.Store.Tx(ctx, func(c *sql.Conn) error {
+		if old := r.exact[k]; old != nil && old.id != ep.id && old.screen == nil {
+			if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE id=? AND closed_at IS NULL", now, old.id); err != nil {
+				return err
+			}
+		}
+		if ep.screen != nil {
+			result, err := c.ExecContext(ctx, "UPDATE asks SET source='hook',input_sha=?,call_id=COALESCE(NULLIF(?,''),call_id) WHERE id=? AND closed_at IS NULL AND spent_by IS NULL", sum, open.CallID, ep.id)
+			if err != nil {
+				return err
+			}
+			if count, _ := result.RowsAffected(); count != 0 {
+				return nil
+			}
+			ep.screen, ep.id, ep.at = nil, hub.ID("dlg_", 10), now
+			ep.hookEpisode = ep.until != 0
+		}
+		_, err := c.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id,source,input_sha) VALUES(?,?,?,?,?,?,?,?,?,'hook',?)",
+			ep.id, ref.M, ref.Term, conversation(open, a.Kind), a.StateSeq, hookHash(open), askKind(open), now, open.CallID, sum)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	r.exact[k] = ep
+	if ep.screen != nil || ep.state == "holding" {
+		r.projectExact(k, a, ep, now)
+	}
+	if ep.state == "" && ep.screen == nil {
+		time.AfterFunc(5*time.Second, func() { r.expireExact(k, ep) })
+	}
+	return ep.id, nil
+}
+
+func pendingExactID(ep *exactEpisode) string {
+	if ep != nil && ep.state == "" && ep.screen == nil {
+		return ep.id
+	}
+	return ""
+}
+
+func hookHash(open agentwire.AskOpen) string { return "h" + open.InputSHA[:31] }
+
+func askKind(open agentwire.AskOpen) string {
+	if open.Tool.Name == "AskUserQuestion" {
+		return "question"
+	}
+	return "permission"
+}
+
+func conversation(open agentwire.AskOpen, kind string) string { return kind + "/" + open.SessionID }
+
+func normalizeSubject(subject string) string {
+	return strings.Join(strings.Fields(coordapi.Normalize(subject)), " ")
+}
+
+func matches(a hub.Agent, screen *hub.Dialog, haystack string, open agentwire.AskOpen) bool {
+	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || a.Conv == nil || len(open.Targets) == 0 {
+		return false
+	}
+	wanted := conversation(open, a.Kind)
+	if a.Conv.Key != wanted && !(a.Kind == "codex" && strings.HasPrefix(a.Conv.Key, wanted+"_")) {
+		return false
+	}
+	for _, target := range open.Targets {
+		if !strings.Contains(haystack, target) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Registry) expireExact(k string, ep *exactEpisode) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.exact[k] != ep || ep.screen != nil || ep.state != "" {
+		return
+	}
+	delete(r.exact, k)
+	_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=? WHERE id=? AND closed_at IS NULL", time.Now().UnixMilli(), ep.id)
+	log.Printf("exact approval did not match a screen episode: dialog=%s", ep.id)
+}
+
+func (r *Registry) projectExact(k string, a hub.Agent, ep *exactEpisode, now int64) {
+	if a.Status != "blocked" || a.Ask == nil || a.Ask.ID != ep.id {
+		a.Since = ep.at
+	}
+	a.Status = "blocked"
+	a.Ask = exactDialog(a, ep, now)
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+}
+
+func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
+	a.Ask = nil
+	agentBytes, _ := json.Marshal(a)
+	wireBudget := min(6<<10, (13<<9)-len(agentBytes)-160)
+	open := ep.open
+	d := &hub.Dialog{ID: ep.id, Hash: hookHash(open), Parsed: true, Kind: askKind(open), Source: "hook", InputSHA: open.InputSHA, State: "pending", Tool: &open.Tool, CallID: open.CallID, OpenedAt: ep.at, AsOf: now, Options: []hub.Option{}, HookOnly: ep.hookEpisode}
+	if ep.screen != nil {
+		d.Hash, d.Exact, d.Title, d.Subject, d.Question = ep.screen.Hash, ep.screen.Exact, ep.screen.Title, ep.screen.Subject, ep.screen.Question
+		d.FooterKeys = ep.screen.FooterKeys
+		if d.CallID == "" {
+			d.CallID = ep.screen.CallID
+		}
+	} else {
+		d.Subject = strings.Join(open.Targets, " · ")
+		var input struct{ Command string }
+		if json.Unmarshal(open.Input, &input) == nil && input.Command != "" {
+			lines := strings.SplitN(input.Command, "\n", 4)
+			d.Subject = strings.Join(lines[:min(3, len(lines))], "\n")
+		}
+		if len(open.Questions) > 0 {
+			d.Question = open.Questions[0].Question
+		}
+	}
+	if ep.until != 0 && ep.state != "unknown" {
+		d.Hold = &hub.AskHold{Until: ep.until}
+	}
+	if ep.state == "sending" || ep.state == "unknown" || ep.state == "answered" {
+		d.State = ep.state
+	}
+	if d.Kind != "question" {
+		allow, deny := "Yes", "No"
+		if a.Kind == "codex" {
+			allow, deny = "Approve once", "Reject"
+		}
+		d.Options = []hub.Option{{N: "allow", Label: allow, Role: "approve"}, {N: "deny", Label: deny, Role: "deny", Reason: d.Hold != nil}}
+	}
+	d.Subject = cutText(d.Subject, 640)
+	d.Question = cutText(d.Question, 480)
+	d.Input, d.Questions = clipExact(open, 3000, false)
+	var fullInput map[string]any
+	_ = json.Unmarshal(open.Input, &fullInput)
+	canonical, _ := json.Marshal(fullInput)
+	if string(d.Input) != string(canonical) || hasQuestionDetail(open.Questions, d.Questions) {
+		d.More = true
+		d.Lines = contentLines(open.Input)
+	}
+	for budget := 2000; budget >= 125; budget /= 2 {
+		if b, _ := json.Marshal(d); len(b) <= wireBudget {
+			return d
+		}
+		d.Input, d.Questions = clipExact(open, budget, false)
+		d.More = true
+		d.Lines = contentLines(open.Input)
+	}
+	d.Input, d.Questions = nil, nil
+	return d
+}
+
+func hasQuestionDetail(full, preview []agentwire.Question) bool {
+	a, _ := json.Marshal(full)
+	b, _ := json.Marshal(preview)
+	return string(a) != string(b)
+}
+
+func cutText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
+}
+
+func contentLines(input json.RawMessage) int {
+	var content struct {
+		Command string
+		Prompt  string
+		JSON    string
+		Content struct{ Text string }
+		Diff    struct{ Hunks []struct{ Lines []string } }
+		Files   []struct{ Hunks []struct{ Lines []string } }
+	}
+	_ = json.Unmarshal(input, &content)
+	for _, text := range []string{content.Command, content.Prompt, content.JSON, content.Content.Text} {
+		if text != "" {
+			return strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
+		}
+	}
+	lines := 0
+	for _, h := range content.Diff.Hunks {
+		lines += len(h.Lines)
+	}
+	for _, file := range content.Files {
+		for _, h := range file.Hunks {
+			lines += len(h.Lines)
+		}
+	}
+	return lines
+}
+
+func clipExact(open agentwire.AskOpen, budget int, detail bool) (json.RawMessage, []agentwire.Question) {
+	var input map[string]any
+	_ = json.Unmarshal(open.Input, &input)
+	for field, value := range input {
+		if text, ok := value.(string); ok {
+			limit := budget
+			if !detail && field == "command" {
+				limit = min(limit, 2048)
+			}
+			input[field] = cutText(text, limit)
+		}
+	}
+	// Keep file and hunk metadata so large subjects still identify the operation.
+	remaining := budget
+	clipFiles := func(files []any) {
+		for _, value := range files {
+			file, _ := value.(map[string]any)
+			hunks, _ := file["hunks"].([]any)
+			for _, value := range hunks {
+				hunk, _ := value.(map[string]any)
+				lines, _ := hunk["lines"].([]any)
+				kept := 0
+				for _, value := range lines {
+					line, _ := value.(string)
+					if remaining <= 0 {
+						break
+					}
+					lines[kept] = cutText(line, remaining)
+					kept++
+					remaining -= len(line) + 1
+				}
+				hunk["lines"] = lines[:kept]
+			}
+		}
+	}
+	if diff, ok := input["diff"]; ok {
+		clipFiles([]any{diff})
+	}
+	if files, ok := input["files"].([]any); ok {
+		clipFiles(files)
+	}
+	if content, ok := input["content"].(map[string]any); ok {
+		text, _ := content["text"].(string)
+		content["text"] = cutText(text, budget)
+	}
+	var questions []agentwire.Question
+	for _, q := range open.Questions {
+		q.Header, q.Question = cutText(q.Header, budget), cutText(q.Question, budget)
+		q.Options = append([]agentwire.QuestionOption{}, q.Options...)
+		for i := range q.Options {
+			o := &q.Options[i]
+			o.Label = cutText(o.Label, budget)
+			o.Description = cutText(o.Description, min(budget, 800))
+			if len([]rune(o.Description)) > 200 && !detail {
+				o.Description = agentwire.Clip(o.Description, 200)
+			}
+			if detail {
+				o.Preview = cutText(o.Preview, min(budget, 8<<10))
+			} else {
+				o.Preview = ""
+			}
+		}
+		questions = append(questions, q)
+	}
+	b, _ := json.Marshal(input)
+	return b, questions
+}
+
+func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(ref.M, ref.Term)
+	ep := r.exact[k]
+	a, ok := r.agents[k]
+	if ep == nil || ep.id != id || !ok {
+		return
+	}
+	now := time.Now().UnixMilli()
+	ep.state = status
+	switch status {
+	case "released", "answered", "answered_elsewhere":
+		_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id)
+		if status != "released" {
+			a.Answered = &hub.Answered{Dialog: id, By: by, Label: label, At: now, Elsewhere: status == "answered_elsewhere"}
+		}
+		a.Ask, a.Status = nil, r.rawStatus[k]
+		if a.Status == "blocked" {
+			a.Status = "working"
+		}
+		if status == "released" && r.screen[k] != nil && r.screen[k].Kind == askKind(ep.open) {
+			if err := r.fallback(context.Background(), k, a, ep, r.screen[k], now); err == nil {
+				return
+			} else {
+				log.Printf("record approval fallback: %v", err)
+			}
+		}
+		r.agents[k] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+	default:
+		r.projectExact(k, a, ep, now)
+	}
+}
+
+func (r *Registry) fallback(ctx context.Context, k string, a hub.Agent, ep *exactEpisode, screen *hub.Dialog, now int64) error {
+	d := *screen
+	d.ID, d.Prev, d.Source, d.State, d.OpenedAt, d.AsOf = hub.ID("dlg_", 10), ep.id, "screen", "fallback", now, now
+	_, err := r.Store.DB.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)",
+		d.ID, a.M, a.Term, convKey(a), a.StateSeq, d.Hash, d.Kind, now, d.CallID)
+	if err != nil {
+		return err
+	}
+	a.Ask, a.Status, a.Since = &d, "blocked", now
+	r.screen[k] = &d
+	delete(r.exact, k)
+	r.agents[k] = a
+	r.publish(Delta{Upsert: []hub.Agent{a}})
+	return nil
+}
+
+// observeExact updates the episode under the registry lock and returns whether
+// the normal screen episode recorder should run.
+func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *hub.Agent, now int64) (bool, error) {
+	ep := r.exact[k]
+	if ep == nil {
+		return true, nil
+	}
+	screen := a.Ask
+	if a.Status != "blocked" || screen == nil || !screen.Parsed {
+		screen = nil
+	}
+	r.screen[k] = screen
+	if ep.state == "unknown" && a.Status != "unknown" && a.Status != "blocked" {
+		if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
+			return false, err
+		}
+		delete(r.exact, k)
+		return true, nil
+	}
+	if ep.state == "released" {
+		if screen != nil && screen.Kind == askKind(ep.open) {
+			d := *screen
+			d.ID, d.Prev, d.Source, d.State, d.OpenedAt, d.AsOf = hub.ID("dlg_", 10), ep.id, "screen", "fallback", now, now
+			_, err := c.ExecContext(ctx, "INSERT INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)",
+				d.ID, a.M, a.Term, convKey(*a), a.StateSeq, d.Hash, d.Kind, now, d.CallID)
+			if err != nil {
+				return false, err
+			}
+			a.Ask, a.Since = &d, now
+			r.screen[k] = &d
+			delete(r.exact, k)
+			return false, nil
+		}
+		return true, nil
+	}
+	if ep.state == "answered" || ep.state == "answered_elsewhere" {
+		if matches(*a, screen, r.screenSubject[k], ep.open) {
+			a.Ask, a.Status = nil, "working"
+			return false, nil
+		}
+		delete(r.exact, k)
+		return true, nil
+	}
+	if matches(*a, screen, r.screenSubject[k], ep.open) && (ep.until != 0 || ep.screen != nil || now-ep.at <= 5000) {
+		d := *screen
+		d.ID, d.OpenedAt, d.AsOf = ep.id, ep.at, now
+		if ep.screen == nil || d.Hash != ep.screen.Hash {
+			if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND id<>? AND closed_at IS NULL", now, a.M, a.Term, ep.id); err != nil {
+				return false, err
+			}
+			if _, err := c.ExecContext(ctx, "UPDATE asks SET block_seq=?,dialog_hash=?,call_id=COALESCE(NULLIF(?,''),call_id) WHERE id=?", a.StateSeq, d.Hash, d.CallID, ep.id); err != nil {
+				return false, err
+			}
+		}
+		ep.screen, r.screen[k] = &d, &d
+	}
+	if ep.until != 0 {
+		a.Status, a.Since, a.Ask = "blocked", ep.at, exactDialog(*a, ep, now)
+		return false, nil
+	}
+	if ep.screen != nil {
+		if matches(*a, screen, r.screenSubject[k], ep.open) {
+			var spent bool
+			if err := c.QueryRowContext(ctx, "SELECT spent_by IS NOT NULL FROM asks WHERE id=?", ep.id).Scan(&spent); err != nil {
+				return false, err
+			}
+			if spent {
+				a.Ask, a.Status = nil, "working"
+				return false, nil
+			}
+			a.Ask = exactDialog(*a, ep, now)
+			return false, nil
+		}
+		var spent sql.NullInt64
+		err := c.QueryRowContext(ctx, "SELECT COALESCE(spent_by,(SELECT id FROM sends WHERE dialog_id=asks.id AND state='sending' LIMIT 1)) FROM asks WHERE id=?", ep.id).Scan(&spent)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if !spent.Valid {
+			a.Answered = &hub.Answered{Dialog: ep.id, Label: "Answered at the terminal", At: now, Elsewhere: true}
+		}
+		delete(r.exact, k)
+	}
+	return true, nil
+}
+
+func (r *Registry) ObserveOption(ref hub.AgentRef, id, semantic string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(ref.M, ref.Term)
+	ep := r.exact[k]
+	if ep == nil || ep.id != id || ep.screen == nil {
+		return "", errors.New("screen episode missing")
+	}
+	role := "reject"
+	if semantic == "allow" {
+		role = "approve_once"
+	}
+	var result string
+	for _, option := range ep.screen.Options {
+		if option.ScreenRole != role {
+			continue
+		}
+		if result != "" {
+			return "", fmt.Errorf("ambiguous %s option", role)
+		}
+		result = option.N
+	}
+	if result == "" {
+		return "", fmt.Errorf("missing %s option", role)
+	}
+	return result, nil
+}
+
+func (r *Registry) WasReleased(ref hub.AgentRef, id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(ref.M, ref.Term)
+	if ep := r.exact[k]; ep != nil && ep.id == id && ep.state == "released" {
+		return true
+	}
+	a := r.agents[k]
+	return a.Ask != nil && a.Ask.Prev == id
+}

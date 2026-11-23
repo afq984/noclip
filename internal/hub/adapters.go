@@ -14,7 +14,7 @@ func AskFromCoordinator(d *coordapi.Dialog) *Dialog {
 	}
 	out := &Dialog{Hash: d.Hash, Exact: d.Exact, Kind: d.Kind, Parsed: d.Parsed, Title: d.Title, Subject: d.Subject, Question: d.Question, FooterKeys: append([]string{}, d.FooterKeys...), Multi: d.Multi, CallID: d.CallID, Options: []Option{}}
 	for _, o := range d.Options {
-		out.Options = append(out.Options, Option{N: o.N, Key: o.Key, Label: o.Label, Hint: o.Hint, Role: optionRole(o), Def: o.Def, NeedsText: o.NeedsText})
+		out.Options = append(out.Options, Option{N: o.N, Key: o.Key, Label: o.Label, Hint: o.Hint, Role: optionRole(o), ScreenRole: o.Role, Def: o.Def, NeedsText: o.NeedsText})
 	}
 	return out
 }

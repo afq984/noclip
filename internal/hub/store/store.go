@@ -141,10 +141,10 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v > 4 {
+	if v > 5 {
 		return errors.New("database schema is newer than this hub")
 	}
-	if v == 4 {
+	if v == 5 {
 		return nil
 	}
 	backup := filepath.Join(s.dir, "hub.db.pre-"+strconv.Itoa(v))
@@ -160,8 +160,8 @@ func (s *Store) migrate() error {
 		}
 	}
 	return s.Tx(context.Background(), func(c *sql.Conn) error {
-		for next := v + 1; next <= 4; next++ {
-			name := map[int]string{1: "migrations/0001_init.sql", 2: "migrations/0002_managed.sql", 3: "migrations/0003_channel.sql", 4: "migrations/0004_channel_limits.sql"}[next]
+		for next := v + 1; next <= 5; next++ {
+			name := map[int]string{1: "migrations/0001_init.sql", 2: "migrations/0002_managed.sql", 3: "migrations/0003_channel.sql", 4: "migrations/0004_channel_limits.sql", 5: "migrations/0005_exact_asks.sql"}[next]
 			b, err := schema.ReadFile(name)
 			if err != nil {
 				return err

@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/agentcli"
 	"github.com/afq984/noclip/internal/agentcli/codexinstall"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
+	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/machines"
@@ -37,6 +39,7 @@ import (
 )
 
 type settings struct {
+	HoldDuration                                                  time.Duration
 	TailscaleLogins                                               []string
 	CoordinatorArgs                                               []string
 	PublicURL, PushSubject, Listen, Coordinator, CoordDir, Assets string
@@ -48,7 +51,7 @@ type settings struct {
 }
 
 func defaults() settings {
-	return settings{PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: sendq.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
+	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: sendq.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
@@ -75,7 +78,7 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" {
+			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" && line != "[approvals]" {
 				return errors.New("unsupported settings section")
 			}
 			section = strings.Trim(line, "[]")
@@ -146,6 +149,11 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				return errors.New("invalid positive integer setting: " + k)
 			}
 			switch k {
+			case "approvals.hold_s":
+				if n > 600 {
+					return errors.New("approvals.hold_s exceeds ten minutes")
+				}
+				c.HoldDuration = time.Duration(n) * time.Second
 			case "channel.body_bytes":
 				if n > channel.MaxBody {
 					return errors.New("channel.body_bytes exceeds protocol limit")
@@ -311,7 +319,7 @@ func run() error {
 		args = append([]string{commandFirst}, args...)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: noclip [flags] serve|pair|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
+		return errors.New("usage: noclip [flags] serve|pair|approvals release|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -322,6 +330,13 @@ func run() error {
 		method := ""
 		params := map[string]string{}
 		switch {
+		case args[0] == "approvals":
+			var err error
+			params, err = approvals.ReleaseArgs(args)
+			if err != nil {
+				return err
+			}
+			method = "approvals.release"
 		case args[0] == "agents":
 			request, err := admin.AgentsRequest(args)
 			if err != nil {
@@ -402,12 +417,14 @@ func run() error {
 		return e
 	}
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
+	approvalService := approvals.New(db, registry, cfg.HoldDuration)
+	channelService.Approvals = approvalService
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
 	var web *webHub
 	if !*headless {
-		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager)
+		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, approvalService)
 		if e != nil {
 			return e
 		}
@@ -415,6 +432,16 @@ func run() error {
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
+		case "approvals.release":
+			var target *hub.AgentRef
+			if r.Params["all"] != "true" {
+				ref, err := registry.Resolve(r.Params["machine"], r.Params["target"])
+				if err != nil {
+					return nil, approvals.NotFound
+				}
+				target = &ref
+			}
+			return map[string]int{"released": approvalService.ReleaseAgent(target)}, nil
 		case "agents.manage", "agents.unmanage":
 			return admin.Agents(ctx, registry, r)
 		case "integrations.codex_modes":
@@ -456,6 +483,7 @@ func run() error {
 	bg, stop := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	defer func() {
+		approvalService.ReleaseAgent(nil)
 		stop()
 		workers.Wait()
 	}()
@@ -492,7 +520,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, approvalService *approvals.Service) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -508,6 +536,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	}
 	authn := auth.New(db, keys)
 	queue := sendq.New(db, registry, manager)
+	queue.Approvals = approvalService
 	queue.Expiry, queue.Limits = cfg.Expiry, cfg.Limits
 	if err = queue.Recover(ctx); err != nil {
 		queue.Close()
@@ -526,7 +555,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if cfg.Assets != "" {
 		handler.Assets = os.DirFS(cfg.Assets)
 	}

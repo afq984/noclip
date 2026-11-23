@@ -29,6 +29,7 @@ import (
 
 type channelFixture struct {
 	inputCalls                                              atomic.Int64
+	observeKeys                                             func([]string)
 	expectedInputs                                          int
 	allowInputRetry                                         bool
 	headless                                                bool
@@ -118,12 +119,18 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 				if err != nil {
 					return
 				}
-				var req struct{ Method string }
+				var req struct {
+					Method string
+					Params struct{ Keys []string }
+				}
 				if json.Unmarshal(line, &req) != nil {
 					return
 				}
 				if req.Method == "pane.send_text" || req.Method == "pane.send_keys" {
 					f.inputCalls.Add(1)
+					if f.observeKeys != nil && req.Method == "pane.send_keys" {
+						f.observeKeys(req.Params.Keys)
+					}
 				}
 				herdr, err := net.Dial("unix", f.planner.Client.Socket)
 				if err != nil {
@@ -193,7 +200,7 @@ func (f *channelFixture) stopHub(t *testing.T, kill bool) {
 	realWait(t, "agent socket cleanup", func() bool { _, err := os.Stat(f.agentSocket); return os.IsNotExist(err) })
 }
 
-func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler) {
+func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler, permissionFlags ...string) {
 	t.Helper()
 	api := httptest.NewServer(stub)
 	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
@@ -213,8 +220,11 @@ func (f *channelFixture) launch(t *testing.T, role string, stub http.Handler) {
 	case "helper":
 		m = f.helper
 	}
-	f.launchNamed(t, m, role, "claude", project, env, "--permission-mode", "default", "--allowedTools", "Bash",
-		"--model", "claude-sonnet-4-6", "--debug-file", "/evidence/"+role+"-debug.log")
+	if len(permissionFlags) == 0 {
+		permissionFlags = []string{"--permission-mode", "default", "--allowedTools", "Bash"}
+	}
+	flags := append([]string{"--model", "claude-sonnet-4-6", "--debug-file", "/evidence/" + role + "-debug.log"}, permissionFlags...)
+	f.launchNamed(t, m, role, "claude", project, env, flags...)
 }
 
 func (f *channelFixture) launchNamed(t *testing.T, m *testherdr.Machine, role, kind, project string, env []string, args ...string) {

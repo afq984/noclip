@@ -22,12 +22,13 @@ import (
 )
 
 type Server struct {
-	client herdrsock.Identity
-	mu     sync.Mutex
-	next   uint64
-	conns  map[uint64]*peerConn
-	agents map[string]int
-	pids   map[int]int
+	FindAskCall FindAskCall
+	client      herdrsock.Identity
+	mu          sync.Mutex
+	next        uint64
+	conns       map[uint64]*peerConn
+	agents      map[string]int
+	pids        map[int]int
 }
 
 const (
@@ -42,6 +43,7 @@ type peerConn struct {
 	*net.UnixConn
 	mu      sync.Mutex
 	pending uint64
+	onHold  func()
 	term    string
 }
 
@@ -304,6 +306,42 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			p.CID = cid
 			p.Body = redact.Text(p.Body)
 			event.Params, _ = json.Marshal(p)
+		case "ask.open":
+			var p agentwire.AskRequest
+			if json.Unmarshal(req.Params, &p) != nil {
+				return
+			}
+			exact, ok := exactAsk(who.Kind, p)
+			if !ok {
+				return
+			}
+			if !exact.Clipped && s.FindAskCall != nil {
+				var result func(context.Context) *agentwire.AskResult
+				exact.CallID, result = s.FindAskCall(ctx, who, p)
+				if result != nil {
+					conn.mu.Lock()
+					conn.onHold = func() {
+						go func() {
+							wait, cancel := context.WithTimeout(parent, time.Hour)
+							defer cancel()
+							stop := context.AfterFunc(ctx, func() { time.AfterFunc(3*time.Second, cancel) })
+							defer stop()
+							if ended := result(wait); ended != nil {
+								raw, _ := json.Marshal(ended)
+								if len(raw) < agentwire.MaxFrame-4096 {
+									_ = emit(agentwire.Event{Type: "ask.result", Conn: id, Who: who, Request: agentwire.Request{Params: raw}})
+								}
+							}
+						}()
+					}
+					conn.mu.Unlock()
+				}
+			}
+			event.Params, _ = json.Marshal(exact)
+			if len(event.Params) > agentwire.MaxFrame-4096 {
+				exact = agentwire.AskOpen{Event: exact.Event, SessionID: exact.SessionID, InputSHA: exact.InputSHA, Clipped: true}
+				event.Params, _ = json.Marshal(exact)
+			}
 		case "hook":
 			var p agentwire.Hook
 			if json.Unmarshal(req.Params, &p) != nil {
@@ -379,9 +417,13 @@ func (s *Server) Reply(relay agentwire.Relay) error {
 		conn.pending = 0
 		if relay.Hold {
 			conn.SetReadDeadline(time.Time{})
+			if conn.onHold != nil {
+				conn.onHold()
+			}
 		} else {
 			conn.SetReadDeadline(time.Now().Add(idleTimeout))
 		}
+		conn.onHold = nil
 	}
 	return nil
 }

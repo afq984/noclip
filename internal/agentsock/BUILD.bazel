@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "agentsock",
     srcs = [
+        "ask.go",
         "attribution.go",
         "socket.go",
     ],
@@ -10,8 +11,10 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/agentwire",
+        "//internal/coordapi",
         "//internal/herdrsock",
         "//internal/redact",
+        "//internal/transcript",
         "@org_golang_x_sys//unix",
     ],
 )

@@ -84,7 +84,7 @@ func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec("DROP TABLE channel_sessions; DROP TABLE deliveries; DROP TABLE messages; DROP TABLE threads; DROP TABLE managed_agents; PRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
+	if _, err = s.DB.Exec("DROP TABLE approval_holds; ALTER TABLE asks DROP COLUMN source; ALTER TABLE asks DROP COLUMN input_sha; DROP TABLE channel_sessions; DROP TABLE deliveries; DROP TABLE messages; DROP TABLE threads; DROP TABLE managed_agents; PRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

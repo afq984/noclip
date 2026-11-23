@@ -11,6 +11,7 @@ go_library(
     name = "api",
     srcs = [
         "api.go",
+        "asks.go",
         "assets.go",
         "outbound.go",
         "streams.go",

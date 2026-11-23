@@ -29,6 +29,7 @@ import (
 )
 
 type Server struct {
+	Approvals       ApprovalService
 	frameRevs       map[string]int64
 	frameHashes     map[string]string
 	connMu          sync.Mutex
@@ -457,6 +458,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 		x.reply(id, map[string]any{"t": "ok"}, 0)
+	case "ask.fetch", "ask.release", "approvals.set":
+		x.asks(id, t, m, term, req)
 	case "send":
 		if !x.limit(false) {
 			x.err(id, "rate_limited")

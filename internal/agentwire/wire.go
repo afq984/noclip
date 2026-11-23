@@ -146,11 +146,12 @@ type Request struct {
 }
 
 type Frame struct {
-	ID   uint64          `json:"id,omitempty"`
-	OK   json.RawMessage `json:"ok,omitempty"`
-	Err  *Refusal        `json:"err,omitempty"`
-	Push string          `json:"push,omitempty"`
-	Text string          `json:"text,omitempty"`
+	Decision *Decision       `json:"decision,omitempty"`
+	ID       uint64          `json:"id,omitempty"`
+	OK       json.RawMessage `json:"ok,omitempty"`
+	Err      *Refusal        `json:"err,omitempty"`
+	Push     string          `json:"push,omitempty"`
+	Text     string          `json:"text,omitempty"`
 }
 
 type Attribution struct {

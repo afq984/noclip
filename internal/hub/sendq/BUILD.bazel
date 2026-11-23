@@ -3,14 +3,17 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "sendq",
     srcs = [
+        "exact.go",
         "sendq.go",
         "verification.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/sendq",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentwire",
         "//internal/coordapi",
         "//internal/hub",
+        "//internal/hub/approvals",
         "//internal/hub/state",
         "//internal/hub/store",
         "//internal/proto",

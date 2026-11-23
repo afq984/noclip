@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
@@ -73,6 +74,7 @@ type Limits struct{ TextBytes, PerAgent, PerDevice, HubBytes int }
 func DefaultLimits() Limits { return Limits{16384, 8, 32, 4 << 20} }
 
 type Queue struct {
+	Approvals     *approvals.Service
 	VerifyBackoff []time.Duration
 	VerifyWait    func(context.Context, time.Duration) error
 	verifying     map[int64]bool
@@ -151,6 +153,12 @@ func validate(r Request, maxText int) error {
 	}
 	allowed := map[string]bool{"conv": true, "lastPrompt": true, "dialog": true, "hash": true, "exact": true, "stable": true}
 	for k, v := range r.Aim {
+		if k == "inputSha" && r.Kind == "ask" {
+			if _, ok := v.(string); !ok {
+				return Error("bad_request")
+			}
+			continue
+		}
 		if k == "confirmMoved" && r.Kind == "text" && v == true {
 			continue
 		}
@@ -198,6 +206,12 @@ func validate(r Request, maxText int) error {
 			return Error("bad_request")
 		}
 	case "ask":
+		if _, ok := r.Aim["inputSha"]; ok {
+			if str(r.Aim, "dialog") == "" {
+				return Error("bad_request")
+			}
+			return validateExact(r, maxText)
+		}
 		if str(r.Aim, "dialog") == "" || str(r.Aim, "hash") == "" || len(r.Payload) > 2 || len(str(r.Payload, "option")) < 1 || len(str(r.Payload, "option")) > 8 {
 			return Error("bad_request")
 		}
@@ -344,7 +358,6 @@ func (q *Queue) Submit(ctx context.Context, device string, r Request) (Send, err
 	canonical, _ := json.Marshal(canonicalRequest)
 	hash := sha256.Sum256(canonical)
 	text := str(r.Payload, "text")
-	th := sha256.Sum256([]byte(coordapi.Normalize(text)))
 	aim, _ := json.Marshal(r.Aim)
 	payload := map[string]any{}
 	for k, v := range r.Payload {
@@ -352,6 +365,10 @@ func (q *Queue) Submit(ctx context.Context, device string, r Request) (Send, err
 			payload[k] = v
 		}
 	}
+	if str(r.Aim, "inputSha") != "" {
+		text, payload = exactParts(r.Payload)
+	}
+	th := sha256.Sum256([]byte(coordapi.Normalize(text)))
 	if r.ResendOf != "" {
 		payload["resendOf"] = r.ResendOf
 	}
@@ -650,6 +667,9 @@ func (q *Queue) step(l *lane) {
 			}
 		}
 		reason := ""
+		targetOption := str(s.Payload, "option")
+		semantic := str(s.Aim, "inputSha")
+		ref := hub.AgentRef{M: s.M, Term: s.Term}
 		dialog := str(s.Aim, "dialog")
 		conv := str(s.Aim, "conv")
 		confirmed := s.Aim["confirmMoved"] == true
@@ -674,18 +694,27 @@ func (q *Queue) step(l *lane) {
 			var spent sql.NullInt64
 			var closed sql.NullInt64
 			e = q.Store.DB.QueryRowContext(ctx, "SELECT spent_by,closed_at FROM asks WHERE id=? AND machine=? AND terminal=?", dialog, s.M, s.Term).Scan(&spent, &closed)
-			if e != nil || spent.Valid || closed.Valid {
+			if e == nil && !spent.Valid && closed.Valid && semantic != "" && q.State.WasReleased(ref, dialog) {
+				reason = "dialog_changed"
+			} else if e != nil || spent.Valid || closed.Valid {
 				reason = "dialog_gone"
 			} else if a.Ask == nil {
 				reason = "dialog_gone"
 			} else if a.Ask.ID != dialog {
 				reason = "dialog_changed"
-			} else if s.Kind == "ask" && str(s.Aim, "hash") != a.Ask.Hash {
+			} else if s.Kind == "ask" && (semantic != a.Ask.InputSHA || a.Ask.Hold == nil && str(s.Aim, "hash") != a.Ask.Hash) {
 				reason = "dialog_changed"
 			}
 		}
 
-		if reason == "" && s.Kind == "ask" && a.Ask != nil {
+		if reason == "" && semantic != "" && a.Ask != nil && a.Ask.Hold == nil {
+			var err error
+			targetOption, err = q.State.ObserveOption(ref, dialog, targetOption)
+			if err != nil || s.Text != "" || s.Payload["answers"] != nil {
+				reason = "not_supported"
+			}
+		}
+		if reason == "" && s.Kind == "ask" && a.Ask != nil && semantic == "" {
 			found := false
 			for _, option := range a.Ask.Options {
 				if option.N == str(s.Payload, "option") {
@@ -714,7 +743,30 @@ func (q *Queue) step(l *lane) {
 			return
 		}
 		s.State = "sending"
-		params := coordapi.SendParams{Terminal: s.Term, SendID: fmt.Sprintf("s%d", s.ID), Op: s.Kind, Agent: a.Kind, Text: s.Text, Stable: str(s.Aim, "stable"), Exact: str(s.Aim, "exact"), Option: str(s.Payload, "option"), Key: str(s.Payload, "key")}
+		if semantic != "" && a.Ask != nil && a.Ask.Hold != nil {
+			res := coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}
+			if q.Approvals != nil {
+				label := ""
+				for _, option := range a.Ask.Options {
+					if option.N == targetOption {
+						label = option.Label
+					}
+				}
+				l.mu.Unlock()
+				res = q.Approvals.Decide(ctx, ref, dialog, s.Device, label, s.ID, decisionFor(s))
+				l.mu.Lock()
+			}
+			if res.Outcome == "refused" {
+				current, _, _ := q.State.Get(s.M, s.Term)
+				if res.Reason == "dialog_gone" && q.State.WasReleased(ref, dialog) {
+					res.Reason = "dialog_changed"
+				}
+				res = q.refusal(context.Background(), current, s, res.Reason)
+			}
+			_ = q.transition(context.Background(), s, "done", res, 0)
+			return
+		}
+		params := coordapi.SendParams{Terminal: s.Term, SendID: fmt.Sprintf("s%d", s.ID), Op: s.Kind, Agent: a.Kind, Text: s.Text, Stable: str(s.Aim, "stable"), Exact: str(s.Aim, "exact"), Option: targetOption, Key: str(s.Payload, "key")}
 		rawPayload, _ := json.Marshal(s.Payload)
 		var payload coordapi.SendParams
 		json.Unmarshal(rawPayload, &payload)

@@ -1,0 +1,434 @@
+// Package approvals owns the lifetime of held PermissionRequest connections.
+package approvals
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/proto"
+	"github.com/afq984/noclip/internal/redact"
+)
+
+var NotFound = errors.New("not_found")
+
+type Registry interface {
+	OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error)
+	ExactState(hub.AgentRef, string, string, string, string)
+	SetApprovalHold(string, string, bool)
+}
+
+type Service struct {
+	store    *store.Store
+	registry Registry
+	duration time.Duration
+	mu       sync.Mutex
+	held     map[string]*held
+}
+
+type WriteFrame func(context.Context, agentwire.Relay) error
+
+type held struct {
+	opened   chan struct{}
+	ref      hub.AgentRef
+	open     agentwire.AskOpen
+	id       string
+	conn     uint64
+	write    WriteFrame
+	ctx      context.Context
+	until    time.Time
+	stop     chan struct{}
+	ack      chan bool
+	ready    bool
+	deciding bool
+	answered bool
+	by       string
+	expected map[string]string
+	result   *agentwire.AskResult
+}
+
+func New(db *store.Store, registry Registry, duration time.Duration) *Service {
+	return &Service{store: db, registry: registry, duration: duration, held: make(map[string]*held)}
+}
+
+func principal(ref hub.AgentRef) string { return "agent:" + ref.M + "/" + ref.Term }
+
+func (s *Service) bound(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) bool {
+	var enabled bool
+	_ = s.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_holds
+		WHERE machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?)`,
+		ref.M, ref.Term, boot, who.AgentPID, who.AgentStart).Scan(&enabled)
+	return enabled
+}
+
+func (s *Service) Refresh(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) {
+	if boot == "" || who.AgentPID <= 0 || who.AgentStart == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = s.store.DB.ExecContext(ctx, `DELETE FROM approval_holds WHERE machine=? AND terminal=?
+		AND (boot_id<>? OR agent_pid<>? OR agent_start<>?)`, ref.M, ref.Term, boot, who.AgentPID, who.AgentStart)
+	s.registry.SetApprovalHold(ref.M, ref.Term, s.bound(ctx, ref, boot, who))
+}
+
+func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if hold {
+		result, err := s.store.DB.ExecContext(ctx, `INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
+			SELECT ?,?,boot_id,pid,start,?,? FROM channel_sessions WHERE principal=? AND boot_id<>'' AND pid>0 AND start>0
+			ON CONFLICT(machine,terminal) DO UPDATE SET boot_id=excluded.boot_id,agent_pid=excluded.agent_pid,
+			agent_start=excluded.agent_start,device_id=excluded.device_id,since=excluded.since`, ref.M, ref.Term, device, time.Now().UnixMilli(), principal(ref))
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return NotFound
+		}
+	} else if _, err := s.store.DB.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
+		return err
+	}
+	s.registry.SetApprovalHold(ref.M, ref.Term, hold)
+	if !hold {
+		for _, h := range s.held {
+			if h.ref == ref && h.open.Tool.Kind != "question" && !h.deciding {
+				s.finish(h, "released", true)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution, open agentwire.AskOpen, conn uint64, write WriteFrame) (agentwire.AskMode, func(bool), error) {
+	mode := agentwire.AskMode{Mode: "observe"}
+	if open.Clipped {
+		return mode, nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return mode, nil, ctx.Err()
+	}
+	var until time.Time
+	switch open.Tool.Kind {
+	case "question":
+		until = time.Now().Add(time.Hour)
+	case "bash", "codex_exec", "codex_patch", "edit", "write", "webfetch", "mcp":
+		if s.bound(ctx, ref, boot, who) {
+			until = time.Now().Add(s.duration)
+		}
+	}
+	id, err := s.registry.OpenExact(ctx, ref, open, until)
+	if err != nil || id == "" || until.IsZero() {
+		return mode, nil, err
+	}
+	h := &held{ref: ref, open: open, id: id, conn: conn, write: write, ctx: ctx, until: until, stop: make(chan struct{}), opened: make(chan struct{}), ack: make(chan bool, 1)}
+	s.held[id] = h
+	return agentwire.AskMode{Mode: "hold", Ask: id}, func(written bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.held[id] != h {
+			// A release can win before the opening reply.
+			if written {
+				h.frame(agentwire.Frame{Push: "release"}, true)
+			}
+			return
+		}
+		if !written {
+			s.finish(h, "released", false)
+			return
+		}
+		h.ready = true
+		close(h.opened)
+		go s.keepalive(h)
+	}, nil
+}
+
+func (h *held) frame(frame agentwire.Frame, close bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), time.Second)
+	defer cancel()
+	return h.write(ctx, agentwire.Relay{Conn: h.conn, Frame: frame, Close: close})
+}
+
+func (s *Service) keepalive(h *held) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	expires := time.NewTimer(time.Until(h.until))
+	defer expires.Stop()
+	closed := h.ctx.Done()
+	for {
+		var trigger string
+		select {
+		case <-h.stop:
+			return
+		case <-closed:
+			trigger = "closed"
+			closed = nil
+		case <-expires.C:
+			trigger = "expired"
+		case <-ticker.C:
+			trigger = "keepalive"
+		}
+		s.mu.Lock()
+		if s.held[h.id] != h {
+			s.mu.Unlock()
+			return
+		}
+		switch {
+		case h.answered:
+			if trigger == "expired" {
+				s.questionReceipt(h, nil)
+			}
+		case h.deciding:
+			if trigger == "closed" {
+				s.finish(h, "unknown", false)
+			}
+		case trigger == "keepalive":
+			if h.frame(agentwire.Frame{Push: "keepalive"}, false) != nil {
+				s.finish(h, "released", false)
+			}
+		case trigger == "closed" && h.open.Tool.Kind == "question":
+			// The terminal may have killed the hook just before writing its
+			// result. Wait briefly for the transcript or Stop to identify it.
+			go s.closedQuestion(h)
+		default:
+			s.finish(h, "released", trigger == "expired")
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) closedQuestion(h *held) {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-h.stop:
+		return
+	case <-timer.C:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[h.id] == h && !h.deciding {
+		s.finish(h, "released", false)
+	}
+}
+
+func (s *Service) finish(h *held, state string, push bool) {
+	delete(s.held, h.id)
+	close(h.stop)
+	if push && h.ready {
+		_ = h.frame(agentwire.Frame{Push: "release"}, true)
+	}
+	if h.deciding && !h.answered {
+		h.ack <- state == "answered"
+	}
+	label := ""
+	if state == "answered_elsewhere" {
+		label = "Answered at the terminal"
+	}
+	s.registry.ExactState(h.ref, h.id, state, h.by, label)
+}
+
+func (s *Service) Release(dialog string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.held[dialog]
+	if h == nil || h.deciding {
+		return NotFound
+	}
+	s.finish(h, "released", true)
+	return nil
+}
+
+func (s *Service) ReleaseAgent(ref *hub.AgentRef) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, h := range s.held {
+		if !h.deciding && (ref == nil || h.ref == *ref) {
+			s.finish(h, "released", true)
+			count++
+		}
+	}
+	return count
+}
+
+func (s *Service) Gone(ctx context.Context, ref hub.AgentRef) {
+	s.ReleaseAgent(&ref)
+	_, _ = s.store.DB.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term)
+}
+
+func (s *Service) Decide(ctx context.Context, ref hub.AgentRef, id, device, label string, sendID int64, decision agentwire.Decision) coordapi.SendResult {
+	s.mu.Lock()
+	pending := s.held[id]
+	s.mu.Unlock()
+	if pending != nil {
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		select {
+		case <-pending.opened:
+		case <-pending.stop:
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+	}
+	result, h := s.pushDecision(ctx, ref, id, device, label, sendID, decision)
+	if h == nil {
+		return result
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case ok := <-h.ack:
+		if ok {
+			return coordapi.SendResult{Outcome: "delivered"}
+		}
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if h.answered {
+		return coordapi.SendResult{Outcome: "delivered"}
+	}
+	if s.held[id] == h {
+		s.finish(h, "unknown", false)
+	}
+	return coordapi.SendResult{Outcome: "unknown", Reason: "coordinator_lost"}
+}
+
+func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device, label string, sendID int64, decision agentwire.Decision) (coordapi.SendResult, *held) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	refuse := func(reason string) (coordapi.SendResult, *held) {
+		return coordapi.SendResult{Outcome: "refused", Reason: reason}, nil
+	}
+	h := s.held[id]
+	if h == nil || h.ref != ref || h.deciding || h.ctx.Err() != nil || !h.ready {
+		return refuse("dialog_gone")
+	}
+	if h.open.InputSHA != decision.InputSHA {
+		return refuse("dialog_changed")
+	}
+	if h.open.Tool.Kind == "question" {
+		expected, ok := agentwire.QuestionAnswers(h.open.Questions, decision.Answers)
+		if !ok || decision.Behavior != "allow" || decision.Message != "" {
+			return refuse("not_supported")
+		}
+		for q, answer := range expected {
+			expected[q] = redact.Text(answer)
+		}
+		h.expected = expected
+	} else if len(decision.Answers) != 0 || decision.Behavior != "allow" && decision.Behavior != "deny" || decision.Behavior == "allow" && decision.Message != "" {
+		return refuse("not_supported")
+	}
+	_ = s.store.DB.QueryRowContext(ctx, "SELECT name FROM devices WHERE id=?", device).Scan(&h.by)
+	result, err := s.store.DB.ExecContext(ctx, "UPDATE asks SET spent_by=? WHERE id=? AND closed_at IS NULL AND spent_by IS NULL", sendID, id)
+	if err != nil {
+		return refuse("dialog_gone")
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return refuse("dialog_gone")
+	}
+	if err := h.frame(agentwire.Frame{Push: "decide", Decision: &decision}, false); err != nil {
+		var relayError *proto.Error
+		if errors.As(err, &relayError) && relayError.Code == "agent_socket_gone" {
+			_, _ = s.store.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", id, sendID)
+			s.finish(h, "released", false)
+			return refuse("dialog_gone")
+		}
+		// A coordinator can disconnect after writing the commit frame.
+		h.deciding = true
+		s.finish(h, "unknown", false)
+		return coordapi.SendResult{Outcome: "unknown", Reason: "coordinator_lost"}, nil
+	}
+	h.deciding = true
+	if h.open.Tool.Kind != "question" {
+		h.expected = map[string]string{"label": label}
+	}
+	s.registry.ExactState(ref, id, "sending", "", "")
+	return coordapi.SendResult{}, h
+}
+
+func (s *Service) Ack(ref hub.AgentRef, conn uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.held {
+		if h.ref != ref || h.conn != conn || !h.deciding || h.answered {
+			continue
+		}
+		h.answered = true
+		h.ack <- true
+		if h.open.Tool.Kind != "question" {
+			delete(s.held, h.id)
+			close(h.stop)
+			s.registry.ExactState(h.ref, h.id, "answered", h.by, h.expected["label"])
+		} else if h.result != nil {
+			s.questionReceipt(h, h.result.Answers)
+		}
+		return nil
+	}
+	return NotFound
+}
+
+func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.held {
+		if h.ref != ref || h.conn != conn || h.open.SessionID != result.SessionID || result.CallID != "" && h.open.CallID != "" && h.open.CallID != result.CallID {
+			continue
+		}
+		if !h.deciding {
+			s.finish(h, "answered_elsewhere", true)
+		} else if h.open.Tool.Kind == "question" {
+			if h.answered {
+				s.questionReceipt(h, result.Answers)
+			} else {
+				h.result = &result
+			}
+		}
+	}
+}
+
+func (s *Service) questionReceipt(h *held, answers map[string]string) {
+	matched := len(answers) > 0 && len(answers) == len(h.expected)
+	for q, answer := range answers {
+		matched = matched && h.expected[q] == answer
+	}
+	if matched {
+		delete(s.held, h.id)
+		close(h.stop)
+		s.registry.ExactState(h.ref, h.id, "answered", h.by, "your answers")
+	} else {
+		s.finish(h, "answered_elsewhere", false)
+	}
+}
+
+// Stop is the session-level backstop when a question has no result row.
+func (s *Service) Stop(ref hub.AgentRef, session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.held {
+		if h.ref != ref || h.open.SessionID != session {
+			continue
+		}
+		if !h.deciding {
+			s.finish(h, "answered_elsewhere", true)
+		} else if h.answered && h.open.Tool.Kind == "question" {
+			h := h
+			time.AfterFunc(time.Second, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.held[h.id] == h {
+					s.questionReceipt(h, nil)
+				}
+			})
+		}
+	}
+}

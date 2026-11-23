@@ -210,6 +210,9 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		}
 		if a.Status == "blocked" && now.Sub(time.UnixMilli(a.Since)) >= n.NeedsDelay {
 			ep := fmt.Sprintf("b%d", a.StateSeq)
+			if a.Ask != nil && a.Ask.HookOnly {
+				ep = "a" + a.Ask.ID
+			}
 			if e := n.decide(ctx, now, a, ep, "needs_you", badge, resolved); e != nil {
 				return e
 			}
@@ -341,7 +344,11 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 		for k, v := range d.payload {
 			copyPayload[k] = v
 		}
-		r := n.Sender.Send(ctx, d.sub, copyPayload, webpush.Topic(a.M, a.Term), kind == "finished")
+		topic := webpush.Topic(a.M, a.Term)
+		if strings.HasPrefix(episode, "adlg_") {
+			topic = webpush.Topic(a.M, a.Term+":"+episode)
+		}
+		r := n.Sender.Send(ctx, d.sub, copyPayload, topic, kind == "finished")
 		origin, _ := webpush.Origin(d.sub.Endpoint)
 		if r.Status == 201 && r.Err == nil {
 			pushed++

@@ -8,6 +8,8 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
+
+	"github.com/afq984/noclip/internal/agentwire"
 )
 
 type Stream interface {
@@ -25,38 +27,58 @@ type Conv struct {
 	Key      string `json:"key"`
 	Liveness string `json:"liveness,omitempty"`
 }
+type AskHold struct {
+	Until int64 `json:"until"`
+}
+type ApprovalSettings struct {
+	Hold bool `json:"hold"`
+}
 type Dialog struct {
-	ID         string   `json:"id,omitempty"`
-	Hash       string   `json:"hash"`
-	Exact      string   `json:"exact"`
-	Kind       string   `json:"kind"`
-	Parsed     bool     `json:"parsed"`
-	Title      string   `json:"title"`
-	Subject    string   `json:"subject,omitempty"`
-	Question   string   `json:"question,omitempty"`
-	Options    []Option `json:"options"`
-	FooterKeys []string `json:"footerKeys,omitempty"`
-	Multi      *[2]int  `json:"multi,omitempty"`
-	CallID     string   `json:"callId,omitempty"`
-	OpenedAt   int64    `json:"openedAt,omitempty"`
-	AsOf       int64    `json:"asOf,omitempty"`
+	Lines      int                  `json:"lines,omitempty"`
+	Source     string               `json:"source,omitempty"`
+	InputSHA   string               `json:"inputSha,omitempty"`
+	Prev       string               `json:"prev,omitempty"`
+	State      string               `json:"state,omitempty"`
+	Tool       *agentwire.Tool      `json:"tool,omitempty"`
+	Input      json.RawMessage      `json:"input,omitempty"`
+	More       bool                 `json:"more,omitempty"`
+	Questions  []agentwire.Question `json:"questions,omitempty"`
+	Hold       *AskHold             `json:"hold,omitempty"`
+	HookOnly   bool                 `json:"-"`
+	ID         string               `json:"id,omitempty"`
+	Hash       string               `json:"hash"`
+	Exact      string               `json:"exact"`
+	Kind       string               `json:"kind"`
+	Parsed     bool                 `json:"parsed"`
+	Title      string               `json:"title"`
+	Subject    string               `json:"subject,omitempty"`
+	Question   string               `json:"question,omitempty"`
+	Options    []Option             `json:"options"`
+	FooterKeys []string             `json:"footerKeys,omitempty"`
+	Multi      *[2]int              `json:"multi,omitempty"`
+	CallID     string               `json:"callId,omitempty"`
+	OpenedAt   int64                `json:"openedAt,omitempty"`
+	AsOf       int64                `json:"asOf,omitempty"`
 }
 type Option struct {
-	Clipped   bool   `json:"clipped,omitempty"`
-	Hint      string `json:"hint,omitempty"`
-	N         string `json:"n"`
-	Key       string `json:"key,omitempty"`
-	Label     string `json:"label"`
-	Role      string `json:"role"`
-	Def       bool   `json:"def,omitempty"`
-	NeedsText bool   `json:"needsText,omitempty"`
+	ScreenRole string `json:"-"`
+	Reason     bool   `json:"reason,omitempty"`
+	Clipped    bool   `json:"clipped,omitempty"`
+	Hint       string `json:"hint,omitempty"`
+	N          string `json:"n"`
+	Key        string `json:"key,omitempty"`
+	Label      string `json:"label"`
+	Role       string `json:"role"`
+	Def        bool   `json:"def,omitempty"`
+	NeedsText  bool   `json:"needsText,omitempty"`
 }
 type Answered struct {
-	Typed  bool   `json:"typed,omitempty"`
-	Dialog string `json:"dialog"`
-	By     string `json:"by"`
-	Label  string `json:"label"`
-	At     int64  `json:"at"`
+	Elsewhere bool   `json:"elsewhere,omitempty"`
+	Typed     bool   `json:"typed,omitempty"`
+	Dialog    string `json:"dialog"`
+	By        string `json:"by"`
+	Label     string `json:"label"`
+	At        int64  `json:"at"`
 }
 type AgentRef struct {
 	M    string `json:"m"`
@@ -66,31 +88,32 @@ type Managed struct {
 	By *AgentRef `json:"by,omitempty"`
 }
 type Agent struct {
-	AgentName     string          `json:"-"`
-	PaneLabel     string          `json:"-"`
-	Pane          string          `json:"-"`
-	Managed       *Managed        `json:"managed,omitempty"`
-	Answered      *Answered       `json:"answered,omitempty"`
-	M             string          `json:"m"`
-	Term          string          `json:"term"`
-	Kind          string          `json:"kind"`
-	CodexMode     string          `json:"codexMode,omitempty"`
-	Name          string          `json:"name"`
-	Label         string          `json:"label,omitempty"`
-	Title         string          `json:"title,omitempty"`
-	Cwd           string          `json:"cwd,omitempty"`
-	Status        string          `json:"status"`
-	StateSeq      int64           `json:"stateSeq"`
-	CompletionSeq int64           `json:"completionSeq"`
-	Since         int64           `json:"since"`
-	TurnStartedAt int64           `json:"turnStartedAt,omitempty"`
-	SettledAt     int64           `json:"settledAt,omitempty"`
-	Conv          *Conv           `json:"conv,omitempty"`
-	Ask           *Dialog         `json:"ask,omitempty"`
-	Line2         json.RawMessage `json:"line2,omitempty"`
-	Queued        int             `json:"queued"`
-	Stale         bool            `json:"stale"`
-	AsOf          int64           `json:"asOf"`
+	Approvals     ApprovalSettings `json:"approvals"`
+	AgentName     string           `json:"-"`
+	PaneLabel     string           `json:"-"`
+	Pane          string           `json:"-"`
+	Managed       *Managed         `json:"managed,omitempty"`
+	Answered      *Answered        `json:"answered,omitempty"`
+	M             string           `json:"m"`
+	Term          string           `json:"term"`
+	Kind          string           `json:"kind"`
+	CodexMode     string           `json:"codexMode,omitempty"`
+	Name          string           `json:"name"`
+	Label         string           `json:"label,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	Cwd           string           `json:"cwd,omitempty"`
+	Status        string           `json:"status"`
+	StateSeq      int64            `json:"stateSeq"`
+	CompletionSeq int64            `json:"completionSeq"`
+	Since         int64            `json:"since"`
+	TurnStartedAt int64            `json:"turnStartedAt,omitempty"`
+	SettledAt     int64            `json:"settledAt,omitempty"`
+	Conv          *Conv            `json:"conv,omitempty"`
+	Ask           *Dialog          `json:"ask,omitempty"`
+	Line2         json.RawMessage  `json:"line2,omitempty"`
+	Queued        int              `json:"queued"`
+	Stale         bool             `json:"stale"`
+	AsOf          int64            `json:"asOf"`
 }
 type Machine struct {
 	M     string `json:"m"`

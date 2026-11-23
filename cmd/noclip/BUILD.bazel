@@ -1,6 +1,7 @@
 # gazelle:build_tags bazel
 # gazelle:exclude real_agent_test.go
 # gazelle:exclude real_agent_scenarios_test.go
+# gazelle:exclude real_agent_exact_asks_test.go
 # gazelle:exclude real_agent_channel_test.go
 # gazelle:exclude real_agent_codex_test.go
 # gazelle:exclude real_agent_responses_test.go
@@ -30,8 +31,10 @@ go_library(
     deps = [
         "//internal/agentcli",
         "//internal/agentcli/codexinstall",
+        "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/api",
+        "//internal/hub/approvals",
         "//internal/hub/auth",
         "//internal/hub/channel",
         "//internal/hub/machines",
@@ -54,7 +57,10 @@ go_binary(
 real_agent_test(
     name = "real_agent_test",
     channel = True,
-    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|HiddenPromptAnchor|TaskNotification|LongTurn)|TestRealChannelScenarios)$$",
+    codex = True,
+    exact_asks = True,
+    mixed_channel = True,
+    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|HiddenPromptAnchor|TaskNotification|LongTurn)|TestRealChannelScenarios|TestRealExactAsks)$$",
 )
 
 real_agent_test(

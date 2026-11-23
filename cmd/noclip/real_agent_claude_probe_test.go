@@ -551,3 +551,45 @@ func TestRealClaudeNotification(t *testing.T) {
 		})
 	}
 }
+
+// Measure whether the withheld hook can gate these tools and deliver a decision.
+func TestRealClaudeOtherDialogHolds(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	samples := append(v2ClaudeDialogs(t), v2Dialog{
+		name: "notebook", tool: "NotebookEdit", input: map[string]string{
+			"notebook_path": "fixture.ipynb", "edit_mode": "insert", "cell_type": "code", "new_source": "print('fixture')",
+		},
+	}, v2Dialog{
+		name: "multi-edit", tool: "MultiEdit", input: map[string]any{
+			"file_path": "README.txt", "edits": []map[string]string{{"old_string": "An empty", "new_string": "An edited"}},
+		},
+	})
+	for _, sample := range samples {
+		t.Run(sample.name, func(t *testing.T) {
+			flags := sample.flags
+			if sample.tool == "mcp__fixture__fixture" {
+				flags += " " + v2MCPFlags(v2Evidence(t, "mcp.jsonl"))
+			}
+			stub := newScenarioStub(t, v2ClaudeTool("held-dialog", sample.tool, sample.input), textReply("Other dialog fixture finished."))
+			m, log := v2StartClaude(t, stub, []string{"PermissionRequest"}, 5, flags)
+			if sample.tool == "NotebookEdit" {
+				write(t, m.Home+"/project/fixture.ipynb", []byte(`{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}`), 0600)
+			}
+			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+			realPrompt(t, m, "Check whether the permission hook gates this fixture")
+			if !realAwait(3*time.Second, func() bool { return len(v2Calls(log, "PermissionRequest")) > 0 }) {
+				t.Logf("tool=%s permission_hook=false tool_result=%t", sample.tool, len(v2ClaudeOutput(stub, "held-dialog")) > 0)
+				return
+			}
+			resultBeforeDecision := realAwait(400*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, "held-dialog")) > 0 })
+			visible := strings.Contains(realScreen(m), "Esc to cancel") || strings.Contains(realScreen(m), "Do you want")
+			v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
+			customDenial := realAwait(2*time.Second, func() bool {
+				return strings.Contains(string(v2ClaudeOutput(stub, "held-dialog")), "Denied by the fixture")
+			})
+			t.Logf("tool=%s early_result=%t terminal_dialog=%t custom_denial=%t", sample.tool, resultBeforeDecision, visible, customDenial)
+		})
+	}
+}

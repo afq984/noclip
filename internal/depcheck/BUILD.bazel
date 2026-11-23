@@ -10,6 +10,7 @@ dependency_sources(
         "//internal/agentcli/codexinstall",
         "//internal/agentsock",
         "//internal/agentwire",
+        "//internal/hub/approvals",
         "//internal/hub/channel",
     ],
 )

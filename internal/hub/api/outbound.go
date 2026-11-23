@@ -58,7 +58,7 @@ func (o *outbound) push(v any, priority int) bool {
 		limit = 128 << 10
 	case "agents.delta":
 		limit = 128 << 10
-	case "conv.page", "conv.events":
+	case "conv.page", "conv.events", "ask.detail":
 		limit = 64 << 10
 	case "conv.text":
 		limit = 20 << 10

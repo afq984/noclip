@@ -48,23 +48,27 @@ type Snapshot struct {
 	Machines []hub.Machine `json:"machines"`
 }
 type Registry struct {
-	absent       map[string]time.Time
-	lastMetadata map[string]time.Time
-	pending      map[string]bool
-	LockLane     func(string, string) func()
-	mu           sync.Mutex
-	Store        *store.Store
-	Epoch        string
-	v            int64
-	agents       map[string]hub.Agent
-	machines     map[string]hub.Machine
-	ready        map[string]bool
-	journal      []Delta
-	subs         map[chan struct{}]bool
+	screenSubject map[string]string
+	exact         map[string]*exactEpisode
+	screen        map[string]*hub.Dialog
+	rawStatus     map[string]string
+	absent        map[string]time.Time
+	lastMetadata  map[string]time.Time
+	pending       map[string]bool
+	LockLane      func(string, string) func()
+	mu            sync.Mutex
+	Store         *store.Store
+	Epoch         string
+	v             int64
+	agents        map[string]hub.Agent
+	machines      map[string]hub.Machine
+	ready         map[string]bool
+	journal       []Delta
+	subs          map[chan struct{}]bool
 }
 
 func New(s *store.Store) *Registry {
-	return &Registry{absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+	return &Registry{screenSubject: map[string]string{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
@@ -189,8 +193,24 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			a.SettledAt = now
 		}
 	}
+	a.Approvals = old.Approvals
+	if a.Conv != nil {
+		if err := r.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM approval_holds h JOIN channel_sessions s
+			ON s.principal=? AND s.boot_id=h.boot_id AND s.pid=h.agent_pid AND s.start=h.agent_start
+			WHERE h.machine=? AND h.terminal=? AND (?= ?||'/'||s.session OR substr(?,1,length(?||'/'||s.session)+1)=?||'/'||s.session||'_')
+		)`, "agent:"+a.M+"/"+a.Term, a.M, a.Term, a.Conv.Key, a.Kind, a.Conv.Key, a.Kind, a.Kind).Scan(&a.Approvals.Hold); err != nil {
+			return err
+		}
+	}
 	a.Answered = old.Answered
 	a.Queued = old.Queued
+	k := key(a.M, a.Term)
+	if a.Ask != nil && a.Status == "blocked" {
+		r.screenSubject[k] = normalizeSubject(a.Ask.Subject + " " + a.Ask.Question)
+	} else {
+		delete(r.screenSubject, k)
+	}
 	a = bounded(a)
 	a.AsOf = now
 	a.Stale = false
@@ -201,8 +221,13 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	if a.Name == "" {
 		a.Name = filepath.Base(a.Cwd)
 	}
+	r.rawStatus[k] = a.Status
 	err = r.Store.Tx(ctx, func(c *sql.Conn) error {
-		if a.Status == "blocked" {
+		recordScreen, err := r.observeExact(ctx, c, k, &a, now)
+		if err != nil {
+			return err
+		}
+		if recordScreen && a.Status == "blocked" {
 			if a.Ask == nil {
 				a.Ask = &hub.Dialog{Kind: "unknown", Options: []hub.Option{}}
 			}
@@ -218,7 +243,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 				id = hub.ID("dlg_", 10)
 				opened = now
 			}
-			if _, e = c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>?", now, a.M, a.Term, id); e != nil {
+			if _, e = c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>? AND id<>?", now, a.M, a.Term, id, pendingExactID(r.exact[k])); e != nil {
 				return e
 			}
 			if _, e = c.ExecContext(ctx, "INSERT OR IGNORE INTO asks(id,machine,terminal,conv_key,block_seq,dialog_hash,kind,opened_at,call_id) VALUES(?,?,?,?,?,?,?,?,?)", id, a.M, a.Term, convKey(a), a.StateSeq, a.Ask.Hash, a.Ask.Kind, opened, a.Ask.CallID); e != nil {
@@ -227,9 +252,15 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			a.Ask.ID = id
 			a.Ask.OpenedAt = opened
 			a.Ask.AsOf = now
-		} else {
+			a.Ask.Source = "screen"
+			if old.Ask != nil && old.Ask.ID == id && old.Ask.State == "fallback" {
+				a.Ask.State, a.Ask.Prev = old.Ask.State, old.Ask.Prev
+			}
+			r.screen[k] = a.Ask
+		} else if recordScreen {
+			delete(r.screen, k)
 			a.Ask = nil
-			if _, e := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, a.M, a.Term); e != nil {
+			if _, e := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL AND id<>?", now, a.M, a.Term, pendingExactID(r.exact[k])); e != nil {
 				return e
 			}
 		}
@@ -248,7 +279,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	if string(before) != string(after) {
 		urgent := !exists || old.Status != a.Status || (old.Ask == nil) != (a.Ask == nil)
 		if old.Ask != nil && a.Ask != nil {
-			urgent = urgent || old.Ask.ID != a.Ask.ID || old.Ask.Hash != a.Ask.Hash || old.Ask.Exact != a.Ask.Exact
+			urgent = urgent || old.Ask.ID != a.Ask.ID || old.Ask.Hash != a.Ask.Hash || old.Ask.Exact != a.Ask.Exact || old.Ask.Source != a.Ask.Source || old.Ask.State != a.Ask.State
 		}
 		r.emitAgent(a, urgent)
 	}

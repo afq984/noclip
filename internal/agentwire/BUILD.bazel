@@ -2,7 +2,7 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "agentwire",
-    srcs = ["wire.go"],
+    srcs = ["ask.go", "wire.go"],
     importpath = "github.com/afq984/noclip/internal/agentwire",
     visibility = ["//:__subpackages__"],
 )

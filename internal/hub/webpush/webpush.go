@@ -242,11 +242,14 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, payload map[string]
 // CompactAsk limits the rich notification card independently from the payload.
 func CompactAsk(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
-	if len(b) <= 2048 {
-		return b
-	}
 	var m map[string]any
-	json.Unmarshal(b, &m)
+	if json.Unmarshal(b, &m) != nil || m == nil {
+		return nil
+	}
+	for _, k := range []string{"input", "questions", "more", "hold"} {
+		delete(m, k)
+	}
+	b, _ = json.Marshal(m)
 	for _, k := range []string{"subject", "question", "title"} {
 		if s, ok := m[k].(string); ok {
 			for len(b) > 2048 && len(s) > 0 {
