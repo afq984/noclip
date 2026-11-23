@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -777,4 +778,74 @@ text(result);`
 			c.saveTurn(t, path, stub)
 		})
 	}
+}
+
+func TestRealCodexCompaction(t *testing.T) {
+	if !codexScenario(t) {
+		return
+	}
+	const warm = "Create a little conversation history for compaction"
+	const summary = "The compaction fixture summary."
+	const continued = "Continued after compacting."
+	const hookContext = "SessionStart fixture context after compaction."
+	stub := newResponsesStub(t, responsesReply{text: "Recorded the fixture history."},
+		responsesReply{text: summary}, responsesReply{text: continued})
+	events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop"}
+	c := v2NewCodex(t, stub, events, 3)
+	c.launch(t, c.Machine, "--no-daemon "+v2Flags)
+	realPrompt(t, c.Machine, warm)
+	realWait(t, "the first Stop hook", func() bool { return len(v2Calls(c.log, "Stop")) == 1 })
+	path, _ := c.rollout(t, warm)
+	before := len(v2Calls(c.log, ""))
+	v2Action(t, c.log, "SessionStart", v2HookAction{Output: json.RawMessage(mustJSON(map[string]any{
+		"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": hookContext},
+	}))})
+	realPrompt(t, c.Machine, "/compact")
+	t.Cleanup(func() { v2Screen(t, c.Machine, "compaction") })
+	realWait(t, "Codex recorded compaction in its rollout", func() bool {
+		for _, line := range v2Lines(path) {
+			row, _ := transcript.Decode(line)
+			if row.Get("type").String() == "compacted" {
+				return true
+			}
+		}
+		return false
+	})
+	realWait(t, "Codex displayed compaction completion", func() bool {
+		return strings.Contains(strings.ToLower(realScreen(c.Machine)), "compacted")
+	})
+	after := len(v2Calls(c.log, ""))
+	realPrompt(t, c.Machine, "Continue after manual compaction")
+	realWait(t, "the next Codex turn also stopped", func() bool {
+		return strings.Contains(realScreen(c.Machine), continued) && len(v2Calls(c.log, "Stop")) >= 2
+	})
+	calls := v2Calls(c.log, "")
+	var shapes []string
+	for _, call := range calls[before:] {
+		var input struct {
+			Source string `json:"source"`
+		}
+		if err := json.Unmarshal(call.Input, &input); err != nil {
+			t.Fatal(err)
+		}
+		shapes = append(shapes, fmt.Sprintf("%s(source=%q)", call.event(), input.Source))
+	}
+	rs := stub.snapshot()
+	if len(rs) != 3 {
+		t.Fatalf("want normal, compaction, and normal model requests, got %d", len(rs))
+	}
+	var metadata struct {
+		Kind string `json:"request_kind"`
+	}
+	if err := json.Unmarshal([]byte(rs[1].ClientMetadata["x-codex-turn-metadata"]), &metadata); err != nil || metadata.Kind != "compaction" {
+		t.Fatalf("middle request did not identify compaction: %v %+v", err, metadata)
+	}
+	want := []string{`SessionStart(source="compact")`, `UserPromptSubmit(source="")`, `Stop(source="")`}
+	if after != before || !slices.Equal(shapes, want) || !strings.Contains(mustJSON(rs[2].Input), hookContext) {
+		t.Fatalf("hooks during compaction=%d, subsequent hook shapes=%v, post-compaction model context=%t",
+			after-before, shapes, strings.Contains(mustJSON(rs[2].Input), hookContext))
+	}
+	t.Logf("Compacted rollout recorded, request kind=%s, hooks during compaction=%d, subsequent hook shapes=%v; SessionStart context reached the model",
+		metadata.Kind, after-before, shapes)
+	c.saveTurn(t, path, stub)
 }

@@ -42,22 +42,40 @@ func TestRealMixedChannel(t *testing.T) {
 		{"ConcurrentWaits", mixedConcurrentWaits},
 		{"ThirdPartyWaitInterrupt", func(t *testing.T) { mixedHandoff(t, "interrupt") }},
 		{"HeadlessHandoffs", mixedHeadless},
-		{"ClaudeCompactionDoorbell", func(t *testing.T) { mixedClaudeRering(t, true) }},
-		{"ClaudeIgnoredDoorbell", func(t *testing.T) { mixedClaudeRering(t, false) }},
-		{"CodexIgnoredDoorbell", mixedCodexRering},
-		{"OwnerSendDuringCompaction", mixedOwnerCompaction},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if realAgentNamespace(t, "both") {
-				return
-			}
-			start := time.Now()
-			t.Cleanup(func() { t.Logf("scenario runtime: %s", time.Since(start)) })
-			tc.run(t)
+			runMixedCase(t, tc.run)
 		})
 	}
+}
+
+func TestRealMixedChannelRecovery(t *testing.T) {
+	// Keep the subsecond PostToolUse budget independent of the other
+	// local model, hub, and coordinator processes in this target.
+	t.Run("ClaudeCompactionDoorbell", func(t *testing.T) {
+		runMixedCase(t, func(t *testing.T) { mixedClaudeRering(t, true) })
+	})
+	t.Run("ClaudeIgnoredDoorbell", func(t *testing.T) {
+		runMixedCase(t, func(t *testing.T) { mixedClaudeRering(t, false) })
+	})
+	t.Run("CodexIgnoredDoorbell", func(t *testing.T) {
+		runMixedCase(t, mixedCodexRering)
+	})
+	t.Run("OwnerSendDuringCompaction", func(t *testing.T) {
+		runMixedCase(t, mixedOwnerCompaction)
+	})
+}
+
+func runMixedCase(t *testing.T, run func(*testing.T)) {
+	t.Helper()
+	if realAgentNamespace(t, "both") {
+		return
+	}
+	start := time.Now()
+	t.Cleanup(func() { t.Logf("scenario runtime: %s", time.Since(start)) })
+	run(t)
 }
 
 func mixedFixture(t *testing.T) *channelFixture {

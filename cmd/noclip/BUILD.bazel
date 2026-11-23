@@ -75,7 +75,7 @@ real_agent_test(
     channel = True,
     codex = True,
     mixed_channel = True,
-    test_pattern = "^TestRealMixedChannel$$",
+    test_pattern = "^TestRealMixedChannel(Recovery)?$$",
 )
 
 real_agent_test(
@@ -83,7 +83,7 @@ real_agent_test(
     cli_probes = True,
     codex = True,
     manual = True,
-    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|StopMessage|Wake|RolloutShapes|Approvals|PermissionRelease|ForegroundDelivery|HookContext|DaemonIdentity)$$)",
+    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|StopMessage|Wake|RolloutShapes|Approvals|PermissionRelease|ForegroundDelivery|HookContext|DaemonIdentity|Compaction)$$)",
 )
 
 go_test(

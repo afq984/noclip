@@ -184,8 +184,8 @@ agents: `[channel] stop_rings_per_turn = 4`, counted per session and reset by a 
   ring the same set if it last rang in an earlier turn. A set that rang earlier in the current
   turn does not ring again at Stop.
 - **Compaction.** A SessionStart with `source:"compact"` clears the last rung set and carries the
-  current unread set in its context, subject to the cooldown. Use an equivalent Codex signal if
-  available. Otherwise Codex relies on a later fresh Stop.
+  current unread set in its context, subject to the cooldown. Claude 2.1.330 runs the hook on
+  compaction. Codex 0.167.0 runs it before the next prompt reaches the model [m V20].
 - **At the cap,** Stop prints nothing, logs `stop_cap`, and sets `capUntil = now + 60 s`. All
   delivery points respect that cooldown before applying their usual ring rules.
 - A ring is recorded only when its socket frame is written. A failed write leaves the same set
@@ -1222,6 +1222,7 @@ the work package that needs them.
 | V17 | Can a daemon control client create and wake a resumed thread, and can its hooks and commands be tied to that thread? | create a thread via the control socket, attach with `codex resume`, inspect a live command and wake the idle thread |
 | V18 | Does Claude's transcript `result` carry `answers` after a hook's `updatedInput`? | A3's transcript |
 | V19 | Is the final assistant text's row written before Stop fires (both agents)? Does Codex run Stop after an interrupted turn? | H12's turns, with timestamps; an Esc during a Codex turn |
+| V20 | Does Codex signal a context compaction to hooks? | Codex 0.167.0 records a compacted rollout, then calls SessionStart with `source:"compact"` before the next UserPromptSubmit |
 
 ## 11. Chat placement: the first experiment
 

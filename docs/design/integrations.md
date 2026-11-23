@@ -649,3 +649,16 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
 Codex 0.167.0 warned that it ignored top-level `daemon_auto_start = false` in `config.toml`.
 With that file setting and no launch flags it still connected to the shared daemon, and
 `noclip whoami` returned exit 3 `codex_daemon`. Launch with `codex --no-daemon` for embedded mode.
+
+
+### Codex compaction hooks (V20)
+
+In an embedded Codex 0.167.0 session, manual `/compact` sent a streaming
+`POST /v1/responses` with request kind `compaction` to the loopback stub and
+wrote a `compacted` rollout row. When the next user prompt was submitted,
+Codex fired SessionStart with `source:"compact"`, then UserPromptSubmit.
+SessionStart additional context reached that model request. The channel
+uses the same compaction rule for both CLIs.
+
+The manual `//cmd/noclip:real_agent_cli_probe_test` target includes
+`TestRealCodexCompaction`.
