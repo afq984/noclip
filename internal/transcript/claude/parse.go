@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const Version = "claude5"
+const Version = "claude6"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)

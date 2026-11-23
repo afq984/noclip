@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const Version = "codex3"
+const Version = "codex4"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -41,14 +41,16 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			}
 			text := strings.Join(pieces, "\n")
 			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
-				if notice := userNotice(p, text); notice != nil {
-					out = []t.Event{{Kind: "notice", Notice: notice}}
-					break
-				}
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
 						u.Images = append(u.Images, t.ImageBlock(b))
+					}
+				}
+				if len(u.Images) == 0 {
+					if notice := userNotice(p, text); notice != nil {
+						out = []t.Event{{Kind: "notice", Notice: notice}}
+						break
 					}
 				}
 				if text != "" || len(u.Images) > 0 {

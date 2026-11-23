@@ -143,7 +143,7 @@ func TestQuestionAndPlanGuards(tst *testing.T) {
 
 func TestChannelNoticeRows(tst *testing.T) {
 	for _, row := range []string{
-		`{"type":"user","message":{"content":"[noclip] 1 new message from planner. Read them with: /bin/noclip msg inbox"}}`,
+		`{"type":"user","message":{"content":"[noclip] 1 new message from planner. Read them with: /agent bin/noclip msg inbox"}}`,
 		`{"type":"user","message":{"content":[{"type":"text","text":"[hub] 2 new messages from planner. Read them with: /bin/noclip msg inbox"}]}}`,
 	} {
 		if got := parse(tst, row, false); len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != "channel" {
