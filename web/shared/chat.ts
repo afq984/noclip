@@ -98,6 +98,7 @@ export interface ChatAgent {
     reason?: "no_hooks" | "codex_daemon" | "headless" | "ended";
     since?: number;
     idleWake: boolean;
+    unread?: number;
   };
   unreadChat?: number;
   chatPending?: string[];

@@ -21,7 +21,7 @@ export function chatFixture(page: Page, now: number) {
     stale: false,
     asOf: now,
     conv: { key: "claude/builder", liveness: "live" },
-    chat: { state: "on", since: now - 90_000, idleWake: true },
+    chat: { state: "on", since: now - 90_000, idleWake: true, unread: 1 },
     unreadChat: 2,
     chatPending: [pending],
     line2: { src: "step", text: "gh pr create --draft" },

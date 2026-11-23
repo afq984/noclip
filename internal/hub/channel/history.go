@@ -349,10 +349,12 @@ func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 	if question != nil {
 		question.Text = agentwire.Clip(agentwire.AskDisplay(question.Text), 200)
 	}
-	rows, err := c.store.DB.QueryContext(ctx, `SELECT m.id FROM messages m JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
+	now := c.now()
+	rows, err := c.store.DB.QueryContext(ctx, `SELECT m.id,count(*) FILTER (WHERE d.state IN ('queued','claimed')) OVER ()
+		FROM messages m JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
 		WHERE t.owner_of=? AND m.sender='owner' AND m.deleted_at IS NULL
-		AND (d.state IN ('queued','claimed') OR (d.state='read' AND d.read_at>?))
-		ORDER BY m.created_at,m.rowid LIMIT 64`, p, c.now().Add(-10*time.Minute).UnixMilli())
+		AND ((d.state IN ('queued','claimed') AND d.expires_at>?) OR (d.state='read' AND d.read_at>?))
+		ORDER BY m.created_at,m.rowid LIMIT 64`, p, now.UnixMilli(), now.Add(-10*time.Minute).UnixMilli())
 	if err != nil {
 		return view, 0, nil, nil, "", err
 	}
@@ -360,7 +362,7 @@ func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 	var pending []string
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		if err := rows.Scan(&id, &view.Unread); err != nil {
 			return view, 0, nil, nil, "", err
 		}
 		pending = append(pending, id)

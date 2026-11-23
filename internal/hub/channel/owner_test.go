@@ -39,6 +39,11 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	view, _, _, pending, _, err := c.AgentChat(ctx, worker)
+	if err != nil || view.Unread != 1 || len(pending) != 1 {
+		t.Fatalf("unread before pull: %d, pending %d, %v", view.Unread, len(pending), err)
+	}
+
 	ordinary, err := c.Send(ctx, planner, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "ephemeral message"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +55,11 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if n, err := c.Ack(ctx, worker, out.Claim); err != nil || n != 2 {
 		t.Fatalf("ack: %d messages, %v", n, err)
 	}
+	view, _, _, pending, _, err = c.AgentChat(ctx, worker)
+	if err != nil || view.Unread != 0 || len(pending) != 1 {
+		t.Fatalf("read message should only count as pending: %d, pending %d, %v", view.Unread, len(pending), err)
+	}
+
 	var wiped bool
 	if err := c.store.DB.QueryRowContext(ctx, `SELECT body IS NULL FROM messages WHERE id=?`, ordinary.Msg).Scan(&wiped); err != nil || !wiped {
 		t.Fatalf("agent thread retention: wiped=%t, %v", wiped, err)

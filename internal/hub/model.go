@@ -94,6 +94,7 @@ type ChatView struct {
 	Reason   string `json:"reason,omitempty"`
 	Since    int64  `json:"since,omitempty"`
 	IdleWake bool   `json:"idleWake"`
+	Unread   int    `json:"unread,omitempty"`
 }
 type ChatQuestion struct {
 	Msg  string `json:"msg"`

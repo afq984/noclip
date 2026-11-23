@@ -32,7 +32,7 @@ export function chatSwitch(m: HubStore) {
             ? html`Not available for Codex in daemon mode: start it with
                 <code>codex --no-daemon</code>.`
             : on && a.chat.since
-              ? `On since ${time(a.chat.since)} · ${a.chatPending?.length ? `${a.chatPending.length} unread` : `${name} has read every message`}`
+              ? `On since ${time(a.chat.since)} · ${a.chat.unread ? `${a.chat.unread} unread` : `${name} has read every message`}`
               : "";
   return html`<button
     class="switch-row"
