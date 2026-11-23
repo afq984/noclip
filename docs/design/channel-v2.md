@@ -837,7 +837,9 @@ sent at all.
 which the hub passes to `transcript.read` and `transcript.watch` with `budget:{bytes, slots}` (default
 64 KiB or 50 slots).
 - **What it returns:** only owner chat-slot events, plus `boundary` events:
-  - calls with `channel.owner`, keeping `name`, `title` and `channel`, with no command text;
+  - all calls with `channel`. Keep `callId`, `name` and `channel`. Omit titles and command text.
+    A kept call renders only once its result supplies an owner id. A result can arrive before its
+    call when reading earlier pages; the client keeps it to join once the call arrives.
   - results holding an owner id, keeping `callId`, `status` and `channel`, with no text, `more` or
     diffs.
 - **Scanning:** the coordinator scans exactly as for an unfiltered read, with a raw scan cap of
@@ -1199,6 +1201,10 @@ the hold, fallback and unknown states.
 | H9 | pane reuse | a new agent process in the same pane neither sees the old owner thread nor inherits chat or Hold |
 | H10 | retention and delete | owner-thread bodies and blobs survive the retention jobs with the clock moved 100 days ahead; agent↔agent bodies are still wiped at read; `chat.delete` of a message and of a thread leaves tombstones, unlinks the blobs (410), removes the agent's cached files, and cancels a queued delivery; `noclip doctor` reports the counts before and after |
 | H11 | hostile images | over-cap canvases, frame counts and frame areas get `too_large`; a truncated RIFF, a size mismatch, misordered chunks, a bad PNG CRC and an SVG get `bad_type`; nothing is stored |
+
+H5's literal multiword herdr name is a manual probe. The pinned herdr rejects spaces and
+apostrophes in agent names before attribution. The automated scenario exercises `owner` and a
+second agent whose pane label is `the owner's bot`.
 
 **Web:** chat.md K8, plus the measurements of chat.md §5.
 

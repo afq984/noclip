@@ -117,9 +117,9 @@ Both are normally the newest item, so nothing jumps.
   - **The placeholder:** "Chat with ‹name›…" (All, Chat) or "Type into ‹name›'s terminal…" (Log,
     Screen).
   - **The attach button** appears only on the chat route.
-- Chat sends are not queued by the client and are not blocked by an open dialog: the hub stores
-  them, and the agent gets them when it next stops. So Send keeps the arrow icon in every chat
-  state except offline (Hold).
+- Chat sends never wait for the turn on the client (no Queue state); offline, they are Held on the
+  device like terminal sends. The hub takes them even during an open dialog. Send keeps the arrow
+  icon in every chat state except offline (Hold).
 - A draft starting with "/" in All or Chat warns: "**Chat** · slash commands need the terminal:
   pick Log". It is not rerouted.
 
@@ -295,8 +295,8 @@ scrolls under it.
 | On | on | "On since 14:02 · ‹name› has read every message", or "· 2 unread" |
 | Turning on / off | the target position, `aria-busy`, `aria-disabled` | 16 px spinner + "Turning on…" / "Turning off…" |
 | Failed | back to the previous position | danger, `role=alert`: "Couldn't turn chat on: ‹reason›. Try again." |
-| Unavailable, no hooks | off, disabled | "Needs the hub hooks on ‹machine›: run `noclip integrations install --claude` there." |
-| Unavailable, Codex | off, disabled | "Not available for Codex agents yet." |
+| Unavailable, no hooks | off, disabled | "Needs the hub hooks: run `noclip integrations install` on ‹machine›. Codex agents connect after their first turn." |
+| Unavailable, Codex daemon | off, disabled | "Not available for Codex in daemon mode: start it with `codex --no-daemon`." |
 | Offline | the last known position, disabled | "Offline · needs the hub" |
 | Agent ended | the row is not rendered | — |
 
@@ -383,7 +383,7 @@ message sits in its slot.
 For the engineering design. Names may change. The shapes extend `web/shared/protocol.ts`.
 
 **Agent** (adds):
-- `chat: { state: "off" | "on" | "changing" | "unavailable"; reason?: "no_hooks" | "codex" | "ended"; since?: number }`
+- `chat: { state: "off" | "on" | "changing" | "unavailable"; reason?: "no_hooks" | "codex_daemon" | "ended" | "headless"; since?: number }`
 - `unreadChat: number`: agent→owner messages not yet seen on any device. It drives the badge and
   clears when the conversation is opened.
 - `line2.src` gains `"chat"`; `line2.text` is the first line of the newest unread message.
