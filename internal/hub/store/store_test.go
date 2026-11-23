@@ -113,3 +113,53 @@ func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	files, err := schema.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files[:5] {
+		migration, err := schema.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version=5;
+		INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at,source,input_sha)
+		VALUES('dialog','local','builder',1,'hash','permission',1,'hook',x'0102')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var source, digest string
+	if err := s.DB.QueryRow("SELECT source,hex(input_sha) FROM asks WHERE id='dialog'").Scan(&source, &digest); err != nil || source != "hook" || digest != "0102" {
+		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
+	}
+	var version, count int
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+		t.Fatalf("user_version %d: %v", version, err)
+	}
+	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("chat switch rows %d: %v", count, err)
+	}
+}
