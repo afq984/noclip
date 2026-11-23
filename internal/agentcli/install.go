@@ -52,20 +52,26 @@ type edit struct {
 
 // CodexIntegration keeps the Codex configuration parser out of the coordinator.
 type CodexIntegration struct {
-	Edit          func([]byte, []byte, string, string, bool, bool, json.RawMessage) ([]byte, []byte, json.RawMessage, error)
+	Edit          func([]byte, []byte, string, string, bool, json.RawMessage) ([]byte, []byte, json.RawMessage, error)
 	ValidLauncher func(string) bool
-	Overrides     func([]byte) []string
+	Modes         func(context.Context) []CodexMode
+}
+
+type CodexMode struct {
+	Machine  string `json:"machine"`
+	Terminal string `json:"terminal"`
+	Mode     string `json:"mode"`
 }
 
 type integrationOptions struct {
-	claude, codex, automatic, embedded bool
-	backend                            CodexIntegration
+	claude, codex, automatic bool
+	backend                  CodexIntegration
 }
 
 var badLauncher = errors.New("bad_path: the Codex hook launcher path must contain only letters, digits, slash, dot, underscore or dash")
 
 func Integrations(ctx context.Context, args []string, out, stderr io.Writer, codexSupport ...CodexIntegration) int {
-	const usage = "integrations install|uninstall|status [--claude] [--codex [--embedded]]"
+	const usage = "integrations install|uninstall|status [--claude] [--codex]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -83,12 +89,11 @@ func Integrations(ctx context.Context, args []string, out, stderr io.Writer, cod
 	var dryRun bool
 	if op == "install" {
 		flags.StringVar(&bin, "bin", executable(), "noclip binary path")
-		flags.BoolVar(&opts.embedded, "embedded", false, "disable Codex daemon auto-start")
 	}
 	if op == "install" || op == "uninstall" {
 		flags.BoolVar(&dryRun, "dry-run", false, "preview integration changes")
 	}
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || opts.embedded && !opts.codex || opts.codex && opts.backend.Edit == nil {
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || opts.codex && opts.backend.Edit == nil {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -244,13 +249,21 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 		}
 		if op == "status" {
 			fmt.Fprintf(out, "codex: %s (expected 0.167.0)\n", version)
+			var modes []CodexMode
+			if opts.backend.Modes != nil {
+				modes = opts.backend.Modes(ctx)
+			}
+			if len(modes) == 0 {
+				fmt.Fprintln(out, "codex mode: unknown")
+			}
+			for _, mode := range modes {
+				fmt.Fprintf(out, "codex mode %s/%s: %s\n", mode.Machine, mode.Terminal, mode.Mode)
+			}
 		}
-		if opts.embedded {
-			fmt.Fprintln(warnings, "warning: Codex 0.167.0 ignores daemon_auto_start in config.toml; launch with codex --no-daemon")
-		}
+
 	}
 	if op == "status" {
-		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, opts.backend)
+		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex)
 	}
 	if opts.claude {
 		data := files[claudeIndex].before
@@ -270,7 +283,7 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 	if opts.codex {
 		hook, config := &files[codexIndex], &files[codexIndex+1]
 		hook.after, config.after, next.Codex, err = opts.backend.Edit(hook.before, config.before, hook.path,
-			launcher, installing, opts.embedded, current.Codex)
+			launcher, installing, current.Codex)
 		if err != nil {
 			return err
 		}
@@ -766,7 +779,7 @@ func syncDir(path string) error {
 	return d.Sync()
 }
 
-func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int, codex CodexIntegration) error {
+func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int) error {
 	for i, e := range files {
 		if i == 1 {
 			continue
@@ -801,14 +814,6 @@ func status(out io.Writer, files []edit, launcher, socket string, m manifest, wa
 			}
 		}
 		fmt.Fprintf(out, "%s: %s\n", e.path, state)
-	}
-	if codexIndex >= 0 {
-		if len(m.Codex) > 0 {
-			fmt.Fprintln(out, "codex: launch-time -c settings take precedence")
-		}
-		for _, key := range codex.Overrides(files[codexIndex+1].before) {
-			fmt.Fprintf(out, "codex: daemon auto-start override at %s\n", key)
-		}
 	}
 	return nil
 }

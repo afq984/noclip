@@ -22,16 +22,15 @@ type statement struct {
 	text    string
 }
 
-func parseConfig(data []byte) ([]statement, []string, error) {
+func parseConfig(data []byte) ([]statement, error) {
 	if err := toml.Unmarshal(data, &map[string]any{}); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var parser unstable.Parser
 	parser.KeepComments = true
 	parser.Reset(data)
 	var statements []statement
 	var table []string
-	var overrides []string
 	for parser.NextExpression() {
 		node := parser.Expression()
 		if node.Kind == unstable.Comment {
@@ -63,10 +62,7 @@ func parseConfig(data []byte) ([]statement, []string, error) {
 			st.text = string(value.Data)
 			end = max(end, st.value.to)
 			if len(table) == 0 && key[0] == "features" || len(st.key) >= 2 && slices.Equal(st.key[:2], []string{"features", "hooks"}) && len(key) > 1 {
-				return nil, nil, fmt.Errorf("features must use a table with a plain hooks key")
-			}
-			if len(st.key) > 1 && st.key[len(st.key)-1] == "daemon_auto_start" {
-				overrides = append(overrides, strings.Join(st.key, "."))
+				return nil, fmt.Errorf("features must use a table with a plain hooks key")
 			}
 		}
 		lineEnd := bytes.IndexByte(data[end:], '\n')
@@ -91,7 +87,7 @@ func parseConfig(data []byte) ([]statement, []string, error) {
 		}
 		statements = append(statements, st)
 	}
-	return statements, overrides, parser.Error()
+	return statements, parser.Error()
 }
 
 type replacement struct {
@@ -99,8 +95,8 @@ type replacement struct {
 	text string
 }
 
-func editConfig(data []byte, own ownership, oldKeys []string, records []trust, install, embedded bool) ([]byte, ownership, error) {
-	stmts, _, err := parseConfig(data)
+func editConfig(data []byte, own ownership, oldKeys []string, records []trust, install bool) ([]byte, ownership, error) {
+	stmts, err := parseConfig(data)
 	if err != nil {
 		return nil, own, err
 	}
@@ -176,23 +172,13 @@ func editConfig(data []byte, own ownership, oldKeys []string, records []trust, i
 		edits = append(edits, replacement{span{at, at}, text})
 	}
 	if install {
-		if hooks != nil && hooks.value.to == hooks.value.from || daemon != nil && embedded && daemon.value.to == daemon.value.from {
+		if hooks != nil && hooks.value.to == hooks.value.from {
 			return nil, own, fmt.Errorf("managed settings must have scalar values")
 		}
 		if hooks != nil && !own.Installed {
 			next.Hooks = original(hooks)
 		}
 		next.Installed = true
-		if embedded && !own.Embedded {
-			next.Embedded, next.Daemon = true, original(daemon)
-		}
-		if next.Embedded {
-			if daemon == nil {
-				insert(rootEnd, "daemon_auto_start = false\n")
-			} else {
-				set(daemon, "false")
-			}
-		}
 		switch {
 		case hooks != nil:
 			set(hooks, "true")
@@ -218,8 +204,16 @@ func editConfig(data []byte, own ownership, oldKeys []string, records []trust, i
 		if own.FeaturesAdded && own.Hooks == "" && features != nil && featureEntries == 0 {
 			edits = append(edits, replacement{features.line, features.comment})
 		}
-		if own.Embedded {
-			set(daemon, own.Daemon)
+	}
+	if !install && own.RestoreDaemon != nil {
+		prior := *own.RestoreDaemon
+		if daemon == nil && prior != "" {
+			insert(rootEnd, "daemon_auto_start = "+prior+"\n")
+		} else {
+			if daemon != nil && daemon.value.to == daemon.value.from {
+				return nil, own, fmt.Errorf("daemon_auto_start must have a scalar value to restore it")
+			}
+			set(daemon, prior)
 		}
 	}
 	slices.SortStableFunc(edits, func(a, b replacement) int {
@@ -273,9 +267,4 @@ func retainTrust(data []byte, stmts []statement, edits []replacement, pending ma
 		delete(pending, key)
 	}
 	return edits
-}
-
-func Overrides(data []byte) []string {
-	_, keys, _ := parseConfig(data)
-	return keys
 }

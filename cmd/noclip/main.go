@@ -242,11 +242,29 @@ func xdg(env, fallback string) string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, fallback)
 }
+func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		runtime = xdg("XDG_STATE_HOME", ".local/state")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	data, err := admin.Call(ctx, filepath.Join(runtime, "noclip", "admin.sock"), admin.Request{Method: "integrations.codex_modes"})
+	if err != nil {
+		return nil
+	}
+	var modes []agentcli.CodexMode
+	if json.Unmarshal(data, &modes) != nil {
+		return nil
+	}
+	return modes
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{
-			Edit: codexinstall.Edit, ValidLauncher: codexinstall.ValidLauncher, Overrides: codexinstall.Overrides,
+			Edit: codexinstall.Edit, ValidLauncher: codexinstall.ValidLauncher, Modes: observedCodexModes,
 		})
 		cancel()
 		os.Exit(code)
@@ -399,6 +417,19 @@ func run() error {
 		switch r.Method {
 		case "agents.manage", "agents.unmanage":
 			return admin.Agents(ctx, registry, r)
+		case "integrations.codex_modes":
+			modes := []agentcli.CodexMode{}
+			for _, agent := range registry.All() {
+				if agent.Kind != "codex" || agent.Stale {
+					continue
+				}
+				mode := agent.CodexMode
+				if mode == "" {
+					mode = "unknown"
+				}
+				modes = append(modes, agentcli.CodexMode{Machine: agent.M, Terminal: agent.Term, Mode: mode})
+			}
+			return modes, nil
 		case "doctor":
 			info := map[string]any{
 				"headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),

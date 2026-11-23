@@ -621,45 +621,6 @@ func assertFileBytes(t *testing.T, path string, want []byte) {
 	}
 }
 
-func TestRealCodexEmbeddedConfiguration(t *testing.T) {
-	if realAgentNamespace(t, "both") {
-		return
-	}
-	start := time.Now()
-	t.Cleanup(func() { t.Logf("scenario runtime: %s", time.Since(start)) })
-	f := mixedFixture(t)
-	stub := newResponsesStub(t, mixedExec("embedded", f.launcher+" whoami"), responsesReply{text: "Embedded configuration worked."})
-	launch := f.codexLaunch(t, stub)
-	path := filepath.Join(f.builder.Home, ".codex", "config.toml")
-	original, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	original = append(original, []byte("\n[sandbox_workspace_write]\nnetwork_access = true\n")...)
-	write(t, path, original, 0600)
-	f.integration(t, "install", "--codex", "--embedded")
-	f.integration(t, "uninstall", "--codex")
-	assertFileBytes(t, path, original)
-	f.integration(t, "install", "--codex", "--embedded")
-	f.startHub(t, false)
-	launch(f.builder, "builder", "")
-	realPrompt(t, f.builder, "Use the embedded mode setting")
-	realWait(t, "plain Codex command", func() bool { return mixedResult(stub, "embedded") != "" })
-	if text := mixedResult(stub, "embedded"); !strings.Contains(text, "builder (local/") {
-		t.Errorf("plain Codex could not use the channel: %s", text)
-	}
-	p := f.phone(t)
-	key := "local/" + f.builder.Terminal
-	p.until(t, func() bool { return p.agents[key].CodexMode != "" })
-	if mode := p.agents[key].CodexMode; mode != "embedded" {
-		t.Errorf("plain Codex mode = %q, wanted embedded", mode)
-	}
-	f.integration(t, "uninstall", "--codex")
-	if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte("daemon_auto_start")) {
-		t.Fatal(string(data), err)
-	}
-}
-
 func mixedConcurrentWaits(t *testing.T) {
 	f := mixedFixture(t)
 	f.helper = f.planner.NewPane(t)

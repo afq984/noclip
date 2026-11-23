@@ -18,8 +18,7 @@ type ownership struct {
 	Trust         map[string]string `json:"trust,omitempty"`
 	Hooks         string            `json:"hooks,omitempty"`
 	FeaturesAdded bool              `json:"featuresAdded,omitempty"`
-	Embedded      bool              `json:"embedded,omitempty"`
-	Daemon        string            `json:"daemon,omitempty"`
+	RestoreDaemon *string           `json:"restoreDaemon,omitempty"`
 }
 
 type event struct {
@@ -49,18 +48,27 @@ func trustHash(e event, command string) string {
 }
 
 // Edit plans both files before the caller applies any changes.
-func Edit(hooks, config []byte, path, launcher string, install, embedded bool, saved json.RawMessage) ([]byte, []byte, json.RawMessage, error) {
+func Edit(hooks, config []byte, path, launcher string, install bool, saved json.RawMessage) ([]byte, []byte, json.RawMessage, error) {
 	var own ownership
 	if len(saved) > 0 {
-		if err := json.Unmarshal(saved, &own); err != nil {
+		var savedState struct {
+			*ownership
+			Embedded bool   `json:"embedded"`
+			Daemon   string `json:"daemon"`
+		}
+		savedState.ownership = &own
+		if err := json.Unmarshal(saved, &savedState); err != nil {
 			return nil, nil, nil, err
+		}
+		if savedState.Embedded && own.RestoreDaemon == nil {
+			own.RestoreDaemon = &savedState.Daemon
 		}
 	}
 	newHooks, oldKeys, records, err := editHooks(hooks, path, launcher, install)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("hooks.json: %w", err)
 	}
-	newConfig, next, err := editConfig(config, own, oldKeys, records, install, embedded)
+	newConfig, next, err := editConfig(config, own, oldKeys, records, install)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("config.toml: %w", err)
 	}

@@ -79,15 +79,6 @@ real_agent_test(
 )
 
 real_agent_test(
-    name = "real_agent_embedded_config_probe_test",
-    channel = True,
-    codex = True,
-    manual = True,
-    mixed_channel = True,
-    test_pattern = "^TestRealCodexEmbeddedConfiguration$$",
-)
-
-real_agent_test(
     name = "real_agent_cli_probe_test",
     cli_probes = True,
     codex = True,
