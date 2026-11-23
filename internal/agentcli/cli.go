@@ -242,6 +242,11 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 	if !o.wait && t.json {
 		return t.writeJSON(sent)
 	}
+	if t.json && command == "ask" {
+		if code := t.writeJSON(sent); code != 0 {
+			return code
+		}
+	}
 	if !t.json {
 		verb, target := "sent", ""
 		if command == "ask" {

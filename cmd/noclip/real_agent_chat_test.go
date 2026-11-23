@@ -617,7 +617,11 @@ func chatQuestion(t *testing.T) {
 			return textReply("Ready.")
 		}
 		if strings.Contains(latest(r), "Ask the owner") {
-			return bashReply(fmt.Sprintf("toolu_ask_%d", n), f.launcher+" msg ask --option A --option B --wait --timeout 45s 'Choose one fixture option'"+`; printf 'exit=%s\n' "$?"`)
+			flags := ""
+			if strings.Contains(latest(r), "again") {
+				flags = " --json"
+			}
+			return bashReply(fmt.Sprintf("toolu_ask_%d", n), f.launcher+" msg ask"+flags+" --option A --option B --wait --timeout 45s 'Choose one fixture option'"+`; printf 'exit=%s\n' "$?"`)
 		}
 		return textReply("Question finished.")
 	})
@@ -639,9 +643,20 @@ func chatQuestion(t *testing.T) {
 	}
 	waitResult(t, stub, "toolu_ask_1", "answer from the owner (paired device) to "+q, "│ B", "exit=0")
 	realPrompt(t, f.builder, "Ask the owner again")
-	chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.ChatQuestion != nil && a.ChatQuestion.Msg != q })
+	secondQuestion := chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.ChatQuestion != nil && a.ChatQuestion.Msg != q })
 	chatSet(t, p, f.builder.Terminal, false)
-	waitResult(t, stub, "toolu_ask_3", "question_closed:", "exit=3")
+	secondID := secondQuestion.ChatQuestion.Msg
+	waitResult(t, stub, "toolu_ask_3", `"msg":"`+secondID+`"`, `"code":"question_closed"`, "exit=3")
+	realWait(t, "JSON question has a transcript slot", func() bool {
+		page := chatPage(t, p, f.builder.Terminal, "all")
+		for _, event := range value[[]transcript.Event](page, "events") {
+			if event.Result != nil && event.Result.CallID == "toolu_ask_3" && event.Result.Channel != nil {
+				return len(event.Result.Channel.Msgs) == 1 && event.Result.Channel.Msgs[0].Msg == secondID &&
+					event.Result.Channel.Msgs[0].Owner
+			}
+		}
+		return false
+	})
 }
 
 func chatIdleAndWait(t *testing.T) {
