@@ -8,6 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/codex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -86,7 +87,7 @@ func processAgent(p Process) string {
 func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
 	var mode string
 	if pane.Agent == "codex" {
-		mode = "embedded"
+		mode = "unknown"
 		defer func() { located.CodexMode = mode }()
 	}
 	home, proc := r.roots()
@@ -102,9 +103,19 @@ func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
 	}
 	if pane.Agent == "codex" {
 		for _, p := range ps {
-			if processAgent(p) == "codex" && codex.UsesDaemon(ctx, home, proc, p.PID) {
+			if p.PID <= 1 || processAgent(p) != "codex" || slices.Contains(p.Argv, "app-server") {
+				continue
+			}
+			daemon, err := codex.UsesDaemon(ctx, home, proc, p.PID)
+			if err != nil {
+				continue
+			}
+			if daemon {
 				mode = "daemon"
 				break
+			}
+			if slices.Contains(p.Argv, "--no-daemon") {
+				mode = "embedded"
 			}
 		}
 	}
@@ -130,6 +141,9 @@ func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
 		}
 		path, key := codex.FD(home, proc, p.PID)
 		if path != "" {
+			if mode != "daemon" {
+				mode = "embedded"
+			}
 			return Located{Path: path, Key: key, PID: p.PID, Liveness: Liveness{State: "live"}}
 		}
 		if agent == pane.Agent {

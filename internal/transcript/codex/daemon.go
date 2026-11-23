@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,11 +21,15 @@ import (
 // open rollouts. A submitted TUI prompt must match exactly one candidate.
 // The daemon exposes no mapping from its peer connection to a foreground thread.
 func DaemonFD(ctx context.Context, home, proc string, pid int, prompt string) (path, key string) {
-	daemon := daemonPeer(ctx, filepath.Join(home, ".codex", "app-server-daemon"), proc, pid, "daemon.pid", "app-server.pid")
+	codexHome, err := processCodexHome(home, proc, pid)
+	if err != nil {
+		return "", ""
+	}
+	daemon := daemonPeer(ctx, codexHome, proc, pid)
 	if daemon == 0 {
 		return "", ""
 	}
-	for _, source := range rolloutFDs(home, proc, daemon) {
+	for _, source := range rolloutFDs(codexHome, proc, daemon) {
 		latest, ok := lastPrompt(ctx, source)
 		if !ok {
 			return "", ""
@@ -43,16 +48,52 @@ func DaemonFD(ctx context.Context, home, proc string, pid int, prompt string) (p
 }
 
 // UsesDaemon identifies a Codex client independently of its rollout or prompt.
-func UsesDaemon(ctx context.Context, home, proc string, pid int) bool {
-	codexHome := os.Getenv("CODEX_HOME")
-	if codexHome == "" {
-		codexHome = filepath.Join(home, ".codex")
+func UsesDaemon(ctx context.Context, home, proc string, pid int) (bool, error) {
+	codexHome, err := processCodexHome(home, proc, pid)
+	if err != nil {
+		return false, err
 	}
-	return daemonPeer(ctx, filepath.Join(codexHome, "app-server-daemon"), proc, pid, "daemon.pid") != 0
+	return daemonPeer(ctx, codexHome, proc, pid) != 0, ctx.Err()
 }
 
-func daemonPeer(ctx context.Context, state, proc string, pid int, names ...string) int {
-	for _, name := range names {
+func processCodexHome(home, proc string, pid int) (string, error) {
+	dir := filepath.Join(proc, strconv.Itoa(pid))
+	file, err := os.Open(filepath.Join(dir, "environ"))
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	const limit = 2 << 20
+	data, err := io.ReadAll(io.LimitReader(file, limit))
+	if err != nil {
+		return "", err
+	}
+	for entry := range bytes.SplitSeq(data, []byte{0}) {
+		if value, ok := bytes.CutPrefix(entry, []byte("CODEX_HOME=")); ok && len(value) != 0 {
+			if data[len(data)-1] != 0 && bytes.HasSuffix(data, entry) {
+				break
+			}
+			path := string(value)
+			if !filepath.IsAbs(path) {
+				cwd, err := os.Readlink(filepath.Join(dir, "cwd"))
+				if err != nil {
+					return "", err
+				}
+				path = filepath.Join(cwd, path)
+			}
+			return filepath.Clean(path), nil
+		}
+	}
+	if len(data) == limit {
+		return "", fmt.Errorf("process environment exceeds inspection limit")
+	}
+	return filepath.Join(home, ".codex"), nil
+}
+
+func daemonPeer(ctx context.Context, codexHome, proc string, pid int) int {
+	state := filepath.Join(codexHome, "app-server-daemon")
+	client := processSockets(proc, pid)
+	for _, name := range []string{"daemon.pid", "app-server.pid"} {
 		file, err := os.Open(filepath.Join(state, name))
 		if err != nil {
 			continue
@@ -65,7 +106,7 @@ func daemonPeer(ctx context.Context, state, proc string, pid int, names ...strin
 		if err != nil || daemon.PID <= 1 || daemon.PID == pid {
 			continue
 		}
-		if unixPeer(ctx, processSockets(proc, pid), processSockets(proc, daemon.PID)) {
+		if unixPeer(ctx, client, processSockets(proc, daemon.PID)) {
 			return daemon.PID
 		}
 	}

@@ -153,6 +153,9 @@ func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent
 	if !found {
 		agents = append(agents, a)
 	}
+	if a.Kind == "codex" && a.CodexMode == "" {
+		a.CodexMode = "unknown"
+	}
 	labels := Labels(agents)
 	out := agentwire.Identity{Who: agentwire.Who{M: a.M, Term: a.Term, Label: labels[Principal(ref(a))], Kind: a.Kind}, Manages: []agentwire.Principal{}}
 	for _, other := range agents {
@@ -809,7 +812,7 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		now := s.channel.now().UnixMilli()
 		live := make(map[string]bool)
 		for _, candidate := range s.agents() {
-			live[Principal(ref(candidate))] = candidate.CodexMode != "daemon"
+			live[Principal(ref(candidate))] = candidate.Kind != "codex" || candidate.CodexMode == "embedded"
 		}
 		to, err := s.channel.AutoReply(ctx, agent, identity.Who.Label, session.lastStop, hook.Input.LastAssistantMessage,
 			func(p string) bool { return live[p] })

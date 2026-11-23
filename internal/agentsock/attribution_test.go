@@ -257,9 +257,26 @@ func TestCodexAncestry(t *testing.T) {
 		t.Fatal(term, nested)
 	}
 	for _, anchors := range []map[int]anchor{anchorFor("codex"), nil} {
-		if term, _, daemon := check(8, anchors); term != "" || !daemon {
-			t.Fatal(term, daemon)
+		for _, pid := range []int{7, 8} {
+			if term, _, daemon := check(pid, anchors); term != "" || !daemon {
+				t.Fatal(pid, term, daemon)
+			}
 		}
+	}
+	top = tree[7]
+	top.argv, top.argvCapped = []string{"codex"}, true
+	tree[7] = top
+	if term, _, _ := check(7, anchorFor("codex")); term != "" {
+		t.Fatal("direct peer with truncated Codex argv was attributed", term)
+	}
+	if term, nested, _ := check(8, anchorFor("codex")); term != "t1" || !nested {
+		t.Fatal("truncated Codex ancestor was not rejected as nested", term, nested)
+	}
+	top = tree[2]
+	top.argvCapped = true
+	tree[2] = top
+	if term, _, _ := check(6, anchorFor("codex")); term != "" {
+		t.Fatal("truncated Codex argv matched an existing anchor", term)
 	}
 }
 

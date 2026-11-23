@@ -2,6 +2,7 @@ package conv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func TestCodexFDPrimary(t *testing.T) {
 		put(t, path, "{}\n")
 		os.Symlink(path, filepath.Join(proc, "42/fd", fmt.Sprint(i)))
 		out := r.Primary(ctx, pane)
-		if out.Liveness.State != "live" || out.Key != "codex/"+id {
+		if out.Liveness.State != "live" || out.Key != "codex/"+id || out.CodexMode != "embedded" {
 			t.Fatal(out)
 		}
 	}
@@ -154,5 +155,30 @@ func TestUnknownProcessNameUsesPIDIdentity(t *testing.T) {
 	out := r.Primary(context.Background(), Pane{Agent: "claude"})
 	if out.Liveness.State != "live" || out.Key != "claude/"+sid {
 		t.Fatal(out)
+	}
+}
+
+func TestCodexModeUnknownWhenProcessInfoFails(t *testing.T) {
+	r := Resolver{ProcessInfo: func(context.Context, string) ([]Process, error) {
+		return nil, errors.New("process list unavailable")
+	}}
+	loc := r.Primary(t.Context(), Pane{ID: "pane", Agent: "codex"})
+	if loc.CodexMode != "unknown" {
+		t.Fatal(loc)
+	}
+}
+
+func TestCodexModeRequiresEvidence(t *testing.T) {
+	r, _, proc := fixtureResolver(t, "codex")
+	put(t, filepath.Join(proc, "42/environ"), "")
+	p := Process{PID: 42, Name: "codex", Argv: []string{"codex"}}
+	r.ProcessInfo = func(context.Context, string) ([]Process, error) { return []Process{p}, nil }
+	pane := Pane{Agent: "codex"}
+	if loc := r.Primary(t.Context(), pane); loc.CodexMode != "unknown" {
+		t.Fatal(loc)
+	}
+	p.Argv = append(p.Argv, "--no-daemon")
+	if loc := r.Primary(t.Context(), pane); loc.CodexMode != "embedded" {
+		t.Fatal(loc)
 	}
 }

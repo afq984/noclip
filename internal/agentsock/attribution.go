@@ -29,6 +29,7 @@ type process struct {
 	name        string
 	exeName     string
 	argv        []string
+	argvCapped  bool
 }
 
 func readProcess(pid int) (process, error) {
@@ -66,8 +67,10 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 		p.exeName = filepath.Base(strings.TrimSuffix(target, " (deleted)"))
 	}
 	if file, err := os.Open(dir + "/cmdline"); err == nil {
-		data, _ := io.ReadAll(io.LimitReader(file, 4096))
+		const argvLimit = 4096
+		data, err := io.ReadAll(io.LimitReader(file, argvLimit))
 		file.Close()
+		p.argvCapped = err != nil || len(data) == argvLimit
 		if end := strings.LastIndexByte(string(data), 0); end >= 0 {
 			p.argv = strings.Split(string(data[:end]), "\x00")
 			p.name = filepath.Base(p.argv[0])
@@ -76,8 +79,10 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 	return p, nil
 }
 
+func (p process) codex() bool { return p.name == "codex" || p.exeName == "codex" }
+
 func (p process) daemon() bool {
-	return (p.name == "codex" || p.exeName == "codex") && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
+	return p.codex() && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
 }
 
 type anchor struct {
@@ -168,7 +173,7 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 			if err != nil {
 				return nil, err
 			}
-			if current.name == agent.Agent && current.image != (image{}) && !current.daemon() && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
+			if current.name == agent.Agent && !(agent.Agent == "codex" && current.argvCapped) && current.image != (image{}) && !current.daemon() && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
 				oldest = current
 			}
 		}
@@ -225,11 +230,14 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 		if err != nil || (len(path) > 0 && p.start > path[len(path)-1].start) {
 			break
 		}
-		if len(path) > 0 && p.daemon() && !exited() {
+		if p.daemon() && !exited() {
 			return agentwire.Attribution{Daemon: true}
 		}
+		if len(path) == 0 && p.argvCapped && p.codex() {
+			return agentwire.Attribution{}
+		}
 		path = append(path, p)
-		if a, ok := anchors[pid]; ok && a.process.start == p.start && p.image != (image{}) && a.process.image == p.image {
+		if a, ok := anchors[pid]; ok && !(a.kind == "codex" && p.argvCapped) && a.process.start == p.start && p.image != (image{}) && a.process.image == p.image {
 			for _, step := range path {
 				check, err := read(step.pid)
 				if err != nil || check.start != step.start {
@@ -246,7 +254,7 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 			}
 			for i := 1; i < limit; i++ {
 				q := path[i]
-				if q.image == p.image || q.name == "claude" || q.name == "codex" || q.exeName == "claude" || q.exeName == "codex" {
+				if q.image == p.image || q.name == "claude" || q.exeName == "claude" || q.codex() {
 					who.Nested = true
 					return who
 				}

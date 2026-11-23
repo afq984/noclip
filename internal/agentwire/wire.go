@@ -27,6 +27,8 @@ func Refuse(code string) *Refusal {
 	switch code {
 	case "codex_daemon":
 		message = "this Codex uses the shared app-server daemon; the channel needs `codex --no-daemon`"
+	case "codex_mode_unknown":
+		message = "the coordinator has not confirmed the recipient's Codex mode; retry shortly"
 	case "sandbox_blocked":
 		message = "the Codex sandbox blocks the noclip socket; start Codex with -c sandbox_workspace_write.network_access=true"
 	}

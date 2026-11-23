@@ -124,10 +124,12 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 	switch {
 	case found.Term == "":
 		return hub.Agent{}, refuse("unknown_recipient")
-	case found.CodexMode == "daemon":
-		return hub.Agent{}, refuse("codex_daemon")
 	case ref(found) == ref(sender):
 		return hub.Agent{}, refuse("self")
+	case found.CodexMode == "daemon":
+		return hub.Agent{}, refuse("codex_daemon")
+	case found.Kind == "codex" && found.CodexMode != "embedded":
+		return hub.Agent{}, refuse("codex_mode_unknown")
 	default:
 		return found, nil
 	}

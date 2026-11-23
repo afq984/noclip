@@ -682,3 +682,18 @@ func TestReservedLabelsFallThrough(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCodexNeedsObservedEmbeddedModeToReceive(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	agents[1].Kind = "codex"
+	req := Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}
+	for mode, code := range map[string]string{"": "codex_mode_unknown", "unknown": "codex_mode_unknown", "daemon": "codex_daemon"} {
+		agents[1].CodexMode = mode
+		_, err := c.Send(t.Context(), sender, agents, req)
+		checkCode(t, err, code)
+	}
+	agents[1].CodexMode = "embedded"
+	if _, err := c.Send(t.Context(), sender, agents, req); err != nil {
+		t.Fatal(err)
+	}
+}

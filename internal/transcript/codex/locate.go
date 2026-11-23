@@ -23,11 +23,11 @@ func RolloutID(name string) string {
 	}
 	return m[1]
 }
-func rolloutFDs(home, proc string, pid int) []string {
+func rolloutFDs(codexHome, proc string, pid int) []string {
 	if pid <= 0 {
 		return nil
 	}
-	root := filepath.Join(home, ".codex/sessions")
+	root := filepath.Join(codexHome, "sessions")
 	entries, _ := os.ReadDir(filepath.Join(proc, strconv.Itoa(pid), "fd"))
 	var paths []string
 	for _, d := range entries {
@@ -49,7 +49,11 @@ func rolloutFDs(home, proc string, pid int) []string {
 }
 
 func FD(home, proc string, pid int) (path, key string) {
-	paths := rolloutFDs(home, proc, pid)
+	codexHome, err := processCodexHome(home, proc, pid)
+	if err != nil {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	paths := rolloutFDs(codexHome, proc, pid)
 	sort.Slice(paths, func(i, j int) bool { return filepath.Base(paths[i]) > filepath.Base(paths[j]) })
 	if len(paths) == 0 {
 		return "", ""
