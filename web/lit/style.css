@@ -2265,6 +2265,10 @@ details > summary.step + .step-body {
 .chat--ask .options {
   margin-top: 0;
 }
+.chat--ask .opt input {
+  min-height: 0;
+  padding: 0;
+}
 .chat--ask .ask-actions {
   position: sticky;
   bottom: calc(-1 * var(--space-5));
@@ -3121,7 +3125,7 @@ hub-chat-message {
 }
 
 .chat .prose,
-.chat .opt :is(strong, small),
+.chat .opt :is(.label, .desc),
 .chat-answer-receipt,
 .chat .file-detail b,
 .att b,

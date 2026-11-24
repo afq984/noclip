@@ -160,7 +160,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!card) return false;
     card.scrollIntoView({ block: "center" });
     card
-      .querySelector<HTMLElement>("button[data-testid=chat-option], textarea")
+      .querySelector<HTMLElement>("[data-testid=chat-option], textarea")
       ?.focus({ preventScroll: true });
     return true;
   }

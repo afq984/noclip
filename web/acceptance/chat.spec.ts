@@ -182,15 +182,80 @@ test("chat question can be answered from the transcript", async ({ page }) => {
     .getByTestId("chat-message")
     .filter({ hasText: "Open the draft now?" });
   await expect(card.getByTestId("chat-send")).toBeDisabled();
-  await card
-    .getByTestId("chat-option")
-    .filter({ hasText: "Open it now" })
-    .click();
+  await card.getByRole("radio", { name: "Open it now", exact: true }).click();
   await expect(card.getByTestId("chat-send")).toBeEnabled();
   await card.getByTestId("chat-send").click();
   await expect(card).toContainText("You chose Open it now");
   await expect(card.getByTestId("chat-option")).toHaveCount(0);
 });
+
+for (const multiSelect of [false, true]) {
+  test(`chat ${multiSelect ? "checkboxes" : "radio buttons"} show their selection and leave room for the label at 360px`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: { width: 360, height: 800 },
+      hasTouch: true,
+    });
+    await open(page);
+    if (multiSelect) {
+      const { events, messages } = slotCapture.claude;
+      const question: ChatMessage = {
+        ...(messages[2] as ChatMessage),
+        body: "Open the draft now?",
+        awaitsReply: true,
+        question: {
+          question: "Open the draft now?",
+          options: [
+            { label: "Open it now" },
+            { label: "Wait", hint: "Keep the current draft" },
+          ],
+          multiSelect: true,
+          allowText: true,
+          state: "open",
+        },
+      };
+      await page.evaluate(
+        ({ events, question }) =>
+          window.__mockHub!.replayChatTranscript(events, [question]),
+        { events: events as TranscriptEvent[], question },
+      );
+    }
+    await page.getByTestId("filter-chat").click();
+    const card = page
+      .getByTestId("chat-message")
+      .filter({ hasText: "Open the draft now?" });
+    const role = multiSelect ? "checkbox" : "radio";
+    const first = card.getByRole(role, { name: "Open it now", exact: true });
+    const label = card
+      .locator(".opt .label")
+      .filter({ hasText: "Open it now" });
+    await expect(first).not.toBeChecked();
+    expect(
+      await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+
+    await first.press("1");
+    await expect(first).toBeChecked();
+    expect(await first.boundingBox()).toMatchObject({ width: 20, height: 20 });
+    if (multiSelect) {
+      await expect(first).toHaveCSS("background-image", /^url\(/);
+      await expect(card.locator(".opt .desc")).toHaveText(
+        "Keep the current draft",
+      );
+    } else {
+      await expect(first).toHaveCSS("border-top-width", "6px");
+    }
+    const second = card.getByRole(role, { name: /^Wait/ });
+    await second.click();
+    await expect(second).toBeChecked();
+    await expect(first).toBeChecked({ checked: multiSelect });
+  });
+}
 
 test("chat chrome follows the touch and desktop measurements", async ({
   newPage,

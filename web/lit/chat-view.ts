@@ -268,7 +268,8 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
       class="chat-options"
       @keydown=${(event: KeyboardEvent) => {
         if (
-          (event.target as HTMLElement).matches("input,textarea") ||
+          this.sending ||
+          (event.target as HTMLElement).matches("textarea") ||
           event.altKey ||
           event.metaKey ||
           event.ctrlKey
@@ -283,21 +284,27 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
     >
       ${
         question?.options?.length
-          ? html`<div class="options">
+          ? html`<div
+              class="options"
+              role=${question.multiSelect ? "group" : "radiogroup"}
+              aria-label=${chatDisplay(question.question)}
+            >
               ${question.options.map(
                 (option, i) =>
-                  html`<button
-                    type="button"
-                    class="opt"
-                    data-testid="chat-option"
-                    aria-pressed=${this.choices.includes(i)}
-                    ?disabled=${this.sending}
-                    @click=${() => this.select(i, question.multiSelect)}
-                  >
-                    <span>${i + 1}</span
-                    ><strong>${chatDisplay(option.label)}</strong
-                    >${option.hint ? html`<small>${chatDisplay(option.hint)}</small>` : nothing}
-                  </button>`,
+                  html`<label class="opt">
+                    <input
+                      type=${question.multiSelect ? "checkbox" : "radio"}
+                      name=${`chat-question-${message.msg}`}
+                      .checked=${this.choices.includes(i)}
+                      ?disabled=${this.sending}
+                      data-testid="chat-option"
+                      @change=${() => this.select(i, question.multiSelect)}
+                    />
+                    <kbd aria-hidden="true">${i + 1}</kbd>
+                    <span class="label">${chatDisplay(option.label)}</span>
+                    <span></span>
+                    ${option.hint ? html`<span class="desc">${chatDisplay(option.hint)}</span>` : nothing}
+                  </label>`,
               )}
             </div>`
           : nothing
