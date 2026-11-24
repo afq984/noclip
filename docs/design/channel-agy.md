@@ -67,14 +67,13 @@ The attribution kinds become `claude`, `codex` and `agy`. Every other herdr kind
 **Mode detection:** the coordinator looks for `--sandbox` or `--sandbox=<bool>` before `--`.
 It reads `enableTerminalSandbox` from the inline JSON or file passed to `--settings`, then from the
 anchor's `$HOME/.gemini/antigravity-cli/settings.json` [m Y6] when the session setting is absent.
-The sandbox flag enables the sandbox. An unreadable or invalid session override leaves the mode
-unknown. An absent global file or a valid file with the setting off gives `"plain"`.
-An unreadable process environment, missing HOME, or unreadable or invalid settings
+An enabled sandbox flag takes precedence. A false flag leaves the settings in effect. An unreadable
+or invalid session override leaves the mode unknown. An absent global file or a valid file with the
+setting off gives `"plain"`. An unreadable process environment, missing HOME, or unreadable or invalid settings
 leaves the mode unknown (`""`). Hooks are refused at hello and sends are refused with
 `agy_mode_unknown` (retryable, exit 75) while mode is unknown. Stop auto-replies require a confirmed
-plain recipient. If a project or session override enables its sandbox, hooks may ring and commands
-still fail with the terminal sandbox hint. Whether `~/.gemini/config/projects/` can override this
-key is unverified.
+plain recipient. Whether `~/.gemini/config/projects/` can override this key is unverified. If a
+project override enables the sandbox, the hooks may ring while commands still fail with the hint.
 
 **What sandbox mode refuses:**
 - Hooks are refused at `hello`: exit 0, no output.
