@@ -38,7 +38,8 @@ screen, herdr is used only for agent identity, and delivery happens only through
 ### 1.1 Anchors
 This changes channel.md §3.1, step 2. For a pane whose herdr agent is `agy` [m G1], take the
 foreground processes whose `argv0` basename and Linux process comm are each `agy` or `antigravity`.
-Exclude these subcommands:
+The subcommand is the first positional argument before `--`, skipping values of the global flags
+listed by Antigravity 1.5.13's `--help`. Exclude these subcommands:
 - `acp`, `agent`, `agents`, `changelog`, `help`, `install`, `mcp`;
 - `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update`.
 
@@ -63,10 +64,12 @@ The attribution kinds become `claude`, `codex` and `agy`. Every other herdr kind
 - The command's ancestry is `peer → exe (argv0 agy) → agy --sandbox`. The `exe` hop is PID 1 inside
   the sandbox.
 
-**Mode detection:** the coordinator reports `Agent.agyMode = "sandbox"` when the anchor argv
-contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.json` contains
-`"enableTerminalSandbox": true` [m Y6]. An absent settings file or a valid file with the setting off
-gives `"plain"`. An unreadable process environment, missing HOME, or unreadable or invalid settings
+**Mode detection:** the coordinator looks for `--sandbox` or `--sandbox=<bool>` before `--`.
+It reads `enableTerminalSandbox` from the inline JSON or file passed to `--settings`, then from the
+anchor's `$HOME/.gemini/antigravity-cli/settings.json` [m Y6] when the session setting is absent.
+The sandbox flag enables the sandbox. An unreadable or invalid session override leaves the mode
+unknown. An absent global file or a valid file with the setting off gives `"plain"`.
+An unreadable process environment, missing HOME, or unreadable or invalid settings
 leaves the mode unknown (`""`). Hooks are refused at hello and sends are refused with
 `agy_mode_unknown` (retryable, exit 75) while mode is unknown. Stop auto-replies require a confirmed
 plain recipient. If a project or session override enables its sandbox, hooks may ring and commands
@@ -113,6 +116,9 @@ agy's hook stdin is camelCase [m G2].
 - **SessionStart** runs with the first turn, not at launch, and carries no `source` field [m G2,
   G4].
   - It binds `{session, agentPid, agentStart}` as in v1.
+  - `/new` and `/clear` each start a new conversation in the same TUI process. The next prompt
+    fires SessionStart, PreInvocation (invocation zero), and Stop with a new conversation ID
+    [m G11].
   - It prints the channel.md §6.2 context lines, plus the doorbell when unread messages exist, as
     `{"injectSteps":[{"systemMessage":{"systemMessage":"<text>"}}]}` [m G6].
   - Budget: 2 s.
@@ -120,6 +126,8 @@ agy's hook stdin is camelCase [m G2].
   - `invocationNum: 0` starts a turn. Later values follow tool results in the same turn.
   - It binds the session too if the agent has none. This covers a hub restart and a conversation
     that resumes without SessionStart [m G4 for `-p`]. SessionStart on TUI resume is unverified.
+  - At invocation zero it also binds a changed conversation ID from the same process if
+    SessionStart missed delivery.
   - It rings with the same `injectSteps` output.
     - On the first call, the text is a separate user-role item after the prompt [m G6].
     - On a later call, it is appended to the preceding tool result [m G10].
