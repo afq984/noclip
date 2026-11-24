@@ -340,3 +340,12 @@ func TestAgyHookForwarding(t *testing.T) {
 		})
 	}
 }
+
+func TestUnknownAgyModeExitCode(t *testing.T) {
+	var stderr bytes.Buffer
+	cli := terminal{err: &stderr}
+	if code := cli.failure(agentwire.Refuse("agy_mode_unknown"), "", ""); code != 75 ||
+		!strings.Contains(stderr.String(), "retry shortly") {
+		t.Fatal(code, stderr.String())
+	}
+}

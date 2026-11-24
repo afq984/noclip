@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +29,7 @@ type process struct {
 	pid, parent int
 	start       uint64
 	image       image
+	comm        string
 	name        string
 	exeName     string
 	argv        []string
@@ -44,8 +46,9 @@ func readProcess(pid int) (process, error) {
 }
 
 func parseProcess(pid int, dir, stat string) (process, error) {
+	begin := strings.IndexByte(stat, '(')
 	end := strings.LastIndexByte(stat, ')')
-	if end < 0 {
+	if begin < 0 || end <= begin {
 		return process{}, fmt.Errorf("invalid process stat")
 	}
 	fields := strings.Fields(stat[end+1:])
@@ -60,7 +63,7 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 	if err != nil {
 		return process{}, err
 	}
-	p := process{pid: pid, parent: ppid, start: start}
+	p := process{pid: pid, parent: ppid, start: start, comm: stat[begin+1 : end]}
 	var exe syscall.Stat_t
 	if syscall.Stat(dir+"/exe", &exe) == nil {
 		p.image = image{uint64(exe.Dev), exe.Ino}
@@ -98,7 +101,7 @@ func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 	}
 	environ, err := readFile(fmt.Sprintf("/proc/%d/environ", p.pid))
 	if err != nil {
-		return "plain"
+		return ""
 	}
 	for entry := range bytes.SplitSeq(environ, []byte{0}) {
 		home, ok := bytes.CutPrefix(entry, []byte("HOME="))
@@ -106,15 +109,21 @@ func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 			continue
 		}
 		data, err := readFile(filepath.Join(string(home), ".gemini", "antigravity-cli", "settings.json"))
-		var settings struct {
+		if errors.Is(err, os.ErrNotExist) {
+			return "plain"
+		}
+		var settings *struct {
 			EnableTerminalSandbox bool `json:"enableTerminalSandbox"`
 		}
-		if err == nil && json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings) == nil && settings.EnableTerminalSandbox {
+		if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings) != nil || settings == nil {
+			return ""
+		}
+		if settings.EnableTerminalSandbox {
 			return "sandbox"
 		}
-		break
+		return "plain"
 	}
-	return "plain"
+	return ""
 }
 
 func anchorName(kind, name string) bool {
@@ -131,7 +140,7 @@ func (p process) isAnchor(kind string) bool {
 	case "codex":
 		return !p.argvCapped
 	case "agy":
-		if p.argvCapped {
+		if p.argvCapped || !agentwire.IsAgyName(p.comm) {
 			return false
 		}
 		if len(p.argv) > 1 {

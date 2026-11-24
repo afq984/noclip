@@ -156,9 +156,6 @@ func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent
 	for i, other := range agents {
 		if ref(other) == ref(a) {
 			a.Managed, a.Conv, a.CodexMode = other.Managed, other.Conv, other.CodexMode
-			if a.AgyMode == "" {
-				a.AgyMode = other.AgyMode
-			}
 			if a.AgentName == "" {
 				a.AgentName = other.AgentName
 			}
@@ -385,8 +382,10 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		return nil, refuse("nested_agent")
 	}
 	agent, agents, identity := s.identity(machine, event.Who)
-	if agent.Kind == "agy" && agent.AgyMode == "sandbox" {
-		return nil, agentwire.AgySandboxRefusal()
+	if agent.Kind == "agy" {
+		if err := agentwire.AgyModeRefusal(agent.AgyMode); err != nil {
+			return nil, err
+		}
 	}
 	if agent.CodexMode == "daemon" {
 		return nil, refuse("codex_daemon")
@@ -1000,7 +999,8 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		now := s.channel.now().UnixMilli()
 		live := make(map[string]bool)
 		for _, candidate := range s.agents() {
-			live[Principal(ref(candidate))] = candidate.AgyMode != "sandbox" && (candidate.Kind != "codex" || candidate.CodexMode == "embedded")
+			live[Principal(ref(candidate))] = (candidate.Kind != "agy" || candidate.AgyMode == "plain") &&
+				(candidate.Kind != "codex" || candidate.CodexMode == "embedded")
 		}
 		to, err := s.channel.AutoReply(ctx, agent, identity.Who.Label, session.lastStop, hook.Input.LastAssistantMessage,
 			func(p string) bool { return live[p] })

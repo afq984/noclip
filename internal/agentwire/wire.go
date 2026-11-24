@@ -29,6 +29,8 @@ func Refuse(code string) *Refusal {
 		message = "this Codex uses the shared app-server daemon; the channel needs `codex --no-daemon`"
 	case "codex_mode_unknown":
 		message = "the coordinator has not confirmed the recipient's Codex mode; retry shortly"
+	case "agy_mode_unknown":
+		message = "the coordinator has not confirmed Antigravity's sandbox mode; retry shortly"
 	case "sandbox_blocked":
 		message = "the Codex sandbox blocks the noclip socket; start Codex with -c sandbox_workspace_write.network_access=true"
 	}
@@ -37,6 +39,17 @@ func Refuse(code string) *Refusal {
 
 func AgySandboxRefusal() *Refusal {
 	return &Refusal{Code: "sandbox_blocked", Message: "the Antigravity terminal sandbox hides the noclip socket; start agy without --sandbox and with enableTerminalSandbox off"}
+}
+
+func AgyModeRefusal(mode string) *Refusal {
+	switch mode {
+	case "plain":
+		return nil
+	case "sandbox":
+		return AgySandboxRefusal()
+	default:
+		return Refuse("agy_mode_unknown")
+	}
 }
 
 func IsAgyName(name string) bool {

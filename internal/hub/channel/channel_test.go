@@ -699,6 +699,69 @@ func TestCodexNeedsObservedEmbeddedModeToReceive(t *testing.T) {
 	}
 }
 
+func TestAgyNeedsDeterminedPlainMode(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	agents[1].Kind = "agy"
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	hello := agentwire.Event{Op: "hello", Who: agentwire.Attribution{Kind: "agy", Term: recipient.Term, Direct: true}}
+	req := Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}
+	for _, tc := range []struct{ mode, code string }{{"", "agy_mode_unknown"}, {"sandbox", "sandbox_blocked"}} {
+		agents[1].AgyMode = tc.mode
+		_, err := c.Send(ctx, sender, agents, req)
+		checkCode(t, err, tc.code)
+		hello.Who.AgyMode = tc.mode
+		_, err = s.handle(ctx, recipient.M, hello, "hook")
+		checkCode(t, err, tc.code)
+	}
+	agents[1].AgyMode = "plain"
+	if _, err := s.handle(ctx, recipient.M, agentwire.Event{Op: "hello", Who: agentwire.Attribution{Kind: "agy", Term: recipient.Term, Direct: true}}, "hook"); err == nil {
+		t.Fatal("a plain snapshot must not override unknown process attribution")
+	} else {
+		checkCode(t, err, "agy_mode_unknown")
+	}
+	hello.Who.AgyMode = "plain"
+	if _, err := s.handle(ctx, recipient.M, hello, "hook"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(ctx, sender, agents, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopAutoReplySkipsUnknownAgy(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	sender.Kind, sender.AgyMode = "agy", "plain"
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task", AwaitsReply: true}); err != nil {
+		t.Fatal(err)
+	}
+	pull, err := c.Pull(ctx, ref(recipient), Filter{One: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Ack(ctx, recipient, pull.Claim); err != nil {
+		t.Fatal(err)
+	}
+	sender.AgyMode = ""
+	agents[0] = sender
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	who := agentwire.Attribution{Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	hook := agentwire.Hook{Event: "SessionStart", Input: agentwire.HookInput{SessionID: "session"}}
+	if _, err = s.hook(ctx, recipient, who, agentwire.Identity{}, hook); err != nil {
+		t.Fatal(err)
+	}
+	hook.Event = "Stop"
+	hook.Input.LastAssistantMessage = "answer"
+	if _, err = s.hook(ctx, recipient, who, agentwire.Identity{}, hook); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = c.store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
 func TestHeadlessHookObservesDespitePersistedHold(t *testing.T) {
 	c, _, a, _, agents := fixture(t)
 	if _, err := c.store.DB.Exec("INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES(?,?,X'00',X'00',1,1)", "device", "Phone"); err != nil {
@@ -793,7 +856,7 @@ func TestAgyDeliveryPoints(t *testing.T) {
 
 func TestAgyStopCapUsesExecutionNumber(t *testing.T) {
 	c, now, sender, recipient, agents := fixture(t)
-	recipient.Kind = "agy"
+	recipient.Kind, recipient.AgyMode = "agy", "plain"
 	agents[1] = recipient
 	s := NewService(c, func() []hub.Agent { return agents }, false)
 	ctx := t.Context()

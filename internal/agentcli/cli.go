@@ -488,7 +488,7 @@ func (t terminal) failure(err error, thread, cid string) int {
 			hint += " --thread " + thread
 		}
 		failure.Message = "no reply yet; continue with: " + hint
-	case "codex_mode_unknown":
+	case "codex_mode_unknown", "agy_mode_unknown":
 		code = 75
 	case "hub_unreachable":
 		code = 75

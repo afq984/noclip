@@ -136,8 +136,11 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 		return hub.Agent{}, refuse("unknown_recipient")
 	case ref(found) == ref(sender):
 		return hub.Agent{}, refuse("self")
-	case found.Kind == "agy" && found.AgyMode == "sandbox":
-		return hub.Agent{}, agentwire.AgySandboxRefusal()
+	case found.Kind == "agy":
+		if err := agentwire.AgyModeRefusal(found.AgyMode); err != nil {
+			return hub.Agent{}, err
+		}
+		return found, nil
 	case found.CodexMode == "daemon":
 		return hub.Agent{}, refuse("codex_daemon")
 	case found.Kind == "codex" && found.CodexMode != "embedded":

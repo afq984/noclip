@@ -322,13 +322,13 @@ func TestAgyAnchor(t *testing.T) {
 		t.Run(subcommand, func(t *testing.T) {
 			foreground := []herdrsock.Process{{PID: 6, Name: "agy"}, {PID: 5, Name: "antigravity"}, {PID: 4, Name: "agy"}}
 			tree := map[int]process{
-				4: {pid: 4, start: 1, name: "agy", argv: []string{"agy", subcommand}, image: image{1, 1}},
-				5: {pid: 5, start: 2, name: "antigravity", argv: []string{"/bin/antigravity", "-p", "question"}, image: image{1, 1}},
-				6: {pid: 6, start: 2, name: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}},
+				4: {pid: 4, start: 1, name: "agy", comm: "agy", argv: []string{"agy", subcommand}, image: image{1, 1}},
+				5: {pid: 5, start: 2, name: "antigravity", comm: "antigravity", argv: []string{"/bin/antigravity", "-p", "question"}, image: image{1, 1}},
+				6: {pid: 6, start: 2, name: "agy", comm: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}},
 			}
 			read := func(pid int) (process, error) { return tree[pid], nil }
 			got, err := selectAnchor("agy", foreground, read)
-			if err != nil || got.pid != 5 || got.agyMode(func(string) ([]byte, error) { return nil, os.ErrNotExist }) != "plain" {
+			if err != nil || got.pid != 5 {
 				t.Fatalf("oldest valid anchor: %+v, %v", got, err)
 			}
 			got, err = selectAnchor("agy", foreground[2:], read)
@@ -343,8 +343,18 @@ func TestAgyAnchor(t *testing.T) {
 	}
 }
 
+func TestAgyAnchorIgnoresSandboxInit(t *testing.T) {
+	foreground := []herdrsock.Process{{PID: 5, Argv: []string{"antigravity"}}}
+	got, err := selectAnchor("agy", foreground, func(pid int) (process, error) {
+		return process{pid: pid, comm: "exe", name: "antigravity", image: image{1, 1}}, nil
+	})
+	if err != nil || got.pid != 0 {
+		t.Fatal(got, err)
+	}
+}
+
 func TestAgyAncestry(t *testing.T) {
-	anchorProcess := process{pid: 2, parent: 1, start: 1, name: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}}
+	anchorProcess := process{pid: 2, parent: 1, start: 1, name: "agy", comm: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}}
 	tree := map[int]process{
 		2: anchorProcess,
 		3: {pid: 3, parent: 2, start: 2, name: "noclip"},
@@ -368,20 +378,29 @@ func TestAgyAncestry(t *testing.T) {
 
 func TestAgyAnchorSandboxSetting(t *testing.T) {
 	p := process{pid: 5, argv: []string{"agy", "--dangerously-skip-permissions"}}
-	for _, tc := range []struct{ name, settings, mode string }{
-		{"enabled", `{"enableTerminalSandbox":true,"irrelevant":1}`, "sandbox"},
-		{"BOM", "\xef\xbb\xbf" + `{"enableTerminalSandbox":true}`, "sandbox"},
-		{"disabled", `{"enableTerminalSandbox":false}`, "plain"},
-		{"absent", `{}`, "plain"},
-		{"malformed", `{"enableTerminalSandbox":"yes"}`, "plain"},
+	const home = "UNRELATED=test\x00HOME=/fixture/home\x00"
+	for _, tc := range []struct {
+		name, env, settings, mode string
+		envErr, settingsErr       error
+	}{
+		{"enabled", home, `{"enableTerminalSandbox":true,"irrelevant":1}`, "sandbox", nil, nil},
+		{"BOM", home, "\xef\xbb\xbf" + `{"enableTerminalSandbox":true}`, "sandbox", nil, nil},
+		{"disabled", home, `{"enableTerminalSandbox":false}`, "plain", nil, nil},
+		{"missing key", home, `{}`, "plain", nil, nil},
+		{"missing file", home, "", "plain", nil, os.ErrNotExist},
+		{"missing home", "UNRELATED=test\x00", "", "", nil, nil},
+		{"unreadable environment", "", "", "", os.ErrPermission, nil},
+		{"unreadable settings", home, "", "", nil, os.ErrPermission},
+		{"malformed settings", home, `{"enableTerminalSandbox":"yes"}`, "", nil, nil},
+		{"invalid settings document", home, `null`, "", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := p.agyMode(func(path string) ([]byte, error) {
 				switch path {
 				case "/proc/5/environ":
-					return []byte("UNRELATED=test\x00HOME=/fixture/home\x00"), nil
+					return []byte(tc.env), tc.envErr
 				case "/fixture/home/.gemini/antigravity-cli/settings.json":
-					return []byte(tc.settings), nil
+					return []byte(tc.settings), tc.settingsErr
 				default:
 					t.Fatalf("unexpected file %s", path)
 					return nil, os.ErrNotExist
