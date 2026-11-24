@@ -64,7 +64,10 @@ wrapper exemption, because agy has no wrapper hop outside its sandbox.
 
 **Mode detection:** the coordinator reports `Agent.agyMode = "sandbox"` when the anchor argv
 contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.json` contains
-`"enableTerminalSandbox": true` [m Y6]. Otherwise it reports `"plain"`.
+`"enableTerminalSandbox": true` [m Y6]. Otherwise it reports `"plain"`. This reads the global
+CLI setting. If a project or session override enables its sandbox, hooks may ring and commands
+still fail with the terminal sandbox hint. Whether project settings can override this key is
+unverified.
 
 **What sandbox mode refuses:**
 - Hooks are refused at `hello`: exit 0, no output.
@@ -73,8 +76,9 @@ contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.jso
 
 **The CLI:** the sandbox init has `comm=exe` and `argv0` basename `agy` [m G3, Y6].
 The CLI checks `/proc/1/comm` and `/proc/1/cmdline`, including from a nested shell. When
-it can't find the socket there, it exits 3 with `sandbox_blocked: the
-Antigravity sandbox hides the noclip socket; start agy without --sandbox`, and doesn't retry.
+it can't find the socket there, it exits 3 with `sandbox_blocked: the Antigravity terminal sandbox
+hides the noclip socket; start agy without --sandbox and with enableTerminalSandbox off`, and
+doesn't retry.
 Elsewhere, a missing socket keeps its current error.
 
 **Hooks** run outside the terminal sandbox [m Y6]. The hook can reach the coordinator, where
