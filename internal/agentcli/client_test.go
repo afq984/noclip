@@ -349,3 +349,27 @@ func TestUnknownAgyModeExitCode(t *testing.T) {
 		t.Fatal(code, stderr.String())
 	}
 }
+
+func TestAgyPreInvocationBudgets(t *testing.T) {
+	for _, tc := range []struct{ invocation, want string }{{"0", "ring\n"}, {"1", ""}} {
+		t.Run(tc.invocation, func(t *testing.T) {
+			t.Setenv("HERDR_PANE_ID", "p1")
+			fakePeer(t, socketFixture(t), func(_ int, dec *json.Decoder, enc *json.Encoder) {
+				time.Sleep(700 * time.Millisecond)
+				if !peerHello(dec, enc) {
+					return
+				}
+				var req agentwire.Request
+				if dec.Decode(&req) == nil {
+					_ = enc.Encode(agentwire.Frame{ID: req.ID, OK: json.RawMessage(`{"stdout":"ring"}`)})
+				}
+			})
+			var out, stderr bytes.Buffer
+			body := `{"conversationId":"resumed","invocationNum":` + tc.invocation + "}"
+			code := Run(t.Context(), []string{"hook", "agy", "PreInvocation"}, strings.NewReader(body), &out, &stderr)
+			if code != 0 || out.String() != tc.want || stderr.Len() != 0 {
+				t.Fatal(code, out.String(), stderr.String())
+			}
+		})
+	}
+}

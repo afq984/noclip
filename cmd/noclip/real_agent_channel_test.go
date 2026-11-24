@@ -29,6 +29,7 @@ import (
 
 type channelFixture struct {
 	withholdBlockedStatus                                   atomic.Bool
+	withholdBuilderProcessThrough                           atomic.Int64
 	inputCalls                                              atomic.Int64
 	observeKeys                                             func([]string)
 	expectedInputs                                          int
@@ -122,7 +123,10 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 				}
 				var req struct {
 					Method string
-					Params struct{ Keys []string }
+					Params struct {
+						Keys []string
+						Pane string `json:"pane_id"`
+					}
 				}
 				if json.Unmarshal(line, &req) != nil {
 					return
@@ -143,7 +147,17 @@ func (f *channelFixture) observeCoordinator(t *testing.T, path string) {
 				}
 				done := make(chan struct{})
 				go func() { io.Copy(herdr, reader); herdr.Close(); close(done) }()
-				if req.Method == "agent.list" && f.withholdBlockedStatus.Load() {
+				if req.Method == "pane.process_info" && req.Params.Pane == f.builder.Pane &&
+					time.Now().UnixNano() < f.withholdBuilderProcessThrough.Load() {
+					var frame map[string]json.RawMessage
+					response, _ := bufio.NewReader(herdr).ReadBytes('\n')
+					if json.Unmarshal(response, &frame) == nil && frame["result"] != nil {
+						frame["result"] = json.RawMessage(`{"process_info":{"foreground_processes":[]}}`)
+						_ = json.NewEncoder(peer).Encode(frame)
+					} else {
+						_, _ = peer.Write(response)
+					}
+				} else if req.Method == "agent.list" && f.withholdBlockedStatus.Load() {
 					response, _ := bufio.NewReader(herdr).ReadBytes('\n')
 					// Keep the real agent identity and sequence while withholding
 					// the blocked status from the coordinator's poll.

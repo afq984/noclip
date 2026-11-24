@@ -955,3 +955,31 @@ func TestAgyCompactionStopBackstopWithMissingPreInvocation(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyStopBindsUnboundProcess(t *testing.T) {
+	c, _, sender, recipient, agents := fixture(t)
+	recipient.Kind, recipient.AgyMode = "agy", "plain"
+	agents[1] = recipient
+	snapshot := func() []hub.Agent { return agents }
+	ctx := context.WithValue(t.Context(), routeKey{}, agentRoute{bootID: "boot"})
+	who := agentwire.Attribution{Kind: "agy", Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	stop := func(s *Service, session string) (hookReply, error) {
+		zero := 0
+		return s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{
+			Event: "Stop", Input: agentwire.HookInput{AgyHookInput: agentwire.AgyHookInput{ConversationID: session, ExecutionNum: &zero}},
+		})
+	}
+	s := NewService(c, snapshot, false)
+	out, err := stop(s, "resumed")
+	if err != nil || !strings.Contains(out.Stdout, `"decision":"continue"`) {
+		t.Fatal(out.Stdout, err)
+	}
+	out.finish(ctx, true)
+	_, err = stop(s, "other")
+	checkCode(t, err, "session_mismatch")
+	_, err = stop(NewService(c, snapshot, false), "other")
+	checkCode(t, err, "session_mismatch")
+}

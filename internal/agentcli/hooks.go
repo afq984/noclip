@@ -80,6 +80,13 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		if err != nil {
 			return 0
 		}
+		if event == "PreInvocation" && *input.InvocationNum == 0 {
+			// Leave time for the coordinator's delayed attribution retry at
+			// turn start. Stdin still has the short PreInvocation deadline.
+			cancel()
+			hookCtx, cancel = context.WithDeadline(ctx, start.Add(2*time.Second))
+			defer cancel()
+		}
 	} else {
 		if json.Unmarshal(data, &payload) != nil || payload.SessionID == "" {
 			return 0

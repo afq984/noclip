@@ -388,6 +388,48 @@ func TestRealAgyY5HubRestart(t *testing.T) {
 	}
 }
 
+func TestRealAgyResumedBeforeAttribution(t *testing.T) {
+	if !agyScenario(t) {
+		return
+	}
+	const resumedReply = "Resumed fixture reply."
+	f := newAgyChannel(t, func(index int, _ agyRequest) agyReply {
+		if index == 0 {
+			return agyText(agyReplyText)
+		}
+		return agyText(resumedReply)
+	})
+	f.agyFixture.hooks(t, f.agyFixture.config, []string{"SessionStart"}, 5)
+	agyRequireRun(t, f.agyFixture, "-p", "Prepare a conversation to resume")
+	id := f.conversation(t, "SessionStart")
+	f.integration(t, "install", "--agy")
+	planner := f.sender(t, f.launcher+" msg send --to "+f.builderAddress()+" 'queued for the resumed conversation'")
+	pid := f.open(t, planner, "--conversation", id)
+	f.queue(t, planner)
+	plannerPID := agentPID(t, f.planner)
+	realWait(t, "planner finished sending", func() bool { return traced("Stop", "ok", plannerPID) })
+	// Expire the anchor cached by the planner's last hook, then let the first
+	// coordinator lookup see an empty foreground list for the resumed pane.
+	v2Text(t, f.builder, "Prompt the resumed conversation")
+	time.Sleep(1100 * time.Millisecond)
+	f.withholdBuilderProcessThrough.Store(time.Now().Add(500 * time.Millisecond).UnixNano())
+	v2Keys(t, f.builder, "Enter")
+	reqs := f.waitRequests(t, 2)
+	f.screen(t, "resumed", resumedReply)
+	realWait(t, "resumed Stop", func() bool { return traced("Stop", "ok", pid) })
+	if agyDoorbells(reqs[1]) != 1 || agyHookCount("SessionStart", "output", pid) != 0 ||
+		agyHookCount("PreInvocation", "output", pid) != 1 || agyHookCount("Stop", "output", pid) != 0 {
+		t.Fatalf("resumed PreInvocation did not bind and ring once:\n%s", hookTrace())
+	}
+	for _, line := range strings.Split(hookTrace(), "\n") {
+		var ms, parent int
+		if _, err := fmt.Sscanf(line, "PreInvocation output ms=%d ppid=%d", &ms, &parent); err == nil && parent == pid && ms >= 600 {
+			return
+		}
+	}
+	t.Fatalf("PreInvocation did not wait for delayed attribution:\n%s", hookTrace())
+}
+
 func TestRealAgyY10HeadlessHandoff(t *testing.T) {
 	if agyScenario(t) {
 		agyHandoff(t, true)

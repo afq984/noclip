@@ -779,17 +779,18 @@ func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *sessio
 	return agentwire.Clip(fmt.Sprintf("[noclip] %d new %s %s", len(ids), noun, who), max(0, 400-len([]rune(tail)))) + tail, ids, nil
 }
 
-func (s *Service) sessionLocked(ctx context.Context, agent hub.Agent, who agentwire.Attribution, id string, bind, initialWake bool) (*session, error) {
+func (s *Service) sessionLocked(ctx context.Context, agent hub.Agent, who agentwire.Attribution, id string, bind, allowUnbound bool) (*session, error) {
 	if id == "" || len(id) > 256 {
 		return nil, nil
 	}
 	p := Principal(ref(agent))
 	old := s.sessions[p]
-	if old != nil && old.id == id && old.boot == s.route(ctx).bootID && old.pid == who.AgentPID && old.start == who.AgentStart {
+	sameProcess := old != nil && old.boot == s.route(ctx).bootID && old.pid == who.AgentPID && old.start == who.AgentStart
+	if sameProcess && old.id == id {
 		return old, nil
 	}
 	if !bind {
-		if old != nil && old.id != "" {
+		if old != nil && old.id != "" && (sameProcess || agent.Kind != "agy" || !allowUnbound) {
 			return nil, nil
 		}
 		var saved string
@@ -810,7 +811,7 @@ func (s *Service) sessionLocked(ctx context.Context, agent hub.Agent, who agentw
 			if agent.Conv.Key != key && !(agent.Kind == "codex" && strings.HasPrefix(agent.Conv.Key, key+"_")) {
 				return nil, nil
 			}
-		case !initialWake:
+		case !allowUnbound:
 			return nil, nil
 		}
 	}
@@ -938,12 +939,9 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	var session *session
 	for {
 		bind := hook.Event == "SessionStart"
-		if agy && hook.Event == "PreInvocation" {
-			old := s.sessions[Principal(ref(agent))]
-			bind = old == nil || old.id == "" || old.pid != who.AgentPID || old.start != who.AgentStart || old.boot != s.route(ctx).bootID
-		}
+		allowUnbound := agy && (hook.Event == "PreInvocation" || hook.Event == "Stop")
 		var err error
-		session, err = s.sessionLocked(ctx, agent, who, sessionID, bind, false)
+		session, err = s.sessionLocked(ctx, agent, who, sessionID, bind, allowUnbound)
 		if err != nil {
 			return result, err
 		}
