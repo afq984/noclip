@@ -8,7 +8,7 @@ noclip is early software for a single owner.
 
 - **OS and architectures:** Linux. The hub binary, Bazel builds, and default test suite target Linux `x86_64`. Bazel embeds static Linux `amd64` and `arm64` coordinator binaries; the `arm64` binary is cross-built and ELF-checked in tests, not executed on `arm64` hardware. Target machines need `/bin/sh` and basic Unix utilities, plus OpenSSH (`ssh`) for remote machines.
 - **herdr:** the herdr TUI, installed separately. The version the tests pin is in `MODULE.bazel`; `herdr-core` (`hc`) is a separate product and is not supported.
-- **Agents:** Claude Code and Codex CLI (embedded and shared app-server daemon modes). The versions the real-agent tests run are pinned in `MODULE.bazel`; transcript fixtures also cover some older releases.
+- **Agents:** Claude Code, Codex CLI (embedded and shared app-server daemon modes), and Antigravity CLI (agent channel). Real-agent tests pin versions in `MODULE.bazel`. Transcript fixtures also cover some older releases.
 - **HTTPS:** deployed behind **Tailscale Serve** forwarding to a private Unix socket. The PWA requires a secure browser context (`https://` or loopback).
 
 ### Not supported yet
@@ -102,11 +102,12 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
    This prints JSON containing `url` and an 8-character `code` valid for 10 minutes. Open the URL from a remote untagged device on your tailnet (on iOS, add it to the Home Screen before pairing so Web Push works) and enter the code. Manage paired devices with `noclip devices list` and `noclip devices revoke <id>`.
 
-6. **Optional: install Claude Code hooks for the local agent channel:**
+6. **Optional: install hooks for the local agent channel.**
 
    ```sh
    noclip integrations install --claude --dry-run
    noclip integrations install --claude
+   noclip integrations install --agy
    ```
 
    This installs a launcher at `$XDG_DATA_HOME/noclip/agent-bin/noclip` (pointing to the running executable, or `--bin PATH`) and adds `SessionStart` and `Stop` hooks to `$CLAUDE_CONFIG_DIR/settings.json` (or `~/.claude/settings.json`) after backing up existing files. Use `noclip integrations status --claude` or `uninstall --claude [--dry-run]` to inspect or revert it, and `noclip agents manage <pane-or-terminal> --by <pane-or-terminal>` to link two panes for `noclip msg`.
