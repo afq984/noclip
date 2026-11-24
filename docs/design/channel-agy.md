@@ -66,8 +66,8 @@ wrapper exemption, because agy has no wrapper hop outside its sandbox.
 contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.json` contains
 `"enableTerminalSandbox": true` [m Y6]. Otherwise it reports `"plain"`. This reads the global
 CLI setting. If a project or session override enables its sandbox, hooks may ring and commands
-still fail with the terminal sandbox hint. Whether project settings can override this key is
-unverified.
+still fail with the terminal sandbox hint. Whether `~/.gemini/config/projects/` can override this
+key is unverified.
 
 **What sandbox mode refuses:**
 - Hooks are refused at `hello`: exit 0, no output.
@@ -149,11 +149,14 @@ channel-v2 §1.4 applies, with these agy readings:
   G2]. Whichever writes its frame first records the ring, and the other sees the same set and stays
   silent.
 - **Compaction:**
-  - **`/compact`:** its PreInvocation has `compact:true` [m G8]. That clears the last rung set
-    without ringing, so the set rings again at the next turn's PreInvocation, after the summary.
-  - **Automatic compaction** runs no hook and leaves no marker [m G8]. The fresh-Stop re-ring rule
-    bounds the loss to one turn. Y8 measures whether `initialNumSteps` drops across it. If it does,
-    a drop is also treated as compaction.
+  - **`/compact`:** its PreInvocation has `compact:true` [m G8]. It clears the last rung set.
+    PreInvocation and Stop are silent for the compact command, and the set rings again at the
+    next turn's PreInvocation [m Y8].
+  - **Automatic compaction** has no dedicated hook or hook marker [m G8, Y8]. A model response
+    reporting 1,010,000 input tokens triggered a summary on the next turn. The high-usage turn
+    reported `initialNumSteps:14`, the automatic compaction turn reported `16` in both invocation
+    hooks, and the next turn reported `19`. There was no drop to use as a signal. The fresh-Stop
+    re-ring rule bounds delivery of an already rung set to one extra turn.
 - **`fullyIdle: false`:** this Stop comes while a backgrounded command runs [m G10]. It rings as
   usual, within the cap.
 
