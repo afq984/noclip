@@ -14,7 +14,7 @@ noclip is early software for a single owner.
 ### Not supported yet
 
 - Multi-user hubs, macOS, Windows, and `herdr-core`.
-- Agent-to-agent messaging for Codex panes, across machines, or with the owner (v1 covers local Claude Code panes only; approval/question hooks and attachments are not implemented).
+- Agent-to-agent messaging across machines, messaging through the shared Codex app-server daemon, and owner chat or approval holds for Antigravity.
 - Ask buttons for multi-select, preview-select, Claude plan feedback, permission amend notes, and pre-filled Codex question notes (these fall back to Screen + Keys).
 - Codex child-thread stream discovery, earlier segments of `history_base` rewinds, Claude `continued-in` chains, and image transfers (images appear as placeholders).
 - Multi-root `CLAUDE_CONFIG_DIR` / `CODEX_HOME` discovery from `/proc/<pid>/environ`.
@@ -38,7 +38,7 @@ coord --stdio    (stateless static Go binary cached per machine)
         |  local herdr Unix socket + ~/.claude / ~/.codex JSONL
         |  private agent.sock (0600, local machine only)
         v
-herdr        -->  PTY panes (Claude Code, Codex)
+herdr        -->  PTY panes (Claude Code, Codex, Antigravity)
 ```
 
 - **Browser:** Lit PWA over HTTPS and one compressed WebSocket (`/v1/ws`, subprotocol `hub.v1`). Transcripts page in bounded 64 KiB frames and cache in IndexedDB; the service worker handles Web Push and offline shell loading.
@@ -55,8 +55,8 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 - **Tailscale login gate:** setting `tailscale_logins` requires a `unix:` listen address and an `https://` `public_url` at startup. Every HTTP request and WebSocket upgrade must match `Tailscale-User-Login` (ASCII case-insensitive, without trimming) or receives `403`. Tailscale Serve strips client-supplied `Tailscale-User-*` headers; same-machine and tagged-device requests carry no login header and are rejected. Keep Tailscale Funnel off (the hub cannot detect it, though device auth still holds).
 - **Content Security Policy:** every response sends `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, along with `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/v1/*`. Agent text renders as DOM text nodes, never `innerHTML`.
 - **Redaction and storage:** `internal/redact` masks high-confidence secret patterns (vendor API keys, JWTs, bearer tokens, named credentials, and PEM private keys) on the coordinator before text leaves the machine, across transcripts, screens, and channel messages. It matches structured patterns only; unshaped passwords and secrets split across separate JSON leaves are not caught. Transcript and screen text are never stored at rest on the hub. Queued sends and unread channel bodies are wiped from SQLite on completion or read (`PRAGMA secure_delete=ON`).
-- **Kernel-attributed agent channel:** the local coordinator's `agent.sock` (`0600`) checks `SO_PEERCRED` (same UID) and `SO_PEERPIDFD` where supported, walks `/proc/<pid>/stat` parent chains with monotonic `starttime` and executable `dev:ino` checks to a foreground `claude` process in a herdr pane, and re-validates after the walk. Requests carry no sender field. Nested `claude`/`codex` subprocesses are refused (`nested_agent`), and hooks must be direct children of the pane's agent process (`not_direct_child`). Managed-by links grant messaging addresses only, not approval authority.
-- **Fail-open hooks:** Claude `SessionStart` and `Stop` hooks exit `0` immediately when `HERDR_PANE_ID` is unset. They use a 200 ms connect timeout and a 2 s sync budget, and exit `0` with no output on any error, refusal, or timeout so an unreachable hub never stalls an agent turn.
+- **Kernel-attributed agent channel:** the local coordinator's `agent.sock` (`0600`) checks `SO_PEERCRED` (same UID) and `SO_PEERPIDFD` where supported. It walks `/proc/<pid>/stat` parent chains to a foreground Claude, Codex, or Antigravity process in a herdr pane, verifies monotonic `starttime` and executable `dev:ino`, then re-validates after the walk. The kernel supplies the sender identity. The channel refuses nested agent subprocesses (`nested_agent`) and requires hooks to be direct children of the pane's agent process. Managed-by links grant messaging addresses only.
+- **Fail-open hooks:** Claude, Codex, and Antigravity hooks exit `0` with no output when `HERDR_PANE_ID` is unset or a request fails. The connect timeout is 200 ms. Antigravity uses 2 s for SessionStart, turn-start PreInvocation and Stop, and 500 ms for later PreInvocation calls. The Antigravity terminal sandbox hides the agent socket. The hub refuses channel traffic to agents using it and returns a retryable refusal when it cannot determine their mode.
 
 ## Quick start
 
@@ -107,10 +107,13 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
    ```sh
    noclip integrations install --claude --dry-run
    noclip integrations install --claude
+   noclip integrations install --agy --dry-run
    noclip integrations install --agy
    ```
 
-   This installs a launcher at `$XDG_DATA_HOME/noclip/agent-bin/noclip` (pointing to the running executable, or `--bin PATH`) and adds `SessionStart` and `Stop` hooks to `$CLAUDE_CONFIG_DIR/settings.json` (or `~/.claude/settings.json`) after backing up existing files. Use `noclip integrations status --claude` or `uninstall --claude [--dry-run]` to inspect or revert it, and `noclip agents manage <pane-or-terminal> --by <pane-or-terminal>` to link two panes for `noclip msg`.
+   Both commands install a launcher at `$XDG_DATA_HOME/noclip/agent-bin/noclip` (pointing to the running executable, or `--bin PATH`) and back up existing files. Claude uses `SessionStart` and `Stop` in `$CLAUDE_CONFIG_DIR/settings.json` (or `~/.claude/settings.json`). Antigravity uses `SessionStart`, `PreInvocation`, and `Stop` in the `noclip` key of `~/.gemini/config/hooks.json`. For channel access, launch `agy` or `antigravity` with the terminal sandbox disabled.
+
+   Use `noclip integrations status --claude` or `noclip integrations status --agy` to inspect hooks. Use `noclip integrations uninstall --claude` or `noclip integrations uninstall --agy` to revert them. Add `--dry-run` to preview the changes. Use `noclip agents manage <pane-or-terminal> --by <pane-or-terminal>` to link two panes for `noclip msg`.
 
 ## Development
 
