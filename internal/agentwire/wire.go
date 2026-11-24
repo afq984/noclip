@@ -36,7 +36,7 @@ func Refuse(code string) *Refusal {
 }
 
 func AgySandboxRefusal() *Refusal {
-	return &Refusal{Code: "sandbox_blocked", Message: "the Antigravity sandbox hides the noclip socket; start agy without --sandbox"}
+	return &Refusal{Code: "sandbox_blocked", Message: "the Antigravity terminal sandbox hides the noclip socket; start agy without --sandbox and with enableTerminalSandbox off"}
 }
 
 type Send struct {

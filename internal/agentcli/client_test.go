@@ -290,7 +290,7 @@ func TestAgySandboxConnectError(t *testing.T) {
 			})
 			var refusal *agentwire.Refusal
 			if tc.blocked {
-				if !errors.As(got, &refusal) || refusal.Code != "sandbox_blocked" || !strings.Contains(refusal.Message, "start agy without --sandbox") || retryable(got) {
+				if !errors.As(got, &refusal) || refusal.Code != "sandbox_blocked" || !strings.Contains(refusal.Message, "start agy without --sandbox and with enableTerminalSandbox off") || retryable(got) {
 					t.Fatal(got)
 				}
 			} else if got != missing {
