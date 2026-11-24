@@ -11,17 +11,21 @@ import { time } from "./presentation.ts";
 export function chatSwitch(m: HubStore) {
   const a = m.agent;
   if (!a?.chat || a.chat.reason === "ended") return nothing;
-  const pending = m.chat.switching?.target;
+  const switching = m.chat.switching;
+  const pending = switching?.target;
+  const busy = pending !== undefined && !switching?.acknowledged;
   const on = pending ?? m.chat.on;
   const disabled =
     a.chat.state === "unavailable" || !m.online || pending !== undefined;
   const name = a.label || a.name;
   const machine = m.machines.find((machine) => machine.m === a.m)?.label ?? a.m;
-  const error = m.chat.switching?.error;
+  const error = switching?.error;
   const status = !m.online
     ? "Offline · needs the hub"
     : pending !== undefined
-      ? html`<span class="spinner"></span>Turning ${pending ? "on" : "off"}…`
+      ? busy
+        ? html`<span class="spinner"></span>Turning ${pending ? "on" : "off"}…`
+        : ""
       : error
         ? `Couldn't turn chat ${on ? "off" : "on"}: ${error}. Try again.`
         : a.chat.reason === "no_hooks"
@@ -40,7 +44,7 @@ export function chatSwitch(m: HubStore) {
     role="switch"
     aria-checked=${on}
     aria-disabled=${disabled}
-    aria-busy=${pending !== undefined}
+    aria-busy=${busy}
     data-testid="chat-switch"
     @click=${() => {
       if (!disabled) void m.chat.setOn(!on);

@@ -58,8 +58,9 @@ export class ChatModel {
   private knownFallback = new Set<string>();
   private notices = new Signal.State<Record<string, string>>({});
   private switches = new Signal.State<
-    Record<string, { target?: boolean; error?: string }>
+    Record<string, { target?: boolean; acknowledged?: boolean; error?: string }>
   >({});
+  private switchTimeout: ReturnType<typeof setTimeout> | undefined;
   private device = "";
   private boundary = new Signal.State<number | undefined>(undefined);
   limits = limits;
@@ -164,6 +165,8 @@ export class ChatModel {
   }
   reset() {
     this.sendAttempts.clear();
+    clearTimeout(this.switchTimeout);
+    this.switches.set({});
     this.rows.set(new Map());
     this.pending.set([]);
     this.held.set([]);
@@ -305,6 +308,17 @@ export class ChatModel {
   }
   syncAgent() {
     const a = this.host.agent;
+    for (const [key, change] of Object.entries(this.switches.get())) {
+      if (change.target === undefined) continue;
+      const state = a?.chat?.state;
+      if (
+        key !== this.agentID ||
+        state === undefined ||
+        state === "unavailable" ||
+        (change.acknowledged && (state === "on") === change.target)
+      )
+        this.finishSwitch(key);
+    }
     if (!a || !this.host.online) return;
     this.ensure([
       ...(a.chatPending ?? []),
@@ -356,8 +370,15 @@ export class ChatModel {
   async setOn(on: boolean) {
     const a = this.host.agent,
       key = this.agentID;
-    if (!a || !this.host.online || a.chat?.state === "unavailable") return;
-    this.switches.set({ ...this.switches.get(), [key]: { target: on } });
+    if (
+      !a?.chat ||
+      !this.host.online ||
+      a.chat.state === "unavailable" ||
+      this.switching?.target !== undefined
+    )
+      return;
+    const change = { target: on };
+    this.switches.set({ ...this.switches.get(), [key]: change });
     const reply = await this.request({
       t: "chat.set",
       id: this.host.id(),
@@ -365,16 +386,29 @@ export class ChatModel {
       term: a.term,
       on,
     });
-    const error =
-      reply?.t === "ok"
-        ? undefined
-        : reply?.t === "err"
+    if (this.switches.get()[key] !== change) return;
+    if (reply?.t !== "ok") {
+      this.finishSwitch(
+        key,
+        reply?.t === "err"
           ? (reply.detail?.reason ?? reply.code).replaceAll("_", " ")
-          : "the hub did not respond";
+          : "the hub did not respond",
+      );
+      return;
+    }
     this.switches.set({
       ...this.switches.get(),
-      [key]: { ...(error ? { error } : {}) },
+      [key]: { ...change, acknowledged: true },
     });
+    this.switchTimeout = setTimeout(() => this.finishSwitch(key), 5000);
+    this.syncAgent();
+  }
+  private finishSwitch(key: string, error?: string) {
+    clearTimeout(this.switchTimeout);
+    const next = { ...this.switches.get() };
+    if (error) next[key] = { error };
+    else delete next[key];
+    this.switches.set(next);
   }
   seen(m: ChatMessage) {
     const a = this.host.agent;

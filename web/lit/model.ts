@@ -685,6 +685,7 @@ export class HubStore extends HubState {
     else this.openRoute();
   }
   openRoute() {
+    this.chat.syncAgent();
     const m = this.machine,
       key = this.key,
       filter = this.chat.wireFilter;
@@ -707,7 +708,6 @@ export class HubStore extends HubState {
           ...(filter ? { filter } : {}),
         });
       this.opened = { m, key, ...(filter ? { filter } : {}) };
-      this.chat.syncAgent();
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
     }

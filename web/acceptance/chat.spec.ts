@@ -10,6 +10,45 @@ const open = async (page: Page) => {
   await expect(page.getByTestId("filter-all")).toBeVisible();
 };
 
+test("the chat switch holds each target after the acknowledgement", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const toggle = page.getByTestId("chat-switch");
+  for (const target of [false, true]) {
+    await expect(toggle).toHaveAttribute("aria-checked", String(!target));
+    await page.evaluate(() => window.__mockHub!.holdChatSwitchUpdates(true));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-disabled", "true");
+    await expect(toggle).toHaveAttribute("aria-busy", "false");
+    await expect(toggle).toHaveAttribute("aria-checked", String(target));
+    await expect(toggle.getByText(/Turning (on|off)/)).toHaveCount(0);
+    await expect(page.getByTestId("filter-all")).toHaveCount(target ? 0 : 1);
+    await page.evaluate(() => window.__mockHub!.holdChatSwitchUpdates(false));
+    await expect(toggle).toHaveAttribute("aria-disabled", "false");
+    await expect(toggle).toHaveAttribute("aria-checked", String(target));
+    await expect(page.getByTestId("filter-all")).toHaveCount(target ? 1 : 0);
+  }
+});
+
+test("the chat switch shows the reported state after five seconds without an update", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.evaluate(() => window.__mockHub!.holdChatSwitchUpdates(true));
+  const toggle = page.getByTestId("chat-switch");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).toHaveAttribute("aria-busy", "false");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await page.clock.fastForward(5000);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-disabled", "false");
+});
+
 test("chat occupies transcript slots and the filter routes the same draft", async ({
   page,
 }) => {

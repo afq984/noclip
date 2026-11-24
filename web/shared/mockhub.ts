@@ -77,6 +77,8 @@ export class MockHub {
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
+  private holdChatSwitch = false;
+  private chatSwitchUpdate: (() => void) | undefined;
   private savedChat: Agent["chat"];
   private chatCids = new Map<string, string>();
   private clock = 1794016800000;
@@ -188,6 +190,13 @@ export class MockHub {
   }
   failNextChat() {
     this.refuseNextChat = true;
+  }
+  holdChatSwitchUpdates(hold: boolean) {
+    this.holdChatSwitch = hold;
+    if (!hold) {
+      this.chatSwitchUpdate?.();
+      this.chatSwitchUpdate = undefined;
+    }
   }
   advanceChatTail() {
     const page = this.pages.get("local/claude/builder")!;
@@ -549,9 +558,14 @@ export class MockHub {
       case "chat.set": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
         if (!a?.chat || a.chat.state === "unavailable") { err("chat_unavailable"); break; }
-        a.chat = { ...a.chat, state: q.on ? "on" : "off", ...(q.on ? { since: this.clock } : {}) };
+        const chat = a.chat;
+        const update = () => {
+          a.chat = { ...chat, state: q.on ? "on" : "off", ...(q.on ? { since: this.clock } : {}) };
+          this.delta(a);
+        };
         this.emit(c, { t: "ok", re: q.id });
-        this.delta(a);
+        if (this.holdChatSwitch) this.chatSwitchUpdate = update;
+        else update();
         break;
       }
       case "chat.get":
@@ -1355,6 +1369,7 @@ export function scrollConversation(page: Page, growing = false): Page {
 export interface MockControl {
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   failNextChat(): void;
+  holdChatSwitchUpdates(hold: boolean): void;
   advanceChatTail(): void;
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
@@ -1439,6 +1454,7 @@ export async function createMockTransport(): Promise<Transport> {
   window.__mockHub = {
     chatReadiness: (stage) => hub.chatReadiness(stage),
     failNextChat: () => hub.failNextChat(),
+    holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
     advanceChatTail: () => hub.advanceChatTail(),
     replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),
