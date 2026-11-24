@@ -412,3 +412,86 @@ func TestAgyAnchorSandboxSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestAgySubcommandFollowsGlobalFlags(t *testing.T) {
+	p := process{pid: 5, name: "antigravity", comm: "antigravity", image: image{1, 2}}
+	for _, tc := range []struct {
+		args   []string
+		anchor bool
+	}{
+		{[]string{"--disable-slash-commands", "acp", "--stdio"}, false},
+		{[]string{"--model", "value", "acp", "--stdio"}, false},
+		{[]string{"--model=value", "--settings", "settings.json", "acp"}, false},
+		{[]string{"--print", "acp"}, true},
+		{[]string{"-p=acp"}, true},
+		{[]string{"--", "acp"}, true},
+	} {
+		p.argv = append([]string{"antigravity"}, tc.args...)
+		if got := p.isAnchor("agy"); got != tc.anchor {
+			t.Errorf("%v: anchor=%t, want %t", tc.args, got, tc.anchor)
+		}
+	}
+}
+
+func TestAgySandboxArgvAndSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, global, mode string
+		args               []string
+	}{
+		{"flag", `{}`, "sandbox", []string{"--sandbox"}},
+		{"true flag", `{}`, "sandbox", []string{"--sandbox=true"}},
+		{"false flag", `{}`, "plain", []string{"--sandbox=false"}},
+		{"malformed flag", `{}`, "", []string{"--sandbox=invalid"}},
+		{"after separator", `{}`, "plain", []string{"--", "--sandbox"}},
+		{"after positional", `{}`, "plain", []string{"prompt", "--sandbox"}},
+		{"flag used as prompt", `{}`, "plain", []string{"-p", "--sandbox"}},
+		{"inline true", `{}`, "sandbox", []string{"--settings", `{"enableTerminalSandbox":true}`}},
+		{"inline false overrides global", `{"enableTerminalSandbox":true}`, "plain", []string{`--settings={"enableTerminalSandbox":false}`}},
+		{"missing override key", `{"enableTerminalSandbox":true}`, "sandbox", []string{"--settings", `{}`}},
+		{"relative file", `{"enableTerminalSandbox":true}`, "plain", []string{"--settings=../session.json"}},
+		{"absolute file", `{}`, "sandbox", []string{"--settings", "/fixture/session.json"}},
+		{"missing file override", `{}`, "", []string{"--settings=/fixture/absent.json"}},
+		{"unreadable file override", `{}`, "", []string{"--settings", "/fixture/protected.json"}},
+		{"invalid file override", `{}`, "", []string{"--settings", "/fixture/invalid.json"}},
+		{"invalid inline override", `{}`, "", []string{"--settings={"}},
+		{"override after separator", `{}`, "plain", []string{"--", "--settings", `{"enableTerminalSandbox":true}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := process{pid: 5, argv: append([]string{"antigravity"}, tc.args...)}
+			got := p.agyMode(func(path string) ([]byte, error) {
+				switch path {
+				case "/proc/5/environ":
+					return []byte("HOME=/fixture/home\x00"), nil
+				case "/fixture/home/.gemini/antigravity-cli/settings.json":
+					return []byte(tc.global), nil
+				case "/proc/5/cwd/../session.json":
+					return []byte(`{"enableTerminalSandbox":false}`), nil
+				case "/fixture/session.json":
+					return []byte(`{"enableTerminalSandbox":true}`), nil
+				case "/fixture/protected.json":
+					return nil, os.ErrPermission
+				case "/fixture/invalid.json":
+					return []byte(`{"enableTerminalSandbox":1}`), nil
+				case "/fixture/absent.json":
+					return nil, os.ErrNotExist
+				default:
+					t.Fatalf("unexpected file %q", path)
+					return nil, os.ErrNotExist
+				}
+			})
+			if got != tc.mode {
+				t.Fatalf("mode %q, want %q", got, tc.mode)
+			}
+		})
+	}
+}
+
+func TestAgyModeReadRejectsFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAgyModeFile(path); err == nil {
+		t.Fatal("accepted a non-regular mode file")
+	}
+}

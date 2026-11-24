@@ -92,11 +92,101 @@ func (p process) daemon() bool {
 	return p.codex() && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
 }
 
+type agyArgs struct {
+	subcommand string
+	settings   *string
+	sandbox    bool
+	malformed  bool
+}
+
+func parseAgyArgs(args []string) (parsed agyArgs) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			parsed.subcommand = arg
+			break
+		}
+		flag, value, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		switch flag {
+		// Value-taking global flags from Antigravity 1.5.13's --help.
+		case "add-dir", "agent", "conversation", "effort", "input-format", "json-schema",
+			"log-file", "mode", "model", "output-format", "p", "print", "print-timeout", "project",
+			"prompt", "i", "prompt-interactive", "settings":
+			if !inline {
+				i++
+				if i == len(args) {
+					parsed.malformed = true
+					return parsed
+				}
+				value = args[i]
+			}
+			if flag == "settings" {
+				parsed.settings = &value
+			}
+		case "sandbox":
+			if !inline {
+				parsed.sandbox = true
+				continue
+			}
+			var err error
+			parsed.sandbox, err = strconv.ParseBool(value)
+			parsed.malformed = parsed.malformed || err != nil
+		}
+	}
+	return parsed
+}
+
+func agySandboxSetting(data []byte) (mode string, valid bool) {
+	var settings *struct {
+		EnableTerminalSandbox *bool `json:"enableTerminalSandbox"`
+	}
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings) != nil || settings == nil {
+		return "", false
+	}
+	if settings.EnableTerminalSandbox == nil {
+		return "", true
+	}
+	if *settings.EnableTerminalSandbox {
+		return "sandbox", true
+	}
+	return "plain", true
+}
+
 func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 	if p.pid == 0 {
 		return ""
 	}
-	if slices.Contains(p.argv[min(1, len(p.argv)):], "--sandbox") {
+	args := parseAgyArgs(p.argv[min(1, len(p.argv)):])
+	if args.malformed {
+		return ""
+	}
+	if args.settings != nil {
+		value := *args.settings
+		data := []byte(value)
+		if !strings.HasPrefix(strings.TrimSpace(value), "{") {
+			if !filepath.IsAbs(value) {
+				// Keep relative paths relative to the actual process directory,
+				// including paths that begin with ../.
+				value = fmt.Sprintf("/proc/%d/cwd/%s", p.pid, value)
+			}
+			var err error
+			data, err = readFile(value)
+			if err != nil {
+				return ""
+			}
+		}
+		mode, valid := agySandboxSetting(data)
+		if !valid {
+			return ""
+		}
+		if mode != "" && !args.sandbox {
+			return mode
+		}
+	}
+	if args.sandbox {
 		return "sandbox"
 	}
 	environ, err := readFile(fmt.Sprintf("/proc/%d/environ", p.pid))
@@ -112,18 +202,37 @@ func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 		if errors.Is(err, os.ErrNotExist) {
 			return "plain"
 		}
-		var settings *struct {
-			EnableTerminalSandbox bool `json:"enableTerminalSandbox"`
-		}
-		if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings) != nil || settings == nil {
+		mode, valid := agySandboxSetting(data)
+		if err != nil || !valid {
 			return ""
 		}
-		if settings.EnableTerminalSandbox {
-			return "sandbox"
+		if mode != "" {
+			return mode
 		}
 		return "plain"
 	}
 	return ""
+}
+
+func readAgyModeFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("Antigravity mode needs a regular file")
+	}
+	const max = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if len(data) > max {
+		return nil, errors.New("Antigravity mode file exceeds the read limit")
+	}
+	return data, err
 }
 
 func anchorName(kind, name string) bool {
@@ -143,12 +252,10 @@ func (p process) isAnchor(kind string) bool {
 		if p.argvCapped || !agentwire.IsAgyName(p.comm) {
 			return false
 		}
-		if len(p.argv) > 1 {
-			switch p.argv[1] {
-			case "acp", "agent", "agents", "changelog", "help", "install", "mcp",
-				"mic-serve", "models", "plugin", "plugins", "remote-control", "update":
-				return false
-			}
+		switch parseAgyArgs(p.argv[min(1, len(p.argv)):]).subcommand {
+		case "acp", "agent", "agents", "changelog", "help", "install", "mcp",
+			"mic-serve", "models", "plugin", "plugins", "remote-control", "update":
+			return false
 		}
 		return true
 	}
@@ -182,7 +289,7 @@ func AgyMode(procs []herdrsock.Process) string {
 	if err != nil {
 		return ""
 	}
-	return p.agyMode(os.ReadFile)
+	return p.agyMode(readAgyModeFile)
 }
 
 type anchor struct {
@@ -336,7 +443,7 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 			}
 			who := agentwire.Attribution{Term: a.term, Kind: a.kind, Label: a.label, AgentName: a.name, AgentPID: p.pid, AgentStart: p.start, Direct: len(path) == 2}
 			if a.kind == "agy" {
-				who.AgyMode = p.agyMode(os.ReadFile)
+				who.AgyMode = p.agyMode(readAgyModeFile)
 			}
 			limit := len(path) - 1
 			if limit >= 4 && a.kind == "codex" && codexWrapper(path[limit-3:limit], p.image) {
