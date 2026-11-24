@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/agentswatch",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentsock",
         "//internal/coordapi",
         "//internal/herdrsock",
         "//internal/proto",

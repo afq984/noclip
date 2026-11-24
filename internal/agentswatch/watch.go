@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
@@ -135,7 +136,7 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 			if cwd == "" {
 				cwd = a.CWD
 			}
-			old.agent = coordapi.CAgent{AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
+			old.agent = coordapi.CAgent{AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, AgyMode: old.agent.AgyMode, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
 			if changed {
 				s.discover(ctx, old)
 				s.metadata(ctx, old)
@@ -242,6 +243,13 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 	}
 }
 func (s Service) discover(ctx context.Context, v *tracked) {
+	v.agent.AgyMode = ""
+	if v.agent.Agent == "agy" {
+		procs, err := s.Client.ProcessInfo(ctx, v.agent.Pane)
+		if err == nil {
+			v.agent.AgyMode = agentsock.AgyMode(procs)
+		}
+	}
 	loc := s.Resolver.Primary(ctx, conv.Pane{ID: v.agent.Pane, Agent: v.agent.Agent})
 	if loc.Key != v.loc.Key {
 		v.follow = conv.Follower{}

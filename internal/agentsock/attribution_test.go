@@ -310,3 +310,53 @@ func TestHerdrIdentityHasNoTerminalOperations(t *testing.T) {
 		t.Fatal("identity can read panes")
 	}
 }
+
+func TestAgyAnchor(t *testing.T) {
+	for _, subcommand := range []string{"acp", "agent", "agents", "changelog", "help", "install", "mcp",
+		"mic-serve", "models", "plugin", "plugins", "remote-control", "update"} {
+		t.Run(subcommand, func(t *testing.T) {
+			foreground := []herdrsock.Process{{PID: 6, Name: "agy"}, {PID: 5, Name: "agy"}, {PID: 4, Name: "agy"}}
+			tree := map[int]process{
+				4: {pid: 4, start: 1, name: "agy", argv: []string{"agy", subcommand}, image: image{1, 1}},
+				5: {pid: 5, start: 2, name: "agy", argv: []string{"/bin/agy", "-p", "question"}, image: image{1, 1}},
+				6: {pid: 6, start: 2, name: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}},
+			}
+			read := func(pid int) (process, error) { return tree[pid], nil }
+			got, err := selectAnchor("agy", foreground, read)
+			if err != nil || got.pid != 5 || got.agyMode() != "plain" {
+				t.Fatalf("oldest valid anchor: %+v, %v", got, err)
+			}
+			got, err = selectAnchor("agy", foreground[2:], read)
+			if err != nil || got.pid != 0 || got.agyMode() != "" {
+				t.Fatalf("subcommand anchor: %+v, %v", got, err)
+			}
+			got, err = selectAnchor("agy", foreground[:1], read)
+			if err != nil || got.agyMode() != "sandbox" {
+				t.Fatalf("sandbox anchor: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestAgyAncestry(t *testing.T) {
+	anchorProcess := process{pid: 2, parent: 1, start: 1, name: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}}
+	tree := map[int]process{
+		2: anchorProcess,
+		3: {pid: 3, parent: 2, start: 2, name: "noclip"},
+		4: {pid: 4, parent: 2, start: 2, name: "sh", exeName: "agy", image: image{2, 2}},
+		5: {pid: 5, parent: 4, start: 3, name: "noclip"},
+		6: {pid: 6, parent: 2, start: 2, name: "agy", argv: []string{"agy", "-p"}, image: image{1, 1}},
+		7: {pid: 7, parent: 6, start: 3, name: "noclip"},
+	}
+	anchors := map[int]anchor{2: {process: anchorProcess, term: "t", kind: "agy"}}
+	read := func(pid int) (process, error) { return tree[pid], nil }
+	for _, tc := range []struct {
+		pid            int
+		direct, nested bool
+	}{{3, true, false}, {5, false, true}, {7, false, true}} {
+		got := walk(tc.pid, anchors, read, func() bool { return false })
+		if got.Term != "t" || got.Kind != "agy" || got.AgyMode != "sandbox" || got.Direct != tc.direct || got.Nested != tc.nested {
+			t.Errorf("pid %d: %+v", tc.pid, got)
+		}
+	}
+}

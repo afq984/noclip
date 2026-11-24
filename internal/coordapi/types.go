@@ -178,6 +178,7 @@ type Line2 struct {
 	Src  string `json:"src"`
 }
 type CAgent struct {
+	AgyMode       string  `json:"agyMode,omitempty"`
 	CodexMode     string  `json:"codexMode,omitempty"`
 	AgentName     string  `json:"agentName,omitempty"`
 	PaneLabel     string  `json:"paneLabel,omitempty"`

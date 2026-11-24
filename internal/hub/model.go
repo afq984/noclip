@@ -111,6 +111,7 @@ type Agent struct {
 	M             string           `json:"m"`
 	Term          string           `json:"term"`
 	Kind          string           `json:"kind"`
+	AgyMode       string           `json:"agyMode,omitempty"`
 	CodexMode     string           `json:"codexMode,omitempty"`
 	Name          string           `json:"name"`
 	Label         string           `json:"label,omitempty"`

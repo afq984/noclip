@@ -81,8 +81,75 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 
 func (p process) codex() bool { return p.name == "codex" || p.exeName == "codex" }
 
+func (p process) agy() bool { return p.name == "agy" || p.exeName == "agy" }
+
 func (p process) daemon() bool {
 	return p.codex() && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
+}
+
+func (p process) agyMode() string {
+	if p.pid == 0 {
+		return ""
+	}
+	if slices.Contains(p.argv[min(1, len(p.argv)):], "--sandbox") {
+		return "sandbox"
+	}
+	return "plain"
+}
+
+func (p process) isAnchor(kind string) bool {
+	if p.name != kind || p.image == (image{}) || p.daemon() {
+		return false
+	}
+	switch kind {
+	case "claude":
+		return true
+	case "codex":
+		return !p.argvCapped
+	case "agy":
+		if p.argvCapped {
+			return false
+		}
+		if len(p.argv) > 1 {
+			switch p.argv[1] {
+			case "acp", "agent", "agents", "changelog", "help", "install", "mcp",
+				"mic-serve", "models", "plugin", "plugins", "remote-control", "update":
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func selectAnchor(kind string, procs []herdrsock.Process, read func(int) (process, error)) (process, error) {
+	var oldest process
+	for _, p := range procs {
+		name := p.Name
+		if len(p.Argv) > 0 {
+			name = filepath.Base(p.Argv[0])
+		}
+		if name != kind {
+			continue
+		}
+		current, err := read(p.PID)
+		if err != nil {
+			return process{}, err
+		}
+		if current.isAnchor(kind) && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
+			oldest = current
+		}
+	}
+	return oldest, nil
+}
+
+// AgyMode uses the same foreground anchor selection as the socket.
+func AgyMode(procs []herdrsock.Process) string {
+	p, err := selectAnchor("agy", procs, readProcess)
+	if err != nil {
+		return ""
+	}
+	return p.agyMode()
 }
 
 type anchor struct {
@@ -153,29 +220,16 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 	}
 	anchors := make(map[int]anchor)
 	for _, agent := range agents {
-		if agent.Agent != "claude" && agent.Agent != "codex" {
+		if agent.Agent != "claude" && agent.Agent != "codex" && agent.Agent != "agy" {
 			continue
 		}
 		procs, err := a.client.ProcessInfo(ctx, agent.Pane)
 		if err != nil {
 			return nil, err
 		}
-		var oldest process
-		for _, p := range procs {
-			name := p.Name
-			if len(p.Argv) > 0 {
-				name = filepath.Base(p.Argv[0])
-			}
-			if name != agent.Agent {
-				continue
-			}
-			current, err := readProcess(p.PID)
-			if err != nil {
-				return nil, err
-			}
-			if current.name == agent.Agent && !(agent.Agent == "codex" && current.argvCapped) && current.image != (image{}) && !current.daemon() && (oldest.pid == 0 || current.start < oldest.start || current.start == oldest.start && current.pid < oldest.pid) {
-				oldest = current
-			}
+		oldest, err := selectAnchor(agent.Agent, procs, readProcess)
+		if err != nil {
+			return nil, err
 		}
 		if oldest.pid != 0 {
 			anchors[oldest.pid] = anchor{process: oldest, term: agent.Terminal, label: labels[agent.Pane], name: redact.Text(agent.Name), kind: agent.Agent}
@@ -237,7 +291,7 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 			return agentwire.Attribution{}
 		}
 		path = append(path, p)
-		if a, ok := anchors[pid]; ok && !(a.kind == "codex" && p.argvCapped) && a.process.start == p.start && p.image != (image{}) && a.process.image == p.image {
+		if a, ok := anchors[pid]; ok && !(a.kind == "codex" && p.argvCapped) && (a.kind != "agy" || p.isAnchor("agy")) && a.process.start == p.start && p.image != (image{}) && a.process.image == p.image {
 			for _, step := range path {
 				check, err := read(step.pid)
 				if err != nil || check.start != step.start {
@@ -248,13 +302,16 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 				return agentwire.Attribution{}
 			}
 			who := agentwire.Attribution{Term: a.term, Kind: a.kind, Label: a.label, AgentName: a.name, AgentPID: p.pid, AgentStart: p.start, Direct: len(path) == 2}
+			if a.kind == "agy" {
+				who.AgyMode = p.agyMode()
+			}
 			limit := len(path) - 1
 			if limit >= 4 && a.kind == "codex" && codexWrapper(path[limit-3:limit], p.image) {
 				limit -= 3
 			}
 			for i := 1; i < limit; i++ {
 				q := path[i]
-				if q.image == p.image || q.name == "claude" || q.exeName == "claude" || q.codex() {
+				if q.image == p.image || q.name == "claude" || q.exeName == "claude" || q.codex() || q.agy() {
 					who.Nested = true
 					return who
 				}

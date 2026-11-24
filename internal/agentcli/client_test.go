@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -262,5 +263,35 @@ func TestInterruptedWaitOutput(t *testing.T) {
 	if code := cli.interrupted(opts, &agentwire.Interrupted{Msgs: msgs}); code != 5 ||
 		!strings.Contains(out.String(), `"resume":"`+want+`"`) || strings.Contains(out.String(), `"body"`) {
 		t.Fatal(code, out.String())
+	}
+}
+
+func TestAgySandboxConnectError(t *testing.T) {
+	missing := &net.OpError{Op: "dial", Err: syscall.ENOENT}
+	for _, tc := range []struct {
+		name, cmdline string
+		ppid          int
+		blocked       bool
+	}{
+		{"agy init", "/opt/agy\x00", 1, true},
+		{"other init", "/sbin/init\x00", 1, false},
+		{"regular parent", "/opt/agy\x00", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := connectError(missing, tc.ppid, func(path string) ([]byte, error) {
+				if path != "/proc/1/cmdline" {
+					t.Fatal(path)
+				}
+				return []byte(tc.cmdline), nil
+			})
+			var refusal *agentwire.Refusal
+			if tc.blocked {
+				if !errors.As(got, &refusal) || refusal.Code != "sandbox_blocked" || !strings.Contains(refusal.Message, "start agy without --sandbox") || retryable(got) {
+					t.Fatal(got)
+				}
+			} else if got != missing {
+				t.Fatal(got)
+			}
+		})
 	}
 }

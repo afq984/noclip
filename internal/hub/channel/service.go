@@ -149,12 +149,15 @@ func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent
 	if kind == "" {
 		kind = "claude"
 	}
-	a := hub.Agent{M: machine, Term: who.Term, Kind: kind, Label: who.Label, AgentName: who.AgentName}
+	a := hub.Agent{M: machine, Term: who.Term, Kind: kind, Label: who.Label, AgentName: who.AgentName, AgyMode: who.AgyMode}
 	agents := s.agents()
 	found := false
 	for i, other := range agents {
 		if ref(other) == ref(a) {
 			a.Managed, a.Conv, a.CodexMode = other.Managed, other.Conv, other.CodexMode
+			if a.AgyMode == "" {
+				a.AgyMode = other.AgyMode
+			}
 			if a.AgentName == "" {
 				a.AgentName = other.AgentName
 			}
@@ -381,6 +384,9 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		return nil, refuse("nested_agent")
 	}
 	agent, agents, identity := s.identity(machine, event.Who)
+	if agent.Kind == "agy" && agent.AgyMode == "sandbox" {
+		return nil, agentwire.AgySandboxRefusal()
+	}
 	if agent.CodexMode == "daemon" {
 		return nil, refuse("codex_daemon")
 	}
@@ -388,6 +394,9 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 	if event.Op == "hello" {
 		identity.Chat = "off"
 		identity.Mode = agent.CodexMode
+		if agent.Kind == "agy" {
+			identity.Mode = agent.AgyMode
+		}
 		if since, err := switchOn(ctx, s.channel.store.DB, ref(agent), process); err == nil && since != 0 && !s.Headless {
 			identity.Chat = "on"
 		}

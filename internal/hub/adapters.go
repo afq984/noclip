@@ -23,7 +23,7 @@ func AgentFromCoordinator(m string, a coordapi.CAgent) Agent {
 	if a.Line2 != nil {
 		line2, _ = json.Marshal(a.Line2)
 	}
-	out := Agent{Line2: line2, AgentName: a.AgentName, PaneLabel: a.PaneLabel, Pane: a.Pane, M: m, Term: a.Terminal, Kind: a.Agent, CodexMode: a.CodexMode, Label: a.Label, Title: a.Title, Cwd: a.CWD, Status: a.Status, StateSeq: int64(a.StateSeq), CompletionSeq: int64(a.CompletionSeq), Ask: AskFromCoordinator(a.Dialog)}
+	out := Agent{Line2: line2, AgentName: a.AgentName, PaneLabel: a.PaneLabel, Pane: a.Pane, M: m, Term: a.Terminal, Kind: a.Agent, AgyMode: a.AgyMode, CodexMode: a.CodexMode, Label: a.Label, Title: a.Title, Cwd: a.CWD, Status: a.Status, StateSeq: int64(a.StateSeq), CompletionSeq: int64(a.CompletionSeq), Ask: AskFromCoordinator(a.Dialog)}
 	if a.Conv != nil && a.Conv.Key != "" {
 		out.Conv = &Conv{Key: a.Conv.Key, Liveness: a.Conv.Liveness}
 	}

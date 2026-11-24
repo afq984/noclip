@@ -9,6 +9,9 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,11 +45,8 @@ func connectAs(ctx context.Context, hello agentwire.Hello, timeout time.Duration
 			break
 		}
 	}
-	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-		return nil, agentwire.Refuse("sandbox_blocked")
-	}
 	if err != nil {
-		return nil, err
+		return nil, connectError(err, os.Getppid(), os.ReadFile)
 	}
 
 	c := &client{conn: conn, scan: bufio.NewScanner(conn)}
@@ -60,6 +60,21 @@ func connectAs(ctx context.Context, hello agentwire.Hello, timeout time.Duration
 		return nil, err
 	}
 	return c, nil
+}
+
+func connectError(err error, ppid int, readFile func(string) ([]byte, error)) error {
+	if errors.Is(err, syscall.ENOENT) && ppid == 1 {
+		if data, readErr := readFile("/proc/1/cmdline"); readErr == nil {
+			name, _, _ := strings.Cut(string(data), "\x00")
+			if filepath.Base(name) == "agy" {
+				return agentwire.AgySandboxRefusal()
+			}
+		}
+	}
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		return agentwire.Refuse("sandbox_blocked")
+	}
+	return err
 }
 
 // park transfers a completed handshake to the operation's longer deadline.

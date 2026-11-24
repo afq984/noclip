@@ -35,6 +35,10 @@ func Refuse(code string) *Refusal {
 	return &Refusal{code, message}
 }
 
+func AgySandboxRefusal() *Refusal {
+	return &Refusal{Code: "sandbox_blocked", Message: "the Antigravity sandbox hides the noclip socket; start agy without --sandbox"}
+}
+
 type Send struct {
 	CID         string        `json:"cid,omitempty"`
 	To          string        `json:"to,omitempty"`
@@ -163,6 +167,7 @@ type Frame struct {
 
 type Attribution struct {
 	Kind       string `json:"kind,omitempty"`
+	AgyMode    string `json:"agyMode,omitempty"`
 	Daemon     bool   `json:"daemon,omitempty"`
 	AgentName  string `json:"agentName,omitempty"`
 	Term       string `json:"term"`
