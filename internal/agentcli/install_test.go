@@ -509,3 +509,99 @@ func TestInstallPreviewSummarizesBinaryRemoval(t *testing.T) {
 		t.Fatalf("dry run changed the file: %q, %v", got, err)
 	}
 }
+
+func TestAgyHookEditing(t *testing.T) {
+	const launcher = "/data/noclip/agent-bin/noclip"
+	const foreign = `{"Stop": [ {"command": "preserve \\t spacing"} ]}`
+	original := []byte("\xef\xbb\xbf{\"other\":" + foreign + "}\n")
+	data, err := editAgyHooks(original, launcher, true)
+	if err != nil || !json.Valid(data) || !bytes.Contains(data, []byte(foreign)) {
+		t.Fatalf("install: %s, %v", data, err)
+	}
+	var hooks map[string]map[string][]struct {
+		Command string
+		Timeout int
+	}
+	if err := json.Unmarshal(data, &hooks); err != nil {
+		t.Fatal(err)
+	}
+	for event, timeout := range map[string]int{"SessionStart": 5, "PreInvocation": 2, "Stop": 10} {
+		got := hooks["noclip"][event]
+		if len(got) != 1 || got[0].Command != launcher+" hook agy "+event || got[0].Timeout != timeout {
+			t.Fatal(event, got)
+		}
+	}
+	again, err := editAgyHooks(data, launcher, true)
+	if err != nil || !bytes.Equal(data, again) {
+		t.Fatalf("reinstall: %s, %v", again, err)
+	}
+	removed, err := editAgyHooks(data, launcher, false)
+	if err != nil || bytes.Contains(removed, []byte("\"noclip\"")) || !bytes.Contains(removed, []byte(foreign)) {
+		t.Fatalf("uninstall: %s, %v", removed, err)
+	}
+	data, err = editAgyHooks(nil, launcher, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed, err = editAgyHooks(data, launcher, false); err != nil || removed != nil {
+		t.Fatalf("ours alone: %s, %v", removed, err)
+	}
+}
+
+func TestAgyInstallation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(root, "runtime"))
+	t.Setenv("NOCLIP_AGENT_SOCK", "")
+	t.Setenv("PATH", root)
+	if err := os.WriteFile(filepath.Join(root, "agy"), []byte("#!/bin/sh\nprintf '1.5.14\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(want int, args ...string) (string, string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if rc := Integrations(t.Context(), args, &out, &stderr); rc != want {
+			t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, rc, out.String(), stderr.String())
+		}
+		return out.String(), stderr.String()
+	}
+	path := filepath.Join(root, ".gemini", "config", "hooks.json")
+	if out, _ := run(0, "status", "--agy"); !strings.Contains(out, path+": absent") {
+		t.Fatal(out)
+	}
+	original := []byte("\xef\xbb\xbf{\"unrelated\":{\"enabled\":true}}\n")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "install", "--agy")
+	if out, warning := run(0, "status", "--agy"); !strings.Contains(out, path+": current") || !strings.Contains(warning, "expected 1.5.13") {
+		t.Fatal(out, warning)
+	}
+	installed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, append(installed, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := run(0, "status", "--agy"); !strings.Contains(out, path+": modified") {
+		t.Fatal(out)
+	}
+	if err = os.WriteFile(path, installed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "uninstall", "--agy")
+	if restored, err := os.ReadFile(path); err != nil || !bytes.Equal(restored, original) {
+		t.Fatal(string(restored), err)
+	}
+	for _, disallowed := range []string{"path with spaces", "path+plus", "path%percent", "路", "with\nnewline"} {
+		t.Setenv("XDG_DATA_HOME", filepath.Join(root, disallowed))
+		if _, warning := run(2, "install", "--agy"); !strings.Contains(warning, "bad_path") {
+			t.Fatal(warning)
+		}
+	}
+}

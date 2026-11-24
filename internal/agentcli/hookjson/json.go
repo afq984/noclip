@@ -5,9 +5,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var launcherPattern = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+
+func ValidLauncher(path string) bool { return launcherPattern.MatchString(path) }
 
 func Encode(value any) []byte {
 	var b bytes.Buffer

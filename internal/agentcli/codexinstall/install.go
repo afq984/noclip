@@ -6,14 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"regexp"
 
 	"github.com/afq984/noclip/internal/agentcli/hookjson"
 )
 
-var launcherPattern = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
-
-func ValidLauncher(path string) bool { return launcherPattern.MatchString(path) }
+func ValidLauncher(path string) bool { return hookjson.ValidLauncher(path) }
 
 type ownership struct {
 	Installed     bool              `json:"installed,omitempty"`

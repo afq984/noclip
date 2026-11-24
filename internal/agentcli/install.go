@@ -19,10 +19,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/afq984/noclip/internal/agentcli/hookjson"
 	"github.com/afq984/noclip/internal/agentwire"
 )
 
 const claudeVersion = "2.1.330"
+const agyVersion = "1.5.13"
 const rewake = true
 
 type fileRecord struct {
@@ -64,14 +66,15 @@ type CodexMode struct {
 }
 
 type integrationOptions struct {
-	claude, codex, automatic bool
-	backend                  CodexIntegration
+	claude, codex, agy, automatic bool
+	backend                       CodexIntegration
 }
 
 var badLauncher = errors.New("bad_path: the Codex hook launcher path must contain only letters, digits, slash, dot, underscore or dash")
+var badAgyLauncher = errors.New("bad_path: the Antigravity hook launcher path must contain only letters, digits, slash, dot, underscore or dash")
 
 func Integrations(ctx context.Context, args []string, out, stderr io.Writer, codexSupport ...CodexIntegration) int {
-	const usage = "integrations install|uninstall|status [--claude] [--codex]"
+	const usage = "integrations install|uninstall|status [--claude] [--codex] [--agy]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -82,6 +85,7 @@ func Integrations(ctx context.Context, args []string, out, stderr io.Writer, cod
 	var opts integrationOptions
 	flags.BoolVar(&opts.claude, "claude", false, "Claude Code integration")
 	flags.BoolVar(&opts.codex, "codex", false, "Codex integration")
+	flags.BoolVar(&opts.agy, "agy", false, "Antigravity CLI integration")
 	if len(codexSupport) > 0 {
 		opts.backend = codexSupport[0]
 	}
@@ -97,10 +101,10 @@ func Integrations(ctx context.Context, args []string, out, stderr io.Writer, cod
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	opts.automatic = !opts.claude && !opts.codex
+	opts.automatic = !opts.claude && !opts.codex && !opts.agy
 	if err := applyIntegrations(ctx, op, bin, dryRun, out, stderr, opts); err != nil {
 		fmt.Fprintln(stderr, err)
-		if errors.Is(err, badLauncher) {
+		if errors.Is(err, badLauncher) || errors.Is(err, badAgyLauncher) {
 			return 2
 		}
 		return 1
@@ -124,14 +128,21 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 	}
 	dir := filepath.Dir(filepath.Dir(launcher))
 	manifestPath := filepath.Join(dir, "integrations.json")
-
-	settingsDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if settingsDir == "" {
-		h, err := os.UserHomeDir()
+	userHome, homeErr := os.UserHomeDir()
+	var agyHooks string
+	if homeErr == nil && (opts.agy || opts.automatic) {
+		agyHooks, err = filepath.Abs(filepath.Join(userHome, ".gemini", "config", "hooks.json"))
 		if err != nil {
 			return err
 		}
-		settingsDir = filepath.Join(h, ".claude")
+	}
+
+	settingsDir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if settingsDir == "" {
+		if homeErr != nil {
+			return homeErr
+		}
+		settingsDir = filepath.Join(userHome, ".claude")
 	}
 	settings, err := filepath.Abs(filepath.Join(settingsDir, "settings.json"))
 	if err != nil {
@@ -150,18 +161,21 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 	if opts.automatic {
 		_, claudeErr := exec.LookPath("claude")
 		_, codexErr := exec.LookPath("codex")
+		_, agyErr := exec.LookPath("agy")
 		opts.claude = claudeErr == nil
 		opts.codex = opts.backend.Edit != nil && codexErr == nil
+		opts.agy = agyErr == nil
 		if op != "install" {
 			if data, err := os.ReadFile(manifestPath); err == nil {
 				var saved manifest
 				if json.Unmarshal(data, &saved) == nil {
 					opts.claude = opts.claude || saved.file(settings).Path != ""
 					opts.codex = opts.codex || opts.backend.Edit != nil && len(saved.Codex) != 0
+					opts.agy = opts.agy || saved.file(agyHooks).Path != ""
 				}
 			}
 		}
-		if !opts.claude && !opts.codex {
+		if !opts.claude && !opts.codex && !opts.agy {
 			return errors.New("no supported agent installation found")
 		}
 	}
@@ -174,7 +188,7 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 	paths := []edit{
 		{path: launcher, mode: 0755}, {path: filepath.Join(dir, "claude-mcp.json"), mode: 0600}, {path: manifestPath, mode: 0600},
 	}
-	claudeIndex, codexIndex := -1, -1
+	claudeIndex, codexIndex, agyIndex := -1, -1, -1
 	if opts.claude {
 		claudeIndex = len(paths)
 		paths = append(paths, edit{path: settings, mode: 0600})
@@ -198,6 +212,16 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 		codexIndex = len(paths)
 		paths = append(paths, edit{path: filepath.Join(home, "hooks.json"), mode: 0600},
 			edit{path: filepath.Join(home, "config.toml"), mode: 0600})
+	}
+	if opts.agy {
+		if homeErr != nil {
+			return homeErr
+		}
+		if op == "install" && !hookjson.ValidLauncher(launcher) {
+			return badAgyLauncher
+		}
+		agyIndex = len(paths)
+		paths = append(paths, edit{path: agyHooks, mode: 0600})
 	}
 
 	files, current, err := readIntegrations(op, paths)
@@ -262,8 +286,17 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 		}
 
 	}
+	if opts.agy && op != "uninstall" {
+		version, verified := versionStatus(ctx, "agy", agyVersion)
+		if !verified {
+			fmt.Fprintf(warnings, "warning: Antigravity CLI %s (expected %s)\n", version, agyVersion)
+		}
+		if op == "status" {
+			fmt.Fprintf(out, "agy: %s (expected %s)\n", version, agyVersion)
+		}
+	}
 	if op == "status" {
-		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, opts.backend)
+		return status(out, files, launcher, socket, current, wakeEnabled, claudeIndex, codexIndex, agyIndex, opts.backend)
 	}
 	if opts.claude {
 		data := files[claudeIndex].before
@@ -288,13 +321,20 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 			return err
 		}
 	}
+	if opts.agy {
+		hook := &files[agyIndex]
+		hook.after, err = editAgyHooks(hook.before, launcher, installing)
+		if err != nil {
+			return fmt.Errorf("%s: %w", hook.path, err)
+		}
+	}
 
 	stamp := time.Now().UnixMilli()
 	for i := 3; i < len(files); i++ {
 		e := &files[i]
 		record := current.file(e.path)
 		if !installing {
-			if record.Original != nil && record.After == sum(e.before) {
+			if (i != agyIndex || e.after != nil) && record.Original != nil && record.After == sum(e.before) {
 				if original, ok := restoreOriginal(e.path, record.Original); ok {
 					e.after = original
 				}
@@ -779,7 +819,7 @@ func syncDir(path string) error {
 	return d.Sync()
 }
 
-func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex int, codex CodexIntegration) error {
+func status(out io.Writer, files []edit, launcher, socket string, m manifest, wakeEnabled bool, claudeIndex, codexIndex, agyIndex int, codex CodexIntegration) error {
 	var expectedHooks, expectedConfig []byte
 	var codexErr error
 	if codexIndex >= 0 {
@@ -795,6 +835,12 @@ func status(out io.Writer, files []edit, launcher, socket string, m manifest, wa
 			record := m.file(e.path)
 			state = "stale"
 			switch {
+			case i == agyIndex:
+				want, err := editAgyHooks(e.before, launcher, true)
+				state = "modified"
+				if err == nil && record.After == sum(e.before) && bytes.Equal(e.before, want) {
+					state = "current"
+				}
 			case i == 2:
 				if m.Bin != "" && m.Socket == socket {
 					state = "current"

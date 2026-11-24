@@ -1,11 +1,53 @@
 package agentcli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
 	"github.com/afq984/noclip/internal/agentcli/hookjson"
 )
+
+func editAgyHooks(data []byte, launcher string, install bool) ([]byte, error) {
+	raw := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	if data == nil {
+		if !install {
+			return nil, nil
+		}
+		raw = []byte("{}")
+	}
+	root, err := hookjson.ReadObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	var want []byte
+	if install {
+		type hook struct {
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		}
+		want = hookjson.Encode(map[string][]hook{
+			"SessionStart":  {{launcher + " hook agy SessionStart", 5}},
+			"PreInvocation": {{launcher + " hook agy PreInvocation", 2}},
+			"Stop":          {{launcher + " hook agy Stop", 10}},
+		})
+	}
+	old := root.Get("noclip")
+	if want == nil && old == nil || bytes.Equal(data, raw) && hookjson.Equal(old, want) {
+		return data, nil
+	}
+	root.Set("noclip", want)
+	if len(root) == 0 {
+		return nil, nil
+	}
+	formatter := hookjson.NewFormatter(raw, launcher)
+	for i, field := range root {
+		if field.Key != "noclip" {
+			root[i].Value = formatter.Preserve(field.Value)
+		}
+	}
+	return formatter.Format(root)
+}
 
 type handler struct {
 	Type        string   `json:"type"`
