@@ -369,13 +369,18 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			if json.Unmarshal(req.Params, &p) != nil {
 				return
 			}
-			switch p.Event {
-			case "PostToolUse", "UserPromptSubmit":
-				p.Input = agentwire.HookInput{SessionID: p.Input.SessionID, ToolName: p.Input.ToolName, InputSHA: p.Input.InputSHA}
-			case "Stop":
-				p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
-			default:
-				p.Input.LastAssistantMessage = ""
+			if who.Kind == "agy" {
+				p.Input = agentwire.HookInput{AgyHookInput: p.Input.AgyHookInput}
+			} else {
+				p.Input.AgyHookInput = agentwire.AgyHookInput{}
+				switch p.Event {
+				case "PostToolUse", "UserPromptSubmit":
+					p.Input = agentwire.HookInput{SessionID: p.Input.SessionID, ToolName: p.Input.ToolName, InputSHA: p.Input.InputSHA}
+				case "Stop":
+					p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
+				default:
+					p.Input.LastAssistantMessage = ""
+				}
 			}
 			if p.Event == "Stop" && chat && p.Input.LastAssistantMessage != "" && s.LastText != nil {
 				p.LastText = s.LastText(ctx, who, p.Input.SessionID, p.Input.LastAssistantMessage)

@@ -295,3 +295,43 @@ func TestAgySandboxConnectError(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyHookForwarding(t *testing.T) {
+	const private = `,"cwd":"/private/cwd","workspacePaths":["/private/workspace"],"transcriptPath":"/private/transcript","artifactDirectoryPath":"/private/artifacts","last_assistant_message":"private","session_id":"private","toolCall":{"name":"private"},"modelName":"private"`
+	for _, tc := range []struct {
+		event, extra, want string
+	}{
+		{"SessionStart", `,"lastUserInput":"/compact","compact":true`, `{"conversationId":"session"}`},
+		{"PreInvocation", `,"invocationNum":0,"lastUserInput":"/compact"`, `{"conversationId":"session","invocationNum":0,"compact":true}`},
+		{"PreInvocation", `,"invocationNum":2,"lastUserInput":" /compact","compact":true`, `{"conversationId":"session","invocationNum":2}`},
+		{"Stop", `,"executionNum":0,"fullyIdle":false,"terminationReason":"NO_TOOL_CALL","lastUserInput":"private"`, `{"conversationId":"session","executionNum":0,"fullyIdle":false,"terminationReason":"NO_TOOL_CALL"}`},
+	} {
+		t.Run(tc.event+tc.extra, func(t *testing.T) {
+			t.Setenv("HERDR_PANE_ID", "p1")
+			requests := make(chan agentwire.Request, 2)
+			fakePeer(t, socketFixture(t), func(_ int, dec *json.Decoder, enc *json.Encoder) {
+				for _, reply := range []string{`{}`, `{"stdout":"hook output"}`} {
+					var req agentwire.Request
+					if dec.Decode(&req) != nil {
+						return
+					}
+					requests <- req
+					if enc.Encode(agentwire.Frame{ID: req.ID, OK: json.RawMessage(reply)}) != nil {
+						return
+					}
+				}
+			})
+			var out, stderr bytes.Buffer
+			code := Run(t.Context(), []string{"hook", "agy", tc.event},
+				strings.NewReader(`{"conversationId":"session"`+tc.extra+private+`}`), &out, &stderr)
+			if code != 0 || out.String() != "hook output\n" || stderr.Len() != 0 || len(requests) != 2 {
+				t.Fatal(code, out.String(), stderr.String(), len(requests))
+			}
+			hello, hook := <-requests, <-requests
+			if hello.Op != "hello" || string(hello.Params) != `{"client":"hook","agent":"agy","v":2}` ||
+				hook.Op != "hook" || string(hook.Params) != `{"event":"`+tc.event+`","input":`+tc.want+`}` {
+				t.Fatalf("unexpected socket frames: %s %s", hello.Params, hook.Params)
+			}
+		})
+	}
+}

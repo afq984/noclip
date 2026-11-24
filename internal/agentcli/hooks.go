@@ -32,7 +32,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 			}
 		}
 	}()
-	if len(args) < 2 || len(args) > 3 || args[0] != "claude" && args[0] != "codex" {
+	if len(args) < 2 || len(args) > 3 || args[0] != "claude" && args[0] != "codex" && args[0] != "agy" {
 		return 0
 	}
 	kind := args[0]
@@ -46,7 +46,15 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		return 0
 	}
 	budget := 2 * time.Second
+	if kind == "agy" && event != "SessionStart" && event != "PreInvocation" && event != "Stop" {
+		return 0
+	}
 	switch event {
+	case "PreInvocation":
+		if kind != "agy" {
+			return 0
+		}
+		budget = 500 * time.Millisecond
 	case "PostToolUse":
 		budget = 500 * time.Millisecond
 	case "PermissionRequest":
@@ -58,32 +66,43 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	hookCtx, cancel := context.WithDeadline(ctx, start.Add(budget))
 	defer cancel()
 	data, err := readHookInput(hookCtx, t.in, maxInput+1)
+	if err != nil || len(data) > maxInput {
+		return 0
+	}
 	var payload struct {
 		agentwire.HookInput
 		ToolInput      json.RawMessage `json:"tool_input"`
 		Cwd            string          `json:"cwd"`
 		PermissionMode string          `json:"permission_mode"`
 	}
-	if err != nil || len(data) > maxInput || json.Unmarshal(data, &payload) != nil || payload.SessionID == "" {
-		return 0
-	}
-	input = payload.HookInput
-	input.InputSHA = ""
-	switch event {
-	case "PostToolUse", "UserPromptSubmit":
-		input = agentwire.HookInput{SessionID: input.SessionID, ToolName: input.ToolName}
-		if event == "PostToolUse" && input.ToolName == "AskUserQuestion" {
-			input.InputSHA = agentwire.AskHash(input.ToolName, payload.ToolInput)
+	if kind == "agy" {
+		input.AgyHookInput, err = decodeAgyHook(event, data)
+		if err != nil {
+			return 0
 		}
-	default:
-		input.ToolName = ""
-	}
-	if event == "Stop" && !wake {
-		// Leave room for JSON escaping and retain more text than the hub's
-		// final body limit so sanitizing still emits the truncation marker.
-		input.LastAssistantMessage = agentwire.Clip(agentwire.CleanAutoBody(input.LastAssistantMessage), 24<<10)
 	} else {
-		input.LastAssistantMessage = ""
+		if json.Unmarshal(data, &payload) != nil || payload.SessionID == "" {
+			return 0
+		}
+		input = payload.HookInput
+		input.AgyHookInput = agentwire.AgyHookInput{}
+		input.InputSHA = ""
+		switch event {
+		case "PostToolUse", "UserPromptSubmit":
+			input = agentwire.HookInput{SessionID: input.SessionID, ToolName: input.ToolName}
+			if event == "PostToolUse" && input.ToolName == "AskUserQuestion" {
+				input.InputSHA = agentwire.AskHash(input.ToolName, payload.ToolInput)
+			}
+		default:
+			input.ToolName = ""
+		}
+		if event == "Stop" && !wake {
+			// Leave room for JSON escaping and retain more text than the hub's
+			// final body limit so sanitizing still emits the truncation marker.
+			input.LastAssistantMessage = agentwire.Clip(agentwire.CleanAutoBody(input.LastAssistantMessage), 24<<10)
+		} else {
+			input.LastAssistantMessage = ""
+		}
 	}
 	if wake {
 		params := agentwire.Wake{SessionID: input.SessionID, SessionStart: event == "SessionStart"}
@@ -92,7 +111,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 	}
 
 	hello := agentwire.Hello{Client: "hook", Version: 1}
-	if kind == "codex" {
+	if kind == "codex" || kind == "agy" {
 		hello.Version, hello.Agent = 2, kind
 	}
 	if event == "PermissionRequest" {
@@ -133,6 +152,22 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		}
 	}
 	return 0
+}
+
+func decodeAgyHook(event string, data []byte) (agentwire.AgyHookInput, error) {
+	var payload struct {
+		agentwire.AgyHookInput
+		LastUserInput string `json:"lastUserInput"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return agentwire.AgyHookInput{}, err
+	}
+	in := payload.AgyHookInput
+	if !in.ValidFor(event) {
+		return agentwire.AgyHookInput{}, errors.New("invalid Antigravity hook input")
+	}
+	in.Compact = event == "PreInvocation" && payload.LastUserInput == "/compact"
+	return in, nil
 }
 
 func readHookInput(ctx context.Context, input io.Reader, limit int64) ([]byte, error) {

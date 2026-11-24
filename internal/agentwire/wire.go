@@ -223,13 +223,38 @@ type Who struct {
 }
 
 type HookInput struct {
+	AgyHookInput
 	TurnID               string `json:"turn_id,omitempty"`
 	ToolName             string `json:"tool_name,omitempty"`
 	InputSHA             string `json:"inputSha,omitempty"`
-	SessionID            string `json:"session_id"`
+	SessionID            string `json:"session_id,omitempty"`
 	Source               string `json:"source,omitempty"`
 	StopHookActive       bool   `json:"stop_hook_active,omitempty"`
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+}
+
+type AgyHookInput struct {
+	ConversationID    string `json:"conversationId,omitempty"`
+	InvocationNum     *int   `json:"invocationNum,omitempty"`
+	ExecutionNum      *int   `json:"executionNum,omitempty"`
+	FullyIdle         *bool  `json:"fullyIdle,omitempty"`
+	TerminationReason string `json:"terminationReason,omitempty"`
+	Compact           bool   `json:"compact,omitempty"`
+}
+
+func (in AgyHookInput) ValidFor(event string) bool {
+	if in.ConversationID == "" || len(in.ConversationID) > 256 {
+		return false
+	}
+	switch event {
+	case "SessionStart":
+		return true
+	case "PreInvocation":
+		return in.InvocationNum != nil && *in.InvocationNum >= 0
+	case "Stop":
+		return in.ExecutionNum != nil && *in.ExecutionNum >= 0
+	}
+	return false
 }
 
 type Hook struct {

@@ -719,3 +719,125 @@ func TestHeadlessHookObservesDespitePersistedHold(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyDeliveryPoints(t *testing.T) {
+	for _, first := range []string{"SessionStart", "PreInvocation"} {
+		t.Run(first, func(t *testing.T) {
+			c, _, sender, recipient, agents := fixture(t)
+			recipient.Kind, recipient.AgyMode = "agy", "plain"
+			agents[1] = recipient
+			ctx := context.WithValue(t.Context(), routeKey{}, agentRoute{launcher: "/agent-bin/noclip"})
+			s := NewService(c, func() []hub.Agent { return agents }, false)
+			who := agentwire.Attribution{Kind: "agy", Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+			id := agentwire.Identity{Who: agentwire.Who{Kind: "agy"}}
+			type step struct {
+				event               string
+				num                 int
+				send, compact, ring bool
+				turn                uint64
+			}
+			steps := []step{
+				{"SessionStart", 0, true, false, true, 0},
+				{"PreInvocation", 0, false, false, false, 1},
+				{"Stop", 0, false, false, false, 1},
+				{"PreInvocation", 1, true, false, true, 1},
+				{"Stop", 0, false, false, false, 1},
+				{"PreInvocation", 0, false, false, false, 2},
+				{"Stop", 0, false, false, true, 2},
+				{"Stop", 1, false, false, false, 2},
+				{"PreInvocation", 0, false, true, false, 3},
+				{"Stop", 0, false, false, false, 3},
+				{"PreInvocation", 0, false, false, true, 4},
+			}
+			if first == "PreInvocation" {
+				steps[0] = step{"PreInvocation", 0, true, false, true, 1}
+				steps[1] = step{"SessionStart", 0, false, false, false, 1}
+			}
+			for i, tc := range steps {
+				if tc.send {
+					if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				in := agentwire.AgyHookInput{ConversationID: "session", Compact: tc.compact}
+				switch tc.event {
+				case "PreInvocation":
+					in.InvocationNum = &tc.num
+				case "Stop":
+					in.ExecutionNum = &tc.num
+				}
+				out, err := s.hook(ctx, recipient, who, id, agentwire.Hook{Event: tc.event, Input: agentwire.HookInput{AgyHookInput: in}})
+				rang := strings.Contains(out.Stdout, "new message from") || strings.Contains(out.Stdout, "new messages from")
+				if err != nil || rang != tc.ring {
+					t.Fatalf("step %d %s: %s, %v", i, tc.event, out.Stdout, err)
+				}
+				if tc.event == "SessionStart" || tc.ring && tc.event == "PreInvocation" {
+					if !strings.Contains(out.Stdout, `"injectSteps":[{"systemMessage":{"systemMessage":`) {
+						t.Fatalf("step %d invalid context output: %q", i, out.Stdout)
+					}
+				}
+				if tc.event == "Stop" && tc.ring && !strings.Contains(out.Stdout, `"decision":"continue"`) {
+					t.Fatalf("step %d invalid stop output: %q", i, out.Stdout)
+				}
+				out.finish(ctx, true)
+				bound := s.sessions[Principal(ref(recipient))]
+				if bound.turn != tc.turn || tc.compact && (out.Stdout != "" || bound.ring.last != "") {
+					t.Fatalf("step %d: turn=%d, last ring=%q", i, bound.turn, bound.ring.last)
+				}
+			}
+			_, err := s.hook(ctx, recipient, who, id, agentwire.Hook{Event: "Rewake"})
+			checkCode(t, err, "bad_request")
+		})
+	}
+}
+
+func TestAgyStopCapUsesExecutionNumber(t *testing.T) {
+	c, now, sender, recipient, agents := fixture(t)
+	recipient.Kind = "agy"
+	agents[1] = recipient
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	ctx := t.Context()
+	who := agentwire.Attribution{Kind: "agy", Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+	hook := func(event string, n int) string {
+		t.Helper()
+		in := agentwire.AgyHookInput{ConversationID: "session"}
+		if event == "Stop" {
+			in.ExecutionNum = &n
+		} else {
+			in.InvocationNum = &n
+		}
+		out, err := s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{
+			Event: event, Input: agentwire.HookInput{AgyHookInput: in},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.finish(ctx, true)
+		return out.Stdout
+	}
+	send := func() {
+		t.Helper()
+		if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook("PreInvocation", 0)
+	bound := s.sessions[Principal(ref(recipient))]
+	bound.ring.stopCount = 3
+	for i := 0; i <= 4; i++ {
+		send()
+		if text := hook("Stop", i); (text != "") != (i < 4) || bound.ring.stopCount != min(i+1, 4) {
+			t.Fatalf("execution=%d count=%d text=%q", i, bound.ring.stopCount, text)
+		}
+	}
+	if bound.turn != 1 || !bound.ring.capUntil.Equal(now.Add(time.Minute)) {
+		t.Fatal(bound.turn, bound.ring.capUntil)
+	}
+	if text := hook("PreInvocation", 0); text != "" || bound.turn != 2 || bound.ring.stopCount != 4 {
+		t.Fatal(text, bound.turn, bound.ring.stopCount)
+	}
+	*now = now.Add(time.Minute)
+	if text := hook("Stop", 0); text == "" || bound.turn != 2 || bound.ring.stopCount != 1 {
+		t.Fatal(text, bound.turn, bound.ring.stopCount)
+	}
+}
