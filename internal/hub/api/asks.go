@@ -47,7 +47,18 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 			return
 		}
 		a, exists, ready := x.s.State.Get(m, term)
-		if x.s.Approvals == nil || !exists || !ready || a.Stale {
+		if !exists || !ready || a.Stale {
+			x.err(id, "not_found")
+			return
+		}
+		if a.Kind == "agy" {
+			x.reply(id, map[string]any{
+				"t": "err", "code": "approvals_unavailable",
+				"detail": map[string]string{"reason": "agy_approvals"},
+			}, 0)
+			return
+		}
+		if x.s.Approvals == nil {
 			x.err(id, "not_found")
 			return
 		}

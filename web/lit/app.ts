@@ -635,7 +635,14 @@ export class HubApp extends SignalWatcher(LitElement) {
   private async setHold() {
     const model = this.hub;
     const agent = model.agent;
-    if (!agent || !model.online || agent.stale || this.holdBusy) return;
+    if (
+      !agent ||
+      agent.kind === "agy" ||
+      !model.online ||
+      agent.stale ||
+      this.holdBusy
+    )
+      return;
     this.holdBusy = true;
     this.holdFailed = false;
     const entryVersion = model.entryVersion;
@@ -727,42 +734,46 @@ export class HubApp extends SignalWatcher(LitElement) {
                     })}
                 </section>
                 ${
+                  m.agent && m.agent.kind !== "agy"
+                    ? html`<button
+                        type="button"
+                        class="switch-row"
+                        role="switch"
+                        data-testid="hold-switch"
+                        aria-checked=${!!m.agent.approvals?.hold}
+                        aria-busy=${this.holdBusy}
+                        aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
+                        @click=${() => void this.setHold()}
+                      >
+                        <span class="label">Hold approvals for noclip</span
+                        ><span class="switch" aria-hidden="true"></span>
+                        <span class="explain"
+                          >${m.agent.name}’s command approvals wait up to 10
+                          minutes for your devices. Claude may show a dialog
+                          during the hold.</span
+                        >
+                        ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}
+                      </button>`
+                    : nothing
+                }
+                ${
                   m.agent
                     ? html`<button
-                          type="button"
-                          class="switch-row"
-                          role="switch"
-                          data-testid="hold-switch"
-                          aria-checked=${!!m.agent.approvals?.hold}
-                          aria-busy=${this.holdBusy}
-                          aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
-                          @click=${() => void this.setHold()}
-                        >
-                          <span class="label">Hold approvals for noclip</span
-                          ><span class="switch" aria-hidden="true"></span>
-                          <span class="explain"
-                            >${m.agent.name}’s command approvals wait up to 10
-                            minutes for your devices. Claude may show a dialog
-                            during the hold.</span
-                          >
-                          ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}
-                        </button>
-                        <button
-                          class="btn btn-quiet"
-                          @click=${() => {
-                            const a = m.agent!;
-                            m.send({
-                              t: "agent.manage",
-                              id: m.id(),
-                              m: a.m,
-                              term: a.term,
-                              managed: !a.managed,
-                            });
-                            this.promptsOpen = false;
-                          }}
-                        >
-                          ${m.agent.managed ? "Mark as mine" : "Mark as managed"}
-                        </button>`
+                        class="btn btn-quiet"
+                        @click=${() => {
+                          const a = m.agent!;
+                          m.send({
+                            t: "agent.manage",
+                            id: m.id(),
+                            m: a.m,
+                            term: a.term,
+                            managed: !a.managed,
+                          });
+                          this.promptsOpen = false;
+                        }}
+                      >
+                        ${m.agent.managed ? "Mark as mine" : "Mark as managed"}
+                      </button>`
                     : nothing
                 }`
         }

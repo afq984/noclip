@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -112,6 +113,32 @@ func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessa
 	t.Fatal("missing " + typ)
 	return nil
 }
+
+type approvalProbe struct{ called atomic.Bool }
+
+func (*approvalProbe) Release(string) error { return nil }
+
+func (p *approvalProbe) Set(context.Context, hub.AgentRef, string, bool) error {
+	p.called.Store(true)
+	return nil
+}
+
+func TestAgyApprovalHoldUnavailable(t *testing.T) {
+	f := newAPI(t)
+	probe := &approvalProbe{}
+	f.s.Approvals = probe
+	if err := f.s.State.Snapshot(t.Context(), "local", []hub.Agent{{Term: "t2", Kind: "agy", Status: "idle", AgyMode: "plain"}}); err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, f, websocket.CompressionDisabled)
+	send(t, c, map[string]any{"t": "approvals.set", "id": "hold", "m": "local", "term": "t2", "hold": true})
+	reply := until(t, c, "err")
+	if get[string](reply, "re") != "hold" || get[string](reply, "code") != "approvals_unavailable" ||
+		get[map[string]string](reply, "detail")["reason"] != "agy_approvals" || probe.called.Load() {
+		t.Fatalf("unexpected hold result: %v, backend called=%t", reply, probe.called.Load())
+	}
+}
+
 func TestHostOriginAndHTTPHeaders(t *testing.T) {
 	f := newAPI(t)
 	for _, tc := range []struct {

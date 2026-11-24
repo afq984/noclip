@@ -1423,6 +1423,15 @@ const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"
 export async function createMockTransport(): Promise<Transport> {
   const scenario = new URLSearchParams(location.search).get("scenario");
   const fixtures = await loadFixtures(scenario === "long");
+  if (scenario === "agy") {
+    const agent = fixtures.agents.agents.find((a) => a.m === "local" && a.term === "claude");
+    if (agent) {
+      agent.kind = "agy";
+      agent.agyMode = "plain";
+      delete agent.conv;
+      agent.chat = { state: "unavailable", reason: "agy_chat", idleWake: false };
+    }
+  }
   if (
     scenario === "scroll" ||
     scenario === "scroll-paged" ||

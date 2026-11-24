@@ -129,6 +129,20 @@ test("conversation sheet toggles Hold approvals", async ({ page }) => {
   await expect(hold).toHaveAttribute("aria-checked", "true");
 });
 
+test("Antigravity has no Hold approvals switch", async ({ page }) => {
+  await page.goto("/a/local/claude?mock=1&scenario=agy");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Conversation" });
+  await expect(
+    sheet.getByText("Not available for Antigravity agents yet."),
+  ).toBeVisible();
+  await expect(sheet.getByTestId("hold-switch")).toHaveCount(0);
+  await expect(
+    sheet.getByRole("button", { name: "Mark as managed" }),
+  ).toBeVisible();
+});
+
 test("tool input shows visible escapes and counts mixed line endings", async ({
   page,
 }) => {
