@@ -13,6 +13,7 @@
 # gazelle:exclude real_agent_context_probe_test.go
 # gazelle:exclude real_agent_daemon_probe_test.go
 # gazelle:exclude real_agent_mixed_channel_test.go
+# gazelle:exclude real_agent_agy_spike_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
 
@@ -103,6 +104,13 @@ real_agent_test(
     codex = True,
     manual = True,
     test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|StopMessage|Wake|RolloutShapes|Approvals|PermissionRelease|ForegroundDelivery|HookContext|DaemonIdentity|Compaction)$$)",
+)
+
+real_agent_test(
+    name = "real_agent_agy_spike_test",
+    agy = True,
+    manual = True,
+    test_pattern = "^TestRealAgyG",
 )
 
 go_test(

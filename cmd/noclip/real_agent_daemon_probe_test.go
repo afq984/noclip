@@ -20,6 +20,12 @@ import (
 	"github.com/afq984/noclip/internal/testherdr"
 )
 
+func init() {
+	if len(os.Args) >= 3 && os.Args[0] == "/opt/probe" && os.Args[1] == "v17-command" {
+		os.Exit(v17Command(os.Args[2]))
+	}
+}
+
 func v17Command(marker string) int {
 	if err := os.WriteFile(marker, []byte(fmt.Sprint(os.Getpid())), 0600); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -2,7 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_test")
 
-def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False, owner_chat = False):
+def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False, owner_chat = False, agy = False):
     data = [":noclip", "@herdr_linux_amd64//file"]
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
@@ -20,7 +20,10 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
             label = "@codex_cli_linux_amd64//:" + path
             data.append(label)
             env[key] = "$(rootpath " + label + ")"
-    if not codex or cli_probes or mixed_channel:
+    if agy:
+        data.append("@agy_cli_linux_amd64//:antigravity")
+        env["NOCLIP_AGY_BIN"] = "$(rootpath @agy_cli_linux_amd64//:antigravity)"
+    if (not codex and not agy) or cli_probes or mixed_channel:
         data.append("@claude_code_linux_amd64//:claude")
         env["NOCLIP_CLAUDE_BIN"] = "$(rootpath @claude_code_linux_amd64//:claude)"
     if mixed_channel:
@@ -34,13 +37,14 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
                (["real_agent_mixed_channel_test.go"] if mixed_channel else []) +
                (["real_agent_exact_asks_test.go"] if exact_asks else []) +
                (["real_agent_chat_test.go", "real_agent_chat_limit_test.go"] if owner_chat else []) +
+               (["real_agent_agy_spike_test.go", "real_agent_probe_fixture_test.go"] if agy else []) +
                (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
         embed = [":noclip_lib"],
         args = ["-test.run=" + test_pattern, "-test.v"],
         data = data,
         env = env,
         tags = ["realagent"] + (["manual"] if manual else []),
-        timeout = "long" if cli_probes or mixed_channel else "moderate",
+        timeout = "long" if cli_probes or mixed_channel or agy else "moderate",
         deps = [
             "//internal/coordapi",
             "//internal/hub",
@@ -50,5 +54,5 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
             "//internal/transcript",
             "//internal/transcript/claude",
             "@com_github_coder_websocket//:websocket",
-        ] + (["//internal/agentwire"] if channel else []) + (["@org_modernc_sqlite//:sqlite"] if channel or cli_probes else []) + (["//internal/screen", "//internal/screen/profile", "//internal/transcript/codex"] if codex else []),
+        ] + (["//internal/agentwire"] if channel else []) + (["@org_modernc_sqlite//:sqlite"] if channel or cli_probes or agy else []) + (["//internal/screen", "//internal/screen/profile", "//internal/transcript/codex"] if codex else []),
     )

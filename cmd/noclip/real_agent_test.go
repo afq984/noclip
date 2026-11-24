@@ -79,16 +79,20 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	env := []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "TERM=xterm-256color", "NOCLIP_REALAGENT_INSIDE=1"}
 	type binding struct{ key, path string }
 	binaries := []binding{{"NOCLIP_HERDR_BIN", "/opt/herdr"}, {"NOCLIP_BIN", "/opt/noclip"}}
-	if agent != "claude" && agent != "codex" && agent != "both" {
+	switch agent {
+	case "agy":
+		binaries = append(binaries, binding{"NOCLIP_AGY_BIN", "/opt/agy"})
+	case "claude", "codex", "both":
+	default:
 		t.Fatalf("unknown real agent %q", agent)
 	}
-	if agent != "codex" {
+	if agent == "claude" || agent == "both" {
 		binaries = append(binaries, binding{"NOCLIP_CLAUDE_BIN", "/opt/claude"})
 	}
 	if agent == "both" {
 		binaries = append(binaries, binding{"NOCLIP_COORD_BIN", "/opt/coord"})
 	}
-	if agent != "claude" {
+	if agent == "codex" || agent == "both" {
 		binaries = append(binaries,
 			binding{"NOCLIP_CODEX_BIN", "/opt/codex-cli/bin/codex"},
 			binding{"NOCLIP_CODEX_CODE_MODE_HOST", "/opt/codex-cli/bin/codex-code-mode-host"},
@@ -121,7 +125,7 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	}
 	timeout := "90s"
 	capTime := 100 * time.Second
-	if agent == "both" {
+	if agent == "both" || agent == "agy" {
 		timeout = "120s"
 		capTime = 130 * time.Second
 	}
@@ -345,21 +349,12 @@ func startRealAgentWith(t *testing.T, handler http.Handler, suggestions bool, fl
 
 func launchRealAgent(t *testing.T, m *testherdr.Machine, project string, cliEnv []string, invocation string) {
 	t.Helper()
-	realWait(t, "shell", func() bool {
-		v, e := m.Client.PaneRead(context.Background(), m.Pane, "visible", 0)
-		return e == nil && strings.Contains(v, "$")
-	})
 	command := "cd " + testherdr.Quote(project) + " && /usr/bin/env -i"
 	for _, v := range cliEnv {
 		command += " " + testherdr.Quote(v)
 	}
 	command += " " + invocation
-	if err := m.Client.SendText(context.Background(), m.Pane, command); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Client.SendKeys(context.Background(), m.Pane, []string{"Enter"}); err != nil {
-		t.Fatal(err)
-	}
+	runRealPaneCommand(t, m, command)
 	t.Cleanup(func() {
 		v, _ := m.Client.PaneRead(context.Background(), m.Pane, "visible", 0)
 		os.WriteFile("/evidence/screen.txt", []byte(v), 0600)
@@ -373,6 +368,20 @@ func launchRealAgent(t *testing.T, m *testherdr.Machine, project string, cliEnv 
 			}
 		}
 	})
+}
+
+func runRealPaneCommand(t *testing.T, m *testherdr.Machine, command string) {
+	t.Helper()
+	realWait(t, "shell", func() bool {
+		v, err := m.Client.PaneRead(t.Context(), m.Pane, "visible", 0)
+		return err == nil && strings.Contains(v, "$")
+	})
+	if err := m.Client.SendText(t.Context(), m.Pane, command); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Client.SendKeys(t.Context(), m.Pane, []string{"Enter"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func startRealPhone(t *testing.T, m *testherdr.Machine) *phone {

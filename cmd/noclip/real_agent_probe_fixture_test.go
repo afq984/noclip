@@ -28,10 +28,6 @@ func init() {
 	switch os.Args[1] {
 	case "v2-record":
 		os.Exit(v2RecordHook(os.Args[2]))
-	case "v15-context":
-		os.Exit(v15ContextHook(os.Args[2:]))
-	case "v17-command":
-		os.Exit(v17Command(os.Args[2]))
 	case "v2-mcp":
 		os.Exit(v2ServeMCP(os.Args[2]))
 	case "v2-whoami":
@@ -125,6 +121,11 @@ func v2Ancestry(pid int) []v2Process {
 }
 
 func v2FindPeer(command, marker string) []v2Process {
+	return v2FindProcess("/opt/probe", command, marker)
+}
+
+func v2FindProcess(argv ...string) []v2Process {
+	wanted := strings.Join(argv, "\x00") + "\x00"
 	dirs, _ := os.ReadDir("/proc")
 	for _, dir := range dirs {
 		pid, err := strconv.Atoi(dir.Name())
@@ -132,7 +133,7 @@ func v2FindPeer(command, marker string) []v2Process {
 			continue
 		}
 		data, _ := os.ReadFile("/proc/" + dir.Name() + "/cmdline")
-		if string(data) == "/opt/probe\x00"+command+"\x00"+marker+"\x00" {
+		if string(data) == wanted {
 			return v2Ancestry(pid)
 		}
 	}

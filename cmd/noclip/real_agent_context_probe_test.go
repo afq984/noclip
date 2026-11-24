@@ -49,6 +49,12 @@ type v15HookRecord struct {
 	Output     string        `json:"child_output,omitempty"`
 }
 
+func init() {
+	if len(os.Args) >= 3 && os.Args[0] == "/opt/probe" && os.Args[1] == "v15-context" {
+		os.Exit(v15ContextHook(os.Args[2:]))
+	}
+}
+
 func v15ContextHook(args []string) int {
 	if len(args) != 4 {
 		return 1
