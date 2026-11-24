@@ -125,14 +125,16 @@ agy's hook stdin is camelCase [m G2].
 - **PreInvocation** runs before every model call [m G2].
   - `invocationNum: 0` starts a turn. Later values follow tool results in the same turn.
   - It binds the session too if the agent has none. This covers a hub restart and a conversation
-    that resumes without SessionStart [m G4 for `-p`]. SessionStart on TUI resume is unverified.
+    that resumes without SessionStart. The test with `--conversation` found no SessionStart on
+    TUI resume [m Resume], as with print mode [m G4]. TUI resume with `--continue` is unverified.
   - At invocation zero it also binds a changed conversation ID from the same process if
     SessionStart missed delivery.
   - It rings with the same `injectSteps` output.
     - On the first call, the text is a separate user-role item after the prompt [m G6].
     - On a later call, it is appended to the preceding tool result [m G10].
   - With `compact:true` it clears the last rung set and prints nothing (§3).
-  - Budget: 2 s at invocation zero and 500 ms later. The connection budget is 200 ms.
+  - Budget: 2 s at invocation zero and 500 ms later. Stdin is read within the first 500 ms.
+    The connection budget is 200 ms.
 - **Stop** rings with `{"decision":"continue","reason":"<doorbell>"}` [m G5].
   - A **fresh Stop** is one with `executionNum: 0`.
   - It binds the session if the agent has no binding.
