@@ -80,6 +80,7 @@ export class MockHub {
   private holdChatSwitch = false;
   private chatSwitchUpdate: (() => void) | undefined;
   private savedChat: Agent["chat"];
+  private heldPages: Partial<Record<"conv.page" | "chat.page", (() => void)[]>> = {};
   private chatCids = new Map<string, string>();
   private clock = 1794016800000;
   private agents: Agent[];
@@ -198,6 +199,15 @@ export class MockHub {
       this.chatSwitchUpdate = undefined;
     }
   }
+  holdPageReplies(type: "conv.page" | "chat.page", hold: boolean) {
+    if (hold) {
+      this.heldPages[type] ??= [];
+    } else {
+      const replies = this.heldPages[type];
+      delete this.heldPages[type];
+      replies?.forEach((reply) => reply());
+    }
+  }
   advanceChatTail() {
     const page = this.pages.get("local/claude/builder")!;
     const call = page.events.find((e) => e.id === "10:0")!;
@@ -258,7 +268,10 @@ export class MockHub {
     });
   }
   private emit(c: MockTransport, m: HubMessage) {
-    c.emit(clone(m));
+    const message = clone(m);
+    const held = m.t === "conv.page" || m.t === "chat.page" ? this.heldPages[m.t] : undefined;
+    if (held) held.push(() => c.emit(message));
+    else c.emit(message);
   }
   private delta(a: Agent, machines?: Extract<HubMessage, { t: "agents.delta" }>["machines"]) {
     a.asOf = this.clock;
@@ -1370,6 +1383,7 @@ export interface MockControl {
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   failNextChat(): void;
   holdChatSwitchUpdates(hold: boolean): void;
+  holdPageReplies(type: "conv.page" | "chat.page", hold: boolean): void;
   advanceChatTail(): void;
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
@@ -1464,6 +1478,7 @@ export async function createMockTransport(): Promise<Transport> {
     chatReadiness: (stage) => hub.chatReadiness(stage),
     failNextChat: () => hub.failNextChat(),
     holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
+    holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),
     advanceChatTail: () => hub.advanceChatTail(),
     replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),

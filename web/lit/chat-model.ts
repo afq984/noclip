@@ -46,13 +46,13 @@ export class ChatModel {
   private tray = new Signal.State<Record<string, UploadChip[]>>({});
   private attempts = new Map<string, AbortController>();
   private versions = new Map<string, number>();
-  private fetches = new Set<string>();
+  private fetches = new Signal.State(new Set<string>());
   private requests = new Map<string, (reply?: RequestReply) => void>();
   private seenUpTo = new Map<string, string>();
   private fallback = new Signal.State<
     Record<string, { rows: ChatMessage[]; more: boolean }>
   >({});
-  private historyLoading = new Set<string>();
+  private historyLoading = new Signal.State(new Set<string>());
   private loadingEarlier = new Signal.State(false);
   private lastLink = "";
   private knownFallback = new Set<string>();
@@ -104,6 +104,22 @@ export class ChatModel {
   }
   get historyMore() {
     return this.fallback.get()[this.host.draftKey]?.more ?? false;
+  }
+  loadingFirstPage(page: Page) {
+    if (page.liveness.state === "missing")
+      return (
+        !this.earlierLoading &&
+        this.historyLoading.get().has(this.host.draftKey)
+      );
+    const ids = [
+      ...(page.chat?.map((m) => m.msg) ?? []),
+      ...(page.chatMissing ?? []),
+    ];
+    const pending = this.fetches.get();
+    const messages = this.messages;
+    return (
+      ids.some((id) => pending.has(id)) && !ids.some((id) => messages.has(id))
+    );
   }
   get earlierLoading() {
     return this.loadingEarlier.get();
@@ -200,7 +216,7 @@ export class ChatModel {
     }
     for (const resolve of this.requests.values()) resolve();
     this.requests.clear();
-    this.fetches.clear();
+    this.fetches.set(new Set());
     this.seenUpTo.clear();
     this.earlierLoading = false;
   }
@@ -286,22 +302,23 @@ export class ChatModel {
     });
   }
   ensure(ids: string[]) {
+    const fetching = this.fetches.get();
     const missing = [...new Set(ids)].filter(
-      (id) => !this.messages.has(id) && !this.fetches.has(id),
+      (id) => !this.messages.has(id) && !fetching.has(id),
     );
+    if (!missing.length || !this.host.online) return;
+    this.fetches.set(new Set([...fetching, ...missing]));
     for (let i = 0; i < missing.length; i += 50) {
       const msgs = missing.slice(i, i + 50);
-      for (const id of msgs) this.fetches.add(id);
       void this.request({ t: "chat.get", id: this.host.id(), msgs }).then(
         (reply) => {
-          if (reply?.t !== "chat.page")
-            for (const id of msgs) this.fetches.delete(id);
-          if (reply?.t === "chat.page" && reply.more) {
-            for (const id of msgs) this.fetches.delete(id);
+          const next = new Set(this.fetches.get());
+          for (const id of msgs) next.delete(id);
+          this.fetches.set(next);
+          if (reply?.t === "chat.page" && reply.more)
             this.ensure(
               msgs.filter((id) => !reply.msgs.some((m) => m.msg === id)),
             );
-          }
         },
       );
     }
@@ -339,11 +356,11 @@ export class ChatModel {
     const current = this.fallback.get()[id];
     if (
       !a ||
-      this.historyLoading.has(id) ||
+      this.historyLoading.get().has(id) ||
       (earlier ? !current?.more : this.knownFallback.has(id))
     )
       return;
-    this.historyLoading.add(id);
+    this.historyLoading.set(new Set([...this.historyLoading.get(), id]));
     this.earlierLoading = earlier;
     const before = earlier ? current?.rows[0]?.msg : undefined;
     const reply = await this.request({
@@ -354,7 +371,9 @@ export class ChatModel {
       conv: key,
       ...(before ? { before } : {}),
     });
-    this.historyLoading.delete(id);
+    const loading = new Set(this.historyLoading.get());
+    loading.delete(id);
+    this.historyLoading.set(loading);
     this.earlierLoading = false;
     if (reply?.t === "chat.page") {
       this.knownFallback.add(id);

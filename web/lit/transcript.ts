@@ -464,6 +464,22 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       events = page?.events ?? [];
     const total = this.positions.at(-1) ?? 0;
     const chatOnly = m.chat.filter === "chat";
+    if (m.chat.on && (!page || (chatOnly && m.chat.loadingFirstPage(page)))) {
+      return html`<div
+        data-testid="transcript"
+        role="log"
+        aria-label="Conversation transcript"
+        tabindex="0"
+        data-event-count="0"
+        @scroll=${this.onScroll}
+      >
+        <div class="col">
+          <div class="chat-edge" role="status">
+            <span class="spinner" aria-hidden="true"></span>Loading chat…
+          </div>
+        </div>
+      </div>`;
+    }
     const slots = transcriptChats(m, events);
     const pending =
       m.chat.on && m.chat.filter !== "log"
@@ -482,10 +498,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             chatOnly
               ? html`<div class="chat-edge">
                   ${
-                    !page || m.chat.earlierLoading
-                      ? html`<span class="spinner"></span>Loading earlier
-                          messages…`
-                      : page.fromStart && !m.chat.historyMore
+                    m.chat.earlierLoading
+                      ? html`<span class="spinner" aria-hidden="true"></span
+                          >Loading earlier messages…`
+                      : page?.fromStart && !m.chat.historyMore
                         ? `Chat with ${m.agent?.label || m.agent?.name} turned on ${m.agent?.chat?.since ? time(m.agent.chat.since) : ""}`
                         : html`<button
                             class="btn btn-quiet"

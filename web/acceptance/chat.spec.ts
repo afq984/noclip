@@ -10,6 +10,48 @@ const open = async (page: Page) => {
   await expect(page.getByTestId("filter-all")).toBeVisible();
 };
 
+for (const filter of ["all", "chat", "log"]) {
+  test(`only the loading row appears before the first page in ${filter}`, async ({
+    page,
+  }) => {
+    await page.goto("/?mock=1&scenario=chat");
+    const agent = page
+      .getByTestId("needs-you")
+      .getByTestId("agent-row")
+      .filter({ hasText: "builder" });
+    await expect(agent).toBeVisible();
+    await page.evaluate((filter) => {
+      window.__mockHub!.holdPageReplies("conv.page", true);
+      if (filter === "chat")
+        window.__mockHub!.holdPageReplies("chat.page", true);
+    }, filter);
+    await agent.click();
+    await page.getByTestId(`filter-${filter}`).click();
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript).toHaveText("Loading chat…");
+    await expect(
+      page.getByRole("button", { name: "Load earlier messages" }),
+    ).toHaveCount(0);
+    await page.evaluate(() =>
+      window.__mockHub!.holdPageReplies("conv.page", false),
+    );
+    if (filter === "chat") {
+      await expect(transcript).toHaveText("Loading chat…");
+      await page.evaluate(() =>
+        window.__mockHub!.holdPageReplies("chat.page", false),
+      );
+      await expect(transcript.getByText("Open the draft now?")).toBeVisible();
+    } else {
+      await expect(
+        transcript.getByText(
+          "Running the auth tests first to see the failure.",
+        ),
+      ).toBeVisible();
+    }
+    await expect(transcript.getByText("Loading chat…")).toHaveCount(0);
+  });
+}
+
 test("the chat switch holds each target after the acknowledgement", async ({
   page,
 }) => {
