@@ -79,7 +79,7 @@ func agySandboxInit(readFile func(string) ([]byte, error)) bool {
 	}
 	args, err := readFile("/proc/1/cmdline")
 	name, _, _ := strings.Cut(string(args), "\x00")
-	return err == nil && filepath.Base(name) == "agy"
+	return err == nil && agentwire.IsAgyName(filepath.Base(name))
 }
 
 // park transfers a completed handshake to the operation's longer deadline.

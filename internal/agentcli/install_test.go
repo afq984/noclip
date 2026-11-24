@@ -598,6 +598,15 @@ func TestAgyInstallation(t *testing.T) {
 	if restored, err := os.ReadFile(path); err != nil || !bytes.Equal(restored, original) {
 		t.Fatal(string(restored), err)
 	}
+	if err := os.Rename(filepath.Join(root, "agy"), filepath.Join(root, "antigravity")); err != nil {
+		t.Fatal(err)
+	}
+	run(0, "install")
+	if out, _ := run(0, "status"); !strings.Contains(out, "agy: 1.5.14 (expected 1.5.13)") ||
+		!strings.Contains(out, path+": current") {
+		t.Fatal(out)
+	}
+	run(0, "uninstall")
 	for _, disallowed := range []string{"path with spaces", "path+plus", "path%percent", "路", "with\nnewline"} {
 		t.Setenv("XDG_DATA_HOME", filepath.Join(root, disallowed))
 		if _, warning := run(2, "install", "--agy"); !strings.Contains(warning, "bad_path") {

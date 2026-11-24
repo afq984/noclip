@@ -39,6 +39,10 @@ func AgySandboxRefusal() *Refusal {
 	return &Refusal{Code: "sandbox_blocked", Message: "the Antigravity terminal sandbox hides the noclip socket; start agy without --sandbox and with enableTerminalSandbox off"}
 }
 
+func IsAgyName(name string) bool {
+	return name == "agy" || name == "antigravity"
+}
+
 type Send struct {
 	CID         string        `json:"cid,omitempty"`
 	To          string        `json:"to,omitempty"`

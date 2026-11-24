@@ -158,13 +158,19 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 	default:
 		return errors.New("unknown integrations command")
 	}
+	agyBinary := ""
+	if opts.automatic || opts.agy && op != "uninstall" {
+		agyBinary, _ = exec.LookPath("agy")
+		if agyBinary == "" {
+			agyBinary, _ = exec.LookPath("antigravity")
+		}
+	}
 	if opts.automatic {
 		_, claudeErr := exec.LookPath("claude")
 		_, codexErr := exec.LookPath("codex")
-		_, agyErr := exec.LookPath("agy")
 		opts.claude = claudeErr == nil
 		opts.codex = opts.backend.Edit != nil && codexErr == nil
-		opts.agy = agyErr == nil
+		opts.agy = agyBinary != ""
 		if op != "install" {
 			if data, err := os.ReadFile(manifestPath); err == nil {
 				var saved manifest
@@ -287,7 +293,10 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 
 	}
 	if opts.agy && op != "uninstall" {
-		version, verified := versionStatus(ctx, "agy", agyVersion)
+		version, verified := "absent", false
+		if agyBinary != "" {
+			version, verified = versionStatus(ctx, agyBinary, agyVersion)
+		}
 		if !verified {
 			fmt.Fprintf(warnings, "warning: Antigravity CLI %s (expected %s)\n", version, agyVersion)
 		}

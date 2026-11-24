@@ -273,6 +273,7 @@ func TestAgySandboxConnectError(t *testing.T) {
 		blocked             bool
 	}{
 		{"agy sandbox init", "exe\n", "/opt/agy\x00", true},
+		{"antigravity sandbox init", "exe\n", "/opt/antigravity\x00", true},
 		{"other init", "exe\n", "/sbin/init\x00", false},
 		{"regular agy init", "agy\n", "/opt/agy\x00", false},
 	} {

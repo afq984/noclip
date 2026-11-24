@@ -83,7 +83,7 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 
 func (p process) codex() bool { return p.name == "codex" || p.exeName == "codex" }
 
-func (p process) agy() bool { return p.name == "agy" || p.exeName == "agy" }
+func (p process) agy() bool { return agentwire.IsAgyName(p.name) || agentwire.IsAgyName(p.exeName) }
 
 func (p process) daemon() bool {
 	return p.codex() && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
@@ -117,8 +117,12 @@ func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 	return "plain"
 }
 
+func anchorName(kind, name string) bool {
+	return name == kind || kind == "agy" && agentwire.IsAgyName(name)
+}
+
 func (p process) isAnchor(kind string) bool {
-	if p.name != kind || p.image == (image{}) || p.daemon() {
+	if !anchorName(kind, p.name) || p.image == (image{}) || p.daemon() {
 		return false
 	}
 	switch kind {
@@ -149,7 +153,7 @@ func selectAnchor(kind string, procs []herdrsock.Process, read func(int) (proces
 		if len(p.Argv) > 0 {
 			name = filepath.Base(p.Argv[0])
 		}
-		if name != kind {
+		if !anchorName(kind, name) {
 			continue
 		}
 		current, err := read(p.PID)

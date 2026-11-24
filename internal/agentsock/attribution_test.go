@@ -27,6 +27,10 @@ func TestAncestry(t *testing.T) {
 		9:  {pid: 9, parent: 5, start: 3, name: "codex", image: image{2, 2}},
 		10: {pid: 10, parent: 9, start: 4, name: "hub"},
 		11: {pid: 11, parent: 5, start: 0, name: "hub"},
+		12: {pid: 12, parent: 5, start: 2, name: "antigravity", exeName: "antigravity", argv: []string{"antigravity", "-p", "question"}, image: image{2, 3}},
+		13: {pid: 13, parent: 12, start: 3, name: "noclip"},
+		14: {pid: 14, parent: 5, start: 2, name: "helper", exeName: "antigravity", argv: []string{"helper", "-p", "question"}, image: image{2, 3}},
+		15: {pid: 15, parent: 14, start: 3, name: "noclip"},
 	}
 	anchors := map[int]anchor{5: {process: tree[5], term: "t1", label: "builder pane", name: "builder"}}
 	read := func(pid int) (process, error) {
@@ -41,6 +45,7 @@ func TestAncestry(t *testing.T) {
 		direct, nested bool
 	}{
 		{6, "t1", true, false}, {7, "t1", false, false}, {8, "", false, false}, {10, "t1", false, true}, {11, "", false, false},
+		{13, "t1", false, true}, {15, "t1", false, true},
 	} {
 		got := walk(tc.pid, anchors, read, func() bool { return false })
 		if got.Term != tc.term || got.Direct != tc.direct || got.Nested != tc.nested ||
@@ -315,10 +320,10 @@ func TestAgyAnchor(t *testing.T) {
 	for _, subcommand := range []string{"acp", "agent", "agents", "changelog", "help", "install", "mcp",
 		"mic-serve", "models", "plugin", "plugins", "remote-control", "update"} {
 		t.Run(subcommand, func(t *testing.T) {
-			foreground := []herdrsock.Process{{PID: 6, Name: "agy"}, {PID: 5, Name: "agy"}, {PID: 4, Name: "agy"}}
+			foreground := []herdrsock.Process{{PID: 6, Name: "agy"}, {PID: 5, Name: "antigravity"}, {PID: 4, Name: "agy"}}
 			tree := map[int]process{
 				4: {pid: 4, start: 1, name: "agy", argv: []string{"agy", subcommand}, image: image{1, 1}},
-				5: {pid: 5, start: 2, name: "agy", argv: []string{"/bin/agy", "-p", "question"}, image: image{1, 1}},
+				5: {pid: 5, start: 2, name: "antigravity", argv: []string{"/bin/antigravity", "-p", "question"}, image: image{1, 1}},
 				6: {pid: 6, start: 2, name: "agy", argv: []string{"agy", "--sandbox"}, image: image{1, 1}},
 			}
 			read := func(pid int) (process, error) { return tree[pid], nil }
