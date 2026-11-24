@@ -129,9 +129,13 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 		timeout = "120s"
 		capTime = 130 * time.Second
 	}
-	// Trace the selected syscalls without pausing the agents on unrelated
-	// syscalls. This keeps the trace from consuming the hook budgets.
-	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f", "--seccomp-bpf", "-e", trace, "-s", "0", "-o", "/evidence/network.log", "/opt/probe", "-test.run="+strings.Join(pattern, "/"), "-test.v", "-test.timeout="+timeout)
+	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f")
+	if agent == "agy-channel" {
+		// These scenarios assert CLI behavior and do not inspect syscalls
+		// blocked by the agent sandbox's seccomp filter.
+		args = append(args, "--seccomp-bpf")
+	}
+	args = append(args, "-e", trace, "-s", "0", "-o", "/evidence/network.log", "/opt/probe", "-test.run="+strings.Join(pattern, "/"), "-test.v", "-test.timeout="+timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), capTime)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
