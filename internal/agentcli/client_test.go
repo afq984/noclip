@@ -269,20 +269,24 @@ func TestInterruptedWaitOutput(t *testing.T) {
 func TestAgySandboxConnectError(t *testing.T) {
 	missing := &net.OpError{Op: "dial", Err: syscall.ENOENT}
 	for _, tc := range []struct {
-		name, cmdline string
-		ppid          int
-		blocked       bool
+		name, comm, cmdline string
+		blocked             bool
 	}{
-		{"agy init", "/opt/agy\x00", 1, true},
-		{"other init", "/sbin/init\x00", 1, false},
-		{"regular parent", "/opt/agy\x00", 2, false},
+		{"agy sandbox init", "exe\n", "/opt/agy\x00", true},
+		{"other init", "exe\n", "/sbin/init\x00", false},
+		{"regular agy init", "agy\n", "/opt/agy\x00", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := connectError(missing, tc.ppid, func(path string) ([]byte, error) {
-				if path != "/proc/1/cmdline" {
+			got := connectError(missing, func(path string) ([]byte, error) {
+				switch path {
+				case "/proc/1/comm":
+					return []byte(tc.comm), nil
+				case "/proc/1/cmdline":
+					return []byte(tc.cmdline), nil
+				default:
 					t.Fatal(path)
 				}
-				return []byte(tc.cmdline), nil
+				return nil, os.ErrNotExist
 			})
 			var refusal *agentwire.Refusal
 			if tc.blocked {

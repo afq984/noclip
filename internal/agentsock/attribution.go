@@ -1,7 +1,9 @@
 package agentsock
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -87,12 +89,30 @@ func (p process) daemon() bool {
 	return p.codex() && slices.Contains(p.argv[min(1, len(p.argv)):], "app-server")
 }
 
-func (p process) agyMode() string {
+func (p process) agyMode(readFile func(string) ([]byte, error)) string {
 	if p.pid == 0 {
 		return ""
 	}
 	if slices.Contains(p.argv[min(1, len(p.argv)):], "--sandbox") {
 		return "sandbox"
+	}
+	environ, err := readFile(fmt.Sprintf("/proc/%d/environ", p.pid))
+	if err != nil {
+		return "plain"
+	}
+	for entry := range bytes.SplitSeq(environ, []byte{0}) {
+		home, ok := bytes.CutPrefix(entry, []byte("HOME="))
+		if !ok || !filepath.IsAbs(string(home)) {
+			continue
+		}
+		data, err := readFile(filepath.Join(string(home), ".gemini", "antigravity-cli", "settings.json"))
+		var settings struct {
+			EnableTerminalSandbox bool `json:"enableTerminalSandbox"`
+		}
+		if err == nil && json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &settings) == nil && settings.EnableTerminalSandbox {
+			return "sandbox"
+		}
+		break
 	}
 	return "plain"
 }
@@ -149,7 +169,7 @@ func AgyMode(procs []herdrsock.Process) string {
 	if err != nil {
 		return ""
 	}
-	return p.agyMode()
+	return p.agyMode(os.ReadFile)
 }
 
 type anchor struct {
@@ -303,7 +323,7 @@ func walk(pid int, anchors map[int]anchor, read func(int) (process, error), exit
 			}
 			who := agentwire.Attribution{Term: a.term, Kind: a.kind, Label: a.label, AgentName: a.name, AgentPID: p.pid, AgentStart: p.start, Direct: len(path) == 2}
 			if a.kind == "agy" {
-				who.AgyMode = p.agyMode()
+				who.AgyMode = p.agyMode(os.ReadFile)
 			}
 			limit := len(path) - 1
 			if limit >= 4 && a.kind == "codex" && codexWrapper(path[limit-3:limit], p.image) {

@@ -323,15 +323,15 @@ func TestAgyAnchor(t *testing.T) {
 			}
 			read := func(pid int) (process, error) { return tree[pid], nil }
 			got, err := selectAnchor("agy", foreground, read)
-			if err != nil || got.pid != 5 || got.agyMode() != "plain" {
+			if err != nil || got.pid != 5 || got.agyMode(func(string) ([]byte, error) { return nil, os.ErrNotExist }) != "plain" {
 				t.Fatalf("oldest valid anchor: %+v, %v", got, err)
 			}
 			got, err = selectAnchor("agy", foreground[2:], read)
-			if err != nil || got.pid != 0 || got.agyMode() != "" {
+			if err != nil || got.pid != 0 || got.agyMode(func(string) ([]byte, error) { return nil, os.ErrNotExist }) != "" {
 				t.Fatalf("subcommand anchor: %+v, %v", got, err)
 			}
 			got, err = selectAnchor("agy", foreground[:1], read)
-			if err != nil || got.agyMode() != "sandbox" {
+			if err != nil || got.agyMode(func(string) ([]byte, error) { return nil, os.ErrNotExist }) != "sandbox" {
 				t.Fatalf("sandbox anchor: %+v, %v", got, err)
 			}
 		})
@@ -358,5 +358,33 @@ func TestAgyAncestry(t *testing.T) {
 		if got.Term != "t" || got.Kind != "agy" || got.AgyMode != "sandbox" || got.Direct != tc.direct || got.Nested != tc.nested {
 			t.Errorf("pid %d: %+v", tc.pid, got)
 		}
+	}
+}
+
+func TestAgyAnchorSandboxSetting(t *testing.T) {
+	p := process{pid: 5, argv: []string{"agy", "--dangerously-skip-permissions"}}
+	for _, tc := range []struct{ name, settings, mode string }{
+		{"enabled", `{"enableTerminalSandbox":true,"irrelevant":1}`, "sandbox"},
+		{"BOM", "\xef\xbb\xbf" + `{"enableTerminalSandbox":true}`, "sandbox"},
+		{"disabled", `{"enableTerminalSandbox":false}`, "plain"},
+		{"absent", `{}`, "plain"},
+		{"malformed", `{"enableTerminalSandbox":"yes"}`, "plain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := p.agyMode(func(path string) ([]byte, error) {
+				switch path {
+				case "/proc/5/environ":
+					return []byte("UNRELATED=test\x00HOME=/fixture/home\x00"), nil
+				case "/fixture/home/.gemini/antigravity-cli/settings.json":
+					return []byte(tc.settings), nil
+				default:
+					t.Fatalf("unexpected file %s", path)
+					return nil, os.ErrNotExist
+				}
+			})
+			if got != tc.mode {
+				t.Fatal(got)
+			}
+		})
 	}
 }

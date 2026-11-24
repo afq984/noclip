@@ -46,7 +46,7 @@ func connectAs(ctx context.Context, hello agentwire.Hello, timeout time.Duration
 		}
 	}
 	if err != nil {
-		return nil, connectError(err, os.Getppid(), os.ReadFile)
+		return nil, connectError(err, os.ReadFile)
 	}
 
 	c := &client{conn: conn, scan: bufio.NewScanner(conn)}
@@ -62,19 +62,24 @@ func connectAs(ctx context.Context, hello agentwire.Hello, timeout time.Duration
 	return c, nil
 }
 
-func connectError(err error, ppid int, readFile func(string) ([]byte, error)) error {
-	if errors.Is(err, syscall.ENOENT) && ppid == 1 {
-		if data, readErr := readFile("/proc/1/cmdline"); readErr == nil {
-			name, _, _ := strings.Cut(string(data), "\x00")
-			if filepath.Base(name) == "agy" {
-				return agentwire.AgySandboxRefusal()
-			}
-		}
+func connectError(err error, readFile func(string) ([]byte, error)) error {
+	if errors.Is(err, syscall.ENOENT) && agySandboxInit(readFile) {
+		return agentwire.AgySandboxRefusal()
 	}
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 		return agentwire.Refuse("sandbox_blocked")
 	}
 	return err
+}
+
+func agySandboxInit(readFile func(string) ([]byte, error)) bool {
+	comm, err := readFile("/proc/1/comm")
+	if err != nil || strings.TrimSpace(string(comm)) != "exe" {
+		return false
+	}
+	args, err := readFile("/proc/1/cmdline")
+	name, _, _ := strings.Cut(string(args), "\x00")
+	return err == nil && filepath.Base(name) == "agy"
 }
 
 // park transfers a completed handshake to the operation's longer deadline.
