@@ -1,6 +1,7 @@
 # Agent channel: Antigravity CLI
 
-This extends the agent channel (`channel.md`, `channel-v2.md`) to the Antigravity CLI (`agy`),
+This extends the agent channel (`channel.md`, `channel-v2.md`) to the Antigravity CLI (`agy` or
+`antigravity`),
 pinned at 1.5.13 (`agy_cli_linux_amd64` in `MODULE.bazel`). The measurements come from
 `//cmd/noclip:real_agent_agy_spike_test`. Each is cited as [m Gn], after the test
 `TestRealAgyGn…`, and was taken with a stub Gemini API, a temporary home and loopback only.
@@ -36,8 +37,8 @@ screen, herdr is used only for agent identity, and delivery happens only through
 
 ### 1.1 Anchors
 This changes channel.md §3.1, step 2. For a pane whose herdr agent is `agy` [m G1], take the
-foreground processes whose `argv0` basename is `agy` and whose `argv[1]`, if present, is not one of
-the subcommands:
+foreground processes whose `argv0` basename and Linux process comm are each `agy` or `antigravity`.
+Exclude these subcommands:
 - `acp`, `agent`, `agents`, `changelog`, `help`, `install`, `mcp`;
 - `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update`.
 
@@ -49,11 +50,11 @@ The attribution kinds become `claude`, `codex` and `agy`. Every other herdr kind
 **Chains** [m G2, G3]:
 - **Hooks:** `hook → agy`, a direct child with no shell or backend process in between, for the
   whole session.
-- **Shell commands from `run_command`:** `peer → agy`, also direct, both by default and with
-  `--dangerously-skip-permissions`.
+- **Shell commands from `run_command`:** `peer → agy` or `peer → sh → agy`. A shell may exec its
+  final command, which accounts for the direct cases in the measurements.
 
-**The walk:** `nested_agent` also matches a hop whose `argv0` or exe basename is `agy`. There is no
-wrapper exemption, because agy has no wrapper hop outside its sandbox.
+**The walk:** `nested_agent` also matches a hop whose `argv0` or exe basename is `agy` or
+`antigravity`. An ordinary shell between the peer and its anchor is allowed.
 
 ### 1.3 The sandbox
 **What was measured** [m G3]: under `--sandbox`, the following happen.
@@ -64,8 +65,11 @@ wrapper exemption, because agy has no wrapper hop outside its sandbox.
 
 **Mode detection:** the coordinator reports `Agent.agyMode = "sandbox"` when the anchor argv
 contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.json` contains
-`"enableTerminalSandbox": true` [m Y6]. Otherwise it reports `"plain"`. This reads the global
-CLI setting. If a project or session override enables its sandbox, hooks may ring and commands
+`"enableTerminalSandbox": true` [m Y6]. An absent settings file or a valid file with the setting off
+gives `"plain"`. An unreadable process environment, missing HOME, or unreadable or invalid settings
+leaves the mode unknown (`""`). Hooks are refused at hello and sends are refused with
+`agy_mode_unknown` (retryable, exit 75) while mode is unknown. Stop auto-replies require a confirmed
+plain recipient. If a project or session override enables its sandbox, hooks may ring and commands
 still fail with the terminal sandbox hint. Whether `~/.gemini/config/projects/` can override this
 key is unverified.
 
@@ -74,7 +78,7 @@ key is unverified.
 - Sends to the agent are refused with `sandbox_blocked`.
 - `Agent.chat` reports the reason `sandbox_blocked` once A2 is lifted.
 
-**The CLI:** the sandbox init has `comm=exe` and `argv0` basename `agy` [m G3, Y6].
+**The CLI:** the sandbox init has `comm=exe` and `argv0` basename `agy` or `antigravity` [m G3, Y6].
 The CLI checks `/proc/1/comm` and `/proc/1/cmdline`, including from a nested shell. When
 it can't find the socket there, it exits 3 with `sandbox_blocked: the Antigravity terminal sandbox
 hides the noclip socket; start agy without --sandbox and with enableTerminalSandbox off`, and
@@ -114,15 +118,16 @@ agy's hook stdin is camelCase [m G2].
   - Budget: 2 s.
 - **PreInvocation** runs before every model call [m G2].
   - `invocationNum: 0` starts a turn. Later values follow tool results in the same turn.
-  - It binds the session too if the agent has none. This covers a hub restart and a resumed
-    conversation, where SessionStart doesn't run again [m G4].
+  - It binds the session too if the agent has none. This covers a hub restart and a conversation
+    that resumes without SessionStart [m G4 for `-p`]. SessionStart on TUI resume is unverified.
   - It rings with the same `injectSteps` output.
     - On the first call, the text is a separate user-role item after the prompt [m G6].
     - On a later call, it is appended to the preceding tool result [m G10].
   - With `compact:true` it clears the last rung set and prints nothing (§3).
-  - Budget: 500 ms, connecting within 200 ms, because it runs before every model call.
+  - Budget: 2 s at invocation zero and 500 ms later. The connection budget is 200 ms.
 - **Stop** rings with `{"decision":"continue","reason":"<doorbell>"}` [m G5].
   - A **fresh Stop** is one with `executionNum: 0`.
+  - It binds the session if the agent has no binding.
   - Budget: 2 s.
 
 **What the model sees:** agy wraps both outputs in "The following is a <SYSTEM_MESSAGE> not
@@ -150,15 +155,16 @@ channel-v2 §1.4 applies, with these agy readings:
   silent.
 - **Compaction:**
   - **`/compact`:** its PreInvocation has `compact:true` [m G8]. It clears the last rung set.
-    PreInvocation and Stop are silent for the compact command, and the set rings again at the
-    next turn's PreInvocation [m Y8].
+    PreInvocation and Stop are silent for the compact command, and the set rings again at the next
+    turn's PreInvocation [m Y8]. Stop clears the compaction marker and also recognizes compaction
+    from `terminationReason: "TERMINAL_CUSTOM_HOOK"` [m G8] if PreInvocation did not reach the hub.
   - **Automatic compaction** has no dedicated hook or hook marker [m G8, Y8]. A model response
     reporting 1,010,000 input tokens triggered a summary on the next turn. The high-usage turn
     reported `initialNumSteps:14`, the automatic compaction turn reported `16` in both invocation
     hooks, and the next turn reported `19`. There was no drop to use as a signal. The fresh-Stop
     re-ring rule bounds delivery of an already rung set to one extra turn.
-- **`fullyIdle: false`:** this Stop comes while a backgrounded command runs [m G10]. It rings as
-  usual, within the cap.
+- **`fullyIdle: false`:** this Stop comes while a backgrounded command runs [m G10]. It uses the same
+  ring rules (unverified with an actual Continue from Stop).
 
 ### Delivery points
 
@@ -207,17 +213,21 @@ hold: preview, backups, the lock, checksums, and the manifest.
 - **`<L>`** must match `^[A-Za-z0-9/._-]+$`, as for Codex (channel-v2 §8).
 - **`status`:**
   - reports the file as absent, current or modified;
-  - compares `agy --version` with 1.5.13. agy updates itself, so a different version is a warning,
-    not an error.
-- **`uninstall`** removes our key, and removes the file if it was ours alone.
+  - compares the version of `agy` or `antigravity` with 1.5.13. A different version produces a warning.
+- **`uninstall`** restores the recorded original bytes if the installed file is intact, including an
+  empty object or a pre-existing `noclip` key. Without a pre-existing file it removes the file. On a
+  modified file it removes the owned key and keeps other keys.
 - **Untouched:** the installer leaves agy's settings, sandbox rules and plugins alone.
 
 ## 6. The hub and the client
 - **Agent fields:** `kind:"agy"` agents carry `agyMode` (§1.3), and `Agent.chat` is
   `{state:"unavailable", reason:"agy_chat"}`.
 - **The copy:** "Not available for Antigravity agents yet."
+- **Hold approvals:** `approvals.set` refuses agy with reason `agy_approvals`. The client does not
+  offer the switch.
 - **Agent-to-agent sends:** sends to an idle agy are queued like sends to idle embedded Codex, and
-  the sender's output and waits behave the same.
+  the sender's output and waits behave the same. agy's Stop lacks the assistant's reply text, so
+  a `send --wait` to agy needs an explicit `noclip msg reply`. SessionStart tells the agent to use it.
 - **Unchanged:** managed agents (`noclip agents manage`) and the headless hub (channel-v2 §3).
 
 ## 7. Measured for later work
