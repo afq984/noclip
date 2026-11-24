@@ -607,6 +607,23 @@ func TestAgyInstallation(t *testing.T) {
 		t.Fatal(out)
 	}
 	run(0, "uninstall")
+	for _, tc := range []struct{ name, original string }{
+		{"empty object", "{}\n"},
+		{"BOM empty object", "\xef\xbb\xbf{}\n"},
+		{"user noclip key", `{"noclip":{"user":true}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			run(0, "install", "--agy")
+			run(0, "uninstall", "--agy")
+			restored, err := os.ReadFile(path)
+			if err != nil || string(restored) != tc.original {
+				t.Fatalf("restored %q: %v", restored, err)
+			}
+		})
+	}
 	for _, disallowed := range []string{"path with spaces", "path+plus", "path%percent", "路", "with\nnewline"} {
 		t.Setenv("XDG_DATA_HOME", filepath.Join(root, disallowed))
 		if _, warning := run(2, "install", "--agy"); !strings.Contains(warning, "bad_path") {

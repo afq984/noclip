@@ -343,7 +343,7 @@ func applyIntegrations(ctx context.Context, op, bin string, dryRun bool, out, wa
 		e := &files[i]
 		record := current.file(e.path)
 		if !installing {
-			if (i != agyIndex || e.after != nil) && record.Original != nil && record.After == sum(e.before) {
+			if record.Original != nil && record.After == sum(e.before) {
 				if original, ok := restoreOriginal(e.path, record.Original); ok {
 					e.after = original
 				}
