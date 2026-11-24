@@ -989,8 +989,13 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 			return result, nil
 		}
 	}
-	if agy && hook.Event == "Stop" && session.agyCompacting {
-		return result, nil
+	if agy && hook.Event == "Stop" {
+		compacting := session.agyCompacting || in.TerminationReason == "TERMINAL_CUSTOM_HOOK"
+		session.agyCompacting = false
+		if compacting {
+			session.ring.last = ""
+			return result, nil
+		}
 	}
 	if hook.Event == "SessionStart" && hook.Input.Source == "compact" {
 		session.ring.last = ""

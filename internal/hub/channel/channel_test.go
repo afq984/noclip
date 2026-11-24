@@ -904,3 +904,54 @@ func TestAgyStopCapUsesExecutionNumber(t *testing.T) {
 		t.Fatal(text, bound.turn, bound.ring.stopCount)
 	}
 }
+
+func TestAgyCompactionStopBackstopWithMissingPreInvocation(t *testing.T) {
+	for _, compactPre := range []bool{false, true} {
+		name := "compaction PreInvocation timed out"
+		if compactPre {
+			name = "next turn PreInvocation timed out"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, _, sender, recipient, agents := fixture(t)
+			recipient.Kind, recipient.AgyMode = "agy", "plain"
+			agents[1] = recipient
+			s := NewService(c, func() []hub.Agent { return agents }, false)
+			ctx := t.Context()
+			who := agentwire.Attribution{Kind: "agy", Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+			if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}); err != nil {
+				t.Fatal(err)
+			}
+			zero := 0
+			in := agentwire.AgyHookInput{ConversationID: "session"}
+			hook := func(event string) string {
+				t.Helper()
+				out, err := s.hook(ctx, recipient, who, agentwire.Identity{}, agentwire.Hook{Event: event, Input: agentwire.HookInput{AgyHookInput: in}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.finish(ctx, true)
+				return out.Stdout
+			}
+			hook("SessionStart")
+			if compactPre {
+				in.InvocationNum, in.Compact = &zero, true
+				if got := hook("PreInvocation"); got != "" {
+					t.Fatal(got)
+				}
+			}
+			in.InvocationNum, in.Compact = nil, false
+			in.ExecutionNum, in.TerminationReason = &zero, "TERMINAL_CUSTOM_HOOK"
+			if got := hook("Stop"); got != "" {
+				t.Fatalf("compaction Stop rang: %s", got)
+			}
+			bound := s.sessions[Principal(ref(recipient))]
+			if bound.agyCompacting || bound.ring.last != "" {
+				t.Fatalf("compaction state survived Stop: %+v", bound)
+			}
+			in.TerminationReason = "NO_TOOL_CALL"
+			if got := hook("Stop"); !strings.Contains(got, `"decision":"continue"`) {
+				t.Fatalf("next Stop lost the backstop: %s", got)
+			}
+		})
+	}
+}
