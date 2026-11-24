@@ -35,9 +35,11 @@ export function chatSwitch(m: HubStore) {
           : a.chat.reason === "codex_daemon"
             ? html`Not available for Codex in daemon mode: start it with
                 <code>codex --no-daemon</code>.`
-            : on && a.chat.since
-              ? `On since ${time(a.chat.since)} · ${a.chat.unread ? `${a.chat.unread} unread` : `${name} has read every message`}`
-              : "";
+            : a.chat.reason === "agy_chat"
+              ? "Not available for Antigravity agents yet."
+              : on && a.chat.since
+                ? `On since ${time(a.chat.since)} · ${a.chat.unread ? `${a.chat.unread} unread` : `${name} has read every message`}`
+                : "";
   return html`<button
     class="switch-row"
     type="button"

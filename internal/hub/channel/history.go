@@ -307,6 +307,9 @@ func (c *Channel) Stats(ctx context.Context) (Stats, error) {
 }
 
 func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int, *hub.ChatQuestion, []string, string, error) {
+	if a.Kind == "agy" {
+		return hub.ChatView{State: "unavailable", Reason: "agy_chat", IdleWake: false}, 0, nil, nil, "", nil
+	}
 	view := hub.ChatView{State: "off", IdleWake: a.Kind != "codex"}
 	p := Principal(ref(a))
 	if why := agentUnavailable(a); why != "" {

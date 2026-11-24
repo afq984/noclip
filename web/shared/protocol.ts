@@ -1,6 +1,6 @@
 import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatMeta, ChatReply, ChatRequest } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
-export type AgentKind = "claude" | "codex";
+export type AgentKind = "claude" | "codex" | "agy";
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
 export type EventID = `${number}:${number}`;
 export type Pos = string;
@@ -213,6 +213,7 @@ export interface Agent extends ChatAgent {
   m: string;
   term: string;
   kind: AgentKind;
+  agyMode?: "plain" | "sandbox";
   name: string;
   label?: string;
   title?: string;

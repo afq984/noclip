@@ -60,6 +60,8 @@ func agentUnavailable(a hub.Agent) string {
 	switch {
 	case a.Term == "" || a.Kind == "":
 		return "ended"
+	case a.Kind == "agy":
+		return "agy_chat"
 	case a.CodexMode == "daemon":
 		return "codex_daemon"
 	case a.Kind == "codex" && a.CodexMode != "embedded":
@@ -134,6 +136,9 @@ func (c *Channel) bind(ctx context.Context, a hub.AgentRef, p ownerProcess, id s
 }
 
 func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, now int64, out *Sent) error {
+	if agent.Kind == "agy" {
+		return refuse("chat_off")
+	}
 	since, err := switchOn(ctx, db, ref(agent), p)
 	if err != nil {
 		return err
@@ -358,6 +363,8 @@ func (s *Service) ownerRequest(ctx context.Context, a hub.Agent, device string, 
 			}
 		}
 		switch agentUnavailable(a) {
+		case "agy_chat":
+			return Unavailable{"agy_chat"}
 		case "codex_daemon":
 			return refuse("codex_daemon")
 		case "ended":

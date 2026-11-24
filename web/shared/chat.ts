@@ -95,7 +95,7 @@ export interface AttachLimits {
 export interface ChatAgent {
   chat?: {
     state: "off" | "on" | "unavailable";
-    reason?: "no_hooks" | "codex_daemon" | "headless" | "ended";
+    reason?: "no_hooks" | "codex_daemon" | "agy_chat" | "headless" | "ended";
     since?: number;
     idleWake: boolean;
     unread?: number;

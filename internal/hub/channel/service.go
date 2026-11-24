@@ -398,8 +398,10 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		if agent.Kind == "agy" {
 			identity.Mode = agent.AgyMode
 		}
-		if since, err := switchOn(ctx, s.channel.store.DB, ref(agent), process); err == nil && since != 0 && !s.Headless {
-			identity.Chat = "on"
+		if agent.Kind != "agy" {
+			if since, err := switchOn(ctx, s.channel.store.DB, ref(agent), process); err == nil && since != 0 && !s.Headless {
+				identity.Chat = "on"
+			}
 		}
 		return identity, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -324,5 +325,28 @@ func TestSocketUploadDoesNotWaitForServiceLock(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("upload completion waited for the service lock")
+	}
+}
+
+func TestAgyChatUnavailable(t *testing.T) {
+	c, _, _, recipient, agents := fixture(t)
+	recipient.Kind = "agy"
+	agents[1] = recipient
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	ctx := t.Context()
+	for _, mode := range []string{"plain", "sandbox"} {
+		recipient.AgyMode = mode
+		view, unread, question, pending, _, err := c.AgentChat(ctx, recipient)
+		if err != nil || view.State != "unavailable" || view.Reason != "agy_chat" || view.IdleWake || unread != 0 || question != nil || len(pending) != 0 {
+			t.Fatal(view, unread, question, pending, err)
+		}
+		var unavailable Unavailable
+		if err := s.SetChat(ctx, recipient, "dev_test", true); !errors.As(err, &unavailable) || unavailable.Reason != "agy_chat" {
+			t.Fatal(err)
+		}
+		_, err = s.SendOwner(ctx, recipient, "dev_test", Send{CID: hub.ID("", 16), Body: "owner message"})
+		if !errors.As(err, &unavailable) || unavailable.Reason != "agy_chat" {
+			t.Fatal(err)
+		}
 	}
 }
