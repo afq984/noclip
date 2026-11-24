@@ -62,23 +62,23 @@ wrapper exemption, because agy has no wrapper hop outside its sandbox.
 - The command's ancestry is `peer → exe (argv0 agy) → agy --sandbox`. The `exe` hop is PID 1 inside
   the sandbox.
 
-**Mode detection:** the coordinator reads the anchor's argv. If it contains `--sandbox`, it reports
-`Agent.agyMode = "sandbox"`; otherwise `"plain"`. The `agyMode` field mirrors `codexMode`.
+**Mode detection:** the coordinator reports `Agent.agyMode = "sandbox"` when the anchor argv
+contains `--sandbox` or the anchor's `$HOME/.gemini/antigravity-cli/settings.json` contains
+`"enableTerminalSandbox": true` [m Y6]. Otherwise it reports `"plain"`.
 
 **What sandbox mode refuses:**
 - Hooks are refused at `hello`: exit 0, no output.
 - Sends to the agent are refused with `sandbox_blocked`.
 - `Agent.chat` reports the reason `sandbox_blocked` once A2 is lifted.
 
-**The CLI:** inside the sandbox, the CLI sees `getppid() == 1`, and `/proc/1/cmdline` has `argv0`
-basename `agy`. When it then can't find the socket, it exits 3 with `sandbox_blocked: the
+**The CLI:** the sandbox init has `comm=exe` and `argv0` basename `agy` [m G3, Y6].
+The CLI checks `/proc/1/comm` and `/proc/1/cmdline`, including from a nested shell. When
+it can't find the socket there, it exits 3 with `sandbox_blocked: the
 Antigravity sandbox hides the noclip socket; start agy without --sandbox`, and doesn't retry.
 Elsewhere, a missing socket keeps its current error.
 
-**To probe (Y6):**
-- whether hooks run inside the sandbox;
-- whether a settings key turns the sandbox on without the flag. If one exists, the coordinator also
-  reads it from the agent's settings file.
+**Hooks** run outside the terminal sandbox [m Y6]. The hook can reach the coordinator, where
+the attributed sandbox mode causes the hello refusal.
 
 ## 2. Hooks
 
