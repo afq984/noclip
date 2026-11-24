@@ -270,6 +270,7 @@ export interface Budget {
 }
 export interface Page {
   filter?: "all" | "chat";
+  chatEarlier?: false | undefined;
   chat?: ChatMeta[] | undefined;
   chatMissing?: string[] | undefined;
   m: string;

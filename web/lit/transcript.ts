@@ -480,6 +480,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         </div>
       </div>`;
     }
+    const chatStart =
+      page?.liveness.state === "missing"
+        ? !m.chat.historyMore
+        : page?.fromStart || page?.chatEarlier === false;
     const slots = transcriptChats(m, events);
     const pending =
       m.chat.on && m.chat.filter !== "log"
@@ -501,8 +505,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                     m.chat.earlierLoading
                       ? html`<span class="spinner" aria-hidden="true"></span
                           >Loading earlier messages…`
-                      : page?.fromStart && !m.chat.historyMore
-                        ? `Chat with ${m.agent?.label || m.agent?.name} turned on ${m.agent?.chat?.since ? time(m.agent.chat.since) : ""}`
+                      : chatStart
+                        ? m.agent?.chat?.since
+                          ? `Chat with ${m.agent.label || m.agent.name} turned on ${time(m.agent.chat.since)}`
+                          : "Start of chat"
                         : html`<button
                             class="btn btn-quiet"
                             @click=${() => m.earlier()}

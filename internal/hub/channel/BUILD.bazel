@@ -19,6 +19,7 @@ go_library(
         "//internal/hub/approvals",
         "//internal/hub/blob",
         "//internal/hub/store",
+        "//internal/transcript",
     ],
 )
 

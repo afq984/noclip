@@ -90,6 +90,7 @@ export class MockHub {
   private pages: Map<string, Page>;
   pageRows = 0;
   private chatTailStart = 0;
+  private chatEarliest = 0;
   private cursors = new Map<string, Map<string, number>>();
   private prompts = new Map<
     string,
@@ -178,6 +179,14 @@ export class MockHub {
     page.start = "fixture:gen:0";
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     page.fromStart = true;
+  }
+  prepareChatEarlier() {
+    const page = this.pages.get("local/claude/builder")!;
+    page.events = page.events.filter((e) => ["5:0", "10:0", "20:0", "80:0", "90:0"].includes(e.id));
+    page.start = "fixture:gen:0";
+    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    this.pageRows = 2;
+    this.chatEarliest = 10;
   }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
@@ -696,8 +705,11 @@ export class MockHub {
           ...clone(p),
           start,
           fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
-          ...(this.chatTailStart && q.t === "conv.before" && key === "claude/builder"
+          ...((this.chatTailStart || this.chatEarliest) && q.t === "conv.before" && key === "claude/builder"
             ? { cursor: `cursor:fixture:gen:pv:rv:${q.before.split(":").at(-1)}:anchor` }
+            : {}),
+          ...(this.chatEarliest && q.filter === "chat" && Number(start.split(":").at(-1)) <= this.chatEarliest
+            ? { chatEarlier: false as const }
             : {}),
           m: q.m,
           t: "conv.page",
@@ -1457,9 +1469,10 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
-  if (scenario === "chat" || scenario === "chat-backward" || scenario === "chat-gap") hub.enableChat();
+  if (scenario === "chat" || scenario === "chat-backward" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-backward") hub.pageRows = 1;
+  if (scenario === "chat-earlier") hub.prepareChatEarlier();
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
     hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },

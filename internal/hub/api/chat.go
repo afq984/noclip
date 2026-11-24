@@ -459,6 +459,33 @@ type chatMeta struct {
 
 const pageChatBudget = 4 << 10
 const pageChatRefBatch = 50
+const chatEarlierBytes = len(`,"chatEarlier":false`)
+
+func (x *connection) pageChatEarlier(machine, key string, page map[string]json.RawMessage) {
+	if x.s.Chat == nil || get[string](page, "filter") != "chat" {
+		return
+	}
+	live := get[struct{ State string }](page, "liveness").State
+	if live != "live" && live != "exited" {
+		return
+	}
+	start := get[transcript.Pos](page, "start")
+	if start.Gen == "" || start.Gen != get[struct{ Gen string }](page, "stream").Gen || start.KeyH != transcript.KeyHash(key) {
+		return
+	}
+	if !get[bool](page, "fromStart") {
+		a := x.s.agentForConversation(machine, key)
+		principal := ""
+		if a.Term != "" {
+			principal = channel.Principal(hub.AgentRef{M: a.M, Term: a.Term})
+		}
+		earlier, err := x.s.Chat.Chat().HasEarlierChat(x.ctx, machine, principal, key, start.Off)
+		if err != nil || earlier {
+			return
+		}
+	}
+	page["chatEarlier"] = json.RawMessage("false")
+}
 
 func (x *connection) pageChat(machine, key string, page map[string]json.RawMessage) ([]channel.Message, []string) {
 	if x.s.Chat == nil || page["events"] == nil {

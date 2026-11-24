@@ -10,6 +10,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 type Message struct {
@@ -385,4 +386,39 @@ func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int
 			(m.slot_key=? AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)>=?
 			AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)<?))
 		ORDER BY m.created_at,m.rowid`, term, m, key, string(list), key, start, end)
+}
+
+// HasEarlierChat also returns true when a relevant row has no reliable slot.
+// sender_conv and read_conv identify a conversation, not a byte position.
+func (c *Channel) HasEarlierChat(ctx context.Context, m, principal, key string, start int64) (bool, error) {
+	if principal == "" {
+		err := c.store.DB.QueryRowContext(ctx, `SELECT 'agent:'||machine||'/'||terminal FROM sightings WHERE machine=? AND conv_key=?`, m, key).Scan(&principal)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		if err != nil {
+			return true, err
+		}
+	}
+	rows, err := c.store.DB.QueryContext(ctx, `SELECT COALESCE(m.slot_key,''),COALESCE(m.slot_event,'')
+		FROM threads t JOIN messages m ON m.thread=t.id LEFT JOIN deliveries d ON d.msg=m.id
+		WHERE t.owner_of=? AND m.version>0 AND (m.slot_key=?
+			OR (m.sender<>'owner' AND COALESCE(NULLIF(m.sender_conv,''),?)=?)
+			OR (m.sender='owner' AND COALESCE(NULLIF(d.read_conv,''),?)=?))`, principal, key, key, key, key, key)
+	if err != nil {
+		return true, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slotKey, slotEvent string
+		if err := rows.Scan(&slotKey, &slotEvent); err != nil {
+			return true, err
+		}
+		pos, err := transcript.ParseID(slotEvent)
+		if slotKey != key || err != nil || pos.Off < start {
+			return true, nil
+		}
+	}
+	err = rows.Err()
+	return err != nil, err
 }

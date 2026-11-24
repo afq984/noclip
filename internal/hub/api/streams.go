@@ -113,6 +113,9 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	} else {
 		if x.s.Chat != nil {
 			envelope += pageChatBudget
+			if filter == "chat" {
+				envelope += chatEarlierBytes
+			}
 		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
@@ -149,6 +152,9 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	}
 	var chatIDs []string
 	var extraRefs []string
+	if t == "conv.page" {
+		x.pageChatEarlier(m, key, page)
+	}
 	if t == "conv.page" || t == "conv.events" {
 		msgs, missing := x.pageChat(m, key, page)
 		extraRefs = missing
@@ -213,6 +219,9 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
 		if x.s.Chat != nil {
 			envelope += pageChatBudget
+			if len(filters) > 0 && filters[0] == "chat" {
+				envelope += chatEarlierBytes
+			}
 		}
 		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		if len(filters) > 0 && filters[0] != "" {

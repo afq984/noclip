@@ -487,6 +487,10 @@ export class HubStore extends HubState {
         const page: Page = {
           ...m,
           start: keep && oldStartsFirst ? keep.start : m.start,
+          chatEarlier:
+            keep && oldStartsFirst && keep.start !== m.start
+              ? keep.chatEarlier
+              : m.chatEarlier,
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
@@ -1093,7 +1097,13 @@ export class HubStore extends HubState {
       void this.chat.loadHistory(page.key, true);
       return;
     }
-    if (page && this.online && !page.fromStart && !this.chat.earlierLoading) {
+    if (
+      page &&
+      this.online &&
+      !page.fromStart &&
+      page.chatEarlier !== false &&
+      !this.chat.earlierLoading
+    ) {
       const id = this.id();
       this.beforeRequests.add(id);
       if (this.chat.on) this.chat.earlierLoading = true;

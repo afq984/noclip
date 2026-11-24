@@ -449,6 +449,38 @@ test("a filtered result waits for its call on an earlier page", async ({
   await expect(transcript.getByTestId("chat-question")).toBeVisible();
 });
 
+test("the Chat edge shows the start when the earliest chat arrives", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-earlier");
+  await page.getByTestId("filter-chat").click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Open the draft now?")).toBeVisible();
+  const earliest = transcript.getByText(
+    "Starting on the flaky test now. I'll report back here.",
+  );
+  await expect(earliest).toHaveCount(0);
+  const earlier = transcript.getByRole("button", {
+    name: "Load earlier messages",
+  });
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", true),
+  );
+  await earlier.click();
+  await expect(transcript.getByText("Loading earlier messages…")).toBeVisible();
+  await expect(transcript.getByText("Open the draft now?")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", false),
+  );
+  await expect(earliest).toBeVisible();
+  await expect(earlier).toHaveCount(0);
+  await expect(transcript.locator(".chat-edge")).toContainText(
+    "Chat with builder turned on",
+  );
+  await page.getByTestId("filter-all").click();
+  await expect(earlier).toBeVisible();
+});
+
 test("offline chat has a cancellable Hold and sends remaining cards on reconnect", async ({
   page,
 }) => {

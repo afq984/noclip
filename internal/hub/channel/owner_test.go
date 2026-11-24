@@ -13,6 +13,45 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 )
 
+func TestHasEarlierChat(t *testing.T) {
+	c, _, _, builder, _ := fixture(t)
+	ctx := t.Context()
+	principal := Principal(ref(builder))
+	const key = "claude/session"
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := c.store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(owner string, start int64, want bool) {
+		t.Helper()
+		got, err := c.HasEarlierChat(ctx, builder.M, owner, key, start)
+		if err != nil || got != want {
+			t.Fatalf("HasEarlierChat(owner=%q, start=%d) = %t, %v, want %t", owner, start, got, err, want)
+		}
+	}
+	check(principal, 100, false)
+	check("", 100, true)
+	exec(`INSERT INTO threads(id,created_by,created_at,owner_of) VALUES ('chat',?,1,?)`, principal, principal)
+	exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		VALUES ('msg1','chat',1,?,?,'Builder',x'','hello',x'',5,1,10)`, principal, key)
+	check(principal, 100, true)
+	exec(`UPDATE messages SET slot_key=?,slot_event='invalid' WHERE id='msg1'`, key)
+	check(principal, 100, true)
+	exec(`UPDATE messages SET slot_event='200:0' WHERE id='msg1'`)
+	check(principal, 200, false)
+	check(principal, 201, true)
+	exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		VALUES ('msg2','chat',2,'owner',NULL,'Owner',x'','hello',x'',5,1,10)`)
+	exec(`INSERT INTO deliveries(msg,recipient,state,read_conv) VALUES ('msg2',?,'read','claude/other')`, principal)
+	check(principal, 100, false)
+	exec(`UPDATE deliveries SET read_conv=? WHERE msg='msg2'`, key)
+	check(principal, 100, true)
+	exec(`UPDATE deliveries SET read_conv=NULL WHERE msg='msg2'`)
+	check(principal, 100, true)
+}
+
 func TestOwnerRetentionAndRebinding(t *testing.T) {
 	c, now, planner, builder, agents := fixture(t)
 	ctx := t.Context()
