@@ -983,3 +983,47 @@ func TestAgyStopBindsUnboundProcess(t *testing.T) {
 	_, err = stop(NewService(c, snapshot, false), "other")
 	checkCode(t, err, "session_mismatch")
 }
+
+func TestAgyRebindsNewConversationAtFirstHook(t *testing.T) {
+	for _, event := range []string{"SessionStart", "PreInvocation"} {
+		t.Run(event, func(t *testing.T) {
+			c, _, sender, recipient, agents := fixture(t)
+			recipient.Kind, recipient.AgyMode = "agy", "plain"
+			agents[1] = recipient
+			ctx := context.WithValue(t.Context(), routeKey{}, agentRoute{bootID: "boot", launcher: "/agent-bin/noclip"})
+			s := NewService(c, func() []hub.Agent { return agents }, false)
+			who := agentwire.Attribution{Kind: "agy", Term: recipient.Term, AgentPID: 123, AgentStart: 10}
+			identity := agentwire.Identity{Who: agentwire.Who{Kind: "agy"}}
+			zero, one := 0, 1
+			call := func(event, session string, invocation *int) (hookReply, error) {
+				return s.hook(ctx, recipient, who, identity, agentwire.Hook{
+					Event: event, Input: agentwire.HookInput{AgyHookInput: agentwire.AgyHookInput{
+						ConversationID: session, InvocationNum: invocation, ExecutionNum: &zero,
+					}},
+				})
+			}
+			if _, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: recipient.Label, Body: "task"}); err != nil {
+				t.Fatal(err)
+			}
+			first, err := call("SessionStart", "first", nil)
+			if err != nil || !strings.Contains(first.Stdout, "Use noclip msg reply to answer a message sent with --wait") ||
+				!strings.Contains(first.Stdout, "new message from") {
+				t.Fatal(first.Stdout, err)
+			}
+			first.finish(ctx, true)
+			_, err = call("PreInvocation", "second", &one)
+			checkCode(t, err, "session_mismatch")
+			_, err = call("Stop", "second", nil)
+			checkCode(t, err, "session_mismatch")
+			next, err := call(event, "second", &zero)
+			if err != nil || !strings.Contains(next.Stdout, "new message from") {
+				t.Fatal(next.Stdout, err)
+			}
+			next.finish(ctx, true)
+			var saved string
+			if err = c.store.DB.QueryRow(`SELECT session FROM channel_sessions WHERE principal=?`, Principal(ref(recipient))).Scan(&saved); err != nil || saved != "second" {
+				t.Fatal(saved, err)
+			}
+		})
+	}
+}

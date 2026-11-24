@@ -375,6 +375,63 @@ func agyRequireRun(t *testing.T, f *agyFixture, args ...string) string {
 	return out
 }
 
+func TestRealAgyG11NewConversation(t *testing.T) {
+	if realAgentNamespace(t, "agy") {
+		return
+	}
+	f := newAgy(t, true, nil)
+	events := []string{"SessionStart", "PreInvocation", "Stop"}
+	f.hooks(t, f.config, events, 10)
+	f.launch(t)
+	f.screen(t, "ready", "? for shortcuts")
+	seen := make(map[string]bool)
+	var pid int
+	var lastPrompt string
+	for i, command := range []string{"", "/new", "/clear"} {
+		if command != "" {
+			f.submit(t, command)
+			realWait(t, command+" clears the transcript", func() bool {
+				return !strings.Contains(realScreen(f.Machine), lastPrompt)
+			})
+		}
+		lastPrompt = fmt.Sprintf("Fixture conversation prompt %d", i)
+		f.prompt(t, lastPrompt)
+		f.waitCalls(t, "Stop", i+1)
+		var conversation string
+		for _, event := range events {
+			calls := agyCalls(f.hookLog, event)
+			if len(calls) != i+1 {
+				t.Fatalf("%s: %d hooks after prompt %d", event, len(calls), i)
+			}
+			call := calls[i]
+			var in struct {
+				ID         string `json:"conversationId"`
+				Invocation *int   `json:"invocationNum"`
+			}
+			if err := json.Unmarshal(call.Input, &in); err != nil || in.ID == "" || len(call.Chain) == 0 {
+				t.Fatalf("%s: invalid conversation input %s (%v)", event, call.Input, err)
+			}
+			if pid == 0 {
+				pid = call.Chain[0].PID
+			}
+			if call.Chain[0].PID != pid {
+				t.Fatalf("%s parent %d, want unchanged TUI PID %d", event, call.Chain[0].PID, pid)
+			}
+			if event == "SessionStart" {
+				conversation = in.ID
+				if seen[conversation] {
+					t.Fatalf("%s reused conversation %s", command, conversation)
+				}
+				seen[conversation] = true
+			}
+			if in.ID != conversation || event == "PreInvocation" && (in.Invocation == nil || *in.Invocation != 0) {
+				t.Fatalf("%s: unexpected conversation input %s", event, call.Input)
+			}
+			t.Logf("%s: %s with conversation %s, TUI PID %d", command, event, conversation, pid)
+		}
+	}
+}
+
 func TestRealAgyG1Startup(t *testing.T) {
 	if realAgentNamespace(t, "agy") {
 		return
