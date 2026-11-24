@@ -46,8 +46,11 @@ filter row.
       would hide (§3, page filter).
     - Each element's head gains a quiet **Show in context**, which switches to All with that element
       at the same height.
-    - The top edge reads "Loading earlier messages…" while a page loads, and "Chat with ‹name›
-      turned on 13:58" at the start.
+    - With chat on, the first transcript page shows only "Loading chat…" until it arrives, in
+      every filter. The Chat top edge reads "Loading earlier messages…" while a `before` page
+      loads, and "Chat with ‹name› turned on 13:58" at the start ("Start of chat" if the time
+      is unknown). In Chat, `chatEarlier:false` or `fromStart` marks the start of history. A
+      missing transcript uses the retained history's own paging state.
   - **Log:** the raw transcript. A2b and A2c are not applied: `noclip msg` calls show as Bash
     steps with their output, a tagged reply is plain prose, and pending cards are hidden.
 - **The filter row:**
@@ -376,7 +379,8 @@ message sits in its slot.
 | Chat | "Chat" chosen; non-chat elements hidden; Show in context on each element; Send goes to chat |
 | Log | "Log" chosen; raw calls; Send types into the terminal; an 18 px unread count after "Chat" when an agent message arrives |
 | Screen view | not rendered |
-| Loading a filtered page | the transcript's edge row "Loading earlier messages…" with a 14 px spinner |
+| Loading the first page | the transcript's edge row "Loading chat…" with a 14 px spinner |
+| Loading a `before` page in Chat | the transcript's edge row "Loading earlier messages…" with a 14 px spinner |
 
 ## 3. Data the UI needs
 

@@ -846,11 +846,18 @@ which the hub passes to `transcript.read` and `transcript.watch` with `budget:{b
     call when reading earlier pages; the client keeps it to join once the call arrives.
   - results holding an owner id, keeping `callId`, `status` and `channel`, with no text, `more` or
     diffs.
-- **Scanning:** the coordinator scans exactly as for an unfiltered read, with a raw scan cap of
-  16 MiB per call in both directions.
+- **Scanning:** the coordinator applies the same row parsing and a raw scan cap of 16 MiB per call
+  in both directions. A filtered tail read stops at the first row boundary at or beyond 2 MiB once
+  it has a call and its owner-tagged result in the page. The search continues up to the ordinary
+  cap if it has yet to find such a pair. Explicit `before` reads keep the ordinary cap.
 - **Paging:** `start`, `cursor`, `fromStart` and `more` keep their unfiltered meaning, byte positions
   of the scanned range, so cursors work under either filter; the reply echoes `filter`. An empty page
   is valid when the scan cap is hit; `more` or `fromStart:false` tells the client to keep going.
+- **Start of chat:** a chat-filtered `conv.page` may include `chatEarlier:false` when the hub can
+  rule out owner-thread messages and their call slots before `start`. This fact applies to that
+  start and stream generation. An unresolved conversation owner or a potentially relevant message
+  without a reliable byte position leaves the field absent. Reading to `fromStart` also proves
+  there is no earlier transcript history. Missing streams continue to use `chat.history` paging.
 - **The client cache:** it records each covered range with its filter. A range covered only under
   `chat` is a hole for All and Log, filled with unfiltered `before` or `since` reads when needed. All
   and Log are client-side views of unfiltered pages.
