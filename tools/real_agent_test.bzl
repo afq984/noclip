@@ -23,7 +23,7 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
     if agy:
         data.append("@agy_cli_linux_amd64//:antigravity")
         env["NOCLIP_AGY_BIN"] = "$(rootpath @agy_cli_linux_amd64//:antigravity)"
-    if (not codex and not agy) or cli_probes or mixed_channel:
+    if (not codex and (not agy or channel)) or cli_probes or mixed_channel:
         data.append("@claude_code_linux_amd64//:claude")
         env["NOCLIP_CLAUDE_BIN"] = "$(rootpath @claude_code_linux_amd64//:claude)"
     if mixed_channel:
@@ -37,8 +37,10 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
                (["real_agent_mixed_channel_test.go"] if mixed_channel else []) +
                (["real_agent_exact_asks_test.go"] if exact_asks else []) +
                (["real_agent_chat_test.go", "real_agent_chat_limit_test.go"] if owner_chat else []) +
-               (["real_agent_agy_spike_test.go", "real_agent_probe_fixture_test.go"] if agy else []) +
-               (["real_agent_probe_fixture_test.go", "real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
+               (["real_agent_probe_fixture_test.go"] if cli_probes or agy else []) +
+               (["real_agent_agy_spike_test.go"] if agy else []) +
+               (["real_agent_agy_channel_test.go"] if agy and channel else []) +
+               (["real_agent_codex_probe_test.go", "real_agent_claude_probe_test.go", "real_agent_context_probe_test.go", "real_agent_daemon_probe_test.go"] if cli_probes else []),
         embed = [":noclip_lib"],
         args = ["-test.run=" + test_pattern, "-test.v"],
         data = data,

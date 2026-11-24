@@ -214,8 +214,13 @@ type agyFixture struct {
 func newAgy(t *testing.T, setup bool, reply func(int, agyRequest) agyReply) *agyFixture {
 	t.Helper()
 	m := testherdr.New(t)
+	return newAgyIn(t, m, m.Home+"/project", setup, reply)
+}
+
+func newAgyIn(t *testing.T, m *testherdr.Machine, project string, setup bool, reply func(int, agyRequest) agyReply) *agyFixture {
+	t.Helper()
 	f := &agyFixture{
-		Machine: m, project: m.Home + "/project", config: m.Home + "/.gemini/config",
+		Machine: m, project: project, config: m.Home + "/.gemini/config",
 		data: m.Home + "/.gemini/antigravity-cli", hookLog: v2Evidence(t, "hooks.jsonl"),
 	}
 	write(t, f.project+"/README.txt", []byte("A temporary Antigravity test project.\n"), 0600)

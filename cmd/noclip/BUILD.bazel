@@ -14,6 +14,7 @@
 # gazelle:exclude real_agent_daemon_probe_test.go
 # gazelle:exclude real_agent_mixed_channel_test.go
 # gazelle:exclude real_agent_agy_spike_test.go
+# gazelle:exclude real_agent_agy_channel_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
 
@@ -111,6 +112,14 @@ real_agent_test(
     agy = True,
     manual = True,
     test_pattern = "^TestRealAgyG",
+)
+
+real_agent_test(
+    name = "real_agent_agy_channel_test",
+    agy = True,
+    channel = True,
+    manual = True,
+    test_pattern = "^TestRealAgyY",
 )
 
 go_test(

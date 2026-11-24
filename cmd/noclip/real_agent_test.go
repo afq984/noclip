@@ -80,13 +80,13 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	type binding struct{ key, path string }
 	binaries := []binding{{"NOCLIP_HERDR_BIN", "/opt/herdr"}, {"NOCLIP_BIN", "/opt/noclip"}}
 	switch agent {
-	case "agy":
+	case "agy", "agy-channel":
 		binaries = append(binaries, binding{"NOCLIP_AGY_BIN", "/opt/agy"})
 	case "claude", "codex", "both":
 	default:
 		t.Fatalf("unknown real agent %q", agent)
 	}
-	if agent == "claude" || agent == "both" {
+	if agent == "claude" || agent == "both" || agent == "agy-channel" {
 		binaries = append(binaries, binding{"NOCLIP_CLAUDE_BIN", "/opt/claude"})
 	}
 	if agent == "both" {
@@ -125,7 +125,7 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 	}
 	timeout := "90s"
 	capTime := 100 * time.Second
-	if agent == "both" || agent == "agy" {
+	if agent == "both" || agent == "agy" || agent == "agy-channel" {
 		timeout = "120s"
 		capTime = 130 * time.Second
 	}
