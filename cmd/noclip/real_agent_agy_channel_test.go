@@ -377,6 +377,8 @@ func TestRealAgyY5HubRestart(t *testing.T) {
 	f.queue(t, planner)
 	f.stopHub(t, false)
 	f.startHub(t, false)
+	p := f.phone(t)
+	p.until(t, func() bool { return p.agents[f.builderAddress()].Kind == "agy" })
 	f.prompt(t, "Read after the hub restart")
 	reqs := f.waitRequests(t, 2)
 	f.screen(t, "restarted", agyReplyText)
@@ -427,9 +429,10 @@ func TestRealAgyY6Sandbox(t *testing.T) {
 			phone.until(t, func() bool { return phone.agents[pane].AgyMode != "" && phone.agents[pane].Chat != nil })
 			agent := phone.agents[pane]
 			f.prompt(t, "Check whether the sandbox hides the fixture socket")
-			if realAwait(2*time.Second, func() bool { return agyPermissionScreen(realScreen(f.builder)) }) {
-				v2Keys(t, f.builder, "Enter")
-			}
+			realWait(t, "Antigravity sandbox command permission", func() bool {
+				return agyPermissionScreen(realScreen(f.builder))
+			})
+			v2Keys(t, f.builder, "Enter")
 			f.waitRequests(t, 2)
 			call := f.waitCalls(t, "PreInvocation", 1)[0]
 			if len(call.Chain) == 0 || call.Chain[0].PID != pid {
