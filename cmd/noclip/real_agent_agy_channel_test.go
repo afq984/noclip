@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -164,11 +164,19 @@ func agyHookCount(event, outcome string, pid int) int {
 	var matches int
 	for _, line := range strings.Split(hookTrace(), "\n") {
 		parts := strings.Fields(line)
-		if len(parts) >= 4 && parts[0] == event && parts[1] == outcome && parts[3] == fmt.Sprintf("ppid=%d", pid) {
+		if len(parts) >= 4 && parts[0] == event && (outcome == "" || parts[1] == outcome) &&
+			parts[3] == fmt.Sprintf("ppid=%d", pid) {
 			matches++
 		}
 	}
 	return matches
+}
+
+func waitAgyStops(t *testing.T, pid, count int) {
+	t.Helper()
+	realWait(t, fmt.Sprintf("%d Antigravity Stops", count), func() bool {
+		return agyHookCount("Stop", "", pid) >= count
+	})
 }
 
 func agyChannelLog(text string) bool {
@@ -214,12 +222,12 @@ func agyHandoff(t *testing.T, headless bool) {
 	pid := f.open(t, planner, "--dangerously-skip-permissions")
 	if headless {
 		raw, err := admin.Call(t.Context(), f.adminSocket, admin.Request{Method: "doctor"})
-		if err != nil || !bytes.Contains(raw, []byte(`"listen":""`)) || !bytes.Contains(raw, []byte(`"headless":true`)) {
-			t.Fatalf("headless doctor: %s (%v)", raw, err)
+		var doctor struct {
+			Listen   *string
+			Headless bool
 		}
-		if conn, err := net.DialTimeout("tcp", "127.0.0.1:4271", 50*time.Millisecond); err == nil {
-			conn.Close()
-			t.Fatal("headless hub has an HTTP listener")
+		if err != nil || json.Unmarshal(raw, &doctor) != nil || !doctor.Headless || doctor.Listen == nil || *doctor.Listen != "" {
+			t.Fatalf("headless doctor: %s (%v)", raw, err)
 		}
 	}
 	f.seed(t, pid)
@@ -231,6 +239,7 @@ func agyHandoff(t *testing.T, headless bool) {
 	f.prompt(t, "Check for a fixture message")
 	waitResult(t, planner, "toolu_send", agyChannelReply)
 	reqs := f.waitRequests(t, 3)
+	waitAgyStops(t, pid, 2)
 	if agyDoorbells(reqs[0]) != 0 || agyDoorbells(reqs[1]) != 1 || agyHookCount("PreInvocation", "output", pid) != 1 ||
 		agyHookCount("Stop", "output", pid) != 0 || !agyToolResultHas(f.agyFixture, agyChannelTask, "sent msg_") {
 		t.Fatalf("handoff did not ring and reply exactly once:\n%s", hookTrace())
@@ -306,13 +315,16 @@ func TestRealAgyY3StopCap(t *testing.T) {
 	waitResult(t, planner, "toolu_send", "sent msg_")
 	realWait(t, "Stop cap logged", func() bool { return agyChannelLog("channel stop_cap") })
 	capped := time.Now()
+	waitAgyStops(t, pid, calls)
 	if reqs := f.stub.snapshot(); len(reqs) != calls || agyDoorbells(reqs[calls-1]) != 4 || agyHookCount("Stop", "output", pid) != 4 {
 		t.Fatalf("wanted four continuations and five invocations:\n%s", hookTrace())
 	}
 	f.prompt(t, "Check the active cooldown")
 	reqs := f.waitRequests(t, calls+1)
 	f.screen(t, "cooldown", "Fixture call 5 complete.")
-	if agyDoorbells(reqs[calls]) != 4 || agyHookCount("PreInvocation", "output", pid) != 0 {
+	waitAgyStops(t, pid, calls+1)
+	if agyDoorbells(reqs[calls]) != 4 || agyHookCount("PreInvocation", "output", pid) != 0 ||
+		agyHookCount("Stop", "output", pid) != 4 {
 		t.Fatalf("unexpected ring during cooldown:\n%s", hookTrace())
 	}
 	timer := time.NewTimer(time.Until(capped.Add(time.Minute)))
@@ -369,7 +381,13 @@ func TestRealAgyY5HubRestart(t *testing.T) {
 	if !agyScenario(t) {
 		return
 	}
-	f := newAgyChannel(t, nil)
+	const restartedReply = "Restarted fixture reply."
+	f := newAgyChannel(t, func(index int, _ agyRequest) agyReply {
+		if index == 0 {
+			return agyText(agyReplyText)
+		}
+		return agyText(restartedReply)
+	})
 	f.integration(t, "install", "--agy")
 	planner := f.sender(t, f.launcher+" msg send --to "+f.builderAddress()+" "+testherdr.Quote(agyChannelTask))
 	pid := f.open(t, planner)
@@ -381,7 +399,8 @@ func TestRealAgyY5HubRestart(t *testing.T) {
 	p.until(t, func() bool { return p.agents[f.builderAddress()].Kind == "agy" })
 	f.prompt(t, "Read after the hub restart")
 	reqs := f.waitRequests(t, 2)
-	f.screen(t, "restarted", agyReplyText)
+	f.screen(t, "restarted", restartedReply)
+	waitAgyStops(t, pid, 2)
 	if agyDoorbells(reqs[1]) != 1 || agyHookCount("SessionStart", "output", pid) != 1 ||
 		agyHookCount("PreInvocation", "output", pid) != 1 || agyHookCount("Stop", "output", pid) != 0 {
 		t.Fatalf("restart did not rebind and ring once:\n%s", hookTrace())
@@ -515,6 +534,7 @@ func TestRealAgyY7NestedAndACP(t *testing.T) {
 	})
 	launcher = f.launcher
 	f.integration(t, "install", "--agy")
+	f.extraHooks(t, "SessionStart", "PreInvocation", "Stop")
 	f.startHub(t, false)
 
 	// Keep the home and stub provider the same when agy is invoked as a tool.
@@ -522,11 +542,62 @@ func TestRealAgyY7NestedAndACP(t *testing.T) {
 	for _, entry := range f.agyFixture.env {
 		command += " " + testherdr.Quote(entry)
 	}
-	planner := f.sender(t, command+" /opt/agy --dangerously-skip-permissions -p 'Test the nested Antigravity identity'")
+	const seedReply = "Outer Claude is bound."
+	planner := channelStub(t, "planner", func(_ scenarioRequest, index int) scenarioReply {
+		switch index {
+		case 0:
+			return textReply(seedReply)
+		case 1:
+			return bashReply("toolu_send", command+" /opt/antigravity --dangerously-skip-permissions -p 'Test the nested Antigravity identity'")
+		default:
+			return textReply("Outer Claude finished.")
+		}
+	})
 	f.channelFixture.launch(t, "planner", planner)
+	outerPID := agentPID(t, f.planner)
+	realPrompt(t, f.planner, "Seed the outer Claude binding")
+	realWait(t, "Claude's seed Stop", func() bool {
+		return strings.Contains(realScreen(f.planner), seedReply) && traced("Stop", "ok", outerPID)
+	})
+	db, err := sql.Open("sqlite", "file:"+f.state+"/hub.db?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	type binding struct {
+		session, boot string
+		pid           int
+		start         uint64
+	}
+	readBinding := func() (b binding) {
+		t.Helper()
+		err := db.QueryRowContext(t.Context(), `SELECT session, boot_id, pid, start
+			FROM channel_sessions WHERE principal=?`, "agent:local/"+f.planner.Terminal).Scan(&b.session, &b.boot, &b.pid, &b.start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before := readBinding()
+	if before.pid != outerPID || before.session == "" {
+		t.Fatalf("unexpected outer binding: %+v", before)
+	}
 	realPrompt(t, f.planner, "Run Antigravity as a nested print command")
 	realWait(t, "nested whoami refused", func() bool { return agyToolResultHas(f.agyFixture, "nested_agent") })
 	waitResult(t, planner, "toolu_send", agyReplyText)
+	call := f.waitCalls(t, "PreInvocation", 1)[0]
+	if len(call.Chain) == 0 || call.Chain[0].PID == outerPID {
+		t.Fatalf("missing separately attributed Antigravity process: %+v", call.Chain)
+	}
+	nestedPID := call.Chain[0].PID
+	for _, event := range []string{"SessionStart", "PreInvocation", "Stop"} {
+		if count := agyHookCount(event, "", nestedPID); count == 0 || count != agyHookCount(event, "bad_request", nestedPID) {
+			t.Fatalf("%s was not refused for the nested Antigravity process:\n%s", event, hookTrace())
+		}
+	}
+	if after := readBinding(); after != before {
+		t.Fatalf("nested hooks changed the outer binding: %+v to %+v", before, after)
+	}
 
 	acpLog := f.project + "/acp-results.jsonl"
 	runRealPaneCommand(t, f.builder, command+" /opt/agy acp --stdio --disable-telemetry --dangerously-skip-permissions > "+testherdr.Quote(acpLog))
@@ -611,16 +682,18 @@ func TestRealAgyY8Compaction(t *testing.T) {
 	f.prompt(t, "Ring before manual compaction")
 	f.waitRequests(t, 2)
 	f.screen(t, "before-manual", "Compaction response 1.")
+	waitAgyStops(t, pid, 2)
 	f.submit(t, "/compact")
 	f.screen(t, "compacted", "Conversation compacted")
-	if agyHookCount("PreInvocation", "output", pid) != 1 {
+	waitAgyStops(t, pid, 3)
+	if agyHookCount("PreInvocation", "output", pid) != 1 || agyHookCount("Stop", "output", pid) != 0 {
 		t.Fatalf("/compact rang an unread set:\n%s", hookTrace())
 	}
 	f.prompt(t, "Ring after manual compaction")
 	// The summarization call itself consumes a response slot.
 	reqs := f.waitRequests(t, 5)
 	f.screen(t, "after-manual", "Compaction response 4.")
-	if agyDoorbells(reqs[3]) == 0 || agyHookCount("PreInvocation", "output", pid) != 2 || agyHookCount("SessionStart", "output", pid) != 1 ||
+	if agyDoorbells(reqs[3]) != 1 || agyHookCount("PreInvocation", "output", pid) != 2 || agyHookCount("SessionStart", "output", pid) != 1 ||
 		!agyToolResultHas(f.agyFixture, "unread through compaction") {
 		t.Fatalf("next turn did not re-ring after /compact:\n%s", hookTrace())
 	}

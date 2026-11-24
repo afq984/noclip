@@ -111,6 +111,9 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 			t.Fatal(err)
 		}
 		args = append(args, "--ro-bind", path, item.path)
+		if agent == "agy-channel" && item.key == "NOCLIP_AGY_BIN" {
+			args = append(args, "--ro-bind", path, "/opt/antigravity")
+		}
 		env = append(env, item.key+"="+item.path)
 	}
 	pattern := strings.Split(t.Name(), "/")
