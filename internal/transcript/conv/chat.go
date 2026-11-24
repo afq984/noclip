@@ -49,6 +49,21 @@ func countSlots(events []transcript.Event) int {
 	return n
 }
 
+// Filtered calls and results can cross a page boundary. Wait for a pair
+// before shortening the tail read so the first page can render chat.
+func hasOwnerSlot(events []transcript.Event) bool {
+	calls := map[string]bool{}
+	for _, e := range events {
+		if e.Call != nil && e.Call.Channel != nil {
+			calls[e.Call.CallID] = true
+		}
+		if e.Result != nil && e.Result.Channel != nil && calls[e.Result.CallID] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s Service) LastText(body string) (string, error) {
 	r, err := s.open()
 	if err != nil {

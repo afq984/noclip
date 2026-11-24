@@ -158,6 +158,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
 	}
 	pos, turns := end, 0
+	chatLimit := int64(jsonl.RawBudget)
 	agents := s.agents()
 	for pos > 0 {
 		row, ok, e := r.Prev(pos)
@@ -168,6 +169,15 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 			break
 		}
 		events := s.filteredRow(row, r.Gen, agents, b.Filter)
+		if b.Filter == "chat" && len(events) == 0 {
+			pos = row.Off
+			out.Start.Off = pos
+			out.FromStart = pos == 0
+			if end-pos >= chatLimit {
+				break
+			}
+			continue
+		}
 		candidate := out
 		candidate.Events = append(append([]transcript.Event{}, events...), out.Events...)
 		candidate.Start.Off = row.Off
@@ -188,7 +198,10 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 				turns++
 			}
 		}
-		if turns >= b.Turns || replyBytes(out) >= b.Bytes || b.Filter == "chat" && (end-pos >= jsonl.RawBudget || countSlots(out.Events) >= b.Slots) {
+		if anchor && b.Filter == "chat" && chatLimit == jsonl.RawBudget && hasOwnerSlot(out.Events) {
+			chatLimit = 2 << 20
+		}
+		if turns >= b.Turns || replyBytes(out) >= b.Bytes || b.Filter == "chat" && (end-pos >= chatLimit || countSlots(out.Events) >= b.Slots) {
 			break
 		}
 	}
