@@ -95,6 +95,28 @@ test("sheets without a chat title retain their close button layout", async ({
   await expect(healthSheet).toHaveCount(0);
 });
 
+test("Show in context is quiet and leaves the message head height unchanged", async ({
+  newPage,
+}) => {
+  const page = await newPage({
+    viewport: { width: 360, height: 800 },
+    hasTouch: true,
+  });
+  await open(page);
+  const head = page.getByTestId("chat-reply");
+  await expect(head).toBeVisible();
+  const target = head.getByTestId("chat-context");
+  await expect(target).toHaveCount(0);
+  const height = (await head.boundingBox())!.height;
+
+  await page.getByTestId("filter-chat").click();
+  await expect(target).toBeVisible();
+  await expect(target).toHaveCSS("border-width", "0px");
+  await expect(target).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await head.boundingBox())!.height).toBe(height);
+});
+
 test("chat occupies transcript slots and the filter routes the same draft", async ({
   page,
 }) => {

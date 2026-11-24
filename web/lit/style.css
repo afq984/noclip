@@ -2620,12 +2620,30 @@ details > summary.step + .step-body {
 }
 /* Chat filter: "Show in context" sits at the right of each message's head row (44 px target, no extra height) */
 .chat-head .ctx {
+  position: relative;
+  isolation: isolate;
   flex: none;
   min-height: var(--target);
   margin: -12px calc(-1 * var(--space-2)) -12px 0;
   padding: 0 var(--space-2);
+  border: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+}
+.chat-head .ctx:hover {
+  background: transparent;
+}
+/* Keep the highlight inside the bubble while leaving the full hit target. */
+.chat-head .ctx:is(:hover, :active)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4px 0;
+  border-radius: inherit;
+  background: var(--bg-hover);
+}
+.chat-head .ctx:focus-visible {
+  outline-offset: -5px;
 }
 .chat-head .chat-time + .ctx {
   margin-left: var(--space-1);
@@ -2660,12 +2678,6 @@ hub-chat-message {
 .chat-head > span:not(.chat-state, .chat-question-mark) {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.chat-head .ctx {
-  color: var(--text-muted);
-}
-.chat-head .ctx:hover {
-  color: var(--text);
 }
 .chat-head .chat-state + .ctx {
   margin-left: var(--space-1);

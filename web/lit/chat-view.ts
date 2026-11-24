@@ -370,7 +370,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                 >`
               : html`<time class="chat-time">${time(m.createdAt)}</time>`
           }
-          ${this.model.chat.filter === "chat" && this.event ? html`<button class="ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
+          ${this.model.chat.filter === "chat" && this.event ? html`<button class="btn btn-quiet ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
         </div>
         <div class=${open ? "prose ask-q" : "prose"}>
           ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""))}
