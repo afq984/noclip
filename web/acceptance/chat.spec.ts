@@ -49,6 +49,52 @@ test("the chat switch shows the reported state after five seconds without an upd
   await expect(toggle).toHaveAttribute("aria-disabled", "false");
 });
 
+for (const width of [360, 1280]) {
+  test(`the close button shares the chat sheet title row at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Conversation" });
+    await expect(sheet).toBeVisible();
+    const distance = await sheet.evaluate((element) => {
+      const center = (selector: string) => {
+        const box = element.querySelector(selector)!.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      return Math.abs(center(".sheet-close") - center(".chat-sheet-head"));
+    });
+    expect(distance).toBeLessThanOrEqual(2);
+    await sheet.getByRole("button", { name: "Close dialog" }).click();
+    await expect(sheet).toHaveCount(0);
+  });
+}
+
+test("sheets without a chat title retain their close button layout", async ({
+  page,
+}) => {
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const oldSheet = page.getByRole("dialog", { name: "Conversation" });
+  const oldClose = oldSheet.getByRole("button", { name: "Close dialog" });
+  await expect(oldSheet.locator(".chat-sheet-head")).toHaveCount(0);
+  await expect(oldClose).toHaveCSS("float", "right");
+  await expect(oldClose).toHaveCSS("position", "static");
+  await oldClose.click();
+
+  await page.goto("/?mock=1");
+  await page.getByRole("button", { name: /^Connection: .*Details$/ }).click();
+  const healthSheet = page.getByRole("dialog", { name: "Connection details" });
+  const healthClose = healthSheet.getByRole("button", { name: "Close dialog" });
+  await expect(healthSheet.locator(".chat-sheet-head")).toHaveCount(0);
+  await expect(healthClose).toHaveCSS("float", "right");
+  await expect(healthClose).toHaveCSS("position", "static");
+  await healthClose.click();
+  await expect(healthSheet).toHaveCount(0);
+});
+
 test("chat occupies transcript slots and the filter routes the same draft", async ({
   page,
 }) => {

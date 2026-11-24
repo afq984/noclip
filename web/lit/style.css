@@ -2758,6 +2758,7 @@ hub-chat-message {
   height: 20px;
 }
 .chat-sheet:has(.chat-sheet-head) .sheet-close {
+  position: absolute;
   top: 4px;
   right: 16px;
 }
