@@ -770,7 +770,7 @@ the hub-side history listing (§11).
 
 | Chat element | Slot | Ids come from |
 |---|---|---|
-| Agent → owner | the agent's `noclip msg send --to owner`, `reply` or `ask` call | its result |
+| Agent → owner | the `send`, `reply` or `ask` call when paired, otherwise the transcript's complete end at send time | its result or the owner-thread record |
 | Owner → agent | the `noclip msg inbox`, `show` or `wait` call that read it; several per slot, in order | its result |
 | Reply | the turn's final assistant `text`, when the turn read owner messages without answering them | the hub's auto-reply record (below) |
 
@@ -788,6 +788,18 @@ the hub-side history listing (§11).
   - `refused` comes from a v1 `code: message` line or a JSON `{"err":{"code"}}`.
 - Claude Bash `tool_result`s and Codex `CommandExecution` items are handled alike. The client pairs a
   result with its call by `callId`, and uses a result's ids only when that call has `channel`.
+
+**Explicit agent sends.** Embedded Codex 0.167.0 exposes the tool-call row before execution [m].
+Claude Code 2.1.330 can start a command while that row is still buffered [m]. For an attributed
+owner send, reply or question, the coordinator samples the current transcript with a bounded tail
+read, allowing Claude a short window to flush its row. The hub records the final complete byte
+as a placement in the same transaction as the message and keeps it on retries. The exact
+call/result pair still wins when present. Each stored id renders at most once, including when a
+wrapped or quiet command has no usable transcript tags. Both All and Chat use these placements.
+- Older explicit messages and sends with a known conversation but an unavailable byte position use
+  their creation time within the page's transcript time bounds. They are joined only to that
+  conversation and never replace an exact pair. With missing or irregular timestamps, approximate
+  placement can move as older transcript pages arrive. No transcript or database backfill is needed.
 
 **Reply tagging** reuses v1's auto-reply path: `Channel.AutoReply`, run by the Stop handler before
 the doorbell, posting the Stop input's `last_assistant_message` (V1 for Codex) sanitized and cut at
