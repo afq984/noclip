@@ -13,7 +13,6 @@ export function blocks(
   model: HubStore,
   chat?: ChatSlots,
 ) {
-  const chatOnly = model.chat.filter === "chat";
   const replaces = (event: TranscriptEvent) =>
     !!(
       chat?.cards.has(event.id) ||
@@ -25,9 +24,7 @@ export function blocks(
           );
         })())
     );
-  events = events.filter(
-    (e) => !chat?.skipped.has(e.id) && (!chatOnly || chat?.cards.has(e.id)),
-  );
+  events = events.filter((e) => !chat?.skipped.has(e.id));
   return repeat(
     groupEvents(events, replaces),
     (chunk) => chunk[0]!.id,
@@ -37,7 +34,7 @@ export function blocks(
       if (cards?.length) {
         const result = chat?.result.get(first.id);
         return html`${cards.map((id) => chatBlock(id, first.id, model))}
-        ${!chatOnly && first.kind === "call" && result ? messageRow(first, result, model) : null}`;
+        ${first.kind === "call" && result ? messageRow(first, result, model) : null}`;
       }
       if (first.kind === "call") {
         const result = chat?.result.get(first.id);

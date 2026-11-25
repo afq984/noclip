@@ -1,4 +1,4 @@
-import type { ChatFilter } from "../shared/chat.ts";
+import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
 import {
   attachmentTray,
   attachButton,
@@ -202,9 +202,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     }
     this.hub.keypress(key, "keys", key === "ctrl+c" ? "^C" : label);
   }
-  private chooseFilter(filter: ChatFilter, event?: string) {
+  private chooseFilter(filter: ChatFilter, slot?: ChatSlot) {
     const transcript = this.querySelector<HubTranscript>("hub-transcript");
-    transcript?.switchFilter(filter, event);
+    transcript?.switchFilter(filter, slot);
   }
   private dragEnter(event: DragEvent) {
     if (
@@ -421,7 +421,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (this.dragFiles) event.preventDefault();
       }}
       @drop=${this.drop}
-      @chat-context=${(event: CustomEvent<string>) => this.chooseFilter("all", event.detail)}
+      @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
       @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
     >
       <header class="conv-header">

@@ -33,7 +33,6 @@ type AgentInfo struct {
 	Desc    string `json:"desc,omitempty"`
 }
 type Reply struct {
-	Filter         string               `json:"filter,omitempty"`
 	Stream         Stream               `json:"stream"`
 	Liveness       Liveness             `json:"liveness"`
 	Events         []transcript.Event   `json:"events"`
@@ -47,9 +46,7 @@ type Reply struct {
 	ChatTimes      *[2]int64            `json:"chatTimes,omitempty"`
 }
 type Budget struct {
-	Bytes  int    `json:"bytes"`
-	Slots  int    `json:"slots,omitempty"`
-	Filter string `json:"-"`
+	Bytes int `json:"bytes"`
 	// EnvelopeBytes is set by the hub from its actual JSON routing fields.
 	EnvelopeBytes int `json:"envelopeBytes,omitempty"`
 	Turns         int `json:"turns"`
@@ -62,9 +59,6 @@ func (b Budget) defaults() Budget {
 	}
 	if b.Bytes <= 0 || b.Bytes > (64<<10)-b.EnvelopeBytes {
 		b.Bytes = (64 << 10) - b.EnvelopeBytes
-	}
-	if b.Slots <= 0 {
-		b.Slots = 50
 	}
 	if b.Turns <= 0 {
 		b.Turns = 3
@@ -151,7 +145,6 @@ func (s Service) Before(p transcript.Pos, b Budget) (Reply, error) {
 func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Reply, error) {
 	b = b.defaults()
 	out := s.base(r)
-	out.Filter = b.Filter
 	out.Cursor = s.cursor(r, end)
 	out.Start.Off = end
 	out.FromStart = end == 0
@@ -162,7 +155,6 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
 	}
 	pos, turns := end, 0
-	chatLimit := int64(jsonl.RawBudget)
 	agents := s.agents()
 	for pos > 0 {
 		row, ok, e := r.Prev(pos)
@@ -172,25 +164,16 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		if !ok {
 			break
 		}
-		events := s.filteredRow(row, r.Gen, agents, b.Filter)
-		if b.Filter == "chat" && len(events) == 0 {
-			pos = row.Off
-			out.Start.Off = pos
-			out.FromStart = pos == 0
-			if end-pos >= chatLimit {
-				break
-			}
-			continue
-		}
+		events := s.pageRow(row, r.Gen, agents)
 		candidate := out
 		candidate.Events = append(append([]transcript.Event{}, events...), out.Events...)
 		candidate.Start.Off = row.Off
 		candidate.FromStart = row.Off == 0
 		candidate.Agents = pageAgents(agents, candidate.Events)
-		if (replyBytes(candidate) > b.Bytes || b.Filter == "chat" && countSlots(candidate.Events) > b.Slots) && pos != end {
+		if replyBytes(candidate) > b.Bytes && pos != end {
 			break
 		}
-		if b.Filter != "chat" && replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
+		if replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
 			events = s.smallRow(row, r.Gen)
 			candidate.Events = events
 			candidate.Agents = pageAgents(agents, events)
@@ -202,17 +185,14 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 				turns++
 			}
 		}
-		if anchor && b.Filter == "chat" && chatLimit == jsonl.RawBudget && hasOwnerSlot(out.Events) {
-			chatLimit = 2 << 20
-		}
-		if turns >= b.Turns || replyBytes(out) >= b.Bytes || b.Filter == "chat" && (end-pos >= chatLimit || countSlots(out.Events) >= b.Slots) {
+		if turns >= b.Turns || replyBytes(out) >= b.Bytes {
 			break
 		}
 	}
 	out.Reset = nil
 	out.PreviousPrompt = ""
 	setChatTimes(r, &out, b)
-	if anchor && turns == 0 && b.Filter != "chat" {
+	if anchor && turns == 0 {
 		var err error
 		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
 		return out, err
@@ -254,7 +234,6 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	r, e := s.open()
 	if os.IsNotExist(e) {
 		out := s.Empty(c)
-		out.Filter = b.Filter
 		return out, nil
 	}
 	if e != nil {
@@ -262,7 +241,6 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	}
 	defer r.Close()
 	out := s.base(r)
-	out.Filter = b.Filter
 	pv, rv := s.versions()
 	reason := ""
 	switch {
@@ -300,22 +278,22 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 		if !ok {
 			break
 		}
-		events := s.filteredRow(row, r.Gen, agents, b.Filter)
+		events := s.pageRow(row, r.Gen, agents)
 		candidate := out
 		candidate.Events = append(append([]transcript.Event{}, out.Events...), events...)
 		candidate.Cursor = s.cursor(r, row.Next)
 		candidate.More = row.Next < r.End
 		candidate.Agents = pageAgents(agents, candidate.Events)
-		if (replyBytes(candidate) > b.Bytes || b.Filter == "chat" && countSlots(candidate.Events) > b.Slots) && off != c.Off {
+		if replyBytes(candidate) > b.Bytes && off != c.Off {
 			break
 		}
-		if b.Filter != "chat" && replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
+		if replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
 			candidate.Events = s.smallRow(row, r.Gen)
 			candidate.Agents = pageAgents(agents, candidate.Events)
 		}
 		out = candidate
 		off = row.Next
-		if replyBytes(out) >= b.Bytes || off-c.Off >= jsonl.RawBudget || b.Filter == "chat" && countSlots(out.Events) >= b.Slots {
+		if replyBytes(out) >= b.Bytes || off-c.Off >= jsonl.RawBudget {
 			break
 		}
 	}

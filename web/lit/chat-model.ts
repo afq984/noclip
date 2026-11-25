@@ -4,6 +4,7 @@ import type {
   ChatFilter,
   ChatMessage,
   ChatRequest,
+  ChatSlot,
 } from "../shared/chat.ts";
 import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
@@ -45,6 +46,11 @@ interface HeldChat {
 export const holdMillis = 30 * 60_000;
 
 type RequestReply = Extract<HubMessage, { re?: string }>;
+function chatOrder(a: ChatMessage, b: ChatMessage) {
+  return (
+    a.createdAt - b.createdAt || (a.thread === b.thread ? a.seq - b.seq : 0)
+  );
+}
 const limits: AttachLimits = {
   imageBytes: 10 << 20,
   textBytes: 1 << 20,
@@ -66,13 +72,13 @@ export class ChatModel {
   private fetches = new Signal.State(new Set<string>());
   private requests = new Map<string, (reply?: RequestReply) => void>();
   private seenUpTo = new Map<string, string>();
-  private fallback = new Signal.State<
-    Record<string, { rows: ChatMessage[]; more: boolean }>
+  private histories = new Signal.State<
+    Record<string, { ids: string[]; more: boolean }>
   >({});
   private historyLoading = new Signal.State(new Set<string>());
-  private loadingEarlier = new Signal.State(false);
+  private streamed = new Set<string>();
+  private contextSlots = new Signal.State(new Map<string, ChatSlot>());
   private lastLink = "";
-  private knownFallback = new Set<string>();
   private notices = new Signal.State<Record<string, string>>({});
   private switches = new Signal.State<
     Record<string, { target?: boolean; acknowledged?: boolean; error?: string }>
@@ -117,39 +123,37 @@ export class ChatModel {
     return this.switches.get()[this.agentID];
   }
   get history() {
-    return this.fallback.get()[this.host.draftKey]?.rows ?? [];
+    const page = this.histories.get()[this.agentID];
+    if (!page) return [];
+    const rows = this.messages;
+    const messages = new Map<string, ChatMessage>();
+    for (const id of page.ids) {
+      const row = rows.get(id);
+      if (row) messages.set(id, row);
+    }
+    const first = messages.values().next().value;
+    for (const id of this.streamed) {
+      const row = rows.get(id);
+      if (
+        row?.peer.addr === this.agentID &&
+        (!page.more || !first || chatOrder(first, row) <= 0)
+      )
+        messages.set(id, row);
+    }
+    return [...messages.values()].sort(chatOrder);
   }
   get historyMore() {
-    return this.fallback.get()[this.host.draftKey]?.more ?? false;
+    return this.histories.get()[this.agentID]?.more ?? false;
   }
-  loadingFirstPage(page: Page) {
-    if (page.liveness.state === "missing")
-      return (
-        !this.earlierLoading &&
-        this.historyLoading.get().has(this.host.draftKey)
-      );
-    const ids = [
-      ...(page.chat?.map((m) => m.msg) ?? []),
-      ...(page.chatMissing ?? []),
-    ];
-    const pending = this.fetches.get();
-    const messages = this.messages;
-    return (
-      ids.some((id) => pending.has(id)) && !ids.some((id) => messages.has(id))
-    );
+  get historyReady() {
+    return !!this.histories.get()[this.agentID];
   }
-  get earlierLoading() {
-    return this.loadingEarlier.get();
-  }
-  set earlierLoading(value: boolean) {
-    this.loadingEarlier.set(value);
+  get loadingHistory() {
+    return this.historyLoading.get().has(this.agentID);
   }
   get agentID() {
     const a = this.host.agent;
     return a ? `${a.m}/${a.term}` : "";
-  }
-  get wireFilter() {
-    return this.filter === "chat" ? "chat" : undefined;
   }
   get pendingCards() {
     const a = this.host.agent;
@@ -208,8 +212,9 @@ export class ChatModel {
     this.versions.clear();
     this.seenUpTo.clear();
     this.boundary.set(undefined);
-    this.knownFallback.clear();
-    this.fallback.set({});
+    this.histories.set({});
+    this.streamed.clear();
+    this.contextSlots.set(new Map());
     this.disconnect();
   }
   disconnect() {
@@ -235,7 +240,6 @@ export class ChatModel {
     this.requests.clear();
     this.fetches.set(new Set());
     this.seenUpTo.clear();
-    this.earlierLoading = false;
   }
   setFilter(filter: ChatFilter) {
     if (!this.on || this.filter === filter) return;
@@ -268,6 +272,7 @@ export class ChatModel {
         this.device = m.device.id;
         return false;
       case "chat.msg":
+        this.streamed.add(m.msg.msg);
         this.put([m.msg], m.version);
         if (!m.re) this.boundary.set(Math.max(m.version, this.since ?? 0));
         return true;
@@ -292,12 +297,17 @@ export class ChatModel {
   private put(msgs: ChatMessage[], version?: number) {
     const map = new Map(this.messages);
     for (const m of msgs) {
+      const incoming = version ?? m.version;
       const previous = this.versions.get(m.msg);
       // HTTP capabilities may be refreshed by a fetch. A tombstone is final.
       if (map.get(m.msg)?.deleted && !m.deleted) continue;
-      if (version !== undefined && previous !== undefined && previous > version)
+      if (
+        incoming !== undefined &&
+        previous !== undefined &&
+        previous > incoming
+      )
         continue;
-      if (version !== undefined) this.versions.set(m.msg, version);
+      if (incoming !== undefined) this.versions.set(m.msg, incoming);
       map.set(m.msg, m);
     }
     this.rows.set(map);
@@ -360,44 +370,73 @@ export class ChatModel {
     ]);
   }
   syncPage(page: Page) {
-    this.ensure([
+    const ids = [
       ...(page.chat?.map((m) => m.msg) ?? []),
       ...(page.chatMissing ?? []),
-    ]);
-    if (page.liveness.state === "missing" && this.filter === "chat")
-      void this.loadHistory(page.key);
+    ];
+    this.ensure(ids);
+    const known = new Set(ids);
+    const calls = new Map(
+      page.events.flatMap((e) =>
+        e.kind === "call" && e.channel ? [[e.callId, e.id] as const] : [],
+      ),
+    );
+    const current = this.contextSlots.get();
+    const next = new Map(current);
+    for (const e of page.events) {
+      if (e.kind !== "result" || !e.channel) continue;
+      const event = calls.get(e.callId);
+      if (!event) continue;
+      for (const row of e.channel.msgs) {
+        if (row.owner && known.has(row.msg))
+          next.set(row.msg, { key: page.key, event });
+      }
+    }
+    if (
+      [...next].some(
+        ([id, slot]) =>
+          current.get(id)?.event !== slot.event ||
+          current.get(id)?.key !== slot.key,
+      )
+    )
+      this.contextSlots.set(next);
   }
-  async loadHistory(key: string, earlier = false) {
+  contextSlot(row: ChatMessage) {
+    return this.contextSlots.get().get(row.msg) ?? row.slot;
+  }
+  async loadHistory(earlier = false) {
     const a = this.host.agent,
-      id = this.host.draftKey;
-    const current = this.fallback.get()[id];
+      id = this.agentID;
+    const current = this.histories.get()[id];
     if (
       !a ||
+      !this.host.online ||
       this.historyLoading.get().has(id) ||
-      (earlier ? !current?.more : this.knownFallback.has(id))
+      (earlier ? !current?.more : !!current)
     )
       return;
     this.historyLoading.set(new Set([...this.historyLoading.get(), id]));
-    this.earlierLoading = earlier;
-    const before = earlier ? current?.rows[0]?.msg : undefined;
+    const before = earlier ? current?.ids[0] : undefined;
     const reply = await this.request({
       t: "chat.history",
       id: this.host.id(),
       m: a.m,
       term: a.term,
-      conv: key,
       ...(before ? { before } : {}),
     });
     const loading = new Set(this.historyLoading.get());
     loading.delete(id);
     this.historyLoading.set(loading);
-    this.earlierLoading = false;
     if (reply?.t === "chat.page") {
-      this.knownFallback.add(id);
-      this.fallback.set({
-        ...this.fallback.get(),
+      this.histories.set({
+        ...this.histories.get(),
         [id]: {
-          rows: [...reply.msgs].reverse().concat(current?.rows ?? []),
+          ids: [
+            ...new Set([
+              ...reply.msgs.map((m) => m.msg).reverse(),
+              ...(current?.ids ?? []),
+            ]),
+          ],
           more: reply.more,
         },
       });

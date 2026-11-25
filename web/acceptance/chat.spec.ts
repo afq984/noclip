@@ -89,18 +89,17 @@ test("wrapped and legacy sends render once in All and Chat", async ({
     { events, rows },
   );
   const transcript = page.getByTestId("transcript");
-  for (const filter of ["all", "chat"]) {
-    await page.getByTestId(`filter-${filter}`).click();
-    const cards = transcript.getByTestId("chat-message").filter({
-      hasText: /Sent at the slot|Wrapped command chat|Legacy unplaced chat/,
-    });
-    await expect(cards).toHaveCount(3);
-    await expect(cards.nth(0)).toContainText("Sent at the slot");
-    await expect(cards.nth(0)).toHaveAttribute("data-event-id", "20:0");
-    await expect(cards.nth(1)).toContainText("Wrapped command chat");
-    await expect(cards.nth(1)).toHaveAttribute("data-event-id", "49:0");
-    await expect(cards.nth(2)).toContainText("Legacy unplaced chat");
-  }
+  const cards = transcript.getByTestId("chat-message").filter({
+    hasText: /Sent at the slot|Wrapped command chat|Legacy unplaced chat/,
+  });
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0)).toHaveAttribute("data-event-id", "20:0");
+  await expect(cards.nth(1)).toHaveAttribute("data-event-id", "49:0");
+  await expect(cards.nth(2)).toContainText("Legacy unplaced chat");
+  await page.getByTestId("filter-chat").click();
+  await expect(cards).toHaveCount(3);
+  const slotless = cards.filter({ hasText: "Legacy unplaced chat" });
+  await expect(slotless.getByTestId("chat-context")).toHaveCount(0);
   const wrappedCard = transcript.getByTestId("chat-message").filter({
     hasText: "Wrapped command chat",
   });
@@ -322,9 +321,10 @@ for (const multiSelect of [false, true]) {
     });
     await open(page);
     if (multiSelect) {
-      const { events, messages } = slotCapture.claude;
+      const { messages } = slotCapture.claude;
       const question: ChatMessage = {
         ...(messages[2] as ChatMessage),
+        msg: "msg_eeeeeeeeeeeeeeee",
         body: "Open the draft now?",
         awaitsReply: true,
         question: {
@@ -339,9 +339,8 @@ for (const multiSelect of [false, true]) {
         },
       };
       await page.evaluate(
-        ({ events, question }) =>
-          window.__mockHub!.replayChatTranscript(events, [question]),
-        { events: events as TranscriptEvent[], question },
+        (question) => window.__mockHub!.appendChat(question),
+        question,
       );
     }
     await page.getByTestId("filter-chat").click();
@@ -516,50 +515,89 @@ test("attachment controls show the tray and the keyboard-accessible viewer", asy
   await expect(chips).toHaveCount(1);
 });
 
-test("a filtered result waits for its call on an earlier page", async ({
-  page,
-}) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat-backward");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByTestId("filter-chat").click();
-  const transcript = page.getByTestId("transcript");
-  await expect(transcript.getByTestId("chat-question")).toHaveCount(0);
-  await transcript
-    .getByRole("button", { name: "Load earlier messages" })
-    .click();
-  await expect(transcript.getByTestId("chat-question")).toBeVisible();
-});
-
-test("the Chat edge shows the start when the earliest chat arrives", async ({
+test("Chat pages older history and shows the exact start edge", async ({
   page,
 }) => {
   await page.goto("/a/local/builder?mock=1&scenario=chat-earlier");
   await page.getByTestId("filter-chat").click();
   const transcript = page.getByTestId("transcript");
-  await expect(transcript.getByText("Open the draft now?")).toBeVisible();
+  const latest = transcript.getByText("Open the draft now?");
   const earliest = transcript.getByText(
     "Starting on the flaky test now. I'll report back here.",
   );
+  await expect(latest).toBeVisible();
   await expect(earliest).toHaveCount(0);
   const earlier = transcript.getByRole("button", {
     name: "Load earlier messages",
   });
   await page.evaluate(() =>
-    window.__mockHub!.holdPageReplies("conv.page", true),
+    window.__mockHub!.holdPageReplies("chat.page", true),
   );
   await earlier.click();
   await expect(transcript.getByText("Loading earlier messages…")).toBeVisible();
-  await expect(transcript.getByText("Open the draft now?")).toBeVisible();
+  await expect(latest).toBeVisible();
   await page.evaluate(() =>
-    window.__mockHub!.holdPageReplies("conv.page", false),
+    window.__mockHub!.holdPageReplies("chat.page", false),
   );
+  await expect(
+    transcript.getByText("Also check what users see when the refresh fails."),
+  ).toBeVisible();
+  await expect(earliest).toHaveCount(0);
+  await earlier.click();
   await expect(earliest).toBeVisible();
   await expect(earlier).toHaveCount(0);
-  await expect(transcript.locator(".chat-edge")).toContainText(
-    "Chat with builder turned on",
+  await expect(transcript.locator(".chat-edge")).toHaveText("Start of chat");
+  const requests = await page.evaluate(
+    () => window.__mockHub!.inspect().historyRequests,
   );
-  await page.getByTestId("filter-all").click();
-  await expect(earlier).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests.map(({ before }) => before)).toEqual([
+    undefined,
+    "msg_eeeeeeeeeeeeeeee",
+    "msg_bbbbbbbbbbbbbbbb",
+  ]);
+  expect(requests.every((request) => request.conv === undefined)).toBe(true);
+});
+
+test("Chat appends live changes without transcript access and divides conversations", async ({
+  page,
+}) => {
+  await open(page);
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByTestId("chat-reply")).toBeVisible();
+  const reads = await page.evaluate(
+    () => window.__mockHub!.inspect().conversationReads,
+  );
+  await page.getByTestId("filter-chat").click();
+  await expect(transcript.locator(".chat-edge")).toHaveText("Start of chat");
+  const row = {
+    ...slotCapture.claude.messages[2]!,
+    msg: "msg_wwwwwwwwwwwwwwww",
+    body: "Live message without a conversation",
+    createdAt: 1_800_000_000_000,
+  } as ChatMessage;
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), row);
+  await expect(transcript.getByText(row.body!)).toBeVisible();
+  await expect(transcript.getByText("New conversation")).toHaveCount(0);
+  const next = {
+    ...row,
+    msg: "msg_zzzzzzzzzzzzzzzz",
+    createdAt: row.createdAt + 1,
+    senderConv: "claude/next",
+    body: "Live message from the next conversation",
+  };
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), next);
+  await expect(transcript.getByText("New conversation")).toBeVisible();
+  const last = transcript.getByTestId("chat-message").last();
+  await expect(last).toContainText(next.body);
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), {
+    ...next,
+    deleted: true as const,
+  });
+  await expect(last).toContainText("Message deleted");
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().conversationReads),
+  ).toBe(reads);
 });
 
 test("offline chat has a cancellable Hold and sends remaining cards on reconnect", async ({
@@ -637,14 +675,11 @@ for (const [kind, positions] of [
       .locator(
         '[data-testid=chat-message][data-event-id]:not([data-event-id=""])',
       );
-    for (const filter of ["all", "chat"]) {
-      await page.getByTestId(`filter-${filter}`).click();
-      await expect(cards).toHaveCount(positions.length);
-      for (const [index, messageIndex] of [2, 3, 0, 1, 4, 5].entries()) {
-        const card = cards.nth(index);
-        await expect(card).toHaveAttribute("data-event-id", positions[index]!);
-        await expect(card).toContainText(messages[messageIndex]!.body);
-      }
+    await expect(cards).toHaveCount(positions.length);
+    for (const [index, messageIndex] of [2, 3, 0, 1, 4, 5].entries()) {
+      const card = cards.nth(index);
+      await expect(card).toHaveAttribute("data-event-id", positions[index]!);
+      await expect(card).toContainText(messages[messageIndex]!.body);
     }
   });
 }
@@ -662,7 +697,7 @@ for (const openContext of [false, true]) {
     await page.evaluate(() => window.__mockHub!.advanceChatTail());
     await page.getByTestId("filter-chat").click();
     const card = transcript.locator('[data-chat-msg="msg_aaaaaaaaaaaaaaaa"]');
-    await expect(card).toHaveAttribute("data-event-id", "210:0");
+    await expect(card).toHaveAttribute("data-event-id", "219:0");
     if (openContext) {
       await card.getByTestId("chat-context").click();
     } else {
@@ -682,7 +717,7 @@ for (const openContext of [false, true]) {
     await expect(
       transcript.getByText("An ordinary event in the gap"),
     ).toBeVisible();
-    await expect(card).toHaveAttribute("data-event-id", "210:0");
+    await expect(card).toHaveAttribute("data-event-id", "219:0");
   });
 }
 

@@ -47,6 +47,7 @@ export interface ChatMessage {
   msg: string;
   thread: string;
   seq: number;
+  version?: number;
   dir: "in" | "out";
   peer: { addr: string; label: string };
   createdAt: number;
@@ -57,6 +58,7 @@ export interface ChatMessage {
   autoReply: boolean;
   slot?: ChatSlot;
   senderConv?: string;
+  readConv?: string;
   deleted?: true;
   question?: {
     question: string;

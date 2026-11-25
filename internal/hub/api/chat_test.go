@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +19,88 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/coder/websocket"
 )
+
+func TestChatHistoryAcrossProcesses(t *testing.T) {
+	f := newAPI(t)
+	ctx := t.Context()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	var coordinatorCalls atomic.Int64
+	unexpected := func(method string) error {
+		coordinatorCalls.Add(1)
+		return fmt.Errorf("history accessed the coordinator through %s", method)
+	}
+	f.fake.Handler = func(_ context.Context, method string, _, _ any) error { return unexpected(method) }
+	f.fake.WatchHandler = func(_ context.Context, method string, _ any) (hub.Stream, error) {
+		return nil, unexpected(method)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.s.Store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const principal = "agent:local/t1"
+	for _, process := range []string{"old", "new"} {
+		exec(`INSERT INTO threads(id,created_by,created_at,owner_of,owner_boot,owner_pid,owner_start)
+			VALUES(?,?,1,?,?,2,3)`, process, principal, principal, process)
+	}
+	for i, conv := range []string{"claude/old", "", "claude/new", "claude/new"} {
+		id := fmt.Sprintf("msg_%016d", i)
+		thread, sender, recipient, senderConv, readConv := "old", principal, "owner", conv, ""
+		if i >= 2 {
+			thread = "new"
+		}
+		if i == 2 {
+			sender, recipient, senderConv, readConv = "owner", principal, "", conv
+		}
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+			VALUES(?,?,?,?,?,'Builder',x'','fixture',x'',7,?,10)`, id, thread, i%2+1, sender, senderConv, i/2+1)
+		exec(`INSERT INTO deliveries(msg,recipient,state,read_conv) VALUES(?,?,'read',?)`, id, recipient, readConv)
+	}
+	ws := connect(t, f, websocket.CompressionDisabled)
+	var requestID int
+	page := func(before string, wantMore bool, want ...int) []channel.Message {
+		t.Helper()
+		requestID++
+		request := map[string]any{"t": "chat.history", "id": fmt.Sprintf("history-%d", requestID), "m": "local", "term": "t1", "limit": 2}
+		if before != "" {
+			request["before"] = before
+		}
+		send(t, ws, request)
+		reply := read(t, ws)
+		if get[string](reply, "t") != "chat.page" {
+			t.Fatalf("history request failed: %s", reply)
+		}
+		rows := get[[]channel.Message](reply, "msgs")
+		if len(rows) != len(want) || get[bool](reply, "more") != wantMore {
+			t.Fatalf("history page: %s", reply)
+		}
+		for i, id := range want {
+			if rows[i].Msg != fmt.Sprintf("msg_%016d", id) || rows[i].Version == 0 {
+				t.Fatalf("history row %d: %+v", i, rows[i])
+			}
+		}
+		return rows
+	}
+	latest := page("", true, 3, 2)
+	if latest[0].SenderConv != "claude/new" || latest[1].ReadConv != "claude/new" {
+		t.Fatalf("new conversation association: %+v", latest)
+	}
+	older := page(latest[1].Msg, false, 1, 0)
+	if older[0].SenderConv != "" || older[1].SenderConv != "claude/old" {
+		t.Fatalf("old conversation association: %+v", older)
+	}
+	page(older[1].Msg, false)
+	if n := coordinatorCalls.Load(); n != 0 {
+		t.Fatalf("serving history made %d coordinator calls", n)
+	}
+}
 
 type wakeCoordinator struct {
 	events  *hubtest.Stream

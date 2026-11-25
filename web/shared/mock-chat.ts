@@ -42,6 +42,7 @@ export function chatFixture(page: Page, now: number) {
       msg: sent,
       seq: 1,
       dir: "in",
+      senderConv: "claude/builder",
       body: "Starting on the flaky test now. I'll report back here.",
     },
     {
@@ -49,6 +50,7 @@ export function chatFixture(page: Page, now: number) {
       msg: read,
       seq: 2,
       dir: "out",
+      readConv: "claude/builder",
       body: "Also check what users see when the refresh fails.",
       attachments: [
         {
@@ -78,6 +80,7 @@ export function chatFixture(page: Page, now: number) {
       msg: replied,
       seq: 3,
       dir: "in",
+      senderConv: "claude/builder",
       replyTo: read,
       autoReply: true,
       slot: { key: "claude/builder", event: "70:0" },
@@ -88,6 +91,7 @@ export function chatFixture(page: Page, now: number) {
       msg: question,
       seq: 4,
       dir: "in",
+      senderConv: "claude/builder",
       awaitsReply: true,
       body: "Open the draft now?",
       question: {

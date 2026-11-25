@@ -2,7 +2,7 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName, chatDisplay } from "../shared/chat.ts";
-import type { ChatFilter, ChatMessage } from "../shared/chat.ts";
+import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import type { EventID, TranscriptEvent } from "../shared/protocol.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { transcriptRange, type HubStore } from "./model.ts";
@@ -32,12 +32,14 @@ export function chatBlock(
   event: string,
   model: HubStore,
   pending = false,
+  context?: ChatSlot,
 ) {
   return html`<hub-chat-message
     .msg=${msg}
     .event=${event}
     .model=${model}
     .pending=${pending}
+    .contextSlot=${context}
   ></hub-chat-message>`;
 }
 
@@ -178,6 +180,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor msg = "";
   @property() accessor event = "";
+  @property({ attribute: false }) accessor contextSlot: ChatSlot | undefined;
   @property({ type: Boolean }) accessor pending = false;
   @state() private accessor choices: number[] = [];
   @state() private accessor answerText = "";
@@ -213,7 +216,10 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
   }
   private context() {
     this.dispatchEvent(
-      new CustomEvent("chat-context", { bubbles: true, detail: this.event }),
+      new CustomEvent("chat-context", {
+        bubbles: true,
+        detail: this.contextSlot,
+      }),
     );
   }
   private media(message: ChatMessage, index: number, event: Event) {
@@ -377,7 +383,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                 >`
               : html`<time class="chat-time">${time(m.createdAt)}</time>`
           }
-          ${this.model.chat.filter === "chat" && this.event ? html`<button class="btn btn-quiet ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
+          ${this.contextSlot ? html`<button class="btn btn-quiet ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
         </div>
         <div class=${open ? "prose ask-q" : "prose"}>
           ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""))}

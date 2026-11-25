@@ -264,13 +264,10 @@ export interface AgentInfo {
   desc?: string;
 }
 export interface Budget {
-  slots?: number;
   bytes: number;
   turns: number;
 }
 export interface Page {
-  filter?: "all" | "chat";
-  chatEarlier?: false | undefined;
   chat?: ChatMeta[] | undefined;
   chatMissing?: string[] | undefined;
   m: string;
@@ -534,20 +531,18 @@ export type ClientMessage =
       id: string;
       m: string;
       cursor?: Cursor;
-      filter?: "all" | "chat";
       budget?: Budget;
     } & (
       | { key: string; parent?: never }
       | { key?: never; parent: { key: string; toolUseId: string } }
     ))
-  | { t: "conv.more"; id: string; m: string; key: string; cursor: Cursor; filter?: "all" | "chat" }
+  | { t: "conv.more"; id: string; m: string; key: string; cursor: Cursor }
   | {
       t: "conv.before";
       id: string;
       m: string;
       key: string;
       before: Pos;
-      filter?: "all" | "chat";
       budget?: Budget;
     }
   | {
@@ -641,7 +636,6 @@ export type HubMessage =
   | ({ t: "conv.page"; re?: string } & Page)
   | {
       t: "conv.events";
-      filter?: "all" | "chat";
       chat?: ChatMeta[] | undefined;
       chatMissing?: string[] | undefined;
       chatRefs?: true;

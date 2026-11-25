@@ -47,7 +47,7 @@ func TestRealOwnerChat(t *testing.T) {
 		{"H10_RetentionAndDelete", chatRetentionAndDelete},
 		{"H11_HostileImages", chatHostileImages},
 		{"H12_ReplyTagging", chatReplyTagging},
-		{"H13_FilteredPaging", chatFilteredPaging},
+		{"H13_StoreHistory", chatStoreHistory},
 		{"H14_PendingAndHistory", chatPendingAndHistory},
 		{"H15_WrappedSends", chatWrappedSends},
 	} {
@@ -107,11 +107,11 @@ type wrappedSend struct{ call, body string }
 func verifyWrappedSends(t *testing.T, p *phone, term string, tests []wrappedSend) {
 	t.Helper()
 	key := p.agents["local/"+term].Conv.Key
-	history := chatHistory(t, p, term, key)
+	history := chatHistory(t, p, term, "")
 	var allPage map[string]json.RawMessage
 	var all []transcript.Event
 	realWait(t, "wrapped send results are published in All", func() bool {
-		allPage = chatPage(t, p, term, "all")
+		allPage = chatPage(t, p, term)
 		all = value[[]transcript.Event](allPage, "events")
 		for _, e := range all {
 			if e.Result != nil && e.Result.CallID == tests[len(tests)-1].call {
@@ -122,7 +122,7 @@ func verifyWrappedSends(t *testing.T, p *phone, term string, tests []wrappedSend
 	})
 	var previous int64 = -1
 	allMeta := value[[]chatRow](allPage, "chat")
-	chatMeta := value[[]chatRow](chatPage(t, p, term, "chat"), "chat")
+
 	for _, test := range tests {
 		var row chatRow
 		for _, m := range history {
@@ -163,7 +163,7 @@ func verifyWrappedSends(t *testing.T, p *phone, term string, tests []wrappedSend
 		for _, page := range []struct {
 			filter string
 			meta   []chatRow
-		}{{"All", allMeta}, {"Chat", chatMeta}} {
+		}{{"All", allMeta}, {"Chat", history}} {
 			count := 0
 			for _, m := range page.meta {
 				if m.Msg == row.Msg {
@@ -205,6 +205,7 @@ func beforeSendPosition(t *testing.T, path, callID string, parse transcript.Pars
 
 type chatRow struct {
 	Msg, Thread, Body, Dir string
+	ReadConv               string
 	AutoReply              bool
 	ReplyTo                string
 	Slot                   *struct{ Key, Event string }
@@ -312,7 +313,11 @@ func chatSend(t *testing.T, p *phone, term, body string, blobs ...string) chatRo
 
 func chatHistory(t *testing.T, p *phone, term, key string) []chatRow {
 	t.Helper()
-	return value[[]chatRow](chatRequest(t, p, map[string]any{"t": "chat.history", "m": "local", "term": term, "conv": key}, "chat.page"), "msgs")
+	request := map[string]any{"t": "chat.history", "m": "local", "term": term}
+	if key != "" {
+		request["conv"] = key
+	}
+	return value[[]chatRow](chatRequest(t, p, request, "chat.page"), "msgs")
 }
 
 func chatGet(t *testing.T, p *phone, id string) chatRow {
@@ -666,7 +671,7 @@ func chatSwitchGate(t *testing.T) {
 	realPrompt(t, f.builder, "Try a closed route")
 	waitResult(t, stub, "toolu_closed1", "chat_off:")
 	realWait(t, "chat-off refusal carries its transcript tag", func() bool {
-		page := chatPage(t, p, f.builder.Terminal, "all")
+		page := chatPage(t, p, f.builder.Terminal)
 		for _, event := range value[[]transcript.Event](page, "events") {
 			if event.Result != nil && event.Result.CallID == "toolu_closed1" && event.Result.Channel != nil {
 				return event.Result.Channel.Refused == "chat_off" && len(event.Result.Channel.Msgs) == 0
@@ -800,7 +805,7 @@ func chatQuestion(t *testing.T) {
 	secondID := secondQuestion.ChatQuestion.Msg
 	waitResult(t, stub, "toolu_ask_3", `"msg":"`+secondID+`"`, `"code":"question_closed"`, "exit=3")
 	realWait(t, "JSON question has a transcript slot", func() bool {
-		page := chatPage(t, p, f.builder.Terminal, "all")
+		page := chatPage(t, p, f.builder.Terminal)
 		for _, event := range value[[]transcript.Event](page, "events") {
 			if event.Result != nil && event.Result.CallID == "toolu_ask_3" && event.Result.Channel != nil {
 				return len(event.Result.Channel.Msgs) == 1 && event.Result.Channel.Msgs[0].Msg == secondID &&
@@ -928,10 +933,10 @@ func chatTranscriptSlots(t *testing.T) {
 	verifyChatSlots(t, p, f.planner.Terminal, first.Msg, second.Msg, last.Msg)
 }
 
-func chatPage(t *testing.T, p *phone, term, filter string) map[string]json.RawMessage {
+func chatPage(t *testing.T, p *phone, term string) map[string]json.RawMessage {
 	t.Helper()
 	key := p.agents["local/"+term].Conv.Key
-	return chatRequest(t, p, map[string]any{"t": "conv.open", "m": "local", "key": key, "filter": filter, "budget": map[string]int{"turns": 20}}, "conv.page")
+	return chatRequest(t, p, map[string]any{"t": "conv.open", "m": "local", "key": key, "budget": map[string]int{"turns": 20}}, "conv.page")
 }
 
 func verifyChatSlots(t *testing.T, p *phone, term, first, second, third string) {
@@ -941,7 +946,7 @@ func verifyChatSlots(t *testing.T, p *phone, term, first, second, third string) 
 	var got []string
 	var slotIDs map[string]bool
 	realWait(t, "channel slots are present in the published transcript", func() bool {
-		page = chatPage(t, p, term, "all")
+		page = chatPage(t, p, term)
 		events := value[[]transcript.Event](page, "events")
 		got = nil
 		send, read, wait = 0, 0, 0
@@ -1218,14 +1223,14 @@ func chatReplyTagging(t *testing.T) {
 	}
 }
 
-func chatFilteredPaging(t *testing.T) {
+func chatStoreHistory(t *testing.T) {
 	f := mixedFixture(t)
 	_, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
 		if n == 0 {
 			return textReply("Ready.")
 		}
 		if strings.Contains(latest(r), "Send the fixture") {
-			return bashReply("toolu_filter", f.launcher+" msg send --to owner 'Filtered fixture'")
+			return bashReply("toolu_history", "N="+f.launcher+"; $N msg send --to owner 'History fixture'")
 		}
 		return textReply("Fixture complete.")
 	})
@@ -1243,7 +1248,7 @@ func chatFilteredPaging(t *testing.T) {
 	for i := range 10 {
 		row := map[string]any{"type": "user", "message": map[string]any{"role": "user",
 			"content": []any{map[string]any{"type": "tool_result", "tool_use_id": fmt.Sprintf("toolu_large_%d", i),
-				"content": strings.Repeat("Tool output hidden in chat.\n", 75_000)}}}}
+				"content": strings.Repeat("Large tool output fixture.\n", 75_000)}}}}
 		if err := json.NewEncoder(file).Encode(row); err != nil {
 			t.Fatal(err)
 		}
@@ -1252,80 +1257,37 @@ func chatFilteredPaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	realPrompt(t, f.builder, "Send the fixture")
-	message := chatFrom(t, p, "Filtered fixture")
-	tail := chatPage(t, p, f.builder.Terminal, "chat")
-	cursor := strings.Split(value[string](tail, "cursor"), ":")
-	if len(cursor) != 7 {
-		t.Fatal("invalid transcript cursor")
+	message := chatFrom(t, p, "History fixture")
+	historyPage := chatRequest(t, p, map[string]any{
+		"t": "chat.history", "m": "local", "term": f.builder.Terminal,
+	}, "chat.page")
+	history := value[[]chatRow](historyPage, "msgs")
+	if len(history) != 1 || history[0].Msg != message.Msg || history[0].Slot == nil || history[0].Slot.Key != key {
+		t.Fatalf("history missed the wrapped send or context slot: %+v", history)
 	}
-	cursor[5], cursor[6] = "0", "00000000"
-	initial := strings.Join(cursor, ":")
-	more := func(c, filter string) map[string]json.RawMessage {
-		return chatRequest(t, p, map[string]any{"t": "conv.more", "m": "local", "key": key, "cursor": c, "filter": filter}, "conv.page")
+	page := chatRequest(t, p, map[string]any{
+		"t": "conv.open", "m": "local", "key": key, "budget": map[string]int{"bytes": 4096},
+	}, "conv.page")
+	pos, err := transcript.ParseID(history[0].Slot.Event)
+	start := value[transcript.Pos](page, "start")
+	end := value[transcript.Cursor](page, "cursor")
+	if err != nil || pos.Off < start.Off || pos.Off >= end.Off {
+		t.Fatalf("All did not cover the history context slot: %v [%d,%d)", pos, start.Off, end.Off)
 	}
-	first := more(initial, "chat")
-	if !value[bool](first, "more") || len(value[[]transcript.Event](first, "events")) != 0 || value[string](first, "filter") != "chat" {
-		t.Fatal("chat scan did not stop on an empty page with more")
+	rows := value[[]chatRow](page, "chat")
+	if len(rows) != 1 || rows[0].Msg != message.Msg {
+		t.Fatalf("All did not join the owner message: %+v", rows)
 	}
-	if bytes.Contains(first["events"], []byte("Tool output hidden in chat")) {
-		t.Fatal("tool output leaked into chat page")
+	write(t, "/evidence/store-context.json", []byte(mustJSON(map[string]any{"messages": historyPage["msgs"], "page": page})), 0600)
+	if value[bool](page, "fromStart") {
+		t.Fatal("expected an earlier transcript page after the large tool output")
 	}
-	next := value[string](first, "cursor")
-	unfiltered := more(next, "all")
-	if len(value[[]transcript.Event](unfiltered, "events")) == 0 || !bytes.Contains(unfiltered["events"], []byte("Tool output hidden in chat")) {
-		t.Fatal("filtered cursor did not resume ordinary output")
+	before := chatRequest(t, p, map[string]any{
+		"t": "conv.before", "m": "local", "key": key, "before": value[string](page, "start"),
+	}, "conv.page")
+	if value[transcript.Cursor](before, "cursor").Off != start.Off || !bytes.Contains(before["events"], []byte("Large tool output fixture")) {
+		t.Fatal("All could not page across the large tool output")
 	}
-	page := first
-	var names []string
-	for i := 0; i < 8 && value[bool](page, "more"); i++ {
-		page = more(value[string](page, "cursor"), "chat")
-		for _, raw := range value[[]map[string]json.RawMessage](page, "events") {
-			if value[string](raw, "kind") == "call" && (raw["title"] != nil || raw["command"] != nil) {
-				t.Fatal("chat page carried a command or title")
-			}
-			if value[string](raw, "kind") == "result" && (raw["text"] != nil || raw["more"] != nil || raw["diff"] != nil) {
-				t.Fatal("chat page carried ordinary tool content")
-			}
-		}
-		for _, ev := range value[[]transcript.Event](page, "events") {
-			if ev.Result != nil && ev.Result.Channel != nil {
-				for _, m := range ev.Result.Channel.Msgs {
-					names = append(names, m.Msg)
-				}
-			}
-		}
-	}
-	if len(names) != 1 || names[0] != message.Msg {
-		t.Fatal("chat paging missed or repeated its slot")
-	}
-	// Use the end verified by the forward scan. The initial tail can precede
-	// the tool result because the chat message is emitted while the CLI runs.
-	pos := strings.Split(value[string](page, "start"), ":")
-	end := strings.Split(value[string](page, "cursor"), ":")
-	pos[len(pos)-1] = end[5]
-	before := strings.Join(pos, ":")
-	callID := ""
-	for i := 0; i < 18; i++ {
-		back := chatRequest(t, p, map[string]any{
-			"t": "conv.before", "m": "local", "key": key, "filter": "chat", "before": before,
-			"budget": map[string]int{"slots": 1, "bytes": 1},
-		}, "conv.page")
-		for _, ev := range value[[]transcript.Event](back, "events") {
-			if ev.Result != nil && ev.Result.Channel != nil {
-				callID = ev.Result.CallID
-				continue
-			}
-			if ev.Call != nil && ev.Call.CallID == callID {
-				return
-			}
-		}
-		next := value[string](back, "start")
-		if next == before || value[bool](back, "fromStart") {
-			break
-		}
-		before = next
-	}
-	t.Fatal("backward chat pages did not publish the result before its call")
 }
 
 func chatPendingAndHistory(t *testing.T) {
@@ -1351,7 +1313,11 @@ func chatPendingAndHistory(t *testing.T) {
 	chatAgent(t, p, f.builder.Terminal, hasPending)
 	realPrompt(t, f.builder, "Read the pending message")
 	realWait(t, "Codex read pending message", func() bool { return strings.Contains(mixedResult(stub, "pending"), row.Msg) })
-	chatPage(t, p, f.builder.Terminal, "all")
+	read := chatGet(t, p, row.Msg)
+	if read.Slot == nil || read.Slot.Key != a.Conv.Key || read.ReadConv != a.Conv.Key {
+		t.Fatalf("read did not persist its conversation and position: %+v", read)
+	}
+	chatPage(t, p, f.builder.Terminal)
 	chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return !hasPending(a) })
 	paths, err := filepath.Glob(f.planner.Home + "/.codex/sessions/*/*/*/*.jsonl")
 	if err != nil || len(paths) != 1 {
@@ -1361,7 +1327,7 @@ func chatPendingAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, m := range chatHistory(t, p, f.builder.Terminal, a.Conv.Key) {
+	for _, m := range chatHistory(t, p, f.builder.Terminal, "") {
 		found = found || m.Msg == row.Msg && m.Body == row.Body
 	}
 	if !found {

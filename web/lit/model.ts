@@ -30,8 +30,6 @@ import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
-const pageID = (m: string, key: string, filter?: string) =>
-  conversationID(m, key) + (filter === "chat" ? "#chat" : "");
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
   const parts = page.cursor.split(":");
@@ -199,12 +197,14 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  private opened: { m: string; key: string; filter?: "chat" } | undefined;
+  private opened: { m: string; key: string } | undefined;
+  private contextKey: string | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
   private pop = () => {
     this.entryVersion++;
+    this.contextKey = undefined;
     this.route = location.pathname;
     this.view =
       new URLSearchParams(location.search).get("view") === "screen"
@@ -231,7 +231,7 @@ export class HubStore extends HubState {
     }
     if (this.route.startsWith("/c/"))
       return this.route.split("/").slice(3).join("/");
-    return this.agent?.conv?.key;
+    return this.contextKey ?? this.agent?.conv?.key;
   }
   get machine() {
     return (
@@ -241,7 +241,7 @@ export class HubStore extends HubState {
   }
   get page() {
     return this.machine && this.key
-      ? this.pages.get(pageID(this.machine, this.key, this.chat.wireFilter))
+      ? this.pages.get(conversationID(this.machine, this.key))
       : undefined;
   }
   get draftKey() {
@@ -326,7 +326,10 @@ export class HubStore extends HubState {
     }
     if (this.machine && this.key) {
       const page = await this.storage.get<Page>(`page:${this.draftKey}`);
-      if (page) this.pages = new Map(this.pages).set(this.draftKey, page);
+      if (page) {
+        this.pages = new Map(this.pages).set(this.draftKey, page);
+        this.chat.syncPage(page);
+      }
     }
     this.cleanup.push(
       transport.subscribe((m) => this.receive(m)),
@@ -336,6 +339,7 @@ export class HubStore extends HubState {
           this.authenticated = false;
           this.screenAgent = undefined;
           this.opened = undefined;
+          this.beforeRequests.clear();
           this.chat.disconnect();
         }
       }),
@@ -419,7 +423,7 @@ export class HubStore extends HubState {
         const upsert = m.upsert ?? [],
           remove = m.remove ?? [],
           previousKey = this.key,
-          previousFilter = this.chat.wireFilter;
+          previousFilter = this.chat.filter;
         this.agents = this.agents
           .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
           .filter((a) => !remove.some((b) => identity(a) === identity(b)));
@@ -428,7 +432,7 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
-        if (this.key !== previousKey || this.chat.wireFilter !== previousFilter)
+        if (this.key !== previousKey || this.chat.filter !== previousFilter)
           this.openRoute();
         this.chat.openFromLink();
         this.chat.syncAgent();
@@ -444,10 +448,9 @@ export class HubStore extends HubState {
         break;
       }
       case "conv.page": {
-        const id = pageID(m.m, m.key, m.filter),
+        const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
-        if (earlier) this.chat.earlierLoading = false;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
         const oldRange = previous && transcriptRange(previous);
@@ -487,10 +490,6 @@ export class HubStore extends HubState {
         const page: Page = {
           ...m,
           start: keep && oldStartsFirst ? keep.start : m.start,
-          chatEarlier:
-            keep && oldStartsFirst && keep.start !== m.start
-              ? keep.chatEarlier
-              : m.chatEarlier,
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
@@ -511,24 +510,10 @@ export class HubStore extends HubState {
         this.pages = new Map(this.pages).set(id, page);
         void this.storage.set(`page:${id}`, page);
         this.chat.syncPage(page);
-        if (
-          m.filter === "chat" &&
-          m.more &&
-          !earlier &&
-          this.chat.filter === "chat"
-        )
-          this.send({
-            t: "conv.more",
-            id: this.id(),
-            m: m.m,
-            key: m.key,
-            cursor: m.cursor,
-            filter: "chat",
-          });
         break;
       }
       case "conv.events": {
-        const id = pageID(m.m, m.key, m.filter),
+        const id = conversationID(m.m, m.key),
           page = this.pages.get(id);
         if (page) {
           const next = {
@@ -624,8 +609,7 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          if (this.beforeRequests.delete(m.re))
-            this.chat.earlierLoading = false;
+          this.beforeRequests.delete(m.re);
           this.fetching.delete(m.re);
         }
         if (
@@ -675,6 +659,7 @@ export class HubStore extends HubState {
   }
   navigate(path: string) {
     this.entryVersion++;
+    this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
     const query =
       typeof location !== "undefined" &&
@@ -688,30 +673,24 @@ export class HubStore extends HubState {
       this.chat.setFilter("all");
     else this.openRoute();
   }
+  setChatContext(key: string | undefined) {
+    this.contextKey = key;
+  }
   openRoute() {
     this.chat.syncAgent();
-    const m = this.machine,
-      key = this.key,
-      filter = this.chat.wireFilter;
-    if (
-      this.opened &&
-      (this.opened.m !== m ||
-        this.opened.key !== key ||
-        this.opened.filter !== filter)
-    ) {
+    const m = this.machine;
+    const chat = this.view === "transcript" && this.chat.filter === "chat";
+    const key = chat ? undefined : this.key;
+    if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
       this.send({ t: "conv.close", m: this.opened.m, key: this.opened.key });
       this.opened = undefined;
+      this.beforeRequests.clear();
     }
+    if (chat) void this.chat.loadHistory();
     if (m && key && this.online) {
       if (!this.opened || !this.ready)
-        this.send({
-          t: "conv.open",
-          id: this.id(),
-          m,
-          key,
-          ...(filter ? { filter } : {}),
-        });
-      this.opened = { m, key, ...(filter ? { filter } : {}) };
+        this.send({ t: "conv.open", id: this.id(), m, key });
+      this.opened = { m, key };
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
     }
@@ -729,7 +708,7 @@ export class HubStore extends HubState {
     if (view === "screen") query.set("view", "screen");
     else query.delete("view");
     history.replaceState(null, "", `${location.pathname}?${query}`);
-    this.syncScreen();
+    this.openRoute();
   }
   private stopScreen() {
     if (this.screenAgent)
@@ -1092,28 +1071,20 @@ export class HubStore extends HubState {
     });
   }
   earlier() {
-    const page = this.page;
-    if (page?.liveness.state === "missing" && this.chat.filter === "chat") {
-      void this.chat.loadHistory(page.key, true);
+    if (this.chat.filter === "chat") {
+      void this.chat.loadHistory(true);
       return;
     }
-    if (
-      page &&
-      this.online &&
-      !page.fromStart &&
-      page.chatEarlier !== false &&
-      !this.chat.earlierLoading
-    ) {
+    const page = this.page;
+    if (page && this.online && !page.fromStart && !this.beforeRequests.size) {
       const id = this.id();
       this.beforeRequests.add(id);
-      if (this.chat.on) this.chat.earlierLoading = true;
       this.send({
         t: "conv.before",
         id,
         m: page.m,
         key: page.key,
         before: page.start,
-        ...(page.filter === "chat" ? { filter: "chat" as const } : {}),
         budget: { bytes: 65536, turns: 3 },
       });
     }

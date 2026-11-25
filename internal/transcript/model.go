@@ -14,19 +14,18 @@ type EventID struct {
 	N   int
 }
 type Event struct {
-	ChannelOnly bool
-	ID          EventID
-	TS          time.Time
-	Kind        Kind
-	User        *UserMsg
-	Text        *Text
-	Thinking    *Thinking
-	Call        *ToolCall
-	Result      *ToolResult
-	Task        *TaskUpdate
-	Notice      *Notice
-	Boundary    *Boundary
-	Unknown     *Unknown
+	ID       EventID
+	TS       time.Time
+	Kind     Kind
+	User     *UserMsg
+	Text     *Text
+	Thinking *Thinking
+	Call     *ToolCall
+	Result   *ToolResult
+	Task     *TaskUpdate
+	Notice   *Notice
+	Boundary *Boundary
+	Unknown  *Unknown
 }
 type Clip struct {
 	Text string `json:"text"`
@@ -181,16 +180,6 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	m["kind"], _ = json.Marshal(e.Kind)
-	if e.ChannelOnly {
-		switch e.Kind {
-		case "call":
-			delete(m, "tool")
-			delete(m, "title")
-		case "result":
-			delete(m, "text")
-			delete(m, "lines")
-		}
-	}
 	if !e.TS.IsZero() {
 		m["ts"], _ = json.Marshal(e.TS)
 	}

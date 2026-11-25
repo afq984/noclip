@@ -16,61 +16,6 @@ import (
 	"testing"
 )
 
-func BenchmarkClaudeChatTail(b *testing.B) {
-	ids := make([]string, 20)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("msg_aaaaaaaaaaaaaaa%c", 'a'+i)
-	}
-	path := filepath.Join(b.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, testtranscript.ClaudeChatTail(ids), 0600); err != nil {
-		b.Fatal(err)
-	}
-	svc := Service{Path: path, Key: "claude/synthetic", Parser: claude.Parse}
-	b.ResetTimer()
-	for range b.N {
-		page, err := svc.Tail(Budget{Filter: "chat"})
-		if err != nil || countSlots(page.Events) < len(ids)-1 || !hasOwnerSlot(page.Events) {
-			b.Fatalf("chat tail: %d slots, %v", countSlots(page.Events), err)
-		}
-		b.ReportMetric(float64(page.Cursor.Off-page.Start.Off), "scanned-B/op")
-	}
-}
-
-func TestChatTailWindow(t *testing.T) {
-	call := func(id string) string {
-		return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":"noclip msg send --to owner synthetic"}}]}}`+"\n", id)
-	}
-	result := func(id string) string {
-		return fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":"sent msg_aaaaaaaaaaaaaaaa to the owner in thread thr_aaaaaaaaaaaaaaaa"}]}}`+"\n", id)
-	}
-	gap := strings.Repeat(`{"type":"assistant"}`+strings.Repeat(" ", 1<<20)+"\n", 3)
-	for _, paired := range []bool{true, false} {
-		t.Run(fmt.Sprintf("recent_pair_%t", paired), func(t *testing.T) {
-			data := call("old") + result("old") + gap
-			if paired {
-				data += call("recent")
-			}
-			data += result("recent")
-			path := filepath.Join(t.TempDir(), "chat.jsonl")
-			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-				t.Fatal(err)
-			}
-			svc := Service{Key: "claude/synthetic", Path: path}
-			budget := Budget{Filter: "chat"}
-			tail, err := svc.Tail(budget)
-			if err != nil || !hasOwnerSlot(tail.Events) || tail.FromStart == paired {
-				t.Fatalf("tail: fromStart=%v events=%v err=%v", tail.FromStart, len(tail.Events), err)
-			}
-			if paired {
-				before, err := svc.Before(tail.Start, budget)
-				if err != nil || before.Cursor.Off != tail.Start.Off || !before.FromStart || !hasOwnerSlot(before.Events) {
-					t.Fatalf("before: fromStart=%v events=%v err=%v", before.FromStart, len(before.Events), err)
-				}
-			}
-		})
-	}
-}
-
 func wireSize(t *testing.T, v any, typ string, limit int) {
 	t.Helper()
 	b, e := json.Marshal(v)

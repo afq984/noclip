@@ -35,15 +35,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		x.err(id, "machine_unreachable")
 		return
 	}
-	filter := get[string](req, "filter")
-	if filter != "" && filter != "all" && filter != "chat" {
-		x.err(id, "bad_request")
-		return
-	}
 	params := map[string]any{"key": key}
-	if filter != "" {
-		params["filter"] = filter
-	}
 	method := "transcript.read"
 	replyType := "conv.page"
 	budget := get[map[string]int](req, "budget")
@@ -55,11 +47,6 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	}
 	if budget["turns"] <= 0 {
 		budget["turns"] = 3
-	}
-	if filter == "chat" {
-		if budget["slots"] <= 0 || budget["slots"] > 50 {
-			budget["slots"] = 50
-		}
 	}
 	params["budget"] = budget
 	if t == "conv.open" {
@@ -115,9 +102,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 			// The coordinator's time bounds are consumed before the public frame.
 			envelope += pageChatBudget + 64
 			budget["chatTimes"] = 1
-			if filter == "chat" {
-				envelope += chatEarlierBytes
-			}
+
 		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
@@ -131,7 +116,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		return
 	}
 	if replyType == "conv.page" && !get[bool](page, "more") && t != "conv.before" {
-		x.watchConversation(c, m, key, watchKey, page["cursor"], filter)
+		x.watchConversation(c, m, key, watchKey, page["cursor"])
 	}
 }
 
@@ -154,9 +139,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	}
 	var chatIDs []string
 	var extraRefs []string
-	if t == "conv.page" {
-		x.pageChatEarlier(m, key, page)
-	}
 	if t == "conv.page" || t == "conv.events" {
 		msgs, missing := x.pageChat(m, key, page)
 		delete(page, "chatTimes")
@@ -182,7 +164,7 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		n := min(pageChatRefBatch, len(extraRefs))
 		// Keep exceptional metadata overflow on the same ordered stream.
 		x.out.push(map[string]any{"t": "conv.events", "m": m, "key": key,
-			"cursor": page["cursor"], "filter": get[string](page, "filter"),
+			"cursor": page["cursor"],
 			"events": []any{}, "chatMissing": extraRefs[:n], "chatRefs": true}, 2)
 		extraRefs = extraRefs[n:]
 	}
@@ -191,7 +173,7 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	}
 	return true
 }
-func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage, filters ...string) {
+func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
 	x.mu.Lock()
 	if stop := x.watches[watchKey]; stop != nil {
 		stop()
@@ -222,14 +204,9 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
 		if x.s.Chat != nil {
 			envelope += pageChatBudget
-			if len(filters) > 0 && filters[0] == "chat" {
-				envelope += chatEarlierBytes
-			}
+
 		}
 		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
-		if len(filters) > 0 && filters[0] != "" {
-			params["filter"] = filters[0]
-		}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {
 			x.err("", "coordinator")
@@ -319,7 +296,7 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 					candidate["agents"], _ = json.Marshal(merged)
 				}
 				raw, _ := json.Marshal(candidate)
-				if len(raw)+envelope > 64<<10 || len(filters) > 0 && filters[0] == "chat" {
+				if len(raw)+envelope > 64<<10 {
 					flush()
 					pending = page
 				} else {

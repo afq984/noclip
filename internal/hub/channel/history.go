@@ -10,14 +10,13 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/transcript"
 )
 
 type Message struct {
 	Msg         string                  `json:"msg"`
 	Thread      string                  `json:"thread"`
 	Seq         int64                   `json:"seq"`
-	Version     int64                   `json:"-"`
+	Version     int64                   `json:"version"`
 	Dir         string                  `json:"dir"`
 	Peer        agentwire.Principal     `json:"peer"`
 	CreatedAt   int64                   `json:"createdAt"`
@@ -31,6 +30,7 @@ type Message struct {
 	Deleted     bool                    `json:"deleted,omitempty"`
 	Slot        *agentwire.LastText     `json:"slot,omitempty"`
 	SenderConv  string                  `json:"senderConv,omitempty"`
+	ReadConv    string                  `json:"readConv,omitempty"`
 	Delivery    Delivery                `json:"delivery"`
 }
 
@@ -44,7 +44,7 @@ type Delivery struct {
 
 const selectChat = `SELECT m.id,m.thread,m.seq,m.version,m.sender,t.owner_of,m.sender_label,m.created_at,
 	m.body,COALESCE(m.reply_to,''),m.awaits_reply,m.auto_reply,m.question,m.answer,m.deleted_at IS NOT NULL,
-	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
+	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),COALESCE(d.read_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
 	FROM messages m JOIN threads t ON m.thread=t.id JOIN deliveries d ON d.msg=m.id WHERE m.version>0`
 
 func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Message, error) {
@@ -61,7 +61,7 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 		var slot agentwire.LastText
 		err := rows.Scan(&m.Msg, &m.Thread, &m.Seq, &m.Version, &sender, &m.Peer.Addr, &m.Peer.Label, &m.CreatedAt,
 			&m.Body, &m.ReplyTo, &m.AwaitsReply, &m.AutoReply, &q, &a, &m.Deleted, &slot.Key, &slot.Event,
-			&m.SenderConv, &m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
+			&m.SenderConv, &m.ReadConv, &m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -399,39 +399,4 @@ func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int
 		args = append(args, key, times[0], times[0], times[1], times[1])
 	}
 	return c.list(ctx, query+`) ORDER BY m.created_at,m.rowid`, args...)
-}
-
-// HasEarlierChat also returns true when a relevant row has no reliable slot.
-// sender_conv and read_conv identify a conversation, not a byte position.
-func (c *Channel) HasEarlierChat(ctx context.Context, m, principal, key string, start int64) (bool, error) {
-	if principal == "" {
-		err := c.store.DB.QueryRowContext(ctx, `SELECT 'agent:'||machine||'/'||terminal FROM sightings WHERE machine=? AND conv_key=?`, m, key).Scan(&principal)
-		if errors.Is(err, sql.ErrNoRows) {
-			return true, nil
-		}
-		if err != nil {
-			return true, err
-		}
-	}
-	rows, err := c.store.DB.QueryContext(ctx, `SELECT COALESCE(m.slot_key,''),COALESCE(m.slot_event,'')
-		FROM threads t JOIN messages m ON m.thread=t.id LEFT JOIN deliveries d ON d.msg=m.id
-		WHERE t.owner_of=? AND m.version>0 AND (m.slot_key=?
-			OR (m.sender<>'owner' AND COALESCE(NULLIF(m.sender_conv,''),?)=?)
-			OR (m.sender='owner' AND COALESCE(NULLIF(d.read_conv,''),?)=?))`, principal, key, key, key, key, key)
-	if err != nil {
-		return true, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var slotKey, slotEvent string
-		if err := rows.Scan(&slotKey, &slotEvent); err != nil {
-			return true, err
-		}
-		pos, err := transcript.ParseID(slotEvent)
-		if slotKey != key || err != nil || pos.Off < start {
-			return true, nil
-		}
-	}
-	err = rows.Err()
-	return err != nil, err
 }

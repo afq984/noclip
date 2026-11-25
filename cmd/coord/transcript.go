@@ -91,7 +91,6 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 		var p struct {
 			Key    string             `json:"key"`
 			Mode   string             `json:"mode"`
-			Filter string             `json:"filter"`
 			Cursor *transcript.Cursor `json:"cursor"`
 			Before *transcript.Pos    `json:"before"`
 			Budget conv.Budget        `json:"budget"`
@@ -102,27 +101,16 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 		if _, e := transcript.ParseKey(p.Key); e != nil {
 			return nil, e
 		}
-		if p.Filter != "" && p.Filter != "all" && p.Filter != "chat" {
-			return nil, fmt.Errorf("invalid transcript filter")
-		}
-		p.Budget.Filter = p.Filter
 		loc, _ := r.Lookup(ctx, p.Key)
 		svc := r.Service(loc)
 		if svc.Path == "" {
-			if p.Filter == "chat" && (svc.Liveness.State == "none" || svc.Liveness.State == "pending") {
-				svc.Liveness.State = "missing"
-			}
 			if p.Mode == "since" && p.Cursor != nil {
-				out := svc.Empty(*p.Cursor)
-				out.Filter = p.Filter
-				return out, nil
+				return svc.Empty(*p.Cursor), nil
 			}
 			if p.Mode == "tail" {
 				header, _ := svc.Header()
 				c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV, RV: header.RV}
-				out := svc.Empty(c)
-				out.Filter = p.Filter
-				return out, nil
+				return svc.Empty(c), nil
 			}
 			return nil, fmt.Errorf("transcript unavailable")
 		}

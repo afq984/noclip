@@ -342,11 +342,9 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		var p struct {
 			Key    string            `json:"key"`
 			Cursor transcript.Cursor `json:"cursor"`
-			Filter string            `json:"filter"`
 			Budget conv.Budget       `json:"budget"`
 		}
 		if err = json.Unmarshal(req.Params, &p); err == nil {
-			p.Budget.Filter = p.Filter
 			err = s.transcriptResolver().Watch(ctx, p.Key, p.Cursor, nil, send, p.Budget)
 		}
 	case "herdr.watch":

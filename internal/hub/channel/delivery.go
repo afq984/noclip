@@ -273,12 +273,22 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 }
 
 func (c *Channel) Ack(ctx context.Context, agent hub.Agent, claim string) (int64, error) {
+	return c.ack(ctx, agent, claim, nil)
+}
+
+func (c *Channel) ack(ctx context.Context, agent hub.Agent, claim string, slot *agentwire.LastText) (int64, error) {
 	now := c.now().UnixMilli()
+	readConv := conv(agent)
+	if validOwnerSlot(agent, slot) {
+		readConv = slot.Key
+	} else {
+		slot = nil
+	}
 	var n int64
 	err := c.store.Tx(ctx, func(db *sql.Conn) error {
 		rows, err := db.QueryContext(ctx, `UPDATE deliveries SET state='read',read_at=?,read_conv=?,claim=NULL,lease_until=NULL
 			WHERE recipient=? AND claim=? AND state='claimed' AND lease_until>? AND expires_at>?
-			RETURNING msg`, now, conv(agent), Principal(ref(agent)), claim, now, now)
+			RETURNING msg`, now, readConv, Principal(ref(agent)), claim, now, now)
 		if err != nil {
 			return err
 		}
@@ -295,6 +305,13 @@ func (c *Channel) Ack(ctx context.Context, agent hub.Agent, claim string) (int64
 			return err
 		}
 		n = int64(len(ids))
+		if slot != nil && n > 0 {
+			list, _ := json.Marshal(ids)
+			if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?
+				WHERE sender='owner' AND version>0 AND COALESCE(slot_key,'')='' AND id IN (SELECT value FROM json_each(?))`, slot.Key, slot.Event, string(list)); err != nil {
+				return err
+			}
+		}
 		return c.wipeReadBodies(ctx, db, now, ids)
 	})
 	return n, err

@@ -90,7 +90,9 @@ export class MockHub {
   private pages: Map<string, Page>;
   pageRows = 0;
   private chatTailStart = 0;
-  private chatEarliest = 0;
+  private chatHistoryLimit = 50;
+  private conversationReads = 0;
+  private historyRequests: Extract<ClientMessage, { t: "chat.history" }>[] = [];
   private cursors = new Map<string, Map<string, number>>();
   private prompts = new Map<
     string,
@@ -176,6 +178,8 @@ export class MockHub {
   }
   prepareChatGap() {
     const page = this.pages.get("local/claude/builder")!;
+    const call = page.events.find((event) => event.id === "10:0");
+    if (call?.kind === "call") delete call.channel;
     page.start = "fixture:gen:0";
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     page.fromStart = true;
@@ -186,7 +190,7 @@ export class MockHub {
     page.start = "fixture:gen:0";
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     this.pageRows = 2;
-    this.chatEarliest = 10;
+    this.chatHistoryLimit = 2;
   }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
@@ -235,6 +239,8 @@ export class MockHub {
     ];
     page.cursor = "cursor:fixture:gen:pv:rv:400:anchor";
     this.chatTailStart = 300;
+    const row = this.chats.get("msg_aaaaaaaaaaaaaaaa")!;
+    this.chatMessage({ ...row.message, slot: { key: "claude/builder", event: "219:0" } });
   }
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata = messages.length) {
     const page = this.pages.get("local/claude/builder");
@@ -249,8 +255,10 @@ export class MockHub {
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
     this.resetPage("local", "claude/builder");
   }
+  appendChat(message: ChatMessage) { this.chatMessage(message); }
   private chatMessage(message: ChatMessage, client?: MockTransport, re?: string) {
     const version = ++this.chatVersion;
+    message = { ...message, version };
     this.chats.set(message.msg, { version, message });
     if (client && re) this.emit(client, { t: "chat.msg", re, version, msg: message });
     for (const d of this.clients) if (d.resumed) this.emit(d, { t: "chat.msg", version, msg: message });
@@ -268,6 +276,8 @@ export class MockHub {
   }
   inspect() {
     return clone({
+      conversationReads: this.conversationReads,
+      historyRequests: this.historyRequests,
       agents: this.agents,
       chatRequests: this.chatRequests,
       sends: [...this.sends.values()].map((x) => ({
@@ -598,10 +608,25 @@ export class MockHub {
         else update();
         break;
       }
-      case "chat.get":
+      case "chat.get": {
+        const msgs = q.msgs.flatMap((id) => {
+          const row = this.chats.get(id);
+          return row ? [{ ...row.message, version: row.version }] : [];
+        });
+        this.emit(c, { t: "chat.page", re: q.id, msgs, more: false });
+        break;
+      }
       case "chat.history": {
-        const msgs = [...this.chats.values()].map((r) => r.message).filter((m) => q.t === "chat.get" ? q.msgs.includes(m.msg) : m.peer.addr === `${q.m}/${q.term}`);
-        this.emit(c, { t: "chat.page", re: q.id, msgs: clone(msgs), more: false });
+        this.historyRequests.push(q);
+        const rows = [...this.chats.values()].filter(({ message: m }) =>
+          m.peer.addr === `${q.m}/${q.term}` &&
+          (!q.conv || [m.senderConv, m.readConv, m.slot?.key].includes(q.conv)),
+        ).sort((a,b) => b.message.createdAt - a.message.createdAt || b.message.seq - a.message.seq);
+        const index = q.before ? rows.findIndex(({ message }) => message.msg === q.before) : -1;
+        const page = rows.slice(index + 1);
+        const limit = Math.min(q.limit || 50, this.chatHistoryLimit);
+        const msgs = page.slice(0, limit).map(({ message, version }) => ({ ...message, version }));
+        this.emit(c, { t: "chat.page", re: q.id, msgs, more: page.length > limit });
         break;
       }
       case "chat.send": {
@@ -666,6 +691,7 @@ export class MockHub {
       case "conv.open":
       case "conv.more":
       case "conv.before": {
+        this.conversationReads++;
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
         const identity = `${q.m}/${key}`;
         const p = this.pages.get(identity);
@@ -686,20 +712,11 @@ export class MockHub {
               Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
           );
         const gapTail = this.chatTailStart > 0 && key === "claude/builder" &&
-          q.t === "conv.open" && q.filter !== "chat" && !q.cursor;
+          q.t === "conv.open" && !q.cursor;
         if (gapTail) events = events.filter(
           (event) => Number(event.id.split(":")[0]) >= this.chatTailStart,
         );
-        const originalEvents = events;
-        if (q.filter === "chat") events = events.flatMap((e): TranscriptEvent[] => {
-          if (e.kind === "call" && e.channel) {
-            const { command: _, title: __, ...rest } = e;
-            return [rest as TranscriptEvent];
-          }
-          if (e.kind === "result" && e.channel?.msgs.some((m) => m.owner)) return [{ ...e, text: "", lines: 0 }];
-          return e.kind === "boundary" ? [e] : [];
-        });
-        const previousPrompt = originalEvents.findLast(
+        const previousPrompt = events.findLast(
           (e) => e.kind === "user" && e.source === "prompt",
         )?.id;
         if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
@@ -713,15 +730,11 @@ export class MockHub {
           ...clone(p),
           start,
           fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
-          ...((this.chatTailStart || this.chatEarliest) && q.t === "conv.before" && key === "claude/builder"
+          ...((this.chatTailStart || this.pageRows) && q.t === "conv.before" && key === "claude/builder"
             ? { cursor: `cursor:fixture:gen:pv:rv:${q.before.split(":").at(-1)}:anchor` }
-            : {}),
-          ...(this.chatEarliest && q.filter === "chat" && Number(start.split(":").at(-1)) <= this.chatEarliest
-            ? { chatEarlier: false as const }
             : {}),
           m: q.m,
           t: "conv.page",
-          ...(q.filter ? { filter: q.filter } : {}),
           re,
           events: clone(events),
           previousPrompt:
@@ -1406,6 +1419,7 @@ export interface MockControl {
   holdChatSwitchUpdates(hold: boolean): void;
   holdPageReplies(type: "conv.page" | "chat.page", hold: boolean): void;
   advanceChatTail(): void;
+  appendChat(message: ChatMessage): void;
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string): void;
@@ -1478,9 +1492,8 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
-  if (scenario === "chat" || scenario === "chat-backward" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
+  if (scenario === "chat" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
-  if (scenario === "chat-backward") hub.pageRows = 1;
   if (scenario === "chat-earlier") hub.prepareChatEarlier();
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
@@ -1503,6 +1516,7 @@ export async function createMockTransport(): Promise<Transport> {
     holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
     holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),
     advanceChatTail: () => hub.advanceChatTail(),
+    appendChat: (message) => hub.appendChat(message),
     replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text) => {

@@ -509,7 +509,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		if json.Unmarshal(event.Params, &data) != nil || data.Claim == "" {
 			break
 		}
-		n, err := s.channel.Ack(ctx, agent, data.Claim)
+		n, err := s.channel.ack(ctx, agent, data.Claim, event.ReadSlot)
 		if n > 0 && err == nil {
 			s.mu.Lock()
 			s.changedLocked()

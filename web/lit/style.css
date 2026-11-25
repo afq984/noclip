@@ -2622,7 +2622,19 @@ details > summary.step + .step-body {
     --filter-target: 36px;
   }
 }
-/* Chat filter: "Show in context" sits at the right of each message's head row (44 px target, no extra height) */
+.chat-conversation-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.chat-conversation-divider::before,
+.chat-conversation-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border-subtle);
+}
 .chat-head .ctx {
   position: relative;
   isolation: isolate;

@@ -323,6 +323,10 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			if chat && s.SendPosition != nil && (p.To == "owner" || p.ReplyTo != "" || p.Thread != "" || req.Op == "ask") {
 				event.SendSlot = s.SendPosition(ctx, who)
 			}
+		case "ack":
+			if chat && s.SendPosition != nil {
+				event.ReadSlot = s.SendPosition(ctx, who)
+			}
 		case "blob.put", "blob.data":
 			relay, err := s.chatUpload(conn, &event)
 			if !relay {
