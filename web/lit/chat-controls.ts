@@ -3,6 +3,7 @@ import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 import type { Agent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { chatDeliveryHint } from "./chat-model.ts";
 import type { UploadChip } from "./chat-model.ts";
 import { fileSize } from "./chat-view.ts";
 import { icon } from "./icons.ts";
@@ -178,7 +179,6 @@ export function attachButton(m: HubStore) {
 
 export function chatHint(m: HubStore, a: Agent, terminalHint: string) {
   const label = a.label || a.name;
-  const machine = m.machines.find((machine) => machine.m === a.m)?.label ?? a.m;
   const uploading = m.chat.chips.filter(
     (chip) => chip.state === "uploading",
   ).length;
@@ -222,12 +222,6 @@ export function chatHint(m: HubStore, a: Agent, terminalHint: string) {
   return {
     word: "Chat",
     attention: false,
-    text: a.stale
-      ? `${label} gets it when ${machine} is back`
-      : a.status === "working" || a.status === "blocked"
-        ? `${label} gets it when its turn ends`
-        : a.chat?.idleWake === false
-          ? `${label} gets it at its next turn`
-          : `${label} gets it now`,
+    text: chatDeliveryHint(m, a, label),
   };
 }

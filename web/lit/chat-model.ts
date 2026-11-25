@@ -9,6 +9,23 @@ import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import type { HubStore } from "./model.ts";
 
+export function chatDeliveryHint(
+  m: HubStore,
+  agent: Agent | undefined,
+  label: string,
+) {
+  if (agent?.stale) {
+    const machine =
+      m.machines.find((machine) => machine.m === agent.m)?.label ?? agent.m;
+    return `${label} gets it when ${machine} is back`;
+  }
+  if (agent?.status === "working" || agent?.status === "blocked")
+    return `${label} gets it when its turn ends`;
+  return agent?.chat?.idleWake
+    ? `${label} gets it now`
+    : `${label} gets it at its next turn`;
+}
+
 export interface UploadChip {
   id: string;
   file: File;

@@ -4,7 +4,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName, chatDisplay } from "../shared/chat.ts";
 import type { ChatFilter, ChatMessage } from "../shared/chat.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
-import { holdMillis } from "./chat-model.ts";
+import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import type { HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { icon } from "./icons.ts";
@@ -436,7 +436,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
           ? html`<div class=${`chat-meta ${danger ? "chat-meta--danger" : ""}`}>
               ${
                 m.delivery.cancellable
-                  ? html`${status === "held" ? `Sends when you are back online · expires ${time(m.createdAt + holdMillis)}` : `${m.peer.label} gets it when its turn ends`}
+                  ? html`${status === "held" ? `Sends when you are back online · expires ${time(m.createdAt + holdMillis)}` : chatDeliveryHint(this.model, this.model.agent, m.peer.label)}
                       <button
                         @click=${() => void this.model.chat.cancel(m.msg)}
                       >

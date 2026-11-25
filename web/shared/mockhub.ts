@@ -198,6 +198,11 @@ export class MockHub {
     if (stage === "ready" && this.savedChat) agent.chat = this.savedChat;
     this.delta(agent, [machine]);
   }
+  setChatIdleWake(idleWake: boolean) {
+    const a = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
+    a.chat = { ...a.chat!, idleWake };
+    this.delta(a);
+  }
   failNextChat() {
     this.refuseNextChat = true;
   }
@@ -1393,6 +1398,7 @@ export function scrollConversation(page: Page, growing = false): Page {
 
 export interface MockControl {
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
+  setChatIdleWake(idleWake: boolean): void;
   failNextChat(): void;
   holdChatSwitchUpdates(hold: boolean): void;
   holdPageReplies(type: "conv.page" | "chat.page", hold: boolean): void;
@@ -1489,6 +1495,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
     chatReadiness: (stage) => hub.chatReadiness(stage),
+    setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),
     failNextChat: () => hub.failNextChat(),
     holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
     holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),

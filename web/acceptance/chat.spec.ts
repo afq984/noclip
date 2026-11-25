@@ -52,6 +52,27 @@ for (const filter of ["all", "chat", "log"]) {
   });
 }
 
+test("the composer and queued card reflect the idle wake state", async ({
+  page,
+}) => {
+  await open(page);
+  const composer = page.locator("#composer-hint");
+  const queued = page.getByTestId("chat-pending").locator(".chat-meta");
+  const expectHints = async (text: string) => {
+    await expect(composer).toContainText(text);
+    await expect(queued).toContainText(text);
+  };
+  await expectHints("builder gets it when its turn ends");
+  await page.evaluate(() =>
+    window.__mockHub!.setStatus("local", "builder", "idle"),
+  );
+  await expectHints("builder gets it now");
+  await page.evaluate(() => window.__mockHub!.setChatIdleWake(false));
+  await expectHints("builder gets it at its next turn");
+  await page.evaluate(() => window.__mockHub!.setChatIdleWake(true));
+  await expectHints("builder gets it now");
+});
+
 test("the chat switch holds each target after the acknowledgement", async ({
   page,
 }) => {
