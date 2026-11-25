@@ -746,7 +746,10 @@ finds every other message's slot in the transcript (§6.7). `Agent` gains `chatP
 
 - **Stream.** `{"t":"chat.msg","re"?,"version","msg":Message}` goes to every device. `resume` gains
   `"chat":{"since":v}`: at most 500 changed messages in version order, then
-  `{"t":"chat.more","since"}`. A device without `since` starts at the current version (§6.7). `welcome.limits` gains `attach` (§7). `rules.set` gains `chat`.
+  `{"t":"chat.more","since"}`. A device without `since` starts at the current version (§6.7).
+  `Message` includes its version, `senderConv` and `readConv` when known. Page responses use the
+  version to keep a late page from replacing a newer `chat.msg` change.
+  `welcome.limits` gains `attach` (§7). `rules.set` gains `chat`.
 - **Push** gains types `chat` (rule `chat`) and `chat_question` (rule `needs_you`), with episode
   `m<msg>` and the agent's `Topic`. `web/client/notification.ts` must accept both types.
   `notify.go`'s cross-agent burst summary ("N agents need you") skips them: a chat burst collapses per
@@ -759,19 +762,17 @@ finds every other message's slot in the transcript (§6.7). `Agent` gains `chatP
   image_mib = 10`, `text_mib = 1`, `message_mib = 20`, `store_mib = 2048`, `per_message = 10`. There
   is no retention setting for owner threads.
 
-### 6.7 Chat in the scrollback (first experiment)
+### 6.7 All, Chat and Log
 
-**First experiment:** chat lives in a **single scrollback**, the transcript, with the client filters
-**All · Chat · Log**. Chat elements render at exact transcript slots, computed only from parser
-output and hub records: no screen and no herdr (§0). The separate-view alternative would need only
-the hub-side history listing (§11).
+**All** interleaves owner-thread messages in the transcript using parser output and hub records.
+**Chat** reads the terminal's owner thread from the hub. **Log** shows the ordinary transcript.
 
-**Slots:**
+**Slots in All:**
 
 | Chat element | Slot | Ids come from |
 |---|---|---|
 | Agent → owner | the `send`, `reply` or `ask` call when paired, otherwise the transcript's complete end at send time | its result or the owner-thread record |
-| Owner → agent | the `noclip msg inbox`, `show` or `wait` call that read it; several per slot, in order | its result |
+| Owner → agent | the `noclip msg inbox`, `show` or `wait` call when paired, otherwise the transcript's complete end at read time; several per slot, in order | its result or the owner-thread record |
 | Reply | the turn's final assistant `text`, when the turn read owner messages without answering them | the hub's auto-reply record (below) |
 
 **Parser tags** (pure per row, te D3; the ids come from the full redacted text before clipping):
@@ -795,7 +796,8 @@ owner send, reply or question, the coordinator samples the current transcript wi
 read, allowing Claude a short window to flush its row. The hub records the final complete byte
 as a placement in the same transaction as the message and keeps it on retries. The exact
 call/result pair still wins when present. Each stored id renders at most once, including when a
-wrapped or quiet command has no usable transcript tags. Both All and Chat use these placements.
+wrapped or quiet command has no usable transcript tags. All uses these placements. On acknowledgement,
+the hub also records the coordinator's sampled position for owner messages read by the agent.
 - Older explicit messages and sends with a known conversation but an unavailable byte position use
   their creation time within the page's transcript time bounds. They are joined only to that
   conversation and never replace an exact pair. With missing or irregular timestamps, approximate
@@ -835,8 +837,7 @@ whose slot the hub hasn't relayed in a page or event batch.
   relays the slot, or 10 min after the read.
 
 **Joins by id.** Bodies and attachments come from the hub copy, never from transcript text: bodies
-piped into `send -` aren't visible in the transcript, and under the Chat filter tool output isn't
-sent at all.
+piped into `send -` may be absent from the transcript.
 - **On page frames.** `conv.page` and `conv.events` gain `chat: [ChatMeta]` for every owner-thread
   message whose id appears in the frame's results, or whose `slot` lies in the frame's byte range.
   `ChatMeta = {msg, dir, at, state, replyTo?, autoReply?, slot?, deleted?, attachments?}`, with
@@ -853,37 +854,19 @@ sent at all.
 - **A fresh device** resumes the chat stream from the current version, with no backfill, so indefinite
   retention never floods a connect.
 
-**The Chat filter.** `conv.open`, `conv.more`, `conv.before` and the live watch take `filter:"chat"`,
-which the hub passes to `transcript.read` and `transcript.watch` with `budget:{bytes, slots}` (default
-64 KiB or 50 slots).
-- **What it returns:** only owner chat-slot events, plus `boundary` events:
-  - all calls with `channel`. Keep `callId`, `name` and `channel`. Omit titles and command text.
-    A kept call renders only once its result supplies an owner id. A result can arrive before its
-    call when reading earlier pages; the client keeps it to join once the call arrives.
-  - results holding an owner id, keeping `callId`, `status` and `channel`, with no text, `more` or
-    diffs.
-- **Scanning:** the coordinator applies the same row parsing and a raw scan cap of 16 MiB per call
-  in both directions. A filtered tail read stops at the first row boundary at or beyond 2 MiB once
-  it has a call and its owner-tagged result in the page. The search continues up to the ordinary
-  cap if it has yet to find such a pair. Explicit `before` reads keep the ordinary cap.
-- **Paging:** `start`, `cursor`, `fromStart` and `more` keep their unfiltered meaning, byte positions
-  of the scanned range, so cursors work under either filter; the reply echoes `filter`. An empty page
-  is valid when the scan cap is hit; `more` or `fromStart:false` tells the client to keep going.
-- **Start of chat:** a chat-filtered `conv.page` may include `chatEarlier:false` when the hub can
-  rule out owner-thread messages and their call slots before `start`. This fact applies to that
-  start and stream generation. An unresolved conversation owner or a potentially relevant message
-  without a reliable byte position leaves the field absent. Reading to `fromStart` also proves
-  there is no earlier transcript history. Missing streams continue to use `chat.history` paging.
-- **The client cache:** it records each covered range with its filter. A range covered only under
-  `chat` is a hole for All and Log, filled with unfiltered `before` or `since` reads when needed. All
-  and Log are client-side views of unfiltered pages.
-
-**Retention.** Owner-thread bodies are kept indefinitely in the hub (§6.5), while transcripts live
-only as long as the agent keeps them (Claude Code prunes old sessions by default [doc]). Beyond a
-transcript's lifetime, chat history is visible only through the hub copy.
-- **Fallback:** when a conversation's stream is `missing`, a Chat view calls `chat.history` with
-  `conv: <key>`, selecting messages by v1's `sender_conv` and `read_conv`, plus auto-replies.
-- It renders that list in time order, without slots, under "Transcript no longer available".
+**Chat history.** The Chat tab opens `chat.history` with the selected terminal's `m` and `term`,
+covering its owner thread across processes. It shows the returned messages oldest first. A change in
+known conversation inserts a “New conversation” divider. Agent messages use `sender_conv`, owner
+messages use `read_conv`, and auto-replies use their conversation. Messages without an association
+stay in time order without adding a divider. New messages and changes use the versioned `chat.msg`
+stream. Pending sends and held cards use the same controls as in All.
+- **Start of chat:** the first history page determines the top edge. “Load earlier messages” is
+  available while `more` is true and sends the oldest message id as `before`. “Start of chat” is
+  shown when the store reaches the beginning.
+- **Show in context:** a card with a stored slot or an exact slot from a relayed transcript page can
+  open All at that position. Without a known slot, the card omits the control.
+- **Retention:** owner-thread bodies stay in the hub (§6.5) and appear in Chat even when a transcript
+  has been pruned. The Chat tab requires no transcript reads.
 
 ## 7. Attachments
 
@@ -1234,8 +1217,8 @@ the hold, fallback and unknown states.
 | H7 | owner to an idle embedded Codex; the owner messages an agent that is waiting on another | the Codex message shows Queued until the harness prompts it, then rings once; the waiting agent exits 5 naming the owner |
 | H8 | slots | `send`, piped `send -`, `inbox` with two owner messages and `wait` carry `channel` in both agents' events, ids in order; a `chat_off` refusal is recognised; pages carry `ChatMeta` for exactly those ids; the web client renders each element at its slot from real CLI output |
 | H12 | reply tagging | a turn that reads two owner messages and ends with text posts one auto-reply tagged to the newest, slotted at that text; an explicit reply, an empty final text, an interrupted turn and a doorbell-continued Stop each behave as §6.7 says |
-| H13 | Chat filter | a long turn with large tool output pages under `filter:"chat"` with no tool text on the wire; cursors from filtered pages resume unfiltered reads with no gaps or duplicates; an empty filtered page continues with `more` |
-| H14 | pending and fallback | an unread owner message is in `chatPending` and leaves it when its `inbox` slot is relayed; with the transcript file removed, `chat.history{conv}` returns the conversation's messages |
+| H13 | Chat history | a long turn with large tool output leaves the owner thread available directly from the store; All still pages its transcript and interleaves chat slots |
+| H14 | pending and retained history | an unread owner message is in `chatPending`; acknowledgement stores its read slot, and relaying the slot removes the pending id; terminal history still returns the message after the transcript is removed |
 | H9 | pane reuse | a new agent process in the same pane neither sees the old owner thread nor inherits chat or Hold |
 | H10 | retention and delete | owner-thread bodies and blobs survive the retention jobs with the clock moved 100 days ahead; agent↔agent bodies are still wiped at read; `chat.delete` of a message and of a thread leaves tombstones, unlinks the blobs (410), removes the agent's cached files, and cancels a queued delivery; `noclip doctor` reports the counts before and after |
 | H11 | hostile images | over-cap canvases, frame counts and frame areas get `too_large`; a truncated RIFF, a size mismatch, misordered chunks, a bad PNG CRC and an SVG get `bad_type`; nothing is stored |
@@ -1273,13 +1256,9 @@ the work package that needs them.
 | V19 | Is the final assistant text's row written before Stop fires (both agents)? Does Codex run Stop after an interrupted turn? | H12's turns, with timestamps; an Esc during a Codex turn |
 | V20 | Does Codex signal a context compaction to hooks? | Codex 0.167.0 records a compacted rollout, then calls SessionStart with `source:"compact"` before the next UserPromptSubmit |
 
-## 11. Chat placement: the first experiment
+## 11. Chat placement
 
-The first experiment is a **single scrollback** with client filters All · Chat · Log (§6.7), and the
-chat UI design follows it. It is not final.
-- **The separate-view alternative** needs only the hub-side history listing: `chat.history` (§6.6)
-  for one agent, plus `{"t":"chat.threads","id","before"?,"limit"?}` → `{"t":"chat.threads","re",
-  "threads":[{thread, m, term, label, ended, last:{msg, at, dir, firstLine}, unread}],"more"}` for a
-  view across agents.
-- In that alternative, the slot tags, `ChatMeta` on pages, and the Chat page filter go unused.
-- `unreadChat`, `chatPending`, push, auto-replies and `chat.delete` work the same either way.
+All keeps the single scrollback, using slot tags and `ChatMeta` on ordinary transcript pages (§6.7).
+Chat uses the separate-view history listing for one terminal, with live changes from `chat.msg`.
+Log uses the same transcript pages as All. The unread count, pending sends, push, auto-replies and
+`chat.delete` share the same owner-thread records across the views.
