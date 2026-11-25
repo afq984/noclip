@@ -373,8 +373,8 @@ without reading can't loop: the set is unchanged and `stop_hook_active` is true.
    to stderr and exits 2, which "wakes Claude … shown … as a system reminder" [doc].
 3. The waiter retries connection loss and handshake timeouts every 5 s, including before its first
    successful connection. During the first 15 s, a startup waiter can also retry missing
-   attribution while herdr classifies the pane. It exits 0 at its 86,000 s deadline. The hook
-   timeout is 86,400 s.
+   attribution while herdr classifies the pane. The waiter exits 0 at its 1,999,600 s deadline,
+   400 s before the installed hook timeout of 2,000,000 s.
 4. A newly armed waiter rings when the queued set differs from the last successful async push in
    the session. Stop tracks its own rung set. The two paths may each ring for the same message.
    A live `wait` in that session takes priority for matching replies, so neither path rings for
@@ -416,10 +416,10 @@ the socket.
 {"hooks":{
  "SessionStart":[{"hooks":[
    {"type":"command","command":"<L>","args":["hook","claude","SessionStart"],"timeout":5},
-   {"type":"command","command":"<L>","args":["hook","claude","SessionStart","--wake"],"asyncRewake":true,"timeout":86400}]}],
+   {"type":"command","command":"<L>","args":["hook","claude","SessionStart","--wake"],"asyncRewake":true,"timeout":2000000}]}],
  "Stop":[{"hooks":[
    {"type":"command","command":"<L>","args":["hook","claude","Stop"],"timeout":10},
-   {"type":"command","command":"<L>","args":["hook","claude","Stop","--wake"],"asyncRewake":true,"timeout":86400}]}]}}
+   {"type":"command","command":"<L>","args":["hook","claude","Stop","--wake"],"asyncRewake":true,"timeout":2000000}]}]}}
 ```
 
 - Install and status warn when the active Claude version differs from 2.1.330. Install enables
@@ -449,7 +449,8 @@ a stub Messages API, Claude Code 2.1.330, and the §7 settings in its isolated `
 | Check | Procedure | Pass |
 |---|---|---|
 | Stop continuation | A Stop hook returns `additionalContext` once | the stub's next request contains the text; the next Stop has `stop_hook_active: true`; the trace shows the hook's `ppid` equals the claude pid (exec form) |
-| Idle wake | `--wake` waiters on `SessionStart` and `Stop`; ring after the session has been idle 5 s | the stub receives a request containing the doorbell within 5 s, both for a never-prompted session (the SessionStart waiter) and after one turn (the Stop waiter) |
+| Idle wake | `--wake` waiters on `SessionStart` and `Stop` with `timeout: 2000000`. Ring after 5 s of idle time | the stub receives a request containing the doorbell within 5 s, both for a never-prompted session (the SessionStart waiter) and after one turn (the Stop waiter) |
+| Wake lifetime [m] | Run the startup waiter with `timeout: 20`, `2000000`, and `2200000` on Claude Code 2.1.330 | At 20.01 s Claude sent `SIGTERM` to the waiter's process group. The waiter exited 0. The pane showed no timeout message and the unprompted session had no transcript. At `2000000` the waiter was alive at 120 s and the stub received the doorbell 652 ms after the sender was prompted. At `2200000` the waiter was alive at 8 s and the debug log said the timer delay was clamped. |
 | Bash limits | Bash writes a 16 KiB single-line body followed by `END-OF-BODY`, with `timeout: 540000` | The tool result holds the full body and closing marker. |
 
 ### 8.2 Scenarios

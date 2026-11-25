@@ -224,8 +224,12 @@ ASCII byte inline boundary on both CLIs.
   wake]; hook output can't [m wake, inferred]; `turn/start` exists only on a daemon's control socket
   [m wake]. The channel types nothing (§0).
 - A message to an idle Codex therefore waits for its next turn, and is delivered by UserPromptSubmit.
-- `Agent.chat` gains `idleWake: false` for such an agent, so the composer hint can say it arrives at
-  the next turn instead of "gets it now". An agent's `send --wait` to it simply waits.
+- `Agent.chat.idleWake` is false for Codex and Antigravity. For Claude it is true while a
+  `doorbell.wait` waiter is connected for the bound session and for 10 s after an observed
+  disconnect. The hub tracks this in memory and gives bound Claude sessions 10 s of startup grace
+  for their waiters to reconnect after a restart.
+  The normal agent version stream carries changes. The composer and queued message show the same
+  delivery hint for the current agent state. An agent's `send --wait` to an idle Codex simply waits.
 - Managed Codex agents should be given their next prompt by whoever drives them.
 
 ### 1.6 Daemon idle wake investigation
