@@ -111,6 +111,61 @@ func TestIntegrationFiles(t *testing.T) {
 	}
 }
 
+func TestClaudeWakeTimeoutUpgrade(t *testing.T) {
+	root := integrationFixture(t, claudeVersion)
+	path := filepath.Join(root, "settings.json")
+	recordPath := filepath.Join(root, "data", "noclip", "integrations.json")
+	run := func(op string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := integrations(t.Context(), op, "/bin/true", false, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	run("install")
+	current := read(path)
+	old := bytes.ReplaceAll(current, []byte(`"timeout": 2000000`), []byte(`"timeout": 86400`))
+	if bytes.Equal(old, current) {
+		t.Fatal("installer omitted the long wake timeout")
+	}
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("status"); !strings.Contains(got, path+": modified") {
+		t.Fatalf("timeout drift: %s", got)
+	}
+	var saved manifest
+	if err := json.Unmarshal(read(recordPath), &saved); err != nil {
+		t.Fatal(err)
+	}
+	record := saved.file(path)
+	record.After = sum(old)
+	saved.setFile(record)
+	data, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run("status"); !strings.Contains(got, path+": stale") {
+		t.Fatalf("old install: %s", got)
+	}
+	run("install")
+	if got := run("status"); !strings.Contains(got, path+": current") || !bytes.Equal(read(path), current) {
+		t.Fatalf("upgraded install: %s", got)
+	}
+}
+
 func integrationFixture(t *testing.T, version string) string {
 	t.Helper()
 	root := t.TempDir()

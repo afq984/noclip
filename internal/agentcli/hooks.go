@@ -203,8 +203,12 @@ func readHookInput(ctx context.Context, input io.Reader, limit int64) ([]byte, e
 	}
 }
 
+func claudeWakeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, (claudeWakeTimeout-400)*time.Second)
+}
+
 func (t terminal) wake(ctx context.Context, params agentwire.Wake, outcome *string) int {
-	ctx, cancel := context.WithTimeout(ctx, 86000*time.Second)
+	ctx, cancel := claudeWakeContext(ctx)
 	defer cancel()
 	startupUntil := time.Now().Add(15 * time.Second)
 	connected := false

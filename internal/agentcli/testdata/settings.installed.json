@@ -33,7 +33,7 @@
               "--wake"
             ],
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 2000000
           }
         ]
       }
@@ -62,7 +62,7 @@
               "--wake"
             ],
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 2000000
           }
         ]
       }

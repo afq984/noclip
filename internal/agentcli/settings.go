@@ -57,6 +57,8 @@ type handler struct {
 	Timeout     int      `json:"timeout"`
 }
 
+const claudeWakeTimeout = 2_000_000 // seconds
+
 func wantedHandlers(launcher, event string, waiter bool) []json.RawMessage {
 	timeout := 5
 	switch event {
@@ -69,7 +71,7 @@ func wantedHandlers(launcher, event string, waiter bool) []json.RawMessage {
 	raw := hookjson.Encode(sync)
 	wanted := []json.RawMessage{raw}
 	if waiter && (event == "Stop" || event == "SessionStart") {
-		wake := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event, "--wake"}, AsyncRewake: true, Timeout: 86400}
+		wake := handler{Type: "command", Command: launcher, Args: []string{"hook", "claude", event, "--wake"}, AsyncRewake: true, Timeout: claudeWakeTimeout}
 		raw = hookjson.Encode(wake)
 		wanted = append(wanted, raw)
 	}

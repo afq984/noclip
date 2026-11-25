@@ -183,6 +183,18 @@ func TestWaitAllowsLateTimeoutReply(t *testing.T) {
 	}
 }
 
+func TestClaudeWakeDeadline(t *testing.T) {
+	before := time.Now()
+	ctx, cancel := claudeWakeContext(context.Background())
+	defer cancel()
+	after := time.Now()
+	deadline, ok := ctx.Deadline()
+	want := (claudeWakeTimeout - 400) * time.Second
+	if !ok || deadline.Before(before.Add(want)) || deadline.After(after.Add(want)) {
+		t.Fatalf("wake deadline in %s, want %s", deadline.Sub(before), want)
+	}
+}
+
 func TestWakeRetriesFirstHelloTimeout(t *testing.T) {
 	path := socketFixture(t)
 	fakePeer(t, path, func(i int, dec *json.Decoder, enc *json.Encoder) {
