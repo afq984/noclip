@@ -132,7 +132,15 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 		timeout = "120s"
 		capTime = 130 * time.Second
 	}
+	if strings.HasPrefix(t.Name(), "TestRealClaudeWakeLifetime/") {
+		trace += ",kill,tgkill,wait4,waitid"
+		timeout = "175s"
+		capTime = 185 * time.Second
+	}
 	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f")
+	if strings.HasPrefix(t.Name(), "TestRealClaudeWakeLifetime/") {
+		args = append(args, "-ttt")
+	}
 	if agent == "agy-channel" {
 		// These scenarios assert CLI behavior and do not inspect syscalls
 		// blocked by the agent sandbox's seccomp filter.

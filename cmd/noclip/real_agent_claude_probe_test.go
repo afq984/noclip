@@ -6,13 +6,165 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/testherdr"
 )
+
+func TestRealClaudeWakeLifetime(t *testing.T) {
+	for _, probe := range []struct {
+		name    string
+		timeout int
+	}{
+		{"enforcement", 20},
+		{"long", 2000000},
+		{"overflow", 2200000},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			if !scenarioStart(t) {
+				return
+			}
+			f := newChannelFixture(t, false)
+			path := f.config + "/settings.json"
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings map[string]json.RawMessage
+			if err := json.Unmarshal(data, &settings); err != nil {
+				t.Fatal(err)
+			}
+			var hooks map[string][]struct {
+				Hooks []map[string]any `json:"hooks"`
+			}
+			if err := json.Unmarshal(settings["hooks"], &hooks); err != nil {
+				t.Fatal(err)
+			}
+			wrapper := f.planner.Home + "/observe-wake"
+			write(t, wrapper, []byte(fmt.Sprintf(`#!/bin/sh
+if [ "$HERDR_PANE_ID" = %s ]; then
+  printf '%%s %%s\n' "$$" "$(date +%%s%%N)" > /evidence/wake-start
+fi
+exec %s "$@"
+`, testherdr.Quote(f.builder.Pane), testherdr.Quote(f.launcher))), 0700)
+			changed := 0
+			for _, group := range hooks["SessionStart"] {
+				for _, hook := range group.Hooks {
+					if hook["asyncRewake"] == true {
+						hook["command"], hook["timeout"] = wrapper, probe.timeout
+						changed++
+					}
+				}
+			}
+			if changed != 1 {
+				t.Fatalf("found %d startup wake hooks", changed)
+			}
+			settings["hooks"] = json.RawMessage(mustJSON(hooks))
+			write(t, path, []byte(mustJSON(settings)), 0600)
+			f.startHub(t, false)
+			builder := channelStub(t, "builder", func(_ scenarioRequest, _ int) scenarioReply {
+				return textReply("Wake fixture finished.")
+			})
+			f.launch(t, "builder", builder)
+			var pid int
+			var startedNS int64
+			realWait(t, "startup waiter", func() bool {
+				data, _ := os.ReadFile("/evidence/wake-start")
+				_, err := fmt.Sscan(string(data), &pid, &startedNS)
+				return err == nil
+			})
+			start := time.Unix(0, startedNS)
+			alive := func() bool {
+				stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+				if err != nil {
+					return false
+				}
+				at := strings.LastIndexByte(string(stat), ')') + 2
+				return at < len(stat) && stat[at] != 'Z' && stat[at] != 'X'
+			}
+			t.Logf("timeout=%d waiter_pid=%d claude_pid=%d first_observed=%s alive=%t", probe.timeout, pid, agentPID(t, f.builder), time.Since(start), alive())
+			t.Cleanup(func() {
+				var evidence strings.Builder
+				_ = filepath.WalkDir(f.config+"/projects", func(path string, entry os.DirEntry, err error) error {
+					if err == nil && !entry.IsDir() && strings.HasSuffix(path, ".jsonl") {
+						body, _ := os.ReadFile(path)
+						fmt.Fprintf(&evidence, "\n%s\n%s", filepath.Base(path), body)
+					}
+					return nil
+				})
+				if evidence.Len() > 0 {
+					write(t, "/evidence/transcript.txt", []byte(evidence.String()), 0600)
+				}
+			})
+			if probe.name == "long" {
+				planner := channelStub(t, "planner", func(_ scenarioRequest, n int) scenarioReply {
+					if n == 0 {
+						return bashReply("wake-send", f.launcher+" msg send --to builder wake-lifetime-fixture")
+					}
+					return textReply("Message sent.")
+				})
+				f.launch(t, "planner", planner)
+				f.manage(t)
+				time.Sleep(time.Until(start.Add(120 * time.Second)))
+				elapsed := time.Since(start)
+				if !alive() {
+					t.Fatalf("waiter is gone at +%s", elapsed)
+				}
+				t.Logf("waiter alive at +%s", elapsed)
+				ring := time.Now()
+				realPrompt(t, f.planner, "Send the fixture message")
+				waitResult(t, planner, "wake-send", "sent msg_")
+				if !realAwait(5*time.Second, func() bool {
+					builder.mu.Lock()
+					defer builder.mu.Unlock()
+					for _, request := range builder.requests {
+						if currentContains(request, doorbellPattern) {
+							t.Logf("doorbell reached the stub %s after prompting the sender", request.At.Sub(ring))
+							return true
+						}
+					}
+					return false
+				}) || !traced("SessionStart.wake", "ring", agentPID(t, f.builder)) {
+					t.Fatalf("startup wake did not ring; trace: %s", hookTrace())
+				}
+				return
+			}
+			end := start.Add(26 * time.Second)
+			if probe.name == "overflow" {
+				end = start.Add(8 * time.Second)
+			}
+			gone := realAwait(time.Until(end), func() bool { return !alive() })
+			elapsed := time.Since(start)
+			t.Logf("waiter gone=%t by +%s", gone, elapsed)
+			if gone {
+				_ = realAwait(time.Second, func() bool {
+					trace, _ := os.ReadFile("/evidence/network.log")
+					lines := strings.Split(string(trace), "\n")
+					for _, line := range lines {
+						if strings.HasPrefix(strings.TrimSpace(line), strconv.Itoa(pid)+" ") && strings.Contains(line, "+++") {
+							t.Logf("waiter exit trace: %s", line)
+							for _, signal := range lines {
+								if strings.Contains(signal, fmt.Sprintf("kill(%d, SIG", pid)) || strings.Contains(signal, fmt.Sprintf("kill(-%d, SIG", pid)) {
+									t.Logf("waiter signal trace: %s", signal)
+								}
+							}
+							return true
+						}
+					}
+					return false
+				})
+			}
+			if probe.name == "enforcement" && (!gone || elapsed < 18*time.Second || elapsed > 24*time.Second) {
+				t.Fatalf("expected Claude to stop the waiter around 20 seconds")
+			}
+		})
+	}
+}
 
 const v2ClaudeCommand = "printf claude-fixture > fixture.txt && cat fixture.txt"
 
