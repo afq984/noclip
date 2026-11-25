@@ -2,6 +2,7 @@
 package conv
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/afq984/noclip/internal/redact"
@@ -10,6 +11,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 	"math"
 	"os"
+	"time"
 )
 
 type Stream struct {
@@ -42,6 +44,7 @@ type Reply struct {
 	FromStart      bool                 `json:"fromStart"`
 	More           bool                 `json:"more"`
 	Reset          *Reset               `json:"reset,omitempty"`
+	ChatTimes      *[2]int64            `json:"chatTimes,omitempty"`
 }
 type Budget struct {
 	Bytes  int    `json:"bytes"`
@@ -50,6 +53,7 @@ type Budget struct {
 	// EnvelopeBytes is set by the hub from its actual JSON routing fields.
 	EnvelopeBytes int `json:"envelopeBytes,omitempty"`
 	Turns         int `json:"turns"`
+	ChatTimes     int `json:"chatTimes,omitempty"`
 }
 
 func (b Budget) defaults() Budget {
@@ -207,12 +211,43 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	}
 	out.Reset = nil
 	out.PreviousPrompt = ""
+	setChatTimes(r, &out, b)
 	if anchor && turns == 0 && b.Filter != "chat" {
 		var err error
 		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
 		return out, err
 	}
 	return out, nil
+}
+
+// Neighboring pages use the same boundary timestamp. Unknown edges are open
+// so rows without timestamps cannot make retained messages disappear.
+func setChatTimes(r *jsonl.Reader, out *Reply, b Budget) {
+	if b.ChatTimes == 0 || out.Start.Off >= out.Cursor.Off {
+		return
+	}
+	boundary := func(off int64) int64 {
+		if off == 0 || off >= r.End {
+			return 0
+		}
+		buf := make([]byte, min(r.End-off, 32<<10))
+		n, _ := r.ReadAt(buf, off)
+		line, _, _ := bytes.Cut(buf[:n], []byte{'\n'})
+		v, err := transcript.Decode(line)
+		if err != nil {
+			return 0
+		}
+		ts, err := time.Parse(time.RFC3339Nano, v.Get("timestamp").String())
+		if err != nil {
+			return 0
+		}
+		return ts.UnixMilli()
+	}
+	start, end := boundary(out.Start.Off), boundary(out.Cursor.Off)
+	if end != 0 && start > end {
+		start = 0
+	}
+	out.ChatTimes = &[2]int64{start, end}
 }
 
 func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
@@ -284,6 +319,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 			break
 		}
 	}
+	setChatTimes(r, &out, b)
 	return out, nil
 }
 func (s Service) Header() (Stream, error) {

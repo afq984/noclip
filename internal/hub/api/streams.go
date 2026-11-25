@@ -112,7 +112,9 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		params["envelopeBytes"] = envelope
 	} else {
 		if x.s.Chat != nil {
-			envelope += pageChatBudget
+			// The coordinator's time bounds are consumed before the public frame.
+			envelope += pageChatBudget + 64
+			budget["chatTimes"] = 1
 			if filter == "chat" {
 				envelope += chatEarlierBytes
 			}
@@ -157,6 +159,7 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	}
 	if t == "conv.page" || t == "conv.events" {
 		msgs, missing := x.pageChat(m, key, page)
+		delete(page, "chatTimes")
 		extraRefs = missing
 		for _, m := range msgs {
 			if m.Dir == "out" {

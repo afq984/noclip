@@ -52,6 +52,66 @@ for (const filter of ["all", "chat", "log"]) {
   });
 }
 
+test("wrapped and legacy sends render once in All and Chat", async ({
+  page,
+}) => {
+  await open(page);
+  const capture = slotCapture.claude;
+  const key = "claude/builder";
+  const [literal, wrapped] = capture.messages.slice(2, 4) as ChatMessage[];
+  const rows: ChatMessage[] = [
+    { ...literal!, slot: { key, event: "29:0" } },
+    { ...wrapped!, body: "Wrapped command chat", slot: { key, event: "49:0" } },
+    {
+      ...wrapped!,
+      msg: "msg_zzzzzzzzzzzzzzzz",
+      body: "Legacy unplaced chat",
+      senderConv: key,
+    },
+  ];
+  const events = capture.events
+    .filter(
+      (event) =>
+        !(
+          "callId" in event &&
+          event.callId === "call-2" &&
+          event.kind === "result"
+        ),
+    )
+    .map((event) => ({ ...event })) as TranscriptEvent[];
+  const command = events.find(
+    (event) => event.kind === "call" && event.callId === "call-2",
+  );
+  if (command?.kind === "call") delete command.channel;
+  await page.evaluate(
+    ({ events, rows }) =>
+      window.__mockHub!.replayChatTranscript(events, rows, 1),
+    { events, rows },
+  );
+  const transcript = page.getByTestId("transcript");
+  for (const filter of ["all", "chat"]) {
+    await page.getByTestId(`filter-${filter}`).click();
+    const cards = transcript.getByTestId("chat-message").filter({
+      hasText: /Sent at the slot|Wrapped command chat|Legacy unplaced chat/,
+    });
+    await expect(cards).toHaveCount(3);
+    await expect(cards.nth(0)).toContainText("Sent at the slot");
+    await expect(cards.nth(0)).toHaveAttribute("data-event-id", "20:0");
+    await expect(cards.nth(1)).toContainText("Wrapped command chat");
+    await expect(cards.nth(1)).toHaveAttribute("data-event-id", "49:0");
+    await expect(cards.nth(2)).toContainText("Legacy unplaced chat");
+  }
+  const wrappedCard = transcript.getByTestId("chat-message").filter({
+    hasText: "Wrapped command chat",
+  });
+  await wrappedCard.getByTestId("chat-context").click();
+  await expect(page.getByTestId("filter-all")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(wrappedCard).toHaveAttribute("data-event-id", "49:0");
+});
+
 test("the composer and queued card reflect the idle wake state", async ({
   page,
 }) => {

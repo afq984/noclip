@@ -30,6 +30,7 @@ type Message struct {
 	Answer      *agentwire.ChatAnswer   `json:"answer,omitempty"`
 	Deleted     bool                    `json:"deleted,omitempty"`
 	Slot        *agentwire.LastText     `json:"slot,omitempty"`
+	SenderConv  string                  `json:"senderConv,omitempty"`
 	Delivery    Delivery                `json:"delivery"`
 }
 
@@ -43,7 +44,7 @@ type Delivery struct {
 
 const selectChat = `SELECT m.id,m.thread,m.seq,m.version,m.sender,t.owner_of,m.sender_label,m.created_at,
 	m.body,COALESCE(m.reply_to,''),m.awaits_reply,m.auto_reply,m.question,m.answer,m.deleted_at IS NOT NULL,
-	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
+	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
 	FROM messages m JOIN threads t ON m.thread=t.id JOIN deliveries d ON d.msg=m.id WHERE m.version>0`
 
 func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Message, error) {
@@ -60,7 +61,7 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 		var slot agentwire.LastText
 		err := rows.Scan(&m.Msg, &m.Thread, &m.Seq, &m.Version, &sender, &m.Peer.Addr, &m.Peer.Label, &m.CreatedAt,
 			&m.Body, &m.ReplyTo, &m.AwaitsReply, &m.AutoReply, &q, &a, &m.Deleted, &slot.Key, &slot.Event,
-			&m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
+			&m.SenderConv, &m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -381,17 +382,23 @@ func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 	return view, unread, question, pending, agentwire.Clip(agentwire.AskDisplay(line), 160), rows.Err()
 }
 
-func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int64, ids []string) ([]Message, error) {
+func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int64, ids []string, times *[2]int64) ([]Message, error) {
 	list, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
-	return c.list(ctx, ` AND t.owner_of=COALESCE(NULLIF(?,''),
+	query := ` AND t.owner_of=COALESCE(NULLIF(?,''),
 		(SELECT 'agent:'||machine||'/'||terminal FROM sightings WHERE machine=? AND conv_key=?))
 		AND (m.id IN (SELECT value FROM json_each(?)) OR
 			(m.slot_key=? AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)>=?
-			AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)<?))
-		ORDER BY m.created_at,m.rowid`, term, m, key, string(list), key, start, end)
+			AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)<?)`
+	args := []any{term, m, key, string(list), key, start, end}
+	if times != nil {
+		query += ` OR (m.sender<>'owner' AND m.sender_conv=? AND m.auto_reply=0 AND COALESCE(m.slot_key,'')=''
+			AND (?=0 OR m.created_at>=?) AND (?=0 OR m.created_at<?))`
+		args = append(args, key, times[0], times[0], times[1], times[1])
+	}
+	return c.list(ctx, query+`) ORDER BY m.created_at,m.rowid`, args...)
 }
 
 // HasEarlierChat also returns true when a relevant row has no reliable slot.

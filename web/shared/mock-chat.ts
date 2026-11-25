@@ -189,6 +189,7 @@ export function chatMeta(m: ChatMessage): ChatMeta {
     dir: m.dir,
     state: m.delivery.state,
     ...(m.slot ? { slot: m.slot } : {}),
+    ...(m.senderConv ? { senderConv: m.senderConv } : {}),
     ...(m.autoReply ? { autoReply: true } : {}),
     ...(m.replyTo ? { replyTo: m.replyTo } : {}),
     ...(m.deleted ? { deleted: true } : {}),

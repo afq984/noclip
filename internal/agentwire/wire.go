@@ -203,6 +203,7 @@ type Event struct {
 	BodyBytes    *int      `json:"bodyBytes,omitempty"`
 	ReqSHA       *[32]byte `json:"reqSha,omitempty"`
 	RedactedBlob bool      `json:"redactedBlob,omitempty"`
+	SendSlot     *LastText `json:"sendSlot,omitempty"`
 }
 
 type Relay struct {

@@ -240,6 +240,9 @@ export class MockHub {
     const page = this.pages.get("local/claude/builder");
     if (!page) throw new Error("Chat fixture is missing");
     page.events = events;
+    const end = Math.max(0, ...events.map((event) => Number(event.id.split(":")[0]))) + 1;
+    page.start = "fixture:gen:0";
+    page.cursor = `cursor:fixture:gen:pv:rv:${end}:anchor`;
     page.chat = messages.slice(0, metadata).map(chatMeta);
     page.chatMissing = messages.slice(metadata).map((row) => row.msg);
     for (const message of messages)

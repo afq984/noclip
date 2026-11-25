@@ -9,6 +9,22 @@ import (
 	"testing"
 )
 
+func TestCompleteEnd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	for _, fragment := range []int{8, 32 << 10} {
+		if err := os.WriteFile(p, append([]byte("{}\n"), bytes.Repeat([]byte{'x'}, fragment)...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var want int64 = 3
+		if fragment == 32<<10 {
+			want = 0
+		}
+		if got, err := CompleteEnd(p); got != want || err != nil {
+			t.Fatalf("fragment length %d: got %d, %v, want %d", fragment, got, err, want)
+		}
+	}
+}
+
 func TestRows(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "log")
 	os.WriteFile(p, []byte("α\r\nb\nfragment"), 0600)

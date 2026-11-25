@@ -102,6 +102,7 @@ func main() {
 	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc)}
 	s.agentSocket = agentsock.New(s.client.Identity())
 	s.agentSocket.LastText = s.lastText
+	s.agentSocket.SendPosition = s.sendPosition
 	s.agentSocket.FindAskCall = s.findAskCall
 	if err := s.serve(os.Stdin); err != nil {
 		fatal(err)

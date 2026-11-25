@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,6 +112,56 @@ func TestClaudeIdleWake(t *testing.T) {
 	<-third.done
 }
 
+func TestExplicitOwnerSendSlot(t *testing.T) {
+	c, now, _, agent, agents := fixture(t)
+	ctx := t.Context()
+	const key = "claude/00000000-0000-0000-0000-000000000000"
+	agent.Conv = &hub.Conv{Key: key}
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(agent), process, strings.TrimPrefix(key, "claude/")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	if err := s.SetChat(ctx, agent, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	req := Send{CID: hub.ID("", 16), To: Owner, Body: "fixture"}
+	first := agentwire.LastText{Key: key, Event: "123:0"}
+	sent, err := c.send(ctx, agent, agents, req, nil, nil, &first, process)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate, err := c.send(ctx, agent, agents, req, nil, nil, &agentwire.LastText{Key: key, Event: "999:0"}, process)
+	if err != nil || !duplicate.Dup || duplicate.Msg != sent.Msg {
+		t.Fatalf("duplicate: %+v, %v", duplicate, err)
+	}
+	principal := Principal(ref(agent))
+	rows, err := c.Slots(ctx, agent.M, principal, key, 100, 124, []string{sent.Msg}, nil)
+	if err != nil || len(rows) != 1 || rows[0].Slot == nil || *rows[0].Slot != first {
+		t.Fatalf("slot join: %+v, %v", rows, err)
+	}
+	for _, sample := range []struct {
+		start int64
+		want  bool
+	}{{123, false}, {124, true}} {
+		if got, err := c.HasEarlierChat(ctx, agent.M, principal, key, sample.start); err != nil || got != sample.want {
+			t.Fatalf("earlier at %d: %t, %v", sample.start, got, err)
+		}
+	}
+	legacy, err := c.send(ctx, agent, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "legacy"}, nil, nil, nil, process)
+	if err != nil {
+		t.Fatal(err)
+	}
+	times := [2]int64{now.UnixMilli(), now.UnixMilli() + 1}
+	rows, err = c.Slots(ctx, agent.M, principal, key, 124, 200, nil, &times)
+	if err != nil || len(rows) != 1 || rows[0].Msg != legacy.Msg || rows[0].Slot != nil {
+		t.Fatalf("legacy join: %+v, %v", rows, err)
+	}
+}
+
 func TestHasEarlierChat(t *testing.T) {
 	c, _, _, builder, _ := fixture(t)
 	ctx := t.Context()
@@ -202,7 +253,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err := c.store.DB.QueryRowContext(ctx, `SELECT body IS NULL FROM messages WHERE id=?`, ordinary.Msg).Scan(&wiped); err != nil || !wiped {
 		t.Fatalf("agent thread retention: wiped=%t, %v", wiped, err)
 	}
-	outbound, err := c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, p)
+	outbound, err := c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, nil, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +291,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil || failed.Delivery.State != "failed" || failed.Delivery.Reason != "agent_restarted" || failed.Body == nil {
 		t.Fatalf("rebound process delivery: %+v, %v", failed.Delivery, err)
 	}
-	_, err = c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, replacement)
+	_, err = c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, nil, replacement)
 	checkCode(t, err, "chat_off")
 
 	deleted, err := c.Delete(ctx, sent.Msg, "")

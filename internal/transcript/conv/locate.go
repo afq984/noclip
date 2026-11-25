@@ -6,6 +6,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
+	"github.com/afq984/noclip/internal/transcript/jsonl"
 	"os"
 	"path/filepath"
 	"slices"
@@ -329,4 +330,32 @@ func (r Resolver) ForStop(kind, id string, pid int) Located {
 		}
 	}
 	return r.ByKey(key)
+}
+
+// SendPosition samples the attributed process's primary transcript.
+func (r Resolver) SendPosition(kind string, pid int) (string, string) {
+	home, proc := r.roots()
+	var loc Located
+	switch kind {
+	case "claude":
+		session, err := claude.PIDSession(home, proc, pid)
+		if err != nil {
+			return "", ""
+		}
+		loc = r.ForStop(kind, session.SessionID, pid)
+	case "codex":
+		loc.Path, loc.Key = codex.FD(home, proc, pid)
+	}
+	if loc.Path == "" {
+		return "", ""
+	}
+	path, err := r.Service(loc).path()
+	if err != nil {
+		return "", ""
+	}
+	end, err := jsonl.CompleteEnd(path)
+	if err != nil || end == 0 {
+		return "", ""
+	}
+	return loc.Key, (transcript.EventID{Off: end - 1}).String()
 }

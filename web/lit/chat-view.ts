@@ -3,9 +3,9 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName, chatDisplay } from "../shared/chat.ts";
 import type { ChatFilter, ChatMessage } from "../shared/chat.ts";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { EventID, TranscriptEvent } from "../shared/protocol.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
-import type { HubStore } from "./model.ts";
+import { transcriptRange, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { icon } from "./icons.ts";
 import { markdown } from "./markdown-view.ts";
@@ -497,12 +497,13 @@ export function transcriptChats(
     slots.attached.add(msg);
     slots.cards.set(id, [...(slots.cards.get(id) ?? []), msg]);
   };
-  const known = new Map<string, Pick<ChatMessage, "msg" | "dir" | "slot">>(
-    model.page?.chat?.map((m) => [m.msg, m]),
+  const known = new Map(
+    model.page?.chat?.map((m) => [m.msg, { ...m, createdAt: m.at }]),
   );
   for (const id of model.page?.chatMissing ?? []) {
     const row = model.chat.messages.get(id);
-    if (row) known.set(id, row);
+    if (row)
+      known.set(id, { ...row, at: row.createdAt, state: row.delivery.state });
   }
   for (const event of events) {
     if (event.kind !== "result" || !event.channel) continue;
@@ -544,6 +545,36 @@ export function transcriptChats(
     )
       add("", m.msg);
   }
+  const range = model.page && transcriptRange(model.page);
+  if (range && range.start < range.end) {
+    // Place older explicit messages that have a conversation but no sampled
+    // offset. A loaded exact pair has already claimed its message above.
+    const unplaced = [...known.values()]
+      .filter(
+        (m) =>
+          m.dir === "in" &&
+          m.senderConv === model.key &&
+          !m.slot &&
+          !m.autoReply &&
+          !slots.attached.has(m.msg),
+      )
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const dated = events.flatMap((event) =>
+      event.ts
+        ? [
+            {
+              time: Date.parse(event.ts),
+              offset: Number(event.id.split(":")[0]),
+            },
+          ]
+        : [],
+    );
+    for (const [i, message] of unplaced.entries()) {
+      const next = dated.find((event) => event.time > message.createdAt);
+      const offset = Math.max(range.start, (next?.offset ?? range.end) - 1);
+      add(`${offset}:${1_000_000 + i}`, message.msg);
+    }
+  }
   return slots;
 }
 
@@ -552,7 +583,7 @@ export function chatTimeline(
   slots: ChatSlots,
   model: HubStore,
 ): TranscriptEvent[] {
-  if (model.chat.filter !== "chat") return events;
+  if (model.chat.filter === "log" || !slots.cards.size) return events;
   const page = model.page;
   const start = Number(page?.start.split(":").at(-1));
   const cursor = Number(page?.cursor.split(":")[5]);
@@ -565,12 +596,9 @@ export function chatTimeline(
   for (const id of slots.cards.keys()) {
     if (!/^\d+:\d+$/.test(id) || ids.has(id as TranscriptEvent["id"])) continue;
     const [off] = position(id);
-    if (
-      !tagged.has(id as TranscriptEvent["id"]) &&
-      !(off! >= start && off! < cursor)
-    )
+    if (!tagged.has(id as EventID) && !(off! >= start && off! < cursor))
       continue;
-    synthetic.push({ id: id as TranscriptEvent["id"], kind: "text", text: "" });
+    synthetic.push({ id: id as EventID, kind: "text", text: "" });
   }
   if (!synthetic.length) return events;
   return [...events, ...synthetic].sort((a, b) => {

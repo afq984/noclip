@@ -56,6 +56,7 @@ export interface ChatMessage {
   awaitsReply: boolean;
   autoReply: boolean;
   slot?: ChatSlot;
+  senderConv?: string;
   deleted?: true;
   question?: {
     question: string;
@@ -83,6 +84,7 @@ export interface ChatMeta {
   replyTo?: string;
   autoReply?: boolean;
   slot?: ChatSlot;
+  senderConv?: string;
   deleted?: true;
   attachments?: Attachment[];
 }

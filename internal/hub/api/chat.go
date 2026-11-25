@@ -455,6 +455,7 @@ type chatMeta struct {
 	Slot        *agentwire.LastText `json:"slot,omitempty"`
 	Deleted     bool                `json:"deleted,omitempty"`
 	Attachments []attachment        `json:"attachments,omitempty"`
+	SenderConv  string              `json:"senderConv,omitempty"`
 }
 
 const pageChatBudget = 4 << 10
@@ -517,13 +518,17 @@ func (x *connection) pageChat(machine, key string, page map[string]json.RawMessa
 	if a.Term != "" {
 		term = channel.Principal(hub.AgentRef{M: a.M, Term: a.Term})
 	}
-	msgs, err := x.s.Chat.Chat().Slots(x.ctx, machine, term, key, start.Off, cursor.Off, ids)
+	msgs, err := x.s.Chat.Chat().Slots(x.ctx, machine, term, key, start.Off, cursor.Off, ids, get[*[2]int64](page, "chatTimes"))
 	if err != nil || len(msgs) == 0 {
 		return nil, nil
 	}
 	meta := make([]chatMeta, 0, len(msgs))
 	for _, m := range msgs {
-		meta = append(meta, chatMeta{m.Msg, m.Dir, m.CreatedAt, m.Delivery.State, m.ReplyTo, m.AutoReply, m.Slot, m.Deleted, x.attachments(m.Attachments)})
+		var legacyConv string
+		if m.Dir == "in" && m.Slot == nil && !m.AutoReply {
+			legacyConv = m.SenderConv
+		}
+		meta = append(meta, chatMeta{m.Msg, m.Dir, m.CreatedAt, m.Delivery.State, m.ReplyTo, m.AutoReply, m.Slot, m.Deleted, x.attachments(m.Attachments), legacyConv})
 	}
 	return msgs, fitPageChat(page, meta)
 }

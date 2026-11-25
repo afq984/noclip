@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 const Owner = "owner"
@@ -135,7 +136,7 @@ func (c *Channel) bind(ctx context.Context, a hub.AgentRef, p ownerProcess, id s
 	})
 }
 
-func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, now int64, out *Sent) error {
+func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, slot *agentwire.LastText, now int64, out *Sent) error {
 	if agent.Kind == "agy" {
 		return refuse("chat_off")
 	}
@@ -165,6 +166,15 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 	out.To, out.Owner = Owner, true
 	if err := c.insert(ctx, db, agent, label, Owner, cid, sha, req, false, now, out); err != nil {
 		return err
+	}
+	if slot != nil && strings.HasPrefix(slot.Key, agent.Kind+"/") && (agent.Conv == nil || agent.Conv.Key == slot.Key) {
+		if _, keyErr := transcript.ParseKey(slot.Key); keyErr == nil {
+			if _, posErr := transcript.ParseID(slot.Event); posErr == nil {
+				if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=? WHERE id=?`, slot.Key, slot.Event, out.Msg); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if req.Question != nil {
 		q, err := json.Marshal(req.Question)

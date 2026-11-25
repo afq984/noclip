@@ -162,6 +162,24 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 	return nil, fmt.Errorf("unknown transcript method")
 }
 
+func (s *server) sendPosition(ctx context.Context, who agentwire.Attribution) *agentwire.LastText {
+	if who.Kind == "claude" {
+		// Claude can start a command before flushing its call to JSONL.
+		timer := time.NewTimer(150 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	key, event := s.transcriptResolver().SendPosition(who.Kind, who.AgentPID)
+	if event == "" {
+		return nil
+	}
+	return &agentwire.LastText{Key: key, Event: event}
+}
+
 func (s *server) lastText(ctx context.Context, who agentwire.Attribution, session, body string) *agentwire.LastText {
 	if ctx.Err() != nil || session == "" {
 		return nil

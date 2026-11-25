@@ -343,7 +343,7 @@ func TestExpandedRedactionUsesOriginalBodySize(t *testing.T) {
 		t.Fatal("fixture did not expand")
 	}
 	req := Send{CID: hub.ID("", 16), To: "builder", Body: redacted}
-	msg, err := c.send(t.Context(), sender, agents, req, nil, &size)
+	msg, err := c.send(t.Context(), sender, agents, req, nil, &size, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

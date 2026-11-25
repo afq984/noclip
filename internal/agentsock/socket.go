@@ -22,14 +22,15 @@ import (
 )
 
 type Server struct {
-	LastText    func(context.Context, agentwire.Attribution, string, string) *agentwire.LastText
-	FindAskCall FindAskCall
-	client      herdrsock.Identity
-	mu          sync.Mutex
-	next        uint64
-	conns       map[uint64]*peerConn
-	agents      map[string]int
-	pids        map[int]int
+	LastText     func(context.Context, agentwire.Attribution, string, string) *agentwire.LastText
+	SendPosition func(context.Context, agentwire.Attribution) *agentwire.LastText
+	FindAskCall  FindAskCall
+	client       herdrsock.Identity
+	mu           sync.Mutex
+	next         uint64
+	conns        map[uint64]*peerConn
+	agents       map[string]int
+	pids         map[int]int
 }
 
 const (
@@ -319,6 +320,9 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				}
 			}
 			event.Params, _ = json.Marshal(p)
+			if chat && s.SendPosition != nil && (p.To == "owner" || p.ReplyTo != "" || p.Thread != "" || req.Op == "ask") {
+				event.SendSlot = s.SendPosition(ctx, who)
+			}
 		case "blob.put", "blob.data":
 			relay, err := s.chatUpload(conn, &event)
 			if !relay {

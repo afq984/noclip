@@ -19,6 +19,33 @@ import (
 const MaxRow = 64 << 20
 const RawBudget = 16 << 20
 
+// CompleteEnd samples at most 32 KiB at the tail. A larger unfinished row
+// leaves the position unknown.
+func CompleteEnd(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("not a regular file")
+	}
+	start := max(0, info.Size()-(32<<10))
+	buf := make([]byte, info.Size()-start)
+	n, err := f.ReadAt(buf, start)
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
+	if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+		return start + int64(i) + 1, nil
+	}
+	return 0, nil
+}
+
 type Row struct {
 	Off, Next int64
 	Data      []byte

@@ -27,6 +27,7 @@ import (
 	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
+	"github.com/afq984/noclip/internal/transcript/codex"
 )
 
 func TestRealOwnerChat(t *testing.T) {
@@ -48,8 +49,157 @@ func TestRealOwnerChat(t *testing.T) {
 		{"H12_ReplyTagging", chatReplyTagging},
 		{"H13_FilteredPaging", chatFilteredPaging},
 		{"H14_PendingAndHistory", chatPendingAndHistory},
+		{"H15_WrappedSends", chatWrappedSends},
 	} {
 		t.Run(tc.name, func(t *testing.T) { runMixedCase(t, tc.run) })
+	}
+}
+
+func chatWrappedSends(t *testing.T) {
+	f := mixedFixture(t)
+	capture := func(root, out string) string {
+		return "find " + testherdr.Quote(root) + " -name '*.jsonl' -exec cat {} + > " + testherdr.Quote(out) + "; "
+	}
+	claudeCapture := f.builder.Home + "/claude-before-send.jsonl"
+	stub, p := chatClaude(t, f, func(_ scenarioRequest, n int) scenarioReply {
+		switch n {
+		case 0:
+			return textReply("Ready for chat.")
+		case 1:
+			return bashReply("wrapped-variable", capture(f.config+"/projects", claudeCapture)+"N="+f.launcher+"; $N msg send --to owner 'Claude variable send'")
+		case 2:
+			return bashReply("wrapped-shell", "bash -c "+testherdr.Quote(f.launcher+" msg send --to owner 'Claude shell send'"))
+		case 3:
+			return bashReply("wrapped-silent", f.launcher+" msg send --to owner 'Claude silent send' >/dev/null")
+		case 4:
+			return bashReply("literal-send", f.launcher+" msg send --to owner 'Claude literal send'")
+		default:
+			return textReply("Claude wrapped-send fixture finished.")
+		}
+	})
+	chatSet(t, p, f.builder.Terminal, true)
+	realPrompt(t, f.builder, "Send fixture messages")
+	waitResult(t, stub, "literal-send", "sent msg_")
+	beforeSendPosition(t, claudeCapture, "wrapped-variable", claude.Parse)
+	verifyWrappedSends(t, p, f.builder.Terminal, []wrappedSend{
+		{"wrapped-variable", "Claude variable send"}, {"wrapped-shell", "Claude shell send"},
+		{"wrapped-silent", "Claude silent send"}, {"literal-send", "Claude literal send"},
+	})
+
+	codexCapture := f.builder.Home + "/project/codex-before-send.log"
+	codexStub := newResponsesStub(t, responsesReply{text: "Codex is ready."},
+		mixedExec("wrapped-codex", capture(f.builder.Home+"/.codex/sessions", codexCapture)+"N="+f.launcher+"; $N msg send --to owner 'Codex variable send'"),
+		responsesReply{text: "Codex wrapped-send fixture finished."})
+	launch := f.codexLaunch(t, codexStub)
+	f.integration(t, "install", "--codex")
+	launch(f.planner, "planner", embeddedFlags)
+	realPrompt(t, f.planner, "Initialize Codex chat")
+	chatAgent(t, p, f.planner.Terminal, func(a hub.Agent) bool { return a.Conv != nil && a.Chat != nil && a.Chat.State == "off" })
+	chatSet(t, p, f.planner.Terminal, true)
+	realPrompt(t, f.planner, "Send the wrapped Codex message")
+	realWait(t, "Codex sends the wrapped message", func() bool { return strings.Contains(mixedResult(codexStub, "wrapped-codex"), "sent msg_") })
+	beforeSendPosition(t, codexCapture, "wrapped-codex", codex.Parse)
+	verifyWrappedSends(t, p, f.planner.Terminal, []wrappedSend{{"wrapped-codex", "Codex variable send"}})
+}
+
+type wrappedSend struct{ call, body string }
+
+func verifyWrappedSends(t *testing.T, p *phone, term string, tests []wrappedSend) {
+	t.Helper()
+	key := p.agents["local/"+term].Conv.Key
+	history := chatHistory(t, p, term, key)
+	var allPage map[string]json.RawMessage
+	var all []transcript.Event
+	realWait(t, "wrapped send results are published in All", func() bool {
+		allPage = chatPage(t, p, term, "all")
+		all = value[[]transcript.Event](allPage, "events")
+		for _, e := range all {
+			if e.Result != nil && e.Result.CallID == tests[len(tests)-1].call {
+				return true
+			}
+		}
+		return false
+	})
+	var previous int64 = -1
+	allMeta := value[[]chatRow](allPage, "chat")
+	chatMeta := value[[]chatRow](chatPage(t, p, term, "chat"), "chat")
+	for _, test := range tests {
+		var row chatRow
+		for _, m := range history {
+			if m.Body == test.body {
+				row = m
+				break
+			}
+		}
+		if row.Slot == nil || row.Slot.Key != key {
+			t.Fatalf("missing stored slot for %s: %+v", test.call, row)
+		}
+		slot, err := transcript.ParseID(row.Slot.Event)
+		if err != nil || slot.Off <= previous {
+			t.Fatalf("slot order for %s: %v after %d", test.call, slot, previous)
+		}
+		previous = slot.Off
+		call, result := int64(-1), int64(-1)
+		exact := false
+		for _, e := range all {
+			if e.Call != nil && e.Call.CallID == test.call {
+				call = e.ID.Off
+			}
+			if e.Result != nil && e.Result.CallID == test.call {
+				result = e.ID.Off
+				if e.Result.Channel != nil {
+					for _, m := range e.Result.Channel.Msgs {
+						exact = exact || m.Owner && m.Msg == row.Msg
+					}
+				}
+			}
+		}
+		if call < 0 || result < 0 || slot.Off < call || slot.Off >= result {
+			t.Fatalf("%s call=%d slot=%d result=%d", test.call, call, slot.Off, result)
+		}
+		if test.call == "literal-send" && !exact {
+			t.Fatal("literal send lost its exact result tag")
+		}
+		for _, page := range []struct {
+			filter string
+			meta   []chatRow
+		}{{"All", allMeta}, {"Chat", chatMeta}} {
+			count := 0
+			for _, m := range page.meta {
+				if m.Msg == row.Msg {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("%s appears %d times on the first %s page", test.call, count, page.filter)
+			}
+		}
+		t.Logf("%s call=%d slot=%d result=%d exact result tag=%t", test.call, call, slot.Off, result, exact)
+	}
+}
+
+func beforeSendPosition(t *testing.T, path, callID string, parse transcript.Parser) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var off int64
+	call, result := int64(-1), false
+	for row := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if value, err := transcript.Decode(row); err == nil {
+			for _, e := range parse(value, transcript.Context{Off: off}) {
+				if e.Call != nil && e.Call.CallID == callID {
+					call = off
+				}
+				result = result || e.Result != nil && e.Result.CallID == callID
+			}
+		}
+		off += int64(len(row) + 1)
+	}
+	t.Logf("before CLI send %s: call offset=%d complete end=%d result present=%t", callID, call, bytes.LastIndexByte(data, '\n')+1, result)
+	if result {
+		t.Fatalf("unexpected result before %s starts", callID)
 	}
 }
 
