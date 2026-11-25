@@ -438,7 +438,7 @@ func (s *Server) RefreshChat(ctx context.Context) {
 		if a.Stale || !s.State.Ready(a.M) {
 			continue
 		}
-		view, n, q, pending, line, err := s.Chat.Chat().AgentChat(ctx, a)
+		view, n, q, pending, line, err := s.Chat.AgentChat(ctx, a)
 		if err == nil {
 			s.State.SetChat(a.M, a.Term, view, n, q, s.Chat.PendingSlots(pending), line)
 		}

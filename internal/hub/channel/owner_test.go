@@ -6,12 +6,110 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 )
+
+func TestClaudeIdleWake(t *testing.T) {
+	c, now, _, _, _ := fixture(t)
+	start := *now
+	var elapsed atomic.Int64
+	c.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	agent := hub.Agent{M: "local", Term: "builder", Kind: "claude", Conv: &hub.Conv{Key: "claude/session"}}
+	who := agentwire.Attribution{Term: agent.Term, Kind: agent.Kind, AgentPID: 2, AgentStart: 3}
+	newService := func() *Service { return NewService(c, func() []hub.Agent { return []hub.Agent{agent} }, false) }
+	s := newService()
+	check := func(agent hub.Agent, want bool) {
+		t.Helper()
+		view, _, _, _, _, err := s.AgentChat(t.Context(), agent)
+		if err != nil || view.IdleWake != want {
+			t.Fatalf("idleWake=%t, want %t, err=%v", view.IdleWake, want, err)
+		}
+	}
+	principal := Principal(ref(agent))
+	type waiter struct {
+		cancel context.CancelFunc
+		done   chan struct{}
+		err    error
+	}
+	connect := func() *waiter {
+		t.Helper()
+		s.mu.Lock()
+		var previous chan struct{}
+		if session := s.sessions[principal]; session != nil {
+			previous = session.waiter
+		}
+		s.mu.Unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		w := &waiter{cancel: cancel, done: make(chan struct{})}
+		t.Cleanup(func() {
+			cancel()
+			<-w.done
+		})
+		go func() {
+			defer close(w.done)
+			w.err = s.wake(ctx, agent, who, agentwire.Wake{SessionID: "session", SessionStart: true})
+		}()
+		for limit := time.Now().Add(3 * time.Second); time.Now().Before(limit); time.Sleep(time.Millisecond) {
+			s.mu.Lock()
+			session := s.sessions[principal]
+			connected := session != nil && session.waiter != nil && session.waiter != previous
+			s.mu.Unlock()
+			if connected {
+				return w
+			}
+			select {
+			case <-w.done:
+				t.Fatalf("wake ended before registering: %v", w.err)
+			default:
+			}
+		}
+		t.Fatal("wake did not register")
+		return nil
+	}
+
+	check(agent, false)
+	first := connect()
+	check(agent, true)
+	elapsed.Add(int64(12 * time.Second))
+	check(agent, true)
+	second := connect()
+	<-first.done
+	var pushedResult *pushed
+	if !errors.As(first.err, &pushedResult) || pushedResult.frame.Push != "superseded" {
+		t.Fatalf("superseded wake: %v", first.err)
+	}
+	check(agent, true)
+	second.cancel()
+	<-second.done
+	check(agent, true)
+	elapsed.Add(int64(9 * time.Second))
+	check(agent, true)
+	elapsed.Add(int64(time.Second))
+	check(agent, false)
+
+	// A new service retains only the existing session binding.
+	s = newService()
+	check(agent, true)
+	different := agent
+	different.Conv = &hub.Conv{Key: "claude/other"}
+	check(different, false)
+	elapsed.Add(int64(9 * time.Second))
+	check(agent, true)
+	elapsed.Add(int64(time.Second))
+	check(agent, false)
+	s = newService()
+	elapsed.Add(int64(5 * time.Second))
+	third := connect()
+	elapsed.Add(int64(5 * time.Second))
+	check(agent, true)
+	third.cancel()
+	<-third.done
+}
 
 func TestHasEarlierChat(t *testing.T) {
 	c, _, _, builder, _ := fixture(t)
@@ -79,7 +177,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, _, _, pending, _, err := c.AgentChat(ctx, builder)
+	view, _, _, pending, _, err := s.AgentChat(ctx, builder)
 	if err != nil || view.Unread != 1 || len(pending) != 1 {
 		t.Fatalf("unread before pull: %d, pending %d, %v", view.Unread, len(pending), err)
 	}
@@ -95,7 +193,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if n, err := c.Ack(ctx, builder, out.Claim); err != nil || n != 2 {
 		t.Fatalf("ack: %d messages, %v", n, err)
 	}
-	view, _, _, pending, _, err = c.AgentChat(ctx, builder)
+	view, _, _, pending, _, err = s.AgentChat(ctx, builder)
 	if err != nil || view.Unread != 0 || len(pending) != 1 {
 		t.Fatalf("read message should only count as pending: %d, pending %d, %v", view.Unread, len(pending), err)
 	}
@@ -375,7 +473,7 @@ func TestAgyChatUnavailable(t *testing.T) {
 	ctx := t.Context()
 	for _, mode := range []string{"plain", "sandbox"} {
 		recipient.AgyMode = mode
-		view, unread, question, pending, _, err := c.AgentChat(ctx, recipient)
+		view, unread, question, pending, _, err := s.AgentChat(ctx, recipient)
 		if err != nil || view.State != "unavailable" || view.Reason != "agy_chat" || view.IdleWake || unread != 0 || question != nil || len(pending) != 0 {
 			t.Fatal(view, unread, question, pending, err)
 		}

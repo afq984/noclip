@@ -38,22 +38,26 @@ type Service struct {
 	waits     map[string]map[*activeWait]struct{}
 	bootID    string
 	slots     map[string]time.Time
+	started   time.Time
 }
 
+const wakeGrace = 10 * time.Second
+
 type session struct {
-	id               string
-	boot             string
-	pid              int
-	start            uint64
-	lastStop         int64
-	lastOwnerStop    int64
-	lastPrompt       int64
-	turn             uint64
-	agyCompacting    bool
-	ring             ringState
-	interrupted      map[string]bool
-	interruptPending map[string]bool
-	waiter           chan struct{}
+	id                 string
+	boot               string
+	pid                int
+	start              uint64
+	lastStop           int64
+	lastOwnerStop      int64
+	lastPrompt         int64
+	turn               uint64
+	agyCompacting      bool
+	ring               ringState
+	interrupted        map[string]bool
+	interruptPending   map[string]bool
+	waiter             chan struct{}
+	wakeDisconnectedAt time.Time
 }
 
 type ringState struct {
@@ -94,7 +98,7 @@ func (w *activeWait) fromSession(s *session) bool {
 
 func NewService(c *Channel, snapshot func() []hub.Agent, dropAfterCommit bool) *Service {
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	s := &Service{bootID: strings.TrimSpace(string(boot)), waits: make(map[string]map[*activeWait]struct{}), channel: c, snapshot: snapshot, sessions: make(map[string]*session), changed: make(chan struct{})}
+	s := &Service{bootID: strings.TrimSpace(string(boot)), waits: make(map[string]map[*activeWait]struct{}), channel: c, snapshot: snapshot, sessions: make(map[string]*session), changed: make(chan struct{}), started: c.now()}
 	s.fault.Store(dropAfterCommit)
 	return s
 }
@@ -877,6 +881,7 @@ func (s *Service) wake(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		s.mu.Lock()
 		if session.waiter == superseded {
 			session.waiter = nil
+			session.wakeDisconnectedAt = s.channel.now()
 		}
 		s.mu.Unlock()
 	}()
@@ -910,6 +915,21 @@ func (s *Service) wake(ctx context.Context, agent hub.Agent, who agentwire.Attri
 		case <-tick.C:
 		}
 	}
+}
+
+func (s *Service) idleWake(principal string, process ownerProcess, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.channel.now()
+	if session := s.sessions[principal]; session != nil {
+		if session.id != id || session.boot != process.boot || session.pid != process.pid || session.start != process.start {
+			return false
+		}
+		if session.waiter != nil || now.Before(session.wakeDisconnectedAt.Add(wakeGrace)) {
+			return true
+		}
+	}
+	return now.Before(s.started.Add(wakeGrace))
 }
 
 func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attribution, identity agentwire.Identity, hook agentwire.Hook) (hookReply, error) {

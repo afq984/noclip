@@ -307,21 +307,27 @@ func (c *Channel) Stats(ctx context.Context) (Stats, error) {
 	return s, err
 }
 
-func (c *Channel) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int, *hub.ChatQuestion, []string, string, error) {
+func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int, *hub.ChatQuestion, []string, string, error) {
 	if a.Kind == "agy" {
 		return hub.ChatView{State: "unavailable", Reason: "agy_chat", IdleWake: false}, 0, nil, nil, "", nil
 	}
-	view := hub.ChatView{State: "off", IdleWake: a.Kind != "codex"}
+	view := hub.ChatView{State: "off"}
+	c := s.channel
 	p := Principal(ref(a))
 	if why := agentUnavailable(a); why != "" {
 		view.State, view.Reason = "unavailable", why
 	} else {
-		process, err := boundProcess(ctx, c.store.DB, p)
+		var process ownerProcess
+		var sessionID string
+		err := c.store.DB.QueryRowContext(ctx, `SELECT boot_id,pid,start,session FROM channel_sessions WHERE principal=?`, p).
+			Scan(&process.boot, &process.pid, &process.start, &sessionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			view.State, view.Reason = "unavailable", "no_hooks"
 		} else if err != nil {
 			return view, 0, nil, nil, "", err
 		} else {
+			view.IdleWake = a.Kind == "claude" && sessionID != "" && (a.Conv == nil || a.Conv.Key == "claude/"+sessionID) &&
+				s.idleWake(p, process, sessionID)
 			since, err := switchOn(ctx, c.store.DB, ref(a), process)
 			if err != nil {
 				return view, 0, nil, nil, "", err

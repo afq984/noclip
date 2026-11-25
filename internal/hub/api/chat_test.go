@@ -2,17 +2,128 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/channel"
+	"github.com/afq984/noclip/internal/hub/hubtest"
 )
+
+type wakeCoordinator struct {
+	events  *hubtest.Stream
+	replies chan agentwire.Relay
+}
+
+func (c wakeCoordinator) AgentSocketEvents(context.Context) (hub.Stream, error) {
+	return c.events, nil
+}
+
+func (c wakeCoordinator) WriteAgentFrame(ctx context.Context, frame agentwire.Relay) error {
+	select {
+	case c.replies <- frame:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRefreshChatDoesNotWriteForIdleWake(t *testing.T) {
+	f := newAPI(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := channel.NewService(c, f.s.State.All, false)
+	f.s.Chat = s
+	coord := wakeCoordinator{hubtest.NewStream(), make(chan agentwire.Relay, 1)}
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Serve(ctx, "local", coord, coordapi.Hello{AgentSock: 2, Launcher: "/fixture/noclip", AgentBoot: "fixture"})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	who := agentwire.Attribution{Term: "t1", Kind: "claude", Direct: true, AgentPID: 2, AgentStart: 3}
+	call := func(op string, id uint64, data any) {
+		t.Helper()
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		coord.events.Push(agentwire.Event{Type: "call", Conn: 1, Who: who,
+			Request: agentwire.Request{ID: id, Op: op, Params: raw}})
+	}
+	call("hello", 1, agentwire.Hello{Client: "wake", Version: 2})
+	select {
+	case frame := <-coord.replies:
+		if frame.Err != nil || len(frame.OK) == 0 {
+			t.Fatalf("wake hello: %+v", frame)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("wake hello timed out")
+	}
+	call("doorbell.wait", 2, agentwire.Wake{SessionID: "session", SessionStart: true})
+	for limit := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.s.RefreshChat(ctx)
+		if a := f.s.State.All()[0]; a.Chat != nil && a.Chat.IdleWake {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("wake did not register")
+		}
+	}
+
+	var sequence int
+	var name, path string
+	if err := f.s.Store.DB.QueryRowContext(ctx, "PRAGMA database_list").Scan(&sequence, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	conn, err := reader.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	version := func() int {
+		t.Helper()
+		var v int
+		if err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	initial := version()
+	ticks := time.NewTicker(500 * time.Millisecond)
+	defer ticks.Stop()
+	for range 20 {
+		<-ticks.C
+		f.s.RefreshChat(ctx)
+		if a := f.s.State.All()[0]; a.Chat == nil || !a.Chat.IdleWake {
+			t.Fatalf("idle waiter stopped being wakeable: %+v", a.Chat)
+		}
+		if current := version(); current != initial {
+			t.Fatalf("idle refresh changed SQLite data_version from %d to %d", initial, current)
+		}
+	}
+}
 
 func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 	f := newAPI(t)
