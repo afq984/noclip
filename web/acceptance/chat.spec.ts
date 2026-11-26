@@ -10,6 +10,288 @@ const open = async (page: Page) => {
   await expect(page.getByTestId("filter-all")).toBeVisible();
 };
 
+const scrollFixture = async (
+  page: Page,
+  more: boolean,
+  slots?: "all" | "slotless" | "other",
+) => {
+  await open(page);
+  const count = slots ? 100 : 32;
+  const events: TranscriptEvent[] = Array.from({ length: count }, (_, i) => ({
+    id: `${10 * (i + 1)}:0`,
+    kind: "text",
+    text: `Transcript fixture ${i + 1}`,
+  }));
+  const messages: ChatMessage[] = Array.from(
+    { length: more ? 60 : 28 },
+    (_, i) => ({
+      msg: `msg_${i.toString(36).padStart(16, "s")}`,
+      thread: "thr_aaaaaaaaaaaaaaaa",
+      seq: i + 1,
+      dir: "in",
+      peer: { addr: "local/builder", label: "builder" },
+      createdAt: 1_800_000_000_000 + i,
+      body: `History fixture ${i + 1}`,
+      attachments: [],
+      awaitsReply: false,
+      autoReply: false,
+      delivery: { state: "read", cancellable: false },
+      ...(slots && (i !== 14 || slots !== "slotless")
+        ? {
+            slot: {
+              key:
+                i === 14 && slots === "other"
+                  ? "claude/older"
+                  : "claude/builder",
+              event: `${10 * (i + 10)}:0` as const,
+            },
+          }
+        : {}),
+    }),
+  );
+  await page.evaluate(
+    ({ events, messages }) =>
+      window.__mockHub!.replayChatTranscript(events, messages),
+    { events, messages },
+  );
+  const transcript = page.getByTestId("transcript");
+  await expect(
+    transcript.getByText(`Transcript fixture ${count}`),
+  ).toBeVisible();
+  const card = (i: number) =>
+    transcript.locator(`[data-chat-msg="${messages[i]!.msg}"]`);
+  return { transcript, card, newest: messages.at(-1)! };
+};
+
+for (const more of [false, true]) {
+  test(`opening Chat paints the end first when history more is ${more}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: { width: 390, height: 620 },
+      hasTouch: true,
+    });
+    const { transcript, newest } = await scrollFixture(page, more);
+    const firstFrame = await transcript.evaluate(
+      async (log, { newest, more }) => {
+        log.scrollTop = log.scrollHeight - log.clientHeight - 24;
+        log.dispatchEvent(new Event("scroll"));
+        if (more) window.__mockHub!.holdPageReplies("chat.page", true);
+        const painted = new Promise<{ gap: number; visible: boolean }>(
+          (resolve) => {
+            const sample = () => {
+              const card = log.querySelector(`[data-chat-msg="${newest}"]`);
+              if (!card) {
+                requestAnimationFrame(sample);
+                return;
+              }
+              const bounds = log.getBoundingClientRect();
+              const rect = card.getBoundingClientRect();
+              resolve({
+                gap: log.scrollHeight - log.clientHeight - log.scrollTop,
+                visible: rect.top < bounds.bottom && rect.bottom > bounds.top,
+              });
+            };
+            requestAnimationFrame(sample);
+          },
+        );
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="filter-chat"]')!
+          .click();
+        if (more) {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          window.__mockHub!.holdPageReplies("chat.page", false);
+        }
+        return painted;
+      },
+      { newest: newest.msg, more },
+    );
+    expect(firstFrame.visible).toBe(true);
+    expect(firstFrame.gap).toBeLessThanOrEqual(1);
+    await expect(
+      transcript.getByRole("button", { name: "Load earlier messages" }),
+    ).toHaveCount(more ? 1 : 0);
+    await page.getByTestId("filter-all").click();
+    await expect
+      .poll(() =>
+        transcript.evaluate(
+          (log) => log.scrollHeight - log.clientHeight - log.scrollTop,
+        ),
+      )
+      .toBeLessThanOrEqual(1);
+  });
+}
+
+const cardOffset = (card: ReturnType<Page["locator"]>) =>
+  card.evaluate(
+    (el) =>
+      el.getBoundingClientRect().top -
+      el.closest('[data-testid="transcript"]')!.getBoundingClientRect().top,
+  );
+const placeCard = (card: ReturnType<Page["locator"]>, offset: number) =>
+  card.evaluate((el, offset) => {
+    const log = el.closest('[data-testid="transcript"]')!;
+    log.scrollTop +=
+      el.getBoundingClientRect().top - log.getBoundingClientRect().top - offset;
+    log.dispatchEvent(new Event("scroll"));
+  }, offset);
+
+for (const more of [false, true]) {
+  test(`All opens Chat at the same message offset${more ? " across history pages" : ""}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 620 });
+    const { transcript, card } = await scrollFixture(page, more, "all");
+    const anchor = card(more ? 4 : 14);
+    await placeCard(anchor, 34);
+    const offset = await cardOffset(anchor);
+    const msg = await anchor.getAttribute("data-chat-msg");
+    if (more)
+      await page.evaluate(() =>
+        window.__mockHub!.holdPageReplies("chat.page", true),
+      );
+    const first = transcript.evaluate(async (log, msg) => {
+      const painted = new Promise<{ msg: boolean; offset: number | null }>(
+        (resolve) => {
+          const sample = () => {
+            if (
+              log.getAttribute("data-event-count") !== "0" ||
+              !log.querySelector("[data-chat-msg]")
+            ) {
+              requestAnimationFrame(sample);
+              return;
+            }
+            const el = log.querySelector(`[data-chat-msg="${msg}"]`);
+            resolve({
+              msg: !!el,
+              offset: el
+                ? el.getBoundingClientRect().top -
+                  log.getBoundingClientRect().top
+                : null,
+            });
+          };
+          requestAnimationFrame(sample);
+        },
+      );
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="filter-chat"]')!
+        .click();
+      return painted;
+    }, msg);
+    if (more) {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.__mockHub!.inspect().historyRequests.length,
+          ),
+        )
+        .toBe(1);
+      await page.evaluate(() => {
+        window.__mockHub!.holdPageReplies("chat.page", false);
+        window.__mockHub!.holdPageReplies("chat.page", true);
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window
+                .__mockHub!.inspect()
+                .historyRequests.filter((request) => request.before).length,
+          ),
+        )
+        .toBe(1);
+      await expect(transcript).toHaveText("Loading chat…");
+      await page.evaluate(() =>
+        window.__mockHub!.holdPageReplies("chat.page", false),
+      );
+    }
+    const frame = await first;
+    expect(frame.msg).toBe(true);
+    expect(frame.offset).not.toBeNull();
+    expect(Math.abs(frame.offset! - offset)).toBeLessThanOrEqual(1);
+  });
+}
+
+test("All below its last bubble opens Chat at that message", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 620 });
+  const { transcript, card, newest } = await scrollFixture(page, false, "all");
+  const last = card(27);
+  await page.evaluate((newest) => {
+    for (let i = 0; i < 10; i++) {
+      window.__mockHub!.appendChat({
+        ...newest,
+        msg: `msg_eeeeeeeeeeeeeee${i}`,
+        createdAt: newest.createdAt + i + 1,
+        slot: { key: "claude/another", event: "10:0" },
+        body: `Another conversation message ${i + 1}`,
+      });
+    }
+  }, newest);
+  await transcript.evaluate((log) => {
+    log.scrollTop = log.scrollHeight - log.clientHeight - 240;
+    log.dispatchEvent(new Event("scroll"));
+  });
+  expect(await cardOffset(last)).toBeLessThan(0);
+  await page.getByTestId("filter-chat").click();
+  await expect(last).toBeInViewport();
+  await expect(
+    transcript.getByText("Another conversation message 10"),
+  ).not.toBeInViewport();
+});
+
+for (const slots of ["all", "slotless", "other"] as const) {
+  test(`Chat opens All at a slot when its anchor is ${slots}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 620 });
+    const { transcript, card } = await scrollFixture(page, false, slots);
+    await transcript.evaluate((log) => {
+      log.scrollTop = log.scrollHeight;
+    });
+    await page.getByTestId("filter-chat").click();
+    await expect(transcript.getByText("Start of chat")).toBeAttached();
+    await placeCard(card(14), 24);
+    const offset = await cardOffset(card(14));
+    await page.getByTestId("filter-all").click();
+    await expect(transcript.getByText("Transcript fixture 100")).toBeAttached();
+    await expect
+      .poll(async () =>
+        Math.abs((await cardOffset(card(slots === "all" ? 14 : 15))) - offset),
+      )
+      .toBeLessThanOrEqual(1);
+  });
+}
+
+test("Chat without a slot restores All's last position and All and Log share an anchor", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 620 });
+  const { transcript, card } = await scrollFixture(page, false);
+  const tab = (filter: string) => page.getByTestId(`filter-${filter}`);
+  const currentTop = () => transcript.evaluate((log) => log.scrollTop);
+  await transcript.evaluate((log) => {
+    log.scrollTop = 330;
+    log.dispatchEvent(new Event("scroll"));
+  });
+  const all = await currentTop();
+  await tab("chat").click();
+  await expect(card(9)).toBeAttached();
+  await placeCard(card(9), 24);
+  await tab("all").click();
+  await expect.poll(currentTop).toBe(all);
+  const raw = transcript.locator('[data-event-id="160:0"]');
+  await placeCard(raw, 0);
+  const offset = await cardOffset(raw);
+  for (const filter of ["log", "all"]) {
+    await tab(filter).click();
+    await expect.poll(() => cardOffset(raw)).toBe(offset);
+  }
+});
+
 for (const filter of ["all", "chat", "log"]) {
   test(`only the loading row appears before the first page in ${filter}`, async ({
     page,

@@ -18,6 +18,10 @@ import { icon } from "./icons.ts";
 import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
+type ScrollPosition = number | "end";
+type HistoryAnchor = { msg: string; offset: number; remainingPages: number };
+const maxAnchorPages = 4;
+
 function spacer(height: number) {
   return html`<div
     aria-hidden="true"
@@ -83,7 +87,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private previousEvents: TranscriptEvent[] | undefined;
   private previousPending = 0;
   private previousKey = "";
-  private scrollPositions = new Map<string, number>();
+  private scrollPositions = new Map<string, ScrollPosition>();
+  private restoringScroll:
+    { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
   private turnList: Turn[] = [];
   private positions: number[] = [0];
@@ -93,25 +99,152 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private groupedEvents: TranscriptEvent[] | undefined;
   private anchor: { id: string; offset: number } | undefined;
   private observed = new Set<Element>();
-  private filterAnchor: { id: string; offset: number } | undefined;
+  private filterAnchor:
+    { id: string; offset: number; msg?: string } | undefined;
   private jumpedMessage = "";
   @state() private accessor questionOutside = false;
 
   private get scrollKey() {
-    return this.model.chat.filter === "chat"
-      ? `chat:${this.model.chat.agentID}`
-      : this.model.draftKey;
+    const { filter, agentID } = this.model.chat;
+    return filter === "chat" ? `chat:${agentID}` : this.model.draftKey;
+  }
+  private get scrollReady() {
+    const { chat, page } = this.model;
+    return (
+      !chat.on ||
+      (chat.filter === "chat"
+        ? chat.historyReady && !this.waitingForHistoryAnchor
+        : !!page)
+    );
+  }
+  private get waitingForHistoryAnchor() {
+    const position = this.restoringScroll?.position;
+    return (
+      typeof position === "object" &&
+      !this.model.chat.history.some((row) => row.msg === position.msg)
+    );
+  }
+  private historyAnchor(log: HTMLElement): HistoryAnchor | undefined {
+    const bounds = log.getBoundingClientRect();
+    const cards = [
+      ...log.querySelectorAll<HTMLElement>(
+        "[data-chat-msg][data-event-id]:not([data-event-id=''])",
+      ),
+    ];
+    const card =
+      cards.find((el) => el.getBoundingClientRect().top >= bounds.top) ??
+      cards.at(-1);
+    if (card?.dataset.chatMsg)
+      return {
+        msg: card.dataset.chatMsg,
+        offset: Math.max(
+          0,
+          Math.min(
+            bounds.height - 1,
+            card.getBoundingClientRect().top - bounds.top,
+          ),
+        ),
+        remainingPages: maxAnchorPages,
+      };
+    return undefined;
+  }
+  private transcriptAnchor(log: HTMLElement) {
+    const bounds = log.getBoundingClientRect();
+    const first = [
+      ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
+    ].find((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        rect.height > 0 &&
+        Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top) >=
+          rect.height / 2
+      );
+    });
+    if (!first) return undefined;
+    const { chat, key } = this.model;
+    if (!key) return undefined;
+    const rows = chat.history;
+    const index = rows.findIndex((row) => row.msg === first.dataset.chatMsg);
+    if (index === -1) return undefined;
+    for (const row of rows.slice(index)) {
+      const slot = chat.contextSlot(row);
+      if (slot?.key === key)
+        return {
+          id: slot.event,
+          msg: row.msg,
+          offset: first.getBoundingClientRect().top - bounds.top,
+        };
+    }
+    return undefined;
+  }
+  private pageForHistoryAnchor() {
+    const restoration = this.restoringScroll;
+    const position = restoration?.position;
+    const { chat, online } = this.model;
+    if (
+      !restoration ||
+      typeof position !== "object" ||
+      !this.waitingForHistoryAnchor ||
+      !chat.historyReady ||
+      chat.loadingHistory
+    )
+      return;
+    if (online && chat.historyMore && position.remainingPages > 0) {
+      position.remainingPages--;
+      void chat.loadHistory(true).then(() => {
+        if (this.restoringScroll === restoration) this.requestUpdate();
+      });
+    } else {
+      this.restoringScroll = { key: restoration.key, position: "end" };
+      this.following = true;
+      this.requestUpdate();
+    }
   }
   switchFilter(filter: ChatFilter, slot?: ChatSlot) {
-    const event = slot?.event;
+    const current = this.model.chat.filter;
     const log = this.log;
-    if (!log || this.model.chat.filter === filter) return;
-    if (filter === "chat" || (this.model.chat.filter === "chat" && !slot)) {
-      this.filterAnchor = undefined;
-      this.model.setChatContext(undefined);
-      this.model.chat.setFilter(filter);
-      return;
+    if (!log || current === filter) return;
+    const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop <= 48;
+    if (current === "chat" || filter === "chat") {
+      if (
+        this.scrollKey === this.previousKey &&
+        this.scrollReady &&
+        !this.restoringScroll &&
+        !this.filterAnchor
+      )
+        this.scrollPositions.set(
+          this.scrollKey,
+          nearEnd ? "end" : log.scrollTop,
+        );
+      if (!slot) {
+        this.filterAnchor = undefined;
+        const history =
+          filter === "chat" && !nearEnd ? this.historyAnchor(log) : undefined;
+        this.model.setChatContext(undefined);
+        if (filter === "chat") {
+          const key = `chat:${this.model.chat.agentID}`;
+          this.restoringScroll = {
+            key,
+            position:
+              history ??
+              (nearEnd ? "end" : (this.scrollPositions.get(key) ?? "end")),
+          };
+        } else if (filter === "all") {
+          if (nearEnd) {
+            this.restoringScroll = {
+              key: this.model.draftKey,
+              position: "end",
+            };
+          } else {
+            this.filterAnchor = this.transcriptAnchor(log);
+            if (this.filterAnchor) this.following = false;
+          }
+        }
+        this.model.chat.setFilter(filter);
+        return;
+      }
     }
+    const event = slot?.event;
     const top = log.getBoundingClientRect().top;
     const visible = [
       ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
@@ -124,8 +257,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         rect.height > 0
       );
     });
-    if (!event && log.scrollHeight - log.clientHeight - log.scrollTop <= 48)
-      this.latest();
+    if (!event && nearEnd) this.latest();
     else if (visible?.dataset.eventId) {
       this.following = false;
       this.filterAnchor = {
@@ -157,7 +289,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       (e) => offset(e.dataset.eventId) >= offset(target.id),
     );
     const element =
-      all.find((e) => e.dataset.eventId === target.id) ?? after ?? all.at(-1);
+      all.find((e) => target.msg && e.dataset.chatMsg === target.msg) ??
+      all.find((e) => e.dataset.eventId === target.id) ??
+      after ??
+      all.at(-1);
     if (!element) return;
     const rect = element.getBoundingClientRect();
     if (!rect.height) return;
@@ -203,7 +338,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       "[data-event-id]",
     )) {
       // Closed details may still give descendants layout rectangles in Chromium.
-      if (element.closest("details:not([open]) > :not(summary)")) continue;
+      if (
+        !element.dataset.eventId ||
+        element.closest("details:not([open]) > :not(summary)")
+      )
+        continue;
       const rect = element.getBoundingClientRect();
       if (rect.height && rect.bottom > top) {
         this.anchor = { id: element.dataset.eventId!, offset: rect.top - top };
@@ -299,11 +438,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   private onScroll = () => {
     const el = this.log;
-    if (!el) return;
+    if (!el || this.restoringScroll || this.scrollKey !== this.previousKey)
+      return;
     // Resuming early lets the next live update pull us through the remaining
     // gap, adding a jump to an otherwise native wheel step.
     this.following = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
-    this.scrollPositions.set(this.scrollKey, el.scrollTop);
+    this.scrollPositions.set(
+      this.scrollKey,
+      this.following ? "end" : el.scrollTop,
+    );
     this.rememberAnchor();
     this.windowAt(el.scrollTop);
     this.updateQuestion();
@@ -348,9 +491,21 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
   }
   protected willUpdate() {
-    if (this.scrollKey !== this.previousKey) {
+    const key = this.scrollKey;
+    if (key !== this.previousKey) {
       this.anchor = undefined;
       this.heights.clear();
+      if (this.model.chat.on && !this.filterAnchor) {
+        if (this.restoringScroll?.key !== key) {
+          this.restoringScroll = {
+            key,
+            position: this.scrollPositions.get(key) ?? "end",
+          };
+        }
+        this.following = this.restoringScroll.position === "end";
+      } else {
+        this.restoringScroll = undefined;
+      }
     } else if (this.restoreAnchor()) {
       this.rememberAnchor();
     }
@@ -416,20 +571,53 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     else if (this.restoreAnchor()) this.rememberAnchor();
     // Newly created hub-events render in their own Lit update. Keep the old
     // snapshot until those children can supply the same event again.
-    void Promise.all(
+    const eventsReady = Promise.all(
       [...this.querySelectorAll("hub-event")].map(
         (event) => event.updateComplete,
       ),
-    ).then(() => {
+    );
+    void eventsReady.then(() => {
+      if (this.scrollKey !== key || this.restoringScroll) return;
       if (this.following) this.scrollToEnd();
       else this.restoreAnchor();
       this.rememberAnchor();
     });
+    const restoration = this.restoringScroll;
+    const ready = this.scrollReady;
+    if (chat) this.pageForHistoryAnchor();
     void Promise.all(
       [...this.querySelectorAll("hub-chat-message")].map(
         (card) => (card as unknown as LitElement).updateComplete,
       ),
-    ).then(() => {
+    ).then(async () => {
+      if (restoration) await eventsReady;
+      if (this.scrollKey !== key) return;
+      if (
+        restoration &&
+        restoration === this.restoringScroll &&
+        ready &&
+        this.log
+      ) {
+        // Child cards finish updating before paint. Until then, scroll events
+        // from the loading row or content swap cannot save a tab position.
+        this.restoringScroll = undefined;
+        const log = this.log;
+        const position = restoration.position;
+        if (position === "end") this.scrollToEnd();
+        else if (typeof position === "number") log.scrollTop = position;
+        else {
+          const card = [
+            ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
+          ].find((el) => el.dataset.chatMsg === position.msg);
+          if (card)
+            log.scrollTop +=
+              card.getBoundingClientRect().top -
+              log.getBoundingClientRect().top -
+              position.offset;
+          else this.scrollToEnd();
+        }
+        this.onScroll();
+      }
       this.restoreFilterAnchor();
       this.updateQuestion();
       if (typeof location !== "undefined") {
@@ -461,11 +649,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.observed = observed;
     if (changed || pendingChanged || navigation) {
       cancelAnimationFrame(this.frame);
+      if (navigation && this.model.chat.on) return;
       this.frame = requestAnimationFrame(() => {
+        if (this.scrollKey !== key || this.restoringScroll || this.filterAnchor)
+          return;
         if (navigation && this.log) {
           const saved = this.scrollPositions.get(key);
-          if (this.filterAnchor) return;
-          if (saved === undefined && (chat || events?.length)) this.latest();
+          if (saved === "end" || (saved === undefined && events?.length))
+            this.latest();
           else {
             this.log.scrollTop = saved ?? 0;
             this.onScroll();
@@ -476,6 +667,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
   }
   private renderHistory() {
+    if (this.waitingForHistoryAnchor)
+      return html`<div class="col">
+        <div class="chat-edge">${this.loadingChat()}</div>
+      </div>`;
     const m = this.model;
     const rows = m.chat.history;
     const listed = new Set(rows.map((row) => row.msg));
@@ -607,7 +802,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       page = m.page,
       events = page?.events ?? [];
     const chatOnly = m.chat.filter === "chat";
-    const loaded = !m.chat.on || (chatOnly ? m.chat.historyReady : !!page);
+    const loaded = this.scrollReady;
     return html`<div
       data-testid="transcript"
       role="log"
