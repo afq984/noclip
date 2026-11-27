@@ -139,7 +139,6 @@ an ssh agent, reaches the machine too.
 
 - **Serves:** G6-Isolation, G7-Security.
 - **Basis:** derived from B5-Machines.
-- **Not yet:** the channel delivers between linked agents on different machines today.
 - **Revisit when:** the owner becomes convinced that agents on different machines need to work together, and a
   design for it exists.
 

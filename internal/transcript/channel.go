@@ -122,7 +122,7 @@ func shellWords(command string) ([][]string, bool) {
 }
 
 var channelID = regexp.MustCompile(`^msg_[a-z2-7]{16}$`)
-var channelRefusal = regexp.MustCompile(`^(chat_off|bad_request|bad_body|too_large|bad_attachment|too_many_files|not_an_agent|nested_agent|codex_daemon|sandbox_blocked|storage_full|rate_limited|question_closed|agent_gone|not_found|not_member|not_linked|unknown_recipient|ambiguous_recipient|queue_full|timeout|hub_unreachable|cid_conflict|self|no_manager): `)
+var channelRefusal = regexp.MustCompile(`^(chat_off|bad_request|bad_body|too_large|bad_attachment|too_many_files|not_an_agent|nested_agent|codex_daemon|sandbox_blocked|storage_full|rate_limited|question_closed|agent_gone|not_found|not_member|not_linked|other_machine|unknown_recipient|ambiguous_recipient|queue_full|timeout|hub_unreachable|cid_conflict|self|no_manager): `)
 
 func ParseChannelResult(output string) *ChannelResult {
 	result := &ChannelResult{Msgs: []ChannelMessage{}}

@@ -9,12 +9,13 @@ noclip is early software for a single owner.
 - **OS and architectures:** Linux. The hub binary, Bazel builds, and default test suite target Linux `x86_64`. Bazel embeds static Linux `amd64` and `arm64` coordinator binaries; the `arm64` binary is cross-built and ELF-checked in tests, not executed on `arm64` hardware. Target machines need `/bin/sh` and basic Unix utilities, plus OpenSSH (`ssh`) for remote machines.
 - **herdr:** the herdr TUI, installed separately. The version the tests pin is in `MODULE.bazel`; `herdr-core` (`hc`) is a separate product and is not supported.
 - **Agents:** Claude Code, Codex CLI (embedded and shared app-server daemon modes), and Antigravity CLI (agent channel). Real-agent tests pin versions in `MODULE.bazel`. Transcript fixtures also cover some older releases.
+- **Agent channel:** Agents can message other agents only on the same machine. When an agent's chat is on, it can message the owner from any machine.
 - **HTTPS:** deployed behind **Tailscale Serve** forwarding to a private Unix socket. The PWA requires a secure browser context (`https://` or loopback).
 
 ### Not supported yet
 
 - Multi-user hubs, macOS, Windows, and `herdr-core`.
-- Agent-to-agent messaging across machines, messaging through the shared Codex app-server daemon, and owner chat or approval holds for Antigravity.
+- Messaging through the shared Codex app-server daemon, and owner chat or approval holds for Antigravity.
 - Ask buttons for multi-select, preview-select, Claude plan feedback, permission amend notes, and pre-filled Codex question notes (these fall back to Screen + Keys).
 - Codex child-thread stream discovery, earlier segments of `history_base` rewinds, Claude `continued-in` chains, and image transfers (images appear as placeholders).
 - Multi-root `CLAUDE_CONFIG_DIR` / `CODEX_HOME` discovery from `/proc/<pid>/environ`.

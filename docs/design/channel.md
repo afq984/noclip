@@ -313,7 +313,7 @@ budget. Sends retain their `cid` and show a `--cid` recovery hint on exit 75. A 
   lets the lease expire and the message return to `queued`. A reply consumed by `wait` has
   already been marked read when the CLI receives it, so a failed stdout write cannot requeue it.
 - **Refusal codes:** `not_an_agent`, `nested_agent`, `unknown_recipient`, `ambiguous_recipient`,
-  `no_manager`, `not_linked`, `chat_off`, `self`, `too_large`, `bad_body`, `rate_limited`,
+  `no_manager`, `not_linked`, `other_machine`, `chat_off`, `self`, `too_large`, `bad_body`, `rate_limited`,
   `queue_full`, `cid_conflict`, `not_member`, `not_found`, `wiped`, `connection_limit`, `wait_limit`.
 - **Auto-reply** (for `send --wait`). At the recipient's Stop, a message qualifies if it has
   `awaits_reply = 1`, the recipient read it since its previous Stop (or since hub start), and the

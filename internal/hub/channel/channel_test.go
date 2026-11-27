@@ -80,6 +80,67 @@ func TestHerdrChannelNames(t *testing.T) {
 	}
 }
 
+func TestCrossMachineAgentDelivery(t *testing.T) {
+	c, now, sender, recipient, agents := fixture(t)
+	ctx := t.Context()
+	request := Send{CID: hub.ID("", 16), To: "builder", Body: "old message", AwaitsReply: true}
+	legacy, err := c.Send(ctx, sender, agents, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a queued message in a thread created before the boundary.
+	recipient.M = "remote"
+	agents[1] = recipient
+	if _, err := c.store.DB.ExecContext(ctx, "UPDATE deliveries SET recipient=? WHERE msg=?", Principal(ref(recipient)), legacy.Msg); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.Send(ctx, sender, agents, request)
+	checkCode(t, err, "other_machine")
+	request.CID = hub.ID("", 16)
+	_, err = c.Send(ctx, sender, agents, request)
+	checkCode(t, err, "other_machine")
+	_, err = c.Send(ctx, recipient, agents, Send{CID: hub.ID("", 16), To: "manager", Body: "to manager"})
+	checkCode(t, err, "other_machine")
+	_, err = c.Send(ctx, recipient, agents, Send{CID: hub.ID("", 16), ReplyTo: legacy.Msg, Body: "reply"})
+	checkCode(t, err, "other_machine")
+	_, err = c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), Thread: legacy.Thread, To: "remote/t2", Body: "follow-up"})
+	checkCode(t, err, "other_machine")
+
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	_, _, identity := s.identity(recipient.M, agentwire.Attribution{Term: recipient.Term})
+	if identity.ManagedBy != nil {
+		t.Fatalf("cross-machine manager in agent context: %+v", identity.ManagedBy)
+	}
+	out, err := c.Pull(ctx, ref(recipient), Filter{Budget: InboxBudget})
+	if err != nil || len(out.Msgs) != 0 || len(out.More) != 0 {
+		t.Fatalf("cross-machine inbox delivery: %+v, %v", out, err)
+	}
+	_, err = s.show(ctx, ref(recipient), legacy.Msg)
+	checkCode(t, err, "other_machine")
+	when, err := c.nextPull(ctx, ref(recipient), Filter{Thread: legacy.Thread})
+	if err != nil || when.Valid {
+		t.Fatalf("cross-machine wait delivery: %+v, %v", when, err)
+	}
+	_, err = s.handle(ctx, recipient.M, agentwire.Event{Op: "wait", Who: agentwire.Attribution{Term: recipient.Term},
+		Params: json.RawMessage(`{"from":"local/t1","timeoutMS":1000}`)}, "cli")
+	checkCode(t, err, "other_machine")
+	msgs, err := c.interruptMessages(ctx, ref(recipient), Filter{Thread: "another-thread"}, nil, nil)
+	if err != nil || len(msgs) != 0 {
+		t.Fatalf("cross-machine wait interruption: %+v, %v", msgs, err)
+	}
+	if text, ids, err := s.doorbell(ctx, recipient, nil, false); err != nil || text != "" || len(ids) != 0 {
+		t.Fatalf("cross-machine doorbell: %q, %v, %v", text, ids, err)
+	}
+
+	if _, err := c.store.DB.ExecContext(ctx, "UPDATE deliveries SET state='read',read_at=? WHERE msg=?", now.UnixMilli(), legacy.Msg); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := c.AutoReply(ctx, recipient, Label(recipient), 0, "automatic reply", nil); err != nil || to != "" {
+		t.Fatalf("cross-machine automatic reply: %q, %v", to, err)
+	}
+}
+
 func TestPolicyClaimsAndRetention(t *testing.T) {
 	c, now, a, b, agents := fixture(t)
 	ctx := t.Context()

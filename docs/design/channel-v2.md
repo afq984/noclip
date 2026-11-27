@@ -4,7 +4,7 @@ Status: design, 2026-11-22. Pinned agents: Claude Code 2.1.330 and Codex CLI 0.1
 
 **Supersedes in `channel.md`:** D4 (chat exists), D6 (owner threads keep
 bodies, here §6.5); the §1 non-goals for approvals, questions, chat, attachments, Codex and
-cross-machine use; §3.1 steps 2 and 5; §4 (the owner as recipient); the §5.1 op table, `wait` and
+cross-machine use; §3.1 steps 2 and 5; §4 (the machine boundary and the owner as recipient); the §5.1 op table, `wait` and
 `Msg`; §5.3 (frame headers); §6.1–6.3; §7; §9 L1, L3, L4, L6 and L7; §10 Q6 (answered here in §6.6).
 Everything else holds: doorbell then pull, kernel attribution, addressing is not authority, hooks
 fail open, chat is opt-in. D1's "no agent text is typed" becomes stricter: the channel types nothing
@@ -96,7 +96,9 @@ All · Chat · Log (§6.7, §11).
 `agentsock.serve` when `hello.agentSock ≥ 1` (today `machines.go` requires `== 1` and `local`).
 Coordinators advertise `agentSock: 2` and their own absolute launcher, `hello.launcher`, which the
 hub uses in that machine's doorbells and context instead of its own `agentwire.Launcher()`. The hub
-accepts socket `hello` versions 1 and 2. Cross-machine sends follow v1 policy (links, threads).
+accepts socket `hello` versions 1 and 2. An agent can only message agents on its own machine,
+including when replying or sending in an existing thread. Managed-by links join agents on the
+same machine. Agents on any machine can use owner chat when it is on.
 
 ### 1.1 Attribution (changes to channel.md §3.1)
 
@@ -631,7 +633,8 @@ noclip msg ask [--option LABEL [--hint TEXT]]... [--multi] [--wait] [--timeout D
 - **Exit codes** keep v1's split: 2 for validation (`too_large`, `bad_body`, `bad_attachment` for a
   missing, unreadable or wrong-type file, `too_many_files`); 3 for refusals (`chat_off`,
   `not_an_agent`, `nested_agent`, `codex_daemon`, `sandbox_blocked`, `storage_full`, `rate_limited`,
-  `question_closed`). Stderr keeps v1's `code: message` form.
+  `question_closed`, `other_machine`). Stderr keeps v1's `code: message` form.
+
 - **`chat_switch` is checked on every path whose recipient is the owner:** `send`, `reply` (v1
   allows thread members to reply without a link check), `ask`, and `--thread`.
 - Bodies and text attachments are redacted on the sending coordinator, as in v1.
@@ -642,6 +645,10 @@ noclip msg ask [--option LABEL [--hint TEXT]]... [--multi] [--wait] [--timeout D
   name}, at}` (chat.md §2.4's receipt), and makes the question `answered`. The first device wins; a
   second gets `err{too_late}`. A question also ends `closed` (session ended, chat off, process
   changed) or `expired` (24 h).
+
+| Refusal code | CLI message |
+|---|---|
+| `other_machine` | `agents can only message other agents on the same machine` |
 
 ### 6.4 Impersonation rules
 

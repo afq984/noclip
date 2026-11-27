@@ -270,6 +270,9 @@ func TestManagedDurabilityPaneReuseAndCleanup(t *testing.T) {
 	if _, err = r.Resolve("other", "w3:p6"); err == nil {
 		t.Fatal("resolved pane on wrong machine")
 	}
+	if err = r.Manage(ctx, ref, true, &hub.AgentRef{M: "other", Term: "owner"}); err == nil || err.Error() != "other_machine" {
+		t.Fatalf("cross-machine link: %v", err)
+	}
 	by := &hub.AgentRef{M: "local", Term: "owner"}
 	if err = r.Manage(ctx, ref, true, by); err != nil {
 		t.Fatal(err)

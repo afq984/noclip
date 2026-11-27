@@ -417,9 +417,13 @@ func (s *Service) ownerRequest(ctx context.Context, a hub.Agent, device string, 
 		if err := c.normalizeChat(&req, nil); err != nil {
 			return err
 		}
-		var unread, recent int
-		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM deliveries WHERE recipient=? AND state IN ('queued','claimed') AND expires_at>?),
-			(SELECT count(*) FROM messages WHERE sender='owner' AND created_at>?)`, p, now, now-time.Minute.Milliseconds()).Scan(&unread, &recent); err != nil {
+		unread, err := unreadCount(ctx, db, p, now)
+		if err != nil {
+			return err
+		}
+		var recent int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE sender='owner' AND created_at>?`,
+			now-time.Minute.Milliseconds()).Scan(&recent); err != nil {
 			return err
 		}
 		if unread >= c.limits.Unread {

@@ -542,6 +542,9 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 const maxWaits = 4
 
 func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attribution, params agentwire.Wait) (waitReply, error) {
+	if params.From != "" && params.From != Owner && !strings.HasPrefix(params.From, agentPrefix(agent.M)) {
+		return waitReply{}, refuse("other_machine")
+	}
 	p := Principal(ref(agent))
 	ctx, stop := context.WithTimeout(ctx, time.Duration(params.TimeoutMS)*time.Millisecond)
 	defer stop()
@@ -733,11 +736,12 @@ func (s *Service) waitTakesReply(principal string, session *session, thread, fro
 func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *session, queuedOnly bool) (string, []string, error) {
 	query := `SELECT m.id,m.sender,m.sender_label,m.thread,m.reply_to IS NOT NULL FROM messages m JOIN deliveries d ON d.msg=m.id
 		WHERE d.recipient=? AND m.deleted_at IS NULL AND m.expires_at>?
+		AND ` + sameMachineOrOwner + `
 		AND (d.state='queued' OR (d.state='claimed' AND (?=0 OR d.lease_until<=?)))
 		ORDER BY m.created_at,m.id`
 	now := s.channel.now().UnixMilli()
 	p := Principal(ref(agent))
-	rows, err := s.channel.store.DB.QueryContext(ctx, query, p, now, queuedOnly, now)
+	rows, err := s.channel.store.DB.QueryContext(ctx, query, p, now, agentPrefix(agent.M), queuedOnly, now)
 	if err != nil {
 		return "", nil, err
 	}

@@ -608,6 +608,9 @@ func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, b
 	if ref.M == "" || ref.Term == "" || by != nil && (by.M == "" || by.Term == "") {
 		return errors.New("bad_request")
 	}
+	if managed && by != nil && ref.M != by.M {
+		return errors.New("other_machine")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var mark *hub.Managed

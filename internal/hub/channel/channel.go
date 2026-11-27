@@ -70,8 +70,14 @@ func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) 
 	return c, c.Sweep(ctx)
 }
 
-func Principal(a hub.AgentRef) string { return "agent:" + a.M + "/" + a.Term }
-func ref(a hub.Agent) hub.AgentRef    { return hub.AgentRef{M: a.M, Term: a.Term} }
+func agentPrefix(machine string) string { return "agent:" + machine + "/" }
+func Principal(a hub.AgentRef) string   { return agentPrefix(a.M) + a.Term }
+func ref(a hub.Agent) hub.AgentRef      { return hub.AgentRef{M: a.M, Term: a.Term} }
+
+func principalPrefix(p string) string {
+	i := strings.IndexByte(p, '/')
+	return p[:i+1]
+}
 
 func Label(a hub.Agent) string {
 	for _, raw := range []string{a.AgentName, a.Label} {
@@ -136,6 +142,8 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 		return hub.Agent{}, refuse("unknown_recipient")
 	case ref(found) == ref(sender):
 		return hub.Agent{}, refuse("self")
+	case found.M != sender.M:
+		return hub.Agent{}, refuse("other_machine")
 	case found.Kind == "agy":
 		if err := agentwire.AgyModeRefusal(found.AgyMode); err != nil {
 			return hub.Agent{}, err
@@ -158,7 +166,7 @@ func conv(a hub.Agent) any {
 }
 
 func linked(a, b hub.Agent) bool {
-	return a.Managed != nil && a.Managed.By != nil && *a.Managed.By == ref(b)
+	return a.M == b.M && a.Managed != nil && a.Managed.By != nil && *a.Managed.By == ref(b)
 }
 
 func (c *Channel) Send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send) (Sent, error) {
@@ -217,6 +225,9 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 				sent.Files, err = chatFiles(ctx, db, sent.Msg)
 				return err
 			}
+			if !strings.HasPrefix(previousRecipient, agentPrefix(sender.M)) {
+				return refuse("other_machine")
+			}
 			if req.AwaitsReply {
 				sent.To = agentwire.Address(previousRecipient)
 			}
@@ -245,6 +256,8 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 				return err
 			case original != p:
 				return refuse("not_member")
+			case to != Owner && !strings.HasPrefix(to, agentPrefix(sender.M)):
+				return refuse("other_machine")
 			}
 			if req.To != "" && !(req.To == Owner && to == Owner) {
 				target, e := resolve(sender, req.To, agents, labels)
@@ -297,7 +310,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 			return refuse("not_linked")
 		}
 
-		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries WHERE recipient=? AND state IN ('queued','claimed') AND expires_at>?`, r, now).Scan(&count); err != nil {
+		if count, err = unreadCount(ctx, db, r, now); err != nil {
 			return err
 		}
 		if count >= c.limits.Unread {
@@ -327,6 +340,12 @@ func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, la
 }
 
 func (c *Channel) insertAs(ctx context.Context, db *sql.Conn, p string, senderConv any, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {
+	if p != Owner && recipient != Owner {
+		prefix := principalPrefix(p)
+		if prefix == "" || !strings.HasPrefix(recipient, prefix) {
+			return refuse("other_machine")
+		}
+	}
 	sent.Msg, sent.Thread = hub.ID("msg_", 10), req.Thread
 	if sent.Thread == "" {
 		sent.Thread = hub.ID("thr_", 10)

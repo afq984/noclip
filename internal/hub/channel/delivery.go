@@ -120,9 +120,21 @@ type claimedError struct{ until int64 }
 
 func (e *claimedError) Error() string { return "message still claimed" }
 
+// Pending deliveries from before the machine boundary may still be on disk.
+const sameMachineOrOwner = `(sender='owner' OR instr(sender,?)=1)`
+
+func unreadCount(ctx context.Context, db *sql.Conn, recipient string, now int64) (int, error) {
+	var count int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries JOIN messages ON id=msg
+		WHERE recipient=? AND state IN ('queued','claimed') AND deliveries.expires_at>? AND `+sameMachineOrOwner,
+		recipient, now, principalPrefix(recipient)).Scan(&count)
+	return count, err
+}
+
 func unreadQuery(a hub.AgentRef, filter Filter, now int64) (string, []any) {
-	query := ` FROM deliveries JOIN messages ON id=msg WHERE recipient=? AND state IN ('queued','claimed') AND deliveries.expires_at>? AND deleted_at IS NULL`
-	args := []any{Principal(a), now}
+	query := ` FROM deliveries JOIN messages ON id=msg WHERE recipient=? AND state IN ('queued','claimed')
+		AND deliveries.expires_at>? AND deleted_at IS NULL AND ` + sameMachineOrOwner
+	args := []any{Principal(a), now, agentPrefix(a.M)}
 	if filter.Process != nil {
 		query += ` AND (sender!='owner' OR EXISTS (SELECT 1 FROM threads t WHERE t.id=messages.thread AND t.owner_boot=? AND t.owner_pid=? AND t.owner_start=?))`
 		args = append(args, filter.Process.boot, filter.Process.pid, filter.Process.start)
@@ -180,15 +192,18 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 	p := Principal(a)
 	err := c.store.Tx(ctx, func(db *sql.Conn) error {
 		if filter.Msg != "" {
-			var state string
+			var sender, state string
 			var until sql.NullInt64
 			var expires int64
-			err := db.QueryRowContext(ctx, `SELECT state,lease_until,expires_at FROM deliveries WHERE msg=? AND recipient=?`, filter.Msg, p).Scan(&state, &until, &expires)
+			err := db.QueryRowContext(ctx, `SELECT sender,state,lease_until,deliveries.expires_at
+				FROM deliveries JOIN messages ON id=msg WHERE msg=? AND recipient=?`, filter.Msg, p).Scan(&sender, &state, &until, &expires)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				return refuse("not_found")
 			case err != nil:
 				return err
+			case sender != Owner && !strings.HasPrefix(sender, agentPrefix(a.M)):
+				return refuse("other_machine")
 			case state == "read":
 				return &Refusal{"wiped", "already read; the text is in your earlier tool output"}
 			case expires <= now || (state != "queued" && state != "claimed"):
@@ -350,7 +365,7 @@ func (c *Channel) AutoReply(ctx context.Context, agent hub.Agent, label string, 
 			if err = rows.Scan(&candidate.ReplyTo, &candidate.Thread, &sender); err != nil {
 				return err
 			}
-			if live != nil && !live(sender) {
+			if !strings.HasPrefix(sender, agentPrefix(agent.M)) || live != nil && !live(sender) {
 				continue
 			}
 			if to != "" {
@@ -361,11 +376,13 @@ func (c *Channel) AutoReply(ctx context.Context, agent hub.Agent, label string, 
 		if err = rows.Err(); err != nil || to == "" {
 			return err
 		}
-		var unread, sent int
-		if err = db.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM deliveries WHERE recipient=? AND state IN ('queued','claimed') AND expires_at>?),
-			(SELECT count(*) FROM messages WHERE sender=? AND created_at>?)`,
-			to, now, p, now-time.Minute.Milliseconds()).Scan(&unread, &sent); err != nil {
+		unread, err := unreadCount(ctx, db, to, now)
+		if err != nil {
+			return err
+		}
+		var sent int
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE sender=? AND created_at>?`,
+			p, now-time.Minute.Milliseconds()).Scan(&sent); err != nil {
 			return err
 		}
 		if unread >= c.limits.Unread || sent >= c.limits.PerMinute {

@@ -112,6 +112,36 @@ func TestClaudeIdleWake(t *testing.T) {
 	<-third.done
 }
 
+func TestOwnerChatOnRemoteMachine(t *testing.T) {
+	c, _, local, remote, _ := fixture(t)
+	ctx := t.Context()
+	remote.M = "remote"
+	agents := []hub.Agent{local, remote}
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(remote), process, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, remote, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := c.send(ctx, remote, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "to the owner"}, nil, nil, nil, process)
+	if err != nil || !sent.Owner || sent.To != Owner {
+		t.Fatalf("remote agent send to owner: %+v, %v", sent, err)
+	}
+	reply, err := s.SendOwner(ctx, remote, "dev_test", Send{CID: hub.ID("", 16), ReplyTo: sent.Msg, Body: "from the owner"})
+	if err != nil || reply.Thread != sent.Thread {
+		t.Fatalf("owner reply to remote agent: %+v, %v", reply, err)
+	}
+	out, err := c.Pull(ctx, ref(remote), Filter{Budget: InboxBudget, Process: &process})
+	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].From != Owner || out.Msgs[0].Body != "from the owner" {
+		t.Fatalf("remote inbox: %+v, %v", out, err)
+	}
+}
+
 func TestExplicitOwnerSendSlot(t *testing.T) {
 	c, now, _, agent, agents := fixture(t)
 	ctx := t.Context()

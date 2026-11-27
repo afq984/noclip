@@ -25,6 +25,8 @@ func (e *Refusal) Error() string { return e.Code + ": " + e.Message }
 func Refuse(code string) *Refusal {
 	message := strings.ReplaceAll(code, "_", " ")
 	switch code {
+	case "other_machine":
+		message = "agents can only message other agents on the same machine"
 	case "codex_daemon":
 		message = "this Codex uses the shared app-server daemon; the channel needs `codex --no-daemon`"
 	case "codex_mode_unknown":
