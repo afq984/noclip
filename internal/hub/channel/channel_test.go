@@ -141,6 +141,39 @@ func TestCrossMachineAgentDelivery(t *testing.T) {
 	}
 }
 
+func TestMachineIDsWithSlashes(t *testing.T) {
+	c, _, sender, recipient, _ := fixture(t)
+	ctx := t.Context()
+	sender.M, recipient.M = "a/b", "a/b"
+	manager := ref(sender)
+	recipient.Managed.By = &manager
+	agents := []hub.Agent{sender, recipient}
+	request := Send{CID: hub.ID("", 16), To: "builder", Body: "same machine"}
+	old, err := c.Send(ctx, sender, agents, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.limits.Unread = 1
+	request.CID = hub.ID("", 16)
+	_, err = c.Send(ctx, sender, agents, request)
+	checkCode(t, err, "queue_full")
+
+	// The legacy sender shares a prefix with the recipient's machine ID.
+	recipient.M = "a"
+	agents[1] = recipient
+	if _, err := c.store.DB.ExecContext(ctx, "UPDATE deliveries SET recipient=? WHERE msg=?", Principal(ref(recipient)), old.Msg); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Pull(ctx, ref(recipient), Filter{Budget: InboxBudget})
+	if err != nil || len(out.Msgs) != 0 || len(out.More) != 0 {
+		t.Fatalf("cross-machine inbox delivery: %+v, %v", out, err)
+	}
+	_, err = c.Pull(ctx, ref(recipient), Filter{Msg: old.Msg, One: true})
+	checkCode(t, err, "other_machine")
+	_, err = c.Send(ctx, recipient, agents, Send{CID: hub.ID("", 16), ReplyTo: old.Msg, Body: "reply"})
+	checkCode(t, err, "other_machine")
+}
+
 func TestPolicyClaimsAndRetention(t *testing.T) {
 	c, now, a, b, agents := fixture(t)
 	ctx := t.Context()

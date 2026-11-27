@@ -542,7 +542,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 const maxWaits = 4
 
 func (s *Service) wait(ctx context.Context, agent hub.Agent, who agentwire.Attribution, params agentwire.Wait) (waitReply, error) {
-	if params.From != "" && params.From != Owner && !strings.HasPrefix(params.From, agentPrefix(agent.M)) {
+	if params.From != "" && params.From != Owner && principalPrefix(params.From) != agentPrefix(agent.M) {
 		return waitReply{}, refuse("other_machine")
 	}
 	p := Principal(ref(agent))
@@ -741,7 +741,8 @@ func (s *Service) doorbell(ctx context.Context, agent hub.Agent, session *sessio
 		ORDER BY m.created_at,m.id`
 	now := s.channel.now().UnixMilli()
 	p := Principal(ref(agent))
-	rows, err := s.channel.store.DB.QueryContext(ctx, query, p, now, agentPrefix(agent.M), queuedOnly, now)
+	prefix := agentPrefix(agent.M)
+	rows, err := s.channel.store.DB.QueryContext(ctx, query, p, now, prefix, prefix, queuedOnly, now)
 	if err != nil {
 		return "", nil, err
 	}

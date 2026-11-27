@@ -121,20 +121,23 @@ type claimedError struct{ until int64 }
 func (e *claimedError) Error() string { return "message still claimed" }
 
 // Pending deliveries from before the machine boundary may still be on disk.
-const sameMachineOrOwner = `(sender='owner' OR instr(sender,?)=1)`
+// A matching prefix must be followed by a terminal ID, with no further slash.
+const sameMachineOrOwner = `(sender='owner' OR (instr(sender,?)=1 AND instr(substr(sender,length(?)+1),'/')=0))`
 
 func unreadCount(ctx context.Context, db *sql.Conn, recipient string, now int64) (int, error) {
 	var count int
+	prefix := principalPrefix(recipient)
 	err := db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries JOIN messages ON id=msg
 		WHERE recipient=? AND state IN ('queued','claimed') AND deliveries.expires_at>? AND `+sameMachineOrOwner,
-		recipient, now, principalPrefix(recipient)).Scan(&count)
+		recipient, now, prefix, prefix).Scan(&count)
 	return count, err
 }
 
 func unreadQuery(a hub.AgentRef, filter Filter, now int64) (string, []any) {
 	query := ` FROM deliveries JOIN messages ON id=msg WHERE recipient=? AND state IN ('queued','claimed')
 		AND deliveries.expires_at>? AND deleted_at IS NULL AND ` + sameMachineOrOwner
-	args := []any{Principal(a), now, agentPrefix(a.M)}
+	prefix := agentPrefix(a.M)
+	args := []any{Principal(a), now, prefix, prefix}
 	if filter.Process != nil {
 		query += ` AND (sender!='owner' OR EXISTS (SELECT 1 FROM threads t WHERE t.id=messages.thread AND t.owner_boot=? AND t.owner_pid=? AND t.owner_start=?))`
 		args = append(args, filter.Process.boot, filter.Process.pid, filter.Process.start)
@@ -202,7 +205,7 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 				return refuse("not_found")
 			case err != nil:
 				return err
-			case sender != Owner && !strings.HasPrefix(sender, agentPrefix(a.M)):
+			case sender != Owner && principalPrefix(sender) != agentPrefix(a.M):
 				return refuse("other_machine")
 			case state == "read":
 				return &Refusal{"wiped", "already read; the text is in your earlier tool output"}
@@ -365,7 +368,7 @@ func (c *Channel) AutoReply(ctx context.Context, agent hub.Agent, label string, 
 			if err = rows.Scan(&candidate.ReplyTo, &candidate.Thread, &sender); err != nil {
 				return err
 			}
-			if !strings.HasPrefix(sender, agentPrefix(agent.M)) || live != nil && !live(sender) {
+			if principalPrefix(sender) != agentPrefix(agent.M) || live != nil && !live(sender) {
 				continue
 			}
 			if to != "" {

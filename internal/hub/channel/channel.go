@@ -75,7 +75,8 @@ func Principal(a hub.AgentRef) string   { return agentPrefix(a.M) + a.Term }
 func ref(a hub.Agent) hub.AgentRef      { return hub.AgentRef{M: a.M, Term: a.Term} }
 
 func principalPrefix(p string) string {
-	i := strings.IndexByte(p, '/')
+	// Machine IDs may contain slashes. Terminal IDs cannot.
+	i := strings.LastIndexByte(p, '/')
 	return p[:i+1]
 }
 
@@ -225,7 +226,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 				sent.Files, err = chatFiles(ctx, db, sent.Msg)
 				return err
 			}
-			if !strings.HasPrefix(previousRecipient, agentPrefix(sender.M)) {
+			if principalPrefix(previousRecipient) != agentPrefix(sender.M) {
 				return refuse("other_machine")
 			}
 			if req.AwaitsReply {
@@ -256,7 +257,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 				return err
 			case original != p:
 				return refuse("not_member")
-			case to != Owner && !strings.HasPrefix(to, agentPrefix(sender.M)):
+			case to != Owner && principalPrefix(to) != agentPrefix(sender.M):
 				return refuse("other_machine")
 			}
 			if req.To != "" && !(req.To == Owner && to == Owner) {
@@ -342,7 +343,7 @@ func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, la
 func (c *Channel) insertAs(ctx context.Context, db *sql.Conn, p string, senderConv any, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {
 	if p != Owner && recipient != Owner {
 		prefix := principalPrefix(p)
-		if prefix == "" || !strings.HasPrefix(recipient, prefix) {
+		if prefix == "" || principalPrefix(recipient) != prefix {
 			return refuse("other_machine")
 		}
 	}
