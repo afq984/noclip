@@ -258,7 +258,9 @@ func (f *channelFixture) launchNamed(t *testing.T, m *testherdr.Machine, role, k
 	// Start from an interactive shell with only the isolated fixture environment.
 	// herdr resolves Claude from PATH and launches it in that shell.
 	const fixturePath = "PATH=/opt:/opt/codex-cli/bin:/usr/bin:/bin"
-	const shellPrompt = "channel-fixture$"
+	// A reused pane can still show the previous shell prompt while processing
+	// the replacement shell command. Wait for this launch to print its prompt.
+	shellPrompt := fmt.Sprintf("channel-fixture-%x$", time.Now().UnixNano())
 	env = append(env, fixturePath, "HERDR_PANE_ID="+m.Pane, "PS1="+shellPrompt+" ")
 	realWait(t, role+" shell", func() bool { return strings.Contains(realScreen(m), "$") })
 	command := "cd " + testherdr.Quote(project) + " && exec /usr/bin/env -i"

@@ -39,7 +39,7 @@ must match. Closing stdin lets an operation already typing finish (12 s grace).
 For an operator-provided configuration and PWA asset directory:
 
 ```sh
-bazel run --config=no-linux-sandbox //cmd/noclip -- serve \
+bazel run //cmd/noclip -- serve \
   --config /path/to/noclip.toml --assets /path/to/web/lit/dist
 ```
 
@@ -123,13 +123,12 @@ On Linux x86_64, with `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user
 mount, PID and network namespaces available:
 
 ```sh
-bazel test --config=no-linux-sandbox \
-  //cmd/noclip:real_agent_test --test_output=streamed
+bazel test //cmd/noclip:real_agent_test
 ```
 
 This default test target pins official Claude Code 2.1.330 through Bazel and talks only
 to a local Go Messages API stub. It starts real isolated herdr, hub and embedded
-coordinator processes and pairs a Go phone. Bubblewrap hides the host home,
+coordinator processes and pairs a Go phone. The harness runs inside Bazel’s Linux sandbox. Bubblewrap hides the host home,
 configuration, sockets and network; missing isolation support fails the test.
 All listeners use port zero. No installed Claude binary or credentials are used.
 The target covers generated dim suggestions, permission approval, question options
@@ -161,7 +160,6 @@ Ignored `user.bazelrc` can override local paths. Output bases are distinct per c
 ## Building inside a restricted sandbox
 
 - When `~/.cache` is read-only, set `BAZELISK_HOME` to a writable directory.
-- Use `--config=no-linux-sandbox` where nested Linux namespaces are unavailable.
 - PTY tests need a writable `/dev/pts`.
 - Use short Unix socket paths under `/tmp`.
 - Bazel cross-builds and ELF-checks arm64 coordinators. Local PTY and SSH integration tests run amd64 coordinators.
@@ -181,7 +179,7 @@ pin TypeScript 5.2.2 for lit-analyzer and ts-simple-type: both require it at run
 but omit that dependency from their published manifests. The sync/check workflow
 also fingerprints this package-extension configuration.
 
-`bazel test --config=no-linux-sandbox //...` includes:
+`bazel test //...` includes:
 
 | Target | Verification |
 | --- | --- |
@@ -203,15 +201,15 @@ alone.
 For example, serve the generated Lit assets with an operator-provided configuration:
 
 ```sh
-bazel build --config=no-linux-sandbox //web/lit:dist
-bazel run --config=no-linux-sandbox //cmd/noclip -- serve \
+bazel build //web/lit:dist
+bazel run //cmd/noclip -- serve \
   --config /path/to/noclip.toml --assets "$PWD/bazel-bin/web/lit/dist"
 ```
 
 After editing `web/package.json` and running `npm install` in `web/`, run just:
 
 ```sh
-bazel run --config=no-linux-sandbox //tools/web:sync_deps
+bazel run //tools/web:sync_deps
 ```
 
 This uses the pinned pnpm to import `package-lock.json`, then records both lockfile
@@ -240,7 +238,7 @@ executable; headless-shell crashes on BadgeService in the client push test.
 Both tests are tagged `browser` and stay in `//...`. To skip them:
 
 ```sh
-bazel test --config=no-linux-sandbox --test_tag_filters=-browser //...
+bazel test --test_tag_filters=-browser //...
 ```
 
 Before launching, the wrapper runs host `ldd` and names each `not found` library in

@@ -119,8 +119,7 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
 `bazel test //...` is the single command to verify the repository. It runs Go tests, `//:gazelle_test`, coordinator ELF checks (`//tools/coordcheck:coordcheck_test`), TypeScript 7 + strict `lit-analyzer` + Prettier checks, web unit and server tests, Chromium Playwright acceptance and E2E suites, and the default real-agent regression targets.
 
-- Host test requirements: Linux `x86_64`, `libstdc++.so.6` and `libgcc_s.so.1` for Node, Chromium's host shared libraries (listed in [docs/build.md](docs/build.md)), plus `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user, mount, PID, and network namespaces for the real-agent tests.
-- Pass `--config=no-linux-sandbox` where nested Linux namespaces are unavailable.
+- Host test requirements: Linux `x86_64`, `libstdc++.so.6` and `libgcc_s.so.1` for Node, Chromium's host shared libraries (listed in [docs/build.md](docs/build.md)), plus `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user, mount, PID, and network namespaces for the sandboxed real-agent tests.
 - Pass `--test_tag_filters=-browser` to skip Chromium tests.
 
 ### Real-agent harness and manual tests

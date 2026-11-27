@@ -1083,8 +1083,7 @@ trusted_hash = "sha256:<hex>"
   `internal/hub/store/store.go` and the golden `schema.sql`. When both are ready, WP2 merges first.
 - **Gates:**
   - every harness scenario passes 10/10 under `//cmd/noclip:real_agent_test` with
-    `--runs_per_test=10 --nocache_test_results` (add `--config=no-linux-sandbox` where nested
-    namespaces are unavailable);
+    `--runs_per_test=10 --nocache_test_results`;
   - `go test -race ./...` and `bazel test //...` pass;
   - evidence follows channel.md §8.2: metadata only, no bodies.
 
