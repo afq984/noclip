@@ -718,10 +718,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   private renderTranscript() {
     const m = this.model,
+      agent = m.agent,
       page = m.page,
       events = page?.events ?? [];
     const total = this.positions.at(-1) ?? 0;
-    if (m.chat.on && !page)
+    const waiting =
+      agent &&
+      !m.push.pending &&
+      !events.length &&
+      (!m.key ||
+        page?.liveness.state === "pending" ||
+        page?.liveness.state === "none");
+    if (m.chat.on && !page && !waiting)
       return html`<div class="col">
         <div class="chat-edge">${this.loadingChat()}</div>
       </div>`;
@@ -732,7 +740,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${!page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.kind === "agy" ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
       ${
         this.turnList.length
           ? html`

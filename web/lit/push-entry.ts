@@ -87,18 +87,19 @@ export class PushEntry {
     clearTimeout(this.timer);
     this.state.set({
       ...current,
-      phase:
-        !a || a.conv?.liveness === "exited" || a.conv?.liveness === "missing"
-          ? "ended"
-          : current.key && a.conv?.key !== current.key
-            ? "new-session"
-            : !a.ask
-              ? "gone"
-              : a.ask.id === current.ask.id &&
-                  binding &&
-                  askBinding(a.ask) === binding
-                ? "live"
-                : "changed",
+      phase: !a
+        ? "ended"
+        : current.key && a.conv?.key !== current.key
+          ? "new-session"
+          : !a.ask ||
+              a.conv?.liveness === "exited" ||
+              a.conv?.liveness === "missing"
+            ? "gone"
+            : a.ask.id === current.ask.id &&
+                binding &&
+                askBinding(a.ask) === binding
+              ? "live"
+              : "changed",
     });
   }
   preview(route: string): Agent | undefined {

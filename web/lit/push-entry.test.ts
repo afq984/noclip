@@ -66,6 +66,10 @@ test("push distinguishes a new session and an ended agent from a changed dialog"
     { ...agent(ask), conv: { key: "claude/new", liveness: "live" } },
   ]);
   assert.equal(entry.value?.phase, "new-session");
+  entry.reconcile([
+    { ...agent(ask), conv: { key: "claude/old", liveness: "missing" } },
+  ]);
+  assert.equal(entry.value?.phase, "gone");
   entry.reconcile([]);
   assert.equal(entry.value?.phase, "ended");
   entry.clear();

@@ -263,18 +263,18 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (
       !m.chat.route &&
       !m.push.pending &&
-      (!a?.conv ||
-        a.conv.liveness === "exited" ||
-        a.conv.liveness === "missing")
+      (a.conv?.liveness === "exited" || a.conv?.liveness === "missing")
     )
       return html`<div class="ended">
-        This agent ended.
+        Transcript unavailable.
         <button @click=${() => this.navigate("/history")}>
           Open in History
         </button>
       </div>`;
     const hint = !m.key
-      ? "Can't send yet: waiting for the agent's session"
+      ? a.kind === "agy"
+        ? ""
+        : "Can't send yet: waiting for the agent's session"
       : m.sendLabel === "Hold"
         ? "offline; sends when you reconnect"
         : m.sendLabel === "Type"

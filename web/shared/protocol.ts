@@ -226,7 +226,7 @@ export interface Agent extends ChatAgent {
   line2?: { text: string; src: "dialog" | "step" | "reply" | "chat" };
   conv?: {
     key: string;
-    liveness?: "live" | "exited" | "missing" | "stale" | "none";
+    liveness?: Liveness["state"];
   };
   ask?: Ask;
   answered?: {
@@ -255,7 +255,7 @@ export interface Stream {
   rv: string;
 }
 export interface Liveness {
-  state: "live" | "exited" | "missing" | "stale" | "none";
+  state: "live" | "pending" | "exited" | "missing" | "stale" | "none";
   reason?: string;
 }
 export interface AgentInfo {

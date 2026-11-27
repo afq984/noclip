@@ -176,6 +176,40 @@ export class MockHub {
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
+  prepareFreshAgents() {
+    const template = this.agents.find((a) => a.m === "local" && a.term === "claude")!;
+    for (const kind of ["agy", "claude", "codex"] as const) {
+      const agent: Agent = { ...template, term: `fresh-${kind}`, name: `Fresh ${kind}`, label: `Fresh ${kind}`, kind };
+      delete agent.conv;
+      if (kind === "claude") {
+        const page = this.freshPage(kind);
+        agent.conv = { key: page.key, liveness: "pending" };
+        this.pages.set(`local/${page.key}`, page);
+      }
+      this.agents.push(agent);
+    }
+  }
+  private freshPage(kind: Agent["kind"]): Page {
+    const key = `${kind}/fresh`;
+    return {
+      m: "local", key, stream: { ...this.fixtures.claude.stream, key, gen: "" },
+      liveness: { state: "pending" }, events: [], start: "fixture::0", cursor: "c2:fixture::pv:rv:0:00000000",
+      fromStart: true, more: false,
+    };
+  }
+  startFreshConversation(kind: "claude" | "codex", prompt: string) {
+    const agent = this.agents.find((a) => a.m === "local" && a.term === `fresh-${kind}`)!;
+    const page = this.freshPage(kind);
+    page.liveness = { state: "live" };
+    page.stream.gen = "first";
+    page.start = "fixture:first:0";
+    page.cursor = "c2:fixture:first:pv:rv:10:anchor";
+    page.events = [{ id: "1:0", kind: "user", source: "prompt", text: prompt }];
+    this.pages.set(`local/${page.key}`, page);
+    agent.conv = { key: page.key, liveness: "live" };
+    this.delta(agent);
+    this.resetPage("local", page.key);
+  }
   prepareChatGap() {
     const page = this.pages.get("local/claude/builder")!;
     const call = page.events.find((event) => event.id === "10:0");
@@ -1413,6 +1447,7 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 export interface MockControl {
+  startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   setChatIdleWake(idleWake: boolean): void;
   failNextChat(): void;
@@ -1492,6 +1527,7 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
+  if (scenario === "fresh-agent") hub.prepareFreshAgents();
   if (scenario === "chat" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-earlier") hub.prepareChatEarlier();
@@ -1510,6 +1546,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
+    startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),
     failNextChat: () => hub.failNextChat(),

@@ -88,6 +88,40 @@ test("opening a conversation loads its real parser events", async ({
     page.getByTestId("event").filter({ hasText: "hello back" }),
   ).toBeVisible();
 });
+
+for (const kind of ["agy", "claude", "codex"] as const) {
+  test(`a fresh ${kind} agent shows an empty transcript while running`, async ({
+    page,
+  }) => {
+    const route = `/a/local/fresh-${kind}`;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await boot(page, `${route}?scenario=fresh-agent`);
+    const transcript = page.getByTestId("transcript");
+    const empty = transcript.getByText(
+      kind === "agy"
+        ? "Transcript unavailable for this agent. Use Screen to see its output."
+        : "No conversation yet.",
+    );
+    await expect(page.locator(".conv-title")).toContainText("Idle");
+    await expect(empty).toBeVisible();
+    await expect(transcript.getByText("Loading conversation…")).toHaveCount(0);
+    await expect(page.getByText("This agent ended.")).toHaveCount(0);
+    if (kind === "agy") {
+      await page.getByTestId("view-screen").click();
+      await expect(page.locator("hub-screen")).toBeVisible();
+      return;
+    }
+    const prompt = "First prompt after starting the agent";
+    await page.evaluate(
+      ({ kind, prompt }) =>
+        window.__mockHub!.startFreshConversation(kind, prompt),
+      { kind, prompt },
+    );
+    await expect(transcript.getByText(prompt)).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(route));
+  });
+}
 test("each event kind has a display surface, including non-speech records", async ({
   page,
 }) => {
