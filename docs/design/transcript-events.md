@@ -2,7 +2,7 @@
 
 Inputs:
 
-- **`docs/decisions.md`**: the coordinator parses on the machine and keeps no state; positions are
+- **`docs/working-decisions.md`**: the coordinator parses on the machine and keeps no state; positions are
   file identity plus a byte offset; a shrunk file means truncation.
 - **`docs/design/ux.md`**: §2.3 (what each input aims at) and §7 (transcript rendering).
 - **Backend**: herdr TUI 0.9.5.
@@ -512,7 +512,7 @@ and cwd. For each pid, by `pane.agent`:
    - Codex: walk `YYYY/MM/DD` in descending order; in the first day folder with a match, the
      greatest matching name (`codex.ts:637-684`).
 2. Otherwise use the stream key the hub last saw for this pane (its session sightings,
-   decisions.md), passed as `open{key}`. The shape is validated, then the path is built and
+   working-decisions.md), passed as `open{key}`. The shape is validated, then the path is built and
    contained.
 
 Either way the stream is `exited`.

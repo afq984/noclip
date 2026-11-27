@@ -1,7 +1,7 @@
 # Hub data model and APIs
 
 Inputs:
-- `docs/decisions.md`;
+- `docs/working-decisions.md`;
 - `docs/design/ux.md` (cited `ux §5.2`);
 - `docs/design/transcript-events.md` (cited `te §3.3`);
 - [integrations.md](integrations.md) (herdr, Claude Code and Codex behaviour), plus `internal/proto`,
@@ -55,7 +55,7 @@ herdr facts come from `herdr api schema` 0.9.5 (protocol 22) and collie's `HERDR
 **Invariant: no transcript or screen text at rest on the hub.**
 - **Never written** to SQLite, logs, crash output or temp files: transcript text, screen rows,
   dialog titles, subjects and option labels, first prompts, and activity lines.
-- **What the hub stores:** metadata (herdr's terminal title, pane label and cwd, per docs/decisions.md, UX decision 7), hashes, event ids and dialog ids.
+- **What the hub stores:** metadata (herdr's terminal title, pane label and cwd, per docs/working-decisions.md, UX decision 7), hashes, event ids and dialog ids.
 - **In memory only:** the last frame per viewed agent, the current Ask, and `line2`.
 - **The one exception:** queued and in-flight send text (§1.4).
 - **Logs:** byte counts and 8-character sha prefixes only. A send test captures every log line and
@@ -258,7 +258,7 @@ A test migrates an empty database to the latest version and compares it with the
 - **Creation:** on first start: a temp file at 0600, fsync, rename, then fsync the directory.
 - **Permissions:** the hub refuses to start if the file or its directory is group- or
   world-accessible.
-- **`hmacKey`:** decisions.md's "session key", renamed because this design has no sessions (K2).
+- **`hmacKey`:** working-decisions.md's "session key", renamed because this design has no sessions (K2).
   It keys the pairing-code MAC, so a copy of `hub.db` can't brute-force a pending code offline.
 - **`hubId`:** signed in every auth (§3.2).
 - **Rotation:** `noclip secrets rotate-vapid` goes through the admin socket. It replaces `vapid` and
@@ -447,7 +447,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 | `kind` | `permission \| question \| plan \| trust \| unknown` |
 | `role` | `approve \| approve_always \| deny \| deny_feedback \| answer \| submit \| other`. `approve_always` identifies permission widening; every option selects, then Send confirms. |
 | `multi` | `[i, n]`: question *i* of *n* in a multi-question dialog (ux §6.2) |
-| `needsText` | `true` marks a field; only measured Claude question fields accept Ask text (docs/decisions.md, UX decision 4) |
+| `needsText` | `true` marks a field; only measured Claude question fields accept Ask text (docs/working-decisions.md, UX decision 4) |
 | unparsed | `parsed:false` and `options:[]`; `title` is the last non-blank row above the input box |
 | size | `subject` ≤ 1 KiB; `title` and `question` ≤ 200 chars; ≤ 12 options with labels and hints ≤ 200 chars; ≤ 3 KiB total, shrinking hints before labels |
 | `clipped` | an option label or hint was shortened; typed sends to that field refuse with `answer_field_busy` because the full desk value was not shown |
@@ -1464,7 +1464,7 @@ The Finished push (§4.3) uses the same frame.
 | Native output-change events | herdr doesn't implement `pane_output_changed`; replace the polling when it does |
 | Screen cursor position | `pane.read` doesn't return it |
 | `POST /v1/send` for notification action buttons (Android) | iOS has none |
-| Hub-owned read markers; full-text history search | docs/decisions.md, UX decisions 5 and 7 |
+| Hub-owned read markers; full-text history search | docs/working-decisions.md, UX decisions 5 and 7 |
 | Image fetch through `conv.fetch` | `te §7` |
 | Session tickets; WebAuthn as a second factor | K2 needs neither |
 | Several hubs per device; send-log export | single operator |

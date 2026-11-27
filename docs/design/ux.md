@@ -1,6 +1,6 @@
 # Phone UX design
 
-This design builds on [the architecture decisions](../decisions.md), which take precedence.
+This design builds on [the working decisions](../working-decisions.md) and the [goals and blessed decisions](../decisions.md), which take precedence.
 *(Collie)* marks ideas from Collie (MIT). The app also credits Collie’s Markdown parser (§7.1).
 Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, and `sandbox-2`.
 
@@ -58,9 +58,9 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 
 ### 2.3 Aims: what each input is tied to
 
-`decisions.md` ties each input to "the screen revision or hash it was aimed at". A strict
+`working-decisions.md` ties each input to "the screen revision or hash it was aimed at". A strict
 whole-screen hash would refuse nearly every message typed while an agent works, because spinners and
-timers change the screen every second. Each kind of input has its own narrower aim (decisions.md, UX decision 1). Every input also
+timers change the screen every second. Each kind of input has its own narrower aim (working-decisions.md, UX decision 1). Every input also
 carries a client request id: retrying the *same* request returns its stored outcome, never a second
 send.
 
@@ -244,7 +244,7 @@ a 560 px dialog on desktop. History and Settings are reached from the Agents hea
 **Purpose:** find any conversation, live or ended, on any machine. Built from hub session
 sightings, since herdr forgets closed panes. Hub-side search covers sighting metadata only (name,
 label, folder, machine, kind). Each row's first prompt is fetched from its machine in batches and
-cached on the device, never stored on the hub (decisions.md, UX decision 7). Filter chips: machine, Live, Ended,
+cached on the device, never stored on the hub (working-decisions.md, UX decision 7). Filter chips: machine, Live, Ended,
 kind. Rows are grouped by day of last activity, newest first: mark (– if ended), name, "machine ·
 age", first prompt ("—" while its machine is unreachable), and for ended rows "kind · folder · N
 prompts".
@@ -577,7 +577,7 @@ dialog closes, so permission amend fields stay unsupported. **"Type an answer…
 with the option label as placeholder. Pointerdown or input (typing/pasting) selects its option;
 Tab/focus alone preserves the selection. It wraps to four lines, then
 scrolls, but never stores line breaks (paste converts them to spaces). **Send answer** is one Ask action: the hub selects the row, checks the field has focus, types,
-checks the text, presses Enter. Only Claude single-choice questions and wizard steps support it (decisions.md, UX decision 4).
+checks the text, presses Enter. Only Claude single-choice questions and wizard steps support it (working-decisions.md, UX decision 4).
 The answer trims outer whitespace; Enter sends and Shift+Enter does nothing. On refusal the field keeps the text and offers Show screen.
 Filled desk values are reached by arrows and cleared only after verifying the exact seen text;
 multiselect, plan feedback, permission amend notes and Codex free-text fields use Screen.
@@ -771,7 +771,7 @@ push carries no dialog copy.
 **Grouping and dedup.** Tag `agent:<machine>:<terminal>`, so a newer push for an agent replaces the
 older (Finished replaces Needs you); three or more pushes within 10 s collapse into one `summary`,
 and the service worker closes the per-agent notifications it covers.
-Dedup key `(agent, session, episode)`, where episode is the blocked period for a block (decisions.md, API decision 3) and the turn for
+Dedup key `(agent, session, episode)`, where episode is the blocked period for a block (working-decisions.md, API decision 3) and the turn for
 Finished, stored in the hub's dedup table: one push per episode, plus one reminder. On every push
 and whenever the app opens, the service worker closes notifications of agents that no longer need
 you (the payload lists resolved agents). `setAppBadge` (iOS 16.4+, installed, notification
@@ -880,5 +880,5 @@ components hold view state only. Agent text goes in via `textContent` or a text 
 
 ## 13. Decisions
 
-See [UX decisions](../decisions.md#ux-decisions). With Show message text off, pushes carry no
+See [UX decisions](../working-decisions.md#ux-decisions). With Show message text off, pushes carry no
 dialog copy (§9).

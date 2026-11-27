@@ -46,7 +46,7 @@ herdr        -->  PTY panes (Claude Code, Codex, Antigravity)
 - **Coordinators (`coord --stdio`):** stateless static Go binaries embedded in Bazel-built `noclip`. The hub uploads them by SHA-256 to `~/.cache/noclip/coord-<sha>` on each machine and runs them over stdio with no daemon or listening port. Each coordinator parses and redacts transcripts and ANSI screens on the machine, serializes aimed terminal input (`input.send`) under a per-terminal `flock`, and on `local` serves `agent.sock`.
 - **herdr and agents:** herdr manages the PTY panes, status events, ANSI screen reads, and text/key delivery. Transcript files stay on each machine.
 
-Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.md), [transcript-events.md](docs/design/transcript-events.md), [integrations.md](docs/design/integrations.md), [channel.md](docs/design/channel.md), [ux.md](docs/design/ux.md), [frontend-contract.md](docs/design/frontend-contract.md), [ui/design.md](docs/design/ui/design.md), and [docs/decisions.md](docs/decisions.md).
+Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.md), [transcript-events.md](docs/design/transcript-events.md), [integrations.md](docs/design/integrations.md), [channel.md](docs/design/channel.md), [ux.md](docs/design/ux.md), [frontend-contract.md](docs/design/frontend-contract.md), [ui/design.md](docs/design/ui/design.md), and [docs/working-decisions.md](docs/working-decisions.md). The goals and blessed decisions are in [docs/decisions.md](docs/decisions.md).
 
 ## Security model
 
