@@ -39,6 +39,7 @@ go_binary(
     name = "coord",
     embed = [":coord_lib"],
     pure = "on",
+    race = "off",
     visibility = ["//visibility:public"],
 )
 

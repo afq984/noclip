@@ -15,5 +15,7 @@ go_library(
 go_binary(
     name = "fixturegen",
     embed = [":fixturegen_lib"],
+    pure = "on",
+    race = "off",
     visibility = ["//visibility:public"],
 )

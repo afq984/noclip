@@ -3,6 +3,9 @@ startup --output_user_root=~/.cache/bazel
 common --repository_cache=~/.cache/bazel/repository
 build --disk_cache=~/.cache/bazel/disk
 build --@rules_go//go/config:pure
+# Build race-instrumented Go tests with cgo. Standalone Go binaries stay pure.
+test --@rules_go//go/config:pure=false
+test --@rules_go//go/config:race
 test --test_output=errors
 # Herdr opens PTYs; linux-sandbox otherwise makes /dev/pts read-only.
 test --sandbox_writable_path=/dev/pts

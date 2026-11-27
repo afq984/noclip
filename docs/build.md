@@ -128,8 +128,9 @@ bazel test //cmd/noclip:real_agent_test
 
 This default test target pins official Claude Code 2.1.330 through Bazel and talks only
 to a local Go Messages API stub. It starts real isolated herdr, hub and embedded
-coordinator processes and pairs a Go phone. The harness runs inside Bazel’s Linux sandbox. Bubblewrap hides the host home,
-configuration, sockets and network; missing isolation support fails the test.
+coordinator processes and pairs a Go phone. The harness runs inside the Bazel Linux
+sandbox. Bubblewrap hides the host home, configuration, sockets and network.
+Missing isolation support fails the test.
 All listeners use port zero. No installed Claude binary or credentials are used.
 The target covers generated dim suggestions, permission approval, question options
 and typed answers, Stop during streamed output, queued text delivery, and backward
@@ -151,7 +152,11 @@ The [herdr updater manifest](https://herdr.dev/latest.json) identifies 0.9.5's
 [official Linux x86_64 binary](https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64), pinned by `http_file` with SHA-256
 `14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d`.
 `MODULE.bazel.lock` records module resolution and SDK archive checksums.
-`.bazelrc` enables pure Go; coord also sets `pure = "on"` explicitly.
+`.bazelrc` enables pure Go builds and enables cgo and race instrumentation for Go
+tests. The Linux x86_64 test toolchain uses pinned Chromium Clang and a Debian
+sysroot via [toolchains_chromium](https://github.com/google/toolchains_chromium).
+Standalone Go binaries, including both coordinator architectures, build in pure
+mode without race instrumentation even when used by a test.
 Bazel expands `~` in these path options (verified): output user root
 `~/.cache/bazel`, disk cache `~/.cache/bazel/disk`, repository cache
 `~/.cache/bazel/repository`.

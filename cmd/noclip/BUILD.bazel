@@ -55,6 +55,8 @@ go_library(
 go_binary(
     name = "noclip",
     embed = [":noclip_lib"],
+    pure = "on",
+    race = "off",
     visibility = ["//visibility:public"],
 )
 

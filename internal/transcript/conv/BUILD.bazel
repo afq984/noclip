@@ -28,6 +28,7 @@ go_library(
 
 go_test(
     name = "conv_test",
+    timeout = "long",  # Large transcript properties exceed five minutes with race instrumentation.
     srcs = [
         "budget_test.go",
         "fetch_test.go",

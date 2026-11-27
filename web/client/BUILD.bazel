@@ -28,6 +28,8 @@ go_binary(
     name = "signature_verifier",
     srcs = [":verifier_source"],
     deps = ["//internal/hub/auth"],
+    pure = "on",
+    race = "off",
 )
 
 js_run_binary(

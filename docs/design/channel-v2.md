@@ -1084,7 +1084,7 @@ trusted_hash = "sha256:<hex>"
 - **Gates:**
   - every harness scenario passes 10/10 under `//cmd/noclip:real_agent_test` with
     `--runs_per_test=10 --nocache_test_results`;
-  - `go test -race ./...` and `bazel test //...` pass;
+  - `bazel test //...` passes with race instrumentation for Go tests;
   - evidence follows channel.md §8.2: metadata only, no bodies.
 
 ### WP0: probes before WP1

@@ -149,6 +149,7 @@
     "https://bcr.bazel.build/modules/rules_cc/0.1.5/MODULE.bazel": "88dfc9361e8b5ae1008ac38f7cdfd45ad738e4fa676a3ad67d19204f045a1fd8",
     "https://bcr.bazel.build/modules/rules_cc/0.2.0/MODULE.bazel": "b5c17f90458caae90d2ccd114c81970062946f49f355610ed89bebf954f5783c",
     "https://bcr.bazel.build/modules/rules_cc/0.2.13/MODULE.bazel": "eecdd666eda6be16a8d9dc15e44b5c75133405e820f620a234acc4b1fdc5aa37",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.14/MODULE.bazel": "353c99ed148887ee89c54a17d4100ae7e7e436593d104b668476019023b58df8",
     "https://bcr.bazel.build/modules/rules_cc/0.2.15/MODULE.bazel": "6a0a4a75a57aa6dc888300d848053a58c6b12a29f89d4304e1c41448514ec6e8",
     "https://bcr.bazel.build/modules/rules_cc/0.2.16/MODULE.bazel": "9242fa89f950c6ef7702801ab53922e99c69b02310c39fb6e62b2bd30df2a1d4",
     "https://bcr.bazel.build/modules/rules_cc/0.2.17/MODULE.bazel": "1849602c86cb60da8613d2de887f9566a6d354a6df6d7009f9d04a14402f9a84",
@@ -491,6 +492,62 @@
                 ]
               },
               "toolchain_target_settings": {}
+            }
+          }
+        }
+      }
+    },
+    "@@toolchains_chromium+//:extensions.bzl%chromium": {
+      "general": {
+        "bzlTransitiveDigest": "wnF8T8/lRIbXeYsEojhrDCwcdl4AYpnMIGHeydtq5Lk=",
+        "usagesDigest": "Tli+28x8+LKXDYa6u3FpIQhg5GA4HAuXUce4+KvuVD0=",
+        "recordedInputs": [
+          "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
+          "REPO_MAPPING:bazel_features+,bazel_features_version bazel_features++version_extension+bazel_features_version",
+          "REPO_MAPPING:protobuf+,proto_bazel_features bazel_features+",
+          "REPO_MAPPING:rules_cc+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:rules_cc+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_cc+,cc_compatibility_proxy rules_cc++compatibility_proxy+cc_compatibility_proxy",
+          "REPO_MAPPING:rules_cc+,com_google_protobuf protobuf+",
+          "REPO_MAPPING:rules_cc+,platforms platforms",
+          "REPO_MAPPING:rules_cc+,rules_cc rules_cc+",
+          "REPO_MAPPING:rules_cc++compatibility_proxy+cc_compatibility_proxy,rules_cc rules_cc+",
+          "REPO_MAPPING:toolchains_chromium+,rules_cc rules_cc+"
+        ],
+        "generatedRepoSpecs": {
+          "chromium_cc_clang": {
+            "repoRuleId": "@@toolchains_chromium+//:chromium_clang.bzl%chromium_clang",
+            "attributes": {
+              "urls": [
+                "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/clang-llvmorg-23-init-5669-g8a0be0bc-1.tar.xz"
+              ],
+              "sha256": "750b331006635281d7d90696629f67db748ba62004c46675eccb8af144141847",
+              "coverage_tools_urls": [],
+              "coverage_tools_sha256": ""
+            }
+          },
+          "chromium_cc_sysroot_linux_x86_64": {
+            "repoRuleId": "@@toolchains_chromium+//:chromium_sysroot.bzl%chromium_sysroot",
+            "attributes": {
+              "urls": [
+                "https://commondatastorage.googleapis.com/chrome-linux-sysroot/52d61d4446ffebfaa3dda2cd02da4ab4876ff237853f46d273e7f9b666652e1d"
+              ],
+              "sha256": "52d61d4446ffebfaa3dda2cd02da4ab4876ff237853f46d273e7f9b666652e1d"
+            }
+          },
+          "chromium_cc": {
+            "repoRuleId": "@@toolchains_chromium+//:chromium_toolchain.bzl%chromium_toolchain",
+            "attributes": {
+              "clang_repo": "toolchains_chromium++chromium+chromium_cc_clang",
+              "sysroots": {
+                "linux-x86_64": "toolchains_chromium++chromium+chromium_cc_sysroot_linux_x86_64"
+              },
+              "targets": [
+                "linux-x86_64"
+              ],
+              "llvm_version": "23",
+              "libcxx_repo": "",
+              "toolchains_chromium_repo": "toolchains_chromium+"
             }
           }
         }

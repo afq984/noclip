@@ -5,6 +5,23 @@ bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "aspect_rules_js", version = "3.6.0")
 bazel_dep(name = "rules_nodejs", version = "6.7.7")
 
+bazel_dep(name = "toolchains_chromium", version = "0.0.1", dev_dependency = True)
+archive_override(
+    module_name = "toolchains_chromium",
+    integrity = "sha256-Z3SveunETH6ORJC8pM3jtzVj+NTqZJXWvoKesK+VN0I=",
+    strip_prefix = "toolchains_chromium-20df698970bfe2164c1f79d0f08a0b1dfa87876a",
+    urls = ["https://github.com/google/toolchains_chromium/archive/20df698970bfe2164c1f79d0f08a0b1dfa87876a.tar.gz"],
+)
+chromium_cc = use_extension("@toolchains_chromium//:extensions.bzl", "chromium", dev_dependency = True)
+chromium_cc.toolchain(
+    name = "chromium_cc",
+    coverage_tools = False,
+    stdlib = "libstdc++",
+    targets = ["linux-x86_64"],
+)
+use_repo(chromium_cc, "chromium_cc")
+register_toolchains("@chromium_cc//:cc_toolchain_linux_x86_64_def", dev_dependency = True)
+
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = "24.13.0")
 use_repo(node, "nodejs_toolchains")
