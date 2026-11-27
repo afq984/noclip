@@ -224,6 +224,7 @@ export interface Agent extends ChatAgent {
   settledAt?: number;
   completionSeq: number;
   line2?: { text: string; src: "dialog" | "step" | "reply" | "chat" };
+  transcript?: boolean;
   conv?: {
     key: string;
     liveness?: Liveness["state"];

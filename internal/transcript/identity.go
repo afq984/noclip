@@ -14,6 +14,11 @@ var aid = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 func ValidSession(s string) bool { return uuid.MatchString(s) }
 func ValidAgent(s string) bool   { return aid.MatchString(s) }
 
+// SupportsAgent reports whether the coordinator can discover this agent's transcript.
+func SupportsAgent(kind string) bool {
+	return kind == "claude" || kind == "codex"
+}
+
 type Key struct{ Agent, Session, Subagent string }
 
 func ParseKey(s string) (Key, error) {

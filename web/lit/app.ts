@@ -272,7 +272,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </button>
       </div>`;
     const hint = !m.key
-      ? a.kind === "agy"
+      ? a.transcript === false
         ? ""
         : "Can't send yet: waiting for the agent's session"
       : m.sendLabel === "Hold"

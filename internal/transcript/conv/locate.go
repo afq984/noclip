@@ -92,7 +92,7 @@ func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
 		defer func() { located.CodexMode = mode }()
 	}
 	home, proc := r.roots()
-	if pane.Agent != "claude" && pane.Agent != "codex" {
+	if !transcript.SupportsAgent(pane.Agent) {
 		return Located{Liveness: Liveness{State: "stale", Reason: "agent"}}
 	}
 	if r.ProcessInfo == nil {

@@ -124,6 +124,7 @@ type Agent struct {
 	TurnStartedAt int64            `json:"turnStartedAt,omitempty"`
 	SettledAt     int64            `json:"settledAt,omitempty"`
 	Conv          *Conv            `json:"conv,omitempty"`
+	Transcript    bool             `json:"transcript"`
 	Chat          *ChatView        `json:"chat,omitempty"`
 	ChatQuestion  *ChatQuestion    `json:"chatQuestion,omitempty"`
 	ChatPending   []string         `json:"chatPending,omitempty"`

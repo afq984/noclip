@@ -176,10 +176,13 @@ export class MockHub {
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
-  prepareFreshAgents() {
+  prepareFreshAgents(agyTranscript: boolean) {
     const template = this.agents.find((a) => a.m === "local" && a.term === "claude")!;
     for (const kind of ["agy", "claude", "codex"] as const) {
-      const agent: Agent = { ...template, term: `fresh-${kind}`, name: `Fresh ${kind}`, label: `Fresh ${kind}`, kind };
+      const agent: Agent = {
+        ...template, term: `fresh-${kind}`, name: `Fresh ${kind}`, label: `Fresh ${kind}`,
+        kind, transcript: kind !== "agy" || agyTranscript,
+      };
       delete agent.conv;
       if (kind === "claude") {
         const page = this.freshPage(kind);
@@ -1527,7 +1530,8 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
-  if (scenario === "fresh-agent") hub.prepareFreshAgents();
+  if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
+    hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
   if (scenario === "chat" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-earlier") hub.prepareChatEarlier();

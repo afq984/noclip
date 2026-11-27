@@ -109,6 +109,11 @@ for (const kind of ["agy", "claude", "codex"] as const) {
     if (kind === "agy") {
       await page.getByTestId("view-screen").click();
       await expect(page.locator("hub-screen")).toBeVisible();
+      await boot(page, `${route}?scenario=fresh-agent-transcript`);
+      await expect(transcript.getByText("No conversation yet.")).toBeVisible();
+      await expect(page.locator("#composer-hint")).toContainText(
+        "waiting for the agent's session",
+      );
       return;
     }
     const prompt = "First prompt after starting the agent";

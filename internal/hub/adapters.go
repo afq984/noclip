@@ -2,8 +2,10 @@ package hub
 
 import (
 	"encoding/json"
-	"github.com/afq984/noclip/internal/coordapi"
 	"strconv"
+
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // AskFromCoordinator deliberately removes machine-only navigation fields and
@@ -24,6 +26,7 @@ func AgentFromCoordinator(m string, a coordapi.CAgent) Agent {
 		line2, _ = json.Marshal(a.Line2)
 	}
 	out := Agent{Line2: line2, AgentName: a.AgentName, PaneLabel: a.PaneLabel, Pane: a.Pane, M: m, Term: a.Terminal, Kind: a.Agent, AgyMode: a.AgyMode, CodexMode: a.CodexMode, Label: a.Label, Title: a.Title, Cwd: a.CWD, Status: a.Status, StateSeq: int64(a.StateSeq), CompletionSeq: int64(a.CompletionSeq), Ask: AskFromCoordinator(a.Dialog)}
+	out.Transcript = transcript.SupportsAgent(a.Agent)
 	if a.Conv != nil && a.Conv.Key != "" {
 		out.Conv = &Conv{Key: a.Conv.Key, Liveness: a.Conv.Liveness}
 	}

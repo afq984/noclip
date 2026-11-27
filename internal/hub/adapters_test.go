@@ -2,8 +2,9 @@ package hub
 
 import (
 	"encoding/json"
-	"github.com/afq984/noclip/internal/coordapi"
 	"testing"
+
+	"github.com/afq984/noclip/internal/coordapi"
 )
 
 func TestCoordinatorProjections(t *testing.T) {
@@ -34,6 +35,31 @@ func TestCoordinatorProjections(t *testing.T) {
 	json.Unmarshal(b, &m)
 	if _, ok := m["analysis"]; ok {
 		t.Fatal("analysis leaked")
+	}
+}
+
+func TestAgentTranscriptCapability(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		want bool
+	}{{"claude", true}, {"codex", true}, {"agy", false}, {"unknown", false}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			a := AgentFromCoordinator("local", coordapi.CAgent{Agent: tc.kind, Status: "idle"})
+			data, err := json.Marshal(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Transcript *bool `json:"transcript"`
+				Conv       *Conv `json:"conv"`
+			}
+			if err := json.Unmarshal(data, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if wire.Conv != nil || wire.Transcript == nil || *wire.Transcript != tc.want {
+				t.Fatalf("unexpected fresh agent payload: %s", data)
+			}
+		})
 	}
 }
 
