@@ -1,4 +1,4 @@
-"""Isolated real-sshd smoke test, opt-in because it requires host OpenSSH."""
+"""Isolated real-sshd smoke test using host OpenSSH."""
 
 load("@rules_go//go:def.bzl", "go_test")
 
@@ -11,13 +11,12 @@ def ssh_test(name):
         env = {
             "NOCLIP_COORD_BIN": "$(rootpath //cmd/coord:coord)",
             "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
-            "NOCLIP_SSHD_TEST": "1",
         },
-        tags = ["manual", "ssh"],
+        tags = ["ssh"],
         deps = [
-            "//internal/transport",
             "//internal/herdrsock",
             "//internal/proto",
             "//internal/testherdr",
+            "//internal/transport",
         ],
     )

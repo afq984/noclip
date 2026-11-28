@@ -9,13 +9,13 @@ The pinned Node binary also needs the host's `libstdc++.so.6` and `libgcc_s.so.1
 Browser tests additionally need Chromium's host shared libraries listed below.
 The default test suite also needs `/usr/bin/bwrap` (bubblewrap), `/usr/bin/strace`,
 and unprivileged user, mount, PID and network namespaces for the real-agent test.
-OpenSSH (`sshd`, `ssh`, `ssh-keygen`) is needed only for the explicit SSH test.
+The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 
 - `bazel run //:gazelle` regenerates every Go package's BUILD file.
 - `//:gazelle_test` fails on stale/missing BUILD files. Gazelle's upstream test
   reads the checkout and is deliberately unsandboxed and never cached.
-- `bazel test //internal/transport:sshd_test` runs the isolated real-sshd smoke
-  test. Tags `manual,ssh` exclude it from `//...`; no listening port is opened.
+- `//internal/transport:sshd_test` runs the isolated real-sshd smoke test in the
+  gate. The daemon uses stdio through an SSH ProxyCommand.
 - `bazel build //cmd/coord` builds the native coordinator.
 - `bazel build //:coordinators` produces static Linux amd64 and arm64 binaries
   through rules_go platform transitions. `bazel cquery //:coordinators

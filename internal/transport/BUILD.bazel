@@ -1,6 +1,9 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("//tools:ssh_test.bzl", "ssh_test")
 
+# ssh_test.go belongs to the dedicated OpenSSH target below.
+# gazelle:exclude ssh_test.go
+
 go_library(
     name = "transport",
     srcs = [
@@ -19,7 +22,6 @@ go_test(
     name = "transport_test",
     srcs = [
         "selection_test.go",
-        "ssh_test.go",
         "stderr_test.go",
         "transport_test.go",
         "v2_test.go",
@@ -41,5 +43,4 @@ go_test(
     ],
 )
 
-# Keep an explicit opt-in target, sharing the test helpers with transport_test.
 ssh_test(name = "sshd_test")

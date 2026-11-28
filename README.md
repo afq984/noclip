@@ -118,9 +118,9 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
 ## Development
 
-`bazel test //...` is the single command to verify the repository. It runs race-instrumented Go tests, `//:gazelle_test`, coordinator ELF checks (`//tools/coordcheck:coordcheck_test`), TypeScript 7 + strict `lit-analyzer` + Prettier checks, web unit and server tests, Chromium Playwright acceptance and E2E suites, and the default real-agent regression targets.
+`bazel test //...` is the single command to verify the repository. It runs race-instrumented Go tests, `//:gazelle_test`, coordinator ELF checks (`//tools/coordcheck:coordcheck_test`), the OpenSSH transport smoke test, TypeScript 7 + strict `lit-analyzer` + Prettier checks, web unit and server tests, Chromium Playwright acceptance and E2E suites, and the default real-agent regression targets.
 
-- Host test requirements: Linux `x86_64`, `libstdc++.so.6` and `libgcc_s.so.1` for Node, Chromium's host shared libraries (listed in [docs/build.md](docs/build.md)), plus `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user, mount, PID, and network namespaces for the sandboxed real-agent tests.
+- Host test requirements include Linux `x86_64`, OpenSSH (`sshd`, `ssh`, `ssh-keygen`), `libstdc++.so.6` and `libgcc_s.so.1` for Node, Chromium's host shared libraries, `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user, mount, PID, and network namespaces. [Build and verification](docs/build.md)
 - Pass `--test_tag_filters=-browser` to skip Chromium tests.
 
 ### Real-agent harness and manual tests
@@ -129,7 +129,6 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
 
 Opt-in tests excluded from `bazel test //...`:
 
-- `bazel test //internal/transport:sshd_test` (`tags = ["manual", "ssh"]`): real local `sshd` transport smoke test; requires host OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 - `bazel test //cmd/noclip:real_agent_channel_probe_test` (`tags = ["realagent", "manual"]`): Claude hook and wake probes.
 - `bazel test //cmd/noclip:real_agent_cli_probe_test` (`tags = ["realagent", "manual"]`): Claude and Codex integration probes.
 - `bazel test //internal/transcript:drift_test --test_output=all` (optional `--test_env=DRIFT_STRICT=1`): read-only audit of local transcripts for unmapped record types after agent upgrades.

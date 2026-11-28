@@ -18,9 +18,7 @@ import (
 )
 
 func TestSSHD(t *testing.T) {
-	if os.Getenv("NOCLIP_SSHD_TEST") != "1" {
-		t.Skip("set NOCLIP_SSHD_TEST=1 for isolated real-sshd smoke test")
-	}
+	m := newMachine(t)
 	sshd, e := exec.LookPath("sshd")
 	if e != nil {
 		t.Fatal(e)
@@ -33,7 +31,6 @@ func TestSSHD(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	m := newMachine(t)
 	dir := temp(t)
 	for _, name := range []string{"host", "user"} {
 		cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir+"/"+name)

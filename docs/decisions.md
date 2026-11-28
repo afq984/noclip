@@ -311,8 +311,7 @@ when it isn't, that is a bug in the Bazel build.
   can't run sandboxed carries a tag that gives its reason. Turning the sandbox off for everything is a bug.
 - **Size budgets:** tests cap how much data a page sends. (G3-Slow connections)
 - **Host dependencies:** besides what Bazel pins, the host provides only basics that don't differ across computers in
-  ways that matter, such as glibc and OpenSSH. Tests may use them and stay in the gate (not yet: the sshd test is
-  still opt-in).
+  ways that matter, such as glibc and OpenSSH. Tests may use them and stay in the gate.
 - **Opt-in tests:** a test is left out of the gate only when it needs more than that, and it says why. A probe that
   only logs what it measures doesn't qualify: it asserts the recorded results and joins the gate.
 - **No second way:** nothing outside Bazel is documented as a way to build, test or regenerate files, plain
