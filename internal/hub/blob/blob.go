@@ -85,11 +85,15 @@ func CleanName(name string) string {
 	}, name)
 	name = strings.TrimLeft(name, ".-")
 	if len(name) > 120 {
-		end := 120
+		ext := filepath.Ext(name)
+		if len(ext) >= 120 {
+			ext = ""
+		}
+		end := 120 - len(ext)
 		for !utf8.RuneStart(name[end]) {
 			end--
 		}
-		name = name[:end]
+		name = name[:end] + ext
 	}
 	if name == "" {
 		return "file"

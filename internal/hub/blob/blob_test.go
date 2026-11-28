@@ -10,8 +10,19 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"strings"
 	"testing"
 )
+
+func TestCleanNamePreservesExtensionAfterRedaction(t *testing.T) {
+	name := CleanName("sk-p" + strings.Repeat("•", 48) + ".html")
+	if len(name) > 120 || !strings.HasSuffix(name, ".html") {
+		t.Fatalf("cleaned filename %q", name)
+	}
+	if media, _ := Sniff(name, []byte("<html><body>Fixture</body></html>")); media != "text/plain" {
+		t.Fatalf("sniffed as %q", media)
+	}
+}
 
 type fixture struct {
 	input, want []byte
