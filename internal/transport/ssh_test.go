@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,11 +26,14 @@ func TestSSHD(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	who, e := user.Current()
+	dir := temp(t)
+	const user = "noclip-test"
+	agent, e := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "agent.sock"), Net: "unix"})
 	if e != nil {
 		t.Fatal(e)
 	}
-	dir := temp(t)
+	defer agent.Close()
+	t.Setenv("SSH_AUTH_SOCK", agent.Addr().String())
 	for _, name := range []string{"host", "user"} {
 		cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir+"/"+name)
 		if out, e := cmd.CombinedOutput(); e != nil {
@@ -45,43 +47,57 @@ func TestSSHD(t *testing.T) {
 	if e = os.WriteFile(dir+"/authorized_keys", pub, 0600); e != nil {
 		t.Fatal(e)
 	}
-	// sshd normally restores HOME from passwd. ForceCommand gives all remote
-	// operations the same isolated machine HOME as the herdr fixture.
-	forced := "/usr/bin/env -i"
-	for _, v := range m.env {
-		forced += " " + shquote(v)
+	// OpenSSH selects the shell, working directory, and HOME from passwd
+	// before ForceCommand runs. Give its namespace a private login account.
+	for name, body := range map[string]string{
+		"passwd":        fmt.Sprintf("%s:x:%d:%d::%s:/bin/sh\n", user, os.Getuid(), os.Getgid(), m.home),
+		"group":         fmt.Sprintf("%s:x:%d:\n", user, os.Getgid()),
+		"shadow":        "",
+		"nsswitch.conf": "passwd: files\ngroup: files\nshadow: files\n",
+	} {
+		if e := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	forced := "exec /usr/bin/env"
+	for _, entry := range m.env {
+		if strings.HasPrefix(entry, "XDG_") {
+			forced += " " + shquote(entry)
+		}
 	}
 	forced += " /bin/sh -c \"$SSH_ORIGINAL_COMMAND\""
-	config := fmt.Sprintf("HostKey %s/host\nAuthorizedKeysFile %s/authorized_keys\nPidFile %s/pid\nUsePAM no\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nPermitRootLogin no\nAllowUsers %s\nLogLevel ERROR\nForceCommand %s\n", dir, dir, dir, who.Username, forced)
+	config := fmt.Sprintf("HostKey %s/host\nAuthorizedKeysFile %s/authorized_keys\nPidFile %s/pid\nUsePAM no\nStrictModes no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nPermitRootLogin no\nPermitUserRC no\nAllowUsers %s\nLogLevel ERROR\nForceCommand %s\n", dir, dir, dir, user, forced)
 	if e = os.WriteFile(dir+"/sshd_config", []byte(config), 0600); e != nil {
 		t.Fatal(e)
 	}
-	// ProxyCommand is an inetd sshd over stdio: no listening port. Record each
-	// daemon PID so t.Cleanup also kills it if ssh exits before cleaning its proxy.
-	proxy := "#!/bin/sh\necho $$ >> " + shquote(dir+"/sshd_pids") + "\nexec /usr/bin/env -i"
-	for _, v := range m.env {
-		proxy += " " + shquote(v)
+	// Run sshd over stdio. The namespace ties its children to the proxy and
+	// hides shell startup files, including the system-wide sshrc.
+	args := append([]string{"/usr/bin/env", "-i"}, m.env...)
+	args = append(args, "/usr/bin/bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid",
+		"--ro-bind", "/", "/", "--proc", "/proc", "--dev-bind", "/dev", "/dev",
+		"--tmpfs", "/home", "--tmpfs", "/etc/ssh",
+		"--bind", dir, dir, "--bind", m.home, m.home, "--chdir", m.home)
+	for _, name := range []string{"passwd", "group", "shadow", "nsswitch.conf"} {
+		args = append(args, "--ro-bind", filepath.Join(dir, name), filepath.Join("/etc", name))
 	}
-	proxy += " " + shquote(sshd) + " -i -e -f " + shquote(dir+"/sshd_config") + "\n"
-	if e = os.WriteFile(dir+"/proxy", []byte(proxy), 0700); e != nil {
+	args = append(args, "--", sshd, "-i", "-e", "-f", dir+"/sshd_config")
+	proxy := "#!/bin/sh\nexec"
+	for _, arg := range args {
+		proxy += " " + shquote(arg)
+	}
+	if e = os.WriteFile(dir+"/proxy", []byte(proxy+"\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() {
-		data, _ := os.ReadFile(dir + "/sshd_pids")
-		for _, word := range strings.Fields(string(data)) {
-			pid, e := strconv.Atoi(word)
-			if e == nil {
-				// Only signal a still-running daemon from this fixture, avoiding stale PIDs.
-				cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-				if strings.Contains(string(cmdline), dir+"/sshd_config") {
-					syscall.Kill(pid, syscall.SIGKILL)
-				}
-			}
-		}
-	})
-	sshConfig := fmt.Sprintf("Host isolated\n HostName localhost\n User %s\n IdentityFile %s/user\n IdentitiesOnly yes\n UserKnownHostsFile %s/known_hosts\n GlobalKnownHostsFile /dev/null\n StrictHostKeyChecking accept-new\n BatchMode yes\n ConnectTimeout 5\n ProxyCommand %s/proxy\n ControlPath %s/control\n", who.Username, dir, dir, dir, dir)
+	sshConfig := fmt.Sprintf("Host isolated\n HostName localhost\n User %s\n IdentityFile %s/user\n IdentitiesOnly yes\n IdentityAgent none\n UserKnownHostsFile %s/known_hosts\n GlobalKnownHostsFile /dev/null\n StrictHostKeyChecking accept-new\n BatchMode yes\n ConnectTimeout 5\n ProxyCommand %s/proxy\n ControlPath %s/control\n", user, dir, dir, dir, dir)
 	if e = os.WriteFile(dir+"/ssh_config", []byte(sshConfig), 0600); e != nil {
 		t.Fatal(e)
+	}
+	ssh := append([]string{"/usr/bin/env", "-i"}, m.env...)
+	ssh = append(ssh, "ssh", "-F", dir+"/ssh_config")
+	login := exec.Command(ssh[0], append(ssh[1:], "isolated", `printf '%s\n' "$HOME" "$PWD" "$SHELL"; test -z "${SSH_AUTH_SOCK-}"`)...)
+	login.Stderr = os.Stderr
+	if out, err := login.Output(); err != nil || string(out) != m.home+"\n"+m.home+"\n/bin/sh\n" {
+		t.Fatalf("isolated ssh login: %v, %q", err, out)
 	}
 	for _, master := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ControlMaster=%t", master), func(t *testing.T) {
@@ -90,14 +106,13 @@ func TestSSHD(t *testing.T) {
 			if e := os.RemoveAll(cache); e != nil {
 				t.Fatal(e)
 			}
-			prefix := []string{"ssh", "-F", dir + "/ssh_config", "-o", "ControlMaster=no"}
 			if master {
 				log, e := os.Create(dir + "/master.log")
 				if e != nil {
 					t.Fatal(e)
 				}
 				masterStart := time.Now()
-				cmd := exec.Command("ssh", "-F", dir+"/ssh_config", "-M", "-N", "isolated")
+				cmd := exec.Command(ssh[0], append(ssh[1:], "-M", "-N", "isolated")...)
 				cmd.Stdout = log
 				cmd.Stderr = log
 				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -120,7 +135,7 @@ func TestSSHD(t *testing.T) {
 				t.Logf("ControlMaster setup %s", time.Since(masterStart))
 			}
 			cfg := m.cfg
-			cfg.Prefix = append(prefix, "isolated")
+			cfg.Prefix = append(ssh, "-o", "ControlMaster=no", "isolated")
 			c, cold := connect(t, cfg)
 			if !cold.Uploaded {
 				t.Fatal("cold ssh connect did not upload")
@@ -159,6 +174,15 @@ func TestSSHD(t *testing.T) {
 				t.Fatal("ssh reconnect missing fresh snapshot")
 			}
 		})
+	}
+	if err := agent.SetDeadline(time.Now().Add(20 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := agent.AcceptUnix(); err == nil {
+		conn.Close()
+		t.Fatal("the ssh client contacted the inherited agent")
+	} else if !os.IsTimeout(err) {
+		t.Fatal(err)
 	}
 }
 func shquote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }

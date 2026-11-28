@@ -43,4 +43,5 @@ go_test(
     ],
 )
 
+# OpenSSH runs over stdio with a synthetic passwd entry in bubblewrap.
 ssh_test(name = "sshd_test")
