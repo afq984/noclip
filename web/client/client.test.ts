@@ -222,7 +222,9 @@ test("4426 waits for activation and reloads once per immutable shell version", a
     storage: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } }, reload: () => { reloads++; } };
   const update = updateShell("app-abc.js", env); await flush(); assert.equal(reloads, 0);
   worker.state = "activated"; worker.dispatchEvent(new Event("statechange")); await update;
-  assert.equal(reloads, 1); await updateShell("app-abc.js", env); assert.equal(reloads, 1);
+  assert.equal(reloads, 1);
+  await assert.rejects(updateShell("app-abc.js", env), /still incompatible after reloading/);
+  assert.equal(reloads, 1);
   await updateShell("app-def.js", env); assert.equal(reloads, 2);
   assert.deepEqual([...data.keys()], ["hub.shell-reload:app-abc.js", "hub.shell-reload:app-def.js"]);
 });

@@ -7,7 +7,7 @@ export async function updateShell(shell: string, env: UpdateEnvironment = {
   workers: navigator.serviceWorker, storage: sessionStorage, reload: () => location.reload(),
 }): Promise<void> {
   const key = `hub.shell-reload:${shell}`;
-  if (env.storage.getItem(key)) return;
+  if (env.storage.getItem(key)) throw Error("The app and hub are still incompatible after reloading.");
   const registration = await env.workers?.getRegistration();
   if (registration) {
     await registration.update();

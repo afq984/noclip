@@ -174,6 +174,9 @@ for (const closeCode of [4403, 4426])
       await expect(
         page.getByRole("heading", { name: "Updating noclip…" }),
       ).toBeVisible();
+      await expect(page.getByRole("status")).toContainText(
+        "The app and hub are still incompatible after reloading.",
+      );
       return;
     }
     close!(4403);
