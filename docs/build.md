@@ -200,8 +200,10 @@ also fingerprints this package-extension configuration.
 | `//tools/web:lock_test` | npm manifest/lock consistency and SHA-256 fingerprints of both lockfiles; reports the sync command on drift. |
 
 `//web/lit:dist` runs `web/scripts/build.mjs` and produces the directory
-`bazel-bin/web/lit/dist`. `//web/client:dist` builds the client e2e harness with the
-same script. Source files and npm dependencies are declared runfiles; the wrapper
+`bazel-bin/web/lit/dist`, with `.gz` and `.br` siblings next to the original shell
+assets. Deploy the whole directory so the hub can negotiate those representations.
+`//web/client:dist` builds the client e2e harness with the same script.
+Source files and npm dependencies are declared runfiles; the wrapper
 makes a writable copy, materializes asset contents, and constructs CLI shims with
 the pinned Node. Gazelle excludes `web` and `tools/web`; it leaves these BUILD files
 alone.

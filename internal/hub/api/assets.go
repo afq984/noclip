@@ -52,7 +52,12 @@ func (s *Server) assets(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(original)))
+	ext := path.Ext(original)
+	contentType := mime.TypeByExtension(ext)
+	if ext == ".webmanifest" {
+		contentType = "application/manifest+json"
+	}
+	w.Header().Set("Content-Type", contentType)
 	hash := sha256.Sum256(data)
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, hash[:16]))
 	if appRoute {

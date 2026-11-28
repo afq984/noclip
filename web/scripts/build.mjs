@@ -1,9 +1,11 @@
 import { appPath } from "./paths.mjs";
 import { build } from "esbuild";
-import { cp, mkdir, readFile, writeFile, rm, stat } from "node:fs/promises";
-import { resolve, relative } from "node:path";
+import { cp, mkdir, readFile, readdir, writeFile, rm, stat } from "node:fs/promises";
+import { extname, resolve, relative } from "node:path";
 import { createHash } from "node:crypto";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 const app = appPath(process.env.APP_DIR ?? process.argv[2] ?? "lit");
+const dist = resolve(app, "dist");
 if (
   !relative(process.cwd(), app) ||
   relative(process.cwd(), app).startsWith("..")
@@ -12,11 +14,11 @@ if (
 let html = await readFile(resolve(app, "index.html"), "utf8");
 if (html.split("<!-- APP -->").length !== 2)
   throw Error("index.html must contain exactly one <!-- APP --> placeholder");
-await rm(resolve(app, "dist"), { recursive: true, force: true });
-await mkdir(resolve(app, "dist"), { recursive: true });
+await rm(dist, { recursive: true, force: true });
+await mkdir(dist, { recursive: true });
 const result = await build({
   entryPoints: [resolve(app, "main.ts")],
-  outdir: resolve(app, "dist/assets"),
+  outdir: resolve(dist, "assets"),
   bundle: true,
   minify: true,
   format: "esm",
@@ -32,12 +34,11 @@ html = html.replace(
   "<!-- APP -->",
   `${css ? `<link rel="stylesheet" href="/assets/${css.split("/").at(-1)}">` : ""}<script type="module" src="/assets/${js.split("/").at(-1)}"></script>`,
 );
-await writeFile(resolve(app, "dist/index.html"), html);
+await writeFile(resolve(dist, "index.html"), html);
 await writeFile(
-  resolve(app, "dist/meta.json"),
+  resolve(dist, "meta.json"),
   JSON.stringify(result.metafile),
 );
-await cp("shared/fixtures", resolve(app, "dist/fixtures"), { recursive: true });
 
 if (
   await stat(resolve(app, "public")).then(
@@ -45,16 +46,33 @@ if (
     () => false,
   )
 )
-  await cp(resolve(app, "public"), resolve(app, "dist"), { recursive: true });
+  await cp(resolve(app, "public"), dist, { recursive: true });
 
 // The worker is an external same-origin script for the hub's script-src 'self' CSP.
 // Its cache version covers the HTML and immutable output names of this shell build.
 const shellAssets = ["/", ...entries.map(([name]) => `/assets/${name.split("/").at(-1)}`)];
 await build({
-  entryPoints: ["client/sw.ts"], outfile: resolve(app, "dist/sw.js"),
+  entryPoints: ["client/sw.ts"], outfile: resolve(dist, "sw.js"),
   bundle: true, minify: true, format: "iife", target: "es2023",
   define: {
     __SHELL_ASSETS__: JSON.stringify(shellAssets),
     __SHELL_VERSION__: JSON.stringify(createHash("sha256").update(html + JSON.stringify(shellAssets)).digest("hex").slice(0, 16)),
   },
 });
+
+// The hub negotiates these siblings. Node's gzip header has no timestamp or filename.
+const textExtensions = new Set([".html", ".js", ".css", ".webmanifest", ".svg"]);
+for (const entry of await readdir(dist, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile() || !textExtensions.has(extname(entry.name))) continue;
+  const file = resolve(entry.parentPath, entry.name);
+  const bytes = await readFile(file);
+  await writeFile(`${file}.gz`, gzipSync(bytes, { level: 6 }));
+  await writeFile(`${file}.br`, brotliCompressSync(bytes, {
+    params: {
+      [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT,
+      [constants.BROTLI_PARAM_QUALITY]: 9,
+    },
+  }));
+}
+
+await cp("shared/fixtures", resolve(dist, "fixtures"), { recursive: true });

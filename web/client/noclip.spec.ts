@@ -101,9 +101,11 @@ replies.on("close", () => clearInterval(timer));
     cpSync(resolve(lit, "assets"), resolve(assets, "assets"), {
       recursive: true,
     });
-    copyFileSync(resolve(lit, "index.html"), resolve(assets, "lit.html"));
-    for (const file of ["icon.svg", "manifest.webmanifest"])
-      copyFileSync(resolve(lit, file), resolve(assets, file));
+    for (const file of ["index.html", "icon.svg", "manifest.webmanifest"]) {
+      const name = file === "index.html" ? "lit.html" : file;
+      for (const suffix of ["", ".gz", ".br"])
+        copyFileSync(resolve(lit, file + suffix), resolve(assets, name + suffix));
+    }
     hub = spawn(
       binary,
       [
@@ -149,7 +151,11 @@ test("real hub upsert-only delta updates the agent list without page errors", as
     }),
   );
   try {
-    await page.goto(`${base}/lit.html`);
+    const [script] = await Promise.all([
+      page.waitForResponse(response => response.request().resourceType() === "script"),
+      page.goto(`${base}/lit.html`),
+    ]);
+    expect(script.headers()["content-encoding"]).toBe("br");
     await page.getByLabel("Code", { exact: true }).fill(admin(["pair"]).code);
     await page.getByRole("button", { name: "Pair", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -302,9 +308,10 @@ test("CDP delivers push, worker shows/resolves notifications and navigates to th
 test("fresh deep links load without a worker, then cached navigation paints with the hub stalled", async ({ page }) => {
   const response = await page.goto(base + "/a/local/t7?d=dlg_first");
   expect(response?.status()).toBe(200); expect(response?.headers()["cache-control"]).toBe("no-store");
+  expect(response?.headers()["content-encoding"]).toBe("br");
   expect(await page.evaluate(() => !!window.clientHarness)).toBe(true);
   await page.evaluate(() => window.clientHarness.registerWorker()); await page.reload();
-  expect(await page.evaluate(async () => (await caches.keys()).some(name => name.startsWith("hub-shell-")))).toBe(true);
+  expect(await page.evaluate(async () => (await caches.match("/"))?.headers.get("content-encoding"))).toBe("br");
   process.kill(hub!.pid!, "SIGSTOP");
   try {
     await page.goto(base + "/a/local/t8?d=dlg_cached", { timeout: 3000 });

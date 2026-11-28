@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"mime"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -13,7 +15,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"testing/fstest"
 )
 
 var shellTags = regexp.MustCompile(`(?i)<(?:script|link|img)\b[^>]*>`)
@@ -97,21 +98,20 @@ func assetFilename(route string) string {
 
 func shellResponse(t *testing.T, server *Server, route, encoding string) *httptest.ResponseRecorder {
 	t.Helper()
-	request := httptest.NewRequest("GET", "https://hub.test"+route, nil)
-	request.Header.Set("Accept-Encoding", encoding)
+	request := httptest.NewRequest(http.MethodGet, "https://hub.test"+route, nil)
+	if encoding != "" {
+		request.Header.Set("Accept-Encoding", encoding)
+	}
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, request)
-	if response.Code != 200 {
-		t.Fatalf("%s served HTTP %d", route, response.Code)
+	if response.Code != http.StatusOK {
+		t.Fatalf("%s with Accept-Encoding %q served HTTP %d", route, encoding, response.Code)
 	}
 	return response
 }
 
-// Measured 103,861 gzip bytes on 2026-11-28 for the production Lit shell with staged gzip assets.
-const coldAppGzipCap = 124_633
-
-// Measured 346,012 served bytes on 2026-11-28 for the production Lit shell as built.
-const coldAppServedCap = 415_214
+// Measured 100,378 served gzip bytes on 2026-11-28 for the production Lit shell.
+const coldAppGzipCap = 120_453
 
 func TestColdAppLoadBudget(t *testing.T) {
 	dir := os.Getenv("NOCLIP_BUDGET_WEB_DIST")
@@ -125,55 +125,69 @@ func TestColdAppLoadBudget(t *testing.T) {
 		dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), dir)
 	}
 	dist := os.DirFS(dir)
-	shipped := &Server{Assets: dist, PublicURL: "https://hub.test"}
-	staged := fstest.MapFS{}
-	withGzip := &Server{Assets: staged, PublicURL: "https://hub.test"}
-	rawBytes, shippedBytes, gzipBytes, stagedCount := 0, 0, 0, 0
+	server := &Server{Assets: dist, PublicURL: "https://hub.test"}
+	contentTypes := map[string]string{
+		".html":        "text/html",
+		".js":          "text/javascript",
+		".css":         "text/css",
+		".webmanifest": "application/manifest+json",
+		".svg":         "image/svg+xml",
+	}
+	rawBytes, gzipBytes, brotliBytes := 0, 0, 0
 	for _, route := range coldShell(t, dist) {
 		name := assetFilename(route)
-		raw := shellResponse(t, shipped, route, "identity").Body.Bytes()
-		served := shellResponse(t, shipped, route, "gzip")
-		zipped := served.Body.Bytes()
-		if served.Header().Get("Content-Encoding") != "gzip" {
-			// The hub can serve precompressed siblings, but the build currently
-			// contains none. Exercise the real gzip response using staged files.
-			var body bytes.Buffer
-			writer := gzip.NewWriter(&body)
-			if _, err := writer.Write(raw); err != nil {
-				t.Fatal(err)
-			}
-			if err := writer.Close(); err != nil {
-				t.Fatal(err)
-			}
-			zipped = body.Bytes()
-			stagedCount++
-		}
-		staged[name] = &fstest.MapFile{Data: raw}
-		staged[name+".gz"] = &fstest.MapFile{Data: zipped}
-		response := shellResponse(t, withGzip, route, "gzip")
-		if response.Header().Get("Content-Encoding") != "gzip" {
-			t.Fatalf("%s did not serve its gzip representation", route)
-		}
-		sent := response.Body.Len()
-		reader, err := gzip.NewReader(response.Body)
+		raw, err := fs.ReadFile(dist, name)
 		if err != nil {
 			t.Fatal(err)
+		}
+		identity := shellResponse(t, server, route, "")
+		gzipResponse := shellResponse(t, server, route, "gzip")
+		brotliResponse := shellResponse(t, server, route, "gzip, br")
+		etags := map[string]bool{}
+		for encoding, response := range map[string]*httptest.ResponseRecorder{
+			"": identity, "gzip": gzipResponse, "br": brotliResponse,
+		} {
+			header := response.Header()
+			if got := header.Get("Content-Encoding"); got != encoding {
+				t.Fatalf("%s encoding = %q, want %q", route, got, encoding)
+			}
+			if got := header.Get("Vary"); got != "Accept-Encoding" {
+				t.Fatalf("%s (%q) Vary = %q", route, encoding, got)
+			}
+			gotType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+			wantType := contentTypes[filepath.Ext(name)]
+			isJavaScript := wantType == "text/javascript" && gotType == "application/javascript"
+			if err != nil || (gotType != wantType && !isJavaScript) {
+				t.Fatalf("%s (%q) content type = %q, want %q", route, encoding, header.Get("Content-Type"), wantType)
+			}
+			etag := header.Get("ETag")
+			if etag == "" || etags[etag] {
+				t.Fatalf("%s (%q) missing or shared ETag %q", route, encoding, etag)
+			}
+			etags[etag] = true
+			if got := header.Get("Cache-Control"); got == "" || got != identity.Header().Get("Cache-Control") {
+				t.Fatalf("%s (%q) Cache-Control = %q, identity has %q", route, encoding, got, identity.Header().Get("Cache-Control"))
+			}
+		}
+		if !bytes.Equal(identity.Body.Bytes(), raw) {
+			t.Fatalf("%s identity body differs from the built asset", route)
+		}
+		reader, err := gzip.NewReader(bytes.NewReader(gzipResponse.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
 		}
 		body, err := io.ReadAll(reader)
 		reader.Close()
 		if err != nil || !bytes.Equal(body, raw) {
 			t.Fatalf("%s gzip round-trip: %v", route, err)
 		}
-		rawBytes += len(raw)
-		shippedBytes += served.Body.Len()
-		gzipBytes += sent
-		t.Logf("%s identity=%d shipped=%d gzip=%d", route, len(raw), served.Body.Len(), sent)
+		rawBytes += identity.Body.Len()
+		gzipBytes += gzipResponse.Body.Len()
+		brotliBytes += brotliResponse.Body.Len()
+		t.Logf("%s identity=%d gzip=%d br=%d", route, identity.Body.Len(), gzipResponse.Body.Len(), brotliResponse.Body.Len())
 	}
-	t.Logf("cold shell: %d identity bytes, %d shipped bytes, %d gzip bytes (cap %d), %d staged gzip assets", rawBytes, shippedBytes, gzipBytes, coldAppGzipCap, stagedCount)
+	t.Logf("cold shell: %d identity bytes, %d gzip bytes (cap %d), %d Brotli bytes", rawBytes, gzipBytes, coldAppGzipCap, brotliBytes)
 	if gzipBytes > coldAppGzipCap {
 		t.Fatalf("cold shell sent %d gzip bytes, cap %d", gzipBytes, coldAppGzipCap)
-	}
-	if shippedBytes > coldAppServedCap {
-		t.Fatalf("shipped cold shell sent %d bytes, cap %d", shippedBytes, coldAppServedCap)
 	}
 }

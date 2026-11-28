@@ -827,13 +827,14 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 The load budgets add 20% to measurements from fixed fixtures. WebSocket measurements use
 uncompressed JSON and the actual server data frames after permessage-deflate, including frame
 headers. The cold shell measures each first-paint resource body once, including the registered
-worker. The build currently ships identity responses. The test also stages gzip siblings to
-exercise the hub's gzip serving path. Production startup does not fetch the mock JSON fixtures,
-and the shell uses system fonts.
+worker. The hub negotiates precompressed gzip and Brotli assets from the production build.
+The cold-shell cap applies to the served gzip bodies. The test also checks identity responses
+against the original files. Production startup does not fetch the mock JSON fixtures, and the
+shell uses system fonts.
 
 | Load | Raw bytes | Compressed bytes | Cap bytes | Gate test |
 |---|---:|---:|---:|---|
-| Cold Lit shell | 346,012 | 103,861 | 124,633 gzip, 415,214 as shipped | `TestColdAppLoadBudget` |
+| Cold Lit shell | 346,012 | 100,378 gzip, 91,968 Brotli | 120,453 gzip | `TestColdAppLoadBudget` |
 | Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
 | Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |
 | First Chat page of 500 messages with attachments | 30,583 | 3,717 | 4,460 | `TestChatHistoryLoadBudget` |
