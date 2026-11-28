@@ -365,7 +365,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? "Tell Claude what to do instead" : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
+            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
             rows="1"
             enterkeyhint="enter"
             @input=${(e: Event) => {
@@ -636,8 +636,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const model = this.hub;
     const agent = model.agent;
     if (
-      !agent ||
-      agent.kind === "agy" ||
+      !agent?.capabilities?.hold ||
       !model.online ||
       agent.stale ||
       this.holdBusy
@@ -734,7 +733,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                     })}
                 </section>
                 ${
-                  m.agent && m.agent.kind !== "agy"
+                  m.agent?.capabilities?.hold
                     ? html`<button
                         type="button"
                         class="switch-row"
@@ -749,8 +748,8 @@ export class HubApp extends SignalWatcher(LitElement) {
                         ><span class="switch" aria-hidden="true"></span>
                         <span class="explain"
                           >${m.agent.name}’s command approvals wait up to 10
-                          minutes for your devices. Claude may show a dialog
-                          during the hold.</span
+                          minutes for your
+                          devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}</span
                         >
                         ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}
                       </button>`

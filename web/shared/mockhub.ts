@@ -42,6 +42,10 @@ type RecordSend = {
 };
 const clone = <T>(v: T): T => structuredClone(v);
 const agentID = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+const antigravity = {
+  kind: "agy", harnessName: "Antigravity",
+  capabilities: { hold: false, typedAnswers: false, holdShowsDialog: false },
+} satisfies Pick<Agent, "kind" | "harnessName" | "capabilities">;
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_k, x: unknown) =>
     x && typeof x === "object" && !Array.isArray(x)
@@ -170,21 +174,33 @@ export class MockHub {
     }
   }
   enableChat() {
-    const { builder, chatPage, messages } = chatFixture(this.fixtures.claude, this.clock);
+    const { kind, harnessName, capabilities } = this.fixtureAgent("claude");
+    const { builder, chatPage, messages } = chatFixture(this.fixtures.claude, this.clock, { kind, harnessName, capabilities });
     this.agents.push(builder);
     this.pages.set(`${builder.m}/${chatPage.key}`, chatPage);
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
+  private fixtureAgent(term: string) {
+    const agent = this.agents.find((entry) => entry.term === term);
+    if (!agent?.harnessName || !agent.capabilities)
+      throw new Error(`Missing harness fixture for ${term}`);
+    return { ...agent, harnessName: agent.harnessName, capabilities: agent.capabilities };
+  }
   prepareFreshAgents(agyTranscript: boolean) {
-    const template = this.agents.find((a) => a.m === "local" && a.term === "claude")!;
-    for (const kind of ["agy", "claude", "codex"] as const) {
+    const template = this.fixtureAgent("claude");
+    const data = [
+      { harness: antigravity, transcript: agyTranscript, pending: false },
+      { harness: template, transcript: true, pending: true },
+      { harness: this.fixtureAgent("codex"), transcript: true, pending: false },
+    ];
+    for (const { harness: { kind, harnessName, capabilities }, transcript, pending } of data) {
       const agent: Agent = {
         ...template, term: `fresh-${kind}`, name: `Fresh ${kind}`, label: `Fresh ${kind}`,
-        kind, transcript: kind !== "agy" || agyTranscript,
+        kind, harnessName, capabilities, transcript,
       };
       delete agent.conv;
-      if (kind === "claude") {
+      if (pending) {
         const page = this.freshPage(kind);
         agent.conv = { key: page.key, liveness: "pending" };
         this.pages.set(`local/${page.key}`, page);
@@ -561,6 +577,7 @@ export class MockHub {
       case "approvals.set": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
         if (!a) { err("not_found"); break; }
+        if (!a.capabilities?.hold) { err("approvals_unavailable"); break; }
         a.approvals = { hold: q.hold };
         this.delta(a);
         this.emit(c, { t: "ok", re: q.id });
@@ -1188,7 +1205,8 @@ export class MockHub {
         const option = q.payload.answers && a.ask.tool?.kind === "question"
           ? { n: "", label: "your answers", needsText: false, clipped: false }
           : a.ask.options.find((o) => o.n === q.payload.option);
-        if (!option || !!option.needsText !== (q.payload.text !== undefined) || option.needsText && ((a.kind !== "claude" && a.kind !== "codex") || a.ask.kind !== "question" || !a.ask.parsed)) {
+        if (!option || !!option.needsText !== (q.payload.text !== undefined) || option.needsText && (!a.capabilities?.typedAnswers || a.ask.kind !== "question" || !a.ask.parsed)
+          || q.payload.answers?.some((answer) => answer.text !== undefined) && !a.capabilities?.typedAnswers) {
           refuse("not_supported");
           return;
         }
@@ -1510,10 +1528,19 @@ const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"
 export async function createMockTransport(): Promise<Transport> {
   const scenario = new URLSearchParams(location.search).get("scenario");
   const fixtures = await loadFixtures(scenario === "long");
+  const agents = fixtures.agents.agents;
+  if (scenario === "long" && fixtures.long) {
+    const agent = agents.find((a) => a.m === "local" && a.term === "claude");
+    if (agent) agent.conv = { key: fixtures.long.key, liveness: "live" };
+  }
+  if (scenario === "unknown-harness") {
+    const agent = agents.find((a) => a.m === "devbox" && a.term === "question");
+    if (agent) Object.assign(agent, { kind: "example", harnessName: "Example harness" });
+  }
   if (scenario === "agy") {
-    const agent = fixtures.agents.agents.find((a) => a.m === "local" && a.term === "claude");
+    const agent = agents.find((a) => a.m === "local" && a.term === "claude");
     if (agent) {
-      agent.kind = "agy";
+      Object.assign(agent, antigravity);
       agent.agyMode = "plain";
       delete agent.conv;
       agent.chat = { state: "unavailable", reason: "agy_chat", idleWake: false };

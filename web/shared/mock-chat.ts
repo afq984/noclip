@@ -7,12 +7,12 @@ const replied = "msg_cccccccccccccccc";
 const pending = "msg_dddddddddddddddd";
 const question = "msg_eeeeeeeeeeeeeeee";
 
-export function chatFixture(page: Page, now: number) {
+export function chatFixture(page: Page, now: number, harness: Pick<Agent, "kind" | "harnessName" | "capabilities">) {
   const builder: Agent = {
+    ...harness,
     m: "local",
     term: "builder",
     name: "builder",
-    kind: "claude",
     status: "working",
     since: now - 32_000,
     turnStartedAt: now - 32_000,

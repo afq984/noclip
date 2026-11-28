@@ -1,6 +1,6 @@
 import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatMeta, ChatReply, ChatRequest } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
-export type AgentKind = "claude" | "codex" | "agy";
+export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
 export type EventID = `${number}:${number}`;
 export type Pos = string;
@@ -172,6 +172,7 @@ export interface AskOption {
   needsText?: boolean;
 }
 export interface Ask {
+  badge?: string;
   source?: "hook" | "screen";
   state?: "pending" | "sending" | "answered" | "answered_elsewhere" | "unknown" | "fallback";
   inputSha?: string;
@@ -208,6 +209,12 @@ export interface Machine {
   error?: string;
 }
 export interface Agent extends ChatAgent {
+  harnessName?: string;
+  capabilities?: {
+    hold: boolean;
+    typedAnswers: boolean;
+    holdShowsDialog: boolean;
+  };
   approvals?: { hold: boolean };
   managed?: { by?: { m: string; term: string } };
   m: string;
@@ -483,6 +490,7 @@ export type ErrorCode =
   | "rate_limited"
   | "verification_pending"
   | "verification_required"
+  | "approvals_unavailable"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict";
 export interface Meta {

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/afq984/noclip/internal/hub"
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -169,6 +170,7 @@ func generate(write func(string, any)) {
 	permission := ask("dlg_permission", "permission", "Allow Bash: go test ./auth/...", []map[string]any{{"n": "1", "key": "1", "label": "Yes", "role": "approve", "def": true}, {"n": "2", "key": "2", "label": "Yes, don't ask again", "role": "approve_always"}, {"n": "3", "key": "3", "label": "No, tell Claude why", "role": "deny_feedback"}})
 	question := ask("dlg_question", "question", "Which site generator?", []map[string]any{{"n": "1", "key": "1", "label": "Astro", "role": "answer"}, {"n": "2", "key": "2", "label": "Hugo", "role": "answer"}, {"n": "3", "key": "3", "label": "Type an answer…", "role": "other", "needsText": true}})
 	approval := ask("dlg_codex", "permission", "Approve command execution?", []map[string]any{{"n": "1", "key": "y", "label": "Approve once", "role": "approve"}, {"n": "2", "key": "p", "label": "Always approve", "role": "approve_always"}, {"n": "3", "key": "n", "label": "Reject", "role": "deny"}})
+	approval["badge"] = hub.HarnessFor("codex").PermissionBadge(nil)
 	write("asks", map[string]any{"permission": permission, "question": question, "codex": approval})
 	machines := []map[string]any{{"m": "local", "label": "Local", "state": "up"}, {"m": "devbox", "label": "devbox", "state": "up"}, {"m": "sandbox-2", "label": "sandbox-2", "state": "down", "since": now - 120000, "error": "ssh: exit 255"}}
 	agents := []map[string]any{}
@@ -188,6 +190,8 @@ func generate(write func(string, any)) {
 			key = "codex/fixture"
 		}
 		a := map[string]any{"m": m, "term": term, "kind": kind, "name": term, "status": s, "since": now - (i+1)*60000, "completionSeq": 1, "queued": 0, "stale": m == "sandbox-2", "asOf": now, "conv": map[string]any{"key": key, "liveness": "live"}, "line2": map[string]any{"text": "Fixture agent " + term, "src": "reply"}}
+		harness := hub.HarnessFor(kind)
+		a["harnessName"], a["capabilities"] = harness.Name, harness.Caps
 		if s == "blocked" {
 			x := permission
 			if term == "question" {

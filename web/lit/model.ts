@@ -224,11 +224,6 @@ export class HubStore extends HubState {
       : undefined;
   }
   get key() {
-    if (typeof location !== "undefined") {
-      const params = new URLSearchParams(location.search);
-      if (params.get("mock") === "1" && params.get("scenario") === "long")
-        return "claude/long";
-    }
     if (this.route.startsWith("/c/"))
       return this.route.split("/").slice(3).join("/");
     return this.contextKey ?? this.agent?.conv?.key;

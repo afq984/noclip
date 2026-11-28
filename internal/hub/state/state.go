@@ -473,6 +473,8 @@ func clipDialog(s string, n int) string {
 }
 
 func bounded(a hub.Agent) hub.Agent {
+	harness := hub.HarnessFor(a.Kind)
+	a.HarnessName, a.Capabilities = harness.Name, harness.Caps
 	a.Label = clip(a.Label, 200)
 	a.Title = clip(a.Title, 200)
 	a.Name = clip(a.Name, 200)
@@ -494,6 +496,9 @@ func bounded(a hub.Agent) hub.Agent {
 	}
 	if a.Ask != nil {
 		d := *a.Ask
+		if d.Kind == "permission" {
+			d.Badge = harness.PermissionBadge(d.Tool)
+		}
 		d.Title = clipDialog(d.Title, 200)
 		d.Subject = clipDialog(d.Subject, 1024)
 		for len(d.Subject) > 1024 {

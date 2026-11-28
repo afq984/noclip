@@ -264,12 +264,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private questions(ask: Ask) {
     return this.detail?.questions ?? ask.questions ?? [];
   }
-  private answers(questions: AskQuestion[]): AskAnswer[] {
-    return questions.flatMap((_, q) => {
+  private answers(ask: Ask): AskAnswer[] {
+    const supportsText = this.supportsText(ask);
+    return this.questions(ask).flatMap((_, q) => {
       const choice = this.choices[q];
-      const text = choice?.typing ? choice.text.trim() : "";
+      const typing = supportsText && choice?.typing;
+      const text = typing ? choice.text.trim() : "";
       const picks = choice?.picks ?? [];
-      if ((!picks.length && !text) || (choice?.typing && !text)) return [];
+      if ((!picks.length && !text) || (typing && !text)) return [];
       return [{ q, picks, ...(text ? { text } : {}) }];
     });
   }
@@ -334,31 +336,35 @@ export class HubAsk extends SignalWatcher(LitElement) {
                   ${option.description ? html`<span class="desc">${option.description}</span>` : nothing}
                 </label>`,
             )}
-            <div class="opt opt--text">
-              <label class="opt-pick">
-                <input
-                  type=${q.multiSelect ? "checkbox" : "radio"}
-                  name=${id}
-                  .checked=${!!choice?.typing}
-                  ?disabled=${locked}
-                  data-testid="ask-option"
-                  @change=${() => this.selectQuestion(q, index, "text")}
-                />
-                <span class="sr-only">Type an answer…</span>
-              </label>
-              <textarea
-                class="answer"
-                data-testid="ask-text"
-                rows="1"
-                enterkeyhint="send"
-                placeholder="Type an answer…"
-                aria-label="Type an answer"
-                .value=${choice?.text ?? ""}
-                ?disabled=${locked}
-                @input=${(e: Event) => this.selectQuestion(q, index, "text", (e.target as HTMLTextAreaElement).value)}
-                @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
-              ></textarea>
-            </div>
+            ${
+              this.supportsText(ask)
+                ? html`<div class="opt opt--text">
+                    <label class="opt-pick">
+                      <input
+                        type=${q.multiSelect ? "checkbox" : "radio"}
+                        name=${id}
+                        .checked=${!!choice?.typing}
+                        ?disabled=${locked}
+                        data-testid="ask-option"
+                        @change=${() => this.selectQuestion(q, index, "text")}
+                      />
+                      <span class="sr-only">Type an answer…</span>
+                    </label>
+                    <textarea
+                      class="answer"
+                      data-testid="ask-text"
+                      rows="1"
+                      enterkeyhint="send"
+                      placeholder="Type an answer…"
+                      aria-label="Type an answer"
+                      .value=${choice?.text ?? ""}
+                      ?disabled=${locked}
+                      @input=${(e: Event) => this.selectQuestion(q, index, "text", (e.target as HTMLTextAreaElement).value)}
+                      @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
+                    ></textarea>
+                  </div>`
+                : nothing
+            }
           </div>
           ${
             hasPreview && preview?.preview
@@ -396,9 +402,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }, 600);
   }
   private supportsText(ask: Ask) {
-    const kind = this.model.agent?.kind;
     return (
-      (kind === "claude" || kind === "codex") &&
+      !!this.model.agent?.capabilities?.typedAnswers &&
       ask.kind === "question" &&
       ask.parsed
     );
@@ -421,7 +426,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       return;
     if (ask.tool?.kind === "question") {
       const questions = this.questions(ask);
-      const answers = this.answers(questions);
+      const answers = this.answers(ask);
       if (
         questions.length &&
         answers.length === questions.length &&
@@ -437,7 +442,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (
       !option ||
       (option.needsText &&
-        (!this.text.trim() ||
+        (!this.supportsText(ask) ||
+          !this.text.trim() ||
           new TextEncoder().encode(this.text).length > 16384)) ||
       this.model.askLocked ||
       this.model.push.checking ||
@@ -578,20 +584,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
       (e) => e.kind === "call" && e.callId === ask?.callId,
     );
     const exact = ask?.source === "hook";
-    const reasonPlaceholder =
-      a?.kind === "codex"
-        ? "Tell Codex what to do instead"
-        : "Tell Claude what to do instead";
-    const reasonHint =
-      a?.kind === "codex"
-        ? "Optional · Codex gets it with the Reject"
-        : "Optional · Claude gets it with the No";
+    const harness = a?.harnessName ?? "the agent";
+    const reasonPlaceholder = `Tell ${harness} what to do instead`;
     const exactPreview =
       exact && m.push.pending && m.push.value?.route === m.route;
     const exactQuestions =
       exact && !exactPreview && ask?.tool?.kind === "question";
     const questions = ask && exactQuestions ? this.questions(ask) : [];
-    const answerCount = this.answers(questions).length;
+    const answerCount = ask && exactQuestions ? this.answers(ask).length : 0;
     const machine = m.machines.find((entry) => entry.m === a?.m);
     const kind =
       ask?.kind === "question"
@@ -599,9 +599,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
           ? `Question · ${questions.length}`
           : "Question"
         : ask?.kind === "permission"
-          ? a?.kind === "codex"
-            ? `Codex · ${ask.tool?.kind === "codex_patch" ? "apply_patch" : "exec"}`
-            : `Permission · ${ask.tool?.name ?? (call?.kind === "call" ? call.name : "Bash")}`
+          ? (ask.badge ??
+            `Permission · ${ask.tool?.name ?? (call?.kind === "call" ? call.name : "Bash")}`)
           : ask?.kind
             ? ask.kind[0]!.toUpperCase() + ask.kind.slice(1)
             : "Permission";
@@ -757,7 +756,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
                                   }}
                                   @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
                                 ></textarea>
-                                <span class="why">${reasonHint}</span>
+                                <span class="why"
+                                  >Optional · ${harness} gets it with the
+                                  ${o.label}</span
+                                >
                               </div>`;
                             return o.needsText
                               ? html`<div
@@ -825,7 +827,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                                   @click=${() => this.choose(ask, o)}
                                 >
                                   ${pick}<span class="label">${o.label}</span
-                                  >${o.def ? html`<span class="tag">Enter</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: Claude stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells Claude what to do instead</span>` : nothing}
+                                  >${o.def ? html`<span class="tag">Enter</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: ${harness} stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells ${harness} what to do instead</span>` : nothing}
                                 </button>`;
                           })}
                         </div>`

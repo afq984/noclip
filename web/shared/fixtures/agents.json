@@ -2,11 +2,17 @@
   "agents": [
     {
       "asOf": 1794016800000,
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -22,11 +28,17 @@
     },
     {
       "asOf": 1794016800000,
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -79,11 +91,17 @@
         "subject": "go test ./auth/...",
         "title": "Allow Bash: go test ./auth/..."
       },
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -99,11 +117,17 @@
     },
     {
       "asOf": 1794016800000,
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": false
+      },
       "completionSeq": 1,
       "conv": {
         "key": "codex/fixture",
         "liveness": "live"
       },
+      "harnessName": "Codex",
       "kind": "codex",
       "line2": {
         "src": "reply",
@@ -119,11 +143,17 @@
     },
     {
       "asOf": 1794016800000,
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -176,11 +206,17 @@
         "subject": "go test ./auth/...",
         "title": "Which site generator?"
       },
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -198,6 +234,7 @@
       "asOf": 1794016800000,
       "ask": {
         "asOf": 1794016800000,
+        "badge": "Codex · exec",
         "exact": "1758f0f6416463fface8d63af4156b49",
         "footerKeys": [
           "Escape",
@@ -232,11 +269,17 @@
         "subject": "go test ./auth/...",
         "title": "Approve command execution?"
       },
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": false
+      },
       "completionSeq": 1,
       "conv": {
         "key": "codex/fixture",
         "liveness": "live"
       },
+      "harnessName": "Codex",
       "kind": "codex",
       "line2": {
         "src": "reply",
@@ -289,11 +332,17 @@
         "subject": "go test ./auth/...",
         "title": "Allow Bash: go test ./auth/..."
       },
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",
@@ -315,11 +364,17 @@
     },
     {
       "asOf": 1794016800000,
+      "capabilities": {
+        "hold": true,
+        "typedAnswers": true,
+        "holdShowsDialog": true
+      },
       "completionSeq": 1,
       "conv": {
         "key": "claude/fixture",
         "liveness": "live"
       },
+      "harnessName": "Claude",
       "kind": "claude",
       "line2": {
         "src": "reply",

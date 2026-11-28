@@ -110,7 +110,7 @@ export class PushEntry {
       m,
       term,
       name: term,
-      kind: "claude",
+      kind: "unknown",
       status: "blocked",
       ask: current.ask,
       since: current.ask.openedAt,

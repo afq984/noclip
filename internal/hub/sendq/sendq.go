@@ -730,7 +730,7 @@ func (q *Queue) step(l *lane) {
 					if option.NeedsText && option.Clipped && s.Text != "" {
 						reason = "answer_field_busy"
 					}
-					if option.NeedsText != (s.Text != "") || option.NeedsText && ((a.Kind != "claude" && a.Kind != "codex") || a.Ask.Kind != "question") {
+					if option.NeedsText != (s.Text != "") || option.NeedsText && (!hub.HarnessFor(a.Kind).Caps.TypedAnswers || a.Ask.Kind != "question") {
 						reason = "not_supported"
 					}
 				}

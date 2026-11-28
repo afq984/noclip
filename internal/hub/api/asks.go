@@ -51,10 +51,10 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 			x.err(id, "not_found")
 			return
 		}
-		if a.Kind == "agy" {
+		if !a.Capabilities.Hold {
 			x.reply(id, map[string]any{
 				"t": "err", "code": "approvals_unavailable",
-				"detail": map[string]string{"reason": "agy_approvals"},
+				"detail": map[string]string{"reason": hub.HarnessFor(a.Kind).HoldUnavailable},
 			}, 0)
 			return
 		}

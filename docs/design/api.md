@@ -386,6 +386,7 @@ order after each commit, so a device never sees version N+1 before N.
 {"t":"agents.delta","epoch":"e_…","v":5513,"upsert":[Agent],"remove":[{"m":"devbox","term":"t3","at":…}],"machines":[…]}
 
 Agent = {"m":"devbox","term":"t7","kind":"claude","name":"api-refactor","label":"api-refactor",
+  "harnessName":"Claude","capabilities":{"hold":true,"typedAnswers":true,"holdShowsDialog":true},
   "title":"Fix flaky auth test","cwd":"~/src/api","status":"blocked","since":…,"turnStartedAt":…,
   "settledAt":…,"completionSeq":12,"line2":{"text":"Allow Bash: go test ./auth/...","src":"dialog"},
   "conv":{"key":"claude/0b5f…","liveness":"live"},"ask":Ask,
@@ -397,6 +398,13 @@ Agent = {"m":"devbox","term":"t7","kind":"claude","name":"api-refactor","label":
 - **`remove`:** the pane is gone ("Ended", ux §4.1).
 - **Deltas** carry whole records. Status and Ask changes go at once; other changes are coalesced to
   at most one per agent per second.
+
+**Harness capabilities.** Clients use `capabilities.hold` for Hold availability and
+`capabilities.typedAnswers` for typed answers. `hold` describes harness support, while
+`approvals.hold` describes the agent's current setting. `capabilities.holdShowsDialog`
+indicates that the terminal may show an approval during a hold. Missing capabilities
+default to false. Use `harnessName` in prose and `kind` as a display identifier.
+A permission Ask may carry a hub-supplied `badge` for its heading.
 
 **Explicit management.** Agents are Mine by default. An optional
 `managed: { by?: { m, term } }` on an Agent marks a quiet managed terminal.

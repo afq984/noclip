@@ -34,6 +34,50 @@ type AskHold struct {
 type ApprovalSettings struct {
 	Hold bool `json:"hold"`
 }
+type Capabilities struct {
+	Hold            bool `json:"hold"`
+	TypedAnswers    bool `json:"typedAnswers"`
+	HoldShowsDialog bool `json:"holdShowsDialog"`
+}
+
+type Harness struct {
+	Name            string
+	Caps            Capabilities
+	HoldUnavailable string
+	Allow, Deny     string
+	permissionTool  string
+}
+
+var harnesses = map[string]Harness{
+	"claude": {
+		Name: "Claude", Caps: Capabilities{Hold: true, TypedAnswers: true, HoldShowsDialog: true},
+		Allow: "Yes", Deny: "No",
+	},
+	"codex": {
+		Name: "Codex", Caps: Capabilities{Hold: true, TypedAnswers: true},
+		Allow: "Approve once", Deny: "Reject", permissionTool: "exec",
+	},
+	"agy": {Name: "Antigravity", HoldUnavailable: "agy_approvals", Allow: "Yes", Deny: "No"},
+}
+
+func HarnessFor(kind string) Harness {
+	if h, ok := harnesses[kind]; ok {
+		return h
+	}
+	return Harness{Name: "Agent", HoldUnavailable: "unsupported", Allow: "Yes", Deny: "No"}
+}
+
+func (h Harness) PermissionBadge(tool *agentwire.Tool) string {
+	if h.permissionTool == "" {
+		return ""
+	}
+	name := h.permissionTool
+	if tool != nil && tool.Kind == "codex_patch" {
+		name = "apply_patch"
+	}
+	return h.Name + " · " + name
+}
+
 type Dialog struct {
 	ApprovalMatch *coordapi.ApprovalMatch `json:"-"`
 	Lines         int                     `json:"lines,omitempty"`
@@ -51,6 +95,7 @@ type Dialog struct {
 	Hash          string                  `json:"hash"`
 	Exact         string                  `json:"exact"`
 	Kind          string                  `json:"kind"`
+	Badge         string                  `json:"badge,omitempty"`
 	Parsed        bool                    `json:"parsed"`
 	Title         string                  `json:"title"`
 	Subject       string                  `json:"subject,omitempty"`
@@ -111,6 +156,8 @@ type Agent struct {
 	M             string           `json:"m"`
 	Term          string           `json:"term"`
 	Kind          string           `json:"kind"`
+	HarnessName   string           `json:"harnessName"`
+	Capabilities  Capabilities     `json:"capabilities"`
 	AgyMode       string           `json:"agyMode,omitempty"`
 	CodexMode     string           `json:"codexMode,omitempty"`
 	Name          string           `json:"name"`

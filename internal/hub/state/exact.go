@@ -396,11 +396,9 @@ func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 		d.State = ep.state
 	}
 	if d.Kind != "question" {
-		allow, deny := "Yes", "No"
-		if a.Kind == "codex" {
-			allow, deny = "Approve once", "Reject"
-		}
-		d.Options = []hub.Option{{N: "allow", Label: allow, Role: "approve"}, {N: "deny", Label: deny, Role: "deny", Reason: d.Hold != nil}}
+		harness := hub.HarnessFor(a.Kind)
+		d.Badge = harness.PermissionBadge(d.Tool)
+		d.Options = []hub.Option{{N: "allow", Label: harness.Allow, Role: "approve"}, {N: "deny", Label: harness.Deny, Role: "deny", Reason: d.Hold != nil}}
 	}
 	d.Title = cutText(agentwire.AskDisplay(d.Title), 640)
 	if d.Subject == "" && ep.screen == nil {

@@ -129,6 +129,25 @@ test("conversation sheet toggles Hold approvals", async ({ page }) => {
   await expect(hold).toHaveAttribute("aria-checked", "true");
 });
 
+test("an unknown harness can hold approvals and send typed answers", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/question?mock=1&scenario=unknown-harness");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await expect(page.locator(".conv-title")).toContainText("example");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const hold = page.getByTestId("hold-switch");
+  await hold.click();
+  await expect(hold).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Close dialog" }).click();
+
+  await page.getByTestId("ask-text").fill("A custom answer");
+  await page.getByTestId("ask-send").click();
+  await expect(page.getByTestId("ask-receipt")).toContainText(
+    "You typed an answer",
+  );
+});
+
 test("Antigravity has no Hold approvals switch", async ({ page }) => {
   await page.goto("/a/local/claude?mock=1&scenario=agy");
   await expect(page.getByTestId("app-ready")).toBeAttached();
