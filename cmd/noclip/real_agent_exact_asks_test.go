@@ -52,6 +52,7 @@ func TestRealExactAsks(t *testing.T) {
 		{"A3/device-first", func(t *testing.T) { exactQuestionScenario(t, "device") }},
 		{"A3/terminal-first", func(t *testing.T) { exactQuestionScenario(t, "terminal") }},
 		{"A3/terminal-before-status", func(t *testing.T) { exactQuestionScenario(t, "early") }},
+		{"A3/hook-timeout", func(t *testing.T) { exactQuestionScenario(t, "hook-timeout") }},
 		{"A6", exactHubStopped},
 		{"A7", exactTwoPushes},
 	}
@@ -185,7 +186,10 @@ func waitApprovalAsk(t *testing.T, p *phone, m *testherdr.Machine, valid func(*h
 
 func sendApproval(t *testing.T, p *phone, m *testherdr.Machine, ask *hub.Dialog, rid string, payload map[string]any) map[string]json.RawMessage {
 	t.Helper()
-	aim := map[string]any{"dialog": ask.ID, "inputSha": ask.InputSHA}
+	aim := map[string]any{"dialog": ask.ID}
+	if ask.InputSHA != "" {
+		aim["inputSha"] = ask.InputSHA
+	}
 	if ask.Hold == nil {
 		aim["hash"] = ask.Hash
 	}
@@ -430,13 +434,41 @@ func hookOutcome(want ...string) bool {
 }
 
 func exactQuestionScenario(t *testing.T, mode string) {
-	options := []map[string]string{{"label": "Blue", "description": "First option", "preview": "Blue preview"}, {"label": "Green", "description": "Second option", "preview": "Green preview"}}
+	options := []map[string]string{{"label": "Blue", "description": "First option"}, {"label": "Green", "description": "Second option"}}
+	if mode != "hook-timeout" {
+		options[0]["preview"], options[1]["preview"] = "Blue preview", "Green preview"
+	}
 	questions := []map[string]any{{"question": "Which fixture color?", "header": "Color", "multiSelect": mode == "device", "options": options}}
 	if mode == "device" {
 		questions = append(questions, map[string]any{"question": "What is the fixture name?", "header": "Name", "multiSelect": false, "options": options})
 	}
 	f := approvalFixture(t, "")
 	f.withholdBlockedStatus.Store(mode == "early")
+	if mode == "hook-timeout" {
+		f.expectedInputs = 1
+		path := f.config + "/settings.json"
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]json.RawMessage
+		if err := json.Unmarshal(data, &settings); err != nil {
+			t.Fatal(err)
+		}
+		var hooks map[string][]struct {
+			Hooks []map[string]any `json:"hooks"`
+		}
+		if err := json.Unmarshal(settings["hooks"], &hooks); err != nil {
+			t.Fatal(err)
+		}
+		groups := hooks["PermissionRequest"]
+		if len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0]["timeout"] != float64(3600) {
+			t.Fatal("expected the installed one-hour question hook")
+		}
+		groups[0].Hooks[0]["timeout"] = 5
+		settings["hooks"], _ = json.Marshal(hooks)
+		write(t, path, []byte(mustJSON(settings)), 0600)
+	}
 	m := f.planner
 	stub := newScenarioStub(t, scenarioReply{blocks: []map[string]any{toolBlock("toolu_question", "AskUserQuestion", map[string]any{"questions": questions})}}, textReply("Question completed."))
 	p := approvalActor(t, f, stub, false)
@@ -474,6 +506,19 @@ func exactQuestionScenario(t *testing.T, mode string) {
 		return
 	}
 	realWait(t, "terminal question", func() bool { return strings.Contains(realScreen(m), "Which fixture color?") })
+	if mode == "hook-timeout" {
+		m.Report(t, "claude", "blocked")
+		d := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool {
+			return d.Source == "screen" && d.State == "fallback" && d.Prev == ask.ID
+		})
+		if d.ID == ask.ID || d.Exact == "" || len(d.Options) == 0 || d.FallbackCause != "interrupted" || !strings.Contains(realScreen(m), "Which fixture color?") {
+			t.Fatalf("timed-out hook did not leave a fresh screen question: %+v", d)
+		}
+		submitApproval(t, p, m, ask, "expired-hook", map[string]any{"answers": []agentwire.Answer{{Q: 0, Picks: []int{0}}}}, "refused", "dialog_changed")
+		submitApproval(t, p, m, d, "screen-question", map[string]any{"option": d.Options[0].N}, "delivered", "")
+		realWait(t, "screen answer result", func() bool { return strings.Contains(string(stub.results()["toolu_question"]), "Blue") })
+		return
+	}
 	if mode == "terminal" {
 		m.Report(t, "claude", "blocked")
 		waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.ID == ask.ID && !strings.HasPrefix(d.Hash, "h") })

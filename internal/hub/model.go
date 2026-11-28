@@ -84,6 +84,7 @@ type Dialog struct {
 	Source        string                  `json:"source,omitempty"`
 	InputSHA      string                  `json:"inputSha,omitempty"`
 	Prev          string                  `json:"prev,omitempty"`
+	FallbackCause string                  `json:"fallbackCause,omitempty"`
 	State         string                  `json:"state,omitempty"`
 	Tool          *agentwire.Tool         `json:"tool,omitempty"`
 	Input         json.RawMessage         `json:"input,omitempty"`

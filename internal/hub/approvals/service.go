@@ -17,6 +17,9 @@ import (
 
 var NotFound = errors.New("not_found")
 
+// The Claude hook starts its 3600-second timer before it opens the hold.
+const questionHold = time.Hour - 5*time.Second
+
 type Registry interface {
 	OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error)
 	ExactState(hub.AgentRef, string, string, string, string)
@@ -121,7 +124,7 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 	var until time.Time
 	switch open.Tool.Kind {
 	case "question":
-		until = time.Now().Add(time.Hour)
+		until = time.Now().Add(questionHold)
 	case "bash", "codex_exec", "codex_patch", "edit", "write", "webfetch", "mcp":
 		if s.bound(ctx, ref, boot, who) {
 			until = time.Now().Add(s.duration)
@@ -217,10 +220,11 @@ func (s *Service) keepalive(h *held) {
 					if waitsForTerminalResult(h.open.Tool.Kind) {
 						go s.closedHook(h)
 					} else {
-						s.finish(h, "released")
+						s.finish(h, "interrupted")
 					}
 				} else {
-					s.finish(h, "unknown")
+					s.finish(h, "interrupted")
+					release = true
 				}
 			}
 		case trigger == "closed" && waitsForTerminalResult(h.open.Tool.Kind):
@@ -260,8 +264,8 @@ func (s *Service) closedHook(h *held) {
 	if s.held[h.id] != h || h.answered {
 		return
 	}
-	state := "released"
-	if h.deciding || h.open.Tool.Kind == "question" {
+	state := "interrupted"
+	if h.deciding {
 		state = "unknown"
 	}
 	s.finish(h, state)
@@ -335,7 +339,11 @@ func (s *Service) LinkLost(machine string) {
 	defer s.mu.Unlock()
 	for _, h := range s.held {
 		if h.ref.M == machine {
-			s.finish(h, "unknown")
+			state := "disconnected"
+			if h.deciding {
+				state = "unknown"
+			}
+			s.finish(h, state)
 		}
 	}
 }

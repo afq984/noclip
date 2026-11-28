@@ -299,7 +299,7 @@ func (r *Registry) recordScreenAsk(ctx context.Context, c *sql.Conn, k string, a
 	a.Ask.AsOf = now
 	a.Ask.Source = "screen"
 	if previous != nil && previous.ID == id && previous.State == "fallback" {
-		a.Ask.State, a.Ask.Prev = previous.State, previous.Prev
+		a.Ask.State, a.Ask.Prev, a.Ask.FallbackCause = previous.State, previous.Prev, previous.FallbackCause
 	}
 	r.screen[k] = a.Ask
 	return nil

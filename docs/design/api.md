@@ -406,6 +406,13 @@ indicates that the terminal may show an approval during a hold. Missing capabili
 default to false. Use `harnessName` in prose and `kind` as a display identifier.
 A permission Ask may carry a hub-supplied `badge` for its heading.
 
+**Ended holds.** A screen fallback issues a new screen-bound Ask with `state:"fallback"`
+and its previous held ID in `prev`. `fallbackCause:"interrupted"` means the hook closed
+early or the keepalive failed. `"disconnected"` means a fresh screen observation followed a
+lost link. `state:"unknown"` locks the Ask while the link is unavailable or while it is
+unclear whether the harness received a decision. A possibly answered Ask keeps its original
+binding until the hub observes that the prompt is gone or identifies a different call or session.
+
 **Explicit management.** Agents are Mine by default. An optional
 `managed: { by?: { m, term } }` on an Agent marks a quiet managed terminal.
 The hub persists `(machine, terminal_id) → {by?, since}` in `managed_agents`;

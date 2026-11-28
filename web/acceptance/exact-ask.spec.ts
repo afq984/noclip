@@ -108,6 +108,12 @@ test("held Ask releases to a fresh screen prompt and locks while unknown", async
   await page.getByRole("radio", { name: "Yes", exact: true }).click();
   await page.evaluate(() => window.__mockHub!.patchAsk({ state: "unknown" }));
   await expect(card).toHaveAttribute("data-state", "unknown");
+  await expect(
+    card.getByText("This prompt may already be answered.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("radio", { name: "Yes", exact: true }),
+  ).toBeDisabled();
   await expect(page.getByTestId("ask-send")).toBeDisabled();
   await expect(page.getByTestId("ask-release")).toHaveCount(0);
   await page.evaluate(() => window.__mockHub!.patchAsk({ state: "pending" }));
@@ -118,6 +124,15 @@ test("held Ask releases to a fresh screen prompt and locks while unknown", async
   await expect(card).toContainText("From the screen");
   await expect(page.getByTestId("ask-send")).toBeDisabled();
   await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({ fallbackCause: "interrupted" }),
+  );
+  await expect(
+    card.getByText(
+      "The hub lost its direct link to this prompt. Answer through the screen now.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 test("conversation sheet toggles Hold approvals", async ({ page }) => {

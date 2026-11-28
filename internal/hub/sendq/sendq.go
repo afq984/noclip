@@ -708,6 +708,8 @@ func (q *Queue) step(l *lane) {
 				reason = "dialog_gone"
 			} else if a.Ask == nil {
 				reason = "dialog_gone"
+			} else if a.Ask.State == "unknown" {
+				reason = "dialog_gone"
 			} else if a.Ask.ID != dialog {
 				reason = "dialog_changed"
 			} else if s.Kind == "ask" && (semantic != a.Ask.InputSHA || a.Ask.Hold == nil && str(s.Aim, "hash") != a.Ask.Hash) {

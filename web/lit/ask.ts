@@ -593,6 +593,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     const questions = ask && exactQuestions ? this.questions(ask) : [];
     const answerCount = ask && exactQuestions ? this.answers(ask).length : 0;
     const machine = m.machines.find((entry) => entry.m === a?.m);
+    const disconnected = a?.stale || (machine && machine.state !== "up");
     const kind =
       ask?.kind === "question"
         ? exactQuestions && questions.length > 1
@@ -687,8 +688,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 ${exactQuestions ? nothing : exact && !exactPreview ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
                 ${m.push.checking ? html`<p role="status">Checking it’s still waiting…</p>` : nothing}
                 ${exactPreview && ask.subject ? html`<pre class="ask-subject">${exactText(ask.subject)}</pre>` : exact && !exactQuestions && !exactPreview ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
-                ${unknown ? html`<p class="ask-note ask-note--muted" role="status">Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.</p>` : nothing}
-                ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt (the hook timed out). Answer through the screen now.</p>` : nothing}
+                ${unknown ? html`<p class="ask-note ask-note--muted" role="status">${disconnected ? `Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.` : "This prompt may already be answered."}</p>` : nothing}
+                ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt${ask.fallbackCause ? "" : " (the hook timed out)"}. Answer through the screen now.</p>` : nothing}
                 ${
                   !exact
                     ? html`<p class="prov">

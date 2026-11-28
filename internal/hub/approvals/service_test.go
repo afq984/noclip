@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -64,7 +66,7 @@ func TestHeldAskLinkLossAndStop(t *testing.T) {
 		t.Fatal("Stop consumed an approval")
 	}
 	s.LinkLost(approval.ref.M)
-	waitState(t, r, observedState{"approval", "unknown"})
+	waitState(t, r, observedState{"approval", "disconnected"})
 	if len(s.held) != 0 {
 		t.Fatal("disconnected hold remains answerable")
 	}
@@ -94,6 +96,178 @@ func TestQuestionWithoutAnswerEvidenceStaysUnknown(t *testing.T) {
 	h.deciding, h.answered = true, true
 	s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s"})
 	waitState(t, r, observedState{"q", "unknown"})
+}
+
+func questionFixture(t *testing.T, write WriteFrame) (*Service, *state.Registry, hub.Agent, *held, func(bool), context.CancelFunc) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := state.New(db)
+	s := New(db, r, time.Minute)
+	me := hub.AgentRef{M: "local", Term: "pane"}
+	const question = "Which colour?"
+	a := hub.Agent{M: me.M, Term: me.Term, Kind: "claude", Status: "blocked", StateSeq: 1, Conv: &hub.Conv{Key: "claude/session"},
+		Ask: &hub.Dialog{Hash: "screen-hash", Exact: "screen-exact", Kind: "question", Parsed: true, Question: question,
+			Options: []hub.Option{{N: "1", Label: "Blue", Role: "answer"}}}}
+	r.Machine(hub.Machine{M: me.M, State: "up"})
+	if err := r.Snapshot(t.Context(), me.M, []hub.Agent{a}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	start := time.Now()
+	open, ready, err := s.Open(ctx, me, "", agentwire.Attribution{}, agentwire.AskOpen{
+		SessionID: "session", CallID: "question", InputSHA: strings.Repeat("a", 64),
+		Tool: agentwire.Tool{Kind: "question", Name: "AskUserQuestion"}, Targets: []string{question},
+		Questions: []agentwire.Question{{Question: question, Options: []agentwire.QuestionOption{{Label: "Blue"}}}},
+	}, 1, write)
+	if err != nil || open.Mode != "hold" {
+		t.Fatalf("open question hold: %+v %v", open, err)
+	}
+	h := s.held[open.Ask]
+	if h.until.Before(start.Add(questionHold)) || !h.until.Before(start.Add(time.Hour)) {
+		t.Fatalf("hub deadline %v must precede the harness deadline %v", h.until, start.Add(time.Hour))
+	}
+	return s, r, a, h, ready, cancel
+}
+
+func TestUnansweredQuestionHoldEndingsRecoverScreen(t *testing.T) {
+	for _, ending := range []string{"link loss", "keepalive error", "hook closes first", "hub expires first"} {
+		t.Run(ending, func(t *testing.T) {
+			t.Parallel()
+			release := make(chan struct{}, 1)
+			s, r, terminal, h, ready, closeHook := questionFixture(t, func(_ context.Context, relay agentwire.Relay) error {
+				if relay.Frame.Push == "keepalive" {
+					return errors.New("relay unavailable")
+				}
+				if relay.Frame.Push != "release" || !relay.Close {
+					t.Errorf("unexpected frame %+v", relay)
+				}
+				release <- struct{}{}
+				return nil
+			})
+			if ending == "hub expires first" {
+				h.until = time.Now().Add(20 * time.Millisecond)
+			}
+			ready(true)
+			switch ending {
+			case "link loss":
+				r.Machine(hub.Machine{M: terminal.M, State: "down"})
+				s.LinkLost(terminal.M)
+				a, _, _ := r.Get(terminal.M, terminal.Term)
+				if a.Ask == nil || a.Ask.State != "unknown" || a.Ask.Hold != nil || !a.Stale {
+					t.Fatalf("stale card should be locked until a new observation: %+v", a.Ask)
+				}
+				r.Machine(hub.Machine{M: terminal.M, State: "up"})
+				terminal.Ask.Exact = "reconnected-screen-exact"
+				if err := r.Snapshot(t.Context(), terminal.M, []hub.Agent{terminal}); err != nil {
+					t.Fatal(err)
+				}
+			case "hook closes first":
+				closeHook()
+			}
+			deadline := time.Now().Add(12 * time.Second)
+			for {
+				a, _, _ := r.Get(terminal.M, terminal.Term)
+				d := a.Ask
+				if d != nil && d.State == "fallback" {
+					if d.ID == h.id || d.Prev != h.id || d.Source != "screen" || d.Hold != nil || d.InputSHA != "" ||
+						d.Exact != terminal.Ask.Exact || d.Question != terminal.Ask.Question || len(d.Options) != 1 || d.Options[0].N != "1" {
+						t.Fatalf("want a new card from the terminal screen, got %+v", d)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("terminal still shows %q, card did not recover: %+v", terminal.Ask.Question, d)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			wantCause := "interrupted"
+			if ending == "link loss" {
+				wantCause = "disconnected"
+			} else if ending == "hub expires first" {
+				wantCause = ""
+			}
+			if err := r.Observe(t.Context(), terminal); err != nil {
+				t.Fatal(err)
+			}
+			a, _, _ := r.Get(terminal.M, terminal.Term)
+			if a.Ask == nil || a.Ask.FallbackCause != wantCause {
+				t.Fatalf("wrong fallback cause after a screen update: got %+v, want %q", a.Ask, wantCause)
+			}
+			if result := s.Decide(t.Context(), h.ref, h.id, "", "", 1, agentwire.Decision{}); result.Reason != "dialog_gone" {
+				t.Fatalf("old hold accepted a decision: %+v", result)
+			}
+			if ending == "keepalive error" || ending == "hub expires first" {
+				select {
+				case <-release:
+				case <-time.After(time.Second):
+					t.Fatal("hook did not receive a release")
+				}
+			}
+		})
+	}
+}
+
+func TestPossiblyAnsweredQuestionKeepsItsScreenLocked(t *testing.T) {
+	for _, ending := range []string{"link loss", "hook close", "ACK with missing result"} {
+		t.Run(ending, func(t *testing.T) {
+			s, r, terminal, h, ready, closeHook := questionFixture(t, func(context.Context, agentwire.Relay) error { return nil })
+			for _, sql := range []string{
+				`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('phone','Phone',X'00',X'00',1,1)`,
+				`INSERT INTO sends(id,device_id,rid,req_sha,machine,terminal,kind,aim,state,client_at,accepted_at,version)
+					VALUES(1,'phone','fixture-send',X'00','local','pane','ask','{}','sending',1,1,1)`,
+			} {
+				if _, err := s.store.DB.Exec(sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ready(true)
+			decision := agentwire.Decision{InputSHA: h.open.InputSHA, Behavior: "allow", Answers: []agentwire.Answer{{Q: 0, Picks: []int{0}}}}
+			if result, reserved := s.pushDecision(t.Context(), h.ref, h.id, "phone", "", 1, decision); reserved != h {
+				t.Fatalf("fixture decision was not written: %+v", result)
+			}
+			switch ending {
+			case "link loss":
+				s.LinkLost(terminal.M)
+			case "hook close":
+				closeHook()
+			case "ACK with missing result":
+				if err := s.Ack(h.ref, h.conn); err != nil {
+					t.Fatal(err)
+				}
+				s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: h.open.SessionID})
+			}
+			select {
+			case <-h.stop:
+			case <-time.After(4 * time.Second):
+				t.Fatal("hold never ended")
+			}
+			if err := r.Observe(t.Context(), terminal); err != nil {
+				t.Fatal(err)
+			}
+			a, _, _ := r.Get(terminal.M, terminal.Term)
+			if a.Ask == nil || a.Ask.ID != h.id || a.Ask.State != "unknown" || a.Ask.Hold != nil {
+				t.Fatalf("possibly answered terminal question became answerable: %+v", a.Ask)
+			}
+			if id, err := r.OpenExact(t.Context(), h.ref, h.open, time.Now().Add(time.Minute)); err != nil || id != "" {
+				t.Fatalf("reopening the same hook gave it a fresh binding: %q %v", id, err)
+			}
+			if result := s.Decide(t.Context(), h.ref, h.id, "phone", "", 1, decision); result.Reason != "dialog_gone" {
+				t.Fatalf("duplicate decision accepted: %+v", result)
+			}
+			terminal.Status, terminal.Ask = "working", nil
+			if err := r.Observe(t.Context(), terminal); err != nil {
+				t.Fatal(err)
+			}
+			if a, _, _ := r.Get(terminal.M, terminal.Term); a.Ask != nil {
+				t.Fatalf("unknown card stuck after question left the terminal: %+v", a.Ask)
+			}
+		})
+	}
 }
 
 func TestReleaseFrameDoesNotHoldServiceLock(t *testing.T) {

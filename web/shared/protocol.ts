@@ -177,6 +177,7 @@ export interface Ask {
   state?: "pending" | "sending" | "answered" | "answered_elsewhere" | "unknown" | "fallback";
   inputSha?: string;
   prev?: string;
+  fallbackCause?: "interrupted" | "disconnected";
   hold?: { until: number };
   tool?: {
     name: string;

@@ -450,6 +450,32 @@ func TestCompletionAdvanceReleasesAfterMissedWorkingFrame(t *testing.T) {
 	}
 }
 
+func TestUnknownAskRejectsAnswersAndDialogKeys(t *testing.T) {
+	f := setup(t, "blocked")
+	d := *f.a.Ask
+	d.State, d.Exact = "unknown", "screen-exact"
+	f.a.Ask = &d
+	if err := f.st.Observe(ctx, f.a); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := f.st.Get("local", "t1")
+	for _, req := range []sendq.Request{
+		{RID: "unknown-ask", Kind: "ask", Aim: map[string]any{"dialog": a.Ask.ID, "hash": a.Ask.Hash},
+			Payload: map[string]any{"option": "1"}},
+		{RID: "unknown-keys", Kind: "keys", Aim: map[string]any{"dialog": a.Ask.ID, "exact": a.Ask.Exact},
+			Payload: map[string]any{"keys": []string{"Enter"}}},
+	} {
+		req.M, req.Term, req.ClientAt = a.M, a.Term, time.Now().UnixMilli()
+		submit(t, f, f.device, req)
+		if got := wait(t, f, f.device, req.RID, "done"); got.Outcome != "refused" || got.Reason != "dialog_gone" {
+			t.Fatalf("unknown prompt accepted %s: %+v", req.Kind, got)
+		}
+	}
+	if f.f.Count("input.send") != 0 {
+		t.Fatal("an unknown prompt reached the coordinator")
+	}
+}
+
 func TestTypedAskStoresTextSeparatelyAndWipesAtCompletion(t *testing.T) {
 	f := setup(t, "blocked")
 	f.a.Ask.Kind = "question"

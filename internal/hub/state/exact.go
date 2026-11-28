@@ -34,6 +34,10 @@ type exactEpisode struct {
 	screen       *hub.Dialog
 }
 
+func (ep *exactEpisode) released() bool {
+	return ep.state == "released" || ep.state == "interrupted" || ep.state == "disconnected"
+}
+
 type AskDetail struct {
 	Dialog    string               `json:"dialog"`
 	InputSHA  string               `json:"inputSha"`
@@ -52,7 +56,7 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ep := range r.exact {
-		if ep.id != dialog || ep.conflicted || ep.recovered || ep.open.Clipped || ep.state == "released" || ep.state == "answered" || ep.state == "answered_elsewhere" {
+		if ep.id != dialog || ep.conflicted || ep.recovered || ep.open.Clipped || ep.released() || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
 		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: displayQuestions(ep.open.Questions)}
@@ -108,6 +112,10 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 			return "", r.conflictExact(ctx, k, a, old)
 		}
 		if old.state == "holding" || old.state == "sending" {
+			return "", nil
+		}
+		if old.state == "unknown" && old.open.SessionID == open.SessionID &&
+			(old.open.CallID == "" || open.CallID == "" || old.open.CallID == open.CallID) {
 			return "", nil
 		}
 	}
@@ -195,12 +203,13 @@ func sameDialog(a, b *hub.Dialog) bool {
 	return a != nil && b != nil && a.Hash == b.Hash && a.Kind == b.Kind
 }
 
-func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, open agentwire.AskOpen) bool {
-	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || a.Conv == nil || open.Clipped {
-		return false
-	}
+func matchesConversation(a hub.Agent, open agentwire.AskOpen) bool {
 	wanted := conversation(open, a.Kind)
-	if a.Conv.Key != wanted && !(a.Kind == "codex" && strings.HasPrefix(a.Conv.Key, wanted+"_")) {
+	return a.Conv != nil && (a.Conv.Key == wanted || a.Kind == "codex" && strings.HasPrefix(a.Conv.Key, wanted+"_"))
+}
+
+func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, open agentwire.AskOpen) bool {
+	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || open.Clipped || !matchesConversation(a, open) {
 		return false
 	}
 	if screen.Kind == "question" {
@@ -389,11 +398,14 @@ func exactDialog(a hub.Agent, ep *exactEpisode, now int64) *hub.Dialog {
 			d.Question = open.Questions[0].Question
 		}
 	}
-	if ep.until != 0 && ep.state != "unknown" {
+	if ep.until != 0 && ep.state != "unknown" && !ep.released() {
 		d.Hold = &hub.AskHold{Until: ep.until}
 	}
 	if ep.state == "sending" || ep.state == "unknown" || ep.state == "answered" {
 		d.State = ep.state
+	}
+	if ep.state == "disconnected" {
+		d.State = "unknown"
 	}
 	if d.Kind != "question" {
 		harness := hub.HarnessFor(a.Kind)
@@ -596,33 +608,51 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 		return
 	}
 	now := time.Now().UnixMilli()
+	if status == "interrupted" && a.Stale {
+		status = "disconnected"
+	}
 	ep.state = status
 	switch status {
-	case "released", "answered", "answered_elsewhere":
+	case "unknown", "disconnected":
 		_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id)
-		if status != "released" {
+		r.projectExact(k, a, ep, now)
+	case "released", "interrupted", "answered", "answered_elsewhere":
+		_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id)
+		if !ep.released() {
 			a.Answered = &hub.Answered{Dialog: id, By: by, Label: label, At: now, Elsewhere: status == "answered_elsewhere"}
 		}
 		a.Ask, a.Status = nil, r.rawStatus[k]
 		if a.Status == "blocked" {
 			a.Status = "working"
 		}
-		if status == "released" {
+		if ep.released() {
 			ep.releaseUntil = now + observeWindow.Milliseconds()
-			if screen := r.screen[k]; matches(a, screen, r.screenSubject[k], ep.open) {
+			screen := r.screen[k]
+			if matches(a, screen, r.screenSubject[k], ep.open) {
 				ctx := context.Background()
 				err := r.Store.Tx(ctx, func(c *sql.Conn) error { return r.fallback(ctx, c, k, &a, ep, screen, now) })
 				if err != nil {
 					log.Printf("record approval fallback: %v", err)
 				}
-			} else if ep.screen != nil || r.screen[k] != nil {
+			} else if status == "interrupted" && screen != nil {
+				// A visible screen may lack enough detail to link it to the hook,
+				// especially when several questions share one held request.
+				ctx := context.Background()
+				a.Ask, a.Status = screen, "blocked"
+				err := r.Store.Tx(ctx, func(c *sql.Conn) error { return r.recordScreenAsk(ctx, c, k, &a, nil, now) })
+				if err != nil {
+					log.Printf("record approval screen after interrupted hold: %v", err)
+					a.Ask, a.Status = nil, "working"
+				}
+				delete(r.exact, k)
+			} else if ep.screen != nil || screen != nil {
 				delete(r.exact, k)
 			}
 			if r.exact[k] == ep {
 				time.AfterFunc(observeWindow, func() {
 					r.mu.Lock()
 					defer r.mu.Unlock()
-					if r.exact[k] == ep && ep.state == "released" {
+					if r.exact[k] == ep && ep.released() {
 						delete(r.exact, k)
 					}
 				})
@@ -638,6 +668,9 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 func (r *Registry) fallback(ctx context.Context, c *sql.Conn, k string, a *hub.Agent, ep *exactEpisode, screen *hub.Dialog, now int64) error {
 	d := *screen
 	d.ID, d.Prev, d.Source, d.State, d.OpenedAt, d.AsOf = hub.ID("dlg_", 10), ep.id, "screen", "fallback", now, now
+	if ep.state != "released" {
+		d.FallbackCause = ep.state
+	}
 	if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=? WHERE machine=? AND terminal=? AND closed_at IS NULL", now, a.M, a.Term); err != nil {
 		return err
 	}
@@ -679,14 +712,27 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 			return true, nil
 		}
 	}
-	if ep.state == "unknown" && a.Status != "unknown" && a.Status != "blocked" {
+	differentCall := screen != nil && screen.CallID != "" && ep.open.CallID != "" && screen.CallID != ep.open.CallID
+	if ep.state == "unknown" && (a.Status != "unknown" && a.Status != "blocked" ||
+		a.Conv != nil && !matchesConversation(*a, ep.open) || differentCall) {
 		if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
 			return false, err
 		}
 		delete(r.exact, k)
 		return true, nil
 	}
-	if ep.state == "released" {
+	if ep.state == "disconnected" {
+		if matches(*a, screen, r.screenSubject[k], ep.open) {
+			return false, r.fallback(ctx, c, k, a, ep, screen, now)
+		}
+		if a.Status == "unknown" {
+			a.Ask = exactDialog(*a, ep, now)
+			return false, nil
+		}
+		delete(r.exact, k)
+		return true, nil
+	}
+	if ep.released() {
 		if now < ep.releaseUntil && matches(*a, screen, r.screenSubject[k], ep.open) {
 			return false, r.fallback(ctx, c, k, a, ep, screen, now)
 		}
@@ -784,7 +830,7 @@ func (r *Registry) ObserveOption(ref hub.AgentRef, id, semantic string) (string,
 	defer r.mu.Unlock()
 	k := key(ref.M, ref.Term)
 	ep := r.exact[k]
-	if ep == nil || ep.id != id || ep.screen == nil || ep.conflicted || ep.recovered {
+	if ep == nil || ep.id != id || ep.until != 0 || ep.screen == nil || ep.conflicted || ep.recovered {
 		return "", errors.New("screen episode missing")
 	}
 	role := "reject"
@@ -811,7 +857,7 @@ func (r *Registry) WasReleased(ref hub.AgentRef, id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := key(ref.M, ref.Term)
-	if ep := r.exact[k]; ep != nil && ep.id == id && ep.state == "released" {
+	if ep := r.exact[k]; ep != nil && ep.id == id && ep.released() {
 		return true
 	}
 	a := r.agents[k]
