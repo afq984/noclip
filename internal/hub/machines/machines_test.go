@@ -1,6 +1,7 @@
 package machines
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"github.com/afq984/noclip/internal/coordapi"
@@ -8,12 +9,39 @@ import (
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
+	"log"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestDiscoverySkipsInvalidMachineIDs(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+printf '%s\n' '[{"id":"0123456789abcdef0123456789abcdef","label":"Build","target":"ssh-alias"},{"id":"site:sandbox","target":"bad"},{"id":"site/sandbox","target":"bad"},{"id":"bad\nID","target":"bad"},{"id":"local","target":"bad"}]'
+`
+	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	var logged bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(old)
+	got, err := List(t.Context())
+	want := []Profile{{"0123456789abcdef0123456789abcdef", "Build", "ssh-alias"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("discovered %v, %v", got, err)
+	}
+	if lines := strings.Split(strings.TrimSpace(logged.String()), "\n"); len(lines) != 4 {
+		t.Fatalf("expected one log line per invalid entry, got %q", logged.String())
+	}
+}
 
 type fakeLink struct {
 	*hubtest.Fake

@@ -23,9 +23,18 @@ func AskFromCoordinator(d *coordapi.Dialog) *Dialog {
 	return out
 }
 
-// ValidTerminalID keeps the terminal portion of a machine/terminal address unambiguous.
-func ValidTerminalID(id string) bool {
-	return id != "" && !strings.ContainsRune(id, '/')
+// ValidMachineID reports whether an ID fits in a single URL path segment and
+// can be used unescaped in hub keys such as machine/terminal and push tags.
+func ValidMachineID(id string) bool { return validPathID(id) }
+
+// ValidTerminalID uses the same alphabet as machine IDs.
+func ValidTerminalID(id string) bool { return validPathID(id) }
+
+func validPathID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+			r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
+	})
 }
 
 func AgentFromCoordinator(m string, a coordapi.CAgent) (Agent, error) {

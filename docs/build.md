@@ -61,9 +61,10 @@ target = "builder@build-host"
 ```
 
 Each table requires a unique ID, a display name, and one SSH destination such as a
-host alias or `user@host`. The ID `local` is reserved. A configured entry overrides
-the herdr profile with the same ID. The hub still connects to configured machines
-when herdr discovery fails.
+host alias or `user@host`. IDs use ASCII letters, digits, dots, underscores and
+hyphens. The IDs `.`, `..` and `local` are reserved. A configured entry overrides the
+herdr profile with the same ID. The hub still connects to configured machines when
+herdr discovery fails.
 
 Normal coordinator methods run without `--debug`. A non-default herdr session can be set
 with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.

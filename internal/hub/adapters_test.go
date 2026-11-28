@@ -67,10 +67,13 @@ func TestAgentTranscriptCapability(t *testing.T) {
 }
 
 func TestAgentFromCoordinatorRejectsInvalidTerminalIDs(t *testing.T) {
-	for _, id := range []string{"", "pane/terminal"} {
-		if _, err := AgentFromCoordinator("site/host", coordapi.CAgent{Terminal: id}); err == nil {
+	for _, id := range []string{"", "pane/terminal", "pane:terminal", "pane%2f", ".", "..", "pane tab", "café", "pane\n"} {
+		if _, err := AgentFromCoordinator("local", coordapi.CAgent{Terminal: id}); err == nil {
 			t.Errorf("accepted terminal ID %q", id)
 		}
+	}
+	if _, err := AgentFromCoordinator("local", coordapi.CAgent{Terminal: "Term_2.a-z"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

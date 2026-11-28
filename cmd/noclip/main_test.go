@@ -52,7 +52,7 @@ sends_days = 7
 func TestConfiguredMachines(t *testing.T) {
 	const data = `coordinator_args = ["--herdr-session", "work"]
 [[machines]]
-id = "site/sandbox"
+id = "Site.2_sandbox-west"
 name = "Application #1"
 target = "builder@build-host" # SSH destination
 
@@ -82,7 +82,7 @@ target = "local"
 			t.Fatalf("settings: %+v", cfg)
 		}
 		first, second := cfg.Machines[0], cfg.Machines[1]
-		if first.ID != "site/sandbox" || first.Name != "Application #1" || first.Target != "builder@build-host" ||
+		if first.ID != "Site.2_sandbox-west" || first.Name != "Application #1" || first.Target != "builder@build-host" ||
 			second.ID != "sandbox" || second.Name != "Sandbox" || second.Target != "local" {
 			t.Fatalf("machines: %+v", cfg.Machines)
 		}
@@ -95,6 +95,10 @@ func TestInvalidConfiguredMachines(t *testing.T) {
 		{"missing", "[[machines]]\nid = \"sandbox\"\n", "id, name and target are required"},
 		{"empty", strings.Replace(valid, "Sandbox", "", 1), "name must be a nonempty"},
 		{"reserved", strings.Replace(valid, "\"sandbox\"", "\"local\"", 1), "id local is reserved"},
+		{"colon", strings.Replace(valid, "\"sandbox\"", "\"site:sandbox\"", 1), "id may contain only"},
+		{"slash", strings.Replace(valid, "\"sandbox\"", "\"site/sandbox\"", 1), "id may contain only"},
+		{"dot segment", strings.Replace(valid, "\"sandbox\"", "\"..\"", 1), "id may contain only"},
+		{"non-ASCII", strings.Replace(valid, "\"sandbox\"", "\"cafè\"", 1), "id may contain only"},
 		{"duplicate ID", valid + valid, "duplicate id"},
 		{"duplicate field", valid + "name = \"Other\"\n", "duplicate field"},
 		{"unknown field", valid + "host = \"Other\"\n", "unknown field"},

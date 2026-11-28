@@ -284,8 +284,8 @@ func readMachineField(profile *machines.Profile, key, raw string) error {
 	switch {
 	case key == "id" && value == "local":
 		return errors.New("id local is reserved")
-	case key == "id" && strings.ContainsFunc(value, unicode.IsSpace):
-		return errors.New("id must not contain whitespace")
+	case key == "id" && !hub.ValidMachineID(value):
+		return errors.New("id may contain only ASCII letters, digits, dots, underscores and hyphens and cannot be . or ..")
 	case key == "target" && (strings.HasPrefix(value, "-") || strings.ContainsFunc(value, unicode.IsSpace)):
 		return errors.New("target must be a single SSH destination")
 	}

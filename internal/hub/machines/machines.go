@@ -80,8 +80,12 @@ func List(ctx context.Context) ([]Profile, error) {
 			return ""
 		}
 		id := read("id")
+		if !hub.ValidMachineID(id) || id == "local" {
+			log.Printf("skipping herdr machine with invalid ID %q", id)
+			continue
+		}
 		target := read("target", "ssh_target", "ssh_host", "host", "name")
-		if id == "" || id == "local" || target == "" {
+		if target == "" {
 			continue
 		}
 		profiles = append(profiles, Profile{id, read("name", "label"), target})

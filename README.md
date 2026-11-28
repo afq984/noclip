@@ -90,7 +90,7 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
    target = "builder@build-host"
    ```
 
-   Configured entries take precedence over herdr profiles with the same ID and connect when herdr discovery fails. The ID `local` is reserved for the hub machine.
+   Configured entries take precedence over herdr profiles with the same ID and connect when herdr discovery fails. IDs use ASCII letters, digits, dots, underscores and hyphens. The IDs `.`, `..` and `local` are reserved.
 
 3. **Start the hub** (with `herdr` running on the hosts you want to watch):
 
