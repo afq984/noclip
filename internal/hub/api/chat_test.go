@@ -22,6 +22,60 @@ import (
 	"github.com/coder/websocket"
 )
 
+type chatDeleteCoordinators map[string]hub.Coordinator
+
+func (c chatDeleteCoordinators) Get(machine string) (hub.Coordinator, bool) {
+	coord, ok := c[machine]
+	return coord, ok
+}
+
+func TestChatDeleteRoutesToMachineWithSlash(t *testing.T) {
+	f := newAPI(t)
+	ctx := t.Context()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	const machine, term, msg = "site/host", "t1", "msg_aaaaaaaaaaaaaaaa"
+	principal := channel.Principal(hub.AgentRef{M: machine, Term: term})
+	if _, err := f.s.Store.DB.ExecContext(ctx, `INSERT INTO threads(id,created_by,created_at,owner_of,owner_boot,owner_pid,owner_start)
+		VALUES('chat',?,1,?,'boot',2,3)`, principal, principal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Store.DB.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		VALUES(?,'chat',1,?,'Builder',x'','fixture',x'',7,1,10)`, msg, principal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Store.DB.ExecContext(ctx, `INSERT INTO deliveries(msg,recipient,state) VALUES(?,'owner','read')`, msg); err != nil {
+		t.Fatal(err)
+	}
+	type deletion struct {
+		method string
+		params map[string]string
+	}
+	calls := make(chan deletion, 1)
+	f.fake.Handler = func(_ context.Context, method string, params, _ any) error {
+		m, _ := params.(map[string]string)
+		calls <- deletion{method, m}
+		return nil
+	}
+	f.s.Coords = chatDeleteCoordinators{machine: f.fake}
+	ws := connect(t, f, websocket.CompressionDisabled)
+	send(t, ws, map[string]string{"t": "chat.delete", "id": "delete", "msg": msg})
+	if reply := read(t, ws); get[string](reply, "t") != "ok" || get[int](reply, "deleted") != 1 {
+		t.Fatalf("delete reply: %s", reply)
+	}
+	select {
+	case call := <-calls:
+		if call.method != "files.delete" || call.params["term"] != term || call.params["msg"] != msg {
+			t.Fatalf("coordinator delete: %+v", call)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("delete did not reach the machine's coordinator")
+	}
+}
+
 func TestChatHistoryAcrossProcesses(t *testing.T) {
 	f := newAPI(t)
 	ctx := t.Context()

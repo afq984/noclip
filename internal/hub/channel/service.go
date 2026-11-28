@@ -241,7 +241,7 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 		}
 		if event.Type == "ask.result" && s.Approvals != nil {
 			var result agentwire.AskResult
-			if json.Unmarshal(event.Params, &result) == nil {
+			if hub.ValidTerminalID(event.Who.Term) && json.Unmarshal(event.Params, &result) == nil {
 				s.Approvals.Result(hub.AgentRef{M: machine, Term: event.Who.Term}, event.Conn, result)
 			}
 			continue
@@ -373,7 +373,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 	if event.Who.Daemon {
 		return nil, refuse("codex_daemon")
 	}
-	if event.Who.Term == "" {
+	if !hub.ValidTerminalID(event.Who.Term) {
 		return nil, refuse("not_an_agent")
 	}
 	if client == "" {

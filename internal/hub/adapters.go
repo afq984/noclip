@@ -2,7 +2,9 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/transcript"
@@ -20,7 +22,16 @@ func AskFromCoordinator(d *coordapi.Dialog) *Dialog {
 	}
 	return out
 }
-func AgentFromCoordinator(m string, a coordapi.CAgent) Agent {
+
+// ValidTerminalID keeps the terminal portion of a machine/terminal address unambiguous.
+func ValidTerminalID(id string) bool {
+	return id != "" && !strings.ContainsRune(id, '/')
+}
+
+func AgentFromCoordinator(m string, a coordapi.CAgent) (Agent, error) {
+	if !ValidTerminalID(a.Terminal) {
+		return Agent{}, errors.New("invalid terminal ID")
+	}
 	var line2 json.RawMessage
 	if a.Line2 != nil {
 		line2, _ = json.Marshal(a.Line2)
@@ -30,7 +41,7 @@ func AgentFromCoordinator(m string, a coordapi.CAgent) Agent {
 	if a.Conv != nil && a.Conv.Key != "" {
 		out.Conv = &Conv{Key: a.Conv.Key, Liveness: a.Conv.Liveness}
 	}
-	return out
+	return out, nil
 }
 
 // FrameFromCoordinator maps the coordinator's semantic style names to the compact

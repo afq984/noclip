@@ -44,7 +44,10 @@ func TestAgentTranscriptCapability(t *testing.T) {
 		want bool
 	}{{"claude", true}, {"codex", true}, {"agy", false}, {"unknown", false}} {
 		t.Run(tc.kind, func(t *testing.T) {
-			a := AgentFromCoordinator("local", coordapi.CAgent{Agent: tc.kind, Status: "idle"})
+			a, err := AgentFromCoordinator("local", coordapi.CAgent{Terminal: "t", Agent: tc.kind, Status: "idle"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			data, err := json.Marshal(a)
 			if err != nil {
 				t.Fatal(err)
@@ -63,9 +66,20 @@ func TestAgentTranscriptCapability(t *testing.T) {
 	}
 }
 
+func TestAgentFromCoordinatorRejectsInvalidTerminalIDs(t *testing.T) {
+	for _, id := range []string{"", "pane/terminal"} {
+		if _, err := AgentFromCoordinator("site/host", coordapi.CAgent{Terminal: id}); err == nil {
+			t.Errorf("accepted terminal ID %q", id)
+		}
+	}
+}
+
 func TestWideningAndFallbackAimsArePreserved(t *testing.T) {
 	d := coordapi.Dialog{Parsed: false, Hash: "fallback-stable", Exact: "fallback-exact"}
-	a := AgentFromCoordinator("local", coordapi.CAgent{Terminal: "t", Status: "blocked", Dialog: &d})
+	a, err := AgentFromCoordinator("local", coordapi.CAgent{Terminal: "t", Status: "blocked", Dialog: &d})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := FrameFromCoordinator(coordapi.CFrame{DialogExact: d.Exact})
 	if a.Ask == nil || a.Ask.Exact != d.Exact || f.DialogExact != a.Ask.Exact {
 		t.Fatal("fallback keypad exact aim lost", a, f)

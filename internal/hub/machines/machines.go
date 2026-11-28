@@ -188,8 +188,16 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 					switch event.Type {
 					case "snapshot":
 						all := make([]hub.Agent, 0, len(event.Agents))
-						for _, a := range event.Agents {
-							all = append(all, hub.AgentFromCoordinator(p.ID, a))
+						for _, wire := range event.Agents {
+							var a hub.Agent
+							a, e = hub.AgentFromCoordinator(p.ID, wire)
+							if e != nil {
+								break
+							}
+							all = append(all, a)
+						}
+						if e != nil {
+							break
 						}
 						before := m.State.All()
 						e = m.State.Snapshot(ctx, p.ID, all)
@@ -221,9 +229,17 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 						if event.Agent == nil {
 							e = errors.New("missing agent")
 						} else {
-							e = m.State.Observe(ctx, hub.AgentFromCoordinator(p.ID, *event.Agent))
+							var a hub.Agent
+							a, e = hub.AgentFromCoordinator(p.ID, *event.Agent)
+							if e == nil {
+								e = m.State.Observe(ctx, a)
+							}
 						}
 					case "gone":
+						if !hub.ValidTerminalID(event.Terminal) {
+							e = errors.New("invalid terminal ID")
+							break
+						}
 						e = m.State.Gone(ctx, p.ID, event.Terminal)
 						if e == nil && m.AgentGone != nil {
 							m.AgentGone(ctx, p.ID, event.Terminal)

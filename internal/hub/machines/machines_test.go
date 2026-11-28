@@ -79,6 +79,48 @@ func TestDiscoveryReconnectAndFreshSnapshot(t *testing.T) {
 		t.Fatal("discovery failure removed profiles")
 	}
 }
+
+func TestInvalidTerminalRejectsCoordinatorEvent(t *testing.T) {
+	for _, event := range []coordapi.AgentsEvent{
+		{Type: "snapshot", Agents: []coordapi.CAgent{{Terminal: "valid"}, {Terminal: "pane/terminal"}}},
+		{Type: "agent", Agent: &coordapi.CAgent{Terminal: "pane/terminal"}},
+		{Type: "gone", Terminal: "pane/terminal"},
+	} {
+		t.Run(event.Type, func(t *testing.T) {
+			registry := state.New(hubtest.Store(t))
+			stream := hubtest.NewStream()
+			stream.Push(event)
+			fake := &hubtest.Fake{
+				Handler: func(_ context.Context, _ string, _ any, out any) error {
+					return hubtest.Put(out, coordapi.Hello{Protocol: 2, Herdr: map[string]any{"protocol": 22}})
+				},
+				WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil },
+			}
+			manager := New(registry, func(context.Context) ([]Profile, error) { return nil, nil },
+				func(context.Context, Profile) (Link, error) { return fakeLink{fake, stream}, nil })
+			lost := make(chan struct{}, 1)
+			manager.LinkLost = func(string) {
+				select {
+				case lost <- struct{}{}:
+				default:
+				}
+			}
+			if err := manager.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			defer manager.Close()
+			select {
+			case <-lost:
+			case <-time.After(3 * time.Second):
+				t.Fatal("invalid event did not close the coordinator link")
+			}
+			if agents := registry.All(); len(agents) != 0 || registry.Ready("local") {
+				t.Fatalf("invalid event reached the registry: %+v", agents)
+			}
+		})
+	}
+}
+
 func TestStderrNeverForwardsSecrets(t *testing.T) {
 	w := &SafeStderr{}
 	p := []byte("transcript must not be logged\n")

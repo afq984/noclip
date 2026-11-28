@@ -95,7 +95,11 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 			s.Signal()
 			x.reply(id, map[string]any{"t": "ok", "deleted": len(deleted)}, 0)
 			for _, d := range deleted {
-				machine, terminal, _ := strings.Cut(d.Peer, "/")
+				split := strings.LastIndexByte(d.Peer, '/')
+				if split <= 0 || split == len(d.Peer)-1 {
+					continue
+				}
+				machine, terminal := d.Peer[:split], d.Peer[split+1:]
 				if coord, ok := x.s.Coords.Get(machine); ok {
 					call, done := context.WithTimeout(ctx, time.Second)
 					_ = coord.Call(call, "files.delete", map[string]string{"term": terminal, "msg": d.Msg}, nil)

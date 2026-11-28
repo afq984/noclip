@@ -214,6 +214,15 @@ func TestMachineIDsWithSlashes(t *testing.T) {
 	checkCode(t, err, "other_machine")
 }
 
+func TestChannelRejectsInvalidTerminalAttribution(t *testing.T) {
+	c, _, sender, _, agents := fixture(t)
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	_, err := s.handle(t.Context(), sender.M, agentwire.Event{
+		Op: "hello", Who: agentwire.Attribution{Term: "pane/terminal"},
+	}, "cli")
+	checkCode(t, err, "not_an_agent")
+}
+
 func TestPolicyClaimsAndRetention(t *testing.T) {
 	c, now, a, b, agents := fixture(t)
 	ctx := t.Context()
