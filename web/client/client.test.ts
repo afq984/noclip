@@ -20,9 +20,10 @@ test("signed bytes are UTF-8, origin-bound, with no trailing newline; Go verifie
   const sig = await sign(key.privateKey, ...fields);
   assert.equal(Buffer.from(sig, "base64url").length, 64);
   const publicKey = base64url(await crypto.subtle.exportKey("spki", key.publicKey));
-  const result = spawnSync("go", ["run", "./client/testdata/verify.go"], {
-    cwd: new URL("../", import.meta.url), encoding: "utf8", timeout: 120_000,
-    env: { ...process.env, GOFLAGS: "-buildvcs=false" },
+  const verifier = process.env.NOCLIP_SIGNATURE_VERIFIER;
+  assert.ok(verifier, "Run this test with bazel test //web:unit_test");
+  const result = spawnSync(verifier, [], {
+    encoding: "utf8", timeout: 120_000,
     input: JSON.stringify({ fields, sig, publicKey }),
   });
   assert.equal(result.status, 0, result.stderr);

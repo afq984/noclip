@@ -13,21 +13,17 @@ import (
 
 // coordinatorPaths never executes an embedded asset. It materializes private,
 // content-addressed copies for transport's architecture selection and upload.
-func coordinatorPaths(stateDir, coordDir, single string) (map[string]string, error) {
+func coordinatorPaths(stateDir, single string) (map[string]string, error) {
 	if single != "" {
 		return map[string]string{"linux/" + runtime.GOARCH: single}, nil
 	}
 	files := embeddedCoordinators()
+	if files == nil {
+		return nil, fmt.Errorf("coordinator binaries are missing. Build noclip with Bazel")
+	}
 	paths := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
 		name := "coord-linux-" + arch
-		if coordDir != "" {
-			paths["linux/"+arch] = filepath.Join(coordDir, name)
-			continue
-		}
-		if files == nil {
-			return nil, fmt.Errorf("plain Go noclip requires --coord-dir with coord-linux-amd64 and coord-linux-arm64")
-		}
 		b, e := fs.ReadFile(files, "coordinators/"+name)
 		if e != nil {
 			return nil, e

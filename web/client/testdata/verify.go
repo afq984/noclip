@@ -1,5 +1,3 @@
-//go:build ignore
-
 // Cross-check the browser signature format against the hub's actual signed message.
 package main
 

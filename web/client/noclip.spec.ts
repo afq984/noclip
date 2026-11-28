@@ -2,7 +2,7 @@ import { test as baseTest, expect } from "../shared/browser-test.ts";
 import type { LaunchOptions } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -31,8 +31,7 @@ function admin(command: string[]) {
 async function cleanup() {
   if (hub && hub.exitCode === null) {
     const exited = new Promise<void>(r => hub!.once("exit", () => r()));
-    // Under Bazel the hub stays in the wrapper's group for timeout cleanup.
-    const pid = process.env.NOCLIP_BIN ? hub.pid! : -hub.pid!;
+    const pid = hub.pid!;
     process.kill(pid, "SIGTERM");
     const timer = setTimeout(() => { try { process.kill(pid, "SIGKILL"); } catch {} }, 5000);
     await exited; clearTimeout(timer);
@@ -42,6 +41,9 @@ async function cleanup() {
 }
 test.beforeAll(async () => {
   test.setTimeout(120_000);
+  const hubBinary = process.env.NOCLIP_BIN;
+  if (!hubBinary) throw Error("Run this suite with bazel test //web/client:e2e_test");
+  binary = hubBinary;
   // HOME/XDG stay in TEST_TMPDIR; only the Unix socket needs a short /tmp path.
   root = mkdtempSync(resolve(process.env.TEST_TMPDIR ?? tmpdir(), "hc-"));
   socketDir = process.env.NOCLIP_TEST_SOCKET_ROOT ? mkdtempSync(resolve(process.env.NOCLIP_TEST_SOCKET_ROOT, "hcs-")) : root;
@@ -49,7 +51,7 @@ test.beforeAll(async () => {
     for (const dir of ["home", "config", "state", "runtime", "bin"]) mkdirSync(resolve(root, dir), { mode: 0o700 });
     env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("HERDR_") && !["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_DATA_HOME"].includes(key)));
     Object.assign(env, { HOME: resolve(root, "home"), XDG_CONFIG_HOME: resolve(root, "config"), XDG_STATE_HOME: resolve(root, "state"), XDG_RUNTIME_DIR: resolve(root, "runtime"), XDG_CACHE_HOME: resolve(root, "cache"), XDG_DATA_HOME: resolve(root, "data"),
-      PATH: `${root}/bin:${process.env.PATH}`, GOFLAGS: "-buildvcs=false" });
+      PATH: `${root}/bin:${process.env.PATH}` });
     // Disable discovery outside this fixture. The coordinator fixture drives only local agents.
     writeFileSync(resolve(root, "bin/herdr"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
     const coordinator = resolve(root, "bin/coordinator");
@@ -87,9 +89,7 @@ replies.on("close", () => clearInterval(timer));
 `,
       { mode: 0o700 },
     );
-    // Bazel supplies //cmd/noclip; the existing npm workflow retains its Go build.
-    binary = process.env.NOCLIP_BIN ?? resolve(root, "noclip"); socket = resolve(socketDir, "a.sock");
-    if (!process.env.NOCLIP_BIN) execFileSync("go", ["build", "-o", binary, "./cmd/noclip"], { cwd: repo, env: { ...process.env, GOFLAGS: "-buildvcs=false" }, timeout: 120_000 });
+    socket = resolve(socketDir, "a.sock");
     const config = resolve(root, "noclip.toml");
     const port = Number(process.env.NOCLIP_CLIENT_PORT ?? 0);
     writeFileSync(
@@ -98,12 +98,6 @@ replies.on("close", () => clearInterval(timer));
     );
     const assets = resolve(root, "assets");
     const lit = resolve(repo, "web/lit/dist");
-    if (!existsSync(lit))
-      execFileSync(process.execPath, ["scripts/build.mjs", "lit"], {
-        cwd: resolve(repo, "web"),
-        env: { ...process.env, APP_DIR: "lit" },
-        timeout: 30_000,
-      });
     cpSync(resolve(repo, "web/client/dist"), assets, { recursive: true });
     cpSync(resolve(lit, "assets"), resolve(assets, "assets"), {
       recursive: true,
@@ -128,7 +122,6 @@ replies.on("close", () => clearInterval(timer));
       ],
       {
         env,
-        detached: !process.env.NOCLIP_BIN,
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

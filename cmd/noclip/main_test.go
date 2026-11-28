@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/testherdr"
 	"net"
 	"net/http"
 	"os"
@@ -53,17 +54,7 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer os.RemoveAll(dir)
-	binary := os.Getenv("NOCLIP_BIN")
-	if binary != "" && !filepath.IsAbs(binary) && os.Getenv("TEST_SRCDIR") != "" {
-		binary = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), binary)
-	}
-	if binary == "" {
-		binary = filepath.Join(dir, "noclip")
-		build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".")
-		if out, e := build.CombinedOutput(); e != nil {
-			t.Fatalf("build: %v %s", e, out)
-		}
-	}
+	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
 	configDir := filepath.Join(dir, "config", "noclip")
 	if e = os.MkdirAll(configDir, 0700); e != nil {
 		t.Fatal(e)
@@ -200,16 +191,7 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	binary := os.Getenv("NOCLIP_BIN")
-	if binary != "" && !filepath.IsAbs(binary) {
-		binary = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), binary)
-	}
-	if binary == "" {
-		binary = filepath.Join(dir, "noclip")
-		if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
-			t.Fatalf("build: %v %s", err, out)
-		}
-	}
+	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	settings := filepath.Join(dir, "settings.toml")

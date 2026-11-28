@@ -31,6 +31,17 @@ func Binary(name string) string {
 	}
 	return p
 }
+
+// RequireBinary locates a runtime dependency declared by the Bazel test target.
+func RequireBinary(t testing.TB, name string) string {
+	t.Helper()
+	path := Binary(name)
+	if !filepath.IsAbs(path) {
+		t.Fatalf("%s is missing from Bazel runfiles. Run this test with bazel test.", name)
+	}
+	return path
+}
+
 func New(t *testing.T) *Machine {
 	t.Helper()
 	return NewIn(t, "/tmp")
@@ -40,6 +51,7 @@ func New(t *testing.T) *Machine {
 // Unix socket paths. Some tools refuse to install helpers under /tmp.
 func NewIn(t *testing.T, root string) *Machine {
 	t.Helper()
+	bin := RequireBinary(t, "NOCLIP_HERDR_BIN")
 	home, e := os.MkdirTemp(root, "hv")
 	if e != nil {
 		t.Fatal(e)
@@ -58,13 +70,6 @@ func NewIn(t *testing.T, root string) *Machine {
 	e = os.WriteFile(config+"/config.toml", []byte("onboarding = false\n[update]\nversion_check = false\nmanifest_check = false\n[terminal]\ndefault_shell = '/bin/sh'\nshell_mode = 'non_login'\n"), 0600)
 	if e != nil {
 		t.Fatal(e)
-	}
-	bin := Binary("NOCLIP_HERDR_BIN")
-	if bin == "" {
-		bin, e = exec.LookPath("herdr")
-		if e != nil {
-			t.Skip("herdr 0.9.5 missing")
-		}
 	}
 	log, e := os.Create(home + "/herdr.log")
 	if e != nil {

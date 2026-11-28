@@ -7,11 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -21,42 +19,9 @@ import (
 
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
+	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transport"
 )
-
-var binary string
-
-// testBinary resolves paths supplied by Bazel's $(rootpath) expansion without
-// adding a Bazel-only Go dependency. Plain go test keeps its usual PATH behavior.
-func testBinary(name string) string {
-	path := os.Getenv(name)
-	if path != "" && !filepath.IsAbs(path) && os.Getenv("TEST_SRCDIR") != "" {
-		path = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), path)
-	}
-	return path
-}
-
-func TestMain(m *testing.M) {
-	if binary = testBinary("NOCLIP_COORD_BIN"); binary != "" {
-		os.Exit(m.Run())
-	}
-	dir, err := os.MkdirTemp("/tmp", "hb")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	binary = filepath.Join(dir, "coord")
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "../../cmd/coord")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
-		os.RemoveAll(dir)
-		os.Exit(1)
-	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
-}
 
 type machine struct {
 	home, socket string
@@ -75,6 +40,8 @@ func temp(t *testing.T) string {
 }
 func newMachine(t *testing.T) *machine {
 	t.Helper()
+	coord := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
+	herdr := testherdr.RequireBinary(t, "NOCLIP_HERDR_BIN")
 	home := temp(t)
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm-256color"}
 	for _, k := range []string{"CONFIG_HOME", "CACHE_HOME", "DATA_HOME", "STATE_HOME", "RUNTIME_DIR"} {
@@ -91,17 +58,6 @@ func newMachine(t *testing.T) *machine {
 	// --session explicitly selects this endpoint. 0.9.5 has no --socket flag.
 	if len(m.socket) >= 108 {
 		t.Fatal("socket too long")
-	}
-	herdr := testBinary("NOCLIP_HERDR_BIN")
-	if herdr == "" {
-		var err error
-		herdr, err = exec.LookPath("herdr")
-		if err != nil {
-			t.Skip("herdr 0.9.5 not on PATH; set NOCLIP_HERDR_BIN to its binary")
-		}
-	}
-	if _, err := os.Stat(herdr); err != nil {
-		t.Fatalf("herdr binary: %v", err)
 	}
 	log, err := os.Create(home + "/herdr.log")
 	if err != nil {
@@ -132,7 +88,7 @@ func newMachine(t *testing.T) *machine {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	m.cfg = transport.Config{Binary: binary, Prefix: append(append([]string{"/usr/bin/env", "-i"}, env...), "/bin/sh", "-c"), Args: []string{"--debug", "--herdr-session", "test"}, Stderr: os.Stderr}
+	m.cfg = transport.Config{Binary: coord, Prefix: append(append([]string{"/usr/bin/env", "-i"}, env...), "/bin/sh", "-c"), Args: []string{"--debug", "--herdr-session", "test"}, Stderr: os.Stderr}
 	return m
 }
 func connect(t *testing.T, cfg transport.Config) (*transport.Client, transport.Bootstrap) {
@@ -497,7 +453,7 @@ func exerciseTail(t *testing.T, c *transport.Client, home string) {
 
 func TestSlowStreamDoesNotBlockCalls(t *testing.T) {
 	home := temp(t)
-	cfg := transport.Config{Binary: binary, Prefix: []string{"/usr/bin/env", "-i", "HOME=" + home, "PATH=/usr/bin:/bin", "/bin/sh", "-c"}, Args: []string{"--debug", "--herdr-socket", home + "/missing.sock"}}
+	cfg := transport.Config{Binary: testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), Prefix: []string{"/usr/bin/env", "-i", "HOME=" + home, "PATH=/usr/bin:/bin", "/bin/sh", "-c"}, Args: []string{"--debug", "--herdr-socket", home + "/missing.sock"}}
 	c, _ := connect(t, cfg)
 	path := home + "/large"
 	if e := os.WriteFile(path, make([]byte, 8<<20), 0600); e != nil {

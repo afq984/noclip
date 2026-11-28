@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
+	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 	"net"
@@ -25,18 +26,7 @@ func TestTranscriptStdioTempHOME(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0700)
 	data := `{"type":"user","message":{"content":"hello"}}` + "\n" + `{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"` + strings.Repeat("reason ", 100) + `"}]}}` + "\n"
 	os.WriteFile(path, []byte(data), 0600)
-	// Under Bazel the coordinator comes from runfiles; plain `go test` builds it.
-	bin := os.Getenv("NOCLIP_COORD_BIN")
-	if bin != "" && !filepath.IsAbs(bin) && os.Getenv("TEST_SRCDIR") != "" {
-		bin = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), bin)
-	}
-	if bin == "" {
-		bin = filepath.Join(home, "coord")
-		build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
-		if out, e := build.CombinedOutput(); e != nil {
-			t.Fatalf("build: %v %s", e, out)
-		}
-	}
+	bin := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--stdio", "--herdr-socket", filepath.Join(home, "absent.sock"))

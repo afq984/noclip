@@ -39,15 +39,15 @@ import (
 )
 
 type settings struct {
-	HoldDuration                                                  time.Duration
-	TailscaleLogins                                               []string
-	CoordinatorArgs                                               []string
-	PublicURL, PushSubject, Listen, Coordinator, CoordDir, Assets string
-	Dev                                                           bool
-	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay   time.Duration
-	Limits                                                        sendq.Limits
-	Channel                                                       channel.Limits
-	Retention                                                     store.Retention
+	HoldDuration                                                time.Duration
+	TailscaleLogins                                             []string
+	CoordinatorArgs                                             []string
+	PublicURL, PushSubject, Listen, Coordinator, Assets         string
+	Dev                                                         bool
+	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
+	Limits                                                      sendq.Limits
+	Channel                                                     channel.Limits
+	Retention                                                   store.Retention
 }
 
 func defaults() settings {
@@ -110,7 +110,7 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			}
 		}
 		switch k {
-		case "public_url", "push_subject", "listen", "coordinator", "coordinator_dir", "assets":
+		case "public_url", "push_subject", "listen", "coordinator", "assets":
 			value, e := strconv.Unquote(v)
 			if e != nil {
 				return errors.New("settings strings require double quotes")
@@ -124,8 +124,6 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				c.Listen = value
 			case "coordinator":
 				c.Coordinator = value
-			case "coordinator_dir":
-				c.CoordDir = value
 			case "assets":
 				c.Assets = value
 			}
@@ -329,7 +327,6 @@ func run() error {
 	headless := fs.Bool("headless", false, "serve only the agent channel and admin socket")
 	assets := fs.String("assets", "", "PWA asset directory")
 	coord := fs.String("coord", "", "single native coordinator override")
-	coordDir := fs.String("coord-dir", "", "directory with coord-linux-amd64 and coord-linux-arm64 (plain Go build)")
 	arguments := os.Args[1:]
 	commandFirst := ""
 	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") {
@@ -430,9 +427,6 @@ func run() error {
 			return e
 		}
 	}
-	if *coordDir != "" {
-		cfg.CoordDir = *coordDir
-	}
 	if *coord != "" {
 		cfg.Coordinator = *coord
 	}
@@ -442,7 +436,7 @@ func run() error {
 	}
 	defer db.Close()
 	registry := state.New(db)
-	binaries, e := coordinatorPaths(*dir, cfg.CoordDir, cfg.Coordinator)
+	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {
 		return e
 	}

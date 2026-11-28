@@ -133,14 +133,12 @@ go_test(
     ],
     data = [
         ":noclip",
-        "//cmd/coord",
         "//testdata/collie:screens",
         "@herdr_linux_amd64//file",
     ],  # keep
     embed = [":noclip_lib"],
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
-        "NOCLIP_COORD_BIN": "$(rootpath //cmd/coord:coord)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [

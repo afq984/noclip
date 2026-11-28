@@ -1,4 +1,4 @@
-// A writable copy lets the npm scripts keep their ordinary relative paths.
+// A writable copy lets the scripts keep their ordinary relative paths.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -82,14 +82,7 @@ try {
   mkdirSync(bins);
   symlinkSync(process.execPath, join(bins, "node"));
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-  // Preserve the npm test's cross-language check without a runtime Go compiler.
-  if (verifier) writeFileSync(join(bins, "go"), `#!/bin/sh
-if [ "$#" = 2 ] && [ "$1" = run ] && [ "$2" = ./client/testdata/verify.go ]; then
-  exec ${quote(verifier)}
-fi
-echo 'Unexpected runtime Go invocation in a Bazel web test' >&2
-exit 1
-`, { mode: 0o755 });
+  if (verifier) process.env.NOCLIP_SIGNATURE_VERIFIER = verifier;
   for (const entry of readdirSync(join(source, "node_modules"))) {
     if (entry === ".bin") continue;
     symlinkSync(join(source, "node_modules", entry), join(modules, entry));

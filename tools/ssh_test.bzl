@@ -18,5 +18,6 @@ def ssh_test(name):
             "//internal/transport",
             "//internal/herdrsock",
             "//internal/proto",
+            "//internal/testherdr",
         ],
     )

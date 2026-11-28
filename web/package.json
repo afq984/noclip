@@ -2,14 +2,6 @@
   "name": "hub-frontend",
   "private": true,
   "type": "module",
-  "scripts": {
-    "fixtures": "cd .. && go run ./tools/fixturegen",
-    "typecheck": "node scripts/typecheck.mjs",
-    "build": "node scripts/build.mjs",
-    "test": "node scripts/test.mjs",
-    "acceptance": "playwright test",
-    "format:check": "prettier --check \"lit/**/*.{ts,css,html,json}\" \"acceptance/*.ts\" shared/recovery.ts scripts/typecheck.mjs"
-  },
   "devDependencies": {
     "@playwright/test": "1.65.0",
     "@types/node": "26.6.6",

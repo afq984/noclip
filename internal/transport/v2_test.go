@@ -12,6 +12,7 @@ import (
 )
 
 func TestV2SelectionAndGracefulChannelCancellation(t *testing.T) {
+	coord := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
 	m := testherdr.New(t)
 	m.Replay(t, "answer\r\n──────────\r\n❯ \r\n──────────\r\nfooter\r\n")
 	m.Report(t, "claude", "idle")
@@ -19,7 +20,7 @@ func TestV2SelectionAndGracefulChannelCancellation(t *testing.T) {
 	prefix = append(prefix, "/bin/sh", "-c")
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cfg := transport.Config{Prefix: prefix, Binaries: map[string]string{"linux/amd64": binary, "linux/arm64": "/not-the-selected-architecture"}, Args: []string{"--herdr-session", "v2"}}
+	cfg := transport.Config{Prefix: prefix, Binaries: map[string]string{"linux/amd64": coord, "linux/arm64": "/not-the-selected-architecture"}, Args: []string{"--herdr-session", "v2"}}
 	c, boot, e := transport.Connect(lifetime, cfg)
 	if e != nil {
 		t.Fatal(e)

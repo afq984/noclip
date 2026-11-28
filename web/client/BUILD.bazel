@@ -15,18 +15,9 @@ js_library(
     ),
 )
 
-# The npm unit test uses `go run` on this build-ignored, cross-language fixture.
-# Strip only its ignore constraint so rules_go can compile it ahead of the test.
-genrule(
-    name = "verifier_source",
-    srcs = ["testdata/verify.go"],
-    outs = ["verify_bazel.go"],
-    cmd = "tail -n +2 $(location testdata/verify.go) > $@",
-)
-
 go_binary(
     name = "signature_verifier",
-    srcs = [":verifier_source"],
+    srcs = ["testdata/verify.go"],
     deps = ["//internal/hub/auth"],
     pure = "on",
     race = "off",

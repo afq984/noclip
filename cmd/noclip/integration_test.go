@@ -37,7 +37,7 @@ import (
 func TestEmbeddedArchitectures(t *testing.T) {
 	files := embeddedCoordinators()
 	if files == nil {
-		t.Skip("plain Go uses --coord-dir")
+		t.Fatal("coordinator binaries are missing. Run this test with bazel test.")
 	}
 	for arch, machine := range map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64} {
 		b, e := fs.ReadFile(files, "coordinators/coord-linux-"+arch)
@@ -60,18 +60,6 @@ func TestEmbeddedArchitectures(t *testing.T) {
 	}
 }
 
-func nativeBinary(t *testing.T, env, path, pkg string) string {
-	t.Helper()
-	if b := testherdr.Binary(env); b != "" {
-		return b
-	}
-	c := exec.Command("go", "build", "-buildvcs=false", "-o", path, pkg)
-	c.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if b, e := c.CombinedOutput(); e != nil {
-		t.Fatalf("build %s: %v %s", pkg, e, b)
-	}
-	return path
-}
 func write(t *testing.T, path string, b []byte, mode os.FileMode) {
 	t.Helper()
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
@@ -328,7 +316,7 @@ func TestRealHubCoordinatorTwoMachines(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	binary := nativeBinary(t, "NOCLIP_BIN", dir+"/noclip", ".")
+	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
 	// Only discovery and the SSH command prefix are substituted. Both coordinator
 	// processes and both herdr servers are real, with disjoint HOME/XDG roots.
 	binDir := filepath.Join(dir, "bin")
@@ -342,19 +330,6 @@ func TestRealHubCoordinatorTwoMachines(t *testing.T) {
 	assetDir := filepath.Join(dir, "assets")
 	write(t, assetDir+"/index.html", []byte("<!doctype html><title>Isolated noclip</title>"), 0600)
 	cfg := "listen = \"127.0.0.1:0\"\npublic_url = \"http://127.0.0.1:8787\"\nassets = " + strconv.Quote(assetDir) + "\ncoordinator_args = [\"--herdr-session\", \"v2\"]\n"
-	if embeddedCoordinators() == nil {
-		native := nativeBinary(t, "NOCLIP_COORD_BIN", filepath.Join(dir, "coord-linux-"+runtime.GOARCH), "../coord")
-		cfg += "coordinator_dir = " + strconv.Quote(filepath.Dir(native)) + "\n"
-		if filepath.Base(native) != "coord-linux-"+runtime.GOARCH {
-			dst := filepath.Join(dir, "coord-linux-"+runtime.GOARCH)
-			b, e := os.ReadFile(native)
-			if e != nil {
-				t.Fatal(e)
-			}
-			write(t, dst, b, 0700)
-			cfg = strings.ReplaceAll(cfg, strconv.Quote(filepath.Dir(native)), strconv.Quote(dir))
-		}
-	}
 	write(t, config, []byte(cfg), 0600)
 	socket := filepath.Join(dir, "admin.sock")
 	cmd := exec.Command(binary, "serve", "--state", dir+"/state", "--admin", socket, "--config", config)
