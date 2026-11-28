@@ -2,7 +2,12 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName, chatDisplay } from "../shared/chat.ts";
-import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
+import type {
+  ChatFilter,
+  ChatMessage,
+  ChatSlot,
+  PeerMessage,
+} from "../shared/chat.ts";
 import type { EventID, TranscriptEvent } from "../shared/protocol.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
@@ -82,6 +87,23 @@ export function agentHasNeed(agent: {
   return (agent.status === "blocked" || !!agent.chatQuestion) && !agent.managed;
 }
 
+function peerChip(fact: PeerMessage | undefined) {
+  if (!fact) return "";
+  switch (fact.state) {
+    case "expired":
+      return "✕ expired";
+    case "failed":
+      return fact.reason ? `✕ ${fact.reason.replaceAll("_", " ")}` : "";
+    case "cancelled":
+      return "";
+    default:
+      if (fact.answered || (fact.state === "read" && fact.reply))
+        return "replied";
+      if (fact.state === "read") return "read";
+      return fact.awaitsReply ? "waiting" : "queued";
+  }
+}
+
 export function messageRow(
   call: Extract<TranscriptEvent, { kind: "call" }>,
   result: Extract<TranscriptEvent, { kind: "result" }>,
@@ -101,31 +123,27 @@ export function messageRow(
   const label = model.agent?.label || model.agent?.name || "The agent";
   const lines = (result.text ?? "").split("\n");
   const rows = peers.map(({ msg }) => {
+    const fact = model.page?.peerChat?.[msg];
     const begin = lines.findIndex((line) =>
       line.startsWith(`[noclip] message ${msg} from agent `),
     );
-    const to = call.channel?.to ?? "";
-    if (begin < 0)
-      return {
-        direction: `→ ${to}`,
-        text: snippet,
-        state: call.command?.text.includes("--wait") ? "waiting" : "queued",
-        auto: false,
-      };
-    const sender =
-      lines[begin]!.slice(`[noclip] message ${msg} from agent `.length).split(
-        " (",
-      )[0] ?? "";
     const end = lines.indexOf(`[noclip] end ${msg}`, begin + 1);
     return {
-      direction: `← ${sender}`,
-      text: lines
-        .slice(begin + 1, end < 0 ? undefined : end)
-        .filter((line) => line.startsWith("│ "))
-        .map((line) => line.slice(2))
-        .join("\n"),
-      state: call.channel?.op === "wait" ? "replied" : "read",
-      auto: lines[begin - 1]?.startsWith("[noclip] auto-reply ") ?? false,
+      direction: fact
+        ? fact.dir === "out"
+          ? `→ ${fact.to}`
+          : `← ${fact.from}`
+        : "",
+      text:
+        begin < 0
+          ? snippet
+          : lines
+              .slice(begin + 1, end < 0 ? undefined : end)
+              .filter((line) => line.startsWith("│ "))
+              .map((line) => line.slice(2))
+              .join("\n"),
+      state: peerChip(fact),
+      auto: fact?.autoReply || fact?.answerAutoReply,
     };
   });
   if (refused)
@@ -145,12 +163,16 @@ export function messageRow(
           <summary class="step step--msg">
             <span class="chev" aria-hidden="true">›</span>
             <span class="tool">Message</span
-            ><span class="msg-dir">${row.direction}</span>
+            >${row.direction ? html`<span class="msg-dir">${row.direction}</span>` : nothing}
             <span class="target">${row.text.split("\n", 1)[0]}</span>
-            <span
-              class=${`chip ${row.state === "Chat off" ? "chip--danger" : ""}`}
-              >${row.state}</span
-            >
+            ${
+              row.state
+                ? html`<span
+                    class=${`chip ${row.state === "Chat off" || row.state.startsWith("✕ ") ? "chip--danger" : ""}`}
+                    >${row.state}</span
+                  >`
+                : nothing
+            }
           </summary>
           <div class="step-content">
             <div class="msg-quote">${row.text}</div>

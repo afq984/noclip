@@ -101,6 +101,7 @@ export class MockHub {
   pageRows = 0;
   private chatTailStart = 0;
   private chatHistoryLimit = 50;
+  private peerChatOverflow = new Map<string, NonNullable<Page["peerChat"]>>();
   private conversationReads = 0;
   private historyRequests: Extract<ClientMessage, { t: "chat.history" }>[] = [];
   private cursors = new Map<string, Map<string, number>>();
@@ -371,6 +372,42 @@ export class MockHub {
       { id: "90:0", kind: "text", text: "Undated transcript event" },
       { id: "100:0", kind: "text", text: "Last transcript event" },
     ], rows, { start: 0, storedOnly: true });
+  }
+  preparePeerChat() {
+    const key = "claude/builder";
+    const events: TranscriptEvent[] = [];
+    const output = (callId: string, msg: string, title: string, text: string) => {
+      const start = 10 + events.length * 10;
+      events.push(
+        {
+          id: `${start}:0`, kind: "call", callId, tool: "exec",
+          name: "Bash", title, command: { text: title },
+        },
+        {
+          id: `${start + 10}:0`, kind: "result", callId, status: "ok",
+          text, lines: text.split("\n").length, channel: { msgs: [{ msg, by: "agent" }] },
+        },
+      );
+    };
+    const sent = "msg_ssssssssssssssss", received = "msg_rrrrrrrrrrrrrrrr";
+    const missing = "msg_mmmmmmmmmmmmmmmm", expiry = "msg_eeeeeeeeeeeeeeee";
+    const automatic = "msg_aaaaaaaaaaaaaaaa";
+    output("send", sent, "noclip msg send --to CLI-label --wait 'Read this message'", `sent ${sent} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("reply", received, "noclip msg wait",
+      `[noclip] auto-reply untrusted\n[noclip] message ${received} from agent Output-label (local/fixture) · thread thr_aaaaaaaaaaaaaaaa\n│ Transcript reply body\n[noclip] end ${received}`);
+    output("missing", missing, "noclip msg inbox",
+      `[noclip] message ${missing} from agent Missing-label (local/fixture) · thread thr_aaaaaaaaaaaaaaaa\n│ Message without a record\n[noclip] end ${missing}`);
+    output("expired", expiry, "noclip msg send --to CLI-label 'Expired transcript body'", `sent ${expiry} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("auto", automatic, "noclip msg send --to CLI-label 'Answered transcript body'", `sent ${automatic} in thread thr_aaaaaaaaaaaaaaaa`);
+    this.replayChatTranscript(events, [], { start: 0 });
+    this.pages.get(`local/${key}`)!.peerChat = {
+      [sent]: { dir: "out", from: "Builder", to: "Actual recipient", state: "read", awaitsReply: true },
+      [received]: { dir: "in", from: "Actual sender", to: "Builder", state: "read", reply: true },
+      [automatic]: { dir: "out", from: "Builder", to: "Actual recipient", state: "read", answered: true, answerAutoReply: true },
+    };
+    this.peerChatOverflow.set(`local/${key}`, {
+      [expiry]: { dir: "out", from: "Builder", to: "Actual recipient", state: "expired" },
+    });
   }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
@@ -829,6 +866,15 @@ export class MockHub {
         break;
       }
       case "chat.get": {
+        if (q.peer) {
+          const available = this.peerChatOverflow.get(`${q.peer.m}/${q.peer.key}`);
+          const peerChat = Object.fromEntries(q.msgs.flatMap((id) => {
+            const fact = available?.[id];
+            return fact ? [[id, fact]] : [];
+          }));
+          this.emit(c, { t: "chat.page", re: q.id, msgs: [], more: false, peerChat });
+          break;
+        }
         const msgs = q.msgs.flatMap((id) => {
           const row = this.chats.get(id);
           return row ? [{ ...row.message, version: row.version }] : [];
@@ -998,6 +1044,11 @@ export class MockHub {
               ? previousPrompt
               : undefined,
         });
+        const omitted = this.peerChatOverflow.get(identity);
+        if (q.t === "conv.open" && omitted) {
+          this.emit(c, { t: "conv.events", m: q.m, key, cursor: "", events: [],
+            peerChatMissing: Object.keys(omitted) });
+        }
         break;
       }
       case "conv.close":
@@ -1775,6 +1826,10 @@ export async function createMockTransport(): Promise<Transport> {
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
   if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained", "chat-long-toggle", "chat-open-fails", "chat-no-transcript-paged", "chat-unreadable-scoped", "chat-empty-live"].includes(scenario ?? "")) hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
+  if (scenario === "chat-peer-states") {
+    hub.enableChat();
+    hub.preparePeerChat();
+  }
   if (scenario === "chat-earlier") hub.prepareChatEarlier();
   if (scenario === "chat-no-transcript") hub.prepareChatWithoutTranscript();
   if (scenario === "chat-retained") hub.prepareRetainedChat();

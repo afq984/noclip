@@ -100,7 +100,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	} else {
 		if x.s.Chat != nil {
 			budget["chatTimes"] = 1
-			envelope += 64
+			envelope += pageChatBudget + 64
 		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
@@ -139,6 +139,8 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		page["startTime"], _ = json.Marshal(times[0])
 	}
 	delete(page, "chatTimes")
+	delete(page, "peerChat")
+	delete(page, "peerChatMissing")
 	b, _ := json.Marshal(page)
 	limit := 64 << 10
 	if t == "conv.text" {
@@ -149,7 +151,17 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		x.err(id, "too_large")
 		return false
 	}
+	var missing []string
+	if t == "conv.page" || t == "conv.events" {
+		missing = x.pagePeerChat(m, key, page, min(pageChatBudget, limit-len(b)))
+	}
 	x.out.push(page, 2)
+	for len(missing) > 0 {
+		n := min(pageChatRefBatch, len(missing))
+		x.out.push(map[string]any{"t": "conv.events", "m": m, "key": key,
+			"cursor": "", "events": []any{}, "peerChatMissing": missing[:n]}, 2)
+		missing = missing[n:]
+	}
 	return true
 }
 func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
@@ -181,6 +193,9 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 	x.mu.Unlock()
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
+		if x.s.Chat != nil {
+			envelope += pageChatBudget
+		}
 		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {

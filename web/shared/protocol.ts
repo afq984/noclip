@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest } from "./chat.ts";
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, PeerChat } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -287,6 +287,7 @@ export interface Page {
   stream: Stream;
   liveness: Liveness;
   events: TranscriptEvent[];
+  peerChat?: PeerChat | undefined;
   agents?: Record<string, AgentInfo>;
   previousPrompt?: EventID | undefined;
   start: Pos;
@@ -665,6 +666,8 @@ export type HubMessage =
       key: string;
       stream?: Stream;
       events: TranscriptEvent[];
+      peerChat?: PeerChat;
+      peerChatMissing?: string[];
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
       liveness?: Liveness;

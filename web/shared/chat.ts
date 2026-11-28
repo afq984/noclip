@@ -135,7 +135,7 @@ export type ChatRequest =
       window?: ChatWindow;
       skipTails?: string[];
     } & AgentRef)
-  | { t: "chat.get"; id: string; msgs: string[] }
+  | { t: "chat.get"; id: string; msgs: string[]; peer?: { m: string; key: string } }
   | {
       t: "blob.begin";
       id: string;
@@ -144,9 +144,24 @@ export type ChatRequest =
       bytes: number;
       sha256: string;
     };
+export interface PeerMessage {
+  dir: "in" | "out";
+  from: string;
+  to: string;
+  state: "queued" | "claimed" | "read" | "expired" | "failed" | "cancelled";
+  reason?: string;
+  awaitsReply?: boolean;
+  reply?: boolean;
+  autoReply?: boolean;
+  answered?: boolean;
+  answerAutoReply?: boolean;
+}
+
+export type PeerChat = Record<string, PeerMessage>;
+
 export type ChatReply =
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
-  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean }
+  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
   | { t: "chat.ready" | "chat.more"; since: number }
   | { t: "blob.ready"; re: string; blob: string; put: string };
 

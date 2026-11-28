@@ -456,12 +456,207 @@ func TestChatHistoryYieldsToLiveTranscript(t *testing.T) {
 }
 
 func TestTranscriptReplyCarriesTheCoordinatorStartTime(t *testing.T) {
-	x := &connection{out: newOutbound(nil)}
+	x := &connection{s: &Server{}, out: newOutbound(nil)}
 	page := map[string]json.RawMessage{"chatTimes": json.RawMessage(`[1000,2000]`)}
 	if !x.convReply("first", "local", "codex/session", "conv.page", page) {
 		t.Fatal("page rejected")
 	}
 	if _, ok := page["chatTimes"]; ok || get[int64](page, "startTime") != 1000 {
 		t.Fatalf("page time: %+v", page)
+	}
+}
+
+func peerChatFixture(t *testing.T) (*apiFixture, func(string, ...any)) {
+	t.Helper()
+	f := newAPI(t)
+	ctx := t.Context()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	if err := f.s.State.Snapshot(ctx, "local", []hub.Agent{
+		{M: "local", Term: "t1", Label: "Builder", Kind: "claude", Status: "idle", Conv: &hub.Conv{Key: "claude/session"}},
+		{M: "local", Term: "t2", Label: "Reviewer", Kind: "claude", Status: "idle", Conv: &hub.Conv{Key: "claude/review"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.s.Store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO threads(id,created_by,created_at) VALUES('peer','agent:local/t1',1)`)
+	return f, exec
+}
+
+func peerChatEvents(ids []string) map[string]json.RawMessage {
+	references := make([]map[string]string, 0, len(ids))
+	for _, msg := range ids {
+		references = append(references, map[string]string{"msg": msg, "by": "agent"})
+	}
+	events, _ := json.Marshal([]any{map[string]any{"id": "100:0", "kind": "result",
+		"channel": map[string]any{"msgs": references}}})
+	return map[string]json.RawMessage{"events": events}
+}
+
+func popPeerChatFrame(t *testing.T, x *connection, want string) map[string]json.RawMessage {
+	t.Helper()
+	next, ok := x.out.pop()
+	var frame map[string]json.RawMessage
+	if !ok || json.Unmarshal(next.data, &frame) != nil || get[string](frame, "t") != want {
+		t.Fatalf("wanted %s, got %s", want, next.data)
+	}
+	if len(next.data) > 64<<10 {
+		t.Fatalf("%s is %d bytes", want, len(next.data))
+	}
+	return frame
+}
+
+func TestPeerChatPageFactsAndScope(t *testing.T) {
+	f, exec := peerChatFixture(t)
+	const builder, reviewer = "agent:local/t1", "agent:local/t2"
+	type fixture struct {
+		id, sender, recipient, state string
+		reply                        any
+		awaits, auto                 bool
+	}
+	var ids []string
+	for i, row := range []fixture{
+		{"queued", builder, reviewer, "queued", nil, false, false},
+		{"claimed", builder, reviewer, "claimed", nil, true, false},
+		{"read", builder, reviewer, "read", nil, true, false},
+		{"expired", builder, reviewer, "expired", nil, true, false},
+		{"failed", reviewer, builder, "failed", nil, false, false},
+		{"answered", builder, reviewer, "read", nil, true, false},
+		{"auto", reviewer, builder, "read", "answered", false, true},
+		{"explicit", builder, reviewer, "read", nil, true, false},
+		{"reply", reviewer, builder, "queued", "explicit", false, false},
+		{"unrelated", reviewer, "agent:local/t3", "read", nil, false, false},
+		{"cross-out", builder, "agent:local/other/t3", "read", nil, false, false},
+		{"cross-in", "agent:nearby/t1", builder, "read", nil, false, false},
+		{"owner", builder, "owner", "read", nil, false, false},
+		{"deleted", builder, reviewer, "read", nil, false, false},
+	} {
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,
+			reply_to,awaits_reply,auto_reply) VALUES(?,'peer',?,?,'Frozen sender',x'','private body',x'',12,1,10,?,?,?)`,
+			row.id, i+1, row.sender, row.reply, row.awaits, row.auto)
+		exec(`INSERT INTO deliveries(msg,recipient,state,reason,claim,lease_until)
+			VALUES(?,?,?,CASE WHEN ?='failed' THEN 'agent_gone' END,
+			CASE WHEN ?='claimed' THEN 'lease' END,CASE WHEN ?='claimed' THEN 10 END)`,
+			row.id, row.recipient, row.state, row.state, row.state, row.state)
+		ids = append(ids, row.id)
+	}
+	exec(`UPDATE messages SET deleted_at=2 WHERE id='deleted'`)
+	ids = append(ids, "missing")
+	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
+	for _, frameType := range []string{"conv.page", "conv.events"} {
+		page := peerChatEvents(ids)
+		page["peerChat"] = json.RawMessage(`{"missing":{"state":"read"}}`)
+		if !x.convReply("", "local", "claude/session", frameType, page) {
+			t.Fatal("transcript rejected")
+		}
+		frame := popPeerChatFrame(t, x, frameType)
+		facts := get[map[string]channel.PeerMessage](frame, "peerChat")
+		if want := map[string]string{
+			"queued": "queued", "claimed": "claimed", "read": "read", "expired": "expired", "failed": "failed",
+			"answered": "read", "auto": "read", "explicit": "read", "reply": "queued",
+		}; len(facts) != len(want) {
+			t.Fatalf("scoped facts: %+v", facts)
+		} else {
+			for msg, state := range want {
+				if facts[msg].State != state {
+					t.Errorf("%s state: %+v", msg, facts[msg])
+				}
+			}
+		}
+		if queued, claimed, read := facts["queued"], facts["claimed"], facts["read"]; queued.AwaitsReply ||
+			!claimed.AwaitsReply || !read.AwaitsReply || read.Answered {
+			t.Fatalf("waiting flags: %+v %+v %+v", queued, claimed, read)
+		}
+		if answered, explicit := facts["answered"], facts["explicit"]; !answered.Answered || !answered.AnswerAutoReply ||
+			!explicit.Answered || explicit.AnswerAutoReply {
+			t.Fatalf("answers: %+v %+v", answered, explicit)
+		}
+		if reply := facts["auto"]; !reply.Reply || !reply.AutoReply || reply.Answered ||
+			reply.Dir != "in" || reply.From != "Frozen sender" || reply.To != "Builder" {
+			t.Fatalf("incoming auto-reply: %+v", reply)
+		}
+		if sent := facts["read"]; sent.Dir != "out" || sent.From != "Frozen sender" || sent.To != "Reviewer" ||
+			facts["failed"].Reason != "agent_gone" || bytes.Contains(frame["peerChat"], []byte("private body")) {
+			t.Fatalf("outgoing facts: %s", frame["peerChat"])
+		}
+	}
+	if err := f.s.State.Snapshot(t.Context(), "local", nil); err != nil {
+		t.Fatal(err)
+	}
+	page := peerChatEvents([]string{"read", "unrelated"})
+	if !x.convReply("archive", "local", "claude/session", "conv.page", page) {
+		t.Fatal("archived transcript rejected")
+	}
+	facts := get[map[string]channel.PeerMessage](popPeerChatFrame(t, x, "conv.page"), "peerChat")
+	if len(facts) != 1 || facts["read"].Dir != "out" || facts["read"].To != "t2" {
+		t.Fatalf("archived facts: %+v", facts)
+	}
+}
+
+func TestPeerChatPageBudgetAndOverflow(t *testing.T) {
+	f, exec := peerChatFixture(t)
+	var ids []string
+	for i := 1; i <= 125; i++ {
+		msg := fmt.Sprintf("msg_%016d", i)
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+			VALUES(?,'peer',?,'agent:local/t1','Builder',x'','',x'',0,1,10)`, msg, i)
+		exec(`INSERT INTO deliveries(msg,recipient,state) VALUES(?,'agent:local/t2','read')`, msg)
+		ids = append(ids, msg)
+	}
+	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
+	for _, nearLimit := range []bool{false, true} {
+		page := peerChatEvents(ids)
+		if nearLimit {
+			page["padding"], _ = json.Marshal(strings.Repeat("x", (64<<10)-len(page["events"])-1024))
+		}
+		if !x.convReply("page", "local", "claude/session", "conv.page", page) {
+			t.Fatal("transcript rejected")
+		}
+		frame := popPeerChatFrame(t, x, "conv.page")
+		inline := get[map[string]channel.PeerMessage](frame, "peerChat")
+		if len(inline) == 0 || len(inline) == len(ids) || len(frame["peerChat"])+len(`,"peerChat":`) > pageChatBudget {
+			t.Fatalf("nearLimit=%v: inline %d facts in %d bytes", nearLimit, len(inline), len(frame["peerChat"]))
+		}
+		seen := inline
+		var batches [][]string
+		for omitted := len(ids) - len(inline); omitted > 0; {
+			ref := popPeerChatFrame(t, x, "conv.events")
+			batch := get[[]string](ref, "peerChatMissing")
+			if len(batch) == 0 || len(batch) > pageChatRefBatch || string(ref["events"]) != "[]" {
+				t.Fatalf("overflow frame: %+v", ref)
+			}
+			batches = append(batches, batch)
+			omitted -= len(batch)
+		}
+		for _, batch := range batches {
+			msgs, _ := json.Marshal(batch)
+			query := map[string]json.RawMessage{"msgs": msgs, "peer": json.RawMessage(`{"m":"local","key":"claude/session"}`)}
+			x.chatRequest("chat.get", "get", "", "", query)
+			hydrated := get[map[string]channel.PeerMessage](popPeerChatFrame(t, x, "chat.page"), "peerChat")
+			if len(hydrated) != len(batch) {
+				t.Fatalf("hydrated %d of %d", len(hydrated), len(batch))
+			}
+			for _, msg := range batch {
+				if fact := hydrated[msg]; fact.State != "read" || seen[msg].State != "" {
+					t.Fatalf("unexpected overflow fact for %s: %+v", msg, fact)
+				}
+				seen[msg] = hydrated[msg]
+			}
+			for _, scope := range []string{`{"m":"local","key":"claude/missing"}`, `{"m":"remote","key":"claude/session"}`} {
+				query["peer"] = json.RawMessage(scope)
+				x.chatRequest("chat.get", "get", "", "", query)
+				if facts := get[map[string]channel.PeerMessage](popPeerChatFrame(t, x, "chat.page"), "peerChat"); len(facts) != 0 {
+					t.Fatalf("overflow facts escaped scope %s: %+v", scope, facts)
+				}
+			}
+		}
 	}
 }

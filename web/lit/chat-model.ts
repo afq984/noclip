@@ -347,7 +347,7 @@ export class ChatModel {
         if (!m.re) this.boundary.set(Math.max(m.version, this.since ?? 0));
         return true;
       case "chat.page":
-        this.put(m.msgs);
+        if (m.msgs.length) this.put(m.msgs);
         return true;
       case "chat.ready":
         this.boundary.set(m.since);

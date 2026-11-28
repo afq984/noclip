@@ -110,8 +110,23 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 		err = c.Seen(ctx, ref, get[string](req, "upTo"))
 	case "chat.get":
 		ids := get[[]string](req, "msgs")
-		if len(ids) > 50 || ids == nil {
+		if len(ids) > pageChatRefBatch || ids == nil {
 			err = agentwire.Refuse("bad_request")
+			break
+		}
+		if raw, ok := req["peer"]; ok {
+			var scope struct{ M, Key string }
+			if json.Unmarshal(raw, &scope) != nil || scope.M == "" || scope.Key == "" {
+				err = agentwire.Refuse("bad_request")
+				break
+			}
+			var facts []channel.PeerMessage
+			facts, err = x.peerChat(scope.M, scope.Key, ids)
+			if err == nil {
+				records, missing := fitPeerChat(facts, 60<<10)
+				x.reply(id, map[string]any{"t": "chat.page", "msgs": []any{},
+					"peerChat": records, "more": len(missing) != 0}, 3)
+			}
 			break
 		}
 		var rows []channel.Message
@@ -166,6 +181,105 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 		}
 	}
 	return true
+}
+
+const pageChatBudget = 4 << 10
+const pageChatRefBatch = 50
+
+func (x *connection) peerChat(machine, key string, ids []string) ([]channel.PeerMessage, error) {
+	if x.s.Chat == nil || len(ids) == 0 || machine == "" || key == "" {
+		return nil, nil
+	}
+	agents := x.s.State.All()
+	term := ""
+	for _, a := range agents {
+		if a.M != machine || a.Conv == nil || a.Conv.Key != key {
+			continue
+		}
+		if term != "" {
+			// The transcript does not identify a unique terminal.
+			return nil, nil
+		}
+		term = a.Term
+	}
+	if term == "" {
+		err := x.s.Store.DB.QueryRowContext(x.ctx, "SELECT terminal FROM sightings WHERE machine=? AND conv_key=?", machine, key).Scan(&term)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	facts, err := x.s.Chat.Chat().PeerMessages(x.ctx, hub.AgentRef{M: machine, Term: term}, ids)
+	if err != nil || len(facts) == 0 {
+		return facts, err
+	}
+	labels := channel.Labels(machine, agents)
+	for i := range facts {
+		p := &facts[i]
+		p.To = agentwire.CleanLabel(labels[p.Recipient])
+		if p.To == "" {
+			p.To = agentwire.Clip(strings.TrimPrefix(p.Recipient, "agent:"+machine+"/"), 32)
+		}
+	}
+	return facts, nil
+}
+
+func (x *connection) pagePeerChat(machine, key string, page map[string]json.RawMessage, budget int) []string {
+	if x.s.Chat == nil {
+		return nil
+	}
+	events := get[[]struct {
+		Channel *struct {
+			Msgs []struct {
+				Msg   string
+				Owner bool
+			}
+		}
+	}](page, "events")
+	var ids []string
+	for _, ev := range events {
+		if ev.Channel == nil {
+			continue
+		}
+		for _, m := range ev.Channel.Msgs {
+			if !m.Owner {
+				ids = append(ids, m.Msg)
+			}
+		}
+	}
+	facts, err := x.peerChat(machine, key, ids)
+	if err != nil {
+		return nil
+	}
+	records, missing := fitPeerChat(facts, budget)
+	if len(records) > 0 {
+		page["peerChat"], _ = json.Marshal(records)
+	}
+	return missing
+}
+
+func fitPeerChat(facts []channel.PeerMessage, budget int) (map[string]json.RawMessage, []string) {
+	records := map[string]json.RawMessage{}
+	var missing []string
+	size := len(`,"peerChat":{}`)
+	for _, fact := range facts {
+		row, _ := json.Marshal(fact)
+		key, _ := json.Marshal(fact.Msg)
+		// Count both the field name and the enclosing JSON syntax.
+		n := len(key) + len(row) + 1
+		if len(records) != 0 {
+			n++
+		}
+		if size+n > budget {
+			missing = append(missing, fact.Msg)
+			continue
+		}
+		records[fact.Msg] = row
+		size += n
+	}
+	return records, missing
 }
 
 func decodeChat(req map[string]json.RawMessage, v any) error {

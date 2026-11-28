@@ -2,6 +2,7 @@ import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
 import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
+import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { HubState } from "./state.ts";
@@ -70,6 +71,20 @@ export function mergeEvents(
   const map = new Map(previous.map((e) => [e.id, e]));
   for (const event of incoming) map.set(event.id, event);
   return [...map.values()].sort((a, b) => compareEventIDs(a.id, b.id));
+}
+
+function mergePeerChat(
+  previous: PeerChat | undefined,
+  events: TranscriptEvent[],
+  incoming: PeerChat | undefined,
+): PeerChat | undefined {
+  if (!previous) return incoming;
+  const facts = { ...previous };
+  for (const event of events)
+    if (event.kind === "result")
+      for (const ref of event.channel?.msgs ?? [])
+        if (!ref.owner) delete facts[ref.msg];
+  return { ...facts, ...incoming };
 }
 export type InputOrigin = "stop" | "keys" | "ask";
 export interface InputNotice {
@@ -522,6 +537,7 @@ export class HubStore extends HubState {
           agents: replace
             ? (m.agents ?? {})
             : { ...previous?.agents, ...m.agents },
+          peerChat: mergePeerChat(keep?.peerChat, m.events, m.peerChat),
           events: replace
             ? m.events
             : mergeEvents(previous?.events ?? [], m.events),
@@ -536,12 +552,17 @@ export class HubStore extends HubState {
         const id = conversationID(m.m, m.key),
           page = this.pages.get(id);
         if (page) {
+          if (m.peerChatMissing) {
+            void this.loadPeerChat(page, m.peerChatMissing);
+            break;
+          }
           const next = {
             ...page,
             stream: m.stream ?? page.stream,
             events: mergeEvents(page.events, m.events),
             cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
+            peerChat: mergePeerChat(page.peerChat, m.events, m.peerChat),
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
@@ -664,6 +685,33 @@ export class HubStore extends HubState {
             ? "Check the original message’s delivery before sending it again."
             : readRecoveryText(m.code);
         break;
+    }
+  }
+
+  private async loadPeerChat(page: Page, msgs: string[]) {
+    const id = conversationID(page.m, page.key);
+    let missing = msgs;
+    while (missing.length) {
+      const reply = await this.chat.request({
+        t: "chat.get",
+        id: this.id(),
+        msgs: missing,
+        peer: { m: page.m, key: page.key },
+      });
+      if (reply?.t !== "chat.page" || !reply.peerChat) return;
+      const current = this.pages.get(id);
+      const records = reply.peerChat;
+      if (!current || current.stream.gen !== page.stream.gen) return;
+      const next = {
+        ...current,
+        peerChat: { ...current.peerChat, ...records },
+      };
+      this.pages = new Map(this.pages).set(id, next);
+      void this.storage.set(`page:${id}`, next);
+      if (!reply.more) return;
+      const rest = missing.filter((msg) => !Object.hasOwn(records, msg));
+      if (rest.length === missing.length) return;
+      missing = rest;
     }
   }
   refreshPush() {

@@ -180,6 +180,8 @@ row per message:
 - the content: "Message", "→ builder" or "← planner", the first line, and a chip ("read",
   "replied", "waiting", "queued" or "✕ ‹refusal›");
 - expanded: the body, plus the reply and an "auto-reply" note when there is one.
+- The transcript supplies the message text. Hub records supply the labels, chip, and
+  auto-reply note. A row with no record omits those facts.
 - A hub-wide thread view is **deferred**. The rows already show what each agent sent and got,
   where it happened. A combined view needs thread data the UI doesn't have, and it only pays off
   with many managed agents.

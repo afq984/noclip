@@ -517,6 +517,12 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   1 KiB for routing. `conv.text` has the same guarantee at 20 KiB, including escaping.
   Slow mode sends `turns:1`. A requested smaller byte target yields to one row for
   progress; the full frame limit always applies.
+- **Agent message facts:** optional `peerChat` maps transcript message IDs to hub records
+  with direction, sender and recipient labels, delivery state and reply flags. The hub
+  includes only records involving the transcript's agent and its machine, and reserves up
+  to 4 KiB for them. It sends excess references in `conv.events` with an empty `events`
+  array and `peerChatMissing`. Fetch those IDs with `chat.get` and a `peer` object containing
+  `m` and `key`. The `chat.page` reply includes the same scoped `peerChat` map.
 - **Partial turns:** bytes take precedence over prompt boundaries. A page can start
   with assistant text or an orphan tool result. `start` is the first included row's
   byte position and `fromStart` is true only at offset zero; `more` means forward

@@ -10,6 +10,38 @@ const open = async (page: Page) => {
   await expect(page.getByTestId("filter-all")).toBeVisible();
 };
 
+test("agent message rows use hub delivery facts and transcript bodies", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states");
+  const log = page.getByTestId("transcript");
+  const row = (body: string) =>
+    log.locator(".step--msg").filter({ hasText: body });
+
+  const sent = row("Read this message");
+  await expect(sent.locator(".chip")).toHaveText("read");
+  await expect(sent.locator(".msg-dir")).toHaveText("→ Actual recipient");
+
+  const reply = row("Transcript reply body");
+  await expect(reply.locator(".msg-dir")).toHaveText("← Actual sender");
+  await expect(reply.locator(".chip")).toHaveText("replied");
+  await reply.click();
+  await expect(reply.locator("..").getByText("Auto-reply")).toHaveCount(0);
+
+  const missing = row("Message without a record");
+  await expect(missing).toBeVisible();
+  await expect(missing.locator(".chip, .msg-dir")).toHaveCount(0);
+
+  const expired = row("Expired transcript body");
+  await expect(expired.locator(".chip")).toHaveText("✕ expired");
+  await expect(expired.locator(".msg-dir")).toHaveText("→ Actual recipient");
+
+  const answered = row("Answered transcript body");
+  await expect(answered.locator(".chip")).toHaveText("replied");
+  await answered.click();
+  await expect(answered.locator("..").getByText("Auto-reply")).toBeVisible();
+});
+
 test("All keeps an expired unread message at the end with Send again", async ({
   page,
 }) => {

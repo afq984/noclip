@@ -42,6 +42,73 @@ type Delivery struct {
 	Cancellable bool   `json:"cancellable"`
 }
 
+type PeerMessage struct {
+	Msg             string `json:"-"`
+	Recipient       string `json:"-"`
+	Dir             string `json:"dir"`
+	From            string `json:"from"`
+	To              string `json:"to"`
+	State           string `json:"state"`
+	Reason          string `json:"reason,omitempty"`
+	AwaitsReply     bool   `json:"awaitsReply,omitempty"`
+	Reply           bool   `json:"reply,omitempty"`
+	AutoReply       bool   `json:"autoReply,omitempty"`
+	Answered        bool   `json:"answered,omitempty"`
+	AnswerAutoReply bool   `json:"answerAutoReply,omitempty"`
+}
+
+// PeerMessages returns delivery facts for transcript references belonging to
+// this agent. A transcript can contain arbitrary references, so check both
+// participants against the machine boundary even for older stored messages.
+func (c *Channel) PeerMessages(ctx context.Context, a hub.AgentRef, ids []string) ([]PeerMessage, error) {
+	if len(ids) == 0 || a.M == "" || a.Term == "" {
+		return nil, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	principal, prefix := Principal(a), agentPrefix(a.M)
+	rows, err := c.store.DB.QueryContext(ctx, `SELECT m.id,m.sender,m.sender_label,d.recipient,d.state,
+		COALESCE(d.reason,''),m.awaits_reply,m.reply_to IS NOT NULL,m.auto_reply,r.id IS NOT NULL,COALESCE(r.auto_reply,0)
+		FROM messages m JOIN deliveries d ON d.msg=m.id
+		LEFT JOIN messages r ON r.id=(
+			SELECT answer.id FROM messages answer JOIN deliveries ad ON ad.msg=answer.id
+			WHERE answer.thread=m.thread AND answer.sender=d.recipient AND answer.reply_to=m.id
+			  AND answer.version=0 AND answer.deleted_at IS NULL AND ad.recipient=m.sender
+			ORDER BY answer.seq LIMIT 1)
+		WHERE m.version=0 AND m.deleted_at IS NULL AND (m.sender=? OR d.recipient=?)
+		  AND m.id IN (SELECT value FROM json_each(?))
+		ORDER BY m.created_at,m.rowid`, principal, principal, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var facts []PeerMessage
+	for rows.Next() {
+		var p PeerMessage
+		var sender string
+		if err := rows.Scan(&p.Msg, &sender, &p.From, &p.Recipient, &p.State, &p.Reason,
+			&p.AwaitsReply, &p.Reply, &p.AutoReply, &p.Answered, &p.AnswerAutoReply); err != nil {
+			return nil, err
+		}
+		if principalPrefix(sender) != prefix || principalPrefix(p.Recipient) != prefix {
+			continue
+		}
+		p.Dir = "in"
+		if sender == principal {
+			p.Dir = "out"
+		}
+		p.From = agentwire.CleanLabel(p.From)
+		if p.From == "" {
+			p.From = agentwire.Clip(strings.TrimPrefix(sender, prefix), 32)
+		}
+		p.Reason = agentwire.Clip(p.Reason, 40)
+		facts = append(facts, p)
+	}
+	return facts, rows.Err()
+}
+
 const selectChat = `SELECT m.id,m.thread,m.seq,m.version,m.sender,t.owner_of,m.sender_label,m.created_at,
 	m.body,COALESCE(m.reply_to,''),m.awaits_reply,m.auto_reply,m.question,m.answer,m.deleted_at IS NOT NULL,
 	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),COALESCE(d.read_conv,''),COALESCE(m.chat_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
