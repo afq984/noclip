@@ -35,6 +35,8 @@ func (s *Server) chatUpload(conn *peerConn, event *agentwire.Event) (bool, *agen
 		if json.Unmarshal(event.Params, &req) != nil || req.Bytes < 0 {
 			return false, agentwire.Refuse("bad_request")
 		}
+		req.Name = redact.Text(req.Name)
+		event.Params, _ = json.Marshal(req)
 		conn.beginUpload = &req
 		return true, nil
 	case "blob.data":

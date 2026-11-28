@@ -10,6 +10,27 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 )
 
+func TestAttachmentNameRedactedBeforeRelay(t *testing.T) {
+	secret := "sk-proj-" + strings.Repeat("p", 32)
+	name := "report-" + secret + ".log"
+	put, _ := json.Marshal(agentwire.BlobPut{Name: name, Bytes: 12, SHA256: strings.Repeat("ab", 32)})
+	event := agentwire.Event{Op: "blob.put", Params: put}
+	var conn peerConn
+	s := new(Server)
+	if relay, err := s.chatUpload(&conn, &event); !relay || err != nil {
+		t.Fatalf("begin: %v, %v", relay, err)
+	}
+	var forwarded agentwire.BlobPut
+	if err := json.Unmarshal(event.Params, &forwarded); err != nil {
+		t.Fatal(err)
+	}
+	if forwarded.Name != "report-sk-p"+strings.Repeat("•", len(secret)-4)+".log" ||
+		conn.beginUpload == nil || *conn.beginUpload != forwarded ||
+		forwarded.Bytes != 12 || forwarded.SHA256 != strings.Repeat("ab", 32) {
+		t.Fatalf("forwarded metadata: %+v", forwarded)
+	}
+}
+
 func TestBMPPrefixStillTakesBoundedTextPath(t *testing.T) {
 	secret := "sk-proj-" + strings.Repeat("p", 48)
 	body := []byte("BM fixture API_KEY=" + secret)
