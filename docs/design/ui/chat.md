@@ -35,24 +35,19 @@ filter row.
   state is visible without opening ⋯.
 
 **A2. One scrollback with a filter: All · Chat · Log (first experiment).**
-- **The transcript is the spine.** There is one stream. Chat elements render at exact slots in it
-  (A2b), never in a second timeline, and no text is copied.
-- **The filter** decides what the stream shows:
-  - **All:** everything, with chat elements in their slots.
-  - **Chat:** the same stream with every non-chat element hidden. The chat elements are messages
-    both ways, tagged replies (A2c), questions and pending cards. Hidden are prompts, prose, tool
-    steps, agent↔agent rows and chat-off rows.
-    - The hub serves it as a chat-only page, so the client never downloads the tool output it
-      would hide (§3, page filter).
-    - Each element's head gains a quiet **Show in context**, which switches to All with that element
-      at the same height.
-    - With chat on, the first transcript page shows only "Loading chat…" until it arrives, in
-      every filter. The Chat top edge reads "Loading earlier messages…" while a `before` page
-      loads, and "Chat with ‹name› turned on 13:58" at the start ("Start of chat" if the time
-      is unknown). In Chat, `chatEarlier:false` or `fromStart` marks the start of history. A
-      missing transcript uses the retained history's own paging state.
-  - **Log:** the raw transcript. A2b and A2c are not applied: `noclip msg` calls show as Bash
-    steps with their output, a tagged reply is plain prose, and pending cards are hidden.
+- **All** merges the transcript with the messages in the hub's owner chat history for this agent.
+  The transcript supplies the order of its own events and the slots for chat elements (A2b).
+  With no readable transcript, All uses the Chat layout.
+- **Chat** pages the hub's owner chat history for this agent using `chat.history`. It includes
+  messages both ways, tagged replies (A2c), questions, delivery states and attachments across
+  the agent's transcript sessions. It includes a “New conversation” divider when a message
+  belongs to a different transcript session.
+  - A message with a known slot has a quiet **Show in context** action that opens All at that slot.
+  - While the first page loads, the edge shows “Loading chat…”. Older pages load through
+    **Load earlier messages**, with “Loading earlier messages…” during the request. The edge
+    reads “Start of chat” when there are no earlier pages.
+- **Log:** the raw transcript. A2b and A2c are not applied: `noclip msg` calls show as Bash
+  steps with their output, a tagged reply is plain prose, and pending cards are hidden.
 - **The filter row:**
   - Shown only while chat is on, and only in the Transcript view (never in Screen).
   - Placement: a tab row pinned between the header and the transcript, 44 px tall (36 under
@@ -73,27 +68,28 @@ filter row.
   - **Pending cards** have no Log counterpart; anchoring on one in Log goes to the bottom.
   - Within 48 px of the bottom, the view stays at the bottom. There is no animation.
 - **Chat off:** no filter row, and nothing changes from the design without chat.
-- **Why this is the experiment:** the owner picked it. It keeps one stream with each message next
-  to the work it refers to, gives a messages-only reading, and gives a raw log that types into the
-  terminal, without a second source of history.
+- **Why this is the experiment:** it keeps messages next to the work they refer to in All, offers a
+  messages-only view in Chat, and keeps a raw log that types into the terminal.
 
-**A2b. Slots: where each chat element sits.** The same text never shows twice.
+**A2b. Slots: where each chat element sits.** Each message renders once. A message at a known
+slot replaces its matching transcript row.
 
 | Element | Slot |
 |---|---|
 | agent → owner (`send`, `ask`) | at its `noclip msg` call, in place of the tool row (`.chat--in`, or the question card) |
 | owner → agent | at the `inbox`/`show`/`wait` call where the agent read it (`.chat--out`); several messages read by one call share the slot, in output order |
 | the agent's reply | an explicit `send`/`reply` to the owner at its call; otherwise the final assistant text of the turn that read the owner's message, tagged as the reply (A2c) |
-| owner messages not yet read | pending cards at the bottom of the stream, after the working row: Sending, Held, Queued, then Delivered (dashed). Each moves into its slot once read. |
+| owner messages without a read position that are still unread | at the bottom, after the working row, with their delivery state and controls (§2.3) |
 | bodies, images and files the transcript only references (piped bodies, `--attach`) | joined from the hub's store by message id; transcript text is never parsed for bodies |
 | agent messages in the same output, and `send`/`reply` to an agent | one **Message** row each (A7); All and Log only |
 | `send --to owner` refused with `chat_off` | a **Message** row with the chip "Chat off" (A8); All and Log only |
 | doorbell text and the SessionStart context | nothing, in every filter |
 | any other refusal or failed CLI call | a normal Bash step |
 
-A chat element breaks a step group in two: steps before it, the element, steps after it. A read
-message whose call hasn't arrived yet stays at the bottom, showing "Read", until the call arrives.
-Both are normally the newest item, so nothing jumps.
+A chat element breaks a step group in two, with steps before and after the element. A recorded
+position or a loaded transcript reference anchors its message. All places the remaining read
+owner messages and agent messages by time between anchors. Placement can change as earlier
+transcript pages load.
 
 **A2c. The reply tag.** When the turn that read an owner message ends without an explicit
 `noclip msg send`/`reply` to the owner after the read, that turn's final assistant text is
@@ -128,9 +124,9 @@ Both are normally the newest item, so nothing jumps.
 
 **A3b. Delivery states** sit on the owner's message: Sending… → ◷ Queued → ✓ Delivered (the
 doorbell rang at the agent's stop, or a wake) → ✓✓ Read ‹time› (the agent pulled it). Held, Not
-sent, Not delivered and Expired cover the failures (§2.3). Until it is read, the message is a
-pending card at the bottom of the stream with a dashed border. When read, it moves to its slot
-(A2b).
+sent, Not delivered and Expired cover the failures (§2.3). Sending, Held, Queued and Delivered
+use a dashed border. A message without a read position remains at the bottom until read. All
+then uses its slot or places it by time (A2b).
 
 **A4. Agent→owner messages** are a bordered card:
 - a head row: the chat icon, **‹name›**, "· to you", and the time;
@@ -337,8 +333,9 @@ With chat off, the composer follows [design.md](design.md) and [Phone UX §5.1](
 | Expired (24 h) | "Expired" | "Not read within 24 hours." + **Send again** | none |
 
 Cancel is offered only while the message is held or queued, never once the doorbell has rung.
-Sending, Held, Queued and Delivered are pending cards at the bottom (A3b); from Read on, the
-message sits in its slot.
+Sending, Held, Queued and Delivered are pending cards at the bottom (A3b). An unread message stays
+there if it expires or otherwise reaches a final delivery state. A read message uses its slot
+when known and time placement between anchors otherwise.
 
 ### 2.4 The agent's question (`.chat--ask`)
 
@@ -402,10 +399,9 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 - `replyTo?`, `awaitsReply`, `autoReply`.
 - `question?: ChatQuestion`.
 - `delivery: { state: "sending" | "held" | "queued" | "delivered" | "read" | "refused" | "failed" | "expired" | "cancelled"; rungAt?; readAt?; reason?: string; cancellable: boolean }`.
-- The slot is derived by the client from the stream: the call whose `ToolResult.channel.msgs`
-  names the message (A2b). A message with no slot in the loaded stream and a delivery state of
-  sending, held, queued or delivered is a **pending card** at the bottom. A read message whose call
-  isn't loaded belongs to older history and is not shown at the bottom.
+- The hub can record a send or read slot. In a loaded transcript a `ToolResult.channel.msgs`
+  reference also locates a message at the associated call (A2b). All uses these anchors to place
+  messages from the same hub history as Chat.
 - **The body must stay readable after `read`** for owner threads. See §7, question 2.
 
 **Attachment:**
@@ -442,17 +438,12 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
   after the read. It re-sends the existing event id with the tag, and the client restyles it in
   place (A2c).
 
-**Page filter** (adds to the transcript page request):
-- `filter: "all" | "chat"`.
-- `"chat"` returns only chat elements:
-  - `noclip msg` calls and results whose channel names the owner, with `command` and output text
-    omitted;
-  - `text` events with `reply`.
-- Every item keeps its event id and position, so anchoring and Show in context map onto the All
-  stream. Cursors work as for `"all"`.
-- Log uses the `"all"` page and turns off A2b and A2c on the client.
-- The machine's coordinator may apply the filter before the page leaves it, so tool output isn't
-  sent at all.
+**Paging**
+- All and Log use transcript pages from the coordinator. All also reads the hub's
+  `chat.history` pages, in the background, to include chat from outside the loaded transcript.
+- Chat reads `chat.history` directly. Show in context uses the transcript key and event ID of a
+  known slot to open the relevant transcript in All.
+- Log renders the transcript's raw events with A2b and A2c turned off.
 
 **Filter memory** (client, per device): `filter[agent] = "all" | "chat" | "log"` in the display
 settings store. It is not synced to the hub.
@@ -846,23 +837,20 @@ This is §1 without the filter row: the stream is always All.
 - It lacks a messages-only reading and a way to type into the terminal without leaving the
   transcript. In exchange it needs no filter state, no chat-only page and no anchoring.
 
-### 6.3 Superseded: filters with a separate Chat source
+### 6.3 Message history in the filter experiment
 
-The first filters mock paged the Chat filter from the hub's message store (`chat.history`), apart
-from transcript pages. §1 replaces it: the Chat filter is the same stream with non-chat elements
-hidden.
-- A second source needed its own anchoring.
-- Show in context had to fetch transcript pages around a message's time.
-- Replies from a turn's final text couldn't appear in it at all.
+Both All and Chat read owner messages, attachments and tagged replies from the hub's
+`chat.history` store. Chat pages that history directly, including when a transcript is unavailable.
+All uses transcript events and recorded positions to merge it with the work. A known slot lets
+**Show in context** open the transcript at the message.
 
 ### 6.4 Complexity against plain mixed (§6.2), and what to watch
 
 | Variant | Complexity | Why |
 |---|---|---|
 | Mixed without a filter (§6.2) | baseline | one renderer with the A2b slots and A2c tag; the store supplies bodies; one composer whose route follows the view |
-| **Single scrollback with filters (§1)** | **moderate** | the same single source and renderer, plus: a filter that hides element kinds (cheap); Log turning A2b and A2c off; a chat-only page variant from the hub or coordinator; nearest-shared-element anchoring within one stream; per-agent filter memory; routing that follows the filter, which needs a test per filter × agent state × chat on/off |
+| **Single scrollback with filters (§1)** | **moderate** | a shared message renderer, chat-history and transcript paging, scroll anchoring by message or event ID, per-agent filter memory, and composer routing by filter |
 | Separate Chat view (§6.1) | moderate | a third view in the view model, URL and shortcuts; a bubble list; chips at the slots; per-view seen tracking for the count; "Show in transcript" may need to fetch the page holding a slot; the desktop column adds a second dock and composer |
-| Filters with a separate source (§6.3) | high | everything in §1 plus a second paging source and cross-source anchoring |
 
 The reply tag (A2c), the pending cards and joining bodies by id are shared by every variant, so
 they don't separate them.
