@@ -132,24 +132,23 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 		}
 		to = Principal(*sender.Managed.By)
 	}
-	if strings.HasPrefix(to, "agent:") && strings.ContainsRune(to, '/') && principalPrefix(to) != agentPrefix(sender.M) {
+	address := agentwire.Address(to)
+	machinePrefix := principalPrefix(address)
+	foreignAddress := machinePrefix != "" && machinePrefix != sender.M+"/"
+	explicit := address != to && machinePrefix != ""
+	if explicit && foreignAddress {
 		return hub.Agent{}, refuse("other_machine")
 	}
 	var found hub.Agent
-	foreignAddress := false
-	for _, a := range agents {
-		p := Principal(ref(a))
-		if to != p && to != agentwire.Address(p) {
-			continue
+	if machinePrefix == sender.M+"/" {
+		for _, a := range agents {
+			if a.M == sender.M && address == a.M+"/"+a.Term {
+				found = a
+				break
+			}
 		}
-		if a.M != sender.M {
-			foreignAddress = true
-			continue
-		}
-		found = a
-		break
 	}
-	if found.Term == "" {
+	if found.Term == "" && !explicit {
 		for _, a := range agents {
 			if a.M != sender.M || to != Label(a) && to != labels[Principal(ref(a))] {
 				continue

@@ -103,6 +103,10 @@ func TestChannelLabelsStayOnTheSenderMachine(t *testing.T) {
 		{"remote-only", "unknown_recipient"},
 		{"agent:remote/other", "other_machine"},
 		{"agent:remote/absent", "other_machine"},
+		{"remote/other", "other_machine"},
+		{"remote/absent", "other_machine"},
+		{"missing/other", "other_machine"},
+		{"local/absent", "unknown_recipient"},
 	} {
 		_, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: tc.target, Body: "remote"})
 		checkCode(t, err, tc.refusal)
@@ -117,6 +121,36 @@ func TestChannelLabelsStayOnTheSenderMachine(t *testing.T) {
 	sent, err = c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: local.Label, Body: "local slash label", AwaitsReply: true})
 	if err != nil || sent.To != "local/t2" {
 		t.Fatalf("local label shared with a remote address: %+v, %v", sent, err)
+	}
+}
+
+func TestWaitResolvesSlashLabelsLikeSend(t *testing.T) {
+	for _, label := range []string{"remote/other", "local/other"} {
+		t.Run(label, func(t *testing.T) {
+			c, _, sender, peer, agents := fixture(t)
+			ctx := t.Context()
+			peer.Label = label
+			peer.PaneLabel = label
+			agents[1] = peer
+			task, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: label, Body: "task"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := c.Send(ctx, peer, agents, Send{CID: hub.ID("", 16), ReplyTo: task.Msg, Body: "answer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := NewService(c, func() []hub.Agent { return agents }, false)
+			params, err := json.Marshal(agentwire.Wait{From: label, Thread: task.Thread, TimeoutMS: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := s.handle(ctx, sender.M, agentwire.Event{Op: "wait", Who: agentwire.Attribution{Term: sender.Term}, Params: params}, "cli")
+			result, ok := out.(waitReply)
+			if err != nil || !ok || len(result.Msgs) != 1 || result.Msgs[0].Msg != reply.Msg {
+				t.Fatalf("wait from %q got %+v, %v", label, out, err)
+			}
+		})
 	}
 }
 

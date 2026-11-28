@@ -521,9 +521,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		if json.Unmarshal(event.Params, &data) != nil || data.TimeoutMS < 0 || data.TimeoutMS > 540000 {
 			break
 		}
-		if strings.Contains(agentwire.Address(data.From), "/") {
-			data.From = "agent:" + agentwire.Address(data.From)
-		} else if data.From != "" && data.From != Owner {
+		if data.From != "" && data.From != Owner {
 			from, err := resolve(agent, data.From, agents, Labels(machine, agents))
 			if err != nil {
 				return nil, err
