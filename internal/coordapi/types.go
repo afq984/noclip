@@ -177,7 +177,17 @@ type Line2 struct {
 	Text string `json:"text"`
 	Src  string `json:"src"`
 }
+type AgentProcess struct {
+	Boot  string `json:"boot"`
+	PID   int    `json:"pid"`
+	Start uint64 `json:"start"`
+}
+
+func (p AgentProcess) Valid() bool { return p.Boot != "" && p.PID > 1 && p.Start != 0 }
+
 type CAgent struct {
+	Process *AgentProcess `json:"process,omitempty"`
+
 	ScreenCheck   string  `json:"screenCheck,omitempty"`
 	ScreenClear   bool    `json:"screenClear,omitempty"`
 	AgyMode       string  `json:"agyMode,omitempty"`

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -68,7 +69,11 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 			return
 		}
 		if err := x.s.Approvals.Set(x.ctx, hub.AgentRef{M: m, Term: term}, x.device, hold); err != nil {
-			x.err(id, publicError(err))
+			if errors.Is(err, state.ErrApprovalProcessUnavailable) {
+				x.reply(id, map[string]string{"t": "err", "code": err.Error(), "msg": "The hub cannot identify the agent's live process."}, 0)
+			} else {
+				x.err(id, publicError(err))
+			}
 			return
 		}
 		x.reply(id, map[string]string{"t": "ok"}, 0)

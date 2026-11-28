@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -28,47 +30,85 @@ func approvalDefaults(ctx context.Context, db interface {
 	return hub.ApprovalDefaults(enabled), rows.Err()
 }
 
-func (r *Registry) observeApprovalSettings(ctx context.Context, a, old hub.Agent) (hub.ApprovalSettings, error) {
-	if r.IgnoreApprovalSettings || !hub.HarnessFor(a.Kind).Caps.Hold {
-		return hub.ApprovalSettings{}, nil
+var ErrApprovalProcessUnavailable = errors.New("approval_process_unavailable")
+
+type approvalQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// A conversation observed on the foreground process can identify that process
+// before the first hook binds it. Without a conversation, accept a saved
+// session only if its boot, PID and start time match the verified foreground.
+func resolveApprovalProcess(ctx context.Context, db approvalQuery, a hub.Agent, expected *coordapi.AgentProcess) (coordapi.AgentProcess, error) {
+	p := a.Process
+	if !p.Valid() || a.CodexMode == "daemon" || expected != nil && p != *expected {
+		return coordapi.AgentProcess{}, nil
 	}
-	var session string
 	if a.Conv != nil {
-		session = a.Conv.Key
+		session, matched := strings.CutPrefix(a.Conv.Key, a.Kind+"/")
+		if matched && session != "" && len(session) <= 256 {
+			return p, nil
+		}
 	}
+	var bound bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_sessions
+		WHERE principal=? AND boot_id=? AND pid=? AND start=? AND session<>'')`,
+		"agent:"+a.M+"/"+a.Term, p.Boot, p.PID, p.Start).Scan(&bound)
+	if err != nil || !bound {
+		return coordapi.AgentProcess{}, err
+	}
+	return p, nil
+}
+
+func approvalSettings(ctx context.Context, db approvalQuery, a hub.Agent, p coordapi.AgentProcess) (hub.ApprovalSettings, error) {
+	verified := p.Valid()
 	var defaultHold bool
 	var override sql.NullBool
-	err := r.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?), (
-		SELECT h.hold FROM approval_holds h JOIN channel_sessions s
-		ON s.principal=? AND s.boot_id=h.boot_id AND s.pid=h.agent_pid AND s.start=h.agent_start
-		WHERE h.machine=? AND h.terminal=? AND
-		(?= ?||'/'||s.session OR substr(?,1,length(?||'/'||s.session)+1)=?||'/'||s.session||'_')
-	)`, a.Kind, "agent:"+a.M+"/"+a.Term, a.M, a.Term, session, a.Kind, session, a.Kind, a.Kind).Scan(&defaultHold, &override)
-	settings := hub.ApprovalSettings{Hold: override.Bool, Overridden: override.Valid}
-	if a.Conv == nil && old.Kind == a.Kind {
-		settings = old.Approvals
-	}
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?), (
+		SELECT hold FROM approval_holds WHERE ? AND machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?
+	)`, a.Kind, verified, a.M, a.Term, p.Boot, p.PID, p.Start).Scan(&defaultHold, &override)
+	settings := hub.ApprovalSettings{Hold: override.Bool, Overridden: override.Valid, ProcessUnavailable: !verified}
 	return settings.WithDefault(defaultHold), err
 }
 
-func (r *Registry) setApprovalSettings(a hub.Agent, settings hub.ApprovalSettings) {
-	if a.Approvals == settings {
-		return
+func (r *Registry) observeApprovalSettings(ctx context.Context, a hub.Agent) (hub.ApprovalSettings, error) {
+	if r.IgnoreApprovalSettings || !hub.HarnessFor(a.Kind).Caps.Hold {
+		return hub.ApprovalSettings{}, nil
 	}
-	a.Approvals = settings
-	r.agents[key(a.M, a.Term)] = a
-	r.publish(Delta{Upsert: []hub.Agent{a}})
+	process, err := resolveApprovalProcess(ctx, r.Store.DB, a, nil)
+	if err != nil {
+		return hub.ApprovalSettings{}, err
+	}
+	return approvalSettings(ctx, r.Store.DB, a, process)
 }
 
-func (r *Registry) SetApprovalSettings(ref hub.AgentRef, kind string, settings hub.ApprovalSettings) {
+func (r *Registry) ApprovalSettingsFor(ctx context.Context, ref hub.AgentRef, kind string, process coordapi.AgentProcess) (hub.ApprovalSettings, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if a, ok := r.agents[key(ref.M, ref.Term)]; ok && a.Kind == kind && !r.IgnoreApprovalSettings {
+	a, ok := r.agents[key(ref.M, ref.Term)]
+	if !ok || a.Stale || !r.ready[ref.M] || a.Kind != kind || !hub.HarnessFor(kind).Caps.Hold || r.IgnoreApprovalSettings {
+		return hub.ApprovalSettings{}, nil
+	}
+	verified, err := resolveApprovalProcess(ctx, r.Store.DB, a, &process)
+	if err != nil || !verified.Valid() {
+		return hub.ApprovalSettings{}, err
+	}
+	settings, err := approvalSettings(ctx, r.Store.DB, a, verified)
+	if err == nil {
 		r.setApprovalSettings(a, settings)
+	}
+	return settings, err
+}
+
+func (r *Registry) setApprovalSettings(a hub.Agent, settings hub.ApprovalSettings) {
+	if a.Approvals != settings {
+		a.Approvals = settings
+		r.agents[key(a.M, a.Term)] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
 	}
 }
 
-func (r *Registry) SetApprovalOverride(ctx context.Context, ref hub.AgentRef, device string, hold *bool) (hub.ApprovalSettings, error) {
+func (r *Registry) SetApprovalOverride(ctx context.Context, ref hub.AgentRef, device string, hold *bool, expected *coordapi.AgentProcess) (hub.ApprovalSettings, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a, ok := r.agents[key(ref.M, ref.Term)]
@@ -78,36 +118,33 @@ func (r *Registry) SetApprovalOverride(ctx context.Context, ref hub.AgentRef, de
 	if !hub.HarnessFor(a.Kind).Caps.Hold || r.IgnoreApprovalSettings {
 		return hub.ApprovalSettings{}, errors.New("approvals_unavailable")
 	}
-	var defaultHold bool
+	var settings hub.ApprovalSettings
 	err := r.Store.Tx(ctx, func(c *sql.Conn) error {
-		if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?)", a.Kind).Scan(&defaultHold); err != nil {
-			return err
-		}
-		if hold == nil {
-			_, err := c.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term)
-			return err
-		}
-		result, err := c.ExecContext(ctx, `INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since,hold)
-			SELECT ?,?,boot_id,pid,start,?,?,? FROM channel_sessions WHERE principal=? AND boot_id<>'' AND pid>0 AND start>0
-			ON CONFLICT(machine,terminal) DO UPDATE SET boot_id=excluded.boot_id,agent_pid=excluded.agent_pid,
-			agent_start=excluded.agent_start,device_id=excluded.device_id,since=excluded.since,hold=excluded.hold`,
-			ref.M, ref.Term, device, time.Now().UnixMilli(), *hold, "agent:"+ref.M+"/"+ref.Term)
+		process, err := resolveApprovalProcess(ctx, c, a, expected)
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return errors.New("not_found")
+		if !process.Valid() {
+			return ErrApprovalProcessUnavailable
 		}
-		return nil
+		if hold == nil {
+			_, err = c.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term)
+		} else {
+			_, err = c.ExecContext(ctx, `INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since,hold)
+				VALUES(?,?,?,?,?,?,?,?)
+				ON CONFLICT(machine,terminal) DO UPDATE SET boot_id=excluded.boot_id,agent_pid=excluded.agent_pid,
+				agent_start=excluded.agent_start,device_id=excluded.device_id,since=excluded.since,hold=excluded.hold`,
+				ref.M, ref.Term, process.Boot, process.PID, process.Start, device, time.Now().UnixMilli(), *hold)
+		}
+		if err != nil {
+			return err
+		}
+		settings, err = approvalSettings(ctx, c, a, process)
+		return err
 	})
 	if err != nil {
 		return hub.ApprovalSettings{}, err
 	}
-	settings := hub.ApprovalSettings{Overridden: hold != nil}
-	if hold != nil {
-		settings.Hold = *hold
-	}
-	settings = settings.WithDefault(defaultHold)
 	r.setApprovalSettings(a, settings)
 	return settings, nil
 }
@@ -133,11 +170,14 @@ func (r *Registry) SetApprovalDefault(ctx context.Context, kind string, hold boo
 	}); err != nil {
 		return err
 	}
-	r.publish(Delta{ApprovalDefaults: defaults})
-	for _, a := range r.agents {
-		if a.Kind == kind {
-			r.setApprovalSettings(a, a.Approvals.WithDefault(hold))
+	delta := Delta{ApprovalDefaults: defaults}
+	for k, a := range r.agents {
+		if settings := a.Approvals.WithDefault(hold); a.Kind == kind && settings != a.Approvals {
+			a.Approvals = settings
+			r.agents[k] = a
+			delta.Upsert = append(delta.Upsert, a)
 		}
 	}
+	r.publish(delta)
 	return nil
 }

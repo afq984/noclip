@@ -283,6 +283,12 @@ func selectAnchor(kind string, procs []herdrsock.Process, read func(int) (proces
 	return oldest, nil
 }
 
+// ForegroundProcess uses the same process selection as hook attribution.
+func ForegroundProcess(kind string, procs []herdrsock.Process) (pid int, start uint64, err error) {
+	p, err := selectAnchor(kind, procs, readProcess)
+	return p.pid, p.start, err
+}
+
 // AgyMode uses the same foreground anchor selection as the socket.
 func AgyMode(procs []herdrsock.Process) string {
 	p, err := selectAnchor("agy", procs, readProcess)

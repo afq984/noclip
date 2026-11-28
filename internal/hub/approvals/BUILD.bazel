@@ -24,6 +24,7 @@ go_test(
     embed = [":approvals"],
     deps = [
         "//internal/agentwire",
+        "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/state",
         "//internal/hub/store",

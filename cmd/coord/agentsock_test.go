@@ -12,6 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testherdr"
 )
@@ -37,6 +38,7 @@ func TestAgentSocketPeer(t *testing.T) {
 
 func TestAgentSocketAttributionInPane(t *testing.T) {
 	m := testherdr.New(t)
+	t.Setenv("HOME", m.Home)
 	t.Setenv("XDG_RUNTIME_DIR", m.Home+"/runtime_dir")
 	path := agentwire.Socket()
 	v := startServer(t, &server{client: m.Client, agentSocket: agentsock.New(m.Client)})
@@ -69,6 +71,20 @@ func TestAgentSocketAttributionInPane(t *testing.T) {
 		return false
 	})
 	m.Report(t, "claude", "working")
+	v.request(t, "agents", "agents.watch", struct{}{})
+	snapshot := v.until(t, func(f proto.Frame) bool { return f.Stream == "agents" })
+	var agents coordapi.AgentsEvent
+	if err := json.Unmarshal(snapshot.Data, &agents); err != nil || len(agents.Agents) != 1 ||
+		agents.Agents[0].Process == nil || !agents.Agents[0].Process.Valid() {
+		t.Fatalf("agent watch did not identify the process before a conversation: %+v, %v", agents, err)
+	}
+	process := *agents.Agents[0].Process
+	v.request(t, "process", "agents.process", coordapi.TerminalParams{Terminal: m.Terminal})
+	processReply := v.until(t, func(f proto.Frame) bool { return f.ID == "process" })
+	var verified coordapi.AgentProcess
+	if err := json.Unmarshal(processReply.Result, &verified); err != nil || verified != process {
+		t.Fatalf("fresh lookup %+v did not match watcher %+v: %v", verified, process, err)
+	}
 	if err = os.WriteFile(ready, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +102,9 @@ func TestAgentSocketAttributionInPane(t *testing.T) {
 		var event agentwire.Event
 		if err = json.Unmarshal(frame.Data, &event); err != nil || event.Who.Term != m.Terminal || !event.Who.Direct || event.Who.Nested || event.Conn == prev {
 			t.Fatal(event, err)
+		}
+		if event.Who.AgentPID != process.PID || event.Who.AgentStart != process.Start {
+			t.Fatalf("hook process %+v differs from watcher %+v", event.Who, process)
 		}
 		prev = event.Conn
 		rid := fmt.Sprintf("reply%d", frame.Seq)

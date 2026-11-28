@@ -229,7 +229,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 		}
 	}
 	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = old.Chat, old.UnreadChat, old.ChatQuestion, old.ChatPending, old.ChatLine
-	a.Approvals, err = r.observeApprovalSettings(ctx, a, old)
+	a.Approvals, err = r.observeApprovalSettings(ctx, a)
 	if err != nil {
 		return err
 	}

@@ -23,7 +23,25 @@ type Service struct {
 	Client   herdrsock.Client
 	Resolver conv.Resolver
 	Checks   <-chan coordapi.AgentScreenCheck
+	Boot     string
 }
+
+func (s Service) Process(ctx context.Context, kind, pane string) *coordapi.AgentProcess {
+	if s.Boot == "" || (kind != "claude" && kind != "codex") {
+		return nil
+	}
+	procs, err := s.Client.ProcessInfo(ctx, pane)
+	if err != nil {
+		return nil
+	}
+	pid, start, err := agentsock.ForegroundProcess(kind, procs)
+	process := coordapi.AgentProcess{Boot: s.Boot, PID: pid, Start: start}
+	if err != nil || !process.Valid() {
+		return nil
+	}
+	return &process
+}
+
 type notice struct {
 	pane       string
 	generation int
@@ -140,7 +158,7 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 			if cwd == "" {
 				cwd = a.CWD
 			}
-			old.agent = coordapi.CAgent{AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, AgyMode: old.agent.AgyMode, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
+			old.agent = coordapi.CAgent{Process: old.agent.Process, AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, AgyMode: old.agent.AgyMode, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
 			if changed {
 				s.discover(ctx, old)
 				s.metadata(ctx, old)
@@ -273,6 +291,12 @@ func (s Service) discover(ctx context.Context, v *tracked) {
 		}
 	}
 	loc := s.Resolver.Primary(ctx, conv.Pane{ID: v.agent.Pane, Agent: v.agent.Agent})
+	v.agent.Process = s.Process(ctx, v.agent.Agent, v.agent.Pane)
+	if loc.PID != 0 && v.agent.Process != nil && v.agent.Process.PID != loc.PID {
+		// Discovery reads the transcript and foreground process separately.
+		// A process change between reads must not associate a stale session.
+		v.agent.Process = nil
+	}
 	if loc.Key != v.loc.Key {
 		v.follow = conv.Follower{}
 		v.agent.Line2 = nil

@@ -216,7 +216,12 @@ export interface Agent extends ChatAgent {
     typedAnswers: boolean;
     holdShowsDialog: boolean;
   };
-  approvals?: { hold: boolean; defaultHold?: boolean; overridden?: boolean };
+  approvals?: {
+    hold: boolean;
+    defaultHold?: boolean;
+    overridden?: boolean;
+    processUnavailable?: boolean;
+  };
   managed?: { by?: { m: string; term: string } };
   m: string;
   term: string;
@@ -499,6 +504,7 @@ export type ErrorCode =
   | "verification_pending"
   | "verification_required"
   | "approvals_unavailable"
+  | "approval_process_unavailable"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict";
 export interface Meta {

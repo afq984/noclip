@@ -516,6 +516,7 @@ func run() error {
 	var web *webHub
 	if !*headless {
 		approvalService = approvals.New(db, registry, cfg.HoldDuration)
+		approvalService.CheckProcess = manager.ApprovalProcess
 		channelService.Approvals = approvalService
 		registry.ExactGone = approvalService.Gone
 		registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }

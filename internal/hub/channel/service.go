@@ -149,17 +149,22 @@ func (s *Service) agents() []hub.Agent {
 	return agents
 }
 
-func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent, []hub.Agent, agentwire.Identity) {
-	kind := who.Kind
+func attributedKind(kind string) string {
 	if kind == "" {
-		kind = "claude"
+		return "claude"
 	}
+	return kind
+}
+
+func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent, []hub.Agent, agentwire.Identity) {
+	kind := attributedKind(who.Kind)
 	a := hub.Agent{M: machine, Term: who.Term, Kind: kind, Label: who.Label, AgentName: who.AgentName, AgyMode: who.AgyMode}
 	agents := s.agents()
 	found := false
 	for i, other := range agents {
 		if ref(other) == ref(a) {
 			a.Managed, a.Conv, a.CodexMode = other.Managed, other.Conv, other.CodexMode
+			a.Process = other.Process
 			if a.AgentName == "" {
 				a.AgentName = other.AgentName
 			}
@@ -232,6 +237,7 @@ func (s *Service) Serve(ctx context.Context, machine string, coordinator Coordin
 		if json.Unmarshal(raw, &event) != nil {
 			return errors.New("invalid agent socket event")
 		}
+		event.Who.Kind = attributedKind(event.Who.Kind)
 		if event.Type == "closed" {
 			if c := clients[event.Conn]; c != nil {
 				c.stop()
@@ -358,10 +364,7 @@ func clientKind(event agentwire.Event, hello *agentwire.Hello) string {
 	case "cli", "wake", "mcp":
 		return hello.Client
 	case "hook":
-		kind := event.Who.Kind
-		if kind == "" {
-			kind = "claude"
-		}
+		kind := attributedKind(event.Who.Kind)
 		if hello.Version == 1 && kind == "claude" || hello.Version == 2 && hello.Agent == kind {
 			return hello.Client
 		}
@@ -430,7 +433,6 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 			if session == nil {
 				return nil, refuse("session_mismatch")
 			}
-			s.Approvals.Refresh(ctx, ref(agent), s.route(ctx).bootID, event.Who)
 			return open, nil
 		}
 		if event.Op == "ask.ack" && s.Approvals != nil {
@@ -798,7 +800,12 @@ func (s *Service) sessionLocked(ctx context.Context, agent hub.Agent, who agentw
 	}
 	if !bind {
 		if old != nil && old.id != "" && (sameProcess || agent.Kind != "agy" || !allowUnbound) {
-			return nil, nil
+			foreground := coordapi.AgentProcess{Boot: s.route(ctx).bootID, PID: who.AgentPID, Start: who.AgentStart}
+			if sameProcess || !foreground.Valid() || foreground != agent.Process {
+				return nil, nil
+			}
+			// A replacement process can appear in the same terminal during a
+			// disconnect. Continue to validate its session against the watch.
 		}
 		var saved string
 		err := sql.ErrNoRows
@@ -988,6 +995,7 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	if !agy && s.Approvals != nil {
 		switch hook.Event {
 		case "SessionStart":
+			who.Kind = agent.Kind
 			s.Approvals.Refresh(ctx, ref(agent), s.route(ctx).bootID, who)
 		case "Stop":
 			s.Approvals.Stop(ref(agent), hook.Input.SessionID)

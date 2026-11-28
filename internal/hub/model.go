@@ -32,14 +32,15 @@ type AskHold struct {
 	Until int64 `json:"until"`
 }
 type ApprovalSettings struct {
-	Hold        bool `json:"hold"`
-	DefaultHold bool `json:"defaultHold,omitempty"`
-	Overridden  bool `json:"overridden,omitempty"`
+	ProcessUnavailable bool `json:"processUnavailable,omitempty"`
+	Hold               bool `json:"hold"`
+	DefaultHold        bool `json:"defaultHold,omitempty"`
+	Overridden         bool `json:"overridden,omitempty"`
 }
 
 func (a ApprovalSettings) WithDefault(hold bool) ApprovalSettings {
 	a.DefaultHold = hold
-	if !a.Overridden {
+	if !a.Overridden && !a.ProcessUnavailable {
 		a.Hold = hold
 	}
 	return a
@@ -180,6 +181,8 @@ type ChatQuestion struct {
 	At   int64  `json:"at"`
 }
 type Agent struct {
+	Process coordapi.AgentProcess `json:"-"`
+
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
 	Approvals     ApprovalSettings `json:"approvals"`

@@ -14,6 +14,12 @@ test("Settings shows available Hold defaults in order and disables them offline"
     "Devices",
   ]);
   const rows = settings.getByRole("checkbox", { name: /^Hold .+ approvals$/ });
+  await expect(
+    settings.getByText(
+      "Held command approvals wait up to 10 minutes for your devices. An agent's own switch, in its ⋯ sheet, overrides this.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toHaveAccessibleName("Hold Claude approvals");
   await expect(rows.nth(1)).toHaveAccessibleName("Hold Codex approvals");
@@ -37,6 +43,23 @@ test("Settings shows available Hold defaults in order and disables them offline"
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(claude).toBeDisabled();
   await expect(codex).toBeDisabled();
+});
+
+test("an override of an off default stays visible offline and cannot be cleared", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/permission?mock=1");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const hold = page.getByTestId("hold-switch");
+  const clear = page.getByTestId("hold-default");
+  await hold.click();
+  await expect(hold).toHaveAttribute("aria-checked", "true");
+  await expect(hold).toContainText("Overrides the Claude default (off).");
+  await expect(clear).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(hold).toHaveAttribute("aria-disabled", "true");
+  await expect(hold).toContainText("Overrides the Claude default (off).");
+  await expect(clear).toBeDisabled();
 });
 
 test("the agent switch shows its override and can return to the default", async ({

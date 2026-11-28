@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -32,9 +33,11 @@ func (r *testRegistry) ExactState(_ hub.AgentRef, id, state, _, _ string) {
 	r.states <- observedState{id, state}
 }
 
-func (*testRegistry) SetApprovalSettings(hub.AgentRef, string, hub.ApprovalSettings) {}
+func (*testRegistry) ApprovalSettingsFor(context.Context, hub.AgentRef, string, coordapi.AgentProcess) (hub.ApprovalSettings, error) {
+	return hub.ApprovalSettings{}, nil
+}
 
-func (*testRegistry) SetApprovalOverride(context.Context, hub.AgentRef, string, *bool) (hub.ApprovalSettings, error) {
+func (*testRegistry) SetApprovalOverride(context.Context, hub.AgentRef, string, *bool, *coordapi.AgentProcess) (hub.ApprovalSettings, error) {
 	return hub.ApprovalSettings{}, nil
 }
 
@@ -93,7 +96,8 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := func(term, kind string) hub.Agent {
-		return hub.Agent{M: "local", Term: term, Kind: kind, Status: "idle", Conv: &hub.Conv{Key: kind + "/session", Liveness: "live"}}
+		return hub.Agent{M: "local", Term: term, Kind: kind, Status: "idle", Conv: &hub.Conv{Key: kind + "/session", Liveness: "live"},
+			Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}
 	}
 	inherited, pinned, codex := agent("inherited", "claude"), agent("pinned", "claude"), agent("codex", "codex")
 	r.Machine(hub.Machine{M: "local", State: "up"})
@@ -117,8 +121,16 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 		}
 	}
 	check(inherited, false, false, false)
+	before := r.Catchup("", 0)[0].(state.Snapshot)
 	if err := s.SetDefault(ctx, "claude", true); err != nil {
 		t.Fatal(err)
+	}
+	deltas := r.Catchup(before.Epoch, before.V)
+	if len(deltas) != 1 {
+		t.Fatalf("default change published %d deltas, want one", len(deltas))
+	}
+	if delta := deltas[0].(state.Delta); len(delta.ApprovalDefaults) != 2 || len(delta.Upsert) != 2 {
+		t.Fatalf("default and affected agents must publish together: %+v", delta)
 	}
 	check(inherited, true, true, false)
 	check(codex, false, false, false)
@@ -127,8 +139,9 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(inherited, false, true, true)
-	if settings, err := s.settings(ctx, ref(inherited), "boot", who); err != nil || settings.Hold {
-		t.Fatalf("explicit off must beat the default on: %+v %v", settings, err)
+	open := agentwire.AskOpen{SessionID: "session", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+	if mode, _, err := s.Open(ctx, ref(inherited), "boot", who, open, 10, nil); err != nil || mode.Mode != "observe" {
+		t.Fatalf("explicit off must beat the default on: %+v %v", mode, err)
 	}
 	if err := s.Set(ctx, ref(inherited), "phone", nil); err != nil {
 		t.Fatal(err)
@@ -144,7 +157,6 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 	if err := s.Set(ctx, ref(pinned), "phone", &on); err != nil {
 		t.Fatal(err)
 	}
-	open := agentwire.AskOpen{SessionID: "session", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
 	released := make(chan uint64, 2)
 	write := func(_ context.Context, frame agentwire.Relay) error {
 		if frame.Frame.Push == "release" {
@@ -181,11 +193,216 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 	if err := s.Set(ctx, ref(inherited), "phone", &on); err != nil {
 		t.Fatal(err)
 	}
-	who.AgentStart++
-	s.Refresh(ctx, ref(inherited), "boot", who)
+	inherited.Process.Start++
+	if err := r.Observe(ctx, inherited); err != nil {
+		t.Fatal(err)
+	}
 	check(inherited, false, false, false)
 	if err := s.SetDefault(ctx, "agy", true); err == nil {
 		t.Fatal("a harness without the Hold capability accepted a default")
+	}
+}
+
+func TestUnverifiedApprovalProcessCannotHoldOrOverride(t *testing.T) {
+	for _, staleBinding := range []bool{false, true} {
+		name := "no binding"
+		if staleBinding {
+			name = "old session binding"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			r := state.New(db)
+			s := New(db, r, time.Minute)
+			if _, err := db.DB.Exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+				VALUES('phone','Phone',X'00',X'00',1,1)`); err != nil {
+				t.Fatal(err)
+			}
+			if staleBinding {
+				if _, err := db.DB.Exec("INSERT INTO channel_sessions VALUES('agent:local/pane','boot',100,1,'old')"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ref := hub.AgentRef{M: "local", Term: "pane"}
+			r.Machine(hub.Machine{M: ref.M, State: "up"})
+			a := hub.Agent{Term: ref.Term, Kind: "claude", Status: "idle", Conv: &hub.Conv{Key: "claude/new", Liveness: "live"}}
+			if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetDefault(ctx, "claude", true); err != nil {
+				t.Fatal(err)
+			}
+			off := false
+			if err := s.Set(ctx, ref, "phone", &off); err == nil || err.Error() != "approval_process_unavailable" {
+				t.Errorf("cannot verify live process: override returned %v", err)
+			}
+			who := agentwire.Attribution{Kind: "claude", AgentPID: 200, AgentStart: 2}
+			open := agentwire.AskOpen{SessionID: "new", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+			if mode, _, err := s.Open(ctx, ref, "boot", who, open, 1, nil); err != nil || mode.Mode != "observe" {
+				t.Errorf("an unverifiable process was held by default: %+v %v", mode, err)
+			}
+			got, _, _ := r.Get(ref.M, ref.Term)
+			if got.Approvals.Hold || got.Approvals.Overridden {
+				t.Errorf("projection retained an unverifiable Hold choice: %+v", got.Approvals)
+			}
+		})
+	}
+}
+
+func TestOverrideUsesForegroundAcrossReconnect(t *testing.T) {
+	for _, staleBinding := range []bool{false, true} {
+		name := "no binding"
+		if staleBinding {
+			name = "stale binding"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			r := state.New(db)
+			s := New(db, r, time.Minute)
+			if _, err := db.DB.Exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+				VALUES('phone','Phone',X'00',X'00',1,1)`); err != nil {
+				t.Fatal(err)
+			}
+			ref := hub.AgentRef{M: "local", Term: "pane"}
+			old := coordapi.AgentProcess{Boot: "boot", PID: 100, Start: 1}
+			a := hub.Agent{M: ref.M, Term: ref.Term, Kind: "claude", Status: "idle", Process: old, Conv: &hub.Conv{Key: "claude/old", Liveness: "live"}}
+			if staleBinding {
+				if _, err := db.DB.Exec("INSERT INTO channel_sessions VALUES('agent:local/pane','boot',100,1,'old')"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.Machine(hub.Machine{M: ref.M, State: "up"})
+			if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetDefault(ctx, "claude", true); err != nil {
+				t.Fatal(err)
+			}
+			r.Machine(hub.Machine{M: ref.M, State: "down"})
+			s.LinkLost(ref.M)
+			a.Process = coordapi.AgentProcess{Boot: "boot", PID: 200, Start: 2}
+			a.Conv = &hub.Conv{Key: "claude/new", Liveness: "live"}
+			r.Machine(hub.Machine{M: ref.M, State: "up"})
+			if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _, _ := r.Get(ref.M, ref.Term); !got.Approvals.Hold || got.Approvals.Overridden {
+				t.Fatalf("new process did not inherit default on: %+v", got.Approvals)
+			}
+			fresh := old
+			s.CheckProcess = func(context.Context, hub.AgentRef) (coordapi.AgentProcess, error) { return fresh, nil }
+			off := false
+			if err := s.Set(ctx, ref, "phone", &off); !errors.Is(err, state.ErrApprovalProcessUnavailable) {
+				t.Fatalf("mismatched fresh observation accepted: %v", err)
+			}
+			fresh = a.Process
+			if err := s.Set(ctx, ref, "phone", &off); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Observe(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			want := hub.ApprovalSettings{DefaultHold: true, Overridden: true}
+			if got, _, _ := r.Get(ref.M, ref.Term); got.Approvals != want {
+				t.Fatalf("reconnect snapshot lost the live override: %+v", got.Approvals)
+			}
+			who := agentwire.Attribution{Kind: "claude", AgentPID: 200, AgentStart: 2}
+			open := agentwire.AskOpen{SessionID: "new", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+			if mode, _, err := s.Open(ctx, ref, "boot", who, open, 1, nil); err != nil || mode.Mode != "observe" {
+				t.Fatalf("live off override did not beat default on: %+v %v", mode, err)
+			}
+			if _, err := db.DB.Exec(`INSERT OR REPLACE INTO channel_sessions VALUES('agent:local/pane','boot',200,2,'new')`); err != nil {
+				t.Fatal(err)
+			}
+			restarted := state.New(db)
+			a.Conv = nil
+			if err := restarted.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _, _ := restarted.Get(ref.M, ref.Term); got.Approvals != want {
+				t.Fatalf("restart hid the override before a conversation: %+v", got.Approvals)
+			}
+		})
+	}
+}
+
+func TestDefaultOffSpareQuestionAndDecidingTool(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ctx := t.Context()
+	r := state.New(db)
+	s := New(db, r, time.Minute)
+	process := coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}
+	tool := hub.Agent{Term: "pane", Kind: "claude", Status: "idle", Process: process, Conv: &hub.Conv{Key: "claude/s"}}
+	question := tool
+	question.Term = "question"
+	pending := tool
+	pending.Term = "pending"
+	if err := r.Snapshot(ctx, "local", []hub.Agent{tool, question, pending}); err != nil {
+		t.Fatal(err)
+	}
+	questionSendRow(t, s)
+	if err := s.SetDefault(ctx, "claude", true); err != nil {
+		t.Fatal(err)
+	}
+	who := agentwire.Attribution{Kind: "claude", AgentPID: process.PID, AgentStart: process.Start}
+	released := make(chan uint64, 3)
+	write := func(_ context.Context, relay agentwire.Relay) error {
+		if relay.Frame.Push == "release" {
+			released <- relay.Conn
+		}
+		return nil
+	}
+	open := agentwire.AskOpen{SessionID: "s", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+	toolRef := hub.AgentRef{M: "local", Term: tool.Term}
+	toolMode, start, err := s.Open(ctx, toolRef, process.Boot, who, open, 1, write)
+	if err != nil || toolMode.Mode != "hold" {
+		t.Fatalf("tool hold: %+v %v", toolMode, err)
+	}
+	start(true)
+	if result, h := s.pushDecision(ctx, toolRef, toolMode.Ask, "phone", "Yes", 1,
+		agentwire.Decision{InputSHA: open.InputSHA, Behavior: "allow"}); h == nil {
+		t.Fatalf("decision did not reach the relay: %+v", result)
+	}
+	pendingRef := hub.AgentRef{M: "local", Term: pending.Term}
+	pendingMode, start, err := s.Open(ctx, pendingRef, process.Boot, who, open, 2, write)
+	if err != nil || pendingMode.Mode != "hold" {
+		t.Fatalf("pending tool hold: %+v %v", pendingMode, err)
+	}
+	start(true)
+	off := false
+	if err := s.Set(ctx, pendingRef, "phone", &off); err != nil || len(released) != 1 || <-released != 2 {
+		t.Fatalf("agent off failed to release its inherited tool hold: %v", err)
+	}
+	open.Tool = agentwire.Tool{Name: "AskUserQuestion", Kind: "question"}
+	questionMode, start, err := s.Open(ctx, hub.AgentRef{M: "local", Term: question.Term}, process.Boot, who, open, 3, write)
+	if err != nil || questionMode.Mode != "hold" {
+		t.Fatalf("question hold: %+v %v", questionMode, err)
+	}
+	start(true)
+	if err := s.SetDefault(ctx, "claude", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(released) != 0 {
+		t.Fatal("turning the default off released a question or deciding tool")
+	}
+	if err := s.Ack(toolRef, 1); err != nil {
+		t.Fatalf("deciding tool lost its hold: %v", err)
+	}
+	if err := s.Release(questionMode.Ask); err != nil {
+		t.Fatalf("question lost its hold: %v", err)
 	}
 }
 

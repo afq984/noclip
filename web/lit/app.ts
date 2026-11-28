@@ -38,7 +38,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor holdBusy = false;
-  @state() accessor holdFailed = false;
+  @state() accessor holdFailed = "";
   @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
@@ -170,7 +170,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.composerFocused = false;
       this.feedbackPlaceholder = false;
       this.holdBusy = false;
-      this.holdFailed = false;
+      this.holdFailed = "";
     }
     if (this.hub.view !== "screen") {
       this.dock = "";
@@ -637,13 +637,14 @@ export class HubApp extends SignalWatcher(LitElement) {
     const agent = model.agent;
     if (
       !agent?.capabilities?.hold ||
+      agent.approvals?.processUnavailable ||
       !model.online ||
       agent.stale ||
       this.holdBusy
     )
       return;
     this.holdBusy = true;
-    this.holdFailed = false;
+    this.holdFailed = "";
     const entryVersion = model.entryVersion;
     const result = await model.askRequest({
       t: "approvals.set",
@@ -654,7 +655,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     });
     if (model.entryVersion !== entryVersion) return;
     this.holdBusy = false;
-    this.holdFailed = result?.t !== "ok";
+    this.holdFailed =
+      result?.t === "err" && result.code === "approval_process_unavailable"
+        ? "Agent process unavailable"
+        : result?.t === "ok"
+          ? ""
+          : "Failed";
   }
   private sheets() {
     const m = this.hub;
@@ -741,7 +747,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                           data-testid="hold-switch"
                           aria-checked=${!!m.agent.approvals?.hold}
                           aria-busy=${this.holdBusy}
-                          aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
+                          aria-disabled=${!m.online || m.agent.stale || m.agent.approvals?.processUnavailable || this.holdBusy}
                           @click=${() => void this.setHold()}
                         >
                           <span class="label">Hold approvals for noclip</span
@@ -751,14 +757,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                             minutes for your
                             devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}${m.agent.approvals?.overridden ? html`<br />Overrides the ${m.agent.harnessName ?? "agent"} default (${m.agent.approvals.defaultHold ? "on" : "off"}).` : nothing}</span
                           >
-                          ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}</button
+                          ${this.holdFailed || m.agent.approvals?.processUnavailable ? html`<span class="switch-status switch-status--danger" role="status">${this.holdFailed || "Agent process unavailable"}</span>` : nothing}</button
                         >${
                           m.agent.approvals?.overridden
                             ? html`<button
                                 type="button"
                                 class="btn btn-quiet"
                                 data-testid="hold-default"
-                                ?disabled=${!m.online || m.agent.stale || this.holdBusy}
+                                ?disabled=${!m.online || m.agent.stale || m.agent.approvals.processUnavailable || this.holdBusy}
                                 @click=${() => void this.setHold(true)}
                               >
                                 Use the default

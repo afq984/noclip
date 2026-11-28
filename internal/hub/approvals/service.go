@@ -3,7 +3,6 @@ package approvals
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"sync"
 	"time"
@@ -24,17 +23,18 @@ const questionHold = time.Hour - 5*time.Second
 type Registry interface {
 	OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error)
 	ExactState(hub.AgentRef, string, string, string, string)
-	SetApprovalSettings(hub.AgentRef, string, hub.ApprovalSettings)
-	SetApprovalOverride(context.Context, hub.AgentRef, string, *bool) (hub.ApprovalSettings, error)
+	ApprovalSettingsFor(context.Context, hub.AgentRef, string, coordapi.AgentProcess) (hub.ApprovalSettings, error)
+	SetApprovalOverride(context.Context, hub.AgentRef, string, *bool, *coordapi.AgentProcess) (hub.ApprovalSettings, error)
 	SetApprovalDefault(context.Context, string, bool) error
 }
 
 type Service struct {
-	store    *store.Store
-	registry Registry
-	duration time.Duration
-	mu       sync.Mutex
-	held     map[string]*held
+	CheckProcess func(context.Context, hub.AgentRef) (coordapi.AgentProcess, error)
+	store        *store.Store
+	registry     Registry
+	duration     time.Duration
+	mu           sync.Mutex
+	held         map[string]*held
 }
 
 type WriteFrame func(context.Context, agentwire.Relay) error
@@ -67,34 +67,25 @@ func New(db *store.Store, registry Registry, duration time.Duration) *Service {
 }
 
 func (s *Service) settings(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) (hub.ApprovalSettings, error) {
-	if !hub.HarnessFor(who.Kind).Caps.Hold {
-		return hub.ApprovalSettings{}, nil
-	}
-	var defaultHold bool
-	var override sql.NullBool
-	err := s.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?), (
-		SELECT hold FROM approval_holds WHERE machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?
-	)`, who.Kind, ref.M, ref.Term, boot, who.AgentPID, who.AgentStart).Scan(&defaultHold, &override)
-	settings := hub.ApprovalSettings{Hold: override.Bool, Overridden: override.Valid}
-	return settings.WithDefault(defaultHold), err
+	process := coordapi.AgentProcess{Boot: boot, PID: who.AgentPID, Start: who.AgentStart}
+	return s.registry.ApprovalSettingsFor(ctx, ref, who.Kind, process)
 }
 
 func (s *Service) Refresh(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) {
-	if boot == "" || who.AgentPID <= 0 || who.AgentStart == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, _ = s.store.DB.ExecContext(ctx, `DELETE FROM approval_holds WHERE machine=? AND terminal=?
-		AND (boot_id<>? OR agent_pid<>? OR agent_start<>?)`, ref.M, ref.Term, boot, who.AgentPID, who.AgentStart)
-	if settings, err := s.settings(ctx, ref, boot, who); err == nil {
-		s.registry.SetApprovalSettings(ref, who.Kind, settings)
-	}
+	_, _ = s.settings(ctx, ref, boot, who)
 }
 
 func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold *bool) error {
+	var expected *coordapi.AgentProcess
+	if s.CheckProcess != nil {
+		process, err := s.CheckProcess(ctx, ref)
+		if err != nil {
+			process = coordapi.AgentProcess{}
+		}
+		expected = &process
+	}
 	s.mu.Lock()
-	settings, err := s.registry.SetApprovalOverride(ctx, ref, device, hold)
+	settings, err := s.registry.SetApprovalOverride(ctx, ref, device, hold, expected)
 	var releases []*held
 	if err == nil && !settings.Hold {
 		releases = s.releaseToolHolds(func(h *held) bool { return h.ref == ref })

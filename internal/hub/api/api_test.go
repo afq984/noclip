@@ -52,7 +52,8 @@ func newAPI(t *testing.T) *apiFixture {
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
-	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle", Conv: &hub.Conv{Key: "claude/session"}}})
+	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle",
+		Conv: &hub.Conv{Key: "claude/session"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}})
 	return &apiFixture{s, server, device, key, fake}
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
@@ -278,6 +279,43 @@ func TestApprovalDefaultsWire(t *testing.T) {
 	agents := get[[]hub.Agent](snapshot, "agents")
 	if len(next) != 2 || !next[0].Hold || len(agents) != 1 || !agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
 		t.Fatalf("reconnecting device did not see the default: %+v %+v", next, agents)
+	}
+	for _, tc := range []struct {
+		id   string
+		hold any
+		want hub.ApprovalSettings
+	}{
+		{"off", false, hub.ApprovalSettings{DefaultHold: true, Overridden: true}},
+		{"clear", nil, hub.ApprovalSettings{Hold: true, DefaultHold: true}},
+	} {
+		send(t, c, map[string]any{"t": "approvals.set", "id": tc.id, "m": "local", "term": "t1", "hold": tc.hold})
+		updated := false
+		for {
+			reply := read(t, c2)
+			for _, agent := range get[[]hub.Agent](reply, "upsert") {
+				if agent.Term == "t1" && agent.Approvals == tc.want {
+					updated = true
+				}
+			}
+			if updated {
+				break
+			}
+		}
+		if reply := until(t, c, "ok"); get[string](reply, "re") != tc.id {
+			t.Fatalf("unexpected override reply: %v", reply)
+		}
+	}
+	for _, req := range []map[string]any{
+		{"id": "missing-kind", "hold": true},
+		{"id": "missing-hold", "kind": "claude"},
+		{"id": "null-hold", "kind": "claude", "hold": nil},
+		{"id": "string-hold", "kind": "claude", "hold": "true"},
+	} {
+		req["t"] = "approvals.default.set"
+		send(t, c, req)
+		if reply := until(t, c, "err"); get[string](reply, "re") != req["id"] || get[string](reply, "code") != "bad_request" {
+			t.Fatalf("unexpected malformed default reply: %v", reply)
+		}
 	}
 }
 

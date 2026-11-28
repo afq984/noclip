@@ -584,6 +584,7 @@ export class MockHub {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
         if (!a || a.stale) { err("not_found"); break; }
         if (!a.capabilities?.hold) { err("approvals_unavailable"); break; }
+        if (a.approvals?.processUnavailable) { err("approval_process_unavailable"); break; }
         const defaultHold = this.approvalDefaults.find((d) => d.kind === a.kind)?.hold ?? false;
         a.approvals = { hold: q.hold ?? defaultHold, defaultHold, overridden: q.hold !== null };
         this.delta(a);
@@ -598,7 +599,8 @@ export class MockHub {
         for (const a of changed) {
           const overridden = a.approvals?.overridden ?? false;
           a.approvals = {
-            defaultHold: q.hold, overridden, hold: overridden ? !!a.approvals?.hold : q.hold,
+            ...a.approvals, defaultHold: q.hold, overridden,
+            hold: overridden ? !!a.approvals?.hold : q.hold && !a.approvals?.processUnavailable,
           };
         }
         this.agentDelta({ upsert: changed, approvalDefaults: this.approvalDefaults });

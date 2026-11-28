@@ -414,6 +414,9 @@ and include only harnesses that support Hold. A paired device sets one with
 setting, `defaultHold` is the harness default and `overridden` marks a process override.
 Omitted flags are false. `approvals.set{id,m,term,hold}` takes a boolean to set
 an override or `null` to follow the default. Both mutations reply `ok{re}`.
+An agent whose live process cannot be identified has `approvals.processUnavailable`
+and an effective Hold of false. An override request for that process returns
+`approval_process_unavailable`.
 
 **Ended holds.** A screen fallback issues a new screen-bound Ask with `state:"fallback"`
 and its previous held ID in `prev`. `fallbackCause:"interrupted"` means the hook closed
@@ -1100,7 +1103,7 @@ parameters and results in `internal/coordapi`.
 |---|---|---|
 | `hello`, `cancel` | ✓ | `hello` extended |
 | `herdr.call`, `herdr.watch`, `file.tail` | ✓ | **only with `--debug`**, which the hub passes only in tests; otherwise `forbidden`. They leak unredacted text and can mutate. |
-| `agents.watch`, `agents.check_screen` | — | §5.3 |
+| `agents.watch`, `agents.check_screen`, `agents.process` | — | §5.3 |
 | `screen.read`, `screen.watch` | — | §5.4 |
 | `input.send`, `input.verify` | — | §5.5 |
 | `transcript.open` | — | `te §4.4`, but takes `{terminal?, agent?, key?, parent?}`: `terminal` is resolved to a pane for discovery. The hub passes `terminal` when `Agent.conv.key == key`, else just `key` (an ended sighting). |
@@ -1149,6 +1152,10 @@ CAgent = {"terminal":"t7","pane":"w1:p3","agent":"claude","label":"api-refactor"
 - **Discovery** (`te §3.6`, `pane.process_info`) runs when an agent appears, on every status change,
   and every 5 s. It fills `conv`. A new key is just a changed `conv.key`, which the hub treats as a
   move.
+- The watch can also carry `process{boot,pid,start}`, even before `conv` is available. This
+  identifies the foreground process using the same selection as hook attribution.
+  `agents.process{terminal}` reads that identity again before the hub writes an override.
+  The hub compares the result with the watch and applies overrides only to that process.
 - **`line2`** is the newest `call` title while working, else the first line of the newest `text`.
   It is read on status change, and every 2 s while working if the file grew. It is redacted and cut
   to 120 characters.

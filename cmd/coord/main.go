@@ -110,6 +110,10 @@ func main() {
 	}
 }
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+func agentBoot() string {
+	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(boot))
+}
 func wireError(err error) *proto.Error {
 	var e *proto.Error
 	if errors.As(err, &e) {
@@ -219,8 +223,7 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			status["error"] = e.Error()
 		}
 		launcher, _ := filepath.Abs(agentwire.Launcher())
-		boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-		reply(coordapi.Hello{AgentSock: 2, Launcher: launcher, AgentBoot: strings.TrimSpace(string(boot)), BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, RV: redact.Version, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
+		reply(coordapi.Hello{AgentSock: 2, Launcher: launcher, AgentBoot: agentBoot(), BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, RV: redact.Version, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
 		return
 	case "screen.read":
 		var p coordapi.TerminalParams
@@ -272,7 +275,20 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		reply(struct{}{}, err)
 		return
 	case "agents.watch":
-		err = (agentswatch.Service{Client: s.client, Resolver: s.transcriptResolver(), Checks: s.screenChecks}).Watch(ctx, send)
+		err = (agentswatch.Service{Client: s.client, Resolver: s.transcriptResolver(), Checks: s.screenChecks, Boot: agentBoot()}).Watch(ctx, send)
+	case "agents.process":
+		var p coordapi.TerminalParams
+		if err = json.Unmarshal(req.Params, &p); err != nil {
+			reply(nil, err)
+			return
+		}
+		a, err := s.client.Resolve(ctx, p.Terminal)
+		if err != nil {
+			reply(nil, err)
+			return
+		}
+		reply((agentswatch.Service{Client: s.client, Boot: agentBoot()}).Process(ctx, a.Agent, a.Pane), nil)
+		return
 	case "agents.check_screen":
 		var check coordapi.AgentScreenCheck
 		if err = json.Unmarshal(req.Params, &check); err != nil || check.Terminal == "" || check.ID == "" {

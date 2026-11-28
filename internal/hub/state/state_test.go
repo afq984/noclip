@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -358,14 +359,17 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	ref := hub.AgentRef{M: "local", Term: "t"}
 	r.Machine(hub.Machine{M: ref.M, State: "up"})
 	a := hub.Agent{M: ref.M, Term: ref.Term, Kind: "claude", Status: "working",
-		Line2: json.RawMessage(`{"src":"step","text":"running"}`)}
+		Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40},
+		Line2:   json.RawMessage(`{"src":"step","text":"running"}`)}
 	if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
 		t.Fatal(err)
 	}
 	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, nil, "new preview")
 	baseline := r.Catchup("", 0)[0].(state.Snapshot).V
 	r.Answered(ref.M, ref.Term, "dialog", "Phone", "Yes")
-	r.SetApprovalSettings(ref, a.Kind, hub.ApprovalSettings{Hold: true, Overridden: true})
+	if err := r.SetApprovalDefault(ctx, a.Kind, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Manage(ctx, ref, true, nil); err != nil {
 		t.Fatal(err)
 	}

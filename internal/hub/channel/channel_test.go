@@ -14,7 +14,10 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/approvals"
+	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/redact"
 )
@@ -958,6 +961,96 @@ func TestHeadlessHookObservesDespitePersistedHold(t *testing.T) {
 				t.Fatalf("headless response: %+v %v", got, err)
 			}
 		})
+	}
+}
+
+type testAgentEvents chan json.RawMessage
+
+func (e testAgentEvents) Recv(ctx context.Context) (json.RawMessage, error) {
+	select {
+	case event := <-e:
+		return event, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (testAgentEvents) Close() {}
+
+type testAgentSocket struct {
+	events testAgentEvents
+	frames chan agentwire.Relay
+}
+
+func (s testAgentSocket) AgentSocketEvents(context.Context) (hub.Stream, error) {
+	return s.events, nil
+}
+
+func (s testAgentSocket) WriteAgentFrame(ctx context.Context, frame agentwire.Relay) error {
+	select {
+	case s.frames <- frame:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestLegacyClaudeHookUsesApprovalDefault(t *testing.T) {
+	c, _, a, _, _ := fixture(t)
+	a.Process = coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}
+	a.Conv = &hub.Conv{Key: "claude/session", Liveness: "live"}
+	r := state.New(c.store)
+	r.Machine(hub.Machine{M: a.M, State: "up"})
+	if err := r.Snapshot(t.Context(), a.M, []hub.Agent{a}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(c, r.All, false)
+	s.bootID = a.Process.Boot
+	// The terminal survived a link loss, so its earlier session can still be
+	// cached even though the watcher now identifies the replacement process.
+	s.sessions[Principal(ref(a))] = &session{id: "old", boot: s.bootID, pid: 20, start: 30}
+	if _, err := c.store.DB.Exec(`INSERT INTO channel_sessions VALUES(?,?,?,?,?)`,
+		Principal(ref(a)), s.bootID, 20, 30, "old"); err != nil {
+		t.Fatal(err)
+	}
+	s.Approvals = approvals.New(c.store, r, time.Minute)
+	if err := s.Approvals.SetDefault(t.Context(), "claude", true); err != nil {
+		t.Fatal(err)
+	}
+	socket := testAgentSocket{events: make(testAgentEvents, 1), frames: make(chan agentwire.Relay, 2)}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, a.M, socket, coordapi.Hello{AgentSock: 1}) }()
+	defer func() {
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Serve stopped with %v", err)
+		}
+	}()
+	call := func(id uint64, op string, params any) agentwire.Relay {
+		t.Helper()
+		body, _ := json.Marshal(params)
+		wire, _ := json.Marshal(agentwire.Event{Type: "call", Conn: 1,
+			Who:     agentwire.Attribution{Term: a.Term, Direct: true, AgentPID: a.Process.PID, AgentStart: a.Process.Start},
+			Request: agentwire.Request{ID: id, Op: op, Params: body}})
+		socket.events <- wire
+		select {
+		case reply := <-socket.frames:
+			if reply.Frame.ID != id || reply.Frame.Err != nil {
+				t.Fatalf("%s failed: %+v", op, reply)
+			}
+			return reply
+		case <-ctx.Done():
+			t.Fatalf("no reply to %s", op)
+			return agentwire.Relay{}
+		}
+	}
+	call(1, "hello", agentwire.Hello{Version: 1, Client: "hook"})
+	reply := call(2, "ask.open", agentwire.AskOpen{SessionID: "session", InputSHA: strings.Repeat("a", 64),
+		Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}})
+	var mode agentwire.AskMode
+	if err := json.Unmarshal(reply.Frame.OK, &mode); err != nil || !reply.Hold || mode.Mode != "hold" {
+		t.Fatalf("legacy Claude attribution did not use its harness default: %+v %v", mode, err)
 	}
 }
 

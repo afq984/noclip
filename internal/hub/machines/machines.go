@@ -63,6 +63,18 @@ func (m *Manager) CheckScreen(ctx context.Context, ref hub.AgentRef, id string) 
 	defer cancel()
 	_ = link.Call(ctx, "agents.check_screen", coordapi.AgentScreenCheck{Terminal: ref.Term, ID: id}, nil)
 }
+
+func (m *Manager) ApprovalProcess(ctx context.Context, ref hub.AgentRef) (coordapi.AgentProcess, error) {
+	link, ok := m.Get(ref.M)
+	if !ok {
+		return coordapi.AgentProcess{}, errors.New("machine is disconnected")
+	}
+	var process coordapi.AgentProcess
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err := link.Call(ctx, "agents.process", coordapi.TerminalParams{Terminal: ref.Term}, &process)
+	return process, err
+}
 func List(ctx context.Context) ([]Profile, error) {
 	out, e := exec.CommandContext(ctx, "herdr", "machine", "list", "--json").Output()
 	if e != nil {
