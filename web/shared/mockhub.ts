@@ -1189,7 +1189,7 @@ export class MockHub {
         refuse("dialog_gone", this.spent.get(q.aim.dialog));
         return;
       }
-      if (!a.ask) {
+      if (!a.ask || a.ask.state === "unknown") {
         refuse("dialog_gone", this.spent.get(q.aim.dialog));
         return;
       }
@@ -1526,7 +1526,8 @@ const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"
 };
 
 export async function createMockTransport(): Promise<Transport> {
-  const scenario = new URLSearchParams(location.search).get("scenario");
+  const params = new URLSearchParams(location.search);
+  const scenario = params.get("scenario");
   const fixtures = await loadFixtures(scenario === "long");
   const agents = fixtures.agents.agents;
   if (scenario === "long" && fixtures.long) {
@@ -1536,6 +1537,13 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "unknown-harness") {
     const agent = agents.find((a) => a.m === "devbox" && a.term === "question");
     if (agent) Object.assign(agent, { kind: "example", harnessName: "Example harness" });
+  }
+  const capabilities = params.get("capabilities");
+  const question = agents.find((a) => a.m === "devbox" && a.term === "question");
+  if (question) {
+    if (capabilities === "missing") delete question.capabilities;
+    if (capabilities === "no-typed-answers" && question.capabilities)
+      question.capabilities.typedAnswers = false;
   }
   if (scenario === "agy") {
     const agent = agents.find((a) => a.m === "local" && a.term === "claude");

@@ -1104,7 +1104,7 @@ export class HubStore extends HubState {
         undefined,
         origin,
       );
-    } else if (a.ask || this.frame) {
+    } else if (a.ask?.state !== "unknown" && (a.ask || this.frame)) {
       return this.enqueue(
         {
           kind: "keys",

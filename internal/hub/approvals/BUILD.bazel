@@ -27,5 +27,6 @@ go_test(
         "//internal/hub",
         "//internal/hub/state",
         "//internal/hub/store",
+        "//internal/proto",
     ],
 )

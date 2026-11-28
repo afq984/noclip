@@ -85,7 +85,7 @@ func TestUnreadableBlockedDialog(t *testing.T) {
 		}
 	}()
 	s := Service{Client: herdrsock.Client{Socket: dir + "/sock"}}
-	v := &tracked{agent: coordapi.CAgent{Terminal: "t", Pane: "p", Agent: "claude", Status: "blocked"}}
+	v := &tracked{herdrStatus: "blocked", agent: coordapi.CAgent{Terminal: "t", Pane: "p", Agent: "claude"}}
 	start := time.Now()
 	s.readDialog(context.Background(), v, true)
 	if v.agent.Dialog == nil || v.agent.Dialog.Parsed || v.agent.Dialog.Hash != "" || time.Since(start) > 1100*time.Millisecond {

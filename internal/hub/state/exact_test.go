@@ -23,6 +23,149 @@ func approvalFixture() (hub.AgentRef, hub.Agent, agentwire.AskOpen) {
 	return ref, a, open
 }
 
+func TestUnknownHoldIgnoresStaleCallAttribution(t *testing.T) {
+	ref, terminal, open := approvalFixture()
+	open.CallID = "held-call"
+	terminal.Ask.CallID = "earlier-pending-call"
+	r := state.New(hubtest.Store(t))
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("open hold: %q %v", id, err)
+	}
+	r.ExactState(ref, id, "sending", "", "")
+	r.ExactState(ref, id, "unknown", "", "")
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := r.Get(ref.M, ref.Term)
+	if got.Ask == nil || got.Ask.ID != id || got.Ask.State != "unknown" || got.Ask.Hold != nil {
+		t.Fatalf("stale call attribution unlocked the same screen prompt: %+v", got.Ask)
+	}
+	other := open
+	other.CallID = "different-hook-call"
+	if next, err := r.OpenExact(t.Context(), ref, other, time.Now().Add(time.Minute)); err != nil || next != "" {
+		t.Fatalf("a new call ID unlocked the same session: %q %v", next, err)
+	}
+	terminal.Status, terminal.Ask = "working", nil
+	terminal.ScreenCheck, terminal.ScreenClear = "old-check", true
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = r.Get(ref.M, ref.Term)
+	if got.Ask == nil || got.Ask.ID != id || got.Ask.State != "unknown" {
+		t.Fatalf("stale screen observation unlocked the prompt: %+v", got.Ask)
+	}
+	terminal.ScreenCheck = id
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = r.Get(ref.M, ref.Term)
+	if got.Ask != nil || got.Status != "working" {
+		t.Fatalf("fresh clear screen did not dismiss the locked card: %+v", got)
+	}
+}
+
+func TestEndedHoldRestoresUnmatchedScreen(t *testing.T) {
+	for _, ending := range []string{"released", "interrupted"} {
+		for _, parsed := range []bool{true, false} {
+			name := "unparsed"
+			if parsed {
+				name = "parsed"
+			}
+			t.Run(ending+"/"+name, func(t *testing.T) {
+				ref, terminal, open := approvalFixture()
+				r := state.New(hubtest.Store(t))
+				var checked string
+				r.CheckScreen = func(target hub.AgentRef, id string) {
+					if target != ref {
+						t.Errorf("screen check targets %+v, want %+v", target, ref)
+					}
+					checked = id
+				}
+				if err := r.Observe(t.Context(), terminal); err != nil {
+					t.Fatal(err)
+				}
+				id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+				if err != nil || id == "" {
+					t.Fatalf("open hold: %q %v", id, err)
+				}
+				terminal.Ask = &hub.Dialog{Kind: "question", Hash: "next", Exact: "next-exact", Parsed: parsed}
+				if err := r.Observe(t.Context(), terminal); err != nil {
+					t.Fatal(err)
+				}
+				r.ExactState(ref, id, ending, "", "")
+				if checked != id {
+					t.Errorf("hold end did not request a new screen read: %q", checked)
+				}
+				got, _, _ := r.Get(ref.M, ref.Term)
+				if got.Status != "blocked" || got.Ask == nil || got.Ask.ID == id || got.Ask.Hold != nil ||
+					got.Ask.Source != "screen" || got.Ask.Prev != "" || got.Ask.Parsed != parsed || got.Ask.Exact != "next-exact" {
+					t.Fatalf("hold swallowed the current screen: %+v", got.Ask)
+				}
+			})
+		}
+	}
+}
+
+func TestDisconnectedHoldDetailExpires(t *testing.T) {
+	t.Parallel()
+	ref, terminal, open := approvalFixture()
+	r := state.New(hubtest.Store(t))
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("open hold: %q %v", id, err)
+	}
+	r.Machine(hub.Machine{M: ref.M, State: "down"})
+	r.ExactState(ref, id, "disconnected", "", "")
+	if detail, found := r.AskDetail(id); !found || detail.InputSHA != open.InputSHA {
+		t.Errorf("held prompt detail disappeared while disconnected: %+v %t", detail, found)
+	}
+	deadline := time.Now().Add(7 * time.Second)
+	for {
+		got, _, _ := r.Get(ref.M, ref.Term)
+		if got.Ask == nil && got.Status == "unknown" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("disconnected hold survived its fallback window: %+v", got.Ask)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, found := r.AskDetail(id); found {
+		t.Fatal("expired detail is still available")
+	}
+}
+
+func TestDisconnectedHoldDoesNotClaimDifferentCall(t *testing.T) {
+	ref, terminal, open := approvalFixture()
+	open.CallID, terminal.Ask.CallID = "first", "first"
+	r := state.New(hubtest.Store(t))
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("open hold: %q %v", id, err)
+	}
+	r.Machine(hub.Machine{M: ref.M, State: "down"})
+	r.ExactState(ref, id, "disconnected", "", "")
+	r.Machine(hub.Machine{M: ref.M, State: "up"})
+	terminal.Ask.CallID = "second"
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := r.Get(ref.M, ref.Term)
+	if got.Ask == nil || got.Ask.ID == id || got.Ask.Prev != "" || got.Ask.CallID != "second" {
+		t.Fatalf("same-looking prompt attributed to the disconnected hold: %+v", got.Ask)
+	}
+}
+
 func TestObserveClaims(t *testing.T) {
 	for _, steps := range [][]string{
 		{"screen", "other", "real"},

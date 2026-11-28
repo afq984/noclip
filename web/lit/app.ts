@@ -330,16 +330,16 @@ export class HubApp extends SignalWatcher(LitElement) {
                       ["Down", "↓"],
                       ["Right", "→"],
                     ] as [Key | "", string][]
-                  ).map(([key, label]) =>
-                    key
-                      ? html`<button
-                          ?disabled=${!m.online || m.askLocked || ((key === "Escape" || key === "ctrl+c") && m.interruptPending)}
-                          @click=${() => this.key(key, label)}
-                        >
-                          ${label}
-                        </button>`
-                      : html`<span aria-hidden="true"></span>`,
-                  )}
+                  ).map(([key, label]) => {
+                    if (!key) return html`<span aria-hidden="true"></span>`;
+                    const interrupt = key === "Escape" || key === "ctrl+c";
+                    return html`<button
+                      ?disabled=${!m.online || m.askLocked || (interrupt ? m.interruptPending : a.ask?.state === "unknown")}
+                      @click=${() => this.key(key, label)}
+                    >
+                      ${label}
+                    </button>`;
+                  })}
                   ${!m.online ? html`<small>Keys need a live connection</small>` : nothing}
                 </div>`
             : nothing

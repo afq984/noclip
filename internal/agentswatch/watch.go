@@ -22,6 +22,7 @@ import (
 type Service struct {
 	Client   herdrsock.Client
 	Resolver conv.Resolver
+	Checks   <-chan coordapi.AgentScreenCheck
 }
 type notice struct {
 	pane       string
@@ -33,13 +34,15 @@ type sub struct {
 	generation int
 }
 type tracked struct {
-	agent      coordapi.CAgent
-	loc        conv.Located
-	follow     conv.Follower
-	pending    map[string]bool
-	call, text string
-	callID     string
-	wire       string
+	agent       coordapi.CAgent
+	herdrStatus string
+	check       string
+	loc         conv.Located
+	follow      conv.Follower
+	pending     map[string]bool
+	call, text  string
+	callID      string
+	wire        string
 }
 
 func (s Service) Watch(ctx context.Context, send func(any) error) error {
@@ -122,7 +125,8 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 				old = &tracked{}
 				state[a.Terminal] = old
 			}
-			changed := fresh || old.agent.Agent != a.Agent || old.agent.Status != a.Status || old.agent.StateSeq != a.StateSeq || old.agent.Pane != a.Pane || forcePane == a.Pane
+			changed := fresh || old.agent.Agent != a.Agent || old.herdrStatus != a.Status || old.agent.StateSeq != a.StateSeq || old.agent.Pane != a.Pane || forcePane == a.Pane
+			old.herdrStatus = a.Status
 			p := byPane[a.Pane]
 			title := a.StrippedTitle
 			if title == "" {
@@ -140,6 +144,8 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 			if changed {
 				s.discover(ctx, old)
 				s.metadata(ctx, old)
+			}
+			if changed || old.check != "" {
 				s.readDialog(ctx, old, true)
 			}
 			if old.agent.Status != "blocked" {
@@ -174,6 +180,9 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 				}
 				v.wire = string(wire)
 			}
+			if v.agent.ScreenClear {
+				v.check = ""
+			}
 		}
 		return nil
 	}
@@ -197,10 +206,23 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	seconds := 0
+	checks := s.Checks
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case check, ok := <-checks:
+			if !ok {
+				checks = nil
+				continue
+			}
+			if v := state[check.Terminal]; v != nil {
+				v.check = check.ID
+				s.readDialog(ctx, v, true)
+				if e = publish(); e != nil {
+					return e
+				}
+			}
 		case n := <-inbox:
 			if n.pane != "" {
 				v, ok := subs[n.pane]
@@ -232,7 +254,7 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 				if seconds%2 == 0 && v.agent.Status == "working" {
 					s.metadata(ctx, v)
 				}
-				if v.agent.Status == "blocked" {
+				if v.agent.Status == "blocked" || v.check != "" {
 					s.readDialog(ctx, v, false)
 				}
 			}
@@ -298,6 +320,8 @@ func (s Service) metadata(ctx context.Context, v *tracked) {
 	}
 }
 func (s Service) readDialog(ctx context.Context, v *tracked, retry bool) {
+	v.agent.Status = v.herdrStatus
+	v.agent.ScreenCheck, v.agent.ScreenClear = v.check, false
 	a := herdrsock.AgentInfo{Terminal: v.agent.Terminal, Pane: v.agent.Pane, Agent: v.agent.Agent, Status: v.agent.Status}
 	readCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -318,6 +342,15 @@ func (s Service) readDialog(ctx context.Context, v *tracked, retry bool) {
 				i = attempts
 			case <-time.After(300 * time.Millisecond):
 			}
+		}
+	}
+	if v.check != "" && e == nil && !snap.Frame.Scrolled {
+		if snap.Analysis.Dialog != nil {
+			v.agent.Status = "blocked"
+		} else if (a.Status == "working" || a.Status == "idle" || a.Status == "done") && snap.Analysis.Input.Found {
+			// A detected live composer proves more than the absence of a
+			// recognized dialog. An unrecognized modal keeps the check pending.
+			v.agent.ScreenClear = true
 		}
 	}
 	if v.agent.Status != "blocked" {

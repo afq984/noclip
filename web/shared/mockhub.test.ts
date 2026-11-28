@@ -214,6 +214,24 @@ test("two devices race an Ask: one delivery, loser gets dialog_gone", async () =
   assert.equal(lose.state === "done" && lose.reason, "dialog_gone");
   assert.equal(lose.detail?.by, "This phone");
 });
+test("an Unknown prompt refuses Ask and dialog keys", async () => {
+  const s = await setup();
+  s.hub.patchAsk({ state: "unknown" });
+  const a = s.hub.inspect().agents.find((a) => a.term === "permission")!;
+  const q = ask(s.hub);
+  s.transport.send(q);
+  s.transport.send({
+    ...q,
+    rid: "request-unknown-keys",
+    kind: "keys",
+    aim: { dialog: a.ask!.id, exact: a.ask!.exact },
+    payload: { keys: ["Enter"], count: 1 },
+  });
+  await flush();
+  const outcomes = states(s.messages).filter((state) => state.state === "done");
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(outcomes.map(({ reason }) => reason), ["dialog_gone", "dialog_gone"]);
+});
 test("changed dialog refuses before any choice, needsText without text is unsupported", async () => {
   const s = await setup();
   const q = ask(s.hub);

@@ -53,6 +53,16 @@ func (m *Manager) Get(id string) (hub.Coordinator, bool) {
 	c, ok := m.links[id]
 	return c, ok
 }
+
+func (m *Manager) CheckScreen(ctx context.Context, ref hub.AgentRef, id string) {
+	link, ok := m.Get(ref.M)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = link.Call(ctx, "agents.check_screen", coordapi.AgentScreenCheck{Terminal: ref.Term, ID: id}, nil)
+}
 func List(ctx context.Context) ([]Profile, error) {
 	out, e := exec.CommandContext(ctx, "herdr", "machine", "list", "--json").Output()
 	if e != nil {
@@ -221,6 +231,7 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 							}
 						}
 						if e == nil {
+							m.State.RecheckMachine(p.ID)
 							if startAgentSocket {
 								// A reconnecting hook can use the transcript binding as
 								// soon as the agent socket accepts its first connection.

@@ -144,6 +144,22 @@ test("conversation sheet toggles Hold approvals", async ({ page }) => {
   await expect(hold).toHaveAttribute("aria-checked", "true");
 });
 
+test("an Unknown prompt disables dialog keys in Screen", async ({ page }) => {
+  await open(page, "bash");
+  await page.evaluate(() => window.__mockHub!.patchAsk({ state: "unknown" }));
+  await expect(page.getByTestId("ask-card")).toContainText(
+    "This prompt may already be answered.",
+  );
+  await page.getByRole("button", { name: "Show screen" }).click();
+  await page.getByTestId("screen-keys").click();
+  const keys = page.getByRole("group", { name: "Keys", exact: true });
+  for (const name of ["1", "2", "3", "Enter", "↑", "↓"]) {
+    await expect(
+      keys.getByRole("button", { name, exact: true }),
+    ).toBeDisabled();
+  }
+});
+
 test("an unknown harness can hold approvals and send typed answers", async ({
   page,
 }) => {
@@ -175,6 +191,44 @@ test("Antigravity has no Hold approvals switch", async ({ page }) => {
   await expect(
     sheet.getByRole("button", { name: "Mark as managed" }),
   ).toBeVisible();
+});
+
+test("missing capabilities disable Hold and typed screen answers", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/question?mock=1&capabilities=missing");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await expect(page.getByTestId("ask-text")).toBeDisabled();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Conversation" }),
+  ).toBeVisible();
+  await expect(page.getByTestId("hold-switch")).toHaveCount(0);
+});
+
+test("typedAnswers false hides exact text inputs and disables screen text", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/question?mock=1&capabilities=no-typed-answers");
+  await expect(page.getByTestId("ask-text")).toBeDisabled();
+  await page.goto(
+    "/a/devbox/question?mock=1&scenario=exact-question&capabilities=no-typed-answers",
+  );
+  await expect(page.getByTestId("ask-card")).toContainText("Question · 2");
+  await expect(page.getByTestId("ask-text")).toHaveCount(0);
+});
+
+test("holdShowsDialog false omits the dialog caveat while keeping Hold", async ({
+  page,
+}) => {
+  await page.goto("/a/devbox/approval?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const hold = page.getByTestId("hold-switch");
+  await expect(hold).toContainText("command approvals wait up to");
+  await expect(hold).not.toContainText("may show a dialog during the hold");
+  await hold.click();
+  await expect(hold).toHaveAttribute("aria-checked", "true");
 });
 
 test("tool input shows visible escapes and counts mixed line endings", async ({

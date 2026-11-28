@@ -148,6 +148,8 @@ type ChatQuestion struct {
 	At   int64  `json:"at"`
 }
 type Agent struct {
+	ScreenCheck   string           `json:"-"`
+	ScreenClear   bool             `json:"-"`
 	Approvals     ApprovalSettings `json:"approvals"`
 	AgentName     string           `json:"-"`
 	PaneLabel     string           `json:"-"`

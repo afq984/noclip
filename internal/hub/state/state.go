@@ -59,6 +59,7 @@ type Registry struct {
 	pending                map[string]bool
 	LockLane               func(string, string) func()
 	ExactGone              func(string)
+	CheckScreen            func(hub.AgentRef, string)
 	IgnoreApprovalSettings bool
 	mu                     sync.Mutex
 	Store                  *store.Store
@@ -149,6 +150,24 @@ func (r *Registry) Machine(m hub.Machine) {
 	r.publish(Delta{Machines: []hub.Machine{m}, Upsert: changed})
 }
 func (r *Registry) Ready(m string) bool { r.mu.Lock(); defer r.mu.Unlock(); return r.ready[m] }
+
+func (r *Registry) RecheckMachine(machine string) {
+	if r.CheckScreen == nil {
+		return
+	}
+	r.mu.Lock()
+	checks := make(map[hub.AgentRef]string)
+	for k, ep := range r.exact {
+		a := r.agents[k]
+		if a.M == machine && (ep.state == "unknown" || ep.released()) {
+			checks[hub.AgentRef{M: a.M, Term: a.Term}] = ep.id
+		}
+	}
+	r.mu.Unlock()
+	for ref, id := range checks {
+		r.CheckScreen(ref, id)
+	}
+}
 func (r *Registry) Catchup(epoch string, v int64) []any {
 	r.mu.Lock()
 	defer r.mu.Unlock()

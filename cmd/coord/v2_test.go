@@ -27,6 +27,7 @@ func startServer(t *testing.T, s *server) *session {
 	r, out := io.Pipe()
 	s.writer = proto.Writer{Encoder: json.NewEncoder(out)}
 	s.active = map[string]context.CancelFunc{}
+	s.screenChecks = make(chan coordapi.AgentScreenCheck, 64)
 	v := &session{enc: json.NewEncoder(w), frames: make(chan proto.Frame, 128), done: make(chan error, 1), write: w, read: r}
 	go func() { v.done <- s.serve(in); out.Close() }()
 	go func() {
@@ -133,6 +134,17 @@ func TestV2IsolatedHerdrStreams(t *testing.T) {
 	if blocked.Agent.Dialog == nil || !blocked.Agent.Dialog.Parsed || blocked.Agent.StateSeq == 0 {
 		t.Fatal(blocked)
 	}
+	// A hold ending must get a current observation even when nothing changed.
+	v.request(t, "check", "agents.check_screen", coordapi.AgentScreenCheck{Terminal: m.Terminal, ID: "ended-hold"})
+	f = v.until(t, func(f proto.Frame) bool {
+		return f.Stream == "agents" && strings.Contains(string(f.Data), `"screenCheck":"ended-hold"`)
+	})
+	var checked coordapi.AgentsEvent
+	json.Unmarshal(f.Data, &checked)
+	if checked.Agent.Dialog == nil || checked.Agent.Dialog.Exact != blocked.Agent.Dialog.Exact ||
+		checked.Agent.Dialog.Hash != blocked.Agent.Dialog.Hash || checked.Agent.ScreenClear {
+		t.Fatalf("unchanged on-screen dialog not re-sent: %+v", checked.Agent)
+	}
 	// A blocked dialog is re-read without requiring a herdr status event.
 	changed := strings.ReplaceAll(string(b), "following command?", "following command?") // Preserve grammar; change the subject only.
 	changed = strings.ReplaceAll(changed, "$ ", "$ changed ")
@@ -188,6 +200,35 @@ func TestV2IsolatedHerdrStreams(t *testing.T) {
 	json.Unmarshal(f.Data, &unknown)
 	if unknown.Agent.Dialog == nil || unknown.Agent.Dialog.Parsed || unknown.Agent.Dialog.Hash == "" {
 		t.Fatal("unparsed fallback missing", unknown.Agent)
+	}
+	composer, err := os.ReadFile("../../testdata/collie/codex/empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Paint(t, string(composer))
+	m.Report(t, "codex", "idle")
+	f = v.until(t, func(f proto.Frame) bool {
+		return f.Stream == "agents" && strings.Contains(string(f.Data), `"screenClear":true`)
+	})
+	var cleared coordapi.AgentsEvent
+	json.Unmarshal(f.Data, &cleared)
+	if cleared.Agent.ScreenCheck != "ended-hold" || cleared.Agent.Dialog != nil {
+		t.Fatalf("fresh composer read did not confirm the ended prompt: %+v", cleared.Agent)
+	}
+	// A modal can become visible before herdr reports a block.
+	m.Report(t, "codex", "working")
+	v.until(t, func(f proto.Frame) bool {
+		return f.Stream == "agents" && strings.Contains(string(f.Data), `"status":"working"`)
+	})
+	m.Paint(t, string(b))
+	v.request(t, "next-check", "agents.check_screen", coordapi.AgentScreenCheck{Terminal: m.Terminal, ID: "next-hold"})
+	f = v.until(t, func(f proto.Frame) bool {
+		return f.Stream == "agents" && strings.Contains(string(f.Data), `"screenCheck":"next-hold"`)
+	})
+	var visible coordapi.AgentsEvent
+	json.Unmarshal(f.Data, &visible)
+	if visible.Agent.Status != "blocked" || visible.Agent.Dialog == nil || visible.Agent.ScreenClear {
+		t.Fatalf("working status hid a visible modal: %+v", visible.Agent)
 	}
 	v.request(t, "stop-screen", "cancel", map[string]string{"id": "screen"})
 	v.until(t, func(f proto.Frame) bool { return f.Stream == "screen" && f.Done })

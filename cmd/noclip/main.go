@@ -518,6 +518,7 @@ func run() error {
 		approvalService = approvals.New(db, registry, cfg.HoldDuration)
 		channelService.Approvals = approvalService
 		registry.ExactGone = approvalService.Gone
+		registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
 		manager.LinkLost = approvalService.LinkLost
 		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, channelService, approvalService)
 		if e != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/proto"
 )
 
 type observedState struct {
@@ -89,6 +90,17 @@ func TestClaudeApprovalUsesCloseGrace(t *testing.T) {
 	waitState(t, r, observedState{"approval", "answered_elsewhere"})
 }
 
+func TestCodexHookCloseBeforeDeadlineIsInterrupted(t *testing.T) {
+	r := &testRegistry{states: make(chan observedState, 4)}
+	s := New(nil, r, time.Minute)
+	h := testHold(t, s, "approval", "codex_exec", 1)
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.ctx = ctx
+	go s.keepalive(h)
+	cancel()
+	waitState(t, r, observedState{h.id, "interrupted"})
+}
+
 func TestQuestionWithoutAnswerEvidenceStaysUnknown(t *testing.T) {
 	r := &testRegistry{states: make(chan observedState, 4)}
 	s := New(nil, r, time.Minute)
@@ -99,6 +111,10 @@ func TestQuestionWithoutAnswerEvidenceStaysUnknown(t *testing.T) {
 }
 
 func questionFixture(t *testing.T, write WriteFrame) (*Service, *state.Registry, hub.Agent, *held, func(bool), context.CancelFunc) {
+	return questionFixtureFor(t, "claude", write)
+}
+
+func questionFixtureFor(t *testing.T, kind string, write WriteFrame) (*Service, *state.Registry, hub.Agent, *held, func(bool), context.CancelFunc) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -109,7 +125,7 @@ func questionFixture(t *testing.T, write WriteFrame) (*Service, *state.Registry,
 	s := New(db, r, time.Minute)
 	me := hub.AgentRef{M: "local", Term: "pane"}
 	const question = "Which colour?"
-	a := hub.Agent{M: me.M, Term: me.Term, Kind: "claude", Status: "blocked", StateSeq: 1, Conv: &hub.Conv{Key: "claude/session"},
+	a := hub.Agent{M: me.M, Term: me.Term, Kind: kind, Status: "blocked", StateSeq: 1, Conv: &hub.Conv{Key: kind + "/session"},
 		Ask: &hub.Dialog{Hash: "screen-hash", Exact: "screen-exact", Kind: "question", Parsed: true, Question: question,
 			Options: []hub.Option{{N: "1", Label: "Blue", Role: "answer"}}}}
 	r.Machine(hub.Machine{M: me.M, State: "up"})
@@ -119,7 +135,7 @@ func questionFixture(t *testing.T, write WriteFrame) (*Service, *state.Registry,
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	start := time.Now()
-	open, ready, err := s.Open(ctx, me, "", agentwire.Attribution{}, agentwire.AskOpen{
+	open, ready, err := s.Open(ctx, me, "", agentwire.Attribution{Kind: kind}, agentwire.AskOpen{
 		SessionID: "session", CallID: "question", InputSHA: strings.Repeat("a", 64),
 		Tool: agentwire.Tool{Kind: "question", Name: "AskUserQuestion"}, Targets: []string{question},
 		Questions: []agentwire.Question{{Question: question, Options: []agentwire.QuestionOption{{Label: "Blue"}}}},
@@ -132,6 +148,55 @@ func questionFixture(t *testing.T, write WriteFrame) (*Service, *state.Registry,
 		t.Fatalf("hub deadline %v must precede the harness deadline %v", h.until, start.Add(time.Hour))
 	}
 	return s, r, a, h, ready, cancel
+}
+
+func questionSendRow(t *testing.T, s *Service) {
+	t.Helper()
+	for _, statement := range []string{
+		`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('phone','Phone',X'00',X'00',1,1)`,
+		`INSERT INTO sends(id,device_id,rid,req_sha,machine,terminal,kind,aim,state,client_at,accepted_at,version)
+			VALUES(1,'phone','fixture-send',X'00','local','pane','ask','{}','sending',1,1,1)`,
+	} {
+		if _, err := s.store.DB.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestHookQuestionTypedAnswersRequireCapability(t *testing.T) {
+	s, _, _, h, ready, _ := questionFixtureFor(t, "agy", func(_ context.Context, relay agentwire.Relay) error {
+		t.Errorf("unsupported answer reached the hook: %s", relay.Frame.Push)
+		return &proto.Error{Code: "agent_socket_gone"}
+	})
+	questionSendRow(t, s)
+	ready(true)
+	decision := agentwire.Decision{InputSHA: h.open.InputSHA, Behavior: "allow", Answers: []agentwire.Answer{{Q: 0, Text: "Green"}}}
+	if got := s.Decide(t.Context(), h.ref, h.id, "phone", "Green", 1, decision); got.Outcome != "refused" || got.Reason != "not_supported" {
+		t.Fatalf("typed answer on a harness without the capability: %+v", got)
+	}
+	decision.Answers[0] = agentwire.Answer{Q: 0, Picks: []int{0}}
+	if got, held := s.reserveDecision(t.Context(), h.ref, h.id, "phone", "Blue", 1, decision); held != h {
+		t.Fatalf("indexed answer could not reserve the same hold: %+v", got)
+	}
+}
+
+func TestDecisionOnClosedSocketRecoversWithLinkLostCause(t *testing.T) {
+	s, r, _, h, ready, _ := questionFixture(t, func(_ context.Context, relay agentwire.Relay) error {
+		if relay.Frame.Push != "decide" {
+			t.Errorf("unexpected relay: %s", relay.Frame.Push)
+		}
+		return &proto.Error{Code: "agent_socket_gone"}
+	})
+	questionSendRow(t, s)
+	ready(true)
+	decision := agentwire.Decision{InputSHA: h.open.InputSHA, Behavior: "allow", Answers: []agentwire.Answer{{Q: 0, Text: "Green"}}}
+	if got := s.Decide(t.Context(), h.ref, h.id, "phone", "Green", 1, decision); got.Outcome != "refused" || got.Reason != "dialog_gone" {
+		t.Fatal(got)
+	}
+	got, _, _ := r.Get(h.ref.M, h.ref.Term)
+	if got.Ask == nil || got.Ask.State != "fallback" || got.Ask.Prev != h.id || got.Ask.FallbackCause != "interrupted" {
+		t.Fatalf("decision over closed socket must recover with link-lost copy: %+v", got.Ask)
+	}
 }
 
 func TestUnansweredQuestionHoldEndingsRecoverScreen(t *testing.T) {
@@ -216,15 +281,7 @@ func TestPossiblyAnsweredQuestionKeepsItsScreenLocked(t *testing.T) {
 	for _, ending := range []string{"link loss", "hook close", "ACK with missing result"} {
 		t.Run(ending, func(t *testing.T) {
 			s, r, terminal, h, ready, closeHook := questionFixture(t, func(context.Context, agentwire.Relay) error { return nil })
-			for _, sql := range []string{
-				`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('phone','Phone',X'00',X'00',1,1)`,
-				`INSERT INTO sends(id,device_id,rid,req_sha,machine,terminal,kind,aim,state,client_at,accepted_at,version)
-					VALUES(1,'phone','fixture-send',X'00','local','pane','ask','{}','sending',1,1,1)`,
-			} {
-				if _, err := s.store.DB.Exec(sql); err != nil {
-					t.Fatal(err)
-				}
-			}
+			questionSendRow(t, s)
 			ready(true)
 			decision := agentwire.Decision{InputSHA: h.open.InputSHA, Behavior: "allow", Answers: []agentwire.Answer{{Q: 0, Picks: []int{0}}}}
 			if result, reserved := s.pushDecision(t.Context(), h.ref, h.id, "phone", "", 1, decision); reserved != h {
@@ -246,6 +303,9 @@ func TestPossiblyAnsweredQuestionKeepsItsScreenLocked(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("hold never ended")
 			}
+			// finish closes stop before publishing the new registry state.
+			s.mu.Lock()
+			s.mu.Unlock()
 			if err := r.Observe(t.Context(), terminal); err != nil {
 				t.Fatal(err)
 			}
@@ -260,6 +320,7 @@ func TestPossiblyAnsweredQuestionKeepsItsScreenLocked(t *testing.T) {
 				t.Fatalf("duplicate decision accepted: %+v", result)
 			}
 			terminal.Status, terminal.Ask = "working", nil
+			terminal.ScreenCheck, terminal.ScreenClear = h.id, true
 			if err := r.Observe(t.Context(), terminal); err != nil {
 				t.Fatal(err)
 			}

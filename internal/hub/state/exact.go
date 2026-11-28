@@ -56,7 +56,8 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ep := range r.exact {
-		if ep.id != dialog || ep.conflicted || ep.recovered || ep.open.Clipped || ep.released() || ep.state == "answered" || ep.state == "answered_elsewhere" {
+		if ep.id != dialog || ep.conflicted || ep.recovered || ep.open.Clipped ||
+			(ep.released() && ep.state != "disconnected") || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
 		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: displayQuestions(ep.open.Questions)}
@@ -114,8 +115,8 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 		if old.state == "holding" || old.state == "sending" {
 			return "", nil
 		}
-		if old.state == "unknown" && old.open.SessionID == open.SessionID &&
-			(old.open.CallID == "" || open.CallID == "" || old.open.CallID == open.CallID) {
+		if old.state == "unknown" && (old.open.SessionID == open.SessionID || a.Conv == nil ||
+			a.Conv.Liveness != "live" || !matchesConversation(a, open)) {
 			return "", nil
 		}
 	}
@@ -131,7 +132,7 @@ func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwi
 		ep.until, ep.state = until.UnixMilli(), "holding"
 	}
 	current := r.screen[k]
-	if until.IsZero() && current != nil {
+	if until.IsZero() && current != nil && current.Parsed {
 		ep.claimed = current
 	}
 	if !open.Clipped && matches(a, current, r.screenSubject[k], open) && now-current.OpenedAt <= observeWindow.Milliseconds() {
@@ -210,6 +211,9 @@ func matchesConversation(a hub.Agent, open agentwire.AskOpen) bool {
 
 func matches(a hub.Agent, screen *hub.Dialog, content *coordapi.ApprovalMatch, open agentwire.AskOpen) bool {
 	if screen == nil || !screen.Parsed || screen.Kind != askKind(open) || open.Clipped || !matchesConversation(a, open) {
+		return false
+	}
+	if open.CallID != "" && screen.CallID != "" && open.CallID != screen.CallID {
 		return false
 	}
 	if screen.Kind == "question" {
@@ -600,7 +604,13 @@ func displayQuestions(full []agentwire.Question) []agentwire.Question {
 
 func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	check := false
+	defer func() {
+		r.mu.Unlock()
+		if check && r.CheckScreen != nil {
+			r.CheckScreen(ref, id)
+		}
+	}()
 	k := key(ref.M, ref.Term)
 	ep := r.exact[k]
 	a, ok := r.agents[k]
@@ -608,13 +618,17 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if status == "interrupted" && a.Stale {
+	if (status == "released" || status == "interrupted") && a.Stale {
 		status = "disconnected"
 	}
 	ep.state = status
+	if ep.released() {
+		r.expireRelease(k, ep, now)
+	}
 	switch status {
 	case "unknown", "disconnected":
 		_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id)
+		check = !a.Stale
 		r.projectExact(k, a, ep, now)
 	case "released", "interrupted", "answered", "answered_elsewhere":
 		_, _ = r.Store.DB.Exec("UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id)
@@ -622,11 +636,11 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 			a.Answered = &hub.Answered{Dialog: id, By: by, Label: label, At: now, Elsewhere: status == "answered_elsewhere"}
 		}
 		a.Ask, a.Status = nil, r.rawStatus[k]
-		if a.Status == "blocked" {
+		if a.Status == "blocked" && !ep.released() {
 			a.Status = "working"
 		}
 		if ep.released() {
-			ep.releaseUntil = now + observeWindow.Milliseconds()
+			check = !a.Stale
 			screen := r.screen[k]
 			if matches(a, screen, r.screenSubject[k], ep.open) {
 				ctx := context.Background()
@@ -634,28 +648,19 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 				if err != nil {
 					log.Printf("record approval fallback: %v", err)
 				}
-			} else if status == "interrupted" && screen != nil {
-				// A visible screen may lack enough detail to link it to the hook,
-				// especially when several questions share one held request.
+			} else if a.Status == "blocked" {
+				// The screen is authoritative even when it cannot be bound to this
+				// hook or can only be handled through the keypad.
 				ctx := context.Background()
-				a.Ask, a.Status = screen, "blocked"
+				a.Ask = screen
 				err := r.Store.Tx(ctx, func(c *sql.Conn) error { return r.recordScreenAsk(ctx, c, k, &a, nil, now) })
 				if err != nil {
-					log.Printf("record approval screen after interrupted hold: %v", err)
-					a.Ask, a.Status = nil, "working"
+					log.Printf("record approval screen after hold: %v", err)
+				} else {
+					delete(r.exact, k)
 				}
-				delete(r.exact, k)
 			} else if ep.screen != nil || screen != nil {
 				delete(r.exact, k)
-			}
-			if r.exact[k] == ep {
-				time.AfterFunc(observeWindow, func() {
-					r.mu.Lock()
-					defer r.mu.Unlock()
-					if r.exact[k] == ep && ep.released() {
-						delete(r.exact, k)
-					}
-				})
 			}
 		}
 		r.agents[k] = a
@@ -663,6 +668,24 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 	default:
 		r.projectExact(k, a, ep, now)
 	}
+}
+
+func (r *Registry) expireRelease(k string, ep *exactEpisode, now int64) {
+	ep.releaseUntil = now + observeWindow.Milliseconds()
+	time.AfterFunc(observeWindow, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.exact[k] != ep || !ep.released() {
+			return
+		}
+		delete(r.exact, k)
+		a := r.agents[k]
+		if ep.state == "disconnected" && a.Ask != nil && a.Ask.ID == ep.id {
+			a.Ask, a.Status = nil, "unknown"
+			r.agents[k] = a
+			r.publish(Delta{Upsert: []hub.Agent{a}})
+		}
+	})
 }
 
 func (r *Registry) fallback(ctx context.Context, c *sql.Conn, k string, a *hub.Agent, ep *exactEpisode, screen *hub.Dialog, now int64) error {
@@ -693,41 +716,38 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		return true, nil
 	}
 	screen := a.Ask
-	if a.Status != "blocked" || screen == nil || !screen.Parsed {
+	if a.Status != "blocked" {
 		screen = nil
 	}
 	r.screen[k] = screen
 	if ep.until == 0 {
-		if ep.claimed != nil && !sameDialog(ep.claimed, screen) {
+		if ep.claimed != nil && (screen == nil || !screen.Parsed || !sameDialog(ep.claimed, screen)) {
 			if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
 				return false, err
 			}
 			delete(r.exact, k)
 			return true, nil
 		}
-		if screen != nil && ep.claimed == nil {
+		if screen != nil && screen.Parsed && ep.claimed == nil {
 			ep.claimed = screen
 		}
 		if ep.conflicted || ep.recovered {
 			return true, nil
 		}
 	}
-	differentCall := screen != nil && screen.CallID != "" && ep.open.CallID != "" && screen.CallID != ep.open.CallID
-	if ep.state == "unknown" && (a.Status != "unknown" && a.Status != "blocked" ||
-		a.Conv != nil && !matchesConversation(*a, ep.open) || differentCall) {
+	if ep.state == "unknown" {
+		// The watcher can attribute an unchanged prompt to an earlier transcript
+		// call. Neither that ID nor a herdr status clears a possible answer.
+		// Only a live new session or a clear screen read requested for this lock
+		// counts. An older watch event cannot carry this hold's check ID.
+		newSession := a.Conv != nil && a.Conv.Liveness == "live" && !matchesConversation(*a, ep.open)
+		clearScreen := a.ScreenCheck == ep.id && a.ScreenClear && a.Ask == nil
+		if !newSession && !clearScreen {
+			a.Status, a.Since, a.Ask = "blocked", ep.at, exactDialog(*a, ep, now)
+			return false, nil
+		}
 		if _, err := c.ExecContext(ctx, "UPDATE asks SET closed_at=COALESCE(closed_at,?) WHERE id=?", now, ep.id); err != nil {
 			return false, err
-		}
-		delete(r.exact, k)
-		return true, nil
-	}
-	if ep.state == "disconnected" {
-		if matches(*a, screen, r.screenSubject[k], ep.open) {
-			return false, r.fallback(ctx, c, k, a, ep, screen, now)
-		}
-		if a.Status == "unknown" {
-			a.Ask = exactDialog(*a, ep, now)
-			return false, nil
 		}
 		delete(r.exact, k)
 		return true, nil
@@ -736,7 +756,11 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		if now < ep.releaseUntil && matches(*a, screen, r.screenSubject[k], ep.open) {
 			return false, r.fallback(ctx, c, k, a, ep, screen, now)
 		}
-		if now >= ep.releaseUntil || screen != nil || ep.screen != nil {
+		if ep.state == "disconnected" && screen == nil && a.ScreenCheck != ep.id && now < ep.releaseUntil {
+			a.Status, a.Since, a.Ask = "blocked", ep.at, exactDialog(*a, ep, now)
+			return false, nil
+		}
+		if now >= ep.releaseUntil || screen != nil || ep.screen != nil || ep.state == "disconnected" {
 			delete(r.exact, k)
 		}
 		return true, nil

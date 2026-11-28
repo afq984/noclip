@@ -36,6 +36,7 @@ import (
 )
 
 type server struct {
+	screenChecks chan coordapi.AgentScreenCheck
 	files        fileCache
 	agentSocket  *agentsock.Server
 	debug        bool
@@ -99,7 +100,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc)}
+	s := &server{debug: *debug, client: herdrsock.Client{Socket: path}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, build: hex.EncodeToString(h.Sum(nil)), active: make(map[string]context.CancelFunc), screenChecks: make(chan coordapi.AgentScreenCheck, 64)}
 	s.agentSocket = agentsock.New(s.client.Identity())
 	s.agentSocket.LastText = s.lastText
 	s.agentSocket.SendPosition = s.sendPosition
@@ -271,7 +272,20 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		reply(struct{}{}, err)
 		return
 	case "agents.watch":
-		err = (agentswatch.Service{Client: s.client, Resolver: s.transcriptResolver()}).Watch(ctx, send)
+		err = (agentswatch.Service{Client: s.client, Resolver: s.transcriptResolver(), Checks: s.screenChecks}).Watch(ctx, send)
+	case "agents.check_screen":
+		var check coordapi.AgentScreenCheck
+		if err = json.Unmarshal(req.Params, &check); err != nil || check.Terminal == "" || check.ID == "" {
+			reply(nil, errors.New("invalid agent screen check"))
+			return
+		}
+		select {
+		case s.screenChecks <- check:
+			reply(struct{}{}, nil)
+		default:
+			reply(nil, errors.New("agent screen checks are busy"))
+		}
+		return
 	case "input.send":
 		var p coordapi.SendParams
 		if err = json.Unmarshal(req.Params, &p); err != nil {

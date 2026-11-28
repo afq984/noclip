@@ -37,23 +37,24 @@ type Service struct {
 type WriteFrame func(context.Context, agentwire.Relay) error
 
 type held struct {
-	frameMu  sync.Mutex
-	opened   chan struct{}
-	ref      hub.AgentRef
-	open     agentwire.AskOpen
-	id       string
-	conn     uint64
-	write    WriteFrame
-	ctx      context.Context
-	until    time.Time
-	stop     chan struct{}
-	ack      chan bool
-	ready    bool
-	deciding bool
-	answered bool
-	by       string
-	expected map[string]string
-	result   *agentwire.AskResult
+	frameMu      sync.Mutex
+	opened       chan struct{}
+	ref          hub.AgentRef
+	open         agentwire.AskOpen
+	id           string
+	conn         uint64
+	write        WriteFrame
+	ctx          context.Context
+	until        time.Time
+	stop         chan struct{}
+	ack          chan bool
+	ready        bool
+	deciding     bool
+	typedAnswers bool
+	answered     bool
+	by           string
+	expected     map[string]string
+	result       *agentwire.AskResult
 }
 
 func New(db *store.Store, registry Registry, duration time.Duration) *Service {
@@ -137,7 +138,8 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 	if err != nil || id == "" || until.IsZero() {
 		return mode, nil, err
 	}
-	h := &held{ref: ref, open: open, id: id, conn: conn, write: write, ctx: ctx, until: until, stop: make(chan struct{}), opened: make(chan struct{}), ack: make(chan bool, 1)}
+	h := &held{ref: ref, open: open, id: id, conn: conn, write: write, ctx: ctx, until: until, stop: make(chan struct{}), opened: make(chan struct{}), ack: make(chan bool, 1),
+		typedAnswers: hub.HarnessFor(who.Kind).Caps.TypedAnswers}
 	s.held[id] = h
 	return agentwire.AskMode{Mode: "hold", Ask: id}, func(written bool) {
 		s.mu.Lock()
@@ -231,9 +233,11 @@ func (s *Service) keepalive(h *held) {
 			// The terminal may have killed the hook just before writing its
 			// result. Wait briefly for the transcript or Stop to identify it.
 			go s.closedHook(h)
-		case trigger != "keepalive":
+		case trigger == "closed":
+			s.finish(h, "interrupted")
+		case trigger == "expired":
 			s.finish(h, "released")
-			release = trigger == "expired"
+			release = true
 		}
 		s.mu.Unlock()
 		if release {
@@ -405,7 +409,7 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	if s.held[id] == h {
 		if socketGone(err) {
 			_, _ = s.store.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", id, sendID)
-			s.finish(h, "released")
+			s.finish(h, "interrupted")
 			return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
 		}
 		// A coordinator can disconnect after writing the commit frame.
@@ -428,6 +432,11 @@ func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, dev
 		return refuse("dialog_changed")
 	}
 	if h.open.Tool.Kind == "question" {
+		for _, answer := range decision.Answers {
+			if answer.Text != "" && !h.typedAnswers {
+				return refuse("not_supported")
+			}
+		}
 		expected, ok := agentwire.QuestionAnswers(h.open.Questions, decision.Answers)
 		if !ok || decision.Behavior != "allow" || decision.Message != "" {
 			return refuse("not_supported")

@@ -411,7 +411,8 @@ and its previous held ID in `prev`. `fallbackCause:"interrupted"` means the hook
 early or the keepalive failed. `"disconnected"` means a fresh screen observation followed a
 lost link. `state:"unknown"` locks the Ask while the link is unavailable or while it is
 unclear whether the harness received a decision. A possibly answered Ask keeps its original
-binding until the hub observes that the prompt is gone or identifies a different call or session.
+binding until a fresh live-screen read shows the prompt has cleared or the hub observes
+a different live session.
 
 **Explicit management.** Agents are Mine by default. An optional
 `managed: { by?: { m, term } }` on an Agent marks a quiet managed terminal.
@@ -1090,7 +1091,7 @@ parameters and results in `internal/coordapi`.
 |---|---|---|
 | `hello`, `cancel` | ✓ | `hello` extended |
 | `herdr.call`, `herdr.watch`, `file.tail` | ✓ | **only with `--debug`**, which the hub passes only in tests; otherwise `forbidden`. They leak unredacted text and can mutate. |
-| `agents.watch` | — | §5.3 |
+| `agents.watch`, `agents.check_screen` | — | §5.3 |
 | `screen.read`, `screen.watch` | — | §5.4 |
 | `input.send`, `input.verify` | — | §5.5 |
 | `transcript.open` | — | `te §4.4`, but takes `{terminal?, agent?, key?, parent?}`: `terminal` is resolved to a pane for discovery. The hub passes `terminal` when `Agent.conv.key == key`, else just `key` (an ended sighting). |
@@ -1148,6 +1149,10 @@ stays on the machine unless viewed, and redaction happens there.
 - **When:** on a change into `blocked`, the coordinator reads the screen (§5.4) and runs the profile,
   retrying up to 3 times in 1 s if the read fails.
 - **While blocked:** it re-reads every 1 s and emits when `dialog.hash` or `dialog.exact` changes.
+- When a hold ends, `agents.check_screen{terminal,id}` asks the running watch to publish a fresh
+  read even if the screen is unchanged. The watch echoes the hold ID in `screenCheck`.
+  It sets `screenClear` when the live, unscrolled screen shows a composer with no dialog and
+  herdr reports a non-blocked running or idle agent. Reads continue until that evidence arrives.
 - **`dialog` is never null while blocked:**
 
   | Situation | `dialog` |

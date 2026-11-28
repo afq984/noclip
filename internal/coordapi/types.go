@@ -178,6 +178,8 @@ type Line2 struct {
 	Src  string `json:"src"`
 }
 type CAgent struct {
+	ScreenCheck   string  `json:"screenCheck,omitempty"`
+	ScreenClear   bool    `json:"screenClear,omitempty"`
 	AgyMode       string  `json:"agyMode,omitempty"`
 	CodexMode     string  `json:"codexMode,omitempty"`
 	AgentName     string  `json:"agentName,omitempty"`
@@ -196,6 +198,10 @@ type CAgent struct {
 	Conv          *CConv  `json:"conv"`
 	Dialog        *Dialog `json:"dialog"`
 	Line2         *Line2  `json:"line2"`
+}
+type AgentScreenCheck struct {
+	Terminal string `json:"terminal"`
+	ID       string `json:"id"`
 }
 type AgentsEvent struct {
 	Type     string   `json:"type"`
