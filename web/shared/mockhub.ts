@@ -234,8 +234,8 @@ export class MockHub {
   }
   prepareChatGap() {
     const page = this.pages.get("local/claude/builder")!;
-    const call = page.events.find((event) => event.id === "10:0");
-    if (call?.kind === "call") delete call.channel;
+    const result = page.events.find((event) => event.id === "20:0");
+    if (result?.kind === "result") delete result.channel;
     page.start = "fixture:gen:0";
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     page.fromStart = true;
@@ -247,6 +247,65 @@ export class MockHub {
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     this.pageRows = 2;
     this.chatHistoryLimit = 2;
+  }
+  prepareChatWithoutTranscript() {
+    const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
+    builder.transcript = false;
+    delete builder.conv;
+  }
+  prepareRetainedChat() {
+    const older = this.clock - 25 * 60 * 60_000;
+    const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
+    const page = this.pages.get("local/claude/builder")!;
+    const template = this.chats.get("msg_bbbbbbbbbbbbbbbb")!.message;
+    const expired: ChatMessage = {
+      ...template,
+      msg: "msg_expired",
+      seq: 1,
+      createdAt: older,
+      body: "Unread message from yesterday",
+      attachments: [],
+      delivery: { state: "expired", cancellable: false },
+    };
+    delete expired.readConv;
+    const read: ChatMessage = {
+      ...template,
+      msg: "msg_unplaced",
+      seq: 2,
+      createdAt: older + 1,
+      delivery: { state: "read", readAt: older + 2, cancellable: false },
+    };
+    delete read.body;
+    const reply: ChatMessage = {
+      ...read,
+      msg: "msg_autoreply",
+      dir: "in",
+      seq: 3,
+      createdAt: older + 3,
+      body: "Automatic reply without a slot",
+      attachments: [],
+      autoReply: true,
+      replyTo: read.msg,
+    };
+    const newer: ChatMessage[] = Array.from({ length: 65 }, (_, i) => ({
+      ...template,
+      msg: `msg_newer${i}`,
+      dir: "in",
+      seq: i + 4,
+      createdAt: older + 4 + i,
+      body: `Newer message ${i + 1}`,
+      attachments: [],
+    }));
+    this.chats.clear();
+    for (const message of [expired, read, reply, ...newer])
+      this.chats.set(message.msg, { version: ++this.chatVersion, message });
+    builder.chatPending = [];
+    delete builder.chatQuestion;
+    page.events = [{ id: "80:0", kind: "text", text: "Current transcript", ts: new Date(this.clock).toISOString() }];
+    page.start = "fixture:gen:80";
+    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    page.fromStart = false;
+    delete page.chat;
   }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
@@ -307,8 +366,7 @@ export class MockHub {
     page.cursor = `cursor:fixture:gen:pv:rv:${end}:anchor`;
     page.chat = messages.slice(0, metadata).map(chatMeta);
     page.chatMissing = messages.slice(metadata).map((row) => row.msg);
-    for (const message of messages)
-      this.chats.set(message.msg, { version: ++this.chatVersion, message });
+    for (const message of messages) this.chatMessage(message);
     this.resetPage("local", "claude/builder");
   }
   appendChat(message: ChatMessage) { this.chatMessage(message); }
@@ -1592,9 +1650,11 @@ export async function createMockTransport(): Promise<Transport> {
   const hub = new MockHub(fixtures);
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
-  if (scenario === "chat" || scenario === "chat-gap" || scenario === "chat-earlier") hub.enableChat();
+  if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained"].includes(scenario ?? "")) hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-earlier") hub.prepareChatEarlier();
+  if (scenario === "chat-no-transcript") hub.prepareChatWithoutTranscript();
+  if (scenario === "chat-retained") hub.prepareRetainedChat();
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
     hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },

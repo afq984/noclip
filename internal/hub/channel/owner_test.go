@@ -291,6 +291,81 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	}
 }
 
+func TestChatHistoryKeepsUnplacedMessages(t *testing.T) {
+	for _, state := range []string{"expired", "read", "auto-reply"} {
+		t.Run(state, func(t *testing.T) {
+			c, now, _, a, agents := fixture(t)
+			ctx := t.Context()
+			p := ownerProcess{boot: "boot", pid: 2, start: 3}
+			if err := c.bind(ctx, ref(a), p, "session"); err != nil {
+				t.Fatal(err)
+			}
+			const device = "dev_test"
+			if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+				VALUES(?,'Test',x'01',x'02',1,1)`, device); err != nil {
+				t.Fatal(err)
+			}
+			s := NewService(c, func() []hub.Agent { return agents }, false)
+			if err := s.SetChat(ctx, a, device, true); err != nil {
+				t.Fatal(err)
+			}
+			sent, err := s.SendOwner(ctx, a, device, Send{CID: hub.ID("", 16), Body: "Owner message"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == "expired" {
+				*now = now.Add(day + time.Second)
+				if err := c.Sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				out, err := c.Pull(ctx, ref(a), Filter{Budget: InboxBudget})
+				if err != nil || len(out.Msgs) != 1 {
+					t.Fatalf("pull: %+v, %v", out, err)
+				}
+				if n, err := c.Ack(ctx, a, out.Claim); err != nil || n != 1 {
+					t.Fatalf("ack: %d, %v", n, err)
+				}
+				if state == "auto-reply" {
+					*now = now.Add(time.Millisecond)
+					if saved, err := c.autoReplyOwner(ctx, a, p, Label(a), sent.CreatedAt, "Automatic reply", nil); err != nil || !saved {
+						t.Fatalf("auto-reply saved=%t: %v", saved, err)
+					}
+				}
+				*now = now.Add(11 * time.Minute)
+			}
+			_, _, _, pending, _, err := s.AgentChat(ctx, a)
+			if err != nil || len(s.PendingSlots(pending)) != 0 {
+				t.Fatalf("pending shortcut: %v, %v", pending, err)
+			}
+			rows, more, err := c.History(ctx, ref(a), "", "", 1)
+			if err != nil || len(rows) != 1 || more != (state == "auto-reply") {
+				t.Fatalf("history: %+v more=%t err=%v", rows, more, err)
+			}
+			if state == "auto-reply" {
+				reply := rows[0]
+				if reply.Dir != "in" || !reply.AutoReply || reply.ReplyTo != sent.Msg ||
+					reply.Slot != nil || reply.Body == nil || *reply.Body != "Automatic reply" {
+					t.Fatalf("auto-reply: %+v", reply)
+				}
+				rows, more, err = c.History(ctx, ref(a), "", reply.Msg, 1)
+				if err != nil || more || len(rows) != 1 {
+					t.Fatalf("older history: %+v more=%t err=%v", rows, more, err)
+				}
+			}
+			want := "read"
+			if state == "expired" {
+				want = state
+			}
+			row := rows[0]
+			if row.Msg != sent.Msg || row.Dir != "out" || row.Slot != nil || row.Body == nil ||
+				*row.Body != "Owner message" || row.Delivery.State != want || row.Delivery.Cancellable {
+				t.Fatalf("owner history: %+v", row)
+			}
+		})
+	}
+}
+
 func TestOwnerReplyWaitsForContinuedStopAndNewPromptClearsRead(t *testing.T) {
 	c, now, _, a, agents := fixture(t)
 	ctx := t.Context()

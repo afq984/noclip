@@ -19,8 +19,8 @@ import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
 type ScrollPosition = number | "end";
-type HistoryAnchor = { msg: string; offset: number; remainingPages: number };
-const maxAnchorPages = 4;
+type HistoryAnchor = { msg: string; offset: number };
+type TranscriptAnchor = { id: string; offset: number; msg?: string };
 
 function spacer(height: number) {
   return html`<div
@@ -97,10 +97,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private start = 0;
   private end = 20;
   private groupedEvents: TranscriptEvent[] | undefined;
-  private anchor: { id: string; offset: number } | undefined;
+  private anchor: TranscriptAnchor | undefined;
   private observed = new Set<Element>();
-  private filterAnchor:
-    { id: string; offset: number; msg?: string } | undefined;
+  private filterAnchor: TranscriptAnchor | undefined;
   private jumpedMessage = "";
   @state() private accessor questionOutside = false;
 
@@ -109,12 +108,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     return filter === "chat" ? `chat:${agentID}` : this.model.draftKey;
   }
   private get scrollReady() {
-    const { chat, page } = this.model;
+    const { chat, page, chatWithoutTranscript } = this.model;
     return (
       !chat.on ||
       (chat.filter === "chat"
         ? chat.historyReady && !this.waitingForHistoryAnchor
-        : !!page)
+        : chatWithoutTranscript
+          ? chat.allHistoryReady
+          : !!page)
     );
   }
   private get waitingForHistoryAnchor() {
@@ -127,10 +128,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private historyAnchor(log: HTMLElement): HistoryAnchor | undefined {
     const bounds = log.getBoundingClientRect();
     const cards = [
-      ...log.querySelectorAll<HTMLElement>(
-        "[data-chat-msg][data-event-id]:not([data-event-id=''])",
-      ),
-    ];
+      ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
+    ].filter((card) =>
+      this.model.chat.messages.has(card.dataset.chatMsg ?? ""),
+    );
     const card =
       cards.find((el) => el.getBoundingClientRect().top >= bounds.top) ??
       cards.at(-1);
@@ -144,7 +145,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             card.getBoundingClientRect().top - bounds.top,
           ),
         ),
-        remainingPages: maxAnchorPages,
       };
     return undefined;
   }
@@ -163,18 +163,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!first) return undefined;
     const { chat, key } = this.model;
     if (!key) return undefined;
-    const rows = chat.history;
-    const index = rows.findIndex((row) => row.msg === first.dataset.chatMsg);
-    if (index === -1) return undefined;
-    for (const row of rows.slice(index)) {
-      const slot = chat.contextSlot(row);
-      if (slot?.key === key)
-        return {
-          id: slot.event,
-          msg: row.msg,
-          offset: first.getBoundingClientRect().top - bounds.top,
-        };
-    }
+    const row =
+      first.dataset.chatMsg && chat.messages.get(first.dataset.chatMsg);
+    const slot = row ? chat.contextSlot(row) : undefined;
+    if (slot?.key === key && row)
+      return {
+        id: slot.event,
+        msg: row.msg,
+        offset: first.getBoundingClientRect().top - bounds.top,
+      };
     return undefined;
   }
   private pageForHistoryAnchor() {
@@ -189,16 +186,16 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       chat.loadingHistory
     )
       return;
-    if (online && chat.historyMore && position.remainingPages > 0) {
-      position.remainingPages--;
-      void chat.loadHistory(true).then(() => {
-        if (this.restoringScroll === restoration) this.requestUpdate();
-      });
-    } else {
+    const restoreEnd = () => {
       this.restoringScroll = { key: restoration.key, position: "end" };
       this.following = true;
       this.requestUpdate();
-    }
+    };
+    if (online && chat.historyMore)
+      void chat.loadHistory(true).then((loaded) => {
+        if (!loaded && this.restoringScroll === restoration) restoreEnd();
+      });
+    else restoreEnd();
   }
   switchFilter(filter: ChatFilter, slot?: ChatSlot) {
     const current = this.model.chat.filter;
@@ -238,6 +235,16 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           } else {
             this.filterAnchor = this.transcriptAnchor(log);
             if (this.filterAnchor) this.following = false;
+            else {
+              const history = this.historyAnchor(log);
+              if (history) {
+                this.restoringScroll = {
+                  key: this.model.draftKey,
+                  position: history,
+                };
+                this.following = false;
+              }
+            }
           }
         }
         this.model.chat.setFilter(filter);
@@ -338,14 +345,19 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       "[data-event-id]",
     )) {
       // Closed details may still give descendants layout rectangles in Chromium.
+      const { chatMsg, eventId } = element.dataset;
       if (
-        !element.dataset.eventId ||
+        (!eventId && !chatMsg) ||
         element.closest("details:not([open]) > :not(summary)")
       )
         continue;
       const rect = element.getBoundingClientRect();
       if (rect.height && rect.bottom > top) {
-        this.anchor = { id: element.dataset.eventId!, offset: rect.top - top };
+        this.anchor = {
+          id: eventId ?? "",
+          offset: rect.top - top,
+          ...(chatMsg ? { msg: chatMsg } : {}),
+        };
         break;
       }
     }
@@ -358,7 +370,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       "[data-event-id]",
     )) {
       if (
-        element.dataset.eventId !== anchor.id ||
+        (anchor.msg
+          ? element.dataset.chatMsg !== anchor.msg
+          : element.dataset.eventId !== anchor.id) ||
         element.closest("details:not([open]) > :not(summary)")
       )
         continue;
@@ -667,12 +681,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
   }
   private renderHistory() {
-    if (this.waitingForHistoryAnchor)
+    const m = this.model;
+    const all = m.chatWithoutTranscript;
+    if (!all && this.waitingForHistoryAnchor)
       return html`<div class="col">
         <div class="chat-edge">${this.loadingChat()}</div>
       </div>`;
-    const m = this.model;
-    const rows = m.chat.history;
+    const rows = all ? m.chat.conversation : m.chat.history;
     const listed = new Set(rows.map((row) => row.msg));
     const pending = new Set(m.chat.pendingCards.map((row) => row.msg));
     const unlisted = [...pending].filter((id) => !listed.has(id));
@@ -680,12 +695,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     return html`<div class="col">
       <div class="chat-edge">
         ${
-          !m.chat.historyReady
+          !(all ? m.chat.allHistoryReady : m.chat.historyReady)
             ? this.loadingChat()
-            : m.chat.loadingHistory
+            : !all && m.chat.loadingHistory
               ? html`<span class="spinner" aria-hidden="true"></span>Loading
                   earlier messages…`
-              : m.chat.historyMore
+              : !all && m.chat.historyMore
                 ? html`<button
                     class="btn btn-quiet"
                     @click=${() => m.earlier()}
@@ -703,7 +718,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             row.dir === "in" ? (row.senderConv ?? row.slot?.key) : row.readConv;
           const divider = conv && previousConv && conv !== previousConv;
           if (conv) previousConv = conv;
-          const slot = m.chat.contextSlot(row);
+          const slot =
+            all || m.agent?.transcript === false
+              ? undefined
+              : m.chat.contextSlot(row);
           return html`${divider ? html`<div class="chat-conversation-divider">New conversation</div>` : nothing}${chatBlock(row.msg, slot?.event ?? "", m, pending.has(row.msg), slot)}`;
         },
       )}
@@ -733,11 +751,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       return html`<div class="col">
         <div class="chat-edge">${this.loadingChat()}</div>
       </div>`;
-    const slots = transcriptChats(m, events);
-    const pending =
-      m.chat.on && m.chat.filter !== "log"
-        ? m.chat.pendingCards.filter((p) => !slots.attached.has(p.msg))
-        : [];
+    const chat = m.chat.on && m.chat.filter !== "log";
+    const rows = chat ? m.chat.conversation : [];
+    const slots = transcriptChats(m, events, rows);
+    const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
       ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
@@ -755,7 +772,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               )}
               ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
             `
-          : blocks(chatTimeline(events, slots, m), m, slots)
+          : blocks(chatTimeline(events, slots, rows), m, slots)
       }
       ${m.sends
         .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
@@ -799,7 +816,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             </div>`
           : nothing
       }
-      ${(slots.cards.get("") ?? []).map((id) => chatBlock(id, "", m))}
       ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${inputNotice(m, "stop")}
@@ -819,7 +835,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       data-event-count=${chatOnly ? 0 : events.length}
       @scroll=${this.onScroll}
     >
-      ${chatOnly ? this.renderHistory() : this.renderTranscript()}
+      ${chatOnly || m.chatWithoutTranscript ? this.renderHistory() : this.renderTranscript()}
       ${
         loaded && this.questionOutside && m.agent?.chatQuestion
           ? html`<button

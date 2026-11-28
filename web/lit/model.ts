@@ -1,4 +1,5 @@
 import { uuid4 } from "../shared/uuid.ts";
+import { Signal } from "signal-polyfill";
 import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import { PushEntry } from "./push-entry.ts";
@@ -65,7 +66,7 @@ export function lastPrompt(
 function latestEventID(a?: EventID, b?: EventID): EventID | undefined {
   return a && (!b || compareEventIDs(a, b) > 0) ? a : b;
 }
-function compareEventIDs(a: EventID, b: EventID): number {
+export function compareEventIDs(a: EventID, b: EventID): number {
   const [aOff, aIndex] = a.split(":").map(BigInt);
   const [bOff, bIndex] = b.split(":").map(BigInt);
   const left = aOff === bOff ? aIndex! : aOff!;
@@ -198,7 +199,10 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  private opened: { m: string; key: string } | undefined;
+  private opened: { m: string; key: string; id: string } | undefined;
+  private unavailableTranscript = new Signal.State<string | undefined>(
+    undefined,
+  );
   private contextKey: string | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -239,6 +243,16 @@ export class HubStore extends HubState {
     return this.machine && this.key
       ? this.pages.get(conversationID(this.machine, this.key))
       : undefined;
+  }
+  get chatWithoutTranscript() {
+    return (
+      this.chat.on &&
+      this.chat.filter === "all" &&
+      (this.agent?.transcript === false ||
+        !this.key ||
+        (!this.page?.events.length &&
+          (!!this.page || this.unavailableTranscript.get() === this.draftKey)))
+    );
   }
   get draftKey() {
     return this.machine && this.key
@@ -429,7 +443,8 @@ export class HubStore extends HubState {
         const upsert = m.upsert ?? [],
           remove = m.remove ?? [],
           previousKey = this.key,
-          previousFilter = this.chat.filter;
+          previousFilter = this.chat.filter,
+          previousChatOn = this.chat.on;
         this.agents = this.agents
           .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
           .filter((a) => !remove.some((b) => identity(a) === identity(b)));
@@ -439,7 +454,11 @@ export class HubStore extends HubState {
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
-        if (this.key !== previousKey || this.chat.filter !== previousFilter)
+        if (
+          this.key !== previousKey ||
+          this.chat.filter !== previousFilter ||
+          this.chat.on !== previousChatOn
+        )
           this.openRoute();
         this.chat.openFromLink();
         this.chat.syncAgent();
@@ -461,6 +480,8 @@ export class HubStore extends HubState {
       case "conv.page": {
         const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
+        if (this.unavailableTranscript.get() === id)
+          this.unavailableTranscript.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
@@ -622,6 +643,10 @@ export class HubStore extends HubState {
         if (m.re) {
           this.beforeRequests.delete(m.re);
           this.fetching.delete(m.re);
+          if (this.opened?.id === m.re)
+            this.unavailableTranscript.set(
+              conversationID(this.opened.m, this.opened.key),
+            );
         }
         if (
           m.code === "verification_pending" ||
@@ -698,10 +723,13 @@ export class HubStore extends HubState {
       this.beforeRequests.clear();
     }
     if (chat) void this.chat.loadHistory();
+    else void this.chat.loadAllHistory();
     if (m && key && this.online) {
-      if (!this.opened || !this.ready)
-        this.send({ t: "conv.open", id: this.id(), m, key });
-      this.opened = { m, key };
+      if (!this.opened || !this.ready) {
+        const id = this.id();
+        this.opened = { m, key, id };
+        this.send({ t: "conv.open", id, m, key });
+      }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
     }

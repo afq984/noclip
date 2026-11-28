@@ -76,6 +76,11 @@ export class ChatModel {
     Record<string, { ids: string[]; more: boolean }>
   >({});
   private historyLoading = new Signal.State(new Set<string>());
+  private allHistory = new Map<
+    string,
+    { before?: string; more: boolean; loading: boolean }
+  >();
+  private allHistoryReadyState = new Signal.State(new Set<string>());
   private streamed = new Set<string>();
   private contextSlots = new Signal.State(new Map<string, ChatSlot>());
   private lastLink = "";
@@ -103,6 +108,15 @@ export class ChatModel {
   }
   get messages() {
     return this.rows.get();
+  }
+  get conversation() {
+    const agent = this.agentID;
+    return [...this.messages.values()]
+      .filter((row) => row.peer.addr === agent)
+      .sort(chatOrder);
+  }
+  get allHistoryReady() {
+    return this.allHistoryReadyState.get().has(this.agentID);
   }
   get on() {
     return this.host.agent?.chat?.state === "on";
@@ -156,20 +170,19 @@ export class ChatModel {
     return a ? `${a.m}/${a.term}` : "";
   }
   get pendingCards() {
-    const a = this.host.agent;
-    if (!a) return [];
-    const ids = new Set(a.chatPending);
-    const cards = [...this.messages.values()].filter(
-      (m) =>
-        m.peer.addr === this.agentID &&
-        m.dir === "out" &&
-        !m.deleted &&
-        (m.delivery.state === "queued" ||
-          m.delivery.state === "delivered" ||
-          (m.delivery.state === "read" && ids.has(m.msg))),
-    );
     return [
-      ...cards,
+      ...this.conversation.filter(
+        (row) =>
+          row.dir === "out" &&
+          !row.deleted &&
+          (row.delivery.state === "queued" ||
+            row.delivery.state === "delivered"),
+      ),
+      ...this.localPending,
+    ].sort(chatOrder);
+  }
+  get localPending() {
+    return [
       ...this.pending
         .get()
         .filter(
@@ -183,7 +196,7 @@ export class ChatModel {
             ? [entry.local]
             : [],
         ),
-    ].sort((a, b) => a.createdAt - b.createdAt);
+    ].sort(chatOrder);
   }
   get localReceipts() {
     return this.pending
@@ -213,6 +226,8 @@ export class ChatModel {
     this.seenUpTo.clear();
     this.boundary.set(undefined);
     this.histories.set({});
+    this.allHistory.clear();
+    this.allHistoryReadyState.set(new Set());
     this.streamed.clear();
     this.contextSlots.set(new Map());
     this.disconnect();
@@ -375,24 +390,24 @@ export class ChatModel {
       ...(page.chatMissing ?? []),
     ];
     this.ensure(ids);
-    const known = new Set(ids);
     const calls = new Map(
       page.events.flatMap((e) =>
-        e.kind === "call" && e.channel ? [[e.callId, e.id] as const] : [],
+        e.kind === "call" ? [[e.callId, e.id] as const] : [],
       ),
     );
     const current = this.contextSlots.get();
-    const next = new Map(current);
+    const next = new Map(
+      [...current].filter(([, slot]) => slot.key !== page.key),
+    );
     for (const e of page.events) {
       if (e.kind !== "result" || !e.channel) continue;
-      const event = calls.get(e.callId);
-      if (!event) continue;
+      const event = calls.get(e.callId) ?? e.id;
       for (const row of e.channel.msgs) {
-        if (row.owner && known.has(row.msg))
-          next.set(row.msg, { key: page.key, event });
+        if (row.owner) next.set(row.msg, { key: page.key, event });
       }
     }
     if (
+      current.size !== next.size ||
       [...next].some(
         ([id, slot]) =>
           current.get(id)?.event !== slot.event ||
@@ -403,6 +418,60 @@ export class ChatModel {
   }
   contextSlot(row: ChatMessage) {
     return this.contextSlots.get().get(row.msg) ?? row.slot;
+  }
+  private fetchHistory(a: Agent, before?: string) {
+    return this.request({
+      t: "chat.history",
+      id: this.host.id(),
+      m: a.m,
+      term: a.term,
+      ...(before ? { before } : {}),
+    });
+  }
+  async loadAllHistory() {
+    const a = this.host.agent,
+      id = this.agentID;
+    if (
+      !a ||
+      !this.host.online ||
+      !this.host.authenticated ||
+      !this.route ||
+      this.filter !== "all"
+    )
+      return;
+    const scan = this.allHistory.get(id) ?? { more: true, loading: false };
+    if (!scan.more || scan.loading) return;
+    this.allHistory.set(id, scan);
+    scan.loading = true;
+    try {
+      while (
+        scan.more &&
+        this.host.online &&
+        this.route &&
+        this.filter === "all" &&
+        this.agentID === id
+      ) {
+        const reply = await this.fetchHistory(a, scan.before);
+        if (this.allHistory.get(id) !== scan) return;
+        if (reply?.t !== "chat.page") {
+          // A reconnect resumes at the last completed page.
+          if (this.host.online)
+            setTimeout(() => {
+              if (this.agentID === id) void this.loadAllHistory();
+            }, 1000);
+          return;
+        }
+        const before = reply.msgs.at(-1)?.msg;
+        scan.more = reply.more && !!before && before !== scan.before;
+        if (before) scan.before = before;
+        if (!scan.more)
+          this.allHistoryReadyState.set(
+            new Set([...this.allHistoryReadyState.get(), id]),
+          );
+      }
+    } finally {
+      scan.loading = false;
+    }
   }
   async loadHistory(earlier = false) {
     const a = this.host.agent,
@@ -417,13 +486,7 @@ export class ChatModel {
       return;
     this.historyLoading.set(new Set([...this.historyLoading.get(), id]));
     const before = earlier ? current?.ids[0] : undefined;
-    const reply = await this.request({
-      t: "chat.history",
-      id: this.host.id(),
-      m: a.m,
-      term: a.term,
-      ...(before ? { before } : {}),
-    });
+    const reply = await this.fetchHistory(a, before);
     const loading = new Set(this.historyLoading.get());
     loading.delete(id);
     this.historyLoading.set(loading);
@@ -437,10 +500,15 @@ export class ChatModel {
               ...(current?.ids ?? []),
             ]),
           ],
-          more: reply.more,
+          more:
+            reply.more &&
+            reply.msgs.length > 0 &&
+            reply.msgs.at(-1)?.msg !== before,
         },
       });
+      return true;
     }
+    return false;
   }
   async setOn(on: boolean) {
     const a = this.host.agent,

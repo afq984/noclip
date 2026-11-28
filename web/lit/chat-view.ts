@@ -5,7 +5,7 @@ import { attachmentName, chatDisplay } from "../shared/chat.ts";
 import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import type { EventID, TranscriptEvent } from "../shared/protocol.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
-import { transcriptRange, type HubStore } from "./model.ts";
+import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { icon } from "./icons.ts";
 import { markdown } from "./markdown-view.ts";
@@ -479,107 +479,60 @@ export interface ChatSlots {
   cards: Map<string, string[]>;
   skipped: Set<string>;
   result: Map<string, Extract<TranscriptEvent, { kind: "result" }>>;
-  attached: Set<string>;
+  positions: Map<string, EventID>;
+  pending: ChatMessage[];
 }
 
 export function transcriptChats(
   model: HubStore,
   events: TranscriptEvent[],
+  rows: ChatMessage[],
 ): ChatSlots {
   const slots: ChatSlots = {
     cards: new Map(),
     skipped: new Set(),
     result: new Map(),
-    attached: new Set(),
+    positions: new Map(),
+    pending: [],
   };
   if (model.chat.filter === "log") return slots;
+  const known = new Map(rows.map((row) => [row.msg, row]));
   const calls = new Map(
-    events.flatMap((e) =>
-      e.kind === "call" && e.channel ? [[e.callId, e] as const] : [],
-    ),
+    events.flatMap((e) => (e.kind === "call" ? [[e.callId, e] as const] : [])),
   );
-  const add = (id: string, msg: string) => {
-    if (slots.attached.has(msg)) return;
-    slots.attached.add(msg);
-    slots.cards.set(id, [...(slots.cards.get(id) ?? []), msg]);
+  const add = (id: EventID, msg: string) => {
+    if (slots.positions.has(msg)) return;
+    slots.positions.set(msg, id);
+    const cards = slots.cards.get(id) ?? [];
+    cards.push(msg);
+    slots.cards.set(id, cards);
   };
-  const known = new Map(
-    model.page?.chat?.map((m) => [m.msg, { ...m, createdAt: m.at }]),
-  );
-  for (const id of model.page?.chatMissing ?? []) {
-    const row = model.chat.messages.get(id);
-    if (row)
-      known.set(id, { ...row, at: row.createdAt, state: row.delivery.state });
-  }
   for (const event of events) {
     if (event.kind !== "result" || !event.channel) continue;
     const call = calls.get(event.callId);
-    if (!call) continue;
-    slots.result.set(call.id, event);
+    if (call) slots.result.set(call.id, event);
+    const id = call?.id ?? event.id;
     for (const m of event.channel.msgs) {
-      const info = known.get(m.msg);
-      if (!m.owner || !info || info.dir !== (m.by === "owner" ? "out" : "in"))
-        continue;
-      add(call.id, m.msg);
+      const row = known.get(m.msg);
+      if (m.owner && row?.dir === (m.by === "owner" ? "out" : "in"))
+        add(id, m.msg);
     }
     if (
-      slots.cards.has(call.id) ||
-      event.channel.refused === "chat_off" ||
-      event.channel.msgs.some((m) => !m.owner)
+      call &&
+      (slots.cards.has(id) ||
+        event.channel.refused === "chat_off" ||
+        event.channel.msgs.some((m) => !m.owner))
     )
       slots.skipped.add(event.id);
   }
-  for (const m of known.values()) {
-    if (m.slot?.key === model.key && m.slot) add(m.slot.event, m.msg);
-  }
-  const active = model.chat.messages;
-  for (const m of active.values()) {
+  for (const m of rows) {
+    if (m.slot && m.slot.key === model.key) add(m.slot.event, m.msg);
     if (
-      m.slot &&
-      m.slot.key === model.key &&
-      m.peer.addr === model.chat.agentID
+      m.dir === "out" &&
+      m.delivery.state !== "read" &&
+      !slots.positions.has(m.msg)
     )
-      add(m.slot.event, m.msg);
-    else if (
-      m.autoReply &&
-      !m.slot &&
-      m.peer.addr === model.chat.agentID &&
-      m.dir === "in" &&
-      m.replyTo &&
-      (slots.attached.has(m.replyTo) ||
-        model.agent?.chatPending?.includes(m.replyTo))
-    )
-      add("", m.msg);
-  }
-  const range = model.page && transcriptRange(model.page);
-  if (range && range.start < range.end) {
-    // Place older explicit messages that have a conversation but no sampled
-    // offset. A loaded exact pair has already claimed its message above.
-    const unplaced = [...known.values()]
-      .filter(
-        (m) =>
-          m.dir === "in" &&
-          m.senderConv === model.key &&
-          !m.slot &&
-          !m.autoReply &&
-          !slots.attached.has(m.msg),
-      )
-      .sort((a, b) => a.createdAt - b.createdAt);
-    const dated = events.flatMap((event) =>
-      event.ts
-        ? [
-            {
-              time: Date.parse(event.ts),
-              offset: Number(event.id.split(":")[0]),
-            },
-          ]
-        : [],
-    );
-    for (const [i, message] of unplaced.entries()) {
-      const next = dated.find((event) => event.time > message.createdAt);
-      const offset = Math.max(range.start, (next?.offset ?? range.end) - 1);
-      add(`${offset}:${1_000_000 + i}`, message.msg);
-    }
+      slots.pending.push(m);
   }
   return slots;
 }
@@ -587,29 +540,78 @@ export function transcriptChats(
 export function chatTimeline(
   events: TranscriptEvent[],
   slots: ChatSlots,
-  model: HubStore,
+  rows: ChatMessage[],
 ): TranscriptEvent[] {
-  if (model.chat.filter === "log" || !slots.cards.size) return events;
-  const page = model.page;
-  const start = Number(page?.start.split(":").at(-1));
-  const cursor = Number(page?.cursor.split(":")[5]);
+  if (!rows.length) return events;
   const ids = new Set(events.map((e) => e.id));
-  const tagged = new Set(
-    page?.chat?.flatMap((m) => (m.slot ? [m.slot.event] : [])),
-  );
-  const position = (id: string) => id.split(":").map(Number);
-  const synthetic: TranscriptEvent[] = [];
-  for (const id of slots.cards.keys()) {
-    if (!/^\d+:\d+$/.test(id) || ids.has(id as TranscriptEvent["id"])) continue;
-    const [off] = position(id);
-    if (!tagged.has(id as EventID) && !(off! >= start && off! < cursor))
-      continue;
-    synthetic.push({ id: id as EventID, kind: "text", text: "" });
+  // Keep recorded offsets even when the transcript around them is outside the loaded page.
+  const anchors = [...new Set(slots.positions.values())]
+    .filter((id) => !ids.has(id))
+    .map((id): TranscriptEvent => ({ id, kind: "text", text: "" }));
+  for (const anchor of anchors) ids.add(anchor.id);
+  const spine = anchors.length
+    ? [...events, ...anchors].sort((a, b) => compareEventIDs(a.id, b.id))
+    : events;
+  const indices = new Map(spine.map((event, index) => [event.id, index]));
+  const pending = new Set(slots.pending.map((row) => row.msg));
+  const dated: { time: number; index: number }[] = [];
+  for (const [index, event] of spine.entries()) {
+    if (!event.ts) continue;
+    const time = Date.parse(event.ts);
+    if (time > (dated.at(-1)?.time ?? -Infinity)) dated.push({ time, index });
   }
-  if (!synthetic.length) return events;
-  return [...events, ...synthetic].sort((a, b) => {
-    const [ao, an] = position(a.id),
-      [bo, bn] = position(b.id);
-    return ao! - bo! || an! - bn!;
-  });
+  const timeGap = (time: number) => {
+    let low = 0,
+      high = dated.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (dated[mid]!.time > time) high = mid;
+      else low = mid + 1;
+    }
+    return dated[low]?.index ?? spine.length;
+  };
+
+  // Find the next anchor for each sender. Then clamp time placement between
+  // that anchor and the sender's previous placement.
+  const nextAnchor = new Map<string, number>();
+  const upper = { in: spine.length, out: spine.length };
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    const position = slots.positions.get(row.msg);
+    if (position !== undefined) upper[row.dir] = indices.get(position)!;
+    else nextAnchor.set(row.msg, upper[row.dir]);
+  }
+  const lower = { in: 0, out: 0 };
+  const gaps = new Map<number, string[]>();
+  for (const row of rows) {
+    const position = slots.positions.get(row.msg);
+    if (position !== undefined) {
+      lower[row.dir] = indices.get(position)! + 1;
+      continue;
+    }
+    if (pending.has(row.msg)) continue;
+    const end = nextAnchor.get(row.msg)!;
+    const gap = Math.min(end, Math.max(lower[row.dir], timeGap(row.createdAt)));
+    lower[row.dir] = gap;
+    const cards = gaps.get(gap) ?? [];
+    cards.push(row.msg);
+    gaps.set(gap, cards);
+  }
+  if (!gaps.size) return spine;
+  const merged: TranscriptEvent[] = [];
+  for (let i = 0; i <= spine.length; i++) {
+    const event = spine[i];
+    const cards = gaps.get(i);
+    if (cards) {
+      const offset = (event ?? spine.at(-1))?.id.split(":")[0] ?? "0";
+      let id: EventID = `${Number(offset)}:${1_000_000 + i}`;
+      while (ids.has(id))
+        id = `${Number(offset)}:${Number(id.split(":")[1]) + 1}`;
+      ids.add(id);
+      slots.cards.set(id, cards);
+      merged.push({ id, kind: "text", text: "" });
+    }
+    if (event) merged.push(event);
+  }
+  return merged;
 }

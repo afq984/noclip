@@ -24,7 +24,9 @@ export function blocks(
           );
         })())
     );
-  events = events.filter((e) => !chat?.skipped.has(e.id));
+  events = events.filter(
+    (e) => !chat?.skipped.has(e.id) || chat.cards.has(e.id),
+  );
   return repeat(
     groupEvents(events, replaces),
     (chunk) => chunk[0]!.id,
