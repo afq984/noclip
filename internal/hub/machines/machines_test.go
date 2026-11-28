@@ -121,6 +121,84 @@ func TestInvalidTerminalRejectsCoordinatorEvent(t *testing.T) {
 	}
 }
 
+func TestConfiguredProfilesMergeWithDiscovery(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "discovered"
+		if fail {
+			name = "discovery failed"
+		}
+		t.Run(name, func(t *testing.T) {
+			registry := state.New(hubtest.Store(t))
+			configured := []Profile{
+				{ID: "shared", Name: "Configured name", Target: "configured-target"},
+				{ID: "configured", Name: "Configured only", Target: "configured-only"},
+			}
+			discovered := []Profile{
+				{ID: "shared", Name: "Discovery name", Target: "discovered-target"},
+				{ID: "discovered", Name: "Discovery only", Target: "discovered-only"},
+			}
+			var discoveryErr error
+			want := map[string]Profile{
+				"local":      {ID: "local", Name: "Local"},
+				"shared":     configured[0],
+				"configured": configured[1],
+			}
+			if fail {
+				discoveryErr = errors.New("failed discovery")
+			} else {
+				want["discovered"] = discovered[1]
+			}
+
+			connecting := make(chan Profile, 4)
+			ready := make(chan string, 4)
+			manager := New(registry, func(context.Context) ([]Profile, error) {
+				return discovered, discoveryErr
+			}, func(_ context.Context, p Profile) (Link, error) {
+				stream := hubtest.NewStream()
+				fake := &hubtest.Fake{
+					Handler: func(_ context.Context, _ string, _ any, out any) error {
+						return hubtest.Put(out, coordapi.Hello{Protocol: 2, Herdr: map[string]any{"protocol": 22}})
+					},
+					WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil },
+				}
+				stream.Push(coordapi.AgentsEvent{Type: "snapshot"})
+				connecting <- p
+				return fakeLink{fake, stream}, nil
+			})
+			manager.Configured = configured
+			manager.OnReady = func(_ context.Context, id string) { ready <- id }
+			if err := manager.Refresh(t.Context()); !errors.Is(err, discoveryErr) {
+				t.Fatalf("discovery error: %v", err)
+			}
+			defer manager.Close()
+			deadline := time.NewTimer(3 * time.Second)
+			defer deadline.Stop()
+			got := make(map[string]Profile)
+			for range want {
+				select {
+				case id := <-ready:
+					if !registry.Ready(id) {
+						t.Fatalf("machine %q did not finish connecting", id)
+					}
+				case <-deadline.C:
+					t.Fatal("expected machines did not connect")
+				}
+				p := <-connecting
+				got[p.ID] = p
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("connected profiles: %+v, want %+v", got, want)
+			}
+			manager.mu.Lock()
+			n := len(manager.workers)
+			manager.mu.Unlock()
+			if n != len(want) {
+				t.Fatalf("started %d workers for %d profiles", n, len(want))
+			}
+		})
+	}
+}
+
 func TestStderrNeverForwardsSecrets(t *testing.T) {
 	w := &SafeStderr{}
 	p := []byte("transcript must not be logged\n")

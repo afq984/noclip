@@ -48,6 +48,75 @@ sends_days = 7
 		}
 	}
 }
+
+func TestConfiguredMachines(t *testing.T) {
+	const data = `coordinator_args = ["--herdr-session", "work"]
+[[machines]]
+id = "site/sandbox"
+name = "Application #1"
+target = "builder@build-host" # SSH destination
+
+[limits]
+text_bytes = 1000
+
+[[machines]]
+id = "sandbox"
+name = "Sandbox"
+target = "local"
+`
+	path := filepath.Join(t.TempDir(), "noclip.toml")
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, headless := range []bool{false, true} {
+		cfg := defaults()
+		var ignored map[string]bool
+		if headless {
+			ignored = map[string]bool{}
+		}
+		if err := readSettingsMode(path, &cfg, ignored); err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Machines) != 2 || cfg.Limits.TextBytes != 1000 ||
+			len(cfg.CoordinatorArgs) != 2 || cfg.CoordinatorArgs[1] != "work" {
+			t.Fatalf("settings: %+v", cfg)
+		}
+		first, second := cfg.Machines[0], cfg.Machines[1]
+		if first.ID != "site/sandbox" || first.Name != "Application #1" || first.Target != "builder@build-host" ||
+			second.ID != "sandbox" || second.Name != "Sandbox" || second.Target != "local" {
+			t.Fatalf("machines: %+v", cfg.Machines)
+		}
+	}
+}
+
+func TestInvalidConfiguredMachines(t *testing.T) {
+	const valid = "[[machines]]\nid = \"sandbox\"\nname = \"Sandbox\"\ntarget = \"build-host\"\n"
+	for _, tc := range []struct{ name, data, want string }{
+		{"missing", "[[machines]]\nid = \"sandbox\"\n", "id, name and target are required"},
+		{"empty", strings.Replace(valid, "Sandbox", "", 1), "name must be a nonempty"},
+		{"reserved", strings.Replace(valid, "\"sandbox\"", "\"local\"", 1), "id local is reserved"},
+		{"duplicate ID", valid + valid, "duplicate id"},
+		{"duplicate field", valid + "name = \"Other\"\n", "duplicate field"},
+		{"unknown field", valid + "host = \"Other\"\n", "unknown field"},
+		{"unquoted", strings.Replace(valid, "\"build-host\"", "build-host", 1), "double-quoted string"},
+		{"SSH option", strings.Replace(valid, "build-host", "-V", 1), "single SSH destination"},
+		{"SSH args", strings.Replace(valid, "build-host", "build-host extra", 1), "single SSH destination"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "noclip.toml")
+			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := defaults()
+			err := readSettings(path, &cfg)
+			if err == nil || !strings.HasPrefix(err.Error(), "invalid [[machines]] entry ") ||
+				!strings.Contains(err.Error(), tc.want) || strings.ContainsRune(err.Error(), '\n') {
+				t.Fatalf("invalid machine diagnostic: %v", err)
+			}
+		})
+	}
+}
+
 func TestServeAndAdminCLIIsolated(t *testing.T) {
 	dir, e := os.MkdirTemp("/tmp", "noclip-cli-")
 	if e != nil {

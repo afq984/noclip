@@ -24,8 +24,8 @@ Inspiration: collie (https://github.com/AltanS/collie, MIT). We are **not** fork
 - The hub runs on an always-on box that also runs herdr. **The slow link is client (phone or laptop)
   to hub.** Links from the hub to machines are usually fast, but slow ones should work too.
 - **Machines.** A machine is anything the operator's ssh config reaches: another Unix user on the
-  same host, a sandbox behind `ProxyCommand`, or a real remote host. The machine list comes from
-  herdr (`herdr machine list --json`) plus Local.
+  same host, a sandbox behind `ProxyCommand`, or a real remote host. The machine list merges Local,
+  herdr profiles (`herdr machine list --json`), and configured profiles in `noclip.toml`.
 - **Test boundary:** "ssh gives us a shell". The transport is just a command prefix (`ssh <target>`).
   Most tests swap it for a local shell with its own HOME. One smoke test uses a real sshd that we
   start ourselves.

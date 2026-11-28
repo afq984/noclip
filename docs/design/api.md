@@ -1358,7 +1358,7 @@ The Finished push (§4.3) uses the same frame.
 | `internal/hub/store` | hub | migrations, pragmas, typed queries, retention |
 | `internal/hub/secrets` | hub | load, generate, permission check |
 | `internal/hub/admin` | hub | the admin socket: `SO_PEERCRED` same-uid check, one JSON line per request |
-| `internal/hub/machines` | hub | the machine list (`herdr machine list --json` every 60 s, plus `local`); a `transport.Client` per machine; backoff from 1 s to 30 s; the embedded coordinators (`//go:embed`) |
+| `internal/hub/machines` | hub | the merged machine list (`herdr machine list --json` every 60 s, `noclip.toml` profiles, and `local`); a `transport.Client` per machine; backoff from 1 s to 30 s; the embedded coordinators (`//go:embed`) |
 | `internal/hub/state` | hub | the agent registry, the `(epoch, v)` journal, `ObserveDialog`, the sightings writer, frames in memory |
 | `internal/hub/sendq` | hub | §2.6 lanes and transitions, release timers, §7 reconciliation |
 | `internal/hub/notify` | hub | §4.3 timers, presence, dedup, summaries, snooze |

@@ -150,8 +150,8 @@ an ssh agent, reaches the machine too.
 herdr, a terminal multiplexer for agents, runs the agents' TUIs. The coordinator uses it through one package, for four
 things: which process belongs to which pane, agent status, screen reads and keystrokes. The channel uses herdr only to
 identify agents, so that channel messages don't depend on a TUI (B8-Channel), and a dependency test enforces that.
-noclip's list of machines can come from herdr's machine profiles or from noclip's own config (not yet: only herdr's
-today). noclip doesn't run TUIs itself, because that would add a long-lived noclip process to install, update and trust
+noclip's list of machines can come from herdr's machine profiles or from noclip's own config.
+noclip doesn't run TUIs itself, because that would add a long-lived noclip process to install, update and trust
 on each machine, and would make recovery depend on noclip (B1-TUI). herdr itself isn't a goal.
 
 B5-Machines and this decision were chosen together and lean on each other, so challenge them together.

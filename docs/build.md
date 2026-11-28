@@ -50,8 +50,22 @@ bazel run //cmd/noclip -- serve \
 The default bind is `127.0.0.1:8787`; configure `public_url` for the HTTPS proxy's
 origin. `listen = "127.0.0.1:0"` chooses a temporary port; `noclip doctor` reports the
 actual `listen` address. State/admin flags may follow `serve` or precede the command.
-The machine catalog still comes from `herdr machine list --json` plus Local. Normal
-coordinator methods run without `--debug`. A non-default herdr session can be set
+The machine catalog merges Local, `herdr machine list --json`, and the `[[machines]]`
+tables in `noclip.toml`. Add one table per configured machine:
+
+```toml
+[[machines]]
+id = "build"
+name = "Build machine"
+target = "builder@build-host"
+```
+
+Each table requires a unique ID, a display name, and one SSH destination such as a
+host alias or `user@host`. The ID `local` is reserved. A configured entry overrides
+the herdr profile with the same ID. The hub still connects to configured machines
+when herdr discovery fails.
+
+Normal coordinator methods run without `--debug`. A non-default herdr session can be set
 with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
 
 ### Deploy behind tailscale serve

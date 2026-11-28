@@ -36,12 +36,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 type settings struct {
 	HoldDuration                                                time.Duration
 	TailscaleLogins                                             []string
 	CoordinatorArgs                                             []string
+	Machines                                                    []machines.Profile
 	PublicURL, PushSubject, Listen, Coordinator, Assets         string
 	Dev                                                         bool
 	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
@@ -55,7 +57,7 @@ func defaults() settings {
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
-// positive integers and arrays of strings, with sections and inline comments.
+// positive integers, arrays of strings and machine tables, with sections and inline comments.
 func readSettings(path string, c *settings) error {
 	return readSettingsMode(path, c, nil)
 }
@@ -72,12 +74,18 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 	sc := bufio.NewScanner(f)
 	section := ""
 	seen := map[string]bool{}
+	var configured []machines.Profile
 	for sc.Scan() {
 		line := stripComment(sc.Text())
 		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
+			if line == "[[machines]]" {
+				configured = append(configured, machines.Profile{})
+				section = "machines"
+				continue
+			}
 			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" && line != "[attach]" && line != "[approvals]" {
 				return errors.New("unsupported settings section")
 			}
@@ -89,9 +97,18 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
+			if section == "machines" {
+				return fmt.Errorf("invalid [[machines]] entry %d: expected key = value", len(configured))
+			}
 			return errors.New("invalid settings line")
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if section == "machines" {
+			if err := readMachineField(&configured[len(configured)-1], k, v); err != nil {
+				return fmt.Errorf("invalid [[machines]] entry %d: %w", len(configured), err)
+			}
+			continue
+		}
 		if section != "" {
 			k = section + "." + k
 		}
@@ -228,7 +245,52 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			}
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	ids := make(map[string]bool, len(configured))
+	for i, p := range configured {
+		switch {
+		case p.ID == "" || p.Name == "" || p.Target == "":
+			return fmt.Errorf("invalid [[machines]] entry %d: id, name and target are required", i+1)
+		case ids[p.ID]:
+			return fmt.Errorf("invalid [[machines]] entry %d: duplicate id %q", i+1, p.ID)
+		}
+		ids[p.ID] = true
+	}
+	c.Machines = configured
+	return nil
+}
+
+func readMachineField(profile *machines.Profile, key, raw string) error {
+	var field *string
+	switch key {
+	case "id":
+		field = &profile.ID
+	case "name":
+		field = &profile.Name
+	case "target":
+		field = &profile.Target
+	default:
+		return fmt.Errorf("unknown field %q", key)
+	}
+	if *field != "" {
+		return fmt.Errorf("duplicate field %q", key)
+	}
+	value, err := strconv.Unquote(raw)
+	if err != nil || !strings.HasPrefix(raw, "\"") || strings.TrimSpace(value) == "" || strings.ContainsFunc(value, unicode.IsControl) {
+		return fmt.Errorf("%s must be a nonempty double-quoted string without control characters", key)
+	}
+	switch {
+	case key == "id" && value == "local":
+		return errors.New("id local is reserved")
+	case key == "id" && strings.ContainsFunc(value, unicode.IsSpace):
+		return errors.New("id must not contain whitespace")
+	case key == "target" && (strings.HasPrefix(value, "-") || strings.ContainsFunc(value, unicode.IsSpace)):
+		return errors.New("target must be a single SSH destination")
+	}
+	*field = value
+	return nil
 }
 
 func (c settings) validate() error {
@@ -439,6 +501,7 @@ func run() error {
 		return e
 	}
 	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
+	manager.Configured = cfg.Machines
 	agentChannel, e := channel.New(ctx, db, cfg.Channel)
 	if e != nil {
 		return e

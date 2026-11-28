@@ -1,4 +1,4 @@
-// Package machines discovers herdr profiles and maintains coordinator channels.
+// Package machines maintains coordinator channels for discovered and configured profiles.
 package machines
 
 import (
@@ -32,6 +32,7 @@ type ConnectFunc func(context.Context, Profile) (Link, error)
 type Manager struct {
 	State       *state.Registry
 	List        ListFunc
+	Configured  []Profile
 	Connect     ConnectFunc
 	OnReady     func(context.Context, string)
 	AgentSocket func(context.Context, string, channel.Coordinator, coordapi.Hello) error
@@ -88,15 +89,18 @@ func List(ctx context.Context) ([]Profile, error) {
 	return profiles, nil
 }
 func (m *Manager) Refresh(ctx context.Context) error {
-	profiles, e := m.List(ctx)
-	if e != nil {
-		profiles = nil
+	discovered, e := m.List(ctx)
+	profiles := append([]Profile{{"local", "Local", ""}}, m.Configured...)
+	if e == nil {
+		profiles = append(profiles, discovered...)
 	}
-	profiles = append(profiles, Profile{"local", "Local", ""})
 	present := map[string]bool{}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, p := range profiles {
+		if present[p.ID] {
+			continue
+		}
 		present[p.ID] = true
 		if _, ok := m.workers[p.ID]; !ok {
 			worker, cancel := context.WithCancel(ctx)
@@ -330,6 +334,8 @@ func Connector(base transport.Config) ConnectFunc {
 		cfg.Target = p.Target
 		if p.ID == "local" {
 			cfg.Prefix = []string{"sh", "-c"}
+		} else if len(cfg.Prefix) == 0 {
+			cfg.Prefix = []string{"ssh", p.Target}
 		}
 		c, _, e := transport.Connect(ctx, cfg)
 		if e != nil {

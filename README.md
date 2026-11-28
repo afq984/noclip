@@ -32,7 +32,7 @@ Tailscale Serve  (*.ts.net TLS, strips/sets Tailscale-User-Login)
         |  private Unix socket (0600)
         v
 noclip serve     (Go hub + SQLite metadata/queue + Web Push)
-        |  herdr machine list --json (+ local)
+        |  herdr machine list --json + noclip.toml + Local
         |  ssh <target> coord --stdio  (or local sh -c)
         v
 coord --stdio    (stateless static Go binary cached per machine)
@@ -43,7 +43,7 @@ herdr        -->  PTY panes (Claude Code, Codex, Antigravity)
 ```
 
 - **Browser:** Lit PWA over HTTPS and one compressed WebSocket (`/v1/ws`, subprotocol `hub.v1`). Transcripts page in bounded 64 KiB frames and cache in IndexedDB; the service worker handles Web Push and offline shell loading.
-- **Hub (`noclip serve`):** serves the PWA, authenticates paired devices, stores SQLite state (devices, push rules, send log/queue, conversation sightings, and channel state), and sends RFC 8291 Web Push notifications. It never connects directly to a herdr socket; it only runs `herdr machine list --json` for remote machine discovery.
+- **Hub (`noclip serve`):** serves the PWA, authenticates paired devices, stores SQLite state (devices, push rules, send log/queue, conversation sightings, and channel state), and sends RFC 8291 Web Push notifications. It builds the machine catalog from Local, `herdr machine list --json`, and `[[machines]]` entries in `noclip.toml`. Coordinators handle access to herdr sockets.
 - **Coordinators (`coord --stdio`):** stateless static Go binaries embedded in Bazel-built `noclip`. The hub uploads them by SHA-256 to `~/.cache/noclip/coord-<sha>` on each machine and runs them over stdio with no daemon or listening port. Each coordinator parses and redacts transcripts and ANSI screens on the machine, serializes aimed terminal input (`input.send`) under a per-terminal `flock`, and serves the machine's `agent.sock`.
 - **herdr and agents:** herdr manages the PTY panes, status events, ANSI screen reads, and text/key delivery. Transcript files stay on each machine.
 
@@ -80,6 +80,17 @@ Design documents live in [docs/design/](docs/design/): [api.md](docs/design/api.
    ```
 
    `listen` must be an absolute path of at most 107 bytes under a directory that is not group- or world-writable (missing parents are created `0700`, the socket `0600`). `push_subject` (`mailto:` or `https:`) is required for Web Push delivery and may be omitted if you do not use push. You can set `assets = "/path/to/web/lit/dist"` in `noclip.toml` instead of passing `--assets`, and `coordinator_args = ["--herdr-session", "<session>"]` to target a named herdr session.
+
+   Add a `[[machines]]` table for each SSH destination you want to configure directly:
+
+   ```toml
+   [[machines]]
+   id = "build"
+   name = "Build machine"
+   target = "builder@build-host"
+   ```
+
+   Configured entries take precedence over herdr profiles with the same ID and connect when herdr discovery fails. The ID `local` is reserved for the hub machine.
 
 3. **Start the hub** (with `herdr` running on the hosts you want to watch):
 
