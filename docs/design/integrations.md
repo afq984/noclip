@@ -206,9 +206,9 @@ updates.
   and cross ANSI SGR boundaries without treating transcript newlines as soft wraps; wire byte
   offsets and `More.Bytes` refer to the redacted UTF-8 text. `fetch` rounds mid-rune offsets forward
   and errors if `limit` cannot fit the next rune.
-- **Format-drift test:** `NOCLIP_DRIFT_TEST=1 go test -tags drift -run TestDrift -v ./internal/transcript/...`
+- **Format-drift test:** `bazel test //internal/transcript:drift_test --test_output=all`
   audits local transcripts read-only through the production parsers, printing only counts and
-  sanitized type names (`^[A-Za-z0-9_.:<>\[\] -]{1,64}$`). `DRIFT_STRICT=1` fails on any `unknown`
+  sanitized type names (`^[A-Za-z0-9_.:<>\[\] -]{1,64}$`). `--test_env=DRIFT_STRICT=1` fails on any `unknown`
   record. Run it after upgrading Claude Code or Codex before changing mappings.
 
 ## Screen analysis, TUI behaviour, and safe input
@@ -414,7 +414,7 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
 - **Pins (`MODULE.bazel`):** herdr `0.9.5` (`http_file`), Claude Code `2.1.330` (`@anthropic-ai/claude-code-linux-x64`,
   167.3 MiB archive / 363.5 MiB binary), and Codex `0.167.0` (`codex-package-x86_64-unknown-linux-musl.tar.gz`,
   including sibling `codex-code-mode-host`, `codex-exec-server`, `codex-package.json`, `rg`, and
-  `bwrap`). Plain `go test` skips these tests; they never fall back to host binaries or credentials.
+  `bwrap`). The harness uses the pinned binaries and stub credentials.
 - **Namespace sandbox (`realAgentNamespace` in `cmd/noclip/real_agent_test.go`):** the test re-execs
   itself inside `/usr/bin/bwrap` with `--die-with-parent --unshare-user --unshare-pid --unshare-net
   --unshare-ipc --unshare-uts --new-session`, read-only `/usr`, `/lib`, `/lib64`, and pinned

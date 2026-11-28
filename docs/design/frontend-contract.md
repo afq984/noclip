@@ -3,10 +3,10 @@
 The Lit app uses `web/package.json` and its pinned lockfile. Source entry: `lit/main.ts`; HTML:
 `lit/index.html` with `<!-- APP -->` for the esbuild output tags. Import CSS from
 TypeScript. `lit/tsconfig.json` extends `../tsconfig.json`. The shared TS7 typecheck covers
-the app, shared types, and tests. `npm run typecheck` enforces `strict:true` and
-also runs strict lit-analyzer and the formatting check.
-Use Node ≥22.18. App unit tests are erasable TypeScript `.test.ts` or `.test.mjs`
-files, collected recursively by `npm --prefix web test` (Lit by default).
+the app, shared types, and tests. `bazel test //web:typecheck_test` enforces `strict:true`
+and also runs strict lit-analyzer and the formatting check.
+App unit tests are erasable TypeScript `.test.ts` or `.test.mjs` files. Run
+`bazel test //web:unit_test //web/lit:unit_test` to cover shared, client and Lit code.
 Static PWA assets in `<app>/public/` are copied to dist after bundling.
 
 ## Transport and deterministic controls
@@ -103,9 +103,8 @@ Text, keys, raw and idle interrupt sends all use this same emptiness analysis.
 
 ## Running acceptance tests
 
-From repository root: `npm --prefix web run acceptance` (defaults to `lit/dist`).
-The static server provides SPA fallback, no backend, on port 4173 (use `PORT` for isolated runs). Chromium uses
-`chromiumSandbox:false`. The Lit app runs the whole suite with no skips.
+`bazel test //web:acceptance_test` builds the Lit app and runs the whole suite with
+the pinned Chromium. The static server uses an ephemeral loopback port and provides SPA fallback.
 
 The Ask head remains usable while sending/held; state and text survive collapse. Navigation resets
 expanded; new arrivals respect a draft or touch composer focus, successors inherit collapse state.

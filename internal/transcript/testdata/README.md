@@ -8,4 +8,4 @@ rebuilt from collie `bridge/journal/*.test.ts`, commit
 MIT License, Copyright (c) 2026 Altan Sarisin. Full licence: `COLLIE-LICENSE`.
 All other fixtures are synthetic. None come from a real transcript.
 `*.events.json` contains the flat wire JSON, one event per line; regenerate with
-`go test ./internal/transcript/... -update`.
+`bazel run //internal/transcript:transcript_test -- -test.run=^TestGoldensAndSuffixP2$ -update`.

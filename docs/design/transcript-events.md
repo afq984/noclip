@@ -640,7 +640,8 @@ transcript text.
 ### 5.1 Goldens ported from collie
 
 - **Format.** `internal/transcript/testdata/{collie,synthetic}/<agent>/<case>.jsonl` plus `<case>.events.json` (wire JSON, one event per
-  line). `go test ./internal/transcript/... -update` rewrites the goldens.
+  line). Regenerate the goldens with
+  `bazel run //internal/transcript:transcript_test -- -test.run=^TestGoldensAndSuffixP2$ -update`.
 - **Inputs.** Rebuilt from collie's row builders (`claude.test.ts:34-60`). Collie's three Codex
   rewind files are copied byte for byte. Attribution is in the Appendix.
 
@@ -684,9 +685,9 @@ transcript text.
 
 ### 5.3 Drift test (the early guard for format changes)
 
-`internal/transcript/drift_test.go`, `//go:build drift`, run with
-`NOCLIP_DRIFT_TEST=1 go test -tags drift -run TestDrift -v ./internal/transcript/...`. It reads `~/.claude/projects/**/*.jsonl`,
-`~/.codex/sessions/**/rollout-*.jsonl` and `DRIFT_ROOTS`, read-only, through the real parsers.
+`bazel test //internal/transcript:drift_test --test_output=all` runs the opt-in audit. It reads
+`~/.claude/projects/**/*.jsonl`, `~/.codex/sessions/**/rollout-*.jsonl` and any paths supplied via
+`--test_env=DRIFT_ROOTS`, through the production parsers.
 
 It reports names and counts of:
 
@@ -702,7 +703,7 @@ It reports names and counts of:
 - the §4.1 ratios.
 
 Names only, never values: a name prints only if it matches `^[A-Za-z0-9_.:<>\[\] -]{1,64}$`,
-otherwise as `<odd name, len n>`. It fails only under `DRIFT_STRICT=1` with an unknown type.
+otherwise as `<odd name, len n>`. Set `--test_env=DRIFT_STRICT=1` to fail on unknown types.
 
 Run it on every machine before a coordinator upgrade and after any Claude Code or Codex update. A
 new name becomes a mapping row only after the test has seen it in real data.

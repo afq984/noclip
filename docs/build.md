@@ -1,6 +1,6 @@
 # Build and verification
 
-Run `bazel test //...` on Linux x86_64. Bazelisk reads `.bazelversion`;
+Run `bazel test //...` on Linux x86_64 to verify changes. Bazelisk reads `.bazelversion`;
 no system Go, Node, npm, JDK, C compiler, or herdr installation is needed.
 The Go module is `github.com/afq984/noclip`. The Bazel module is `noclip`.
 Bazel and the remote-shell protocol assume Bash/sh and basic Unix utilities;
@@ -23,9 +23,11 @@ OpenSSH (`sshd`, `ssh`, `ssh-keygen`) is needed only for the explicit SSH test.
   names using a generated `embedsrcs` target.
 - `//tools/coordcheck:coordcheck_test` checks both ELF architectures and rejects
   dynamic loaders/segments as part of `bazel test //...`.
-- Plain `go test ./...` still works; transport tests build coord with Go and find
-  herdr on PATH (or `NOCLIP_HERDR_BIN`), skipping herdr tests when absent. Bazel
-  supplies `NOCLIP_COORD_BIN` and `NOCLIP_HERDR_BIN` from runfiles and fails if missing.
+- Bazel supplies the coordinator and herdr test binaries from runfiles.
+- `bazel run //internal/transcript:transcript_test -- -test.run=^TestGoldensAndSuffixP2$ -update`
+  regenerates transcript event goldens.
+- `bazel run //tools/fixturegen` regenerates frontend fixtures.
+  `//tools/fixturegen:fixturegen_test` checks them in the gate.
 
 ## noclip binaries and startup
 
@@ -90,21 +92,7 @@ log the presented login (or `none`) and `X-Forwarded-For`. Pairing and device si
 still apply. The Lit app requires a secure browser context, including in mock mode;
 localhost and 127.0.0.1 remain suitable for local development.
 
-Plain `go build` does not embed binaries and needs no generated source/assets:
-
-```sh
-mkdir -p /tmp/noclip-coords
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false \
-  -o /tmp/noclip-coords/coord-linux-amd64 ./cmd/coord
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false \
-  -o /tmp/noclip-coords/coord-linux-arm64 ./cmd/coord
-go build -buildvcs=false -o /tmp/noclip ./cmd/noclip
-/tmp/noclip serve --coord-dir /tmp/noclip-coords --config /path/to/noclip.toml \
-  --assets /path/to/web/lit/dist
-```
-
-`coordinator_dir` is the equivalent TOML setting. `--coord PATH` remains an explicit
-single-native-architecture override. Do not pass the `bazel` tag to a plain Go build.
+`--coord PATH` overrides the embedded coordinator for the hub's architecture.
 
 `bazel test //cmd/noclip:noclip_test` verifies both embedded ELF architectures and starts
 an actual hub process, two real coordinator processes and two isolated herdr servers.
@@ -114,8 +102,7 @@ working → blocked → idle queue release and operates the second machine indep
 Only machine-list discovery and the second host's SSH prefix are replaced. Tests
 never inherit HERDR_* or live HOME/XDG paths. Use `--test_arg=-test.v` for end-to-end
 latency samples. The same test covers assets and WebSocket startup of the shipped
-binary. Plain Go tests build native binaries when runfiles are absent and skip real
-herdr fixtures only when herdr is unavailable.
+binary.
 
 ## Real Claude Code regression
 
@@ -135,8 +122,7 @@ All listeners use port zero. No installed Claude binary or credentials are used.
 The target covers generated dim suggestions, permission approval, question options
 and typed answers, Stop during streamed output, queued text delivery, and backward
 paging through sixty large real tool results. All are tagged `realagent` and run in
-`bazel test //...`. Ordinary Go tests skip them because only Bazel supplies the
-pinned CLI runfiles; they never fall back to an installed CLI.
+`bazel test //...` with the pinned CLI runfiles.
 For stability checks, add `--runs_per_test=10 --nocache_test_results`.
 The default target also covers the complete 643-byte wrapped question and its described options.
 Request summaries appear in the test log. Each scenario saves its network trace,
@@ -173,7 +159,7 @@ Ignored `user.bazelrc` can override local paths. Output bases are distinct per c
 
 The [BCR rules_js 3.6.0](https://registry.bazel.build/modules/aspect_rules_js/3.6.0)
 and [rules_nodejs 6.7.7](https://registry.bazel.build/modules/rules_nodejs/6.7.7)
-stack works with Bazel 9.3.1. Node 24.13.0 and pnpm 10.34.9 are pinned in
+stack works with Bazel 9.3.1. Node 24.13.0 (including its bundled npm) and pnpm 10.34.9 are pinned in
 `MODULE.bazel`. Bazel downloads npm tarballs using the translated lockfile's
 integrities; tests neither install packages nor download browsers. Install hooks
 are disabled explicitly in both rules_js and `web/pnpm-workspace.yaml`.
@@ -211,25 +197,22 @@ bazel run //cmd/noclip -- serve \
   --config /path/to/noclip.toml --assets "$PWD/bazel-bin/web/lit/dist"
 ```
 
-After editing `web/package.json` and running `npm install` in `web/`, run just:
+To change web dependencies, edit `web/package.json` and sync, or pass a package
+operation to the sync target.
 
 ```sh
 bazel run //tools/web:sync_deps
+bazel run //tools/web:sync_deps -- install <package>
+bazel run //tools/web:sync_deps -- uninstall <package>
 ```
 
-This uses the pinned pnpm to import `package-lock.json`, then records both lockfile
-fingerprints and the workspace configuration fingerprint in `tools/web/deps.json`.
-Commit the npm manifest/lockfile, generated
-`web/pnpm-lock.yaml` and fingerprint file together. npm remains authoritative; do
-not run `pnpm install` or edit the pnpm lockfile separately. Changing only scripts
-or app sources requires no sync. No dependency list is duplicated in BUILD files.
+The pinned npm updates `web/package-lock.json`. The pinned pnpm imports it, then
+the sync records both lockfile fingerprints and the workspace configuration
+fingerprint in `tools/web/deps.json`. Commit those files with `web/package.json`;
+changing only scripts or app sources requires no sync.
 
-For npm workflows, run `cd web && npm ci`. Install Chromium with
-`npx playwright install chromium` for browser tests. For acceptance, run
-`APP_DIR=lit npm run build` followed by `APP_DIR=lit/dist npm run acceptance`.
-The client workflow is `APP_DIR=client npm run build` followed by
-`npx playwright test --config client/e2e.config.ts`. The client suite builds
-noclip with Go outside Bazel.
+Run `bazel test //web:acceptance_test //web/client:e2e_test` for the browser
+suites. Bazel builds the apps and supplies the pinned Chromium.
 
 ### Chromium host requirements
 

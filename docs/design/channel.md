@@ -484,8 +484,8 @@ The stubs are scripted state machines.
 **Pass:** every scenario 10/10 with `--runs_per_test=10 --nocache_test_results`, the whole
 real-agent set under 60 s per run; in `builder`'s stub requests the task text appears only inside
 tool results of `inbox`, `show` or `wait`, never in a doorbell (likewise the reply text in
-`planner`'s); the hub sends no keystrokes to either pane; `go test -race ./...` and
-`bazel test //...` pass. **Evidence** per scenario under `test.outputs/`: metadata rows only (no
+`planner`'s). The hub sends no keystrokes to either pane.
+`bazel test //...` passes. **Evidence** per scenario under `test.outputs/`: metadata rows only (no
 bodies), stub request shapes, the hook trace, screens and the hub log.
 
 ## 9. Later phases (sketches, not specs)

@@ -1,6 +1,7 @@
 # Generated fixtures
 
-Regenerate from the repository root: `go run ./tools/fixturegen`.
+Regenerate from the repository root: `bazel run //tools/fixturegen`.
+`bazel test //tools/fixturegen:fixturegen_test` checks the committed JSON.
 Do not edit the JSON by hand. There is no clock, randomness or local transcript input.
 
 Conversation events are output from the real Go Claude/Codex parsers, with their
