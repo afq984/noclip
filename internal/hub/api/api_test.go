@@ -114,6 +114,97 @@ func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessa
 	return nil
 }
 
+func TestHistoryCursorPagesLegacyIDsAtTheSameTimestamp(t *testing.T) {
+	f := newAPI(t)
+	if _, err := f.s.Store.DB.ExecContext(t.Context(), `DELETE FROM sightings;
+		INSERT INTO sightings (machine,conv_key,kind,terminal,first_seen_at,last_seen_at) VALUES
+		('A-1','claude/a','claude','term_1',1,20),
+		('A-1:legacy','claude/a:more','claude','term_1',1,20),
+		('A-1:legacy','claude/b','claude','term_1',1,20),
+		('B.2','claude/a','claude','term_1',1,20),
+		('A-1:legacy','claude/older','claude','term_1',1,10)`); err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, f, websocket.CompressionDisabled)
+	for _, m := range []string{"", "A-1:legacy"} {
+		want := [][2]string{{"A-1", "claude/a"}, {"A-1:legacy", "claude/a:more"}, {"A-1:legacy", "claude/b"}, {"B.2", "claude/a"}, {"A-1:legacy", "claude/older"}}
+		if m != "" {
+			want = [][2]string{{m, "claude/a:more"}, {m, "claude/b"}, {m, "claude/older"}}
+		}
+		before := ""
+		for i, pair := range want {
+			id := fmt.Sprintf("all-%d", i)
+			if m != "" {
+				id = fmt.Sprintf("machine-%d", i)
+			}
+			send(t, c, map[string]any{"t": "history.query", "id": id, "limit": 1, "m": m, "before": before})
+			reply := until(t, c, "history.page")
+			rows := get[[]map[string]json.RawMessage](reply, "rows")
+			if get[string](reply, "re") != id || len(rows) != 1 || get[string](rows[0], "m") != pair[0] || get[string](rows[0], "key") != pair[1] {
+				t.Fatalf("page %d for %q: got %s, want %v", i, m, reply["rows"], pair)
+			}
+			before = get[string](reply, "next")
+			if (before != "") != (i < len(want)-1) {
+				t.Fatalf("page %d for %q: unexpected cursor %q", i, m, before)
+			}
+		}
+	}
+	for i, invalid := range []any{"20:A-1:legacy:claude/a:more", `{"m":"local","key":"claude/a"}`, 20} {
+		id := fmt.Sprintf("bad-%d", i)
+		send(t, c, map[string]any{"t": "history.query", "id": id, "before": invalid})
+		reply := until(t, c, "err")
+		if get[string](reply, "re") != id || get[string](reply, "code") != "bad_request" {
+			t.Fatalf("bad cursor %#v: %v", invalid, reply)
+		}
+	}
+}
+
+func TestHistoryCursorSeeksRecencyIndexes(t *testing.T) {
+	db := hubtest.Store(t).DB
+	for _, tc := range []struct{ machine, seek string }{
+		{"", "SEARCH sightings USING INDEX sightings_recent (last_seen_at<?)"},
+		{"local", "SEARCH sightings USING INDEX sightings_machine_recent (machine=? AND last_seen_at<?)"},
+	} {
+		t.Run(tc.machine, func(t *testing.T) {
+			before, err := json.Marshal(`{"at":20,"m":"local","key":"claude/a"}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := map[string]json.RawMessage{"before": before}
+			if tc.machine != "" {
+				req["m"], err = json.Marshal(tc.machine)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			query, args, _, err := historyQuery(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, node int
+				var detail string
+				if err := rows.Scan(&id, &parent, &node, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(plan) != 1 || plan[0] != tc.seek {
+				t.Fatalf("history cursor query plan: %v, want %q", plan, tc.seek)
+			}
+		})
+	}
+}
+
 type approvalProbe struct{ called atomic.Bool }
 
 func (*approvalProbe) Release(string) error { return nil }

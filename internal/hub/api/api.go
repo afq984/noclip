@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
@@ -23,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -707,7 +705,14 @@ func (x *connection) catchup() {
 		x.out.push(map[string]any{"t": "sends.more", "since": x.sv}, 0)
 	}
 }
-func (x *connection) history(req map[string]json.RawMessage, id string) {
+
+type historyCursor struct {
+	At      *int64 `json:"at"`
+	Machine string `json:"m"`
+	Key     string `json:"key"`
+}
+
+func historyQuery(req map[string]json.RawMessage) (string, []any, int, error) {
 	limit := get[int](req, "limit")
 	if limit <= 0 {
 		limit = 50
@@ -724,8 +729,7 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	if raw, ok := req["live"]; ok {
 		var live bool
 		if json.Unmarshal(raw, &live) != nil {
-			x.err(id, "bad_request")
-			return
+			return "", nil, 0, errBadHistoryQuery
 		}
 		if live {
 			query += " AND ended_at IS NULL"
@@ -739,22 +743,34 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 			args = append(args, "%"+q+"%")
 		}
 	}
-	if before := get[string](req, "before"); before != "" {
-		parts := strings.SplitN(before, ":", 3)
-		if len(parts) != 3 {
-			x.err(id, "bad_request")
-			return
+	if raw, ok := req["before"]; ok {
+		var before *string
+		if json.Unmarshal(raw, &before) != nil || before == nil {
+			return "", nil, 0, errBadHistoryQuery
 		}
-		at, e := strconv.ParseInt(parts[0], 10, 64)
-		if e != nil {
-			x.err(id, "bad_request")
-			return
+		if *before != "" {
+			var cursor historyCursor
+			if json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" {
+				return "", nil, 0, errBadHistoryQuery
+			}
+			// Keep the outer timestamp bound so SQLite seeks to the cursor.
+			query += " AND last_seen_at<=? AND (last_seen_at<? OR (last_seen_at=? AND (machine,conv_key)>(?,?)))"
+			args = append(args, *cursor.At, *cursor.At, *cursor.At, cursor.Machine, cursor.Key)
 		}
-		query += " AND (last_seen_at<? OR (last_seen_at=? AND (machine>? OR (machine=? AND conv_key>?))))"
-		args = append(args, at, at, parts[1], parts[1], parts[2])
 	}
 	query += " ORDER BY last_seen_at DESC,machine,conv_key LIMIT ?"
 	args = append(args, limit+1)
+	return query, args, limit, nil
+}
+
+var errBadHistoryQuery = errors.New("bad history query")
+
+func (x *connection) history(req map[string]json.RawMessage, id string) {
+	query, args, limit, err := historyQuery(req)
+	if err != nil {
+		x.err(id, "bad_request")
+		return
+	}
 	rows, e := x.s.Store.DB.QueryContext(x.ctx, query, args...)
 	if e != nil {
 		x.err(id, "internal")
@@ -762,7 +778,7 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	}
 	defer rows.Close()
 	out := []any{}
-	next := ""
+	var cursor historyCursor
 	more := false
 	for rows.Next() {
 		var m, k, kind, term, title, label, cwd string
@@ -776,11 +792,17 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 			more = true
 			break
 		}
-		next = fmt.Sprintf("%d:%s:%s", last, m, k)
+		cursor = historyCursor{At: &last, Machine: m, Key: k}
 		out = append(out, map[string]any{"m": m, "key": k, "kind": kind, "term": term, "title": title, "label": label, "cwd": cwd, "firstSeenAt": first, "lastSeenAt": last, "endedAt": ended, "live": ended == nil})
 	}
-	if !more {
-		next = ""
+	if rows.Err() != nil {
+		x.err(id, "internal")
+		return
+	}
+	next := ""
+	if more {
+		encoded, _ := json.Marshal(cursor)
+		next = string(encoded)
 	}
 	x.reply(id, map[string]any{"t": "history.page", "rows": out, "next": next}, 2)
 }

@@ -366,8 +366,7 @@ func (r *Registry) Gone(ctx context.Context, m, t string) error {
 		if _, e := c.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", m, t); e != nil {
 			return e
 		}
-		_, e := c.ExecContext(ctx, "UPDATE sightings SET ended_at=? WHERE machine=? AND terminal=? AND ended_at IS NULL", now, m, t)
-		return e
+		return store.EndSightings(ctx, c, m, t, now)
 	})
 	if e != nil {
 		return e

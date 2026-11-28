@@ -127,6 +127,16 @@ func Version(ctx context.Context, c *sql.Conn) (int64, error) {
 	err := c.QueryRowContext(ctx, "UPDATE meta SET v=CAST(v AS INTEGER)+1 WHERE k='send_version' RETURNING CAST(v AS INTEGER)").Scan(&v)
 	return v, err
 }
+
+// Keep the update on live rows even when SQLite favors the primary key.
+const endSightings = `UPDATE sightings INDEXED BY sightings_live_terminal
+	SET ended_at=? WHERE machine=? AND terminal=? AND ended_at IS NULL`
+
+func EndSightings(ctx context.Context, c *sql.Conn, machine, terminal string, at int64) error {
+	_, err := c.ExecContext(ctx, endSightings, at, machine, terminal)
+	return err
+}
+
 func (s *Store) Checkpoint() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,7 +151,7 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	const latest = 6
+	const latest = 7
 	if v > latest {
 		return errors.New("database schema is newer than this hub")
 	}
@@ -162,7 +172,15 @@ func (s *Store) migrate() error {
 	}
 	return s.Tx(context.Background(), func(c *sql.Conn) error {
 		for next := v + 1; next <= latest; next++ {
-			name := map[int]string{1: "migrations/0001_init.sql", 2: "migrations/0002_managed.sql", 3: "migrations/0003_channel.sql", 4: "migrations/0004_channel_limits.sql", 5: "migrations/0005_exact_asks.sql", 6: "migrations/0006_chat.sql"}[next]
+			name := map[int]string{
+				1: "migrations/0001_init.sql",
+				2: "migrations/0002_managed.sql",
+				3: "migrations/0003_channel.sql",
+				4: "migrations/0004_channel_limits.sql",
+				5: "migrations/0005_exact_asks.sql",
+				6: "migrations/0006_chat.sql",
+				7: "migrations/0007_sighting_indexes.sql",
+			}[next]
 			b, err := schema.ReadFile(name)
 			if err != nil {
 				return err

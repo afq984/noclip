@@ -510,8 +510,9 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 
 **History** (ux §4.3).
 - **Query:**
-  `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"before"?:"<lastSeenAt>:<m>:<key>","limit"?:50}`
+  `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"before"?:"<cursor>","limit"?:50}`
   returns `history.page{rows:[{m,key,kind,term,title,label,cwd,firstSeenAt,lastSeenAt,endedAt,live}],next}`.
+  Pass the opaque `next` cursor unchanged as `before` to get the following page. An empty `next` marks the last page.
   Rows are ordered by `last_seen_at DESC, machine, conv_key`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
 - **Summaries:** `{"t":"history.summaries","id","items":[{m,key}]}` (≤ 32 items) returns

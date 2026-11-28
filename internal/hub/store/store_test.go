@@ -6,9 +6,27 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	row := s.DB.QueryRow("EXPLAIN QUERY PLAN "+endSightings, 5, "remote", "term_1")
+	var id, parent, node int
+	var detail string
+	if err := row.Scan(&id, &parent, &node, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "SEARCH sightings USING INDEX sightings_live_terminal (machine=? AND terminal=?)") {
+		t.Fatalf("end sightings query plan: %s", detail)
+	}
+}
 
 func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
@@ -179,7 +197,7 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatalf("user_version %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {

@@ -110,6 +110,8 @@ CREATE TABLE sightings (                          -- History; herdr forgets clos
   PRIMARY KEY (machine, conv_key)
 ) WITHOUT ROWID;
 CREATE INDEX sightings_recent ON sightings(last_seen_at DESC, machine, conv_key);
+CREATE INDEX sightings_live_terminal ON sightings(machine, terminal) WHERE ended_at IS NULL;
+CREATE INDEX sightings_machine_recent ON sightings(machine, last_seen_at DESC, conv_key);
 
 CREATE TABLE notifications (                      -- push dedup and audit
   machine    TEXT NOT NULL,
