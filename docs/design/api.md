@@ -332,8 +332,8 @@ socket with 4408.
 ### 2.2 Connect, streams, resume, client cache
 
 ```
-hub → {"t":"hello","proto":1,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
-cli → {"t":"auth","proto":1,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
+hub → {"t":"hello","proto":2,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
+cli → {"t":"auth","proto":2,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
 hub → {"t":"welcome","device":{"id":"dev_…","name":"Sam's iPhone"},"epoch":"e_…","now":…,"vapidKey":"…",
        "limits":{"textBytes":16384,"queuePerAgent":8},"settings":{"delays":{"needsYouS":20}}}
 cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"since":88231},
@@ -343,7 +343,9 @@ cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"sin
 **Before `welcome`** the hub accepts only `auth`, and explicitly closes with 4400 (`auth timeout`)
 after 10 s, so a slow valid device reconnects rather than being sent to Pairing. Invalid credentials
 still close with 4401. `proto` is the
-hub↔client protocol version (1), independent of the coordinator protocol (v2, §5).
+hub↔client protocol version (2), independent of the coordinator protocol (v2, §5). A version
+mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
+so older shells can reach that update path.
 
 **On `resume`** the hub **first registers the connection** for live agent deltas and `send.state`,
 then computes the catch-up. Registration and the agents journal read happen under the state lock,

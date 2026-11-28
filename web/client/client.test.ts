@@ -86,7 +86,7 @@ function setup(lateClose = false) {
     visible(value: boolean) { visible = value; visibility.dispatchEvent(new Event("visibilitychange")); },
   };
 }
-const hello = { t: "hello", proto: 1, hubId: "hub_test", nonce: "nonce", now: 0 } as const;
+const hello = { t: "hello", proto: 2, hubId: "hub_test", nonce: "nonce", now: 0 } as const;
 const welcome: HubMessage = { t: "welcome", device: { id: "dev_phone", name: "Phone" }, epoch: "epoch", now: 0, vapidKey: "key", limits: { textBytes: 16384, queuePerAgent: 8 }, settings: { delays: { needsYouS: 20 } } };
 const flush = async () => { await new Promise<void>(resolve => setImmediate(resolve)); };
 
@@ -147,7 +147,7 @@ test("stale auth resolves while the replacement socket is still open", async t =
   const s = setup();
   const resolvers: (() => void)[] = [];
   const session = new Session(s.transport, h => new Promise(resolve => resolvers.push(() => resolve({
-    t: "auth", proto: 1, device: "d", sig: `sig-for-${h.nonce}`, shell: "test",
+    t: "auth", proto: 2, device: "d", sig: `sig-for-${h.nonce}`, shell: "test",
   }))));
   t.after(() => session.close()); session.connect();
   s.sockets[0]!.message({ ...hello, nonce: "A" });

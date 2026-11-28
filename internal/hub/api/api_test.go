@@ -81,11 +81,7 @@ func send(t *testing.T, c *websocket.Conn, v any) {
 }
 func connect(t *testing.T, f *apiFixture, compression websocket.CompressionMode) *websocket.Conn {
 	t.Helper()
-	c, _, e := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(f.http.URL, "http")+"/v1/ws", &websocket.DialOptions{Subprotocols: []string{"hub.v1"}, CompressionMode: compression, HTTPHeader: http.Header{"Origin": []string{"https://hub.test"}}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { c.CloseNow() })
+	c := dialFixture(t, f, compression)
 	authenticateFixture(t, f, c)
 	welcome := read(t, c)
 	if get[string](welcome, "t") != "welcome" {
@@ -96,17 +92,49 @@ func connect(t *testing.T, f *apiFixture, compression websocket.CompressionMode)
 	}
 	return c
 }
+
+func dialFixture(t *testing.T, f *apiFixture, compression websocket.CompressionMode) *websocket.Conn {
+	t.Helper()
+	c, _, e := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(f.http.URL, "http")+"/v1/ws", &websocket.DialOptions{Subprotocols: []string{"hub.v1"}, CompressionMode: compression, HTTPHeader: http.Header{"Origin": []string{"https://hub.test"}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	return c
+}
+
 func authenticateFixture(t *testing.T, f *apiFixture, c *websocket.Conn) {
 	t.Helper()
 	hello := read(t, c)
+	if get[int](hello, "proto") != 2 {
+		t.Fatalf("hub protocol: %s", hello["proto"])
+	}
+	sig := signFixtureHello(t, f, hello)
+	send(t, c, map[string]any{"t": "auth", "proto": 2, "device": f.device.ID, "sig": sig})
+}
+
+func signFixtureHello(t *testing.T, f *apiFixture, hello map[string]json.RawMessage) string {
+	t.Helper()
 	nonce := get[string](hello, "nonce")
 	h := sha256.Sum256(auth.Message(f.s.Auth.Info().HubID, "https://hub.test", nonce, f.device.ID))
 	r, s, e := ecdsa.Sign(rand.Reader, f.key, h[:])
 	if e != nil {
 		t.Fatal(e)
 	}
-	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
+	return base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
+}
+
+func TestOldPhoneProtocolClosesForShellUpdate(t *testing.T) {
+	f := newAPI(t)
+	c := dialFixture(t, f, websocket.CompressionDisabled)
+	sig := signFixtureHello(t, f, read(t, c))
 	send(t, c, map[string]any{"t": "auth", "proto": 1, "device": f.device.ID, "sig": sig})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	_, msg, err := c.Read(ctx)
+	if websocket.CloseStatus(err) != 4426 {
+		t.Fatalf("old client got %s, %v; want close 4426", msg, err)
+	}
 }
 
 func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessage {

@@ -272,7 +272,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	s.connMu.Unlock()
 	defer func() { cancel(); s.connMu.Lock(); delete(s.conns, c); s.connMu.Unlock(); s.connWG.Done() }()
 	nonce := randomNonce()
-	if e = writeWS(ctx, c, map[string]any{"t": "hello", "proto": 1, "hubId": s.Auth.Info().HubID, "nonce": nonce, "now": time.Now().UnixMilli()}); e != nil {
+	if e = writeWS(ctx, c, map[string]any{"t": "hello", "proto": 2, "hubId": s.Auth.Info().HubID, "nonce": nonce, "now": time.Now().UnixMilli()}); e != nil {
 		return
 	}
 	authTimeout := s.authTimeout
@@ -299,7 +299,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusCode(4401), "authentication required")
 		return
 	}
-	if a.Proto != 1 {
+	if a.Proto != 2 {
 		c.Close(websocket.StatusCode(4426), "protocol version")
 		return
 	}

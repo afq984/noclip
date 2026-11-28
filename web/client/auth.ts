@@ -18,8 +18,8 @@ export function realAuth(shell: string, origin = location.origin): Authenticate 
   return async hello => {
     const cred = await credentials.load();
     if (!cred || cred.hubId !== hello.hubId) throw Error("Pairing required for this hub");
-    return { t: "auth", proto: 1, device: cred.deviceId, shell,
+    return { t: "auth", proto: 2, device: cred.deviceId, shell,
       sig: await sign(cred.keyPair.privateKey, cred.hubId, origin, hello.nonce, cred.deviceId) };
   };
 }
-export const mockAuth: Authenticate = async () => ({ t: "auth", proto: 1, device: "dev_phone", sig: "", shell: "mock" });
+export const mockAuth: Authenticate = async () => ({ t: "auth", proto: 2, device: "dev_phone", sig: "", shell: "mock" });

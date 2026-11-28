@@ -612,7 +612,7 @@ export class MockHub {
     other.connect();
     other.send({
       t: "auth",
-      proto: 1,
+      proto: 2,
       device: "dev_laptop",
       sig: "mock",
       shell: "test",
@@ -634,7 +634,7 @@ export class MockHub {
   connected(c: MockTransport) {
     this.emit(c, {
       t: "hello",
-      proto: 1,
+      proto: 2,
       hubId: "hub_fixture",
       nonce: "mock-nonce",
       now: this.clock,

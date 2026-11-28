@@ -538,7 +538,7 @@ export type ClientMessage =
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
   | { t: "agent.manage"; id: string; m: string; term: string; managed: boolean }
-  | { t: "auth"; proto: 1; device: string; sig: string; shell: string }
+  | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
   | {
       t: "resume";
       id: string;
@@ -617,7 +617,7 @@ export type ClientMessage =
 export type HubMessage =
   | AskDetail
   | ChatReply
-  | { t: "hello"; proto: 1; hubId: string; nonce: string; now: number }
+  | { t: "hello"; proto: 2; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
       device: { id: string; name: string };
