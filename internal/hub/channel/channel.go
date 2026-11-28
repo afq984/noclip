@@ -92,21 +92,34 @@ func Label(a hub.Agent) string {
 	return a.Kind + "-" + a.Term
 }
 
-func Labels(agents []hub.Agent) map[string]string {
+func Labels(machine string, agents []hub.Agent) map[string]string {
 	counts := make(map[string]int, len(agents))
 	out := make(map[string]string, len(agents))
 	for _, a := range agents {
+		if a.M != machine {
+			continue
+		}
 		label := Label(a)
 		counts[label]++
 		out[Principal(ref(a))] = label
 	}
 	for _, a := range agents {
 		p := Principal(ref(a))
-		if counts[out[p]] > 1 {
-			out[p] += "-" + a.Term
+		if label, ok := out[p]; ok && counts[label] > 1 {
+			out[p] = label + "-" + a.Term
 		}
 	}
 	return out
+}
+
+func ownerLabel(sender hub.Agent, agents []hub.Agent) string {
+	label := Label(sender)
+	for _, a := range agents {
+		if ref(a) != ref(sender) && Label(a) == label {
+			return label + "-" + sender.Term
+		}
+	}
+	return label
 }
 
 func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]string) (hub.Agent, error) {
@@ -119,17 +132,26 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 		}
 		to = Principal(*sender.Managed.By)
 	}
+	if strings.HasPrefix(to, "agent:") && strings.ContainsRune(to, '/') && principalPrefix(to) != agentPrefix(sender.M) {
+		return hub.Agent{}, refuse("other_machine")
+	}
 	var found hub.Agent
+	foreignAddress := false
 	for _, a := range agents {
 		p := Principal(ref(a))
-		if to == p || to == agentwire.Address(p) {
-			found = a
-			break
+		if to != p && to != agentwire.Address(p) {
+			continue
 		}
+		if a.M != sender.M {
+			foreignAddress = true
+			continue
+		}
+		found = a
+		break
 	}
 	if found.Term == "" {
 		for _, a := range agents {
-			if to != Label(a) && to != labels[Principal(ref(a))] {
+			if a.M != sender.M || to != Label(a) && to != labels[Principal(ref(a))] {
 				continue
 			}
 			if found.Term != "" {
@@ -139,12 +161,12 @@ func resolve(sender hub.Agent, to string, agents []hub.Agent, labels map[string]
 		}
 	}
 	switch {
+	case found.Term == "" && foreignAddress:
+		return hub.Agent{}, refuse("other_machine")
 	case found.Term == "":
 		return hub.Agent{}, refuse("unknown_recipient")
 	case ref(found) == ref(sender):
 		return hub.Agent{}, refuse("self")
-	case found.M != sender.M:
-		return hub.Agent{}, refuse("other_machine")
 	case found.Kind == "agy":
 		if err := agentwire.AgyModeRefusal(found.AgyMode); err != nil {
 			return hub.Agent{}, err
@@ -185,7 +207,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 	}
 	now := c.now().UnixMilli()
 	p := Principal(ref(sender))
-	labels := Labels(agents)
+	labels := Labels(sender.M, agents)
 	cid := req.CID
 	req.CID = ""
 	raw, err := json.Marshal(req)
@@ -283,7 +305,7 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 			}
 		}
 		if to == Owner {
-			return c.sendToOwner(ctx, db, sender, process, labels[p], cid, sha, req, rawBytes, slot, now, &sent)
+			return c.sendToOwner(ctx, db, sender, process, ownerLabel(sender, agents), cid, sha, req, rawBytes, slot, now, &sent)
 		}
 		if len(req.Attachments) > 0 || req.Question != nil {
 			return refuse("bad_request")

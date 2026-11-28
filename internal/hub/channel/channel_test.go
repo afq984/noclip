@@ -52,7 +52,7 @@ func TestHerdrChannelNames(t *testing.T) {
 		t.Fatalf("name: %q", got)
 	}
 	agents := []hub.Agent{a, b}
-	labels := Labels(agents)
+	labels := Labels(a.M, agents)
 	if got, err := resolve(a, "Build_er_", agents, labels); err != nil || ref(got) != ref(b) {
 		t.Fatalf("exact label: %v %v", got, err)
 	}
@@ -63,7 +63,7 @@ func TestHerdrChannelNames(t *testing.T) {
 	duplicate := b
 	duplicate.Term = "t3"
 	agents = append(agents, duplicate)
-	labels = Labels(agents)
+	labels = Labels(a.M, agents)
 	_, err := resolve(a, "Build_er_", agents, labels)
 	checkCode(t, err, "ambiguous_recipient")
 	for _, label := range []string{"Build_er_-t2", "local/t2"} {
@@ -77,6 +77,46 @@ func TestHerdrChannelNames(t *testing.T) {
 	}
 	if got := Label(a); got != "claude-t1" {
 		t.Fatalf("default fallback: %q", got)
+	}
+}
+
+func TestChannelLabelsStayOnTheSenderMachine(t *testing.T) {
+	c, _, sender, local, agents := fixture(t)
+	ctx := t.Context()
+	remote := local
+	remote.M = "remote"
+	remoteOnly := hub.Agent{M: "remote", Term: "other", Label: "remote-only", Kind: "claude"}
+	agents = append(agents, remote, remoteOnly)
+
+	labels := Labels(sender.M, agents)
+	if len(labels) != 2 || labels[Principal(ref(local))] != "builder" {
+		t.Fatalf("local labels: %v", labels)
+	}
+	if label := ownerLabel(local, agents); label != "builder-t2" {
+		t.Fatalf("owner label: %q", label)
+	}
+	sent, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "local", AwaitsReply: true})
+	if err != nil || sent.To != "local/t2" {
+		t.Fatalf("local label send: %+v, %v", sent, err)
+	}
+	for _, tc := range []struct{ target, refusal string }{
+		{"remote-only", "unknown_recipient"},
+		{"agent:remote/other", "other_machine"},
+		{"agent:remote/absent", "other_machine"},
+	} {
+		_, err := c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: tc.target, Body: "remote"})
+		checkCode(t, err, tc.refusal)
+	}
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	_, err = s.handle(ctx, sender.M, agentwire.Event{Op: "wait", Who: agentwire.Attribution{Term: sender.Term},
+		Params: json.RawMessage(`{"from":"remote-only","timeoutMS":1000}`)}, "cli")
+	checkCode(t, err, "unknown_recipient")
+
+	local.Label = "remote/other"
+	agents[1] = local
+	sent, err = c.Send(ctx, sender, agents, Send{CID: hub.ID("", 16), To: local.Label, Body: "local slash label", AwaitsReply: true})
+	if err != nil || sent.To != "local/t2" {
+		t.Fatalf("local label shared with a remote address: %+v, %v", sent, err)
 	}
 }
 
@@ -99,7 +139,7 @@ func TestCrossMachineAgentDelivery(t *testing.T) {
 	checkCode(t, err, "other_machine")
 	request.CID = hub.ID("", 16)
 	_, err = c.Send(ctx, sender, agents, request)
-	checkCode(t, err, "other_machine")
+	checkCode(t, err, "unknown_recipient")
 	_, err = c.Send(ctx, recipient, agents, Send{CID: hub.ID("", 16), To: "manager", Body: "to manager"})
 	checkCode(t, err, "other_machine")
 	_, err = c.Send(ctx, recipient, agents, Send{CID: hub.ID("", 16), ReplyTo: legacy.Msg, Body: "reply"})

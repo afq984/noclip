@@ -174,7 +174,7 @@ func (s *Service) identity(machine string, who agentwire.Attribution) (hub.Agent
 	if a.Kind == "codex" && a.CodexMode == "" {
 		a.CodexMode = "unknown"
 	}
-	labels := Labels(agents)
+	labels := Labels(machine, agents)
 	out := agentwire.Identity{Who: agentwire.Who{M: a.M, Term: a.Term, Label: labels[Principal(ref(a))], Kind: a.Kind}, Manages: []agentwire.Principal{}}
 	for _, other := range agents {
 		p := Principal(ref(other))
@@ -524,7 +524,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		if strings.Contains(agentwire.Address(data.From), "/") {
 			data.From = "agent:" + agentwire.Address(data.From)
 		} else if data.From != "" && data.From != Owner {
-			from, err := resolve(agent, data.From, agents, Labels(agents))
+			from, err := resolve(agent, data.From, agents, Labels(machine, agents))
 			if err != nil {
 				return nil, err
 			}
@@ -1049,7 +1049,7 @@ func (s *Service) hook(ctx context.Context, agent hub.Agent, who agentwire.Attri
 	}
 	if hook.Event == "Stop" && !agy && text == "" && !s.Headless {
 		p := ownerProcess{s.route(ctx).bootID, who.AgentPID, who.AgentStart}
-		replied, err := s.channel.autoReplyOwner(ctx, agent, p, identity.Who.Label, max(session.lastOwnerStop, session.lastPrompt), hook.Input.LastAssistantMessage, hook.LastText)
+		replied, err := s.channel.autoReplyOwner(ctx, agent, p, ownerLabel(agent, s.agents()), max(session.lastOwnerStop, session.lastPrompt), hook.Input.LastAssistantMessage, hook.LastText)
 		if err != nil {
 			return result, err
 		}
