@@ -43,6 +43,11 @@ js_library(
     ],
 )
 
+filegroup(
+    name = "fixtures",
+    srcs = glob(["shared/fixtures/*.json"]),
+)
+
 web_test(
     name = "typecheck_test",
     mode = "typecheck",

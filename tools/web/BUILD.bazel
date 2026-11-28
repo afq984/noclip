@@ -29,6 +29,7 @@ js_binary(
     ],
     data = ["@pnpm"],
     entry_point = "lock.mjs",
+    include_npm = True,
 )
 
 js_test(

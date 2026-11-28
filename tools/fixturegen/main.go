@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 const now = 1794016800000
 const gen = "0123456789abcdef"
+const fixtureDir = "web/shared/fixtures"
 
 var fetches = map[string]json.RawMessage{}
 
@@ -52,10 +54,10 @@ func hash(v any) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:16])
 }
-func write(name string, v any) {
+func encode(v any) []byte {
 	b, e := json.MarshalIndent(v, "", "  ")
 	must(e)
-	must(os.WriteFile(filepath.Join("web/shared/fixtures", name+".json"), append(b, '\n'), 0644))
+	return append(b, '\n')
 }
 func inputs(paths ...string) []byte {
 	var b bytes.Buffer
@@ -135,7 +137,18 @@ func ask(id, kind, title string, options []map[string]any) map[string]any {
 	return a
 }
 func main() {
-	must(os.MkdirAll("web/shared/fixtures", 0755))
+	workspace := os.Getenv("BUILD_WORKSPACE_DIRECTORY")
+	if workspace == "" {
+		log.Fatal("regenerate fixtures with bazel run //tools/fixturegen")
+	}
+	must(os.Chdir(workspace))
+	must(os.MkdirAll(fixtureDir, 0755))
+	generate(func(name string, v any) {
+		must(os.WriteFile(filepath.Join(fixtureDir, name+".json"), encode(v), 0644))
+	})
+}
+
+func generate(write func(string, any)) {
 	raw := inputs("collie/claude/parse-basic.jsonl", "collie/claude/tools.jsonl", "collie/claude/subagent-async.jsonl", "collie/claude/parse-results.jsonl", "collie/claude/system-commands.jsonl", "collie/claude/parse-summary.jsonl", "collie/claude/images.jsonl")
 	ce := parse(raw, claude.Parse, "claude/fixture")
 	write("claude", page("claude/fixture", raw, ce))

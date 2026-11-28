@@ -17,6 +17,13 @@ import (
 var update = flag.Bool("update", false, "rewrite synthetic and attributed fixture event goldens")
 
 func TestGoldensAndSuffixP2(test *testing.T) {
+	if *update {
+		workspace := os.Getenv("BUILD_WORKSPACE_DIRECTORY")
+		if workspace == "" {
+			test.Fatal("regenerate goldens with bazel run //internal/transcript:transcript_test -- -test.run=^TestGoldensAndSuffixP2$ -update")
+		}
+		test.Chdir(filepath.Join(workspace, "internal/transcript"))
+	}
 	var paths []string
 	filepath.WalkDir("testdata", func(path string, d os.DirEntry, e error) error {
 		if e == nil && !d.IsDir() && strings.HasSuffix(path, ".jsonl") {

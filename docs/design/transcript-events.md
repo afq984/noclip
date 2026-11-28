@@ -688,6 +688,7 @@ transcript text.
 `bazel test //internal/transcript:drift_test --test_output=all` runs the opt-in audit. It reads
 `~/.claude/projects/**/*.jsonl`, `~/.codex/sessions/**/rollout-*.jsonl` and any paths supplied via
 `--test_env=DRIFT_ROOTS`, through the production parsers.
+Use `--test_env=DRIFT_HOME=/path/to/home` to audit a different home directory.
 
 It reports names and counts of:
 

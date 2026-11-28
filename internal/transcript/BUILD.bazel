@@ -35,9 +35,33 @@ go_test(
     ],
 )
 
+# Opt-in and unsandboxed because it reads the host's private transcripts.
+# Disable caching because those transcripts change outside Bazel's input graph.
+go_test(
+    name = "drift_test",
+    srcs = ["drift_test.go"],
+    args = ["-test.v"],
+    env_inherit = ["HOME"],
+    gotags = ["drift"],
+    tags = [
+        "manual",
+        "no-cache",
+        "no-sandbox",
+    ],
+    deps = [
+        ":transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/jsonl",
+    ],
+)  # keep
+
 # Shared with sibling packages' tests (e.g. //internal/transcript/conv), which read ../testdata.
 filegroup(
     name = "testdata",
     srcs = glob(["testdata/**"]),
-    visibility = ["//internal/transcript:__subpackages__"],
+    visibility = [
+        "//internal/transcript:__subpackages__",
+        "//tools/fixturegen:__pkg__",
+    ],
 )

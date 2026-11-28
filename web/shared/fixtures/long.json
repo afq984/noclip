@@ -1,5 +1,5 @@
 {
-  "cursor": "c2:b8409786:0123456789abcdef:claude2:identity1:148800:52d7a825",
+  "cursor": "c2:b8409786:0123456789abcdef:claude7:identity1:148800:52d7a825",
   "events": [
     {
       "id": "0:0",
@@ -11213,7 +11213,7 @@
   "stream": {
     "gen": "0123456789abcdef",
     "key": "claude/long",
-    "pv": "claude2",
+    "pv": "claude7",
     "rv": "identity1"
   }
 }

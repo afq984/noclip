@@ -69,10 +69,14 @@ type driftSize struct {
 }
 
 func TestDrift(test *testing.T) {
-	if os.Getenv("NOCLIP_DRIFT_TEST") != "1" {
-		test.Skip("set NOCLIP_DRIFT_TEST=1 to read private local logs")
+	home := os.Getenv("DRIFT_HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			test.Fatal(err)
+		}
 	}
-	home, _ := os.UserHomeDir()
 	roots := []string{filepath.Join(home, ".claude/projects"), filepath.Join(home, ".codex/sessions")}
 	roots = append(roots, filepath.SplitList(os.Getenv("DRIFT_ROOTS"))...)
 	counts := map[string]int{}

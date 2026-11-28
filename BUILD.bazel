@@ -6,6 +6,7 @@ load("@gazelle//:def.bzl", "gazelle", "gazelle_test")
 
 gazelle(name = "gazelle")
 
+# Gazelle's upstream test reads the checkout, so its macro disables sandboxing and caching.
 gazelle_test(
     name = "gazelle_test",
     workspace = "//:MODULE.bazel",

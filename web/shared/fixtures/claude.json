@@ -1,5 +1,5 @@
 {
-  "cursor": "c2:ffebe1cd:0123456789abcdef:claude2:identity1:4498:6987f16a",
+  "cursor": "c2:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a",
   "events": [
     {
       "id": "0:0",
@@ -378,7 +378,7 @@
   "stream": {
     "gen": "0123456789abcdef",
     "key": "claude/fixture",
-    "pv": "claude2",
+    "pv": "claude7",
     "rv": "identity1"
   }
 }
