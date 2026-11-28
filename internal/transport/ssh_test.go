@@ -17,6 +17,12 @@ import (
 )
 
 func TestSSHD(t *testing.T) {
+	t.Run("quiet shell", func(t *testing.T) { testSSHD(t, "") })
+	t.Run("banner shell", func(t *testing.T) { testSSHD(t, "synthetic login banner\nunterminated startup output: ") })
+}
+
+func testSSHD(t *testing.T, banner string) {
+	t.Helper()
 	m := newMachine(t)
 	sshd, e := exec.LookPath("sshd")
 	if e != nil {
@@ -28,6 +34,14 @@ func TestSSHD(t *testing.T) {
 	}
 	dir := temp(t)
 	const user = "noclip-test"
+	loginShell := "/bin/sh"
+	if banner != "" {
+		loginShell = filepath.Join(dir, "banner-shell")
+		script := "#!/bin/sh\nprintf '%s' " + shquote(banner) + "\nexec /bin/sh \"$@\"\n"
+		if err := os.WriteFile(loginShell, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	agent, e := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "agent.sock"), Net: "unix"})
 	if e != nil {
 		t.Fatal(e)
@@ -50,7 +64,7 @@ func TestSSHD(t *testing.T) {
 	// OpenSSH selects the shell, working directory, and HOME from passwd
 	// before ForceCommand runs. Give its namespace a private login account.
 	for name, body := range map[string]string{
-		"passwd":        fmt.Sprintf("%s:x:%d:%d::%s:/bin/sh\n", user, os.Getuid(), os.Getgid(), m.home),
+		"passwd":        fmt.Sprintf("%s:x:%d:%d::%s:%s\n", user, os.Getuid(), os.Getgid(), m.home, loginShell),
 		"group":         fmt.Sprintf("%s:x:%d:\n", user, os.Getgid()),
 		"shadow":        "",
 		"nsswitch.conf": "passwd: files\ngroup: files\nshadow: files\n",
@@ -96,7 +110,7 @@ func TestSSHD(t *testing.T) {
 	ssh = append(ssh, "ssh", "-F", dir+"/ssh_config")
 	login := exec.Command(ssh[0], append(ssh[1:], "isolated", `printf '%s\n' "$HOME" "$PWD" "$SHELL"; test -z "${SSH_AUTH_SOCK-}"`)...)
 	login.Stderr = os.Stderr
-	if out, err := login.Output(); err != nil || string(out) != m.home+"\n"+m.home+"\n/bin/sh\n" {
+	if out, err := login.Output(); err != nil || string(out) != banner+m.home+"\n"+m.home+"\n"+loginShell+"\n" {
 		t.Fatalf("isolated ssh login: %v, %q", err, out)
 	}
 	for _, master := range []bool{false, true} {
@@ -135,6 +149,11 @@ func TestSSHD(t *testing.T) {
 				t.Logf("ControlMaster setup %s", time.Since(masterStart))
 			}
 			cfg := m.cfg
+			cfg.Target = "isolated"
+			if banner != "" {
+				cfg.Binaries = map[string]string{"linux/amd64": cfg.Binary}
+				cfg.Binary = ""
+			}
 			cfg.Prefix = append(ssh, "-o", "ControlMaster=no", "isolated")
 			c, cold := connect(t, cfg)
 			if !cold.Uploaded {

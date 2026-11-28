@@ -4,6 +4,7 @@ package transport
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -61,6 +62,67 @@ func command(ctx context.Context, cfg Config, script string) *exec.Cmd {
 }
 func shell(script string) string { return "sh -c " + quote(script) }
 
+const maxStartupOutput = 64 << 10
+
+func markStartup(marker, script string) string {
+	return "printf '%s\\n' " + quote(marker) + "; " + script
+}
+
+func discardStartup(out *bufio.Reader, marker, target string) error {
+	line := marker + "\n"
+	matched := 0
+	for read := 1; ; read++ {
+		b, err := out.ReadByte()
+		if err != nil {
+			return fmt.Errorf("machine %q: missing coordinator startup marker: %w", target, err)
+		}
+		switch {
+		case b == line[matched]:
+			matched++
+			if matched == len(line) {
+				return nil
+			}
+		case b == line[0]:
+			// The opening '~' occurs only once in a marker.
+			matched = 1
+		default:
+			matched = 0
+		}
+		if read-matched > maxStartupOutput {
+			return fmt.Errorf("machine %q: login shell printed more than 64 KiB before coordinator startup", target)
+		}
+	}
+}
+
+func probeOutput(ctx context.Context, cfg Config, marker, script string) ([]byte, error) {
+	cmd := command(ctx, cfg, shell(markStartup(marker, script)))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(out)
+	if err := discardStartup(reader, marker, cfg.Target); err != nil {
+		if errors.Is(err, io.EOF) {
+			if waitErr := cmd.Wait(); waitErr != nil {
+				return nil, waitErr
+			}
+		} else {
+			_ = cmd.Cancel()
+			_ = cmd.Wait()
+		}
+		return nil, err
+	}
+	body, err := io.ReadAll(reader)
+	waitErr := cmd.Wait()
+	if err != nil {
+		return nil, err
+	}
+	return body, waitErr
+}
+
 // Connect checks platform/cache, uploads atomically only on a miss, then execs the
 // cached coordinator. Each operation uses exactly the configured command prefix.
 func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
@@ -69,9 +131,10 @@ func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
 		cfg.Stderr = &stderrWriter{dst: cfg.Stderr}
 	}
 	var b Bootstrap
+	marker := "~noclip-" + rand.Text()
 	selectedArch := ""
 	if len(cfg.Binaries) > 0 {
-		out, err := command(ctx, cfg, shell("uname -sm")).Output()
+		out, err := probeOutput(ctx, cfg, marker, "uname -sm")
 		if err != nil {
 			return nil, b, fmt.Errorf("bootstrap architecture: %w", err)
 		}
@@ -93,8 +156,8 @@ func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
 	}
 	b.Hash = hex.EncodeToString(h.Sum(nil))
 	cache := "\"$HOME/.cache/noclip/coord-" + b.Hash + "\""
-	probe := shell("set -eu; uname -sm; if [ -x " + cache + " ]; then echo hit; else echo miss; fi")
-	out, err := command(ctx, cfg, probe).Output()
+	probe := "set -eu; uname -sm; if [ -x " + cache + " ]; then echo hit; else echo miss; fi"
+	out, err := probeOutput(ctx, cfg, marker, probe)
 	if err != nil {
 		return nil, b, fmt.Errorf("bootstrap probe: %w", err)
 	}
@@ -124,7 +187,7 @@ func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
 	for _, arg := range cfg.Args {
 		script += " " + quote(arg)
 	}
-	cmd := command(ctx, cfg, script)
+	cmd := command(ctx, cfg, shell(markStartup(marker, script)))
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, b, err
@@ -147,10 +210,17 @@ func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
 		outPipe.Close()
 		return nil, b, err
 	}
+	reader := bufio.NewReader(outPipe)
+	if err := discardStartup(reader, marker, cfg.Target); err != nil {
+		in.Close()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return nil, b, err
+	}
 
 	c := &Client{cmd: cmd, in: in, pending: make(map[string]*Stream), done: make(chan struct{})}
 	c.writer.Encoder = json.NewEncoder(in)
-	go c.read(outPipe)
+	go c.read(reader, outPipe)
 	// A hello barrier measures a usable channel and detects startup failure.
 	var hello coordapi.Hello
 	if err = c.Call(ctx, "hello", map[string]any{"protocols": []int{2}}, &hello); err != nil {
@@ -271,8 +341,8 @@ func (c *Client) Call(ctx context.Context, method string, params any, result any
 	}
 	return nil
 }
-func (c *Client) read(out io.ReadCloser) {
-	scanner := bufio.NewScanner(out)
+func (c *Client) read(reader io.Reader, out io.Closer) {
+	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 4096), proto.MaxFrame)
 	var readErr error
 	for scanner.Scan() {

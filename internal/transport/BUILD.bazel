@@ -22,6 +22,7 @@ go_test(
     name = "transport_test",
     srcs = [
         "selection_test.go",
+        "startup_test.go",
         "stderr_test.go",
         "transport_test.go",
         "v2_test.go",
@@ -43,5 +44,5 @@ go_test(
     ],
 )
 
-# OpenSSH runs over stdio with a synthetic passwd entry in bubblewrap.
+# OpenSSH runs over stdio with synthetic quiet and noisy login shells.
 ssh_test(name = "sshd_test")

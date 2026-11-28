@@ -35,7 +35,9 @@ The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 `.bazelrc` supplies the `bazel` Go build tag; Gazelle uses the same tag. On startup,
 the hub writes private content-addressed copies below its state directory. Transport
 probes the target's `uname -sm`, selects linux/amd64 or linux/arm64, uploads on a
-cache miss and negotiates protocol 2. Both binary hash and reported architecture
+cache miss and negotiates protocol 2. A per-connection marker separates up to 64 KiB
+of login shell stdout from each probe and the coordinator stream.
+Both binary hash and reported architecture
 must match. Closing stdin lets an operation already typing finish (12 s grace).
 
 For an operator-provided configuration and PWA asset directory:
