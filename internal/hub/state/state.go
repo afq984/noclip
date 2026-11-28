@@ -268,13 +268,15 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			}
 		}
 		principal := "agent:" + a.M + "/" + a.Term
+		p := a.Process
 		var key any
-		if a.Conv != nil {
+		if a.Conv != nil && p.Valid() {
 			key = a.Conv.Key
 		}
-		if _, e := c.ExecContext(ctx, `INSERT INTO chat_observed_conversations VALUES(?,?)
-			ON CONFLICT(principal) DO UPDATE SET conv_key=excluded.conv_key
-			WHERE conv_key IS NOT excluded.conv_key`, principal, key); e != nil {
+		if _, e := c.ExecContext(ctx, `INSERT INTO chat_observed_conversations VALUES(?,?,?,?,?)
+			ON CONFLICT(principal) DO UPDATE SET boot_id=excluded.boot_id,pid=excluded.pid,start=excluded.start,conv_key=excluded.conv_key
+			WHERE (boot_id,pid,start,conv_key) IS NOT (excluded.boot_id,excluded.pid,excluded.start,excluded.conv_key)`,
+			principal, p.Boot, p.PID, p.Start, key); e != nil {
 			return e
 		}
 		if a.Conv != nil {
@@ -282,9 +284,15 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			if e != nil {
 				return e
 			}
-			_, e = c.ExecContext(ctx, `UPDATE messages SET chat_conv=? WHERE version>0 AND chat_conv IS NULL
-				AND thread IN (SELECT id FROM threads WHERE owner_of=?)`, a.Conv.Key, principal)
-			return e
+			if key != nil {
+				// An observation can race the next process's SessionStart.
+				_, e = c.ExecContext(ctx, `UPDATE messages SET chat_conv=? WHERE version>0 AND chat_conv IS NULL
+					AND thread IN (SELECT t.id FROM threads t JOIN channel_sessions s ON s.principal=t.owner_of
+					  AND (s.boot_id,s.pid,s.start)=(t.owner_boot,t.owner_pid,t.owner_start)
+					  WHERE t.owner_of=? AND (t.owner_boot,t.owner_pid,t.owner_start)=(?,?,?))`,
+					key, principal, p.Boot, p.PID, p.Start)
+				return e
+			}
 		}
 		return nil
 	})

@@ -43,16 +43,18 @@ type Located struct {
 	CodexMode string
 	Path, Key string
 	PID       int
+	Start     uint64
 	Subagent  bool
 	Liveness  Liveness
 }
 type Resolver struct {
-	Home, Proc  string
-	Panes       func(context.Context) ([]Pane, error)
-	Redactor    transcript.Redactor
-	ProcessInfo func(context.Context, string) ([]Process, error)
-	PaneRead    func(context.Context, string, string, int) (string, error)
-	readBytes   func(int64)
+	Home, Proc   string
+	Panes        func(context.Context) ([]Pane, error)
+	Redactor     transcript.Redactor
+	ProcessInfo  func(context.Context, string) ([]Process, error)
+	ProcessStart func(int) uint64
+	PaneRead     func(context.Context, string, string, int) (string, error)
+	readBytes    func(int64)
 }
 
 func (r Resolver) roots() (string, string) {
@@ -86,6 +88,14 @@ func processAgent(p Process) string {
 	return ""
 }
 func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
+	var start uint64
+	if r.ProcessStart != nil {
+		defer func() {
+			if located.PID > 0 && r.ProcessStart(located.PID) == start {
+				located.Start = start
+			}
+		}()
+	}
 	var mode string
 	if pane.Agent == "codex" {
 		mode = "unknown"
@@ -127,6 +137,9 @@ func (r Resolver) Primary(ctx context.Context, pane Pane) (located Located) {
 		if agent != "" && agent != pane.Agent {
 			mismatch = true
 			continue
+		}
+		if r.ProcessStart != nil {
+			start = r.ProcessStart(p.PID)
 		}
 		if pane.Agent == "claude" {
 			session, e := claude.PIDSession(home, proc, p.PID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
@@ -17,8 +18,9 @@ func (s *server) transcriptResolver() conv.Resolver {
 		return *s.transcripts
 	}
 	return conv.Resolver{
-		Redactor: redact.Rules{},
-		PaneRead: s.client.PaneRead,
+		Redactor:     redact.Rules{},
+		PaneRead:     s.client.PaneRead,
+		ProcessStart: agentsock.ProcessStart,
 		ProcessInfo: func(ctx context.Context, pane string) ([]conv.Process, error) {
 			ps, e := s.client.ProcessInfo(ctx, pane)
 			out := make([]conv.Process, 0, len(ps))
@@ -161,8 +163,11 @@ func (s *server) sendPosition(ctx context.Context, who agentwire.Attribution) *a
 			return nil
 		}
 	}
+	if !sameAgentProcess(who) {
+		return nil
+	}
 	key, event := s.transcriptResolver().SendPosition(who.Kind, who.AgentPID)
-	if event == "" {
+	if event == "" || !sameAgentProcess(who) {
 		return nil
 	}
 	return &agentwire.LastText{Key: key, Event: event}
@@ -178,10 +183,13 @@ func (s *server) lastText(ctx context.Context, who agentwire.Attribution, sessio
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if !sameAgentProcess(who) {
+			return nil
+		}
 		loc := r.ForStop(who.Kind, session, who.AgentPID)
 		if loc.Path != "" && strings.HasPrefix(loc.Key, who.Kind+"/") {
 			event, err := r.Service(loc).LastText(body)
-			if err == nil && event != "" {
+			if err == nil && event != "" && sameAgentProcess(who) {
 				return &agentwire.LastText{Key: loc.Key, Event: event}
 			}
 		}
@@ -193,4 +201,8 @@ func (s *server) lastText(ctx context.Context, who agentwire.Attribution, sessio
 		case <-ticker.C:
 		}
 	}
+}
+
+func sameAgentProcess(who agentwire.Attribution) bool {
+	return who.AgentStart != 0 && agentsock.ProcessStart(who.AgentPID) == who.AgentStart
 }

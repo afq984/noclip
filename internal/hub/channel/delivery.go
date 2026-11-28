@@ -291,12 +291,16 @@ func (c *Channel) pull(ctx context.Context, a hub.AgentRef, filter Filter, waite
 }
 
 func (c *Channel) Ack(ctx context.Context, agent hub.Agent, claim string) (int64, error) {
-	return c.ack(ctx, agent, claim, nil)
+	process, err := boundProcess(ctx, c.store.DB, Principal(ref(agent)))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return c.ack(ctx, agent, process, claim, nil)
 }
 
-func (c *Channel) ack(ctx context.Context, agent hub.Agent, claim string, slot *agentwire.LastText) (int64, error) {
+func (c *Channel) ack(ctx context.Context, agent hub.Agent, process ownerProcess, claim string, slot *agentwire.LastText) (int64, error) {
 	now := c.now().UnixMilli()
-	readConv := conv(agent)
+	readConv := process.conversation(agent)
 	if validOwnerSlot(agent, slot) {
 		readConv = slot.Key
 	} else {
@@ -304,9 +308,13 @@ func (c *Channel) ack(ctx context.Context, agent hub.Agent, claim string, slot *
 	}
 	var n int64
 	err := c.store.Tx(ctx, func(db *sql.Conn) error {
-		rows, err := db.QueryContext(ctx, `UPDATE deliveries SET state='read',read_at=?,read_conv=?,claim=NULL,lease_until=NULL
+		rows, err := db.QueryContext(ctx, `UPDATE deliveries SET state='read',read_at=?,
+			read_conv=CASE WHEN EXISTS (SELECT 1 FROM messages m WHERE m.id=deliveries.msg AND m.version=0)
+				THEN ? ELSE ? END,claim=NULL,lease_until=NULL
 			WHERE recipient=? AND claim=? AND state='claimed' AND lease_until>? AND expires_at>?
-			RETURNING msg`, now, readConv, Principal(ref(agent)), claim, now, now)
+			AND EXISTS (SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread WHERE m.id=deliveries.msg
+				AND (m.version=0 OR (t.owner_boot,t.owner_pid,t.owner_start)=(?,?,?)))
+			RETURNING msg`, now, conv(agent), readConv, Principal(ref(agent)), claim, now, now, process.boot, process.pid, process.start)
 		if err != nil {
 			return err
 		}
@@ -323,10 +331,14 @@ func (c *Channel) ack(ctx context.Context, agent hub.Agent, claim string, slot *
 			return err
 		}
 		n = int64(len(ids))
-		if slot != nil && n > 0 {
+		if readConv != nil && n > 0 {
 			list, _ := json.Marshal(ids)
+			var slotKey, event any
+			if slot != nil {
+				slotKey, event = slot.Key, slot.Event
+			}
 			if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?,chat_conv=?
-				WHERE sender='owner' AND version>0 AND COALESCE(slot_key,'')='' AND id IN (SELECT value FROM json_each(?))`, slot.Key, slot.Event, slot.Key, string(list)); err != nil {
+				WHERE sender='owner' AND version>0 AND COALESCE(slot_key,'')='' AND id IN (SELECT value FROM json_each(?))`, slotKey, event, readConv, string(list)); err != nil {
 				return err
 			}
 		}

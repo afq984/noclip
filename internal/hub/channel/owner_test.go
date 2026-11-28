@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -146,7 +147,8 @@ func TestExplicitOwnerSendSlot(t *testing.T) {
 	c, now, _, agent, agents := fixture(t)
 	ctx := t.Context()
 	const key = "claude/00000000-0000-0000-0000-000000000000"
-	agent.Conv = &hub.Conv{Key: key}
+	agent.Conv = &hub.Conv{Key: "claude/10000000-0000-0000-0000-000000000000"}
+	agent.Process = coordapi.AgentProcess{Boot: "boot", PID: 2, Start: 3}
 	process := ownerProcess{boot: "boot", pid: 2, start: 3}
 	if err := c.bind(ctx, ref(agent), process, strings.TrimPrefix(key, "claude/")); err != nil {
 		t.Fatal(err)
@@ -172,6 +174,7 @@ func TestExplicitOwnerSendSlot(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Slot == nil || *rows[0].Slot != first {
 		t.Fatalf("slot window: %+v, %v", rows, err)
 	}
+	agent.Conv.Key = key
 	legacy, err := c.send(ctx, agent, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "legacy"}, nil, nil, nil, process)
 	if err != nil {
 		t.Fatal(err)
@@ -376,6 +379,10 @@ func TestOwnerMessageConversationUsesRecordedReadSlot(t *testing.T) {
 		VALUES(?,'Test',x'01',x'02',1,1)`, device); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO chat_observed_conversations VALUES(?,?,?,?,?)`,
+		Principal(ref(a)), process.boot, process.pid, process.start, old); err != nil {
+		t.Fatal(err)
+	}
 	s := NewService(c, func() []hub.Agent { return agents }, false)
 	if err := s.SetChat(ctx, a, device, true); err != nil {
 		t.Fatal(err)
@@ -392,13 +399,17 @@ func TestOwnerMessageConversationUsesRecordedReadSlot(t *testing.T) {
 	if _, err := c.Cancel(ctx, cancelled.Msg); err != nil {
 		t.Fatal(err)
 	}
-	a.Conv = &hub.Conv{Key: current}
 	pulled, err := c.Pull(ctx, ref(a), Filter{Budget: InboxBudget})
 	if err != nil || len(pulled.Msgs) != 1 || pulled.Msgs[0].Msg != read.Msg {
 		t.Fatalf("pull: %+v, %v", pulled, err)
 	}
 	slot := &agentwire.LastText{Key: current, Event: "42:0"}
-	if n, err := c.ack(ctx, a, pulled.Claim, slot); err != nil || n != 1 {
+	other := process
+	other.start++
+	if n, err := c.ack(ctx, a, other, pulled.Claim, slot); err != nil || n != 0 {
+		t.Fatalf("read from the wrong process: %d, %v", n, err)
+	}
+	if n, err := c.ack(ctx, a, process, pulled.Claim, slot); err != nil || n != 1 {
 		t.Fatalf("read: %d, %v", n, err)
 	}
 	rows, more, err := c.HistoryTail(ctx, ref(a), old, "", 0)

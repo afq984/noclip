@@ -26,6 +26,13 @@ type ownerProcess struct {
 	start uint64
 }
 
+func (p ownerProcess) conversation(a hub.Agent) any {
+	if a.Process.Valid() && a.Process.Boot == p.boot && a.Process.PID == p.pid && a.Process.Start == p.start {
+		return conv(a)
+	}
+	return nil
+}
+
 type queryRower interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
@@ -137,12 +144,12 @@ func (c *Channel) bind(ctx context.Context, a hub.AgentRef, p ownerProcess, id s
 }
 
 func validOwnerSlot(agent hub.Agent, slot *agentwire.LastText) bool {
-	if slot == nil || !strings.HasPrefix(slot.Key, agent.Kind+"/") || (agent.Conv != nil && agent.Conv.Key != slot.Key) {
+	if slot == nil {
 		return false
 	}
-	_, keyErr := transcript.ParseKey(slot.Key)
+	key, keyErr := transcript.ParseKey(slot.Key)
 	_, posErr := transcript.ParseID(slot.Event)
-	return keyErr == nil && posErr == nil
+	return keyErr == nil && key.Agent == agent.Kind && key.Subagent == "" && posErr == nil
 }
 
 func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, slot *agentwire.LastText, now int64, out *Sent) error {
@@ -173,7 +180,7 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 		return err
 	}
 	out.To, out.Owner = Owner, true
-	if err := c.insert(ctx, db, agent, label, Owner, cid, sha, req, false, now, out); err != nil {
+	if err := c.insertAs(ctx, db, Principal(ref(agent)), p.conversation(agent), label, Owner, cid, sha, req, false, now, out); err != nil {
 		return err
 	}
 	if validOwnerSlot(agent, slot) {
@@ -432,7 +439,7 @@ func (s *Service) ownerRequest(ctx context.Context, a hub.Agent, device string, 
 		if recent >= c.limits.PerMinute {
 			return refuse("rate_limited")
 		}
-		if err := c.insertAs(ctx, db, Owner, conv(a), Label(a), p, req.CID, sha, req, false, now, &result); err != nil {
+		if err := c.insertAs(ctx, db, Owner, nil, Label(a), p, req.CID, sha, req, false, now, &result); err != nil {
 			return err
 		}
 		if answer != nil {
@@ -520,10 +527,10 @@ func (c *Channel) autoReplyOwner(ctx context.Context, a hub.Agent, p ownerProces
 			return err
 		}
 		req.Body = autoBody(body, c.limits.BodyBytes)
-		if err := c.insert(ctx, db, a, label, Owner, "", [32]byte{}, req, true, now, &result); err != nil {
+		if err := c.insertAs(ctx, db, Principal(ref(a)), p.conversation(a), label, Owner, "", [32]byte{}, req, true, now, &result); err != nil {
 			return err
 		}
-		if slot != nil && slot.Key != "" && slot.Event != "" {
+		if validOwnerSlot(a, slot) {
 			_, err = db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?,chat_conv=? WHERE id=?`, slot.Key, slot.Event, slot.Key, result.Msg)
 		}
 		return err

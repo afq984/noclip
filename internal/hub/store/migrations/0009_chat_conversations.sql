@@ -1,19 +1,23 @@
 ALTER TABLE messages ADD COLUMN chat_conv TEXT;
-CREATE TABLE chat_observed_conversations (principal TEXT PRIMARY KEY, conv_key TEXT) WITHOUT ROWID;
+CREATE TABLE chat_observed_conversations (
+  principal TEXT PRIMARY KEY, boot_id TEXT NOT NULL, pid INTEGER NOT NULL,
+  start INTEGER NOT NULL, conv_key TEXT
+) WITHOUT ROWID;
 CREATE INDEX messages_chat_conversation ON messages(thread,chat_conv,created_at) WHERE version>0;
 
--- Prefer recorded positions. Older rows fall back to the sighting covering
--- their send, the legacy read association, or the first later sighting.
+-- Recorded evidence wins. For older rows with none, prefer a sighting covering
+-- the send (distance zero), then the nearest same-terminal sighting. An open
+-- sighting covers only the span actually observed.
 UPDATE messages AS m SET chat_conv=COALESCE(
-  NULLIF(slot_key,''), NULLIF(sender_conv,''),
-  (SELECT s.conv_key FROM sightings s JOIN threads t ON t.id=m.thread
-   WHERE t.owner_of='agent:'||s.machine||'/'||s.terminal
-     AND s.first_seen_at<=m.created_at AND (s.ended_at IS NULL OR s.ended_at>=m.created_at)
-   ORDER BY s.first_seen_at DESC,s.conv_key LIMIT 1),
+  NULLIF(slot_key,''),
   (SELECT NULLIF(d.read_conv,'') FROM deliveries d WHERE d.msg=m.id),
-  (SELECT s.conv_key FROM sightings s JOIN threads t ON t.id=m.thread
-   WHERE t.owner_of='agent:'||s.machine||'/'||s.terminal AND s.first_seen_at>m.created_at
-   ORDER BY s.first_seen_at,s.conv_key LIMIT 1)
+  NULLIF(sender_conv,''),
+  (SELECT conv_key FROM (
+    SELECT s.conv_key,s.first_seen_at,
+      MAX(0,s.first_seen_at-m.created_at,m.created_at-COALESCE(s.ended_at,s.last_seen_at)) AS distance
+    FROM sightings s JOIN threads t ON t.id=m.thread
+    WHERE t.owner_of='agent:'||s.machine||'/'||s.terminal
+   ) ORDER BY distance,first_seen_at DESC,conv_key LIMIT 1)
 ) WHERE version>0;
 
 DROP TRIGGER chat_after_message_update;

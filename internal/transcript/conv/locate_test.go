@@ -54,6 +54,20 @@ func TestClaudePrimary(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestPrimaryBindsConversationOnlyToStableProcess(t *testing.T) {
+	r, home, proc := fixtureResolver(t, "claude")
+	session(t, home, proc, sid, 100)
+	r.ProcessStart = func(int) uint64 { return 100 }
+	if out := r.Primary(t.Context(), Pane{Agent: "claude"}); out.PID != 42 || out.Start != 100 {
+		t.Fatalf("stable process: %+v", out)
+	}
+	var start uint64 = 99
+	r.ProcessStart = func(int) uint64 { start++; return start }
+	if out := r.Primary(t.Context(), Pane{Agent: "claude"}); out.Key != "claude/"+sid || out.Start != 0 {
+		t.Fatalf("process reused during observation: %+v", out)
+	}
+}
 func TestCodexFDPrimary(t *testing.T) {
 	r, home, proc := fixtureResolver(t, "codex")
 	pane := Pane{Agent: "codex"}

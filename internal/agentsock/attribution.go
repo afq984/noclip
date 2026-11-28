@@ -45,7 +45,20 @@ func readProcess(pid int) (process, error) {
 	return parseProcess(pid, dir, string(stat))
 }
 
-func parseProcess(pid int, dir, stat string) (process, error) {
+// ProcessStart returns the kernel start time used to identify attributed agents.
+func ProcessStart(pid int) uint64 {
+	if pid <= 1 {
+		return 0
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	p, _ := parseProcessStat(pid, string(stat))
+	return p.start
+}
+
+func parseProcessStat(pid int, stat string) (process, error) {
 	begin := strings.IndexByte(stat, '(')
 	end := strings.LastIndexByte(stat, ')')
 	if begin < 0 || end <= begin {
@@ -63,7 +76,14 @@ func parseProcess(pid int, dir, stat string) (process, error) {
 	if err != nil {
 		return process{}, err
 	}
-	p := process{pid: pid, parent: ppid, start: start, comm: stat[begin+1 : end]}
+	return process{pid: pid, parent: ppid, start: start, comm: stat[begin+1 : end]}, nil
+}
+
+func parseProcess(pid int, dir, stat string) (process, error) {
+	p, err := parseProcessStat(pid, stat)
+	if err != nil {
+		return process{}, err
+	}
 	var exe syscall.Stat_t
 	if syscall.Stat(dir+"/exe", &exe) == nil {
 		p.image = image{uint64(exe.Dev), exe.Ino}

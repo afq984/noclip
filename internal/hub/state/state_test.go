@@ -395,18 +395,29 @@ func TestFirstObservedConversationAssignsUnboundChatOnce(t *testing.T) {
 	if err := r.Observe(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB.ExecContext(ctx, `INSERT INTO threads(id,created_by,created_at,owner_of)
-		VALUES('fixture','owner',1,'agent:local/t')`); err != nil {
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO channel_sessions(principal,boot_id,pid,start,session)
+		VALUES('agent:local/t','boot',20,30,'current');
+		INSERT INTO threads(id,created_by,created_at,owner_of,owner_boot,owner_pid,owner_start)
+		VALUES('fixture','owner',1,'agent:local/t','boot',20,30),
+		      ('previous-pid','owner',1,'agent:local/t','boot',19,30),
+		      ('previous-start','owner',1,'agent:local/t','boot',20,29),
+		      ('previous-boot','owner',1,'agent:local/t','old-boot',20,30)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.DB.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
-		VALUES('fixture','fixture',1,'owner','Owner',x'','',x'',0,1,2)`); err != nil {
+		SELECT id,id,1,'owner','Owner',x'','',x'',0,1,2 FROM threads`); err != nil {
 		t.Fatal(err)
 	}
 	var version int64
-	if err := db.DB.QueryRowContext(ctx, "SELECT version FROM messages WHERE id='fixture'").Scan(&version); err != nil {
+	if err := db.DB.QueryRowContext(ctx, "SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
+	a.Process = coordapi.AgentProcess{Boot: "boot", PID: 19, Start: 30}
+	a.Conv = &hub.Conv{Key: "claude/ended"}
+	if err := r.Observe(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	a.Process.PID = 20
 	for _, key := range []string{"claude/first", "claude/next"} {
 		a.Conv = &hub.Conv{Key: key}
 		if err := r.Observe(ctx, a); err != nil {
@@ -417,6 +428,10 @@ func TestFirstObservedConversationAssignsUnboundChatOnce(t *testing.T) {
 		if err := db.DB.QueryRowContext(ctx, "SELECT chat_conv,version FROM messages WHERE id='fixture'").Scan(&conv, &updated); err != nil || conv != "claude/first" || updated != version+1 {
 			t.Fatalf("after %s: conversation=%q version=%d, %v", key, conv, updated, err)
 		}
+	}
+	var leaked int
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM messages WHERE id LIKE 'previous-%' AND chat_conv IS NOT NULL").Scan(&leaked); err != nil || leaked != 0 {
+		t.Fatalf("ended process messages reassigned: %d, %v", leaked, err)
 	}
 	if err := r.Gone(ctx, a.M, a.Term); err != nil {
 		t.Fatal(err)

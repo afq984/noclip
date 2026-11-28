@@ -292,7 +292,7 @@ func (s Service) discover(ctx context.Context, v *tracked) {
 	}
 	loc := s.Resolver.Primary(ctx, conv.Pane{ID: v.agent.Pane, Agent: v.agent.Agent})
 	v.agent.Process = s.Process(ctx, v.agent.Agent, v.agent.Pane)
-	if loc.PID != 0 && v.agent.Process != nil && v.agent.Process.PID != loc.PID {
+	if loc.PID != 0 && v.agent.Process != nil && (v.agent.Process.PID != loc.PID || v.agent.Process.Start != loc.Start) {
 		// Discovery reads the transcript and foreground process separately.
 		// A process change between reads must not associate a stale session.
 		v.agent.Process = nil

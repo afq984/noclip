@@ -239,14 +239,35 @@ func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
 		}
 	}
 	if _, err := old.Exec(`PRAGMA user_version=6;
-		INSERT INTO threads(id,created_by,created_at,owner_of) VALUES('chat','owner',1,'agent:local/builder');
+		INSERT INTO threads(id,created_by,created_at,owner_of) VALUES
+		  ('chat','owner',1,'agent:local/builder'),
+		  ('unseen','owner',1,'agent:local/absent'),
+		  ('agent-only','agent:local/builder',1,NULL);
 		INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at,ended_at)
-		  VALUES('local','claude/old','claude','builder',10,20,20),
-		        ('local','claude/new','claude','builder',21,30,NULL);
-		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key)
-		  VALUES('before','chat',1,'owner','Owner',x'','',x'',0,5,99,NULL),
-		        ('expired','chat',2,'owner','Owner',x'','',x'',0,15,99,NULL),
-		        ('read','chat',3,'owner','Owner',x'','',x'',0,16,99,'claude/new');`); err != nil {
+		  VALUES('local','claude/old','claude','builder',10,20,NULL),
+		        ('local','claude/new','claude','builder',40,50,60),
+		        ('local','claude/far','claude','builder',900,950,NULL),
+		        ('remote','claude/another','claude','builder',32,38,NULL),
+		        ('local','claude/wrong-terminal','claude','other',32,38,NULL);
+		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key,sender_conv)
+		  VALUES('before','chat',1,'owner','Owner',x'','',x'',0,5,99,NULL,NULL),
+		        ('inside-open','chat',2,'owner','Owner',x'','',x'',0,15,99,NULL,NULL),
+		        ('slot','chat',3,'owner','Owner',x'','',x'',0,16,99,'claude/slot','claude/send'),
+		        ('read','chat',4,'owner','Owner',x'','',x'',0,17,99,NULL,'claude/conflict'),
+		        ('send','chat',5,'agent:local/builder','Builder',x'','',x'',0,18,99,NULL,'claude/send'),
+		        ('gap-near-old','chat',6,'owner','Owner',x'','',x'',0,24,99,NULL,NULL),
+		        ('gap-near-new','chat',7,'owner','Owner',x'','',x'',0,35,99,NULL,NULL),
+		        ('inside-ended','chat',8,'owner','Owner',x'','',x'',0,55,99,NULL,NULL),
+		        ('far-gap','chat',9,'owner','Owner',x'','',x'',0,70,99,NULL,NULL),
+		        ('unassigned','unseen',1,'owner','Owner',x'','',x'',0,35,99,NULL,NULL),
+		        ('agent-only','agent-only',1,'agent:local/builder','Builder',x'','',x'',0,35,99,NULL,'claude/send');
+		INSERT INTO deliveries(msg,recipient,state,read_conv) VALUES
+		  ('slot','agent:local/builder','read','claude/read'),
+		  ('read','agent:local/builder','read','claude/read');`); err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := old.QueryRow("SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -257,10 +278,19 @@ func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for id, want := range map[string]string{"before": "claude/old", "expired": "claude/old", "read": "claude/new"} {
-		var got string
-		if err := db.DB.QueryRow("SELECT chat_conv FROM messages WHERE id=?", id).Scan(&got); err != nil || got != want {
-			t.Fatalf("%s: conversation %q, want %q, %v", id, got, want, err)
+	var after int64
+	if err := db.DB.QueryRow("SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&after); err != nil || after != before {
+		t.Fatalf("backfill changed chat version from %d to %d: %v", before, after, err)
+	}
+	for id, want := range map[string]string{
+		"before": "claude/old", "inside-open": "claude/old", "slot": "claude/slot", "read": "claude/read", "send": "claude/send",
+		"gap-near-old": "claude/old", "gap-near-new": "claude/new", "inside-ended": "claude/new", "far-gap": "claude/new",
+		"unassigned": "", "agent-only": "",
+	} {
+		var got sql.NullString
+		if err := db.DB.QueryRow("SELECT chat_conv FROM messages WHERE id=?", id).Scan(&got); err != nil ||
+			got.String != want || got.Valid != (want != "") {
+			t.Errorf("%s: conversation %+v, want %q, %v", id, got, want, err)
 		}
 	}
 }
