@@ -223,8 +223,6 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				c.Retention.Asks = time.Duration(min(n, 36500)) * 24 * time.Hour
 			case "retention.notifications_days":
 				c.Retention.Notifications = time.Duration(min(n, 36500)) * 24 * time.Hour
-			case "retention.sightings_days":
-				c.Retention.Sightings = time.Duration(min(n, 36500)) * 24 * time.Hour
 			default:
 				return errors.New("unsupported setting: " + k)
 			}

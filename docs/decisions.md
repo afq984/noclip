@@ -257,8 +257,7 @@ holds that comes from another source is a cache: it can be rebuilt, it may expir
 cached copy becomes a record once its source is gone.
 
 - **Expiry:** caches and operational logs may expire. A record that is the only copy of something the owner keeps,
-  such as chat messages and their places, attachments, or History's session records, is not deleted automatically
-  (not yet: session records expire after 365 days today).
+  such as chat messages and their places, attachments, or History's session records, is not deleted automatically.
 - **Queued text:** text that the composer is waiting to type into a TUI may be lost on a restart, since you can send
   it again. The hub's copy, kept for up to 24 hours, is a cache.
 

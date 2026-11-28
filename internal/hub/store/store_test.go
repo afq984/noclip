@@ -78,6 +78,29 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 	}
 }
 
+func TestRetainKeepsOldSightings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	now := time.Now()
+	old := now.AddDate(-5, 0, 0).UnixMilli()
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at,ended_at)
+		VALUES('local','claude/session','claude','t1',?,?,?)`, old, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Retain(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	var lastSeen int64
+	if err := s.DB.QueryRowContext(ctx, "SELECT last_seen_at FROM sightings WHERE machine='local' AND conv_key='claude/session'").
+		Scan(&lastSeen); err != nil || lastSeen != old {
+		t.Fatalf("old sighting: last_seen_at=%d, err=%v", lastSeen, err)
+	}
+}
+
 func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := PrivateDir(dir); err != nil {

@@ -231,11 +231,10 @@ Limits, from `noclip.toml [limits]`:
 - `done` sends after 90 days;
 - closed asks after 30 days, before their sends;
 - notifications after 30 days;
-- sightings unseen for 365 days;
 - an expired `pairing` row;
 - migration backups after 24 h.
 
-It also expires queued sends. Revoked devices stay. `PRAGMA optimize` runs daily.
+It also expires queued sends. Session sightings and revoked devices stay. `PRAGMA optimize` runs daily.
 
 **Migrations.** Files are `migrations/NNNN_name.sql`: embedded, forward-only, and never edited once
 applied. `noclip serve` on startup:
