@@ -143,6 +143,25 @@ func TestOwnerChatOnRemoteMachine(t *testing.T) {
 	}
 }
 
+func TestOwnerSlotRequiresAValidPrimaryTranscript(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	agent := hub.Agent{Kind: "claude", Conv: &hub.Conv{Key: "claude/old"}}
+	for _, tc := range []struct {
+		key, event string
+		want       bool
+	}{
+		{"claude/" + id, "10:0", true},
+		{"codex/" + id, "10:0", false},
+		{"claude/" + id + "/a111111", "10:0", false},
+		{"claude/" + id, "bad-position", false},
+		{"claude/not-a-session", "10:0", false},
+	} {
+		if got := validOwnerSlot(agent, &agentwire.LastText{Key: tc.key, Event: tc.event}); got != tc.want {
+			t.Errorf("slot %q %q accepted=%t, want %t", tc.key, tc.event, got, tc.want)
+		}
+	}
+}
+
 func TestExplicitOwnerSendSlot(t *testing.T) {
 	c, now, _, agent, agents := fixture(t)
 	ctx := t.Context()
@@ -365,7 +384,7 @@ func TestChatHistoryKeepsUnplacedMessages(t *testing.T) {
 }
 
 func TestOwnerMessageConversationUsesRecordedReadSlot(t *testing.T) {
-	c, _, _, a, agents := fixture(t)
+	c, now, _, a, agents := fixture(t)
 	ctx := t.Context()
 	const old = "claude/00000000-0000-0000-0000-000000000001"
 	const current = "claude/00000000-0000-0000-0000-000000000002"
@@ -419,6 +438,33 @@ func TestOwnerMessageConversationUsesRecordedReadSlot(t *testing.T) {
 	rows, more, err = c.History(ctx, ref(a), current, "", 0)
 	if err != nil || more || len(rows) != 1 || rows[0].Msg != read.Msg || rows[0].Conversation != current {
 		t.Fatalf("new history: %+v, more=%t, %v", rows, more, err)
+	}
+
+	unslotted := send("Read without a slot")
+	a.Conv = &hub.Conv{Key: current}
+	a.Process = coordapi.AgentProcess{Boot: process.boot, PID: process.pid, Start: process.start}
+	pulled, err = c.Pull(ctx, ref(a), Filter{Budget: InboxBudget})
+	if err != nil || len(pulled.Msgs) != 1 || pulled.Msgs[0].Msg != unslotted.Msg {
+		t.Fatalf("unslotted pull: %+v, %v", pulled, err)
+	}
+	if n, err := c.ack(ctx, a, process, pulled.Claim, nil); err != nil || n != 1 {
+		t.Fatalf("unslotted read: %d, %v", n, err)
+	}
+	row, err := c.Message(ctx, unslotted.Msg)
+	if err != nil || row.Slot != nil || row.ReadConv != current || row.Conversation != current {
+		t.Fatalf("unslotted evidence: %+v, %v", row, err)
+	}
+
+	a.Conv = &hub.Conv{Key: old}
+	*now = now.Add(time.Millisecond)
+	replySlot := &agentwire.LastText{Key: current, Event: "43:0"}
+	if saved, err := c.autoReplyOwner(ctx, a, process, Label(a), unslotted.CreatedAt, "Reply after clear", replySlot); err != nil || !saved {
+		t.Fatalf("automatic reply saved=%t, %v", saved, err)
+	}
+	rows, more, err = c.History(ctx, ref(a), current, "", 0)
+	if err != nil || more || len(rows) != 3 || !rows[0].AutoReply || rows[0].Slot == nil ||
+		*rows[0].Slot != *replySlot || rows[0].ReplyTo != unslotted.Msg {
+		t.Fatalf("automatic reply in new conversation: %+v, more=%t, %v", rows, more, err)
 	}
 }
 

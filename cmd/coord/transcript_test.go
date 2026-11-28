@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/afq984/noclip/internal/agentsock"
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testherdr"
@@ -17,6 +19,56 @@ import (
 	"testing"
 	"time"
 )
+
+func TestChatSlotsRequireTheAttributedProcess(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	const body = "A recorded reply"
+	pid := os.Getpid()
+	start := agentsock.ProcessStart(pid)
+	if start == 0 {
+		t.Fatal("test process has no kernel start time")
+	}
+	for _, tc := range []struct {
+		name  string
+		pid   int
+		start uint64
+		valid bool
+	}{
+		{"same process", pid, start, true},
+		{"reused PID", pid, start + 1, false},
+		{"exited process", 1 << 30, start, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, proc := t.TempDir(), t.TempDir()
+			write := func(path, content string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(home, ".claude/sessions", fmt.Sprintf("%d.json", tc.pid)),
+				fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":%d}`, tc.pid, id, tc.start))
+			write(filepath.Join(proc, fmt.Sprint(tc.pid), "stat"),
+				fmt.Sprintf("%d (claude) S %s%d 0\n", tc.pid, strings.Repeat("0 ", 18), tc.start))
+			write(filepath.Join(home, ".claude/projects/test", id+".jsonl"),
+				fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"text","text":%q}]}}`+"\n", body))
+			resolver := conv.Resolver{Home: home, Proc: proc}
+			s := server{transcripts: &resolver}
+			who := agentwire.Attribution{Kind: "claude", AgentPID: tc.pid, AgentStart: tc.start}
+			for call, slot := range map[string]*agentwire.LastText{
+				"send": s.sendPosition(t.Context(), who),
+				"stop": s.lastText(t.Context(), who, id, body),
+			} {
+				if (slot != nil) != tc.valid || slot != nil && (slot.Key != "claude/"+id || slot.Event == "") {
+					t.Errorf("%s slot: %+v", call, slot)
+				}
+			}
+		})
+	}
+}
 
 func TestTranscriptStdioTempHOME(t *testing.T) {
 	home := t.TempDir()
