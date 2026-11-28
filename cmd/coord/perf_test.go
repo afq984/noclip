@@ -22,11 +22,7 @@ import (
 	"time"
 )
 
-// Opt-in Linux measurement, never connected to the user's herdr or transcripts.
-// NOCLIP_PERF_MEASURE=/tmp/before NOCLIP_PERF_SUMMARIES=1 go test ./cmd/coord
-//
-//	-run '^TestCoordinatorIdleMeasurement$' -v -count=1
-//
+// Opt-in Linux measurement using the Bazel coordinator and isolated fixtures.
 // The client keeps agents, transcript and debug text-hash watches open. Optional
 // 1 Hz summaries model explicit history requests; the hub has no summary timer.
 func TestCoordinatorIdleMeasurement(t *testing.T) {

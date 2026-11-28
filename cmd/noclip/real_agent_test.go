@@ -45,7 +45,7 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 		return false
 	}
 	if os.Getenv("TEST_SRCDIR") == "" {
-		t.Skip("Bazel supplies the pinned CLI runfiles: run the real-agent Bazel target")
+		t.Fatal("missing Bazel runfiles. Run the real-agent target with bazel test.")
 	}
 	dir, err := os.MkdirTemp("", "hub-real-agent-")
 	if err != nil {

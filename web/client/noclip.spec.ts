@@ -9,13 +9,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ClientMessage } from "../shared/protocol.ts";
 
 const test = baseTest.extend<{}, { launchOptions: LaunchOptions }>({
-  launchOptions: [async ({}, use) => {
+  launchOptions: [async ({ launchOptions }, use) => {
     // Full Chromium needs a writable crashpad directory in restricted environments.
     // Keep Bazel's browser XDG files in its test tmpdir, separate from short sockets.
     const config = mkdtempSync(resolve(process.env.TEST_TMPDIR ?? tmpdir(), "hcb-"));
     try {
-      // This worker fixture overrides config launchOptions, including Bazel's browser.
-      await use({ chromiumSandbox: false, ...(process.env.NOCLIP_CHROMIUM_BIN ? { executablePath: process.env.NOCLIP_CHROMIUM_BIN } : {}), env: { ...process.env, XDG_CONFIG_HOME: config, XDG_CACHE_HOME: config } });
+      await use({ ...launchOptions, env: { ...process.env, XDG_CONFIG_HOME: config, XDG_CACHE_HOME: config } });
     } finally { rmSync(config, { recursive: true, force: true }); }
   }, { scope: "worker" }],
 });

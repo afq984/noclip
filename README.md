@@ -131,7 +131,7 @@ Opt-in tests excluded from `bazel test //...`:
 
 - `bazel test //cmd/noclip:real_agent_channel_probe_test` (`tags = ["realagent", "manual"]`): Claude hook and wake probes.
 - `bazel test //cmd/noclip:real_agent_cli_probe_test` (`tags = ["realagent", "manual"]`): Claude and Codex integration probes.
-- `bazel test //internal/transcript:drift_test --test_output=all` (optional `--test_env=DRIFT_STRICT=1`): read-only audit of local transcripts for unmapped record types after agent upgrades.
+- `bazel test //internal/transcript:drift_test --test_env=NOCLIP_DRIFT_TEST=1 --test_output=all` audits local transcripts for unmapped record types after agent upgrades. Add `--test_env=DRIFT_STRICT=1` to fail on unknown names or types.
 
 See [docs/build.md](docs/build.md) for build targets, pins, caches, and Chromium host libraries, and [docs/design/](docs/design/) for architecture and protocol documentation.
 

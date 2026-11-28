@@ -1,6 +1,10 @@
 import { defineConfig } from "@playwright/test";
-// PORT overrides the local test server port (default 4173).
-const port = Number(process.env.PORT ?? 4173);
+const executablePath = process.env.NOCLIP_CHROMIUM_BIN;
+if (!executablePath)
+  throw Error("Pinned Chromium is required. Run bazel test //web:acceptance_test.");
+const baseURL = process.env.NOCLIP_WEB_URL;
+if (!baseURL)
+  throw Error("The Bazel acceptance server URL is missing.");
 export default defineConfig({
   testDir: "./acceptance",
   fullyParallel: true,
@@ -10,26 +14,15 @@ export default defineConfig({
   reporter: [["list"], ["json", { outputFile: "results/acceptance.json" }]],
   use: {
     // Bazel keeps a port-zero server open and supplies its exact URL.
-    baseURL: process.env.NOCLIP_WEB_URL ?? `http://127.0.0.1:${port}`,
+    baseURL,
     browserName: "chromium",
     headless: true,
     viewport: { width: 390, height: 844 },
     // Bazel supplies its checksummed full Chromium instead of a downloaded cache.
     launchOptions: {
       chromiumSandbox: false,
-      ...(process.env.NOCLIP_CHROMIUM_BIN
-        ? { executablePath: process.env.NOCLIP_CHROMIUM_BIN }
-        : {}),
+      executablePath,
     },
     trace: "retain-on-failure",
   },
-  ...(process.env.NOCLIP_WEB_URL
-    ? {}
-    : {
-        webServer: {
-          command: "node scripts/server.mjs",
-          port,
-          reuseExistingServer: false,
-        },
-      }),
 });

@@ -206,10 +206,10 @@ updates.
   and cross ANSI SGR boundaries without treating transcript newlines as soft wraps; wire byte
   offsets and `More.Bytes` refer to the redacted UTF-8 text. `fetch` rounds mid-rune offsets forward
   and errors if `limit` cannot fit the next rune.
-- **Format-drift test:** `bazel test //internal/transcript:drift_test --test_output=all`
+- **Format-drift test:** `bazel test //internal/transcript:drift_test --test_env=NOCLIP_DRIFT_TEST=1 --test_output=all`
   audits local transcripts read-only through the production parsers, printing only counts and
-  sanitized type names (`^[A-Za-z0-9_.:<>\[\] -]{1,64}$`). `--test_env=DRIFT_STRICT=1` fails on any `unknown`
-  record. Run it after upgrading Claude Code or Codex before changing mappings.
+  type-shaped names (`^[A-Za-z0-9_.:-]{1,64}$`). `--test_env=DRIFT_STRICT=1` fails on unknown
+  record types or names. Run it after upgrading Claude Code or Codex before changing mappings.
 
 ## Screen analysis, TUI behaviour, and safe input
 

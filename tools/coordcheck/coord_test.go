@@ -8,12 +8,12 @@ import (
 )
 
 func TestStaticCoordinators(t *testing.T) {
+	if os.Getenv("TEST_SRCDIR") == "" || os.Getenv("NOCLIP_COORD_AMD64") == "" || os.Getenv("NOCLIP_COORD_ARM64") == "" {
+		t.Fatal("missing Bazel coordinator runfiles. Run bazel test //tools/coordcheck:coordcheck_test.")
+	}
 	for name, machine := range map[string]elf.Machine{"AMD64": elf.EM_X86_64, "ARM64": elf.EM_AARCH64} {
 		t.Run(name, func(t *testing.T) {
 			path := os.Getenv("NOCLIP_COORD_" + name)
-			if path == "" {
-				t.Skip("Bazel supplies the cross-compiled artifacts")
-			}
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), path)
 			}

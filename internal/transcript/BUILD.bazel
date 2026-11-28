@@ -40,7 +40,10 @@ go_test(
 go_test(
     name = "drift_test",
     srcs = ["drift_test.go"],
-    args = ["-test.v"],
+    args = [
+        "-test.run=^TestDrift$$",
+        "-test.v",
+    ],
     env_inherit = ["HOME"],
     gotags = ["drift"],
     tags = [
@@ -48,6 +51,19 @@ go_test(
         "no-cache",
         "no-sandbox",
     ],
+    deps = [
+        ":transcript",
+        "//internal/transcript/claude",
+        "//internal/transcript/codex",
+        "//internal/transcript/jsonl",
+    ],
+)  # keep
+
+go_test(
+    name = "drift_policy_test",
+    srcs = ["drift_test.go"],
+    args = ["-test.run=^TestDriftPolicy$$"],
+    gotags = ["drift"],
     deps = [
         ":transcript",
         "//internal/transcript/claude",

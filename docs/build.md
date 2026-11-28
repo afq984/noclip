@@ -210,6 +210,9 @@ The pinned npm updates `web/package-lock.json`. The pinned pnpm imports it, then
 the sync records both lockfile fingerprints and the workspace configuration
 fingerprint in `tools/web/deps.json`. Commit those files with `web/package.json`;
 changing only scripts or app sources requires no sync.
+The command accepts package names and specs after `install` or `uninstall`.
+For changes such as moving a package to `devDependencies`, edit the manifest and run
+the sync target without arguments.
 
 Run `bazel test //web:acceptance_test //web/client:e2e_test` for the browser
 suites. Bazel builds the apps and supplies the pinned Chromium.

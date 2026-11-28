@@ -19,15 +19,8 @@ import (
 	"testing"
 )
 
-var safeName = regexp.MustCompile(`^[A-Za-z0-9_.:<>\[\] -]{1,64}$`)
-var leadingTag = regexp.MustCompile(`^(<[^>]+>|\[[^\]]+\])`)
+var recordName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 
-func safe(s string) string {
-	if safeName.MatchString(s) {
-		return s
-	}
-	return fmt.Sprintf("<odd name, len %d>", len(s))
-}
 func names(s string) map[string]bool {
 	out := map[string]bool{}
 	for _, n := range strings.Fields(s) {
@@ -69,6 +62,9 @@ type driftSize struct {
 }
 
 func TestDrift(test *testing.T) {
+	if os.Getenv("NOCLIP_DRIFT_TEST") != "1" {
+		test.Fatal("pass --test_env=NOCLIP_DRIFT_TEST=1 to audit transcripts")
+	}
 	home := os.Getenv("DRIFT_HOME")
 	if home == "" {
 		var err error
@@ -79,11 +75,25 @@ func TestDrift(test *testing.T) {
 	}
 	roots := []string{filepath.Join(home, ".claude/projects"), filepath.Join(home, ".codex/sessions")}
 	roots = append(roots, filepath.SplitList(os.Getenv("DRIFT_ROOTS"))...)
+	if unknown := auditDrift(test, roots, test.Logf); os.Getenv("DRIFT_STRICT") == "1" && unknown {
+		test.Fatal("unknown record types or names detected (counts above)")
+	}
+}
+
+func auditDrift(test *testing.T, roots []string, logf func(string, ...any)) bool {
+	test.Helper()
 	counts := map[string]int{}
 	sizes := map[string]*driftSize{}
 	files, rows, bad, large, oversize, unknown := 0, 0, 0, 0, 0, 0
+	unknownNames := 0
 	seen := map[string]bool{}
-	add := func(category, name string) { counts[category+" "+safe(name)]++ }
+	add := func(category, name string) {
+		if !recordName.MatchString(name) {
+			unknownNames++
+			return
+		}
+		counts[category+" "+name]++
+	}
 	var blocks func(*t.Value)
 	blocks = func(v *t.Value) {
 		if v == nil {
@@ -215,25 +225,19 @@ func TestDrift(test *testing.T) {
 						add("claude.attachment", v.Get("attachment", "type").String())
 					}
 					allow := names(claudeBase + " " + claudeKeys[typ])
+					category := "claude.extra-key"
+					if recordName.MatchString(typ) {
+						category += "." + typ
+					}
 					for _, pair := range v.Pairs() {
 						if !allow[pair.Key] {
-							add("claude.extra-key."+safe(typ), pair.Key)
+							add(category, pair.Key)
 						}
 					}
 					for _, pair := range v.Get("toolUseResult").Pairs() {
 						if !resultKeys[pair.Key] {
 							add("claude.toolUseResult.extra-key", pair.Key)
 						}
-					}
-				}
-				user := v.Get("message", "content")
-				if isCodex && p.Get("role").String() == "user" {
-					user = p.Get("content")
-				}
-				if (typ == "user") || (isCodex && p.Get("role").String() == "user") {
-					text := strings.TrimSpace(t.Flatten(user))
-					if m := leadingTag.FindString(text); m != "" {
-						add(agent+".user-prefix", m)
 					}
 				}
 				events := parse(v, t.Context{Off: row.Off, Subagent: group == "claude-subagent"})
@@ -263,18 +267,48 @@ func TestDrift(test *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	test.Logf("files=%d rows=%d bad=%d over64KiB=%d overMaxRow=%d unknown=%d", files, rows, bad, large, oversize, unknown)
+	logf("files=%d rows=%d bad=%d over64KiB=%d overMaxRow=%d unknown=%d unknownNames=%d", files, rows, bad, large, oversize, unknown, unknownNames)
 	for _, k := range keys {
-		test.Logf("%s count=%d", k, counts[k])
+		logf("%s count=%d", k, counts[k])
 	}
 	groups := []string{"claude-main", "claude-subagent", "codex"}
 	for _, group := range groups {
 		if size := sizes[group]; size != nil {
 			size.zip.Close()
-			test.Logf("size %s raw=%d trimmed=%d gzip=%d trimmedPct=%.2f gzipPct=%.2f", group, size.raw, size.wire, size.buf.Len(), 100*float64(size.wire)/float64(size.raw), 100*float64(size.buf.Len())/float64(size.raw))
+			logf("size %s raw=%d trimmed=%d gzip=%d trimmedPct=%.2f gzipPct=%.2f", group, size.raw, size.wire, size.buf.Len(), 100*float64(size.wire)/float64(size.raw), 100*float64(size.buf.Len())/float64(size.raw))
 		}
 	}
-	if os.Getenv("DRIFT_STRICT") == "1" && unknown > 0 {
-		test.Fatal("unknown record types detected (counts above)")
+	return unknown > 0 || unknownNames > 0
+}
+
+func TestDriftPolicy(test *testing.T) {
+	root := test.TempDir()
+	for file, body := range map[string]string{
+		"claude.jsonl": `{"type":"user","message":{"role":"user","content":"[Private Label] synthetic prompt"},"private extra":"unused","extra_name":"unused"}
+{"type":"user","message":{"role":"user","content":"[PrivateIdentifier] synthetic prompt"}}
+{"type":"private record","valid_key":"unused"}
+`,
+		"rollout-codex.jsonl": `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<PrivateIdentifier> synthetic prompt"}]}}
+{"type":"response_item","payload":{"type":"custom_tool_call","name":"private tool"}}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(body), 0600); err != nil {
+			test.Fatal(err)
+		}
+	}
+	var output strings.Builder
+	unknown := auditDrift(test, []string{root}, func(format string, args ...any) {
+		fmt.Fprintf(&output, format+"\n", args...)
+	})
+	if !unknown || strings.Contains(output.String(), "unknownNames=0") {
+		test.Fatalf("invalid record names were not counted: %s", output.String())
+	}
+	if !strings.Contains(output.String(), "claude.extra-key.user extra_name count=1") {
+		test.Fatalf("valid record name was not counted: %s", output.String())
+	}
+	for _, value := range []string{"Private Label", "PrivateIdentifier", "private extra", "private record", "private tool", "synthetic prompt"} {
+		if strings.Contains(output.String(), value) {
+			test.Errorf("audit leaked %q", value)
+		}
 	}
 }

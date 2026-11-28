@@ -685,7 +685,7 @@ transcript text.
 
 ### 5.3 Drift test (the early guard for format changes)
 
-`bazel test //internal/transcript:drift_test --test_output=all` runs the opt-in audit. It reads
+`bazel test //internal/transcript:drift_test --test_env=NOCLIP_DRIFT_TEST=1 --test_output=all` runs the opt-in audit. It reads
 `~/.claude/projects/**/*.jsonl`, `~/.codex/sessions/**/rollout-*.jsonl` and any paths supplied via
 `--test_env=DRIFT_ROOTS`, through the production parsers.
 Use `--test_env=DRIFT_HOME=/path/to/home` to audit a different home directory.
@@ -698,13 +698,13 @@ It reports names and counts of:
 - Claude: `system.subtype`, `attachment.type`;
 - block types and roles;
 - top-level keys and `toolUseResult` keys missing from per-type allowlists;
-- the leading `<tag>` or `[...]` of user text;
 - tools classified `other`;
 - bad rows, rows over 64 KiB or over `MaxRow`;
 - the §4.1 ratios.
 
-Names only, never values: a name prints only if it matches `^[A-Za-z0-9_.:<>\[\] -]{1,64}$`,
-otherwise as `<odd name, len n>`. Set `--test_env=DRIFT_STRICT=1` to fail on unknown types.
+The audit reports countable names matching `^[A-Za-z0-9_.:-]{1,64}$` and a separate
+`unknownNames` total for other names. Set `--test_env=DRIFT_STRICT=1` to fail on unknown
+record types or names.
 
 Run it on every machine before a coordinator upgrade and after any Claude Code or Codex update. A
 new name becomes a mapping row only after the test has seen it in real data.

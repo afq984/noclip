@@ -1,8 +1,6 @@
 import { createServer } from "node:http";
 import { readFile, stat, realpath } from "node:fs/promises";
 import { resolve, extname, relative, sep } from "node:path";
-import { pathToFileURL } from "node:url";
-import { appPath } from "./paths.mjs";
 export async function serve(directory, port = 0) {
   const root = await realpath(directory);
   const csp = (
@@ -60,15 +58,4 @@ export async function serve(directory, port = 0) {
     close: () =>
       new Promise((yes, no) => server.close((e) => (e ? no(e) : yes()))),
   };
-}
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const s = await serve(
-    appPath(process.env.APP_DIR ?? "lit/dist"),
-    Number(process.env.PORT ?? 4173),
-  );
-  console.log(s.url);
-  for (const signal of ["SIGINT", "SIGTERM"])
-    process.on(signal, () => {
-      void s.close().then(() => process.exit());
-    });
 }

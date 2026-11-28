@@ -41,3 +41,10 @@ js_test(
     ],
     entry_point = "lock.mjs",
 )
+
+js_test(
+    name = "sync_deps_test",
+    data = ["lock.mjs"],
+    entry_point = "sync_deps.test.mjs",
+    include_npm = True,
+)
