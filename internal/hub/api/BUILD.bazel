@@ -39,11 +39,15 @@ go_test(
     name = "api_test",
     srcs = [
         "api_test.go",
+        "assets_budget_test.go",
         "budget_test.go",
         "chat_test.go",
+        "load_budget_test.go",
         "verification_test.go",
     ],
+    data = ["//web/lit:dist"],  # keep
     embed = [":api"],
+    env = {"NOCLIP_BUDGET_WEB_DIST": "$(rootpath //web/lit:dist)"},  # keep
     deps = [
         "//internal/agentwire",
         "//internal/coordapi",

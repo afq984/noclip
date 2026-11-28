@@ -84,15 +84,7 @@ func connect(t *testing.T, f *apiFixture, compression websocket.CompressionMode)
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { c.CloseNow() })
-	hello := read(t, c)
-	nonce := get[string](hello, "nonce")
-	h := sha256.Sum256(auth.Message(f.s.Auth.Info().HubID, "https://hub.test", nonce, f.device.ID))
-	r, s, e := ecdsa.Sign(rand.Reader, f.key, h[:])
-	if e != nil {
-		t.Fatal(e)
-	}
-	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
-	send(t, c, map[string]any{"t": "auth", "proto": 1, "device": f.device.ID, "sig": sig})
+	authenticateFixture(t, f, c)
 	welcome := read(t, c)
 	if get[string](welcome, "t") != "welcome" {
 		t.Fatal(welcome)
@@ -102,6 +94,19 @@ func connect(t *testing.T, f *apiFixture, compression websocket.CompressionMode)
 	}
 	return c
 }
+func authenticateFixture(t *testing.T, f *apiFixture, c *websocket.Conn) {
+	t.Helper()
+	hello := read(t, c)
+	nonce := get[string](hello, "nonce")
+	h := sha256.Sum256(auth.Message(f.s.Auth.Info().HubID, "https://hub.test", nonce, f.device.ID))
+	r, s, e := ecdsa.Sign(rand.Reader, f.key, h[:])
+	if e != nil {
+		t.Fatal(e)
+	}
+	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
+	send(t, c, map[string]any{"t": "auth", "proto": 1, "device": f.device.ID, "sig": sig})
+}
+
 func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessage {
 	t.Helper()
 	for i := 0; i < 100; i++ {
