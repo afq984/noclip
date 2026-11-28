@@ -57,6 +57,7 @@ export interface ChatMessage {
   awaitsReply: boolean;
   autoReply: boolean;
   slot?: ChatSlot;
+  conversation?: string;
   senderConv?: string;
   readConv?: string;
   deleted?: true;
@@ -78,17 +79,12 @@ export interface ChatMessage {
     cancellable: boolean;
   };
 }
-export interface ChatMeta {
-  msg: string;
-  dir: "in" | "out";
-  at: number;
-  state: ChatDelivery;
-  replyTo?: string;
-  autoReply?: boolean;
-  slot?: ChatSlot;
-  senderConv?: string;
-  deleted?: true;
-  attachments?: Attachment[];
+export interface ChatWindow {
+  conv: string;
+  since?: number;
+  start: number;
+  end: number;
+  fromStart: boolean;
 }
 export interface AttachLimits {
   imageBytes: number;
@@ -105,7 +101,6 @@ export interface ChatAgent {
     unread?: number;
   };
   unreadChat?: number;
-  chatPending?: string[];
   chatQuestion?: { msg: string; text: string; at: number };
 }
 type AgentRef = { m: string; term: string };
@@ -136,6 +131,9 @@ export type ChatRequest =
       conv?: string;
       before?: string;
       limit?: number;
+      tail?: true;
+      window?: ChatWindow;
+      skipTails?: string[];
     } & AgentRef)
   | { t: "chat.get"; id: string; msgs: string[] }
   | {
@@ -148,7 +146,7 @@ export type ChatRequest =
     };
 export type ChatReply =
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
-  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean }
+  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean }
   | { t: "chat.ready" | "chat.more"; since: number }
   | { t: "blob.ready"; re: string; blob: string; put: string };
 

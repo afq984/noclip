@@ -121,7 +121,7 @@ func verifyWrappedSends(t *testing.T, p *phone, term string, tests []wrappedSend
 		return false
 	})
 	var previous int64 = -1
-	allMeta := value[[]chatRow](allPage, "chat")
+	allMeta := chatHistory(t, p, term, key)
 
 	for _, test := range tests {
 		var row chatRow
@@ -206,6 +206,7 @@ func beforeSendPosition(t *testing.T, path, callID string, parse transcript.Pars
 type chatRow struct {
 	Msg, Thread, Body, Dir string
 	ReadConv               string
+	Conversation           string
 	AutoReply              bool
 	ReplyTo                string
 	Slot                   *struct{ Key, Event string }
@@ -982,25 +983,24 @@ func verifyChatSlots(t *testing.T, p *phone, term, first, second, third string) 
 	if strings.Join(got, ",") != strings.Join([]string{first, second, third}, ",") {
 		t.Fatalf("channel slots sent=%d inbox=%d wait=%d, owner IDs were not in order", send, read, wait)
 	}
-	meta := value[[]struct {
-		Msg       string
-		AutoReply bool
-		Slot      *struct{ Key, Event string }
-	}](page, "chat")
+	if page["chat"] != nil || page["chatMissing"] != nil {
+		t.Fatal("transcript page duplicated stored chat")
+	}
+	key := value[string](page, "key")
+	rows := chatHistory(t, p, term, key)
 	seen := make(map[string]bool)
-	for _, row := range meta {
+	for _, row := range rows {
 		if seen[row.Msg] {
-			t.Fatal("chat metadata repeated a message")
+			t.Fatal("conversation history repeated a message")
 		}
 		seen[row.Msg] = true
-		if slotIDs[row.Msg] {
-			delete(slotIDs, row.Msg)
-		} else if !row.AutoReply || row.Slot == nil || row.Slot.Event == "" {
-			t.Fatal("chat metadata included a message without a transcript slot")
+		if row.Conversation != key {
+			t.Fatalf("store row %s belongs to %q, want %q", row.Msg, row.Conversation, key)
 		}
+		delete(slotIDs, row.Msg)
 	}
 	if len(slotIDs) != 0 {
-		t.Fatalf("chat metadata missing %d channel messages", len(slotIDs))
+		t.Fatalf("conversation history missing %d referenced messages", len(slotIDs))
 	}
 }
 
@@ -1274,7 +1274,7 @@ func chatStoreHistory(t *testing.T) {
 	if err != nil || pos.Off < start.Off || pos.Off >= end.Off {
 		t.Fatalf("All did not cover the history context slot: %v [%d,%d)", pos, start.Off, end.Off)
 	}
-	rows := value[[]chatRow](page, "chat")
+	rows := chatHistory(t, p, f.builder.Terminal, key)
 	if len(rows) != 1 || rows[0].Msg != message.Msg {
 		t.Fatalf("All did not join the owner message: %+v", rows)
 	}
@@ -1302,23 +1302,23 @@ func chatPendingAndHistory(t *testing.T) {
 	a := chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.Conv != nil && a.Chat != nil && a.Chat.State == "off" })
 	chatSet(t, p, f.builder.Terminal, true)
 	row := chatSend(t, p, f.builder.Terminal, "Pending specimen")
-	hasPending := func(a hub.Agent) bool {
-		for _, id := range a.ChatPending {
-			if id == row.Msg {
-				return true
-			}
-		}
-		return false
+	tail := func() []chatRow {
+		return value[[]chatRow](chatRequest(t, p, map[string]any{
+			"t": "chat.history", "m": "local", "term": f.builder.Terminal, "conv": a.Conv.Key, "tail": true,
+		}, "chat.page"), "msgs")
 	}
-	chatAgent(t, p, f.builder.Terminal, hasPending)
+	if rows := tail(); len(rows) != 1 || rows[0].Msg != row.Msg {
+		t.Fatalf("pending message missing from the conversation tail: %+v", rows)
+	}
 	realPrompt(t, f.builder, "Read the pending message")
 	realWait(t, "Codex read pending message", func() bool { return strings.Contains(mixedResult(stub, "pending"), row.Msg) })
 	read := chatGet(t, p, row.Msg)
 	if read.Slot == nil || read.Slot.Key != a.Conv.Key || read.ReadConv != a.Conv.Key {
 		t.Fatalf("read did not persist its conversation and position: %+v", read)
 	}
-	chatPage(t, p, f.builder.Terminal)
-	chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return !hasPending(a) })
+	if rows := tail(); len(rows) != 0 {
+		t.Fatalf("read message remained in the conversation tail: %+v", rows)
+	}
 	paths, err := filepath.Glob(f.planner.Home + "/.codex/sessions/*/*/*/*.jsonl")
 	if err != nil || len(paths) != 1 {
 		t.Fatalf("expected one fixture transcript, got %d", len(paths))

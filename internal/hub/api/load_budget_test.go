@@ -23,6 +23,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/testtranscript"
+	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/coder/websocket"
@@ -263,7 +264,7 @@ func budgetAgents(t *testing.T, f *apiFixture) []hub.Agent {
 		if i%4 == 0 {
 			view = hub.ChatView{State: "on", Since: budgetFixtureAt, IdleWake: a.Kind == "claude", Unread: 2}
 		}
-		f.s.State.SetChat(a.M, a.Term, view, view.Unread, nil, nil, "I left the test results in the PR notes.")
+		f.s.State.SetChat(a.M, a.Term, view, view.Unread, nil, "I left the test results in the PR notes.")
 	}
 	return all
 }
@@ -331,8 +332,8 @@ func seedBudgetChat(t *testing.T, f *apiFixture, count int, slots []string) {
 				slotKey, slotEvent = budgetConvKey, slots[i]
 			}
 			hash := sha256.Sum256([]byte(body))
-			budgetExec(t, ctx, db, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key,slot_event)
-				VALUES(?,?,?,?,?,?,x'',?,?,?,?,?,?,?)`, id, thread, i+1, sender, budgetConvKey, label, body, hash[:], len(body), at, at+86400000, slotKey, slotEvent)
+			budgetExec(t, ctx, db, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key,slot_event,chat_conv)
+				VALUES(?,?,?,?,?,?,x'',?,?,?,?,?,?,?,?)`, id, thread, i+1, sender, budgetConvKey, label, body, hash[:], len(body), at, at+86400000, slotKey, slotEvent, budgetConvKey)
 			budgetExec(t, ctx, db, `INSERT INTO deliveries(msg,recipient,state,read_at,read_conv) VALUES(?,?,'read',?,?)`, id, recipient, at+2000, budgetConvKey)
 			if i%5 == 0 {
 				blob := budgetIdentifier("blob_", i)
@@ -357,7 +358,7 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 	if err := f.s.State.Snapshot(t.Context(), "local", []hub.Agent{a}); err != nil {
 		t.Fatal(err)
 	}
-	f.s.State.SetChat("local", "t1", hub.ChatView{State: "on", Since: budgetFixtureAt}, 0, nil, nil, "")
+	f.s.State.SetChat("local", "t1", hub.ChatView{State: "on", Since: budgetFixtureAt}, 0, nil, "")
 	data := bytes.NewBuffer(testtranscript.LongTurn("claude"))
 	var slots []string
 	for i := range 50 {
@@ -410,20 +411,24 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 	send(t, ws.Conn, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": budgetConvKey})
 	page := ws.receiveUntil(t, "conv.page")
 	firstPageBytes := ws.raw[len(ws.raw)-1]
-	ids := make([]string, 0, len(slots))
-	for _, msg := range get[[]chatMeta](page, "chat") {
-		ids = append(ids, msg.Msg)
+	startPos := get[transcript.Pos](page, "start")
+	cursor := get[transcript.Cursor](page, "cursor")
+	if len(get[[]json.RawMessage](page, "events")) == 0 || get[bool](page, "fromStart") || cursor.Off <= startPos.Off {
+		t.Fatal("expected a partial conversation page")
 	}
-	ids = append(ids, get[[]string](page, "chatMissing")...)
-	if len(ids) != 50 || len(get[[]json.RawMessage](page, "events")) == 0 || get[bool](page, "fromStart") {
-		t.Fatalf("expected a partial conversation page with 50 chat references, got %d references", len(ids))
+	send(t, ws.Conn, map[string]any{"t": "chat.history", "id": "2", "m": "local", "term": "t1", "tail": true, "conv": budgetConvKey})
+	tail := ws.receiveUntil(t, "chat.page")
+	if len(get[[]chatMessage](tail, "msgs")) != 0 || get[bool](tail, "more") {
+		t.Fatal("read-only fixture unexpectedly returned pending chat")
 	}
-	// The client hydrates these references with chat.get for the first All view.
-	send(t, ws.Conn, map[string]any{"t": "chat.get", "id": "2", "msgs": ids})
-	if got := get[[]chatMessage](ws.receiveUntil(t, "chat.page"), "msgs"); len(got) != len(ids) {
-		t.Fatalf("loaded %d of %d chat rows", len(got), len(ids))
+	tailBytes := ws.raw[len(ws.raw)-1]
+	window := channel.HistoryWindow{Conversation: budgetConvKey, Start: startPos.Off, End: cursor.Off, Since: get[*int64](page, "startTime")}
+	send(t, ws.Conn, map[string]any{"t": "chat.history", "id": "3", "m": "local", "term": "t1", "window": window, "skipTails": []string{budgetConvKey}})
+	history := ws.receiveUntil(t, "chat.page")
+	if rows := get[[]chatMessage](history, "msgs"); len(rows) != len(slots) || get[bool](history, "more") {
+		t.Fatalf("loaded a %d-row chat window, want %d rows", len(rows), len(slots))
 	}
-	t.Logf("first transcript page %d JSON bytes, chat hydration %d JSON bytes", firstPageBytes, ws.raw[len(ws.raw)-1])
+	t.Logf("first transcript page %d JSON bytes, chat tail %d JSON bytes, chat window %d JSON bytes", firstPageBytes, tailBytes, ws.raw[len(ws.raw)-1])
 	ws.check(t, start, openAgentWireCap)
 }
 

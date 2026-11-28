@@ -96,6 +96,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private heights = new Map<string, number>();
   private start = 0;
   private end = 20;
+  private groupedVirtual = false;
   private groupedEvents: TranscriptEvent[] | undefined;
   private anchor: TranscriptAnchor | undefined;
   private observed = new Set<Element>();
@@ -114,7 +115,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       (chat.filter === "chat"
         ? chat.historyReady && !this.waitingForHistoryAnchor
         : chatWithoutTranscript
-          ? chat.allHistoryReady
+          ? true
           : !!page)
     );
   }
@@ -125,13 +126,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       !this.model.chat.history.some((row) => row.msg === position.msg)
     );
   }
-  private historyAnchor(log: HTMLElement): HistoryAnchor | undefined {
+  private historyAnchor(
+    log: HTMLElement,
+    sameConversation = false,
+  ): HistoryAnchor | undefined {
     const bounds = log.getBoundingClientRect();
     const cards = [
       ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-    ].filter((card) =>
-      this.model.chat.messages.has(card.dataset.chatMsg ?? ""),
-    );
+    ].filter((card) => {
+      const row = this.model.chat.messages.get(card.dataset.chatMsg ?? "");
+      return row && (!sameConversation || row.conversation === this.model.key);
+    });
     const card =
       cards.find((el) => el.getBoundingClientRect().top >= bounds.top) ??
       cards.at(-1);
@@ -236,7 +241,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             this.filterAnchor = this.transcriptAnchor(log);
             if (this.filterAnchor) this.following = false;
             else {
-              const history = this.historyAnchor(log);
+              const history = this.historyAnchor(log, true);
               if (history) {
                 this.restoringScroll = {
                   key: this.model.draftKey,
@@ -533,18 +538,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.workingSince = Date.now();
     const events =
       this.model.chat.filter === "chat" ? undefined : this.model.page?.events;
-    if (events !== this.groupedEvents) {
+    const virtual =
+      !!events &&
+      events.length > 150 &&
+      this.model.chat.filter === "all" &&
+      !this.model.chat.on;
+    if (events !== this.groupedEvents || virtual !== this.groupedVirtual) {
       this.groupedEvents = events;
+      this.groupedVirtual = virtual;
       const oldTurns = this.turnList;
       const first = oldTurns[this.start]?.id;
       const last = oldTurns[this.end - 1]?.id;
-      this.turnList =
-        events &&
-        events.length > 150 &&
-        this.model.chat.filter === "all" &&
-        !this.model.chat.on
-          ? turns(events)
-          : [];
+      this.turnList = virtual ? turns(events!) : [];
       const previous = new Map(oldTurns.map((turn) => [turn.id, turn]));
       for (const turn of this.turnList) {
         const old = previous.get(turn.id);
@@ -689,18 +694,27 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       </div>`;
     const rows = all ? m.chat.conversation : m.chat.history;
     const listed = new Set(rows.map((row) => row.msg));
-    const pending = new Set(m.chat.pendingCards.map((row) => row.msg));
+    const pending = new Set(
+      m.chat.pendingCards
+        .filter(
+          (row) =>
+            !all ||
+            m.chat.localPending.includes(row) ||
+            row.conversation === m.key,
+        )
+        .map((row) => row.msg),
+    );
     const unlisted = [...pending].filter((id) => !listed.has(id));
     let previousConv: string | undefined;
     return html`<div class="col">
       <div class="chat-edge">
         ${
-          !(all ? m.chat.allHistoryReady : m.chat.historyReady)
+          !m.chat.historyReady && !(all && m.chat.tailReady && rows.length)
             ? this.loadingChat()
-            : !all && m.chat.loadingHistory
+            : m.chat.loadingHistory
               ? html`<span class="spinner" aria-hidden="true"></span>Loading
                   earlier messages…`
-              : !all && m.chat.historyMore
+              : m.chat.historyMore
                 ? html`<button
                     class="btn btn-quiet"
                     @click=${() => m.earlier()}
@@ -714,8 +728,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         rows,
         (row) => row.msg,
         (row) => {
-          const conv =
-            row.dir === "in" ? (row.senderConv ?? row.slot?.key) : row.readConv;
+          const conv = row.conversation;
           const divider = conv && previousConv && conv !== previousConv;
           if (conv) previousConv = conv;
           const slot =
@@ -725,14 +738,54 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           return html`${divider ? html`<div class="chat-conversation-divider">New conversation</div>` : nothing}${chatBlock(row.msg, slot?.event ?? "", m, pending.has(row.msg), slot)}`;
         },
       )}
+      ${all ? this.renderWorking() : nothing}
       ${unlisted.length ? html`<div class="chat-pending" data-testid="chat-pending">${unlisted.map((id) => chatBlock(id, "", m, true))}</div>` : nothing}
       ${m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m))}
+      ${all ? inputNotice(m, "stop") : nothing}
     </div>`;
   }
   private loadingChat() {
     return html`<span role="status"
       ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
     >`;
+  }
+  private renderWorking() {
+    const m = this.model;
+    return m.agent?.status === "working"
+      ? html`<div class="working working-row">
+          <span class="mark mark--working" aria-hidden="true"></span
+          ><span class="working-text"
+            >Working ·
+            <hub-age
+              precise
+              .since=${m.agent.turnStartedAt ?? m.agent.since}
+              .now=${m.now}
+            ></hub-age>
+            · ${m.agent.line2?.text ?? "Waiting for output"}</span
+          >${
+            m.online
+              ? html`<button
+                  type="button"
+                  class="btn btn-quiet stop"
+                  data-testid="stop"
+                  aria-label="Stop (sends Esc)"
+                  title="Stop: sends Esc to the agent"
+                  aria-disabled=${m.interruptPending}
+                  @click=${async () => {
+                    if (
+                      m.interruptPending ||
+                      Date.now() - this.workingSince < 600
+                    )
+                      return;
+                    void m.keypress("Escape", "stop");
+                  }}
+                >
+                  ${m.interruptPending ? html`<span class="spinner"></span>Stopping…` : html`${icon("stop")}Stop`}
+                </button>`
+              : nothing
+          }
+        </div>`
+      : nothing;
   }
   private renderTranscript() {
     const m = this.model,
@@ -779,44 +832,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         .filter((p) => !echoCovered(p, page))
         .map((p) => pendingView(p, m))}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.elsewhere ? `Answered at the terminal · ${time(m.agent.answered.at)}` : html`${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}`}</span></div>` : nothing}
-      ${
-        m.agent?.status === "working"
-          ? html`<div class="working working-row">
-              <span class="mark mark--working" aria-hidden="true"></span
-              ><span class="working-text"
-                >Working ·
-                <hub-age
-                  precise
-                  .since=${m.agent.turnStartedAt ?? m.agent.since}
-                  .now=${m.now}
-                ></hub-age>
-                · ${m.agent.line2?.text ?? "Waiting for output"}</span
-              >${
-                m.online
-                  ? html`<button
-                      type="button"
-                      class="btn btn-quiet stop"
-                      data-testid="stop"
-                      aria-label="Stop (sends Esc)"
-                      title="Stop: sends Esc to the agent"
-                      aria-disabled=${m.interruptPending}
-                      @click=${async () => {
-                        if (
-                          m.interruptPending ||
-                          Date.now() - this.workingSince < 600
-                        )
-                          return;
-                        void m.keypress("Escape", "stop");
-                      }}
-                    >
-                      ${m.interruptPending ? html`<span class="spinner"></span>Stopping…` : html`${icon("stop")}Stop`}
-                    </button>`
-                  : nothing
-              }
-            </div>`
-          : nothing
-      }
-      ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${this.renderWorking()}
+      ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
+      ${pending.length && (m.chat.tailReady || !m.online) ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${inputNotice(m, "stop")}
     </div>`;

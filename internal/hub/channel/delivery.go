@@ -325,8 +325,8 @@ func (c *Channel) ack(ctx context.Context, agent hub.Agent, claim string, slot *
 		n = int64(len(ids))
 		if slot != nil && n > 0 {
 			list, _ := json.Marshal(ids)
-			if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?
-				WHERE sender='owner' AND version>0 AND COALESCE(slot_key,'')='' AND id IN (SELECT value FROM json_each(?))`, slot.Key, slot.Event, string(list)); err != nil {
+			if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?,chat_conv=?
+				WHERE sender='owner' AND version>0 AND COALESCE(slot_key,'')='' AND id IN (SELECT value FROM json_each(?))`, slot.Key, slot.Event, slot.Key, string(list)); err != nil {
 				return err
 			}
 		}

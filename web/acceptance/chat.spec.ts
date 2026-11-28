@@ -90,7 +90,7 @@ test("All finds an unslotted auto-reply and its owner message beyond the loaded 
   ];
   const reset = (events: TranscriptEvent[]) =>
     page.evaluate(
-      (events) => window.__mockHub!.replayChatTranscript(events, [], 0),
+      (events) => window.__mockHub!.replayChatTranscript(events, []),
       events,
     );
   await reset([...read, tail]);
@@ -155,6 +155,417 @@ test("All and Chat show the same stored messages without a transcript", async ({
   ).toBe(0);
 });
 
+test("turning chat on swaps the virtual transcript for the chat timeline", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-long-toggle");
+  const log = page.getByTestId("transcript");
+  await expect(log).toHaveAttribute("data-event-count", "151");
+  await expect(log.locator(".virtual-turn").first()).toBeAttached();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByTestId("chat-switch").click();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(
+    log.getByTestId("chat-message").filter({
+      has: page.getByTestId("chat-reply"),
+    }),
+  ).toContainText("The test passes");
+  await expect(log.locator(".virtual-turn")).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByTestId("chat-switch").click();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await expect(log.locator(".virtual-turn").first()).toBeAttached();
+});
+
+test("All extends its history window when an earlier transcript page arrives", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-earlier");
+  const log = page.getByTestId("transcript");
+  await expect(log.getByText("Open the draft now?")).toBeAttached();
+  const old = log.getByText(
+    "Starting on the flaky test now. I'll report back here.",
+  );
+  await expect(old).toHaveCount(0);
+  await expect(log.getByTestId("chat-pending")).toContainText(
+    "Open the PR as a draft",
+  );
+  await log.getByRole("button", { name: "Load earlier messages" }).click();
+  await log.getByRole("button", { name: "Load earlier messages" }).click();
+  await expect(old).toBeAttached();
+  const requests = await page.evaluate(
+    () => window.__mockHub!.inspect().historyRequests,
+  );
+  expect(requests.filter((req) => req.tail)).toHaveLength(1);
+  expect(
+    requests.filter((req) => req.window).some((req) => req.window?.fromStart),
+  ).toBe(true);
+});
+
+test("All falls back to stored chat and keeps Stop when conv.open fails", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-open-fails");
+  const log = page.getByTestId("transcript");
+  await expect(
+    log.getByText("Starting on the flaky test now. I'll report back here."),
+  ).toBeVisible();
+  await expect(log.getByTestId("stop")).toBeVisible();
+  await expect(log.getByText("Working ·")).toBeVisible();
+  await page.waitForTimeout(650);
+  await page.evaluate(() => window.__mockHub!.inputFailure("input_busy"));
+  await log.getByTestId("stop").click();
+  await expect(log.getByTestId("input-refusal")).toContainText(
+    "Stop wasn't sent.",
+  );
+});
+
+for (const interruption of ["retry", "reconnect", "agent switch"] as const) {
+  test(`All resumes bounded history after ${interruption}`, async ({
+    page,
+  }) => {
+    await page.goto("/?mock=1&scenario=chat-retained");
+    const row = page.getByTestId("agent-row").filter({ hasText: "builder" });
+    await expect(row).toBeVisible();
+    await page.evaluate((interruption) => {
+      if (interruption === "retry") window.__mockHub!.failNextHistory();
+      else window.__mockHub!.holdHistoryWindows(true);
+    }, interruption);
+    await row.click();
+    const windows = () =>
+      page.evaluate(() =>
+        window.__mockHub!.inspect().historyRequests.filter((req) => req.window),
+      );
+    await expect.poll(async () => (await windows()).length).toBe(1);
+    if (interruption === "reconnect") {
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await expect(page.getByTestId("connection-state")).toBeVisible();
+      await page.evaluate(() => {
+        window.__mockHub!.holdHistoryWindows(false);
+        window.__mockHub!.online(true);
+      });
+    } else if (interruption === "agent switch") {
+      await page.getByTestId("back-agents").click();
+      await page
+        .getByTestId("agent-row")
+        .filter({ hasText: "claude" })
+        .first()
+        .click();
+      await page.evaluate(() => window.__mockHub!.holdHistoryWindows(false));
+      await expect(
+        page
+          .getByTestId("transcript")
+          .getByText("Automatic reply without a slot"),
+      ).toHaveCount(0);
+      await page.getByTestId("back-agents").click();
+      await row.click();
+    }
+    await expect(
+      page
+        .getByTestId("transcript")
+        .getByText("Automatic reply without a slot"),
+    ).toHaveCount(1);
+    const requests = await windows();
+    expect(requests.map((req) => req.before)).toEqual(
+      interruption === "agent switch"
+        ? [undefined, "msg_newer15"]
+        : [undefined, undefined, "msg_newer15"],
+    );
+    expect(requests.every((req) => req.term === "builder")).toBe(true);
+  });
+}
+
+const fixtureChat = (
+  msg: string,
+  seq: number,
+  createdAt: number,
+): ChatMessage => ({
+  msg,
+  seq,
+  createdAt,
+  dir: "out",
+  thread: "thr_aaaaaaaaaaaaaaaa",
+  peer: { addr: "local/builder", label: "builder" },
+  conversation: "claude/builder",
+  body: msg,
+  attachments: [],
+  autoReply: false,
+  awaitsReply: false,
+  delivery: { state: "read", readAt: createdAt, cancellable: false },
+});
+
+test("All keeps exact conflicting and shared anchors while loose messages stay in sender order", async ({
+  page,
+}) => {
+  await open(page);
+  const clock = 1_800_000_000_000;
+  const rows = Array.from({ length: 6 }, (_, i) =>
+    fixtureChat(`ordering fixture ${i}`, i + 20, clock + i * 100),
+  );
+  for (const [index, event] of [
+    [1, "80:0"],
+    [3, "20:0"],
+    [5, "80:0"],
+  ] as const) {
+    rows[index]!.slot = { key: "claude/builder", event };
+  }
+  await page.evaluate(
+    ({ rows, clock }) =>
+      window.__mockHub!.replayChatTranscript(
+        [
+          {
+            id: "10:0",
+            kind: "text",
+            text: "Opening marker",
+            ts: new Date(clock).toISOString(),
+          },
+          {
+            id: "60:0",
+            kind: "text",
+            text: "Middle marker",
+            ts: new Date(clock + 500).toISOString(),
+          },
+          {
+            id: "90:0",
+            kind: "text",
+            text: "Closing marker",
+            ts: new Date(clock + 800).toISOString(),
+          },
+        ],
+        rows,
+      ),
+    { rows, clock },
+  );
+  const cards = page
+    .getByTestId("chat-message")
+    .filter({ hasText: "ordering fixture" });
+  await expect(cards).toHaveCount(6);
+  for (const [index, event] of [
+    [1, "80:0"],
+    [3, "20:0"],
+    [5, "80:0"],
+  ] as const)
+    await expect(cards.filter({ hasText: rows[index]!.msg })).toHaveAttribute(
+      "data-event-id",
+      event,
+    );
+  const order = await cards.evaluateAll((nodes) =>
+    nodes.map((node) => (node as HTMLElement).dataset.chatMsg),
+  );
+  expect(
+    order.filter((msg) =>
+      [
+        "ordering fixture 0",
+        "ordering fixture 2",
+        "ordering fixture 4",
+      ].includes(msg!),
+    ),
+  ).toEqual(["ordering fixture 0", "ordering fixture 2", "ordering fixture 4"]);
+  expect(order.indexOf(rows[4]!.msg)).toBeGreaterThan(
+    order.indexOf(rows[5]!.msg),
+  );
+});
+
+test("an unslotted owner read moves to its read time", async ({ page }) => {
+  await open(page);
+  const clock = 1_800_000_000_000;
+  const row = {
+    ...fixtureChat("Live read fixture", 20, clock + 100),
+    delivery: { state: "queued", cancellable: true },
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, clock }) =>
+      window.__mockHub!.replayChatTranscript(
+        [
+          {
+            id: "10:0",
+            kind: "text",
+            text: "Early marker",
+            ts: new Date(clock).toISOString(),
+          },
+          {
+            id: "20:0",
+            kind: "text",
+            text: "Later marker",
+            ts: new Date(clock + 200).toISOString(),
+          },
+        ],
+        [row],
+      ),
+    { row, clock },
+  );
+  const log = page.getByTestId("transcript");
+  const card = log.getByTestId("chat-message").filter({ hasText: row.msg });
+  await expect(log.getByTestId("chat-pending")).toContainText(row.msg);
+  await page.evaluate(
+    ({ row, clock }) =>
+      window.__mockHub!.appendChat({
+        ...row,
+        delivery: { state: "read", cancellable: false, readAt: clock + 300 },
+      }),
+    { row, clock },
+  );
+  await expect(card).toHaveAttribute("data-delivery", "read");
+  expect(
+    await card.evaluate(
+      (node) =>
+        !!(
+          node.compareDocumentPosition(
+            [
+              ...node
+                .closest('[data-testid="transcript"]')!
+                .querySelectorAll(".prose"),
+            ].find((el) => el.textContent === "Later marker")!,
+          ) & Node.DOCUMENT_POSITION_PRECEDING
+        ),
+    ),
+  ).toBe(true);
+});
+
+test("synthetic anchors place an unslotted reply between their message times", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-retained");
+  await expect(page.getByTestId("filter-all")).toBeVisible();
+  const clock = 1_800_000_000_000;
+  const rows = [
+    {
+      ...fixtureChat("First synthetic anchor", 21, clock + 100),
+      slot: { key: "claude/builder", event: "20:0" },
+    },
+    {
+      ...fixtureChat("Unslotted timed reply", 22, clock + 200),
+      dir: "in",
+      autoReply: true,
+    },
+    {
+      ...fixtureChat("Second synthetic anchor", 23, clock + 300),
+      slot: { key: "claude/builder", event: "30:0" },
+    },
+  ] satisfies ChatMessage[];
+  await page.evaluate(
+    ({ rows, clock }) =>
+      window.__mockHub!.replayChatTranscript(
+        [
+          {
+            id: "60:0",
+            kind: "text",
+            text: "First loaded transcript event",
+            ts: new Date(clock + 500).toISOString(),
+          },
+        ],
+        rows,
+      ),
+    { rows, clock },
+  );
+  const cards = page
+    .getByTestId("chat-message")
+    .filter({ hasText: /synthetic anchor|Unslotted timed reply/ });
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0)).toContainText(rows[0]!.msg);
+  await expect(cards.nth(1)).toContainText(rows[1]!.msg);
+  await expect(cards.nth(2)).toContainText(rows[2]!.msg);
+});
+
+test("All without a transcript preserves the reading position during an earlier page load", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-no-transcript-paged");
+  const log = page.getByTestId("transcript");
+  const anchor = log
+    .getByText("Newer message 33", { exact: true })
+    .locator("xpath=ancestor::article");
+  await expect(anchor).toBeAttached();
+  const earlier = log.getByRole("button", { name: "Load earlier messages" });
+  await expect(earlier).toBeAttached();
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("chat.page", true),
+  );
+  await earlier.evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(log.getByText("Loading earlier messages…")).toBeVisible();
+  await placeCard(anchor, 40);
+  const offset = await cardOffset(anchor);
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("chat.page", false),
+  );
+  await expect(
+    log.getByText("Newer message 1", { exact: true }),
+  ).toBeAttached();
+  await expect.poll(() => cardOffset(anchor)).toBe(offset);
+});
+
+test("a question draft survives when an earlier transcript page moves its gap", async ({
+  page,
+}) => {
+  await open(page);
+  const row: ChatMessage = {
+    ...fixtureChat("Unslotted question fixture", 20, 1_800_000_000_000),
+    dir: "in",
+    awaitsReply: true,
+    question: {
+      question: "Unslotted question fixture",
+      allowText: true,
+      state: "open",
+    },
+  };
+  await page.evaluate(
+    (row) =>
+      window.__mockHub!.replayChatTranscript(
+        [{ id: "30:0", kind: "text", text: "Loaded transcript" }],
+        [row],
+      ),
+    row,
+  );
+  const draft = page
+    .getByTestId("chat-message")
+    .filter({ hasText: row.msg })
+    .getByTestId("chat-text");
+  await draft.fill("Draft to keep");
+  await page.evaluate(() =>
+    window.__mockHub!.replayChatTranscript(
+      [
+        { id: "10:0", kind: "text", text: "Earlier transcript" },
+        { id: "30:0", kind: "text", text: "Loaded transcript" },
+        { id: "40:0", kind: "text", text: "Later transcript" },
+      ],
+      [],
+    ),
+  );
+  await expect(page.getByText("Earlier transcript")).toBeAttached();
+  await expect(draft).toHaveValue("Draft to keep");
+  await page.evaluate(
+    (msg) =>
+      window.__mockHub!.replayChatTranscript(
+        [
+          {
+            id: "20:0",
+            kind: "call",
+            callId: "ask",
+            tool: "exec",
+            name: "Bash",
+            title: "Ask the owner",
+          },
+          {
+            id: "25:0",
+            kind: "result",
+            callId: "ask",
+            status: "ok",
+            lines: 1,
+            text: "Channel result",
+            channel: { msgs: [{ msg, by: "agent", owner: true }] },
+          },
+          { id: "30:0", kind: "text", text: "Loaded transcript" },
+        ],
+        [],
+      ),
+    row.msg,
+  );
+  await expect(
+    page.getByTestId("chat-message").filter({ hasText: row.msg }),
+  ).toHaveAttribute("data-event-id", "20:0");
+  await expect(draft).toHaveValue("Draft to keep");
+});
+
 const scrollFixture = async (
   page: Page,
   more: boolean,
@@ -209,7 +620,7 @@ const scrollFixture = async (
 };
 
 for (const more of [false, true]) {
-  test(`opening Chat paints the end first when history more is ${more}`, async ({
+  test(`opening Chat paints the end first with ${more ? "60" : "28"} cached messages`, async ({
     newPage,
   }) => {
     const page = await newPage({
@@ -257,7 +668,7 @@ for (const more of [false, true]) {
     expect(firstFrame.gap).toBeLessThanOrEqual(1);
     await expect(
       transcript.getByRole("button", { name: "Load earlier messages" }),
-    ).toHaveCount(more ? 1 : 0);
+    ).toHaveCount(0);
     await page.getByTestId("filter-all").click();
     await expect
       .poll(() =>
@@ -328,35 +739,19 @@ for (const more of [false, true]) {
         .click();
       return painted;
     }, msg);
-    if (more) {
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () => window.__mockHub!.inspect().historyRequests.length,
-          ),
-        )
-        .toBe(initialRequests + 1);
-      await page.evaluate(() => {
-        window.__mockHub!.holdPageReplies("chat.page", false);
-        window.__mockHub!.holdPageReplies("chat.page", true);
-      });
-      await expect
-        .poll(() =>
-          page.evaluate(
-            (initialRequests) =>
-              window
-                .__mockHub!.inspect()
-                .historyRequests.slice(initialRequests)
-                .filter((request) => request.before).length,
-            initialRequests,
-          ),
-        )
-        .toBe(1);
-      await expect(transcript).toHaveText("Loading chat…");
+    await expect(page.getByTestId("filter-chat")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      await page.evaluate(
+        () => window.__mockHub!.inspect().historyRequests.length,
+      ),
+    ).toBe(initialRequests);
+    if (more)
       await page.evaluate(() =>
         window.__mockHub!.holdPageReplies("chat.page", false),
       );
-    }
     const frame = await first;
     expect(frame.msg).toBe(true);
     expect(frame.offset).not.toBeNull();
@@ -369,7 +764,7 @@ test("All keeps a message anchor when newer chat belongs to another transcript",
 }) => {
   await page.setViewportSize({ width: 390, height: 620 });
   const { transcript, card, newest } = await scrollFixture(page, false, "all");
-  const last = card(27);
+  const last = card(14);
   await page.evaluate((newest) => {
     for (let i = 0; i < 10; i++) {
       window.__mockHub!.appendChat({
@@ -383,14 +778,54 @@ test("All keeps a message anchor when newer chat belongs to another transcript",
   }, newest);
   await expect(
     transcript.getByText("Another conversation message 10"),
-  ).toBeAttached();
+  ).toHaveCount(0);
   await placeCard(last, 24);
   const offset = await cardOffset(last);
   await page.getByTestId("filter-chat").click();
   await expect.poll(() => cardOffset(last)).toBe(offset);
   await expect(
     transcript.getByText("Another conversation message 10"),
-  ).not.toBeInViewport();
+  ).toBeAttached();
+});
+
+test("Show in context opens the earlier All with its unread delivery states", async ({
+  page,
+}) => {
+  await open(page);
+  const clock = 1_800_000_000_000;
+  const oldKey = "claude/earlier";
+  const rows: ChatMessage[] = [
+    {
+      ...fixtureChat("Earlier cancelled message", 30, clock),
+      conversation: oldKey,
+      delivery: { state: "cancelled", cancellable: false },
+    },
+    {
+      ...fixtureChat("Earlier anchored reply", 31, clock + 1),
+      dir: "in",
+      conversation: oldKey,
+      slot: { key: oldKey, event: "10:0" },
+    },
+  ];
+  await page.evaluate(
+    (rows) => rows.forEach((row) => window.__mockHub!.appendChat(row)),
+    rows,
+  );
+  const log = page.getByTestId("transcript");
+  await expect(log.getByText("Earlier cancelled message")).toHaveCount(0);
+  await page.getByTestId("filter-chat").click();
+  await expect(log.getByText("Earlier cancelled message")).toBeVisible();
+  await log
+    .getByTestId("chat-message")
+    .filter({ hasText: "Earlier anchored reply" })
+    .getByTestId("chat-context")
+    .click();
+  await expect(page.getByTestId("filter-all")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(log.getByText("Earlier cancelled message")).toHaveCount(1);
+  await expect(log.getByText("Open the draft now?")).toHaveCount(0);
 });
 
 for (const slots of ["all", "slotless", "other"] as const) {
@@ -408,9 +843,13 @@ for (const slots of ["all", "slotless", "other"] as const) {
     const offset = await cardOffset(card(14));
     await page.getByTestId("filter-all").click();
     await expect(transcript.getByText("Transcript fixture 100")).toBeAttached();
-    await expect
-      .poll(async () => Math.abs((await cardOffset(card(14))) - offset))
-      .toBeLessThanOrEqual(1);
+    if (slots === "other") {
+      await expect(card(14)).toHaveCount(0);
+      await expect(card(15)).toBeInViewport();
+    } else
+      await expect
+        .poll(async () => Math.abs((await cardOffset(card(14))) - offset))
+        .toBeLessThanOrEqual(1);
   });
 }
 
@@ -509,8 +948,7 @@ test("wrapped and legacy sends render once in All and Chat", async ({
   );
   if (command?.kind === "call") delete command.channel;
   await page.evaluate(
-    ({ events, rows }) =>
-      window.__mockHub!.replayChatTranscript(events, rows, 1),
+    ({ events, rows }) => window.__mockHub!.replayChatTranscript(events, rows),
     { events, rows },
   );
   const transcript = page.getByTestId("transcript");
@@ -945,13 +1383,8 @@ test("Chat pages older history and shows the exact start edge", async ({
 }) => {
   await page.goto("/a/local/builder?mock=1&scenario=chat-earlier");
   await expect(
-    page
-      .getByTestId("transcript")
-      .getByText("Starting on the flaky test now. I'll report back here."),
+    page.getByTestId("transcript").getByText("Open the draft now?"),
   ).toBeAttached();
-  const initialRequests = await page.evaluate(
-    () => window.__mockHub!.inspect().historyRequests.length,
-  );
   await page.getByTestId("filter-chat").click();
   const transcript = page.getByTestId("transcript");
   const latest = transcript.getByText("Open the draft now?");
@@ -980,9 +1413,10 @@ test("Chat pages older history and shows the exact start edge", async ({
   await expect(earliest).toBeVisible();
   await expect(earlier).toHaveCount(0);
   await expect(transcript.locator(".chat-edge")).toHaveText("Start of chat");
-  const requests = await page.evaluate(
-    (initial) => window.__mockHub!.inspect().historyRequests.slice(initial),
-    initialRequests,
+  const requests = await page.evaluate(() =>
+    window
+      .__mockHub!.inspect()
+      .historyRequests.filter((request) => !request.tail),
   );
   expect(requests).toHaveLength(3);
   expect(requests.map(({ before }) => before)).toEqual([
@@ -1096,12 +1530,11 @@ for (const [kind, positions] of [
     await open(page);
     const { events, messages } = slotCapture[kind];
     await page.evaluate(
-      ({ events, messages, metadata }) =>
-        window.__mockHub!.replayChatTranscript(events, messages, metadata),
+      ({ events, messages }) =>
+        window.__mockHub!.replayChatTranscript(events, messages),
       {
         events: events as TranscriptEvent[],
         messages: messages as ChatMessage[],
-        metadata: kind === "codex" ? 2 : undefined,
       },
     );
     const cards = page

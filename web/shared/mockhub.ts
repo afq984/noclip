@@ -1,4 +1,4 @@
-import { chatFixture, chatMeta } from "./mock-chat.ts";
+import { chatFixture } from "./mock-chat.ts";
 import type { ChatMessage } from "./chat.ts";
 import type {
   Agent,
@@ -82,6 +82,10 @@ export class MockHub {
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
+  private refuseHistory = false;
+  private refuseConversation = false;
+  private heldWindows: (() => void)[] | undefined;
+
   private holdChatSwitch = false;
   private chatSwitchUpdate: (() => void) | undefined;
   private savedChat: Agent["chat"];
@@ -247,11 +251,38 @@ export class MockHub {
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
     this.pageRows = 2;
     this.chatHistoryLimit = 2;
+    for (const [i, row] of [...this.chats.values()].entries()) {
+      row.message.createdAt = this.clock + i;
+      if (row.message.delivery.readAt) row.message.delivery = { ...row.message.delivery, readAt: this.clock + i };
+    }
+    page.startTime = this.clock + 3;
+  }
+  prepareChatLong() {
+    const agent = this.agents.find((a) => a.term === "builder")!;
+    agent.chat = { ...agent.chat!, state: "off" };
+    const page = this.pages.get("local/claude/builder")!;
+    page.events = Array.from({ length: 151 }, (_, i) => ({
+      id: `${10 * (i + 1)}:0`, kind: "user", source: "prompt", text: `Long chat fixture ${i + 1}`,
+    }));
+    page.start = "fixture:gen:0";
+    page.cursor = "cursor:fixture:gen:pv:rv:1600:anchor";
+    page.fromStart = true;
+  }
+  failNextHistory() { this.refuseHistory = true; }
+  failConversation() { this.refuseConversation = true; }
+  holdHistoryWindows(hold: boolean) {
+    if (hold) this.heldWindows ??= [];
+    else {
+      const replies = this.heldWindows;
+      this.heldWindows = undefined;
+      replies?.forEach((reply) => reply());
+    }
   }
   prepareChatWithoutTranscript() {
     const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
     builder.transcript = false;
     delete builder.conv;
+    for (const row of this.chats.values()) delete row.message.conversation;
   }
   prepareRetainedChat() {
     const older = this.clock - 25 * 60 * 60_000;
@@ -299,13 +330,11 @@ export class MockHub {
     this.chats.clear();
     for (const message of [expired, read, reply, ...newer])
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
-    builder.chatPending = [];
     delete builder.chatQuestion;
     page.events = [{ id: "80:0", kind: "text", text: "Current transcript", ts: new Date(this.clock).toISOString() }];
     page.start = "fixture:gen:80";
     page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
-    page.fromStart = false;
-    delete page.chat;
+    page.fromStart = true;
   }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
@@ -357,22 +386,23 @@ export class MockHub {
     const row = this.chats.get("msg_aaaaaaaaaaaaaaaa")!;
     this.chatMessage({ ...row.message, slot: { key: "claude/builder", event: "219:0" } });
   }
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata = messages.length) {
+  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[]) {
     const page = this.pages.get("local/claude/builder");
     if (!page) throw new Error("Chat fixture is missing");
     page.events = events;
     const end = Math.max(0, ...events.map((event) => Number(event.id.split(":")[0]))) + 1;
     page.start = "fixture:gen:0";
     page.cursor = `cursor:fixture:gen:pv:rv:${end}:anchor`;
-    page.chat = messages.slice(0, metadata).map(chatMeta);
-    page.chatMissing = messages.slice(metadata).map((row) => row.msg);
     for (const message of messages) this.chatMessage(message);
     this.resetPage("local", "claude/builder");
   }
   appendChat(message: ChatMessage) { this.chatMessage(message); }
   private chatMessage(message: ChatMessage, client?: MockTransport, re?: string) {
     const version = ++this.chatVersion;
-    message = { ...message, version };
+    const agent = this.agents.find((a) => agentID(a) === message.peer.addr);
+    const conversation = message.conversation ?? message.slot?.key ?? message.senderConv ??
+      message.readConv ?? this.chats.get(message.msg)?.message.conversation ?? agent?.conv?.key;
+    message = { ...message, ...(conversation ? { conversation } : {}), version };
     this.chats.set(message.msg, { version, message });
     if (client && re) this.emit(client, { t: "chat.msg", re, version, msg: message });
     for (const d of this.clients) if (d.resumed) this.emit(d, { t: "chat.msg", version, msg: message });
@@ -755,15 +785,36 @@ export class MockHub {
       }
       case "chat.history": {
         this.historyRequests.push(q);
+        if (q.window && this.refuseHistory) {
+          this.refuseHistory = false;
+          err("internal");
+          break;
+        }
+        const atTail = (m: ChatMessage) => m.dir === "out" && m.delivery.state !== "read";
         const rows = [...this.chats.values()].filter(({ message: m }) =>
-          m.peer.addr === `${q.m}/${q.term}` &&
-          (!q.conv || [m.senderConv, m.readConv, m.slot?.key].includes(q.conv)),
+          m.peer.addr === `${q.m}/${q.term}`,
         ).sort((a,b) => b.message.createdAt - a.message.createdAt || b.message.seq - a.message.seq);
         const index = q.before ? rows.findIndex(({ message }) => message.msg === q.before) : -1;
-        const page = rows.slice(index + 1);
+        const available = rows.slice(index + 1).filter(({ message: m }) =>
+          q.tail ? atTail(m) && (m.conversation ?? "") === q.conv :
+            (!q.conv || m.conversation === q.conv) && !(atTail(m) && q.skipTails?.includes(m.conversation ?? "")),
+        );
+        const window = q.window;
+        const relevant = window ? rows.filter(({ message: m }) => {
+          const offset = Number(m.slot?.event.split(":")[0]);
+          return (m.conversation ?? "") === window.conv && !atTail(m) &&
+            (window.fromStart || m.createdAt >= (window.since ?? Infinity) ||
+             (m.dir === "out" && (m.delivery.readAt ?? 0) >= (window.since ?? Infinity)) ||
+             (m.slot?.key === window.conv && offset >= window.start && offset < window.end));
+        }) : [];
+        const lower = window ? (relevant.at(-1)?.message.createdAt ?? Infinity) : -Infinity;
+        const page = available.filter(({ message }) => message.createdAt >= lower);
         const limit = Math.min(q.limit || 50, this.chatHistoryLimit);
         const msgs = page.slice(0, limit).map(({ message, version }) => ({ ...message, version }));
-        this.emit(c, { t: "chat.page", re: q.id, msgs, more: page.length > limit });
+        const reply = () => this.emit(c, { t: "chat.page", re: q.id, msgs, more: available.length > msgs.length,
+          ...(window && page.length <= limit ? { bounded: true } : {}) });
+        if (window && this.heldWindows) this.heldWindows.push(reply);
+        else reply();
         break;
       }
       case "chat.send": {
@@ -788,7 +839,6 @@ export class MockHub {
           peer: { addr: agentID(a), label: a.name }, createdAt: this.clock, body: q.body,
           attachments: [], awaitsReply: false, autoReply: false, delivery: { state: "queued", cancellable: true },
         }, c, q.id);
-        a.chatPending = [...a.chatPending ?? [], msg];
         this.delta(a);
         break;
       }
@@ -829,6 +879,10 @@ export class MockHub {
       case "conv.more":
       case "conv.before": {
         this.conversationReads++;
+        if (q.t === "conv.open" && this.refuseConversation) {
+          err("coordinator");
+          break;
+        }
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
         const identity = `${q.m}/${key}`;
         const p = this.pages.get(identity);
@@ -866,6 +920,7 @@ export class MockHub {
         this.emit(c, {
           ...clone(p),
           start,
+          ...(p.startTime && q.t === "conv.before" ? { startTime: this.clock + (events[0]?.id === "5:0" ? 0 : 1) } : {}),
           fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
           ...((this.chatTailStart || this.pageRows) && q.t === "conv.before" && key === "claude/builder"
             ? { cursor: `cursor:fixture:gen:pv:rv:${q.before.split(":").at(-1)}:anchor` }
@@ -1557,9 +1612,11 @@ export interface MockControl {
   failNextChat(): void;
   holdChatSwitchUpdates(hold: boolean): void;
   holdPageReplies(type: "conv.page" | "chat.page", hold: boolean): void;
+  failNextHistory(): void;
+  holdHistoryWindows(hold: boolean): void;
   advanceChatTail(): void;
   appendChat(message: ChatMessage): void;
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], metadata?: number): void;
+  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[]): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string): void;
   resetPage(m: string, key: string): void;
@@ -1650,11 +1707,17 @@ export async function createMockTransport(): Promise<Transport> {
   const hub = new MockHub(fixtures);
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
-  if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained"].includes(scenario ?? "")) hub.enableChat();
+  if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained", "chat-long-toggle", "chat-open-fails", "chat-no-transcript-paged"].includes(scenario ?? "")) hub.enableChat();
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-earlier") hub.prepareChatEarlier();
   if (scenario === "chat-no-transcript") hub.prepareChatWithoutTranscript();
   if (scenario === "chat-retained") hub.prepareRetainedChat();
+  if (scenario === "chat-long-toggle") hub.prepareChatLong();
+  if (scenario === "chat-open-fails") hub.failConversation();
+  if (scenario === "chat-no-transcript-paged") {
+    hub.prepareRetainedChat();
+    hub.prepareChatWithoutTranscript();
+  }
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
     hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },
@@ -1674,11 +1737,13 @@ export async function createMockTransport(): Promise<Transport> {
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),
     failNextChat: () => hub.failNextChat(),
+    failNextHistory: () => hub.failNextHistory(),
+    holdHistoryWindows: (hold) => hub.holdHistoryWindows(hold),
     holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
     holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),
     advanceChatTail: () => hub.advanceChatTail(),
     appendChat: (message) => hub.appendChat(message),
-    replayChatTranscript: (events, messages, metadata) => hub.replayChatTranscript(events, messages, metadata),
+    replayChatTranscript: (events, messages) => hub.replayChatTranscript(events, messages),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text) => {
       hub.append(m, key, text);

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatMeta } from "./chat.ts";
+import type { ChatMessage } from "./chat.ts";
 import type { Agent, Page, TranscriptEvent } from "./protocol.ts";
 
 const sent = "msg_aaaaaaaaaaaaaaaa";
@@ -23,13 +23,13 @@ export function chatFixture(page: Page, now: number, harness: Pick<Agent, "kind"
     conv: { key: "claude/builder", liveness: "live" },
     chat: { state: "on", since: now - 90_000, idleWake: true, unread: 1 },
     unreadChat: 2,
-    chatPending: [pending],
     line2: { src: "step", text: "gh pr create --draft" },
   };
   const peer = { addr: "local/builder", label: "builder" };
   const common = {
     thread: "thr_aaaaaaaaaaaaaaaa",
     peer,
+    conversation: "claude/builder",
     createdAt: now,
     attachments: [],
     awaitsReply: false,
@@ -176,7 +176,6 @@ export function chatFixture(page: Page, now: number, harness: Pick<Agent, "kind"
       ),
       result(90, 80, question, "agent"),
     ],
-    chat: messages.filter((m) => m.msg !== pending).map(chatMeta),
   };
   builder.chatQuestion = {
     msg: question,
@@ -184,19 +183,4 @@ export function chatFixture(page: Page, now: number, harness: Pick<Agent, "kind"
     text: "Open the draft now?",
   };
   return { builder, chatPage, messages };
-}
-
-export function chatMeta(m: ChatMessage): ChatMeta {
-  return {
-    msg: m.msg,
-    at: m.createdAt,
-    dir: m.dir,
-    state: m.delivery.state,
-    ...(m.slot ? { slot: m.slot } : {}),
-    ...(m.senderConv ? { senderConv: m.senderConv } : {}),
-    ...(m.autoReply ? { autoReply: true } : {}),
-    ...(m.replyTo ? { replyTo: m.replyTo } : {}),
-    ...(m.deleted ? { deleted: true } : {}),
-    attachments: m.attachments,
-  };
 }

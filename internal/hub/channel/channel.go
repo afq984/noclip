@@ -378,11 +378,19 @@ func (c *Channel) insertAs(ctx context.Context, db *sql.Conn, p string, senderCo
 	if err := db.QueryRowContext(ctx, `UPDATE threads SET last_seq=last_seq+1 WHERE id=? RETURNING last_seq`, sent.Thread).Scan(&sent.Seq); err != nil {
 		return err
 	}
+	peer := p
+	if p == Owner {
+		peer = recipient
+	}
 	bodySHA := sha256.Sum256([]byte(req.Body))
 	_, err := db.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,cid,req_sha,reply_to,
-		awaits_reply,auto_reply,body,body_sha,body_bytes,created_at,expires_at) VALUES(?,?,?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,?,?)`,
-		sent.Msg, sent.Thread, sent.Seq, p, senderConv, label, cid, sha[:], req.ReplyTo,
-		req.AwaitsReply, auto, req.Body, bodySHA[:], len(req.Body), now, now+day.Milliseconds())
+		awaits_reply,auto_reply,body,body_sha,body_bytes,created_at,expires_at,chat_conv)
+		VALUES(?,?,?,?,CASE WHEN ?<>'owner' THEN ? END,?,NULLIF(?,''),?,NULLIF(?,''),?,?,?,?,?,?,?,
+		(SELECT CASE WHEN observed.principal IS NOT NULL THEN observed.conv_key ELSE ? END
+		 FROM threads t LEFT JOIN chat_observed_conversations observed ON observed.principal=?
+		 WHERE t.id=? AND t.owner_of IS NOT NULL))`,
+		sent.Msg, sent.Thread, sent.Seq, p, p, senderConv, label, cid, sha[:], req.ReplyTo,
+		req.AwaitsReply, auto, req.Body, bodySHA[:], len(req.Body), now, now+day.Milliseconds(), senderConv, peer, sent.Thread)
 	if err != nil {
 		return err
 	}

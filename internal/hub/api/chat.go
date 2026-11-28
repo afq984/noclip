@@ -21,7 +21,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/channel"
-	"github.com/afq984/noclip/internal/transcript"
 )
 
 func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawMessage) bool {
@@ -118,14 +117,25 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 		var rows []channel.Message
 		rows, err = c.Get(ctx, ids)
 		if err == nil {
-			x.chatPage(id, rows, false)
+			x.chatPage(id, rows, false, false, 0)
 		}
 	case "chat.history":
 		var rows []channel.Message
-		var more bool
-		rows, more, err = c.History(ctx, ref, get[string](req, "conv"), get[string](req, "before"), get[int](req, "limit"))
+		var more, bounded bool
+		before, limit := get[string](req, "before"), get[int](req, "limit")
+		skipTails := get[[]string](req, "skipTails")
+		switch window := get[*channel.HistoryWindow](req, "window"); {
+		case get[bool](req, "tail"):
+			rows, more, err = c.HistoryTail(ctx, ref, get[string](req, "conv"), before, limit)
+		case window != nil:
+			rows, more, bounded, err = c.WindowHistory(ctx, ref, *window, before, limit, skipTails)
+		case len(skipTails) > 0:
+			rows, more, err = c.HistorySkippingTails(ctx, ref, before, limit, skipTails)
+		default:
+			rows, more, err = c.History(ctx, ref, get[string](req, "conv"), before, limit)
+		}
 		if err == nil {
-			x.chatPage(id, rows, more)
+			x.chatPage(id, rows, more, bounded, 3)
 		}
 	case "blob.begin":
 		var data struct {
@@ -209,22 +219,21 @@ func (x *connection) chatFrame(m channel.Message) map[string]any {
 	return map[string]any{"t": "chat.msg", "version": m.Version, "msg": chatMessage{m, x.attachments(m.Attachments)}}
 }
 
-func (x *connection) chatPage(id string, rows []channel.Message, more bool) {
+func (x *connection) chatPage(id string, rows []channel.Message, more, bounded bool, priority int) {
 	msgs := make([]chatMessage, 0, len(rows))
+	size := 2 // JSON array brackets
 	for _, m := range rows {
-		msgs = append(msgs, chatMessage{m, x.attachments(m.Attachments)})
-	}
-	// The body limit is per message. A page can hold fewer rows when the
-	// serialized reply would exceed the connection's frame limit.
-	for len(msgs) > 1 {
-		b, _ := json.Marshal(msgs)
-		if len(b) < 60<<10 {
+		row := chatMessage{m, x.attachments(m.Attachments)}
+		raw, _ := json.Marshal(row)
+		// Reserve space for the envelope. Advance using the last transmitted row.
+		if len(msgs) > 0 && size+1+len(raw) >= 60<<10 {
+			more, bounded = true, false
 			break
 		}
-		msgs = msgs[:len(msgs)-1]
-		more = true
+		size += 1 + len(raw)
+		msgs = append(msgs, row)
 	}
-	x.reply(id, map[string]any{"t": "chat.page", "msgs": msgs, "more": more}, 0)
+	x.reply(id, map[string]any{"t": "chat.page", "msgs": msgs, "more": more, "bounded": bounded}, priority)
 }
 
 func (x *connection) resumeChat(req map[string]json.RawMessage) {
@@ -442,130 +451,9 @@ func (s *Server) RefreshChat(ctx context.Context) {
 		if a.Stale || !s.State.Ready(a.M) {
 			continue
 		}
-		view, n, q, pending, line, err := s.Chat.AgentChat(ctx, a)
+		view, n, q, line, err := s.Chat.AgentChat(ctx, a)
 		if err == nil {
-			s.State.SetChat(a.M, a.Term, view, n, q, s.Chat.PendingSlots(pending), line)
+			s.State.SetChat(a.M, a.Term, view, n, q, line)
 		}
 	}
-}
-
-type chatMeta struct {
-	Msg         string              `json:"msg"`
-	Dir         string              `json:"dir"`
-	At          int64               `json:"at"`
-	State       string              `json:"state"`
-	ReplyTo     string              `json:"replyTo,omitempty"`
-	AutoReply   bool                `json:"autoReply,omitempty"`
-	Slot        *agentwire.LastText `json:"slot,omitempty"`
-	Deleted     bool                `json:"deleted,omitempty"`
-	Attachments []attachment        `json:"attachments,omitempty"`
-	SenderConv  string              `json:"senderConv,omitempty"`
-}
-
-const pageChatBudget = 4 << 10
-const pageChatRefBatch = 50
-
-func (x *connection) pageChat(machine, key string, page map[string]json.RawMessage) ([]channel.Message, []string) {
-	if x.s.Chat == nil || page["events"] == nil {
-		return nil, nil
-	}
-	events := get[[]struct {
-		Channel *struct {
-			Msgs []struct {
-				Msg   string
-				Owner bool
-			}
-		}
-	}](page, "events")
-	var ids []string
-	for _, ev := range events {
-		if ev.Channel == nil {
-			continue
-		}
-		for _, m := range ev.Channel.Msgs {
-			if m.Owner {
-				ids = append(ids, m.Msg)
-			}
-		}
-	}
-	start := get[transcript.Pos](page, "start")
-	cursor := get[transcript.Cursor](page, "cursor")
-	a := x.s.agentForConversation(machine, key)
-	term := ""
-	if a.Term != "" {
-		term = channel.Principal(hub.AgentRef{M: a.M, Term: a.Term})
-	}
-	msgs, err := x.s.Chat.Chat().Slots(x.ctx, machine, term, key, start.Off, cursor.Off, ids, get[*[2]int64](page, "chatTimes"))
-	if err != nil || len(msgs) == 0 {
-		return nil, nil
-	}
-	meta := make([]chatMeta, 0, len(msgs))
-	for _, m := range msgs {
-		var legacyConv string
-		if m.Dir == "in" && m.Slot == nil && !m.AutoReply {
-			legacyConv = m.SenderConv
-		}
-		meta = append(meta, chatMeta{m.Msg, m.Dir, m.CreatedAt, m.Delivery.State, m.ReplyTo, m.AutoReply, m.Slot, m.Deleted, x.attachments(m.Attachments), legacyConv})
-	}
-	return msgs, fitPageChat(page, meta)
-}
-
-func fitPageChat(page map[string]json.RawMessage, meta []chatMeta) []string {
-	const chatField = len(`,"chat":`)
-	raw, _ := json.Marshal(meta)
-	if len(raw)+chatField <= pageChatBudget {
-		page["chat"] = raw
-		return nil
-	}
-	sizes := make([]int, 0, len(meta))
-	size := chatField + 2
-	for i := range meta {
-		meta[i].Attachments = nil
-		row, _ := json.Marshal(meta[i])
-		sizes = append(sizes, len(row))
-		size += len(row)
-		if i != 0 {
-			size++
-		}
-	}
-	n, refsSize := len(meta), 0
-	for size+refsSize > pageChatBudget {
-		n--
-		size -= sizes[n]
-		if n != 0 {
-			size--
-		} else {
-			size = 0
-		}
-		if dropped := len(meta) - n; dropped <= pageChatRefBatch {
-			// Message IDs are ASCII with a fixed format.
-			if dropped == 1 {
-				refsSize = len(`,"chatMissing":[]`) + len(meta[n].Msg) + 2
-			} else {
-				refsSize += len(meta[n].Msg) + 3
-			}
-		}
-	}
-	if n > 0 {
-		page["chat"], _ = json.Marshal(meta[:n])
-	}
-	if n == len(meta) {
-		return nil
-	}
-	missing := make([]string, 0, len(meta)-n)
-	for _, row := range meta[n:] {
-		missing = append(missing, row.Msg)
-	}
-	inline := min(pageChatRefBatch, len(missing))
-	page["chatMissing"], _ = json.Marshal(missing[:inline])
-	return missing[inline:]
-}
-
-func (s *Server) agentForConversation(machine, key string) hub.Agent {
-	for _, a := range s.State.All() {
-		if a.M == machine && a.Conv != nil && a.Conv.Key == key {
-			return a
-		}
-	}
-	return hub.Agent{}
 }

@@ -201,7 +201,7 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
 		t.Fatalf("user_version %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
@@ -213,5 +213,54 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM approval_defaults").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("approvals should default to off after upgrade: %d, %v", count, err)
+	}
+}
+
+func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := schema.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files[:6] {
+		migration, err := schema.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version=6;
+		INSERT INTO threads(id,created_by,created_at,owner_of) VALUES('chat','owner',1,'agent:local/builder');
+		INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at,ended_at)
+		  VALUES('local','claude/old','claude','builder',10,20,20),
+		        ('local','claude/new','claude','builder',21,30,NULL);
+		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key)
+		  VALUES('before','chat',1,'owner','Owner',x'','',x'',0,5,99,NULL),
+		        ('expired','chat',2,'owner','Owner',x'','',x'',0,15,99,NULL),
+		        ('read','chat',3,'owner','Owner',x'','',x'',0,16,99,'claude/new');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for id, want := range map[string]string{"before": "claude/old", "expired": "claude/old", "read": "claude/new"} {
+		var got string
+		if err := db.DB.QueryRow("SELECT chat_conv FROM messages WHERE id=?", id).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: conversation %q, want %q, %v", id, got, want, err)
+		}
 	}
 }

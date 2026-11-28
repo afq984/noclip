@@ -333,37 +333,82 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 	}
 }
 
-func TestConversationChatMetadataFitsFiftySlots(t *testing.T) {
-	cards := make([]chatMeta, 50)
-	for i := range cards {
-		cards[i] = chatMeta{
-			Msg: fmt.Sprintf("msg_%016d", i), Dir: "in", At: 1800000000000, State: "read",
-			ReplyTo: "msg_abcdefghijklmnop", AutoReply: true,
-			Slot:        &agentwire.LastText{Key: "claude/fixture", Event: fmt.Sprintf("%d:0", i)},
-			Attachments: []attachment{{Name: "fixture.log", URL: "/v1/blob/fixture"}},
+func TestChatHistoryWireTruncationAdvancesCursor(t *testing.T) {
+	f := newAPI(t)
+	ctx := t.Context()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.s.Store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
 		}
 	}
-	page := map[string]json.RawMessage{"events": json.RawMessage(`["` + strings.Repeat("a", (60<<10)-15) + `"]`)}
-	if extra := fitPageChat(page, cards); len(extra) > 0 {
-		t.Fatalf("50 slots should fit with inline refs, got %d extra", len(extra))
+	exec(`INSERT INTO threads(id,created_by,created_at,owner_of,owner_boot,owner_pid,owner_start)
+		VALUES('history','agent:local/t1',1,'agent:local/t1','boot',2,3)`)
+	const count = 7
+	body := strings.Repeat("a", 15<<10)
+	for i := 1; i <= count; i++ {
+		id := fmt.Sprintf("msg_%016d", i)
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,chat_conv)
+		VALUES(?,'history',?,'agent:local/t1','Builder',x'',?,x'',?,1,10,'claude/session')`, id, i, body, len(body))
+		exec(`INSERT INTO deliveries(msg,recipient,state) VALUES(?,'owner','read')`, id)
 	}
-	full, _ := json.Marshal(page)
-	if len(full) > 64<<10 {
-		t.Fatalf("frame exceeds its limit: %d bytes", len(full))
-	}
-	meta := get[[]chatMeta](page, "chat")
-	missing := get[[]string](page, "chatMissing")
-	if len(meta) == 0 || len(missing) == 0 || len(meta)+len(missing) != len(cards) {
-		t.Fatalf("%d metadata rows + %d refs, want 50 slots", len(meta), len(missing))
-	}
-	for i, row := range meta {
-		if len(row.Attachments) != 0 || row.Msg != cards[i].Msg {
-			t.Fatalf("metadata was not trimmed in order: %+v", row)
+	ws := connect(t, f, websocket.CompressionDisabled)
+	ws.SetReadLimit(64 << 10)
+	before := ""
+	next := count
+	for page := 1; ; page++ {
+		send(t, ws, map[string]any{"t": "chat.history", "id": fmt.Sprint(page), "m": "local", "term": "t1",
+			"window": map[string]any{"conv": "claude/session", "fromStart": true}, "before": before})
+		reply := read(t, ws)
+		rows := get[[]channel.Message](reply, "msgs")
+		if len(rows) == 0 || len(rows) > 3 || get[bool](reply, "bounded") != (next == len(rows)) ||
+			get[bool](reply, "more") != (next > len(rows)) {
+			t.Fatalf("page %d: %d rows, more=%v bounded=%v", page, len(rows), reply["more"], reply["bounded"])
+		}
+		for _, row := range rows {
+			if row.Seq != int64(next) || row.Body == nil || *row.Body != body {
+				t.Fatalf("page %d returned sequence %d, want %d", page, row.Seq, next)
+			}
+			next--
+			before = row.Msg
+		}
+		if next == 0 {
+			break
 		}
 	}
-	for i, msg := range missing {
-		if msg != cards[len(meta)+i].Msg {
-			t.Fatalf("unexpected trailing reference %q", msg)
+}
+
+func TestChatHistoryYieldsToLiveTranscript(t *testing.T) {
+	f := newAPI(t)
+	c, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
+	x.chatRequest("chat.history", "history", "local", "t1", nil)
+	x.out.push(map[string]string{"t": "conv.events"}, 2)
+	for _, want := range []string{"conv.events", "chat.page"} {
+		next, ok := x.out.pop()
+		var envelope map[string]json.RawMessage
+		if !ok || json.Unmarshal(next.data, &envelope) != nil || get[string](envelope, "t") != want {
+			t.Fatalf("wanted %s, got %s", want, next.data)
 		}
+	}
+}
+
+func TestTranscriptReplyCarriesTheCoordinatorStartTime(t *testing.T) {
+	x := &connection{out: newOutbound(nil)}
+	page := map[string]json.RawMessage{"chatTimes": json.RawMessage(`[1000,2000]`)}
+	if !x.convReply("first", "local", "codex/session", "conv.page", page) {
+		t.Fatal("page rejected")
+	}
+	if _, ok := page["chatTimes"]; ok || get[int64](page, "startTime") != 1000 {
+		t.Fatalf("page time: %+v", page)
 	}
 }

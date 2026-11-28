@@ -364,7 +364,7 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
 		t.Fatal(err)
 	}
-	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, nil, "new preview")
+	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, "new preview")
 	baseline := r.Catchup("", 0)[0].(state.Snapshot).V
 	r.Answered(ref.M, ref.Term, "dialog", "Phone", "Yes")
 	if err := r.SetApprovalDefault(ctx, a.Kind, true); err != nil {
@@ -384,5 +384,46 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 			!strings.Contains(string(up[0].Line2), "new preview") {
 			t.Fatalf("chat preview missing from update: %+v", up)
 		}
+	}
+}
+
+func TestFirstObservedConversationAssignsUnboundChatOnce(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.Store(t)
+	r := state.New(db)
+	a := hub.Agent{M: "local", Term: "t", Kind: "claude", Status: "idle"}
+	if err := r.Observe(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO threads(id,created_by,created_at,owner_of)
+		VALUES('fixture','owner',1,'agent:local/t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		VALUES('fixture','fixture',1,'owner','Owner',x'','',x'',0,1,2)`); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := db.DB.QueryRowContext(ctx, "SELECT version FROM messages WHERE id='fixture'").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"claude/first", "claude/next"} {
+		a.Conv = &hub.Conv{Key: key}
+		if err := r.Observe(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		var conv string
+		var updated int64
+		if err := db.DB.QueryRowContext(ctx, "SELECT chat_conv,version FROM messages WHERE id='fixture'").Scan(&conv, &updated); err != nil || conv != "claude/first" || updated != version+1 {
+			t.Fatalf("after %s: conversation=%q version=%d, %v", key, conv, updated, err)
+		}
+	}
+	if err := r.Gone(ctx, a.M, a.Term); err != nil {
+		t.Fatal(err)
+	}
+	var recorded bool
+	if err := db.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM chat_observed_conversations WHERE principal='agent:local/t')").
+		Scan(&recorded); err != nil || recorded {
+		t.Fatalf("terminal gone: active conversation recorded=%t, %v", recorded, err)
 	}
 }

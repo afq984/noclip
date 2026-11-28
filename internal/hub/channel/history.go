@@ -6,32 +6,32 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 )
 
 type Message struct {
-	Msg         string                  `json:"msg"`
-	Thread      string                  `json:"thread"`
-	Seq         int64                   `json:"seq"`
-	Version     int64                   `json:"version"`
-	Dir         string                  `json:"dir"`
-	Peer        agentwire.Principal     `json:"peer"`
-	CreatedAt   int64                   `json:"createdAt"`
-	Body        *string                 `json:"body,omitempty"`
-	Attachments []agentwire.File        `json:"-"`
-	ReplyTo     string                  `json:"replyTo,omitempty"`
-	AwaitsReply bool                    `json:"awaitsReply"`
-	AutoReply   bool                    `json:"autoReply"`
-	Question    *agentwire.ChatQuestion `json:"question,omitempty"`
-	Answer      *agentwire.ChatAnswer   `json:"answer,omitempty"`
-	Deleted     bool                    `json:"deleted,omitempty"`
-	Slot        *agentwire.LastText     `json:"slot,omitempty"`
-	SenderConv  string                  `json:"senderConv,omitempty"`
-	ReadConv    string                  `json:"readConv,omitempty"`
-	Delivery    Delivery                `json:"delivery"`
+	Msg          string                  `json:"msg"`
+	Thread       string                  `json:"thread"`
+	Seq          int64                   `json:"seq"`
+	Version      int64                   `json:"version"`
+	Dir          string                  `json:"dir"`
+	Peer         agentwire.Principal     `json:"peer"`
+	CreatedAt    int64                   `json:"createdAt"`
+	Body         *string                 `json:"body,omitempty"`
+	Attachments  []agentwire.File        `json:"-"`
+	ReplyTo      string                  `json:"replyTo,omitempty"`
+	AwaitsReply  bool                    `json:"awaitsReply"`
+	AutoReply    bool                    `json:"autoReply"`
+	Question     *agentwire.ChatQuestion `json:"question,omitempty"`
+	Answer       *agentwire.ChatAnswer   `json:"answer,omitempty"`
+	Deleted      bool                    `json:"deleted,omitempty"`
+	Slot         *agentwire.LastText     `json:"slot,omitempty"`
+	Conversation string                  `json:"conversation,omitempty"`
+	SenderConv   string                  `json:"senderConv,omitempty"`
+	ReadConv     string                  `json:"readConv,omitempty"`
+	Delivery     Delivery                `json:"delivery"`
 }
 
 type Delivery struct {
@@ -44,7 +44,7 @@ type Delivery struct {
 
 const selectChat = `SELECT m.id,m.thread,m.seq,m.version,m.sender,t.owner_of,m.sender_label,m.created_at,
 	m.body,COALESCE(m.reply_to,''),m.awaits_reply,m.auto_reply,m.question,m.answer,m.deleted_at IS NOT NULL,
-	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),COALESCE(d.read_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
+	COALESCE(m.slot_key,''),COALESCE(m.slot_event,''),COALESCE(m.sender_conv,''),COALESCE(d.read_conv,''),COALESCE(m.chat_conv,''),d.state,COALESCE(d.rung_at,0),COALESCE(d.read_at,0),COALESCE(d.reason,'')
 	FROM messages m JOIN threads t ON m.thread=t.id JOIN deliveries d ON d.msg=m.id WHERE m.version>0`
 
 func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Message, error) {
@@ -61,7 +61,7 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 		var slot agentwire.LastText
 		err := rows.Scan(&m.Msg, &m.Thread, &m.Seq, &m.Version, &sender, &m.Peer.Addr, &m.Peer.Label, &m.CreatedAt,
 			&m.Body, &m.ReplyTo, &m.AwaitsReply, &m.AutoReply, &q, &a, &m.Deleted, &slot.Key, &slot.Event,
-			&m.SenderConv, &m.ReadConv, &m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
+			&m.SenderConv, &m.ReadConv, &m.Conversation, &m.Delivery.State, &m.Delivery.RungAt, &m.Delivery.ReadAt, &m.Delivery.Reason)
 		if err != nil {
 			return nil, err
 		}
@@ -174,13 +174,78 @@ func (c *Channel) Get(ctx context.Context, ids []string) ([]Message, error) {
 }
 
 func (c *Channel) History(ctx context.Context, a hub.AgentRef, conv, before string, limit int) ([]Message, bool, error) {
+	filter, args := "", []any{Principal(a)}
+	if conv != "" {
+		filter = " AND m.chat_conv=?"
+		args = append(args, conv)
+	}
+	return c.historyPage(ctx, filter, args, before, limit)
+}
+
+type HistoryWindow struct {
+	Conversation string `json:"conv"`
+	Since        *int64 `json:"since"`
+	Start        int64  `json:"start"`
+	End          int64  `json:"end"`
+	FromStart    bool   `json:"fromStart"`
+}
+
+const historyTail = "(m.sender='owner' AND d.state<>'read')"
+
+func (c *Channel) HistoryTail(ctx context.Context, a hub.AgentRef, conv, before string, limit int) ([]Message, bool, error) {
+	return c.historyPage(ctx, " AND m.chat_conv IS NULLIF(?,'') AND "+historyTail, []any{Principal(a), conv}, before, limit)
+}
+
+// WindowHistory advances the same newest-first cursor as Chat. Its lower
+// bound includes sends with a recent read or a recorded slot in the page.
+func (c *Channel) WindowHistory(ctx context.Context, a hub.AgentRef, w HistoryWindow, before string, limit int, skipTails []string) ([]Message, bool, bool, error) {
+	peer := Principal(a)
+	var lower sql.NullInt64
+	err := c.store.DB.QueryRowContext(ctx, `SELECT MIN(m.created_at)
+		FROM threads t JOIN messages m ON m.thread=t.id JOIN deliveries d ON d.msg=m.id
+		WHERE t.owner_of=? AND m.version>0 AND m.chat_conv IS NULLIF(?,'') AND NOT `+historyTail+`
+		AND (? OR m.created_at>=? OR (m.sender='owner' AND d.read_at>=?)
+			OR (m.slot_key=? AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER) BETWEEN ? AND ?))`,
+		peer, w.Conversation, w.FromStart, w.Since, w.Since, w.Conversation, w.Start, w.End-1).Scan(&lower)
+	if err != nil {
+		return nil, false, false, err
+	}
+	filter, args := historyFilter(peer, skipTails)
+	rows, more, err := c.historyPage(ctx, filter+" AND m.created_at>=?", append(args, lower), before, limit)
+	if err != nil || more {
+		return rows, more, false, err
+	}
+	if len(rows) != 0 {
+		before = rows[len(rows)-1].Msg
+	}
+	err = c.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages m
+		JOIN threads t ON t.id=m.thread JOIN deliveries d ON d.msg=m.id WHERE m.version>0 AND t.owner_of=?`+filter+
+		` AND (?='' OR (m.created_at,m.rowid)<(SELECT created_at,rowid FROM messages WHERE id=?)))`,
+		append(args, before, before)...).Scan(&more)
+	return rows, more, true, err
+}
+
+func historyFilter(peer string, skipTails []string) (string, []any) {
+	if len(skipTails) == 0 {
+		return "", []any{peer}
+	}
+	skip, _ := json.Marshal(skipTails)
+	return " AND NOT (" + historyTail + " AND COALESCE(m.chat_conv,'') IN (SELECT value FROM json_each(?)))", []any{peer, string(skip)}
+}
+
+func (c *Channel) HistorySkippingTails(ctx context.Context, a hub.AgentRef, before string, limit int, skipTails []string) ([]Message, bool, error) {
+	filter, args := historyFilter(Principal(a), skipTails)
+	return c.historyPage(ctx, filter, args, before, limit)
+}
+
+func (c *Channel) historyPage(ctx context.Context, filter string, args []any, before string, limit int) ([]Message, bool, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	limit = min(limit, 50)
-	rows, err := c.list(ctx, ` AND t.owner_of=? AND (?='' OR m.sender_conv=? OR d.read_conv=? OR m.slot_key=?)
+	rows, err := c.list(ctx, " AND t.owner_of=?"+filter+`
 		AND (?='' OR (m.created_at,m.rowid)<(SELECT created_at,rowid FROM messages WHERE id=?))
-		ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?`, Principal(a), conv, conv, conv, conv, before, before, limit+1)
+		ORDER BY m.created_at DESC,m.rowid DESC LIMIT ?`, append(args, before, before, limit+1)...)
 	return rows[:min(limit, len(rows))], len(rows) > limit, err
 }
 
@@ -308,9 +373,9 @@ func (c *Channel) Stats(ctx context.Context) (Stats, error) {
 	return s, err
 }
 
-func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int, *hub.ChatQuestion, []string, string, error) {
+func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int, *hub.ChatQuestion, string, error) {
 	if a.Kind == "agy" {
-		return hub.ChatView{State: "unavailable", Reason: "agy_chat", IdleWake: false}, 0, nil, nil, "", nil
+		return hub.ChatView{State: "unavailable", Reason: "agy_chat", IdleWake: false}, 0, nil, "", nil
 	}
 	view := hub.ChatView{State: "off"}
 	c := s.channel
@@ -325,13 +390,13 @@ func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 		if errors.Is(err, sql.ErrNoRows) {
 			view.State, view.Reason = "unavailable", "no_hooks"
 		} else if err != nil {
-			return view, 0, nil, nil, "", err
+			return view, 0, nil, "", err
 		} else {
 			view.IdleWake = a.Kind == "claude" && sessionID != "" && (a.Conv == nil || a.Conv.Key == "claude/"+sessionID) &&
 				s.idleWake(p, process, sessionID)
 			since, err := switchOn(ctx, c.store.DB, ref(a), process)
 			if err != nil {
-				return view, 0, nil, nil, "", err
+				return view, 0, nil, "", err
 			}
 			if since != 0 {
 				view.State, view.Since = "on", since
@@ -346,7 +411,7 @@ func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 		FROM messages m JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
 		WHERE t.owner_of=? AND d.recipient='owner' AND d.state='queued' AND m.deleted_at IS NULL`, p, p).Scan(&unread, &first)
 	if err != nil {
-		return view, 0, nil, nil, "", err
+		return view, 0, nil, "", err
 	}
 	question := &hub.ChatQuestion{}
 	err = c.store.DB.QueryRowContext(ctx, `SELECT id,body,created_at FROM messages WHERE sender=? AND version>0
@@ -355,48 +420,15 @@ func (s *Service) AgentChat(ctx context.Context, a hub.Agent) (hub.ChatView, int
 	if errors.Is(err, sql.ErrNoRows) {
 		question = nil
 	} else if err != nil {
-		return view, 0, nil, nil, "", err
+		return view, 0, nil, "", err
 	}
 	if question != nil {
 		question.Text = agentwire.Clip(agentwire.AskDisplay(question.Text), 200)
 	}
-	now := c.now()
-	rows, err := c.store.DB.QueryContext(ctx, `SELECT m.id,count(*) FILTER (WHERE d.state IN ('queued','claimed')) OVER ()
-		FROM messages m JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
+	err = c.store.DB.QueryRowContext(ctx, `SELECT count(*) FROM messages m
+		JOIN deliveries d ON d.msg=m.id JOIN threads t ON t.id=m.thread
 		WHERE t.owner_of=? AND m.sender='owner' AND m.deleted_at IS NULL
-		AND ((d.state IN ('queued','claimed') AND d.expires_at>?) OR (d.state='read' AND d.read_at>?))
-		ORDER BY m.created_at,m.rowid LIMIT 64`, p, now.UnixMilli(), now.Add(-10*time.Minute).UnixMilli())
-	if err != nil {
-		return view, 0, nil, nil, "", err
-	}
-	defer rows.Close()
-	var pending []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id, &view.Unread); err != nil {
-			return view, 0, nil, nil, "", err
-		}
-		pending = append(pending, id)
-	}
+		AND d.state IN ('queued','claimed') AND d.expires_at>?`, p, c.now().UnixMilli()).Scan(&view.Unread)
 	line, _, _ := strings.Cut(first.String, "\n")
-	return view, unread, question, pending, agentwire.Clip(agentwire.AskDisplay(line), 160), rows.Err()
-}
-
-func (c *Channel) Slots(ctx context.Context, m, term, key string, start, end int64, ids []string, times *[2]int64) ([]Message, error) {
-	list, err := json.Marshal(ids)
-	if err != nil {
-		return nil, err
-	}
-	query := ` AND t.owner_of=COALESCE(NULLIF(?,''),
-		(SELECT 'agent:'||machine||'/'||terminal FROM sightings WHERE machine=? AND conv_key=?))
-		AND (m.id IN (SELECT value FROM json_each(?)) OR
-			(m.slot_key=? AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)>=?
-			AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER)<?)`
-	args := []any{term, m, key, string(list), key, start, end}
-	if times != nil {
-		query += ` OR (m.sender<>'owner' AND m.sender_conv=? AND m.auto_reply=0 AND COALESCE(m.slot_key,'')=''
-			AND (?=0 OR m.created_at>=?) AND (?=0 OR m.created_at<?))`
-		args = append(args, key, times[0], times[0], times[1], times[1])
-	}
-	return c.list(ctx, query+`) ORDER BY m.created_at,m.rowid`, args...)
+	return view, unread, question, agentwire.Clip(agentwire.AskDisplay(line), 160), err
 }

@@ -44,16 +44,6 @@ export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
     return { start, end };
   return undefined;
 }
-function mergeChatMeta(a: Page["chat"], b: Page["chat"]): Page["chat"] {
-  if (!a?.length) return b;
-  if (!b?.length) return a;
-  return [...new Map([...a, ...b].map((m) => [m.msg, m])).values()];
-}
-function mergeChatRefs(a?: string[], b?: string[]): string[] | undefined {
-  if (!a?.length) return b;
-  if (!b?.length) return a;
-  return [...new Set([...a, ...b])];
-}
 export function lastPrompt(
   events: TranscriptEvent[],
   previousPrompt?: EventID,
@@ -522,6 +512,7 @@ export class HubStore extends HubState {
         const page: Page = {
           ...m,
           start: keep && oldStartsFirst ? keep.start : m.start,
+          startTime: keep && oldStartsFirst ? keep.startTime : m.startTime,
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
@@ -534,14 +525,11 @@ export class HubStore extends HubState {
           events: replace
             ? m.events
             : mergeEvents(previous?.events ?? [], m.events),
-          chat: replace ? m.chat : mergeChatMeta(previous?.chat, m.chat),
-          chatMissing: replace
-            ? m.chatMissing
-            : mergeChatRefs(previous?.chatMissing, m.chatMissing),
         };
         this.pages = new Map(this.pages).set(id, page);
         void this.storage.set(`page:${id}`, page);
         this.chat.syncPage(page);
+        if (id === this.draftKey) void this.chat.loadAllHistory();
         break;
       }
       case "conv.events": {
@@ -552,10 +540,8 @@ export class HubStore extends HubState {
             ...page,
             stream: m.stream ?? page.stream,
             events: mergeEvents(page.events, m.events),
-            cursor: m.chatRefs ? page.cursor : m.cursor,
+            cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
-            chat: mergeChatMeta(page.chat, m.chat),
-            chatMissing: mergeChatRefs(page.chatMissing, m.chatMissing),
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
@@ -643,10 +629,12 @@ export class HubStore extends HubState {
         if (m.re) {
           this.beforeRequests.delete(m.re);
           this.fetching.delete(m.re);
-          if (this.opened?.id === m.re)
+          if (this.opened?.id === m.re) {
             this.unavailableTranscript.set(
               conversationID(this.opened.m, this.opened.key),
             );
+            void this.chat.loadAllHistory();
+          }
         }
         if (
           m.code === "verification_pending" ||
@@ -1111,7 +1099,7 @@ export class HubStore extends HubState {
     });
   }
   earlier() {
-    if (this.chat.filter === "chat") {
+    if (this.chat.filter === "chat" || this.chatWithoutTranscript) {
       void this.chat.loadHistory(true);
       return;
     }

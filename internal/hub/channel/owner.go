@@ -177,7 +177,7 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 		return err
 	}
 	if validOwnerSlot(agent, slot) {
-		if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=? WHERE id=?`, slot.Key, slot.Event, out.Msg); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?,chat_conv=? WHERE id=?`, slot.Key, slot.Event, slot.Key, out.Msg); err != nil {
 			return err
 		}
 	}
@@ -432,7 +432,7 @@ func (s *Service) ownerRequest(ctx context.Context, a hub.Agent, device string, 
 		if recent >= c.limits.PerMinute {
 			return refuse("rate_limited")
 		}
-		if err := c.insertAs(ctx, db, Owner, nil, Label(a), p, req.CID, sha, req, false, now, &result); err != nil {
+		if err := c.insertAs(ctx, db, Owner, conv(a), Label(a), p, req.CID, sha, req, false, now, &result); err != nil {
 			return err
 		}
 		if answer != nil {
@@ -524,41 +524,9 @@ func (c *Channel) autoReplyOwner(ctx context.Context, a hub.Agent, p ownerProces
 			return err
 		}
 		if slot != nil && slot.Key != "" && slot.Event != "" {
-			_, err = db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=? WHERE id=?`, slot.Key, slot.Event, result.Msg)
+			_, err = db.ExecContext(ctx, `UPDATE messages SET slot_key=?,slot_event=?,chat_conv=? WHERE id=?`, slot.Key, slot.Event, slot.Key, result.Msg)
 		}
 		return err
 	})
 	return result.Msg != "", err
-}
-
-func (s *Service) MarkSlots(ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.slots == nil {
-		s.slots = make(map[string]time.Time)
-	}
-	now := s.channel.now()
-	for _, id := range ids {
-		s.slots[id] = now
-	}
-}
-
-func (s *Service) PendingSlots(ids []string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, at := range s.slots {
-		if s.channel.now().Sub(at) > 10*time.Minute {
-			delete(s.slots, id)
-		}
-	}
-	var out []string
-	for _, id := range ids {
-		if _, ok := s.slots[id]; !ok {
-			out = append(out, id)
-		}
-	}
-	return out
 }

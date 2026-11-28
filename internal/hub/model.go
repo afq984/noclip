@@ -212,7 +212,6 @@ type Agent struct {
 	Transcript    bool             `json:"transcript"`
 	Chat          *ChatView        `json:"chat,omitempty"`
 	ChatQuestion  *ChatQuestion    `json:"chatQuestion,omitempty"`
-	ChatPending   []string         `json:"chatPending,omitempty"`
 	UnreadChat    int              `json:"unreadChat,omitempty"`
 	ChatLine      string           `json:"-"`
 	Ask           *Dialog          `json:"ask,omitempty"`

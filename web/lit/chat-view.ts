@@ -544,10 +544,20 @@ export function chatTimeline(
 ): TranscriptEvent[] {
   if (!rows.length) return events;
   const ids = new Set(events.map((e) => e.id));
-  // Keep recorded offsets even when the transcript around them is outside the loaded page.
-  const anchors = [...new Set(slots.positions.values())]
-    .filter((id) => !ids.has(id))
-    .map((id): TranscriptEvent => ({ id, kind: "text", text: "" }));
+  const messageTime = (row: ChatMessage) =>
+    row.dir === "out" ? (row.delivery.readAt ?? row.createdAt) : row.createdAt;
+  const anchorTimes = new Map<EventID, number>();
+  for (const row of rows) {
+    const id = slots.positions.get(row.msg);
+    if (id !== undefined && !ids.has(id) && !anchorTimes.has(id))
+      anchorTimes.set(id, messageTime(row));
+  }
+  const anchors = [...anchorTimes].map(([id, time]): TranscriptEvent => ({
+    id,
+    kind: "text",
+    text: "",
+    ts: new Date(time).toISOString(),
+  }));
   for (const anchor of anchors) ids.add(anchor.id);
   const spine = anchors.length
     ? [...events, ...anchors].sort((a, b) => compareEventIDs(a.id, b.id))
@@ -578,7 +588,8 @@ export function chatTimeline(
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const position = slots.positions.get(row.msg);
-    if (position !== undefined) upper[row.dir] = indices.get(position)!;
+    if (position !== undefined)
+      upper[row.dir] = Math.min(upper[row.dir], indices.get(position)!);
     else nextAnchor.set(row.msg, upper[row.dir]);
   }
   const lower = { in: 0, out: 0 };
@@ -586,12 +597,15 @@ export function chatTimeline(
   for (const row of rows) {
     const position = slots.positions.get(row.msg);
     if (position !== undefined) {
-      lower[row.dir] = indices.get(position)! + 1;
+      lower[row.dir] = Math.max(lower[row.dir], indices.get(position)! + 1);
       continue;
     }
     if (pending.has(row.msg)) continue;
     const end = nextAnchor.get(row.msg)!;
-    const gap = Math.min(end, Math.max(lower[row.dir], timeGap(row.createdAt)));
+    const gap = Math.max(
+      lower[row.dir],
+      Math.min(end, timeGap(messageTime(row))),
+    );
     lower[row.dir] = gap;
     const cards = gaps.get(gap) ?? [];
     cards.push(row.msg);
@@ -599,16 +613,15 @@ export function chatTimeline(
   }
   if (!gaps.size) return spine;
   const merged: TranscriptEvent[] = [];
+  let ordinal = 1_000_000;
   for (let i = 0; i <= spine.length; i++) {
     const event = spine[i];
-    const cards = gaps.get(i);
-    if (cards) {
-      const offset = (event ?? spine.at(-1))?.id.split(":")[0] ?? "0";
-      let id: EventID = `${Number(offset)}:${1_000_000 + i}`;
-      while (ids.has(id))
-        id = `${Number(offset)}:${Number(id.split(":")[1]) + 1}`;
-      ids.add(id);
-      slots.cards.set(id, cards);
+    const offset = (event ?? spine.at(-1))?.id.split(":")[0] ?? "0";
+    for (const msg of gaps.get(i) ?? []) {
+      let id: EventID;
+      do id = `${Number(offset)}:${ordinal++}`;
+      while (ids.has(id));
+      slots.cards.set(id, [msg]);
       merged.push({ id, kind: "text", text: "" });
     }
     if (event) merged.push(event);

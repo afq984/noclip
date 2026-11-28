@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatMeta, ChatReply, ChatRequest } from "./chat.ts";
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -282,8 +282,6 @@ export interface Budget {
   turns: number;
 }
 export interface Page {
-  chat?: ChatMeta[] | undefined;
-  chatMissing?: string[] | undefined;
   m: string;
   key: string;
   stream: Stream;
@@ -292,6 +290,7 @@ export interface Page {
   agents?: Record<string, AgentInfo>;
   previousPrompt?: EventID | undefined;
   start: Pos;
+  startTime?: number | undefined;
   cursor: Cursor;
   fromStart: boolean;
   more: boolean;
@@ -662,9 +661,6 @@ export type HubMessage =
   | ({ t: "conv.page"; re?: string } & Page)
   | {
       t: "conv.events";
-      chat?: ChatMeta[] | undefined;
-      chatMissing?: string[] | undefined;
-      chatRefs?: true;
       m: string;
       key: string;
       stream?: Stream;

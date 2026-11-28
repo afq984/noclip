@@ -99,10 +99,8 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		params["envelopeBytes"] = envelope
 	} else {
 		if x.s.Chat != nil {
-			// The coordinator's time bounds are consumed before the public frame.
-			envelope += pageChatBudget + 64
 			budget["chatTimes"] = 1
-
+			envelope += 64
 		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
@@ -137,18 +135,10 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	if id != "" {
 		page["re"], _ = json.Marshal(id)
 	}
-	var chatIDs []string
-	var extraRefs []string
-	if t == "conv.page" || t == "conv.events" {
-		msgs, missing := x.pageChat(m, key, page)
-		delete(page, "chatTimes")
-		extraRefs = missing
-		for _, m := range msgs {
-			if m.Dir == "out" {
-				chatIDs = append(chatIDs, m.Msg)
-			}
-		}
+	if times := get[*[2]int64](page, "chatTimes"); times != nil && times[0] != 0 {
+		page["startTime"], _ = json.Marshal(times[0])
 	}
+	delete(page, "chatTimes")
 	b, _ := json.Marshal(page)
 	limit := 64 << 10
 	if t == "conv.text" {
@@ -160,17 +150,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		return false
 	}
 	x.out.push(page, 2)
-	for len(extraRefs) > 0 {
-		n := min(pageChatRefBatch, len(extraRefs))
-		// Keep exceptional metadata overflow on the same ordered stream.
-		x.out.push(map[string]any{"t": "conv.events", "m": m, "key": key,
-			"cursor": page["cursor"],
-			"events": []any{}, "chatMissing": extraRefs[:n], "chatRefs": true}, 2)
-		extraRefs = extraRefs[n:]
-	}
-	if x.s.Chat != nil {
-		x.s.Chat.MarkSlots(chatIDs)
-	}
 	return true
 }
 func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
@@ -202,10 +181,6 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 	x.mu.Unlock()
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
-		if x.s.Chat != nil {
-			envelope += pageChatBudget
-
-		}
 		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {

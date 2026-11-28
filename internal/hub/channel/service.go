@@ -37,7 +37,6 @@ type Service struct {
 	changed   chan struct{}
 	waits     map[string]map[*activeWait]struct{}
 	bootID    string
-	slots     map[string]time.Time
 	started   time.Time
 }
 

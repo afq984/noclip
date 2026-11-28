@@ -13,8 +13,8 @@ Mockups are in `mockups/` (`chat*.html`, `agents-chat.html`, `approval-bash.html
 `components.css`.
 
 **Where chat lives: a first experiment.** §1 A2 specifies a **single scrollback with filters**
-(All · Chat · Log): the transcript is the spine, and chat elements sit at exact slots in it. It is
-the first experiment, not the final answer. The **separate Chat view** (§6.1) is the alternative to
+(All · Chat · Log). All merges a transcript with its conversation’s messages and uses exact slots
+where known. The **separate Chat view** (§6.1) is the alternative to
 try next; §6 also keeps the plain mixed layout. The filter's mockups are `chat-filter-*.html`;
 `chat.html`, `chat-question.html` and `chat-attach.html` show the All filter's content without the
 filter row.
@@ -35,7 +35,7 @@ filter row.
   state is visible without opening ⋯.
 
 **A2. One scrollback with a filter: All · Chat · Log (first experiment).**
-- **All** merges the transcript with the messages in the hub's owner chat history for this agent.
+- **All** merges one transcript with the messages the hub associates with that conversation.
   The transcript supplies the order of its own events and the slots for chat elements (A2b).
   With no readable transcript, All uses the Chat layout.
 - **Chat** pages the hub's owner chat history for this agent using `chat.history`. It includes
@@ -330,6 +330,8 @@ With chat off, the composer follows [design.md](design.md) and [Phone UX §5.1](
 | Read | "✓✓ Read 14:06" (`--text`) | — | none |
 | Not sent (refused) | "✕ Not sent" (danger) | the reason (danger) + **Retry** | none |
 | Not delivered (`agent_gone`) | "✕ Not delivered" | "‹name›'s pane closed before it read this." + **Copy text** | none |
+| Not delivered (`agent_restarted`) | "✕ Not delivered" (danger) | "‹name› restarted before reading this." + **Copy text** | none |
+| Cancelled | "Cancelled" | — | none |
 | Expired (24 h) | "Expired" | "Not read within 24 hours." + **Send again** | none |
 
 Cancel is offered only while the message is held or queued, never once the doorbell has rung.
@@ -373,7 +375,7 @@ when known and time placement between anchors otherwise.
 |---|---|
 | Chat off | not rendered; the transcript starts under the header |
 | All (default) | "All" 600 `--text` with the 2 px `--accent` underline; Send goes to chat |
-| Chat | "Chat" chosen; non-chat elements hidden; Show in context on each element; Send goes to chat |
+| Chat | "Chat" chosen; hub message history across the agent’s sessions; Show in context on messages with a known slot; Send goes to chat |
 | Log | "Log" chosen; raw calls; Send types into the terminal; an 18 px unread count after "Chat" when an agent message arrives |
 | Screen view | not rendered |
 | Loading the first page | the transcript's edge row "Loading chat…" with a 14 px spinner |
@@ -399,6 +401,9 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 - `replyTo?`, `awaitsReply`, `autoReply`.
 - `question?: ChatQuestion`.
 - `delivery: { state: "sending" | "held" | "queued" | "delivered" | "read" | "refused" | "failed" | "expired" | "cancelled"; rungAt?; readAt?; reason?: string; cancellable: boolean }`.
+- `conversation?` is the key the hub records for the message. A send or read slot supplies the
+  key when known. Other messages use the conversation current at storage, or the first one
+  observed afterwards.
 - The hub can record a send or read slot. In a loaded transcript a `ToolResult.channel.msgs`
   reference also locates a message at the associated call (A2b). All uses these anchors to place
   messages from the same hub history as Chat.
@@ -432,16 +437,17 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 - The doorbell and SessionStart notices get `notice.code = "channel"` so the UI can hide them in
   every filter.
 
-**Reply tag** (adds to the `text` event):
-- `reply?: { to: string[] }`: the owner messages this final text answers.
-- The hub sets it when the turn that read them ends without an explicit send/reply to the owner
-  after the read. It re-sends the existing event id with the tag, and the client restyles it in
-  place (A2c).
+**Automatic reply** (a stored message):
+- `autoReply` and `replyTo` identify a reply captured from the harness's final assistant output.
+- The hub stores the reply body and its slot when known. All replaces the text at a known slot
+  with the reply card (A2c).
 
 **Paging**
 - All and Log use transcript pages from the coordinator. All also reads the hub's
-  `chat.history` pages, in the background, to include chat from outside the loaded transcript.
-- Chat reads `chat.history` directly. Show in context uses the transcript key and event ID of a
+  `chat.history` pages. It fetches unread owner messages and their final delivery states first,
+  then pages back to the oldest loaded transcript time. Reaching the start of the transcript
+  loads the remaining messages of that conversation.
+- Chat and All share history pages. Chat can page across earlier conversations. Show in context uses the transcript key and event ID of a
   known slot to open the relevant transcript in All.
 - Log renders the transcript's raw events with A2b and A2c turned off.
 
@@ -611,7 +617,7 @@ and `tokens.css`.
 - **Placement** follows A2b. Pending owner cards render after the working row. Chat elements are
   never folded into a "3 steps" summary.
 - **The reply card** (`.chat--in.chat--reply`, test id `chat-reply`) is `.chat--in` with the head
-  "· reply" and the event's own text as `.prose`. In Log it renders as a plain `text` event.
+  "· reply" and the stored reply body as `.prose`. Log shows the original transcript text.
 - **Show in context** (Chat filter only): `.chat-head .ctx`, a quiet button 13 px 500, min-height
   44, `margin: -12px -8px -12px 0`, padding 0 8, after the time (4 px gap). It sits in the 20 px
   head without growing it. Test id `chat-context`.

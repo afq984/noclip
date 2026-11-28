@@ -10,7 +10,6 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -228,7 +227,7 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 			a.SettledAt = now
 		}
 	}
-	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = old.Chat, old.UnreadChat, old.ChatQuestion, old.ChatPending, old.ChatLine
+	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatLine = old.Chat, old.UnreadChat, old.ChatQuestion, old.ChatLine
 	a.Approvals, err = r.observeApprovalSettings(ctx, a)
 	if err != nil {
 		return err
@@ -268,8 +267,23 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 				return e
 			}
 		}
+		principal := "agent:" + a.M + "/" + a.Term
+		var key any
+		if a.Conv != nil {
+			key = a.Conv.Key
+		}
+		if _, e := c.ExecContext(ctx, `INSERT INTO chat_observed_conversations VALUES(?,?)
+			ON CONFLICT(principal) DO UPDATE SET conv_key=excluded.conv_key
+			WHERE conv_key IS NOT excluded.conv_key`, principal, key); e != nil {
+			return e
+		}
 		if a.Conv != nil {
 			_, e := c.ExecContext(ctx, `INSERT INTO sightings(machine,conv_key,kind,terminal,title,label,cwd,first_seen_at,last_seen_at,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(machine,conv_key) DO UPDATE SET terminal=excluded.terminal,title=excluded.title,label=excluded.label,cwd=excluded.cwd,last_seen_at=excluded.last_seen_at,settled_at=COALESCE(excluded.settled_at,sightings.settled_at),ended_at=NULL WHERE excluded.last_seen_at-sightings.last_seen_at>=60000 OR sightings.terminal<>excluded.terminal OR COALESCE(excluded.settled_at,0)>COALESCE(sightings.settled_at,0)`, a.M, a.Conv.Key, a.Kind, a.Term, clip(a.Title, 200), a.Label, a.Cwd, now, now, nullTime(a.SettledAt))
+			if e != nil {
+				return e
+			}
+			_, e = c.ExecContext(ctx, `UPDATE messages SET chat_conv=? WHERE version>0 AND chat_conv IS NULL
+				AND thread IN (SELECT id FROM threads WHERE owner_of=?)`, a.Conv.Key, principal)
 			return e
 		}
 		return nil
@@ -381,6 +395,9 @@ func (r *Registry) Gone(ctx context.Context, m, t string) error {
 			return e
 		}
 		if _, e := c.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", m, t); e != nil {
+			return e
+		}
+		if _, e := c.ExecContext(ctx, "DELETE FROM chat_observed_conversations WHERE principal=?", "agent:"+m+"/"+t); e != nil {
 			return e
 		}
 		return store.EndSightings(ctx, c, m, t, now)
@@ -705,7 +722,7 @@ func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-func (r *Registry) SetChat(m, t string, view hub.ChatView, unread int, question *hub.ChatQuestion, pending []string, firstLine string) {
+func (r *Registry) SetChat(m, t string, view hub.ChatView, unread int, question *hub.ChatQuestion, firstLine string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := key(m, t)
@@ -714,10 +731,10 @@ func (r *Registry) SetChat(m, t string, view hub.ChatView, unread int, question 
 		return
 	}
 	if a.Chat != nil && *a.Chat == view && a.UnreadChat == unread &&
-		equalChatQuestion(a.ChatQuestion, question) && slices.Equal(a.ChatPending, pending) && a.ChatLine == firstLine {
+		equalChatQuestion(a.ChatQuestion, question) && a.ChatLine == firstLine {
 		return
 	}
-	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = &view, unread, question, pending, firstLine
+	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatLine = &view, unread, question, firstLine
 	r.agents[k] = a
 	r.emitAgent(a, true)
 }

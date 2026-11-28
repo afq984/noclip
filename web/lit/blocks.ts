@@ -29,7 +29,11 @@ export function blocks(
   );
   return repeat(
     groupEvents(events, replaces),
-    (chunk) => chunk[0]!.id,
+    (chunk) => {
+      const id = chunk[0]!.id;
+      const cards = chat?.cards.get(id);
+      return cards?.length === 1 ? cards[0]! : id;
+    },
     (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);

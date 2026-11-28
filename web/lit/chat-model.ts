@@ -5,10 +5,11 @@ import type {
   ChatMessage,
   ChatRequest,
   ChatSlot,
+  ChatWindow,
 } from "../shared/chat.ts";
 import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
-import type { HubStore } from "./model.ts";
+import { transcriptRange, type HubStore } from "./model.ts";
 
 export function chatDeliveryHint(
   m: HubStore,
@@ -73,16 +74,19 @@ export class ChatModel {
   private requests = new Map<string, (reply?: RequestReply) => void>();
   private seenUpTo = new Map<string, string>();
   private histories = new Signal.State<
-    Record<string, { ids: string[]; more: boolean }>
+    Record<string, { before?: string; more: boolean; ready: boolean }>
   >({});
+  private historyRequests = new Map<string, Promise<boolean>>();
   private historyLoading = new Signal.State(new Set<string>());
-  private allHistory = new Map<
-    string,
-    { before?: string; more: boolean; loading: boolean }
-  >();
-  private allHistoryReadyState = new Signal.State(new Set<string>());
-  private streamed = new Set<string>();
-  private contextSlots = new Signal.State(new Map<string, ChatSlot>());
+  private tails = new Signal.State(new Map<string, Set<string>>());
+  private tailRequests = new Map<string, Promise<boolean>>();
+  private tailCursors = new Map<string, string>();
+  private completedWindows = new Map<string, Set<string>>();
+  private activeWindows = new Set<string>();
+  private generation = 0;
+  private contextSlots = new Signal.State(
+    new Map<string, ChatSlot & { machine: string }>(),
+  );
   private lastLink = "";
   private notices = new Signal.State<Record<string, string>>({});
   private switches = new Signal.State<
@@ -110,13 +114,22 @@ export class ChatModel {
     return this.rows.get();
   }
   get conversation() {
+    const key = this.host.key ?? "";
+    return this.agentRows.filter((row) => (row.conversation ?? "") === key);
+  }
+  get tailReady() {
+    return (
+      this.tails
+        .get()
+        .get(this.agentID)
+        ?.has(this.host.key ?? "") ?? false
+    );
+  }
+  private get agentRows() {
     const agent = this.agentID;
     return [...this.messages.values()]
       .filter((row) => row.peer.addr === agent)
       .sort(chatOrder);
-  }
-  get allHistoryReady() {
-    return this.allHistoryReadyState.get().has(this.agentID);
   }
   get on() {
     return this.host.agent?.chat?.state === "on";
@@ -138,29 +151,24 @@ export class ChatModel {
   }
   get history() {
     const page = this.histories.get()[this.agentID];
-    if (!page) return [];
-    const rows = this.messages;
-    const messages = new Map<string, ChatMessage>();
-    for (const id of page.ids) {
-      const row = rows.get(id);
-      if (row) messages.set(id, row);
-    }
-    const first = messages.values().next().value;
-    for (const id of this.streamed) {
-      const row = rows.get(id);
-      if (
-        row?.peer.addr === this.agentID &&
-        (!page.more || !first || chatOrder(first, row) <= 0)
-      )
-        messages.set(id, row);
-    }
-    return [...messages.values()].sort(chatOrder);
+    if (!page?.ready) return [];
+    const first = page.before && this.messages.get(page.before);
+    const tails = this.tails.get().get(this.agentID);
+    return this.agentRows.filter(
+      (row) =>
+        !page.more ||
+        !first ||
+        chatOrder(first, row) <= 0 ||
+        (row.dir === "out" &&
+          row.delivery.state !== "read" &&
+          tails?.has(row.conversation ?? "")),
+    );
   }
   get historyMore() {
     return this.histories.get()[this.agentID]?.more ?? false;
   }
   get historyReady() {
-    return !!this.histories.get()[this.agentID];
+    return this.histories.get()[this.agentID]?.ready ?? false;
   }
   get loadingHistory() {
     return this.historyLoading.get().has(this.agentID);
@@ -171,7 +179,7 @@ export class ChatModel {
   }
   get pendingCards() {
     return [
-      ...this.conversation.filter(
+      ...this.agentRows.filter(
         (row) =>
           row.dir === "out" &&
           !row.deleted &&
@@ -226,9 +234,14 @@ export class ChatModel {
     this.seenUpTo.clear();
     this.boundary.set(undefined);
     this.histories.set({});
-    this.allHistory.clear();
-    this.allHistoryReadyState.set(new Set());
-    this.streamed.clear();
+    this.generation++;
+    this.historyRequests.clear();
+    this.historyLoading.set(new Set());
+    this.tails.set(new Map());
+    this.tailRequests.clear();
+    this.tailCursors.clear();
+    this.completedWindows.clear();
+    this.activeWindows.clear();
     this.contextSlots.set(new Map());
     this.disconnect();
   }
@@ -287,7 +300,6 @@ export class ChatModel {
         this.device = m.device.id;
         return false;
       case "chat.msg":
-        this.streamed.add(m.msg.msg);
         this.put([m.msg], m.version);
         if (!m.re) this.boundary.set(Math.max(m.version, this.since ?? 0));
         return true;
@@ -378,18 +390,8 @@ export class ChatModel {
       )
         this.finishSwitch(key);
     }
-    if (!a || !this.host.online) return;
-    this.ensure([
-      ...(a.chatPending ?? []),
-      ...(a.chatQuestion ? [a.chatQuestion.msg] : []),
-    ]);
   }
   syncPage(page: Page) {
-    const ids = [
-      ...(page.chat?.map((m) => m.msg) ?? []),
-      ...(page.chatMissing ?? []),
-    ];
-    this.ensure(ids);
     const calls = new Map(
       page.events.flatMap((e) =>
         e.kind === "call" ? [[e.callId, e.id] as const] : [],
@@ -397,13 +399,16 @@ export class ChatModel {
     );
     const current = this.contextSlots.get();
     const next = new Map(
-      [...current].filter(([, slot]) => slot.key !== page.key),
+      [...current].filter(
+        ([, slot]) => slot.key !== page.key || slot.machine !== page.m,
+      ),
     );
     for (const e of page.events) {
       if (e.kind !== "result" || !e.channel) continue;
       const event = calls.get(e.callId) ?? e.id;
       for (const row of e.channel.msgs) {
-        if (row.owner) next.set(row.msg, { key: page.key, event });
+        if (row.owner)
+          next.set(row.msg, { key: page.key, event, machine: page.m });
       }
     }
     if (
@@ -411,22 +416,79 @@ export class ChatModel {
       [...next].some(
         ([id, slot]) =>
           current.get(id)?.event !== slot.event ||
-          current.get(id)?.key !== slot.key,
+          current.get(id)?.key !== slot.key ||
+          current.get(id)?.machine !== slot.machine,
       )
     )
       this.contextSlots.set(next);
   }
   contextSlot(row: ChatMessage) {
-    return this.contextSlots.get().get(row.msg) ?? row.slot;
+    const slot = this.contextSlots.get().get(row.msg);
+    const machine = row.peer.addr.slice(0, row.peer.addr.lastIndexOf("/"));
+    return slot?.key === row.conversation && slot?.machine === machine
+      ? slot
+      : row.slot;
   }
-  private fetchHistory(a: Agent, before?: string) {
+  private fetchHistory(
+    a: Agent,
+    options: Omit<
+      Extract<ChatRequest, { t: "chat.history" }>,
+      "t" | "id" | "m" | "term"
+    >,
+  ) {
     return this.request({
       t: "chat.history",
       id: this.host.id(),
       m: a.m,
       term: a.term,
-      ...(before ? { before } : {}),
+      ...options,
     });
+  }
+  private async fillTail(
+    a: Agent,
+    id: string,
+    conv: string,
+    generation: number,
+  ) {
+    const scope = JSON.stringify([id, conv]);
+    if (this.tails.get().get(id)?.has(conv)) return true;
+    const existing = this.tailRequests.get(scope);
+    if (existing) return existing;
+    const fetch = async () => {
+      const history = this.histories.get()[id];
+      let before = this.tailCursors.get(scope) ?? history?.before;
+      if (history?.more !== false) {
+        for (;;) {
+          const reply = await this.fetchHistory(a, {
+            tail: true,
+            conv,
+            ...(before ? { before } : {}),
+          });
+          if (generation !== this.generation || reply?.t !== "chat.page")
+            return false;
+          if (!reply.more) break;
+          const next = reply.msgs.at(-1)?.msg;
+          if (!next || before === next) return false;
+          this.tailCursors.set(scope, next);
+          if (this.agentID !== id || (this.host.key ?? "") !== conv)
+            return false;
+          before = next;
+        }
+      }
+      this.tailCursors.delete(scope);
+      const tails = new Map(this.tails.get());
+      tails.set(id, new Set([...(tails.get(id) ?? []), conv]));
+      this.tails.set(tails);
+      return true;
+    };
+    const request = fetch();
+    this.tailRequests.set(scope, request);
+    try {
+      return await request;
+    } finally {
+      if (this.tailRequests.get(scope) === request)
+        this.tailRequests.delete(scope);
+    }
   }
   async loadAllHistory() {
     const a = this.host.agent,
@@ -436,79 +498,148 @@ export class ChatModel {
       !this.host.online ||
       !this.host.authenticated ||
       !this.route ||
-      this.filter !== "all"
+      this.filter !== "all" ||
+      this.activeWindows.has(id)
     )
       return;
-    const scan = this.allHistory.get(id) ?? { more: true, loading: false };
-    if (!scan.more || scan.loading) return;
-    this.allHistory.set(id, scan);
-    scan.loading = true;
+    const conv = this.host.key ?? "";
+    const active = () =>
+      this.agentID === id &&
+      this.route &&
+      this.filter === "all" &&
+      (this.host.key ?? "") === conv;
+    const generation = this.generation;
+    this.activeWindows.add(id);
+    let retry = false;
     try {
-      while (
-        scan.more &&
-        this.host.online &&
-        this.route &&
-        this.filter === "all" &&
-        this.agentID === id
-      ) {
-        const reply = await this.fetchHistory(a, scan.before);
-        if (this.allHistory.get(id) !== scan) return;
-        if (reply?.t !== "chat.page") {
-          // A reconnect resumes at the last completed page.
-          if (this.host.online)
-            setTimeout(() => {
-              if (this.agentID === id) void this.loadAllHistory();
-            }, 1000);
+      if (!(await this.fillTail(a, id, conv, generation))) {
+        retry = true;
+        return;
+      }
+      while (active() && generation === this.generation && this.host.online) {
+        const page = this.host.page;
+        if (this.host.chatWithoutTranscript) {
+          if (!this.historyReady) retry = !(await this.loadHistory());
           return;
         }
-        const before = reply.msgs.at(-1)?.msg;
-        scan.more = reply.more && !!before && before !== scan.before;
-        if (before) scan.before = before;
-        if (!scan.more)
-          this.allHistoryReadyState.set(
-            new Set([...this.allHistoryReadyState.get(), id]),
+        if (!page) return;
+        const range = transcriptRange(page);
+        const dated = page.events.find((event) => event.ts)?.ts;
+        const since =
+          page.startTime ?? (dated === undefined ? NaN : Date.parse(dated));
+        const window: ChatWindow = {
+          conv,
+          start: range?.start ?? 0,
+          end: range?.end ?? 0,
+          fromStart: page.fromStart,
+          ...(Number.isFinite(since) ? { since } : {}),
+        };
+        const signature = JSON.stringify([
+          conv,
+          page.stream.gen,
+          window.start,
+          window.since,
+          window.fromStart,
+        ]);
+        const completed = this.completedWindows.get(id);
+        if (
+          this.histories.get()[id]?.more === false ||
+          completed?.has(signature)
+        ) {
+          const refs = page.events.flatMap((event) =>
+            event.kind === "result"
+              ? (event.channel?.msgs ?? [])
+                  .filter((row) => row.owner)
+                  .map((row) => row.msg)
+              : [],
           );
+          this.ensure(refs);
+          return;
+        }
+        if (!(await this.pageHistory(a, id, window, signature))) {
+          retry = true;
+          return;
+        }
       }
     } finally {
-      scan.loading = false;
+      if (generation === this.generation) this.activeWindows.delete(id);
+      if (retry || (!active() && this.agentID === id))
+        setTimeout(
+          () => {
+            if (this.agentID === id && this.generation === generation)
+              void this.loadAllHistory();
+          },
+          retry ? 1000 : 0,
+        );
     }
   }
-  async loadHistory(earlier = false) {
+  async loadHistory(earlier = false): Promise<boolean> {
     const a = this.host.agent,
       id = this.agentID;
     const current = this.histories.get()[id];
+    if (!a || !this.host.online || (earlier ? !current?.more : current?.ready))
+      return false;
+    const loaded = await this.pageHistory(a, id);
+    // An in-flight bounded request can finish without a first page for Chat.
     if (
-      !a ||
-      !this.host.online ||
-      this.historyLoading.get().has(id) ||
-      (earlier ? !current?.more : !!current)
+      loaded &&
+      !earlier &&
+      this.agentID === id &&
+      this.filter === "chat" &&
+      !this.historyReady
     )
-      return;
+      return this.pageHistory(a, id);
+    return loaded;
+  }
+  private pageHistory(
+    a: Agent,
+    id: string,
+    window?: ChatWindow,
+    signature?: string,
+  ): Promise<boolean> {
+    const active = this.historyRequests.get(id);
+    if (active) return active;
+    const generation = this.generation;
+    const page = this.histories.get()[id];
+    const before = page?.before;
+    const skipTails = [...(this.tails.get().get(id) ?? [])];
     this.historyLoading.set(new Set([...this.historyLoading.get(), id]));
-    const before = earlier ? current?.ids[0] : undefined;
-    const reply = await this.fetchHistory(a, before);
-    const loading = new Set(this.historyLoading.get());
-    loading.delete(id);
-    this.historyLoading.set(loading);
-    if (reply?.t === "chat.page") {
-      this.histories.set({
-        ...this.histories.get(),
-        [id]: {
-          ids: [
-            ...new Set([
-              ...reply.msgs.map((m) => m.msg).reverse(),
-              ...(current?.ids ?? []),
-            ]),
-          ],
-          more:
-            reply.more &&
-            reply.msgs.length > 0 &&
-            reply.msgs.at(-1)?.msg !== before,
-        },
+    const request = this.fetchHistory(a, {
+      ...(before ? { before } : {}),
+      ...(window ? { window } : {}),
+      ...(skipTails.length ? { skipTails } : {}),
+    })
+      .then((reply) => {
+        if (generation !== this.generation || reply?.t !== "chat.page")
+          return false;
+        const last = reply.msgs.at(-1)?.msg;
+        if (reply.more && !reply.bounded && (!last || last === before))
+          return false;
+        const cursor = last ?? before;
+        this.histories.set({
+          ...this.histories.get(),
+          [id]: {
+            ...(cursor ? { before: cursor } : {}),
+            more: reply.more,
+            ready: !!cursor || !reply.more,
+          },
+        });
+        if (signature && reply.bounded) {
+          const completed = this.completedWindows.get(id) ?? new Set<string>();
+          completed.add(signature);
+          this.completedWindows.set(id, completed);
+        }
+        return true;
+      })
+      .finally(() => {
+        if (this.historyRequests.get(id) !== request) return;
+        const loading = new Set(this.historyLoading.get());
+        loading.delete(id);
+        this.historyLoading.set(loading);
+        this.historyRequests.delete(id);
       });
-      return true;
-    }
-    return false;
+    this.historyRequests.set(id, request);
+    return request;
   }
   async setOn(on: boolean) {
     const a = this.host.agent,

@@ -26,7 +26,7 @@ func TestClaudeIdleWake(t *testing.T) {
 	s := newService()
 	check := func(agent hub.Agent, want bool) {
 		t.Helper()
-		view, _, _, _, _, err := s.AgentChat(t.Context(), agent)
+		view, _, _, _, err := s.AgentChat(t.Context(), agent)
 		if err != nil || view.IdleWake != want {
 			t.Fatalf("idleWake=%t, want %t, err=%v", view.IdleWake, want, err)
 		}
@@ -168,19 +168,18 @@ func TestExplicitOwnerSendSlot(t *testing.T) {
 	if err != nil || !duplicate.Dup || duplicate.Msg != sent.Msg {
 		t.Fatalf("duplicate: %+v, %v", duplicate, err)
 	}
-	principal := Principal(ref(agent))
-	rows, err := c.Slots(ctx, agent.M, principal, key, 100, 124, []string{sent.Msg}, nil)
+	rows, _, _, err := c.WindowHistory(ctx, ref(agent), HistoryWindow{Conversation: key, Start: 100, End: 124}, "", 0, nil)
 	if err != nil || len(rows) != 1 || rows[0].Slot == nil || *rows[0].Slot != first {
-		t.Fatalf("slot join: %+v, %v", rows, err)
+		t.Fatalf("slot window: %+v, %v", rows, err)
 	}
 	legacy, err := c.send(ctx, agent, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "legacy"}, nil, nil, nil, process)
 	if err != nil {
 		t.Fatal(err)
 	}
-	times := [2]int64{now.UnixMilli(), now.UnixMilli() + 1}
-	rows, err = c.Slots(ctx, agent.M, principal, key, 124, 200, nil, &times)
-	if err != nil || len(rows) != 1 || rows[0].Msg != legacy.Msg || rows[0].Slot != nil {
-		t.Fatalf("legacy join: %+v, %v", rows, err)
+	since := now.UnixMilli()
+	rows, _, _, err = c.WindowHistory(ctx, ref(agent), HistoryWindow{Conversation: key, Since: &since, Start: 124, End: 200}, "", 0, nil)
+	if err != nil || len(rows) != 2 || rows[0].Msg != legacy.Msg || rows[0].Slot != nil {
+		t.Fatalf("unplaced history: %+v, %v", rows, err)
 	}
 }
 
@@ -211,9 +210,9 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, _, _, pending, _, err := s.AgentChat(ctx, builder)
-	if err != nil || view.Unread != 1 || len(pending) != 1 {
-		t.Fatalf("unread before pull: %d, pending %d, %v", view.Unread, len(pending), err)
+	view, _, _, _, err := s.AgentChat(ctx, builder)
+	if err != nil || view.Unread != 1 {
+		t.Fatalf("unread before pull: %d, %v", view.Unread, err)
 	}
 
 	ordinary, err := c.Send(ctx, planner, agents, Send{CID: hub.ID("", 16), To: "builder", Body: "ephemeral message"})
@@ -227,9 +226,9 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if n, err := c.Ack(ctx, builder, out.Claim); err != nil || n != 2 {
 		t.Fatalf("ack: %d messages, %v", n, err)
 	}
-	view, _, _, pending, _, err = s.AgentChat(ctx, builder)
-	if err != nil || view.Unread != 0 || len(pending) != 1 {
-		t.Fatalf("read message should only count as pending: %d, pending %d, %v", view.Unread, len(pending), err)
+	view, _, _, _, err = s.AgentChat(ctx, builder)
+	if err != nil || view.Unread != 0 {
+		t.Fatalf("read message must leave the unread count: %d, %v", view.Unread, err)
 	}
 
 	var wiped bool
@@ -334,10 +333,6 @@ func TestChatHistoryKeepsUnplacedMessages(t *testing.T) {
 				}
 				*now = now.Add(11 * time.Minute)
 			}
-			_, _, _, pending, _, err := s.AgentChat(ctx, a)
-			if err != nil || len(s.PendingSlots(pending)) != 0 {
-				t.Fatalf("pending shortcut: %v, %v", pending, err)
-			}
 			rows, more, err := c.History(ctx, ref(a), "", "", 1)
 			if err != nil || len(rows) != 1 || more != (state == "auto-reply") {
 				t.Fatalf("history: %+v more=%t err=%v", rows, more, err)
@@ -363,6 +358,56 @@ func TestChatHistoryKeepsUnplacedMessages(t *testing.T) {
 				t.Fatalf("owner history: %+v", row)
 			}
 		})
+	}
+}
+
+func TestOwnerMessageConversationUsesRecordedReadSlot(t *testing.T) {
+	c, _, _, a, agents := fixture(t)
+	ctx := t.Context()
+	const old = "claude/00000000-0000-0000-0000-000000000001"
+	const current = "claude/00000000-0000-0000-0000-000000000002"
+	a.Conv = &hub.Conv{Key: old}
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(a), process, strings.TrimPrefix(old, "claude/")); err != nil {
+		t.Fatal(err)
+	}
+	const device = "dev_test"
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES(?,'Test',x'01',x'02',1,1)`, device); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	if err := s.SetChat(ctx, a, device, true); err != nil {
+		t.Fatal(err)
+	}
+	send := func(body string) Message {
+		t.Helper()
+		row, err := s.SendOwner(ctx, a, device, Send{CID: hub.ID("", 16), Body: body})
+		if err != nil || row.Conversation != old {
+			t.Fatalf("stored conversation: %+v, %v", row, err)
+		}
+		return row
+	}
+	cancelled, read := send("Cancel this"), send("Read this later")
+	if _, err := c.Cancel(ctx, cancelled.Msg); err != nil {
+		t.Fatal(err)
+	}
+	a.Conv = &hub.Conv{Key: current}
+	pulled, err := c.Pull(ctx, ref(a), Filter{Budget: InboxBudget})
+	if err != nil || len(pulled.Msgs) != 1 || pulled.Msgs[0].Msg != read.Msg {
+		t.Fatalf("pull: %+v, %v", pulled, err)
+	}
+	slot := &agentwire.LastText{Key: current, Event: "42:0"}
+	if n, err := c.ack(ctx, a, pulled.Claim, slot); err != nil || n != 1 {
+		t.Fatalf("read: %d, %v", n, err)
+	}
+	rows, more, err := c.HistoryTail(ctx, ref(a), old, "", 0)
+	if err != nil || more || len(rows) != 1 || rows[0].Msg != cancelled.Msg {
+		t.Fatalf("old tail: %+v, more=%t, %v", rows, more, err)
+	}
+	rows, more, err = c.History(ctx, ref(a), current, "", 0)
+	if err != nil || more || len(rows) != 1 || rows[0].Msg != read.Msg || rows[0].Conversation != current {
+		t.Fatalf("new history: %+v, more=%t, %v", rows, more, err)
 	}
 }
 
@@ -582,9 +627,9 @@ func TestAgyChatUnavailable(t *testing.T) {
 	ctx := t.Context()
 	for _, mode := range []string{"plain", "sandbox"} {
 		recipient.AgyMode = mode
-		view, unread, question, pending, _, err := s.AgentChat(ctx, recipient)
-		if err != nil || view.State != "unavailable" || view.Reason != "agy_chat" || view.IdleWake || unread != 0 || question != nil || len(pending) != 0 {
-			t.Fatal(view, unread, question, pending, err)
+		view, unread, question, _, err := s.AgentChat(ctx, recipient)
+		if err != nil || view.State != "unavailable" || view.Reason != "agy_chat" || view.IdleWake || unread != 0 || question != nil {
+			t.Fatal(view, unread, question, err)
 		}
 		var unavailable Unavailable
 		if err := s.SetChat(ctx, recipient, "dev_test", true); !errors.As(err, &unavailable) || unavailable.Reason != "agy_chat" {
