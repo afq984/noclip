@@ -445,10 +445,13 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 **Paging**
 - All and Log use transcript pages from the coordinator. All also reads the hub's
   `chat.history` pages. It fetches unread owner messages and their final delivery states first,
-  then pages back to the oldest loaded transcript time. Reaching the start of the transcript
-  loads the remaining messages of that conversation.
-- Chat and All share history pages. Chat can page across earlier conversations. Show in context uses the transcript key and event ID of a
-  known slot to open the relevant transcript in All.
+  then pages that conversation back to the oldest loaded transcript time. With an undated transcript
+  boundary it loads one history page and the transcript's referenced messages. Reaching the start of
+  the transcript loads the remaining messages of that conversation. With an unreadable transcript,
+  All offers earlier pages from that conversation.
+- Chat and All share cached messages. Chat starts with its own most recent page and can page across
+  earlier conversations. Show in context uses the transcript key and event ID of a known slot to
+  open the relevant transcript in All.
 - Log renders the transcript's raw events with A2b and A2c turned off.
 
 **Filter memory** (client, per device): `filter[agent] = "all" | "chat" | "log"` in the display

@@ -547,6 +547,7 @@ export class HubStore extends HubState {
           this.pages = new Map(this.pages).set(id, next);
           void this.storage.set(`page:${id}`, next);
           this.chat.syncPage(next);
+          if (id === this.draftKey) void this.chat.loadAllHistory();
         }
         break;
       }
@@ -704,7 +705,7 @@ export class HubStore extends HubState {
     this.chat.syncAgent();
     const m = this.machine;
     const chat = this.view === "transcript" && this.chat.filter === "chat";
-    const key = chat ? undefined : this.key;
+    const key = chat || this.agent?.transcript === false ? undefined : this.key;
     if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
       this.send({ t: "conv.close", m: this.opened.m, key: this.opened.key });
       this.opened = undefined;
@@ -1099,8 +1100,12 @@ export class HubStore extends HubState {
     });
   }
   earlier() {
-    if (this.chat.filter === "chat" || this.chatWithoutTranscript) {
+    if (this.chat.filter === "chat") {
       void this.chat.loadHistory(true);
+      return;
+    }
+    if (this.chatWithoutTranscript) {
+      void this.chat.loadAllEarlier();
       return;
     }
     const page = this.page;

@@ -174,12 +174,11 @@ func (c *Channel) Get(ctx context.Context, ids []string) ([]Message, error) {
 }
 
 func (c *Channel) History(ctx context.Context, a hub.AgentRef, conv, before string, limit int) ([]Message, bool, error) {
-	filter, args := "", []any{Principal(a)}
+	var scope *string
 	if conv != "" {
-		filter = " AND m.chat_conv=?"
-		args = append(args, conv)
+		scope = &conv
 	}
-	return c.historyPage(ctx, filter, args, before, limit)
+	return c.HistoryPage(ctx, a, scope, before, limit, nil)
 }
 
 type HistoryWindow struct {
@@ -196,21 +195,24 @@ func (c *Channel) HistoryTail(ctx context.Context, a hub.AgentRef, conv, before 
 	return c.historyPage(ctx, " AND m.chat_conv IS NULLIF(?,'') AND "+historyTail, []any{Principal(a), conv}, before, limit)
 }
 
-// WindowHistory advances the same newest-first cursor as Chat. Its lower
-// bound includes sends with a recent read or a recorded slot in the page.
+// WindowHistory pages one conversation. Its lower bound includes sends with a
+// recent read or a recorded slot in the transcript window.
 func (c *Channel) WindowHistory(ctx context.Context, a hub.AgentRef, w HistoryWindow, before string, limit int, skipTails []string) ([]Message, bool, bool, error) {
-	peer := Principal(a)
+	filter, args := historyFilter(Principal(a), &w.Conversation, skipTails)
+	if w.Since == nil && !w.FromStart {
+		rows, more, err := c.historyPage(ctx, filter, args, before, limit)
+		return rows, more, true, err
+	}
 	var lower sql.NullInt64
 	err := c.store.DB.QueryRowContext(ctx, `SELECT MIN(m.created_at)
 		FROM threads t JOIN messages m ON m.thread=t.id JOIN deliveries d ON d.msg=m.id
-		WHERE t.owner_of=? AND m.version>0 AND m.chat_conv IS NULLIF(?,'') AND NOT `+historyTail+`
+		WHERE t.owner_of=? AND m.version>0`+filter+`
 		AND (? OR m.created_at>=? OR (m.sender='owner' AND d.read_at>=?)
 			OR (m.slot_key=? AND CAST(substr(m.slot_event,1,instr(m.slot_event,':')-1) AS INTEGER) BETWEEN ? AND ?))`,
-		peer, w.Conversation, w.FromStart, w.Since, w.Since, w.Conversation, w.Start, w.End-1).Scan(&lower)
+		append(args, w.FromStart, w.Since, w.Since, w.Conversation, w.Start, w.End-1)...).Scan(&lower)
 	if err != nil {
 		return nil, false, false, err
 	}
-	filter, args := historyFilter(peer, skipTails)
 	rows, more, err := c.historyPage(ctx, filter+" AND m.created_at>=?", append(args, lower), before, limit)
 	if err != nil || more {
 		return rows, more, false, err
@@ -225,16 +227,22 @@ func (c *Channel) WindowHistory(ctx context.Context, a hub.AgentRef, w HistoryWi
 	return rows, more, true, err
 }
 
-func historyFilter(peer string, skipTails []string) (string, []any) {
-	if len(skipTails) == 0 {
-		return "", []any{peer}
+func historyFilter(peer string, conv *string, skipTails []string) (string, []any) {
+	filter, args := "", []any{peer}
+	if conv != nil {
+		filter = " AND m.chat_conv IS NULLIF(?,'')"
+		args = append(args, *conv)
 	}
-	skip, _ := json.Marshal(skipTails)
-	return " AND NOT (" + historyTail + " AND COALESCE(m.chat_conv,'') IN (SELECT value FROM json_each(?)))", []any{peer, string(skip)}
+	if len(skipTails) > 0 {
+		skip, _ := json.Marshal(skipTails)
+		filter += " AND NOT (" + historyTail + " AND COALESCE(m.chat_conv,'') IN (SELECT value FROM json_each(?)))"
+		args = append(args, string(skip))
+	}
+	return filter, args
 }
 
-func (c *Channel) HistorySkippingTails(ctx context.Context, a hub.AgentRef, before string, limit int, skipTails []string) ([]Message, bool, error) {
-	filter, args := historyFilter(Principal(a), skipTails)
+func (c *Channel) HistoryPage(ctx context.Context, a hub.AgentRef, conv *string, before string, limit int, skipTails []string) ([]Message, bool, error) {
+	filter, args := historyFilter(Principal(a), conv, skipTails)
 	return c.historyPage(ctx, filter, args, before, limit)
 }
 

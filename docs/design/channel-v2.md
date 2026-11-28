@@ -863,8 +863,9 @@ piped into `send -` may be absent from the transcript.
 
 **Chat history.** The Chat tab opens `chat.history` with the selected terminal's `m` and `term`,
 covering its owner thread across processes. It shows the returned messages oldest first. A change in
-known conversation inserts a “New conversation” divider. Agent messages use `sender_conv`, owner
-messages use `read_conv`, and auto-replies use their conversation. Messages without an association
+known conversation inserts a “New conversation” divider. The hub uses a recorded slot first, then
+`read_conv` or `sender_conv`, then the conversation observed for that process at send time. Unassigned
+messages can adopt the first conversation observed for the same process. Messages without an association
 stay in time order without adding a divider. New messages and changes use the versioned `chat.msg`
 stream. Pending sends and held cards use the same controls as in All.
 - **Start of chat:** the first history page determines the top edge. “Load earlier messages” is

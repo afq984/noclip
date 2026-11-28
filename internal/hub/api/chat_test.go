@@ -383,6 +383,53 @@ func TestChatHistoryWireTruncationAdvancesCursor(t *testing.T) {
 	}
 }
 
+func TestChatHistoryTailResumesAcrossWireFrames(t *testing.T) {
+	f := newAPI(t)
+	ctx := t.Context()
+	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.s.Store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO threads(id,created_by,created_at,owner_of) VALUES('tail','owner',1,'agent:local/t1')`)
+	body := strings.Repeat("a", 16<<10)
+	for i := 1; i <= 8; i++ {
+		key := "claude/session"
+		if i%2 == 0 {
+			key = "claude/other"
+		}
+		id := fmt.Sprintf("msg_%016d", i)
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,chat_conv)
+			VALUES(?,'tail',?,'owner','Owner',x'',?,x'',?,1,10,?)`, id, i, body, len(body), key)
+		exec(`INSERT INTO deliveries(msg,recipient,state) VALUES(?,'agent:local/t1','expired')`, id)
+	}
+	ws := connect(t, f, websocket.CompressionDisabled)
+	ws.SetReadLimit(64 << 10)
+	before := ""
+	want := [][]int64{{7, 5, 3}, {1}}
+	for i, seqs := range want {
+		send(t, ws, map[string]any{"t": "chat.history", "id": fmt.Sprint(i + 1), "m": "local", "term": "t1",
+			"tail": true, "conv": "claude/session", "before": before})
+		reply := until(t, ws, "chat.page")
+		rows := get[[]channel.Message](reply, "msgs")
+		if len(rows) != len(seqs) || get[bool](reply, "more") != (i+1 < len(want)) {
+			t.Fatalf("tail frame %d has %d rows and more=%s", i+1, len(rows), reply["more"])
+		}
+		for j, row := range rows {
+			if row.Seq != seqs[j] || row.Conversation != "claude/session" {
+				t.Fatalf("tail frame %d row %d: seq=%d conversation=%q", i+1, j+1, row.Seq, row.Conversation)
+			}
+			before = row.Msg
+		}
+	}
+}
+
 func TestChatHistoryYieldsToLiveTranscript(t *testing.T) {
 	f := newAPI(t)
 	c, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())

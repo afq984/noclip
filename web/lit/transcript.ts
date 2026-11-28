@@ -1,4 +1,4 @@
-import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
+import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import { chatBlock, chatTimeline, transcriptChats } from "./chat-view.ts";
 import "./age.ts";
 import { SignalWatcher } from "@lit-labs/signals";
@@ -692,29 +692,27 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       return html`<div class="col">
         <div class="chat-edge">${this.loadingChat()}</div>
       </div>`;
-    const rows = all ? m.chat.conversation : m.chat.history;
-    const listed = new Set(rows.map((row) => row.msg));
-    const pending = new Set(
-      m.chat.pendingCards
-        .filter(
-          (row) =>
-            !all ||
-            m.chat.localPending.includes(row) ||
-            row.conversation === m.key,
-        )
-        .map((row) => row.msg),
-    );
-    const unlisted = [...pending].filter((id) => !listed.has(id));
+    const atTail = (row: ChatMessage) =>
+      row.dir === "out" && row.delivery.state !== "read";
+    const rows = all
+      ? m.chat.conversation.filter((row) => !atTail(row))
+      : m.chat.history;
+    const unlisted = all
+      ? [...m.chat.conversation.filter(atTail), ...m.chat.localPending]
+      : m.chat.localPending;
+    const ready = all ? m.chat.allHistoryReady : m.chat.historyReady;
+    const loading = all ? m.chat.loadingAllHistory : m.chat.loadingHistory;
+    const more = all ? m.chat.allHistoryMore : m.chat.historyMore;
     let previousConv: string | undefined;
     return html`<div class="col">
       <div class="chat-edge">
         ${
-          !m.chat.historyReady && !(all && m.chat.tailReady && rows.length)
+          !ready
             ? this.loadingChat()
-            : m.chat.loadingHistory
+            : loading
               ? html`<span class="spinner" aria-hidden="true"></span>Loading
                   earlier messages…`
-              : m.chat.historyMore
+              : more
                 ? html`<button
                     class="btn btn-quiet"
                     @click=${() => m.earlier()}
@@ -735,11 +733,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             all || m.agent?.transcript === false
               ? undefined
               : m.chat.contextSlot(row);
-          return html`${divider ? html`<div class="chat-conversation-divider">New conversation</div>` : nothing}${chatBlock(row.msg, slot?.event ?? "", m, pending.has(row.msg), slot)}`;
+          return html`${divider ? html`<div class="chat-conversation-divider">New conversation</div>` : nothing}${chatBlock(row.msg, slot?.event ?? "", m, atTail(row), slot)}`;
         },
       )}
       ${all ? this.renderWorking() : nothing}
-      ${unlisted.length ? html`<div class="chat-pending" data-testid="chat-pending">${unlisted.map((id) => chatBlock(id, "", m, true))}</div>` : nothing}
+      ${unlisted.length ? html`<div class="chat-pending" data-testid="chat-pending">${unlisted.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
       ${m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m))}
       ${all ? inputNotice(m, "stop") : nothing}
     </div>`;
@@ -834,7 +832,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.elsewhere ? `Answered at the terminal · ${time(m.agent.answered.at)}` : html`${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}`}</span></div>` : nothing}
       ${this.renderWorking()}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
-      ${pending.length && (m.chat.tailReady || !m.online) ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${inputNotice(m, "stop")}
     </div>`;

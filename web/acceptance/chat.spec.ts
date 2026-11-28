@@ -220,6 +220,133 @@ test("All falls back to stored chat and keeps Stop when conv.open fails", async 
   );
 });
 
+test("Unreadable All pages only the selected conversation", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-unreadable-scoped");
+  const log = page.getByTestId("transcript");
+  await expect(
+    log.getByText("Newer message 65", { exact: true }),
+  ).toBeAttached();
+  const older = log.getByText("Automatic reply without a slot");
+  await expect(older).toHaveCount(0);
+  await log.getByRole("button", { name: "Load earlier messages" }).click();
+  await expect(older).toBeAttached();
+  await expect(
+    log.getByText("Unrelated conversation", { exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    log.getByRole("button", { name: "Load earlier messages" }),
+  ).toHaveCount(0);
+  const requests = await page.evaluate(
+    () => window.__mockHub!.inspect().historyRequests,
+  );
+  expect(requests.map(({ conv, before }) => [conv, !!before])).toEqual([
+    ["claude/builder", false],
+    ["claude/builder", false],
+    ["claude/builder", true],
+  ]);
+});
+
+test("An empty All page uses its live transcript references when they arrive", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-empty-live");
+  const log = page.getByTestId("transcript");
+  await expect(
+    log.getByText("Newer message 65", { exact: true }),
+  ).toBeAttached();
+  await expect(log.locator('[data-chat-msg="msg_unplaced"]')).toHaveCount(0);
+  const events: TranscriptEvent[] = [
+    {
+      id: "90:0",
+      kind: "call",
+      callId: "inbox",
+      tool: "exec",
+      name: "Bash",
+      title: "Read the inbox",
+    },
+    {
+      id: "100:0",
+      kind: "result",
+      callId: "inbox",
+      status: "ok",
+      lines: 1,
+      text: "Channel tool output",
+      channel: { msgs: [{ msg: "msg_unplaced", by: "owner", owner: true }] },
+    },
+  ];
+  await page.evaluate(
+    (events) => window.__mockHub!.appendChatEvents(events),
+    events,
+  );
+  await expect(log.locator('[data-chat-msg="msg_unplaced"]')).toHaveAttribute(
+    "data-event-id",
+    "90:0",
+  );
+  const windows = await page.evaluate(() =>
+    window.__mockHub!.inspect().historyRequests.filter(({ window }) => window),
+  );
+  expect(windows).toHaveLength(1);
+  expect(windows[0]!.window).toMatchObject({
+    conv: "claude/builder",
+    fromStart: false,
+  });
+  expect(windows[0]!.window?.since).toBeUndefined();
+});
+
+for (const scenario of ["chat", "chat-open-fails"]) {
+  test(`Pending chat stays below Working while history loads (${scenario})`, async ({
+    page,
+  }) => {
+    await page.goto(`/?mock=1&scenario=${scenario}`);
+    const row = page
+      .getByTestId("needs-you")
+      .getByTestId("agent-row")
+      .filter({ hasText: "builder" });
+    await expect(row).toBeVisible();
+    await page.evaluate(() => {
+      window.__mockHub!.holdPageReplies("chat.page", true);
+      window.__mockHub!.holdPageReplies("chat.msg", true);
+    });
+    await row.click();
+    const log = page.getByTestId("transcript");
+    const stop = log.getByTestId("stop");
+    const body = "A message while the tail loads";
+    await expect(stop).toBeVisible();
+    await page.getByTestId("composer-input").fill(body);
+    await page.getByTestId("composer-send").click();
+    const pending = log.getByTestId("chat-pending").getByText(body);
+    await expect(pending).toBeVisible();
+    await page.evaluate(() =>
+      window.__mockHub!.holdPageReplies("chat.msg", false),
+    );
+    await expect(
+      log
+        .getByTestId("chat-pending")
+        .locator('[data-delivery="queued"]')
+        .getByText(body),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        pending.evaluate((el) => {
+          const working = el
+            .closest('[data-testid="transcript"]')!
+            .querySelector('[data-testid="stop"]')!;
+          return !!(
+            working.compareDocumentPosition(el) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          );
+        }),
+      )
+      .toBe(true);
+    await page.evaluate(() =>
+      window.__mockHub!.holdPageReplies("chat.page", false),
+    );
+    await expect(pending).toHaveCount(1);
+  });
+}
+
 for (const interruption of ["retry", "reconnect", "agent switch"] as const) {
   test(`All resumes bounded history after ${interruption}`, async ({
     page,
@@ -571,7 +698,12 @@ const scrollFixture = async (
   more: boolean,
   slots?: "all" | "slotless" | "other",
 ) => {
-  await open(page);
+  if (more) {
+    await page.goto("/?mock=1&scenario=chat");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+  } else {
+    await open(page);
+  }
   const count = slots ? 100 : 32;
   const events: TranscriptEvent[] = Array.from({ length: count }, (_, i) => ({
     id: `${10 * (i + 1)}:0`,
@@ -592,6 +724,9 @@ const scrollFixture = async (
       awaitsReply: false,
       autoReply: false,
       delivery: { state: "read", cancellable: false },
+      ...(more && slots === "all" && i >= 10
+        ? { conversation: "claude/another" }
+        : {}),
       ...(slots && (i !== 14 || slots !== "slotless")
         ? {
             slot: {
@@ -606,10 +741,22 @@ const scrollFixture = async (
     }),
   );
   await page.evaluate(
-    ({ events, messages }) =>
-      window.__mockHub!.replayChatTranscript(events, messages),
-    { events, messages },
+    ({ events, messages, more }) =>
+      window.__mockHub!.replayChatTranscript(
+        events,
+        messages,
+        more
+          ? { start: 10, since: messages[48]!.createdAt, storedOnly: true }
+          : undefined,
+      ),
+    { events, messages, more },
   );
+  if (more)
+    await page
+      .getByTestId("agent-row")
+      .filter({ hasText: "builder" })
+      .first()
+      .click();
   const transcript = page.getByTestId("transcript");
   await expect(
     transcript.getByText(`Transcript fixture ${count}`),
@@ -668,7 +815,15 @@ for (const more of [false, true]) {
     expect(firstFrame.gap).toBeLessThanOrEqual(1);
     await expect(
       transcript.getByRole("button", { name: "Load earlier messages" }),
-    ).toHaveCount(0);
+    ).toHaveCount(more ? 1 : 0);
+    if (more) {
+      await expect(
+        transcript.getByText("History fixture 60", { exact: true }),
+      ).toBeAttached();
+      await expect(
+        transcript.getByText("History fixture 1", { exact: true }),
+      ).toHaveCount(0);
+    }
     await page.getByTestId("filter-all").click();
     await expect
       .poll(() =>
@@ -704,9 +859,25 @@ for (const more of [false, true]) {
     await placeCard(anchor, 34);
     const offset = await cardOffset(anchor);
     const msg = await anchor.getAttribute("data-chat-msg");
-    const initialRequests = await page.evaluate(
-      () => window.__mockHub!.inspect().historyRequests.length,
-    );
+    const ordinary = () =>
+      page.evaluate(() =>
+        window
+          .__mockHub!.inspect()
+          .historyRequests.filter(
+            (req) => !req.tail && !req.window && req.conv === undefined,
+          ),
+      );
+    expect(await ordinary()).toHaveLength(0);
+    if (more) {
+      const windows = await page.evaluate(() =>
+        window.__mockHub!.inspect().historyRequests.filter((req) => req.window),
+      );
+      expect(windows.at(-1)?.window).toMatchObject({
+        conv: "claude/builder",
+        fromStart: false,
+      });
+      await expect(card(20)).toHaveCount(0);
+    }
     if (more)
       await page.evaluate(() =>
         window.__mockHub!.holdPageReplies("chat.page", true),
@@ -743,11 +914,7 @@ for (const more of [false, true]) {
       "aria-pressed",
       "true",
     );
-    expect(
-      await page.evaluate(
-        () => window.__mockHub!.inspect().historyRequests.length,
-      ),
-    ).toBe(initialRequests);
+    await expect.poll(async () => (await ordinary()).length).toBe(1);
     if (more)
       await page.evaluate(() =>
         window.__mockHub!.holdPageReplies("chat.page", false),
@@ -756,6 +923,9 @@ for (const more of [false, true]) {
     expect(frame.msg).toBe(true);
     expect(frame.offset).not.toBeNull();
     expect(Math.abs(frame.offset! - offset)).toBeLessThanOrEqual(1);
+    expect((await ordinary()).map(({ before }) => !!before)).toEqual(
+      more ? [false, true] : [false],
+    );
   });
 }
 
@@ -1416,7 +1586,7 @@ test("Chat pages older history and shows the exact start edge", async ({
   const requests = await page.evaluate(() =>
     window
       .__mockHub!.inspect()
-      .historyRequests.filter((request) => !request.tail),
+      .historyRequests.filter((request) => !request.tail && !request.window),
   );
   expect(requests).toHaveLength(3);
   expect(requests.map(({ before }) => before)).toEqual([
@@ -1425,6 +1595,61 @@ test("Chat pages older history and shows the exact start edge", async ({
     "msg_bbbbbbbbbbbbbbbb",
   ]);
   expect(requests.every((request) => request.conv === undefined)).toBe(true);
+});
+
+test("Chat keeps its own contiguous pages after All loaded an old tail", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-retained");
+  const log = page.getByTestId("transcript");
+  const tail = log.locator('[data-chat-msg="msg_expired"]');
+  await expect(tail).toBeVisible();
+  await page.getByTestId("filter-chat").click();
+  await expect(log.getByTestId("chat-message")).toHaveCount(50);
+  await expect(tail).toHaveCount(0);
+  const row: ChatMessage = {
+    msg: "msg_expired",
+    thread: "thr_aaaaaaaaaaaaaaaa",
+    seq: 1,
+    dir: "out",
+    peer: { addr: "local/builder", label: "builder" },
+    createdAt: 1,
+    conversation: "claude/builder",
+    body: "Old tail after a live read",
+    attachments: [],
+    awaitsReply: false,
+    autoReply: false,
+    delivery: { state: "read", readAt: 50, cancellable: false },
+  };
+  await page.evaluate((old) => {
+    window.__mockHub!.appendChat(old);
+    window.__mockHub!.appendChat({
+      ...old,
+      msg: "msg_new_live",
+      seq: 100,
+      createdAt: 1_800_000_000_000,
+      body: "New live owner message",
+      delivery: { state: "queued", cancellable: true },
+    });
+  }, row);
+  const fresh = log.getByText("New live owner message");
+  await expect(fresh).toBeAttached();
+  await page.evaluate(
+    (old) =>
+      window.__mockHub!.appendChat({
+        ...old,
+        msg: "msg_new_live",
+        seq: 100,
+        createdAt: 1_800_000_000_000,
+        body: "New live owner message",
+      }),
+    row,
+  );
+  await expect(fresh).toBeAttached();
+  await expect(tail).toHaveCount(0);
+  await log.getByRole("button", { name: "Load earlier messages" }).click();
+  await expect(tail).toContainText("Old tail after a live read");
+  await expect(log.locator(".chat-edge")).toHaveText("Start of chat");
 });
 
 test("Chat appends live changes without transcript access and divides conversations", async ({

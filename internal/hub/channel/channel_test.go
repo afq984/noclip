@@ -1298,3 +1298,42 @@ func TestAgyRebindsNewConversationAtFirstHook(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowHistoryPacesUndatedAndScopedPages(t *testing.T) {
+	c, _, _, a, _ := fixture(t)
+	ctx := t.Context()
+	peer := Principal(ref(a))
+	put := func(id, conv, sender, state string, at int64) {
+		t.Helper()
+		if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO messages
+			(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,chat_conv)
+			VALUES(?,'fixture',?,?,?,x'','',x'',0,?,100,?)`, id, at, sender, "Fixture", at, conv); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.store.DB.ExecContext(ctx, "INSERT INTO deliveries(msg,recipient,state) VALUES(?, ?, ?)", id, peer, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.store.DB.ExecContext(ctx, "INSERT INTO threads(id,created_by,created_at,owner_of) VALUES('fixture',?,1,?)", peer, peer); err != nil {
+		t.Fatal(err)
+	}
+	const key = "claude/current"
+	put("old", key, peer, "read", 5)
+	put("unread", key, Owner, "queued", 8)
+	put("latest", key, peer, "read", 15)
+	put("foreign", "claude/other", peer, "read", 18)
+
+	check := func(w HistoryWindow, before string, skip []string, want string, wantMore bool) {
+		t.Helper()
+		rows, more, bounded, err := c.WindowHistory(ctx, ref(a), w, before, 1, skip)
+		if err != nil || len(rows) != 1 || rows[0].Msg != want || more != wantMore || !bounded {
+			t.Fatalf("window %+v before %q skip %v: rows=%+v more=%t bounded=%t %v", w, before, skip, rows, more, bounded, err)
+		}
+	}
+	check(HistoryWindow{Conversation: key}, "", []string{key}, "latest", true)
+	check(HistoryWindow{Conversation: key}, "latest", []string{key}, "old", false)
+	check(HistoryWindow{Conversation: key}, "latest", nil, "unread", true)
+	since := int64(10)
+	check(HistoryWindow{Conversation: key, Since: &since}, "", []string{key}, "latest", true)
+	check(HistoryWindow{Conversation: key, FromStart: true}, "latest", []string{key}, "old", false)
+}

@@ -129,10 +129,8 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 			rows, more, err = c.HistoryTail(ctx, ref, get[string](req, "conv"), before, limit)
 		case window != nil:
 			rows, more, bounded, err = c.WindowHistory(ctx, ref, *window, before, limit, skipTails)
-		case len(skipTails) > 0:
-			rows, more, err = c.HistorySkippingTails(ctx, ref, before, limit, skipTails)
 		default:
-			rows, more, err = c.History(ctx, ref, get[string](req, "conv"), before, limit)
+			rows, more, err = c.HistoryPage(ctx, ref, get[*string](req, "conv"), before, limit, skipTails)
 		}
 		if err == nil {
 			x.chatPage(id, rows, more, bounded, 3)

@@ -47,6 +47,14 @@ interface HeldChat {
 export const holdMillis = 30 * 60_000;
 
 type RequestReply = Extract<HubMessage, { re?: string }>;
+type HistoryReply = Extract<HubMessage, { t: "chat.page" }>;
+type HistoryRequest = Omit<
+  Extract<ChatRequest, { t: "chat.history" }>,
+  "t" | "id" | "m" | "term"
+>;
+type HistoryCursor = { before?: string; more: boolean; messages?: Set<string> };
+const historyScope = (id: string, conv?: string) =>
+  JSON.stringify(conv === undefined ? [id] : [id, conv]);
 function chatOrder(a: ChatMessage, b: ChatMessage) {
   return (
     a.createdAt - b.createdAt || (a.thread === b.thread ? a.seq - b.seq : 0)
@@ -73,10 +81,12 @@ export class ChatModel {
   private fetches = new Signal.State(new Set<string>());
   private requests = new Map<string, (reply?: RequestReply) => void>();
   private seenUpTo = new Map<string, string>();
-  private histories = new Signal.State<
-    Record<string, { before?: string; more: boolean; ready: boolean }>
-  >({});
-  private historyRequests = new Map<string, Promise<boolean>>();
+  private histories = new Signal.State<Record<string, HistoryCursor>>({});
+  private historyRequests = new Map<
+    string,
+    Promise<HistoryReply | undefined>
+  >();
+  private liveRows = new Set<string>();
   private historyLoading = new Signal.State(new Set<string>());
   private tails = new Signal.State(new Map<string, Set<string>>());
   private tailRequests = new Map<string, Promise<boolean>>();
@@ -149,29 +159,40 @@ export class ChatModel {
   get switching() {
     return this.switches.get()[this.agentID];
   }
+  private get chatScope() {
+    return historyScope(this.agentID);
+  }
+  private get allScope() {
+    return historyScope(this.agentID, this.host.key ?? "");
+  }
   get history() {
-    const page = this.histories.get()[this.agentID];
-    if (!page?.ready) return [];
+    const page = this.histories.get()[this.chatScope];
+    if (!page) return [];
     const first = page.before && this.messages.get(page.before);
-    const tails = this.tails.get().get(this.agentID);
     return this.agentRows.filter(
       (row) =>
-        !page.more ||
-        !first ||
-        chatOrder(first, row) <= 0 ||
-        (row.dir === "out" &&
-          row.delivery.state !== "read" &&
-          tails?.has(row.conversation ?? "")),
+        page.messages?.has(row.msg) ||
+        (this.liveRows.has(row.msg) &&
+          (!page.more || !first || chatOrder(first, row) <= 0)),
     );
   }
   get historyMore() {
-    return this.histories.get()[this.agentID]?.more ?? false;
+    return this.histories.get()[this.chatScope]?.more ?? false;
   }
   get historyReady() {
-    return this.histories.get()[this.agentID]?.ready ?? false;
+    return this.histories.get()[this.chatScope] !== undefined;
   }
   get loadingHistory() {
-    return this.historyLoading.get().has(this.agentID);
+    return this.historyLoading.get().has(this.chatScope);
+  }
+  get allHistoryMore() {
+    return this.histories.get()[this.allScope]?.more ?? false;
+  }
+  get allHistoryReady() {
+    return this.histories.get()[this.allScope] !== undefined;
+  }
+  get loadingAllHistory() {
+    return this.historyLoading.get().has(this.allScope);
   }
   get agentID() {
     const a = this.host.agent;
@@ -234,6 +255,7 @@ export class ChatModel {
     this.seenUpTo.clear();
     this.boundary.set(undefined);
     this.histories.set({});
+    this.liveRows.clear();
     this.generation++;
     this.historyRequests.clear();
     this.historyLoading.set(new Set());
@@ -300,6 +322,7 @@ export class ChatModel {
         this.device = m.device.id;
         return false;
       case "chat.msg":
+        this.liveRows.add(m.msg.msg);
         this.put([m.msg], m.version);
         if (!m.re) this.boundary.set(Math.max(m.version, this.since ?? 0));
         return true;
@@ -429,13 +452,7 @@ export class ChatModel {
       ? slot
       : row.slot;
   }
-  private fetchHistory(
-    a: Agent,
-    options: Omit<
-      Extract<ChatRequest, { t: "chat.history" }>,
-      "t" | "id" | "m" | "term"
-    >,
-  ) {
+  private fetchHistory(a: Agent, options: HistoryRequest) {
     return this.request({
       t: "chat.history",
       id: this.host.id(),
@@ -450,30 +467,26 @@ export class ChatModel {
     conv: string,
     generation: number,
   ) {
-    const scope = JSON.stringify([id, conv]);
+    const scope = historyScope(id, conv);
     if (this.tails.get().get(id)?.has(conv)) return true;
     const existing = this.tailRequests.get(scope);
     if (existing) return existing;
     const fetch = async () => {
-      const history = this.histories.get()[id];
-      let before = this.tailCursors.get(scope) ?? history?.before;
-      if (history?.more !== false) {
-        for (;;) {
-          const reply = await this.fetchHistory(a, {
-            tail: true,
-            conv,
-            ...(before ? { before } : {}),
-          });
-          if (generation !== this.generation || reply?.t !== "chat.page")
-            return false;
-          if (!reply.more) break;
-          const next = reply.msgs.at(-1)?.msg;
-          if (!next || before === next) return false;
-          this.tailCursors.set(scope, next);
-          if (this.agentID !== id || (this.host.key ?? "") !== conv)
-            return false;
-          before = next;
-        }
+      let before = this.tailCursors.get(scope);
+      for (;;) {
+        const reply = await this.fetchHistory(a, {
+          tail: true,
+          conv,
+          ...(before ? { before } : {}),
+        });
+        if (generation !== this.generation || reply?.t !== "chat.page")
+          return false;
+        if (!reply.more) break;
+        const next = reply.msgs.at(-1)?.msg;
+        if (!next || before === next) return false;
+        this.tailCursors.set(scope, next);
+        if (this.agentID !== id || (this.host.key ?? "") !== conv) return false;
+        before = next;
       }
       this.tailCursors.delete(scope);
       const tails = new Map(this.tails.get());
@@ -518,47 +531,61 @@ export class ChatModel {
       }
       while (active() && generation === this.generation && this.host.online) {
         const page = this.host.page;
+        const scope = historyScope(id, conv);
+        const history = this.histories.get()[scope];
         if (this.host.chatWithoutTranscript) {
-          if (!this.historyReady) retry = !(await this.loadHistory());
-          return;
+          if (history) return;
+          if (
+            !(await this.pageHistory(a, scope, { conv, skipTails: [conv] }))
+          ) {
+            retry = true;
+            return;
+          }
+          continue;
         }
         if (!page) return;
         const range = transcriptRange(page);
-        const dated = page.events.find((event) => event.ts)?.ts;
-        const since =
-          page.startTime ?? (dated === undefined ? NaN : Date.parse(dated));
         const window: ChatWindow = {
           conv,
           start: range?.start ?? 0,
           end: range?.end ?? 0,
           fromStart: page.fromStart,
-          ...(Number.isFinite(since) ? { since } : {}),
+          ...(page.startTime !== undefined ? { since: page.startTime } : {}),
         };
         const signature = JSON.stringify([
-          conv,
           page.stream.gen,
           window.start,
           window.since,
           window.fromStart,
         ]);
-        const completed = this.completedWindows.get(id);
-        if (
-          this.histories.get()[id]?.more === false ||
-          completed?.has(signature)
-        ) {
-          const refs = page.events.flatMap((event) =>
-            event.kind === "result"
-              ? (event.channel?.msgs ?? [])
-                  .filter((row) => row.owner)
-                  .map((row) => row.msg)
-              : [],
+        const completed = this.completedWindows.get(scope);
+        if (history?.more === false || completed?.has(signature)) {
+          this.ensure(
+            page.events.flatMap((event) =>
+              event.kind === "result"
+                ? (event.channel?.msgs ?? [])
+                    .filter((row) => row.owner)
+                    .map((row) => row.msg)
+                : [],
+            ),
           );
-          this.ensure(refs);
           return;
         }
-        if (!(await this.pageHistory(a, id, window, signature))) {
+        const reply = await this.pageHistory(a, scope, {
+          window,
+          skipTails: [conv],
+        });
+        if (!reply) {
           retry = true;
           return;
+        }
+        if (
+          reply.bounded ||
+          (!window.fromStart && window.since === undefined)
+        ) {
+          const done = completed ?? new Set<string>();
+          done.add(signature);
+          this.completedWindows.set(scope, done);
         }
       }
     } finally {
@@ -574,71 +601,70 @@ export class ChatModel {
     }
   }
   async loadHistory(earlier = false): Promise<boolean> {
-    const a = this.host.agent,
-      id = this.agentID;
-    const current = this.histories.get()[id];
-    if (!a || !this.host.online || (earlier ? !current?.more : current?.ready))
-      return false;
-    const loaded = await this.pageHistory(a, id);
-    // An in-flight bounded request can finish without a first page for Chat.
+    const a = this.host.agent;
     if (
-      loaded &&
-      !earlier &&
-      this.agentID === id &&
-      this.filter === "chat" &&
-      !this.historyReady
+      !a ||
+      !this.host.online ||
+      (earlier ? !this.historyMore : this.historyReady)
     )
-      return this.pageHistory(a, id);
-    return loaded;
+      return false;
+    return !!(await this.pageHistory(a, this.chatScope, {}, true));
+  }
+  async loadAllEarlier(): Promise<boolean> {
+    const a = this.host.agent;
+    const conv = this.host.key ?? "";
+    if (!a || !this.host.online || !this.allHistoryMore) return false;
+    return !!(await this.pageHistory(a, this.allScope, {
+      conv,
+      skipTails: [conv],
+    }));
   }
   private pageHistory(
     a: Agent,
-    id: string,
-    window?: ChatWindow,
-    signature?: string,
-  ): Promise<boolean> {
-    const active = this.historyRequests.get(id);
+    scope: string,
+    options: HistoryRequest,
+    chat = false,
+  ): Promise<HistoryReply | undefined> {
+    const active = this.historyRequests.get(scope);
     if (active) return active;
     const generation = this.generation;
-    const page = this.histories.get()[id];
+    const page = this.histories.get()[scope];
     const before = page?.before;
-    const skipTails = [...(this.tails.get().get(id) ?? [])];
-    this.historyLoading.set(new Set([...this.historyLoading.get(), id]));
+    this.historyLoading.set(new Set([...this.historyLoading.get(), scope]));
     const request = this.fetchHistory(a, {
+      ...options,
       ...(before ? { before } : {}),
-      ...(window ? { window } : {}),
-      ...(skipTails.length ? { skipTails } : {}),
     })
       .then((reply) => {
-        if (generation !== this.generation || reply?.t !== "chat.page")
-          return false;
+        if (generation !== this.generation || reply?.t !== "chat.page") return;
         const last = reply.msgs.at(-1)?.msg;
-        if (reply.more && !reply.bounded && (!last || last === before))
-          return false;
+        if (reply.more && !reply.bounded && (!last || last === before)) return;
         const cursor = last ?? before;
         this.histories.set({
           ...this.histories.get(),
-          [id]: {
+          [scope]: {
             ...(cursor ? { before: cursor } : {}),
             more: reply.more,
-            ready: !!cursor || !reply.more,
+            ...(chat
+              ? {
+                  messages: new Set([
+                    ...(page?.messages ?? []),
+                    ...reply.msgs.map((row) => row.msg),
+                  ]),
+                }
+              : {}),
           },
         });
-        if (signature && reply.bounded) {
-          const completed = this.completedWindows.get(id) ?? new Set<string>();
-          completed.add(signature);
-          this.completedWindows.set(id, completed);
-        }
-        return true;
+        return reply;
       })
       .finally(() => {
-        if (this.historyRequests.get(id) !== request) return;
+        if (this.historyRequests.get(scope) !== request) return;
         const loading = new Set(this.historyLoading.get());
-        loading.delete(id);
+        loading.delete(scope);
         this.historyLoading.set(loading);
-        this.historyRequests.delete(id);
+        this.historyRequests.delete(scope);
       });
-    this.historyRequests.set(id, request);
+    this.historyRequests.set(scope, request);
     return request;
   }
   async setOn(on: boolean) {
