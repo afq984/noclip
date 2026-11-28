@@ -395,6 +395,20 @@
       "term": "worker-working"
     }
   ],
+  "approvalDefaults": [
+    {
+      "kind": "claude",
+      "name": "Claude",
+      "hold": false,
+      "holdShowsDialog": true
+    },
+    {
+      "kind": "codex",
+      "name": "Codex",
+      "hold": false,
+      "holdShowsDialog": false
+    }
+  ],
   "epoch": "e_fixture",
   "machines": [
     {

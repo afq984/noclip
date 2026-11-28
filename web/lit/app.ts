@@ -632,7 +632,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       }
     </section>`;
   }
-  private async setHold() {
+  private async setHold(clear = false) {
     const model = this.hub;
     const agent = model.agent;
     if (
@@ -650,7 +650,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       id: model.id(),
       m: agent.m,
       term: agent.term,
-      hold: !agent.approvals?.hold,
+      hold: clear ? null : !agent.approvals?.hold,
     });
     if (model.entryVersion !== entryVersion) return;
     this.holdBusy = false;
@@ -735,24 +735,36 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${
                   m.agent?.capabilities?.hold
                     ? html`<button
-                        type="button"
-                        class="switch-row"
-                        role="switch"
-                        data-testid="hold-switch"
-                        aria-checked=${!!m.agent.approvals?.hold}
-                        aria-busy=${this.holdBusy}
-                        aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
-                        @click=${() => void this.setHold()}
-                      >
-                        <span class="label">Hold approvals for noclip</span
-                        ><span class="switch" aria-hidden="true"></span>
-                        <span class="explain"
-                          >${m.agent.name}’s command approvals wait up to 10
-                          minutes for your
-                          devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}</span
+                          type="button"
+                          class="switch-row"
+                          role="switch"
+                          data-testid="hold-switch"
+                          aria-checked=${!!m.agent.approvals?.hold}
+                          aria-busy=${this.holdBusy}
+                          aria-disabled=${!m.online || m.agent.stale || this.holdBusy}
+                          @click=${() => void this.setHold()}
                         >
-                        ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}
-                      </button>`
+                          <span class="label">Hold approvals for noclip</span
+                          ><span class="switch" aria-hidden="true"></span>
+                          <span class="explain"
+                            >${m.agent.name}’s command approvals wait up to 10
+                            minutes for your
+                            devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}${m.agent.approvals?.overridden ? html`<br />Overrides the ${m.agent.harnessName ?? "agent"} default (${m.agent.approvals.defaultHold ? "on" : "off"}).` : nothing}</span
+                          >
+                          ${this.holdFailed ? html`<span class="switch-status switch-status--danger" role="status">Failed</span>` : nothing}</button
+                        >${
+                          m.agent.approvals?.overridden
+                            ? html`<button
+                                type="button"
+                                class="btn btn-quiet"
+                                data-testid="hold-default"
+                                ?disabled=${!m.online || m.agent.stale || this.holdBusy}
+                                @click=${() => void this.setHold(true)}
+                              >
+                                Use the default
+                              </button>`
+                            : nothing
+                        }`
                     : nothing
                 }
                 ${

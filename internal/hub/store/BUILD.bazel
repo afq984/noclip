@@ -11,6 +11,7 @@ go_library(
         "migrations/0005_exact_asks.sql",
         "migrations/0006_chat.sql",
         "migrations/0007_sighting_indexes.sql",
+        "migrations/0008_approval_defaults.sql",
         "schema.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",

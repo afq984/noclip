@@ -87,19 +87,6 @@ func detailSize(d AskDetail) int {
 	return len(b)
 }
 
-func (r *Registry) SetApprovalHold(m, term string, hold bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	k := key(m, term)
-	a, ok := r.agents[k]
-	if !ok || a.Approvals.Hold == hold {
-		return
-	}
-	a.Approvals.Hold = hold
-	r.agents[k] = a
-	r.publish(Delta{Upsert: []hub.Agent{a}})
-}
-
 func (r *Registry) OpenExact(ctx context.Context, ref hub.AgentRef, open agentwire.AskOpen, until time.Time) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

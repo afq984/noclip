@@ -10,7 +10,15 @@ import (
 
 type ApprovalService interface {
 	Release(string) error
-	Set(context.Context, hub.AgentRef, string, bool) error
+	Set(context.Context, hub.AgentRef, string, *bool) error
+	SetDefault(context.Context, string, bool) error
+}
+
+func (x *connection) approvalsUnavailable(id, reason string) {
+	x.reply(id, map[string]any{
+		"t": "err", "code": "approvals_unavailable",
+		"detail": map[string]string{"reason": reason},
+	}, 0)
 }
 
 func (x *connection) asks(id, operation, m, term string, req map[string]json.RawMessage) {
@@ -42,7 +50,7 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 		x.reply(id, map[string]string{"t": "ok"}, 0)
 	case "approvals.set":
 		var hold *bool
-		if m == "" || term == "" || json.Unmarshal(req["hold"], &hold) != nil || hold == nil {
+		if m == "" || term == "" || json.Unmarshal(req["hold"], &hold) != nil {
 			x.err(id, "bad_request")
 			return
 		}
@@ -52,17 +60,35 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 			return
 		}
 		if !a.Capabilities.Hold {
-			x.reply(id, map[string]any{
-				"t": "err", "code": "approvals_unavailable",
-				"detail": map[string]string{"reason": hub.HarnessFor(a.Kind).HoldUnavailable},
-			}, 0)
+			x.approvalsUnavailable(id, hub.HarnessFor(a.Kind).HoldUnavailable)
 			return
 		}
 		if x.s.Approvals == nil {
 			x.err(id, "not_found")
 			return
 		}
-		if err := x.s.Approvals.Set(x.ctx, hub.AgentRef{M: m, Term: term}, x.device, *hold); err != nil {
+		if err := x.s.Approvals.Set(x.ctx, hub.AgentRef{M: m, Term: term}, x.device, hold); err != nil {
+			x.err(id, publicError(err))
+			return
+		}
+		x.reply(id, map[string]string{"t": "ok"}, 0)
+	case "approvals.default.set":
+		kind := get[string](req, "kind")
+		var hold *bool
+		if kind == "" || json.Unmarshal(req["hold"], &hold) != nil || hold == nil {
+			x.err(id, "bad_request")
+			return
+		}
+		harness := hub.HarnessFor(kind)
+		if !harness.Caps.Hold {
+			x.approvalsUnavailable(id, harness.HoldUnavailable)
+			return
+		}
+		if x.s.Approvals == nil {
+			x.err(id, "not_found")
+			return
+		}
+		if err := x.s.Approvals.SetDefault(x.ctx, kind, *hold); err != nil {
 			x.err(id, publicError(err))
 			return
 		}

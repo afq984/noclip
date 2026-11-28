@@ -180,7 +180,11 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 	}
 	if _, err := old.Exec(`PRAGMA user_version=5;
 		INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at,source,input_sha)
-		VALUES('dialog','local','builder',1,'hash','permission',1,'hook',x'0102')`); err != nil {
+		VALUES('dialog','local','builder',1,'hash','permission',1,'hook',x'0102');
+		INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('phone','Phone',X'00',X'00',1,1);
+		INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
+		VALUES('local','builder','boot',30,40,'phone',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -197,10 +201,17 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
 		t.Fatalf("user_version %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("chat switch rows %d: %v", count, err)
+	}
+	var hold bool
+	if err := s.DB.QueryRow("SELECT hold FROM approval_holds WHERE terminal='builder'").Scan(&hold); err != nil || !hold {
+		t.Fatalf("existing process override lost on upgrade: %t, %v", hold, err)
+	}
+	if err := s.DB.QueryRow("SELECT count(*) FROM approval_defaults").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("approvals should default to off after upgrade: %d, %v", count, err)
 	}
 }

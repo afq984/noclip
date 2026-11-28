@@ -944,7 +944,8 @@ func TestHeadlessHookObservesDespitePersistedHold(t *testing.T) {
 	if _, err := c.store.DB.Exec("INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES(?,?,X'00',X'00',1,1)", "device", "Phone"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.store.DB.Exec("INSERT INTO approval_holds VALUES(?,?,?,?,?,?,?)", a.M, a.Term, "boot", 2, 3, "device", 1); err != nil {
+	if _, err := c.store.DB.Exec(`INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
+		VALUES(?,?,?,?,?,?,?)`, a.M, a.Term, "boot", 2, 3, "device", 1); err != nil {
 		t.Fatal(err)
 	}
 	s := NewService(c, func() []hub.Agent { return agents }, false)

@@ -237,7 +237,7 @@ same request as a card. noclip answers it in one of two ways:
 
 On some harnesses, a held tool approval hides its dialog from the terminal until the hold ends, and the terminal must
 keep working (B1-TUI). So tool approvals hold only when Hold is on: for a whole harness as its default, or for one
-agent, which overrides the default (not yet: per agent only today). A question's dialog stays live during a hold, so
+agent, which overrides the default. A question's dialog stays live during a hold, so
 questions hold wherever the harness has a hook for them, which today is Claude Code only. Antigravity holds nothing yet.
 When a hold ends without an answer from noclip, for example on a timeout, the dialog goes back to the terminal and to
 its card.

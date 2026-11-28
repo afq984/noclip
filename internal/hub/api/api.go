@@ -403,7 +403,7 @@ func publicError(e error) string {
 	if e == nil {
 		return ""
 	}
-	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required"} {
+	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required", "approvals_unavailable"} {
 		if e.Error() == s {
 			return s
 		}
@@ -482,7 +482,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 		x.reply(id, map[string]any{"t": "ok"}, 0)
-	case "ask.fetch", "ask.release", "approvals.set":
+	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
 		x.asks(id, t, m, term, req)
 	case "send":
 		if !x.limit(false) {

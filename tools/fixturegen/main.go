@@ -207,7 +207,7 @@ func generate(write func(string, any)) {
 		}
 		agents = append(agents, a)
 	}
-	write("agents", map[string]any{"t": "agents.snapshot", "epoch": "e_fixture", "v": 1, "machines": machines, "agents": agents})
+	write("agents", map[string]any{"t": "agents.snapshot", "epoch": "e_fixture", "v": 1, "machines": machines, "agents": agents, "approvalDefaults": hub.ApprovalDefaults(nil)})
 	screens := []any{}
 	for i, a := range []map[string]any{permission, question, approval} {
 		term := []string{"permission", "question", "approval"}[i]

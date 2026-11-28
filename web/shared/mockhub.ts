@@ -2,6 +2,7 @@ import { chatFixture, chatMeta } from "./mock-chat.ts";
 import type { ChatMessage } from "./chat.ts";
 import type {
   Agent,
+  ApprovalDefault,
   Ask,
   ClientMessage,
   Frame,
@@ -88,6 +89,7 @@ export class MockHub {
   private chatCids = new Map<string, string>();
   private clock = 1794016800000;
   private agents: Agent[];
+  private approvalDefaults: ApprovalDefault[];
   private journal: Extract<HubMessage, { t: "agents.delta" }>[] = [];
   private sends = new Map<string, RecordSend>();
   private clients = new Set<MockTransport>();
@@ -140,6 +142,7 @@ export class MockHub {
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
     this.agents = clone(fixtures.agents.agents);
+    this.approvalDefaults = clone(fixtures.agents.approvalDefaults ?? []);
     // Conversations are identified by (machine, stream), even when fixtures reuse a key.
     this.pages = new Map(
       fixtures.agents.machines.flatMap((machine) =>
@@ -355,14 +358,17 @@ export class MockHub {
   }
   private delta(a: Agent, machines?: Extract<HubMessage, { t: "agents.delta" }>["machines"]) {
     a.asOf = this.clock;
-    const d: Extract<HubMessage, { t: "agents.delta" }> = {
+    this.agentDelta({ upsert: [a], ...(machines ? { machines } : {}) });
+  }
+  private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
+    "upsert" | "machines" | "approvalDefaults">) {
+    const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
       t: "agents.delta",
       epoch: this.epoch,
       v: ++this.version,
-      upsert: [clone(a)],
       remove: [],
-      ...(machines ? { machines: clone(machines) } : {}),
-    };
+      ...changes,
+    });
     this.journal.push(d);
     if (this.journal.length > 1024) this.journal.shift();
     for (const c of this.clients) if (c.resumed) this.emit(c, d);
@@ -576,10 +582,26 @@ export class MockHub {
     switch (q.t) {
       case "approvals.set": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (!a) { err("not_found"); break; }
+        if (!a || a.stale) { err("not_found"); break; }
         if (!a.capabilities?.hold) { err("approvals_unavailable"); break; }
-        a.approvals = { hold: q.hold };
+        const defaultHold = this.approvalDefaults.find((d) => d.kind === a.kind)?.hold ?? false;
+        a.approvals = { hold: q.hold ?? defaultHold, defaultHold, overridden: q.hold !== null };
         this.delta(a);
+        this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "approvals.default.set": {
+        const approval = this.approvalDefaults.find((d) => d.kind === q.kind);
+        if (!approval) { err("approvals_unavailable"); break; }
+        approval.hold = q.hold;
+        const changed = this.agents.filter((a) => a.kind === q.kind && a.capabilities?.hold);
+        for (const a of changed) {
+          const overridden = a.approvals?.overridden ?? false;
+          a.approvals = {
+            defaultHold: q.hold, overridden, hold: overridden ? !!a.approvals?.hold : q.hold,
+          };
+        }
+        this.agentDelta({ upsert: changed, approvalDefaults: this.approvalDefaults });
         this.emit(c, { t: "ok", re: q.id });
         break;
       }
@@ -628,6 +650,7 @@ export class MockHub {
             v: this.version,
             machines: clone(this.fixtures.agents.machines),
             agents: this.agents,
+            approvalDefaults: this.approvalDefaults,
           });
         const version = q.chat?.since ?? this.chatVersion;
         if (this.chatVersion || q.chat) this.emit(c, { t: "chat.ready", since: version });

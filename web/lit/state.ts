@@ -1,6 +1,7 @@
 import { Signal } from "signal-polyfill";
 import type {
   Agent,
+  ApprovalDefault,
   Device,
   Diff,
   Frame,
@@ -33,6 +34,13 @@ export class HubState {
   }
   set agents(value: Agent[]) {
     this._agents.set(value);
+  }
+  private _approvalDefaults = new Signal.State<ApprovalDefault[]>([]);
+  get approvalDefaults() {
+    return this._approvalDefaults.get();
+  }
+  set approvalDefaults(value: ApprovalDefault[]) {
+    this._approvalDefaults.set(value);
   }
   private _machines = new Signal.State<Machine[]>([]);
   get machines() {

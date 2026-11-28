@@ -151,7 +151,7 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	const latest = 7
+	const latest = 8
 	if v > latest {
 		return errors.New("database schema is newer than this hub")
 	}
@@ -180,6 +180,7 @@ func (s *Store) migrate() error {
 				5: "migrations/0005_exact_asks.sql",
 				6: "migrations/0006_chat.sql",
 				7: "migrations/0007_sighting_indexes.sql",
+				8: "migrations/0008_approval_defaults.sql",
 			}[next]
 			b, err := schema.ReadFile(name)
 			if err != nil {

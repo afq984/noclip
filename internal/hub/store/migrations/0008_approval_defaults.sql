@@ -1,0 +1,4 @@
+ALTER TABLE approval_holds ADD COLUMN hold INTEGER NOT NULL DEFAULT 1 CHECK (hold IN (0, 1));
+CREATE TABLE approval_defaults (
+  harness TEXT PRIMARY KEY
+) WITHOUT ROWID;

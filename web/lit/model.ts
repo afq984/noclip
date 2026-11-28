@@ -6,6 +6,7 @@ import { ChatModel } from "./chat-model.ts";
 import { HubState } from "./state.ts";
 import type {
   Agent,
+  ApprovalDefault,
   Ask,
   AskAnswer,
   ClientMessage,
@@ -304,7 +305,11 @@ export class HubStore extends HubState {
       this.storage.get<Record<string, number>>("read"),
       this.storage.get<Record<string, boolean>>("folded"),
       this.storage.get<boolean>("thinkingHidden"),
-      this.storage.get<{ agents: Agent[]; machines: Machine[] }>("agents"),
+      this.storage.get<{
+        agents: Agent[];
+        machines: Machine[];
+        approvalDefaults?: ApprovalDefault[];
+      }>("agents"),
     ]);
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
     this.pending = (pending ?? []).filter(
@@ -318,6 +323,7 @@ export class HubStore extends HubState {
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
+      this.approvalDefaults = cached.approvalDefaults ?? [];
     }
     if (this.machine && this.key) {
       const page = await this.storage.get<Page>(`page:${this.draftKey}`);
@@ -400,6 +406,7 @@ export class HubStore extends HubState {
         this.agents = m.agents;
         this.reconcileInputStatus();
         this.machines = m.machines;
+        this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
         this.ready = true;
@@ -408,7 +415,11 @@ export class HubStore extends HubState {
         this.chat.syncAgent();
         this.chat.agentsSnapshot();
         void this.storage
-          .set("agents", { agents: this.agents, machines: this.machines })
+          .set("agents", {
+            agents: this.agents,
+            machines: this.machines,
+            approvalDefaults: this.approvalDefaults,
+          })
           .then(() => {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
           });
@@ -427,6 +438,7 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
+        if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (this.key !== previousKey || this.chat.filter !== previousFilter)
           this.openRoute();
         this.chat.openFromLink();
@@ -436,7 +448,11 @@ export class HubStore extends HubState {
         this.push.reconcile(this.agents);
         void this.flush();
         void this.storage
-          .set("agents", { agents: this.agents, machines: this.machines })
+          .set("agents", {
+            agents: this.agents,
+            machines: this.machines,
+            approvalDefaults: this.approvalDefaults,
+          })
           .then(() => {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
           });
@@ -754,6 +770,7 @@ export class HubStore extends HubState {
     for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     this.interruptTimers.clear();
     this.agents = [];
+    this.approvalDefaults = [];
     this.machines = [];
     this.pages = new Map();
     this.frames = new Map();

@@ -32,7 +32,24 @@ type AskHold struct {
 	Until int64 `json:"until"`
 }
 type ApprovalSettings struct {
-	Hold bool `json:"hold"`
+	Hold        bool `json:"hold"`
+	DefaultHold bool `json:"defaultHold,omitempty"`
+	Overridden  bool `json:"overridden,omitempty"`
+}
+
+func (a ApprovalSettings) WithDefault(hold bool) ApprovalSettings {
+	a.DefaultHold = hold
+	if !a.Overridden {
+		a.Hold = hold
+	}
+	return a
+}
+
+type ApprovalDefault struct {
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	Hold            bool   `json:"hold"`
+	HoldShowsDialog bool   `json:"holdShowsDialog"`
 }
 type Capabilities struct {
 	Hold            bool `json:"hold"`
@@ -48,23 +65,38 @@ type Harness struct {
 	permissionTool  string
 }
 
-var harnesses = map[string]Harness{
-	"claude": {
+var harnesses = []struct {
+	kind string
+	Harness
+}{
+	{"claude", Harness{
 		Name: "Claude", Caps: Capabilities{Hold: true, TypedAnswers: true, HoldShowsDialog: true},
 		Allow: "Yes", Deny: "No",
-	},
-	"codex": {
+	}},
+	{"codex", Harness{
 		Name: "Codex", Caps: Capabilities{Hold: true, TypedAnswers: true},
 		Allow: "Approve once", Deny: "Reject", permissionTool: "exec",
-	},
-	"agy": {Name: "Antigravity", HoldUnavailable: "agy_approvals", Allow: "Yes", Deny: "No"},
+	}},
+	{"agy", Harness{Name: "Antigravity", HoldUnavailable: "agy_approvals", Allow: "Yes", Deny: "No"}},
 }
 
 func HarnessFor(kind string) Harness {
-	if h, ok := harnesses[kind]; ok {
-		return h
+	for _, h := range harnesses {
+		if h.kind == kind {
+			return h.Harness
+		}
 	}
 	return Harness{Name: "Agent", HoldUnavailable: "unsupported", Allow: "Yes", Deny: "No"}
+}
+
+func ApprovalDefaults(enabled map[string]bool) []ApprovalDefault {
+	defaults := []ApprovalDefault{}
+	for _, h := range harnesses {
+		if h.Caps.Hold {
+			defaults = append(defaults, ApprovalDefault{h.kind, h.Name, enabled[h.kind], h.Caps.HoldShowsDialog})
+		}
+	}
+	return defaults
 }
 
 func (h Harness) PermissionBadge(tool *agentwire.Tool) string {

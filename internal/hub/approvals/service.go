@@ -3,6 +3,7 @@ package approvals
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"time"
@@ -23,7 +24,9 @@ const questionHold = time.Hour - 5*time.Second
 type Registry interface {
 	OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error)
 	ExactState(hub.AgentRef, string, string, string, string)
-	SetApprovalHold(string, string, bool)
+	SetApprovalSettings(hub.AgentRef, string, hub.ApprovalSettings)
+	SetApprovalOverride(context.Context, hub.AgentRef, string, *bool) (hub.ApprovalSettings, error)
+	SetApprovalDefault(context.Context, string, bool) error
 }
 
 type Service struct {
@@ -40,6 +43,8 @@ type held struct {
 	frameMu      sync.Mutex
 	opened       chan struct{}
 	ref          hub.AgentRef
+	boot         string
+	who          agentwire.Attribution
 	open         agentwire.AskOpen
 	id           string
 	conn         uint64
@@ -61,14 +66,17 @@ func New(db *store.Store, registry Registry, duration time.Duration) *Service {
 	return &Service{store: db, registry: registry, duration: duration, held: make(map[string]*held)}
 }
 
-func principal(ref hub.AgentRef) string { return "agent:" + ref.M + "/" + ref.Term }
-
-func (s *Service) bound(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) bool {
-	var enabled bool
-	_ = s.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_holds
-		WHERE machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?)`,
-		ref.M, ref.Term, boot, who.AgentPID, who.AgentStart).Scan(&enabled)
-	return enabled
+func (s *Service) settings(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) (hub.ApprovalSettings, error) {
+	if !hub.HarnessFor(who.Kind).Caps.Hold {
+		return hub.ApprovalSettings{}, nil
+	}
+	var defaultHold bool
+	var override sql.NullBool
+	err := s.store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?), (
+		SELECT hold FROM approval_holds WHERE machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?
+	)`, who.Kind, ref.M, ref.Term, boot, who.AgentPID, who.AgentStart).Scan(&defaultHold, &override)
+	settings := hub.ApprovalSettings{Hold: override.Bool, Overridden: override.Valid}
+	return settings.WithDefault(defaultHold), err
 }
 
 func (s *Service) Refresh(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) {
@@ -79,40 +87,51 @@ func (s *Service) Refresh(ctx context.Context, ref hub.AgentRef, boot string, wh
 	defer s.mu.Unlock()
 	_, _ = s.store.DB.ExecContext(ctx, `DELETE FROM approval_holds WHERE machine=? AND terminal=?
 		AND (boot_id<>? OR agent_pid<>? OR agent_start<>?)`, ref.M, ref.Term, boot, who.AgentPID, who.AgentStart)
-	s.registry.SetApprovalHold(ref.M, ref.Term, s.bound(ctx, ref, boot, who))
+	if settings, err := s.settings(ctx, ref, boot, who); err == nil {
+		s.registry.SetApprovalSettings(ref, who.Kind, settings)
+	}
 }
 
-func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold bool) error {
-	var releases []*held
+func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold *bool) error {
 	s.mu.Lock()
-	defer func() {
-		s.mu.Unlock()
-		releaseFrames(releases)
-	}()
-	if hold {
-		result, err := s.store.DB.ExecContext(ctx, `INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
-			SELECT ?,?,boot_id,pid,start,?,? FROM channel_sessions WHERE principal=? AND boot_id<>'' AND pid>0 AND start>0
-			ON CONFLICT(machine,terminal) DO UPDATE SET boot_id=excluded.boot_id,agent_pid=excluded.agent_pid,
-			agent_start=excluded.agent_start,device_id=excluded.device_id,since=excluded.since`, ref.M, ref.Term, device, time.Now().UnixMilli(), principal(ref))
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return NotFound
-		}
-	} else if _, err := s.store.DB.ExecContext(ctx, "DELETE FROM approval_holds WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
-		return err
+	settings, err := s.registry.SetApprovalOverride(ctx, ref, device, hold)
+	var releases []*held
+	if err == nil && !settings.Hold {
+		releases = s.releaseToolHolds(func(h *held) bool { return h.ref == ref })
 	}
-	s.registry.SetApprovalHold(ref.M, ref.Term, hold)
-	if !hold {
-		for _, h := range s.held {
-			if h.ref == ref && h.open.Tool.Kind != "question" && !h.deciding {
-				s.finish(h, "released")
-				releases = append(releases, h)
+	s.mu.Unlock()
+	releaseFrames(releases)
+	return err
+}
+
+func (s *Service) SetDefault(ctx context.Context, kind string, hold bool) error {
+	s.mu.Lock()
+	err := s.registry.SetApprovalDefault(ctx, kind, hold)
+	var releases []*held
+	if err == nil && !hold {
+		releases = s.releaseToolHolds(func(h *held) bool {
+			if h.who.Kind != kind {
+				return false
 			}
+			settings, err := s.settings(context.WithoutCancel(ctx), h.ref, h.boot, h.who)
+			return err == nil && !settings.Hold
+		})
+	}
+	s.mu.Unlock()
+	releaseFrames(releases)
+	return err
+}
+
+// releaseToolHolds runs under the service lock. A committed decision owns its hold.
+func (s *Service) releaseToolHolds(matches func(*held) bool) []*held {
+	var releases []*held
+	for _, h := range s.held {
+		if h.open.Tool.Kind != "question" && !h.deciding && matches(h) {
+			s.finish(h, "released")
+			releases = append(releases, h)
 		}
 	}
-	return nil
+	return releases
 }
 
 func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution, open agentwire.AskOpen, conn uint64, write WriteFrame) (agentwire.AskMode, func(bool), error) {
@@ -127,7 +146,7 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 	case "question":
 		until = time.Now().Add(questionHold)
 	case "bash", "codex_exec", "codex_patch", "edit", "write", "webfetch", "mcp":
-		if s.bound(ctx, ref, boot, who) {
+		if settings, err := s.settings(ctx, ref, boot, who); err == nil && settings.Hold {
 			until = time.Now().Add(s.duration)
 		}
 	}
@@ -138,7 +157,7 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 	if err != nil || id == "" || until.IsZero() {
 		return mode, nil, err
 	}
-	h := &held{ref: ref, open: open, id: id, conn: conn, write: write, ctx: ctx, until: until, stop: make(chan struct{}), opened: make(chan struct{}), ack: make(chan bool, 1),
+	h := &held{ref: ref, boot: boot, who: who, open: open, id: id, conn: conn, write: write, ctx: ctx, until: until, stop: make(chan struct{}), opened: make(chan struct{}), ack: make(chan bool, 1),
 		typedAnswers: hub.HarnessFor(who.Kind).Caps.TypedAnswers}
 	s.held[id] = h
 	return agentwire.AskMode{Mode: "hold", Ask: id}, func(written bool) {

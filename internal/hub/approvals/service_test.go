@@ -32,7 +32,13 @@ func (r *testRegistry) ExactState(_ hub.AgentRef, id, state, _, _ string) {
 	r.states <- observedState{id, state}
 }
 
-func (r *testRegistry) SetApprovalHold(string, string, bool) {}
+func (*testRegistry) SetApprovalSettings(hub.AgentRef, string, hub.ApprovalSettings) {}
+
+func (*testRegistry) SetApprovalOverride(context.Context, hub.AgentRef, string, *bool) (hub.ApprovalSettings, error) {
+	return hub.ApprovalSettings{}, nil
+}
+
+func (*testRegistry) SetApprovalDefault(context.Context, string, bool) error { return nil }
 
 func testHold(t *testing.T, s *Service, id, kind string, conn uint64) *held {
 	t.Helper()
@@ -70,6 +76,116 @@ func TestHeldAskLinkLossAndStop(t *testing.T) {
 	waitState(t, r, observedState{"approval", "disconnected"})
 	if len(s.held) != 0 {
 		t.Fatal("disconnected hold remains answerable")
+	}
+}
+
+func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := state.New(db)
+	s := New(db, r, 10*time.Minute)
+	if _, err := db.DB.Exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('phone','Phone',X'00',X'00',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	agent := func(term, kind string) hub.Agent {
+		return hub.Agent{M: "local", Term: term, Kind: kind, Status: "idle", Conv: &hub.Conv{Key: kind + "/session", Liveness: "live"}}
+	}
+	inherited, pinned, codex := agent("inherited", "claude"), agent("pinned", "claude"), agent("codex", "codex")
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	if err := r.Snapshot(ctx, "local", []hub.Agent{inherited, pinned, codex}); err != nil {
+		t.Fatal(err)
+	}
+	who := agentwire.Attribution{Kind: "claude", AgentPID: 30, AgentStart: 40}
+	for _, a := range []hub.Agent{inherited, pinned} {
+		if _, err := db.DB.Exec(`INSERT INTO channel_sessions(principal,boot_id,pid,start,session)
+			VALUES(?,'boot',30,40,'session')`, "agent:local/"+a.Term); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := func(a hub.Agent) hub.AgentRef { return hub.AgentRef{M: a.M, Term: a.Term} }
+	check := func(a hub.Agent, hold, defaultHold, override bool) {
+		t.Helper()
+		got, _, _ := r.Get(a.M, a.Term)
+		want := hub.ApprovalSettings{Hold: hold, DefaultHold: defaultHold, Overridden: override}
+		if got.Approvals != want {
+			t.Fatalf("%s approval settings %+v, want %+v", a.Term, got.Approvals, want)
+		}
+	}
+	check(inherited, false, false, false)
+	if err := s.SetDefault(ctx, "claude", true); err != nil {
+		t.Fatal(err)
+	}
+	check(inherited, true, true, false)
+	check(codex, false, false, false)
+	off := false
+	if err := s.Set(ctx, ref(inherited), "phone", &off); err != nil {
+		t.Fatal(err)
+	}
+	check(inherited, false, true, true)
+	if settings, err := s.settings(ctx, ref(inherited), "boot", who); err != nil || settings.Hold {
+		t.Fatalf("explicit off must beat the default on: %+v %v", settings, err)
+	}
+	if err := s.Set(ctx, ref(inherited), "phone", nil); err != nil {
+		t.Fatal(err)
+	}
+	check(inherited, true, true, false)
+
+	late := agent("late", "claude")
+	if err := r.Observe(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	check(late, true, true, false)
+	on := true
+	if err := s.Set(ctx, ref(pinned), "phone", &on); err != nil {
+		t.Fatal(err)
+	}
+	open := agentwire.AskOpen{SessionID: "session", InputSHA: strings.Repeat("a", 64), Tool: agentwire.Tool{Name: "Bash", Kind: "bash"}}
+	released := make(chan uint64, 2)
+	write := func(_ context.Context, frame agentwire.Relay) error {
+		if frame.Frame.Push == "release" {
+			released <- frame.Conn
+		}
+		return nil
+	}
+	for i, a := range []hub.Agent{late, pinned} {
+		mode, ready, err := s.Open(ctx, ref(a), "boot", who, open, uint64(i+1), write)
+		if err != nil || mode.Mode != "hold" {
+			t.Fatalf("%s tool approval should hold: %+v %v", a.Term, mode, err)
+		}
+		ready(true)
+		if got, _, _ := r.Get(a.M, a.Term); got.Ask == nil || got.Ask.Hold == nil ||
+			time.Until(time.UnixMilli(got.Ask.Hold.Until)) < 9*time.Minute {
+			t.Fatalf("%s hold did not get the command approval deadline", a.Term)
+		}
+	}
+	if err := s.SetDefault(ctx, "claude", false); err != nil {
+		t.Fatal(err)
+	}
+	check(late, false, false, false)
+	check(pinned, true, false, true)
+	if len(released) != 1 || <-released != 1 {
+		t.Fatal("turning off the default must release only the inherited hold")
+	}
+	if err := s.Set(ctx, ref(pinned), "phone", nil); err != nil {
+		t.Fatal(err)
+	}
+	check(pinned, false, false, false)
+	if len(released) != 1 || <-released != 2 {
+		t.Fatal("clearing an override must release its hold when the default is off")
+	}
+	if err := s.Set(ctx, ref(inherited), "phone", &on); err != nil {
+		t.Fatal(err)
+	}
+	who.AgentStart++
+	s.Refresh(ctx, ref(inherited), "boot", who)
+	check(inherited, false, false, false)
+	if err := s.SetDefault(ctx, "agy", true); err == nil {
+		t.Fatal("a harness without the Hold capability accepted a default")
 	}
 }
 

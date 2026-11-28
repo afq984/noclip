@@ -406,6 +406,15 @@ indicates that the terminal may show an approval during a hold. Missing capabili
 default to false. Use `harnessName` in prose and `kind` as a display identifier.
 A permission Ask may carry a hub-supplied `badge` for its heading.
 
+**Hold settings.** The authenticated agent stream includes `approvalDefaults` in
+`agents.snapshot` and when the settings change in `agents.delta`. Each entry has
+`kind`, `name`, `hold`, and `holdShowsDialog`. Entries follow the harness table order
+and include only harnesses that support Hold. A paired device sets one with
+`approvals.default.set{id,kind,hold}`. An agent's `approvals.hold` is its effective
+setting, `defaultHold` is the harness default and `overridden` marks a process override.
+Omitted flags are false. `approvals.set{id,m,term,hold}` takes a boolean to set
+an override or `null` to follow the default. Both mutations reply `ok{re}`.
+
 **Ended holds.** A screen fallback issues a new screen-bound Ask with `state:"fallback"`
 and its previous held ID in `prev`. `fallbackCause:"interrupted"` means the hook closed
 early or the keepalive failed. `"disconnected"` means a fresh screen observation followed a

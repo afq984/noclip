@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
@@ -214,7 +215,12 @@ type approvalProbe struct{ called atomic.Bool }
 
 func (*approvalProbe) Release(string) error { return nil }
 
-func (p *approvalProbe) Set(context.Context, hub.AgentRef, string, bool) error {
+func (p *approvalProbe) Set(context.Context, hub.AgentRef, string, *bool) error {
+	p.called.Store(true)
+	return nil
+}
+
+func (p *approvalProbe) SetDefault(context.Context, string, bool) error {
 	p.called.Store(true)
 	return nil
 }
@@ -232,6 +238,46 @@ func TestAgyApprovalHoldUnavailable(t *testing.T) {
 	if get[string](reply, "re") != "hold" || get[string](reply, "code") != "approvals_unavailable" ||
 		get[map[string]string](reply, "detail")["reason"] != "agy_approvals" || probe.called.Load() {
 		t.Fatalf("unexpected hold result: %v, backend called=%t", reply, probe.called.Load())
+	}
+	send(t, c, map[string]any{"t": "approvals.default.set", "id": "default", "kind": "agy", "hold": true})
+	if reply := until(t, c, "err"); get[string](reply, "re") != "default" ||
+		get[string](reply, "code") != "approvals_unavailable" || probe.called.Load() {
+		t.Fatalf("unsupported default reached the service: %v", reply)
+	}
+}
+
+func TestApprovalDefaultsWire(t *testing.T) {
+	f := newAPI(t)
+	f.s.Approvals = approvals.New(f.s.Store, f.s.State, 10*time.Minute)
+	c := connect(t, f, websocket.CompressionDisabled)
+	send(t, c, map[string]any{"t": "resume", "id": "resume"})
+	snapshot := until(t, c, "agents.snapshot")
+	defaults := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
+	if len(defaults) != 2 || defaults[0].Kind != "claude" || defaults[1].Kind != "codex" ||
+		defaults[0].Hold || defaults[1].Hold {
+		t.Fatalf("unexpected settings catalog: %+v", defaults)
+	}
+	send(t, c, map[string]any{"t": "approvals.default.set", "id": "set", "kind": "claude", "hold": true})
+	ack, updated := false, false
+	for !ack || !updated {
+		reply := read(t, c)
+		switch get[string](reply, "t") {
+		case "ok":
+			ack = get[string](reply, "re") == "set"
+		case "agents.delta":
+			next := get[[]hub.ApprovalDefault](reply, "approvalDefaults")
+			updated = updated || len(next) == 2 && next[0].Hold && !next[1].Hold
+		case "err":
+			t.Fatalf("setting harness default: %v", reply)
+		}
+	}
+	c2 := connect(t, f, websocket.CompressionDisabled)
+	send(t, c2, map[string]any{"t": "resume", "id": "resume"})
+	snapshot = until(t, c2, "agents.snapshot")
+	next := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
+	agents := get[[]hub.Agent](snapshot, "agents")
+	if len(next) != 2 || !next[0].Hold || len(agents) != 1 || !agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
+		t.Fatalf("reconnecting device did not see the default: %+v %+v", next, agents)
 	}
 }
 

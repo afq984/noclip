@@ -216,7 +216,7 @@ export interface Agent extends ChatAgent {
     typedAnswers: boolean;
     holdShowsDialog: boolean;
   };
-  approvals?: { hold: boolean };
+  approvals?: { hold: boolean; defaultHold?: boolean; overridden?: boolean };
   managed?: { by?: { m: string; term: string } };
   m: string;
   term: string;
@@ -459,6 +459,13 @@ export interface Rules {
   showText: boolean;
   snoozeUntil?: number | null;
 }
+
+export interface ApprovalDefault {
+  kind: string;
+  name: string;
+  hold: boolean;
+  holdShowsDialog: boolean;
+}
 export interface HistoryRow {
   m: string;
   key: string;
@@ -522,7 +529,8 @@ export type PairError = {
 };
 export type ClientMessage =
   | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
-  | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean }
+  | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
+  | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
   | { t: "agent.manage"; id: string; m: string; term: string; managed: boolean }
   | { t: "auth"; proto: 1; device: string; sig: string; shell: string }
@@ -632,6 +640,7 @@ export type HubMessage =
       v: number;
       machines: Machine[];
       agents: Agent[];
+      approvalDefaults?: ApprovalDefault[];
     }
   | {
       t: "agents.delta";
@@ -640,6 +649,7 @@ export type HubMessage =
       upsert: Agent[];
       remove: { m: string; term: string; at: number }[];
       machines?: Machine[];
+      approvalDefaults?: ApprovalDefault[];
     }
   | { t: "sends.more"; since: number }
   | SendState

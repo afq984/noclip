@@ -18,12 +18,13 @@ import (
 )
 
 type Delta struct {
-	T        string        `json:"t"`
-	Epoch    string        `json:"epoch"`
-	V        int64         `json:"v"`
-	Upsert   []hub.Agent   `json:"upsert"`
-	Remove   []Removed     `json:"remove"`
-	Machines []hub.Machine `json:"machines,omitempty"`
+	T                string                `json:"t"`
+	Epoch            string                `json:"epoch"`
+	V                int64                 `json:"v"`
+	Upsert           []hub.Agent           `json:"upsert"`
+	Remove           []Removed             `json:"remove"`
+	Machines         []hub.Machine         `json:"machines,omitempty"`
+	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 }
 
 func (d Delta) MarshalJSON() ([]byte, error) {
@@ -43,11 +44,12 @@ type Removed struct {
 	At   int64  `json:"at"`
 }
 type Snapshot struct {
-	T        string        `json:"t"`
-	Epoch    string        `json:"epoch"`
-	V        int64         `json:"v"`
-	Agents   []hub.Agent   `json:"agents"`
-	Machines []hub.Machine `json:"machines"`
+	T                string                `json:"t"`
+	Epoch            string                `json:"epoch"`
+	V                int64                 `json:"v"`
+	Agents           []hub.Agent           `json:"agents"`
+	Machines         []hub.Machine         `json:"machines"`
+	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 }
 type Registry struct {
 	screenSubject          map[string]*coordapi.ApprovalMatch
@@ -187,7 +189,11 @@ func (r *Registry) Catchup(epoch string, v int64) []any {
 		ms = append(ms, m)
 	}
 	sort.Slice(ms, func(i, j int) bool { return ms[i].M < ms[j].M })
-	return []any{Snapshot{"agents.snapshot", r.Epoch, r.v, r.all(), ms}}
+	defaults, _ := approvalDefaults(context.Background(), r.Store.DB)
+	return []any{Snapshot{
+		T: "agents.snapshot", Epoch: r.Epoch, V: r.v, Agents: r.all(), Machines: ms,
+		ApprovalDefaults: defaults,
+	}}
 }
 func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	r.mu.Lock()
@@ -223,17 +229,9 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 		}
 	}
 	a.Chat, a.UnreadChat, a.ChatQuestion, a.ChatPending, a.ChatLine = old.Chat, old.UnreadChat, old.ChatQuestion, old.ChatPending, old.ChatLine
-	a.Approvals = old.Approvals
-	if r.IgnoreApprovalSettings {
-		a.Approvals = hub.ApprovalSettings{}
-	} else if a.Conv != nil {
-		if err := r.Store.DB.QueryRowContext(ctx, `SELECT EXISTS(
-			SELECT 1 FROM approval_holds h JOIN channel_sessions s
-			ON s.principal=? AND s.boot_id=h.boot_id AND s.pid=h.agent_pid AND s.start=h.agent_start
-			WHERE h.machine=? AND h.terminal=? AND (?= ?||'/'||s.session OR substr(?,1,length(?||'/'||s.session)+1)=?||'/'||s.session||'_')
-		)`, "agent:"+a.M+"/"+a.Term, a.M, a.Term, a.Conv.Key, a.Kind, a.Conv.Key, a.Kind, a.Kind).Scan(&a.Approvals.Hold); err != nil {
-			return err
-		}
+	a.Approvals, err = r.observeApprovalSettings(ctx, a, old)
+	if err != nil {
+		return err
 	}
 	a.Answered = old.Answered
 	a.Queued = old.Queued

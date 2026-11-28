@@ -59,6 +59,39 @@ export class HubSettings extends SignalWatcher(LitElement) {
               @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })}
           /></label>`,
       )}
+      <h2 class="section-heading">Approvals</h2>
+      <p class="muted">
+        Held command approvals wait up to 10 minutes for your devices. An
+        agent's own switch, in its ⋯ sheet, overrides this.
+      </p>
+      ${m.approvalDefaults.map(
+        (approval) =>
+          html`<label class="setting-row"
+              ><span>Hold ${approval.name} approvals</span
+              ><input
+                type="checkbox"
+                .checked=${approval.hold}
+                ?disabled=${!m.online}
+                @change=${(event: Event) => {
+                  const input = event.target as HTMLInputElement;
+                  const hold = input.checked;
+                  input.checked = approval.hold;
+                  m.send({
+                    t: "approvals.default.set",
+                    id: m.id(),
+                    kind: approval.kind,
+                    hold,
+                  });
+                }}
+            /></label>
+            ${
+              approval.holdShowsDialog
+                ? html`<p class="muted">
+                    ${approval.name} may show a dialog during the hold.
+                  </p>`
+                : nothing
+            }`,
+      )}
       <h2 class="section-heading">Display on this device</h2>
       <div class="setting-row">
         <span>Theme</span><span class="muted">Follows your system</span>
