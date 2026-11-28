@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { Page, TranscriptEvent } from "../shared/protocol.ts";
 import { HubStore, echoCovered, lastPrompt, mergeEvents } from "./model.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
 
@@ -29,13 +29,163 @@ async function setup(
   route = "/a/local/claude",
 ) {
   const hub = new MockHub(fixtures);
+  const transport = hub.transport();
   const model = new HubStore();
   model.route = route;
   t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await model.start(new Session(transport, mockAuth, model.resume));
   await settle();
-  return { model, hub };
+  return { model, hub, transport };
 }
+
+test("earlier page saves pending peer facts across a failed batch, disconnect and cache restore", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  const storage = new Map<string, unknown>();
+  const cacheKey = "page:local/claude/builder";
+  const msg = "msg_pppppppppppppppp";
+  const cached = () => storage.get(cacheKey) as Page | undefined;
+  let attempts = 0;
+  async function start() {
+    const model = new HubStore();
+    const transport = hub.transport();
+    const send = transport.send.bind(transport);
+    model.route = "/a/local/builder";
+    model.storage.set = async (key, data) => {
+      storage.set(key, structuredClone(data));
+    };
+    model.storage.get = async <T>(key: string) => storage.get(key) as T;
+    transport.send = (q) => {
+      if (q.t === "conv.before") {
+        const tail = model.page!;
+        const cursor = "cursor:fixture:gen:pv:rv:80:anchor";
+        transport.emit({
+          t: "chat.peerRefs",
+          m: q.m,
+          key: q.key,
+          forCursor: cursor,
+          forRequest: q.id,
+          msgs: [msg],
+        });
+        transport.emit({
+          t: "conv.page",
+          ...tail,
+          re: q.id,
+          fromStart: true,
+          start: "fixture:gen:0",
+          cursor,
+          events: [
+            {
+              id: "20:0",
+              kind: "result",
+              callId: "older",
+              status: "ok",
+              lines: 0,
+              text: "",
+              channel: { msgs: [{ msg, by: "agent" }] },
+            },
+          ],
+        });
+      } else if (q.t === "chat.get" && q.peer) {
+        assert.deepEqual(q.msgs, [msg]);
+        attempts++;
+        if (attempts === 1)
+          transport.emit({
+            t: "err",
+            re: q.id,
+            code: "internal",
+            msg: "retry",
+          });
+        if (attempts === 3)
+          transport.emit({
+            t: "chat.page",
+            re: q.id,
+            msgs: [],
+            more: false,
+            peerChat: {
+              [msg]: {
+                dir: "out",
+                from: "Builder",
+                to: "Reviewer",
+                state: "read",
+              },
+            },
+          });
+      } else send(q);
+    };
+    t.after(() => model.dispose());
+    await model.start(new Session(transport, mockAuth, model.resume));
+    await settle();
+    return { model, transport };
+  }
+  hub.replayChatTranscript([{ id: "90:0", kind: "text", text: "Tail" }], [], {
+    start: 80,
+  });
+  const { model, transport } = await start();
+  const tailCursor = model.page?.cursor;
+  assert.ok(tailCursor);
+
+  model.earlier();
+  await settle();
+  assert.equal(attempts, 1);
+  assert.equal(cached()?.fromStart, true);
+  assert.equal(cached()?.cursor, tailCursor);
+  assert.deepEqual(cached()?.peerChatMissing, [msg]);
+
+  t.mock.timers.tick(1_000);
+  await settle();
+  assert.equal(attempts, 2, "failed batch retried while online");
+  transport.setOnline(false);
+  await settle();
+  assert.deepEqual(cached()?.peerChatMissing, [msg]);
+  model.dispose();
+
+  const restored = await start();
+  assert.equal(
+    attempts,
+    3,
+    "cached earlier rows retried without receiving their refs again",
+  );
+  assert.equal(restored.model.page?.peerChat?.[msg]?.state, "read");
+  assert.equal(restored.model.page?.fromStart, true);
+  assert.equal(restored.model.page?.cursor, tailCursor);
+  assert.deepEqual(cached()?.peerChatMissing, []);
+});
+
+test("a live page replaces stale peer facts for its own references", async (t) => {
+  const { model, transport } = await setup(t);
+  const page = model.page!;
+  const msg = "msg_pppppppppppppppp";
+  const event: TranscriptEvent = {
+    id: "999:0",
+    kind: "result",
+    callId: "latest",
+    status: "ok",
+    lines: 0,
+    text: "",
+    channel: { msgs: [{ msg, by: "agent" }] },
+  };
+  // An updated transcript result can refer to a record that has been removed.
+  const first = {
+    ...page,
+    peerChat: {
+      [msg]: { dir: "out", from: "Builder", to: "Reviewer", state: "read" },
+      retained: { dir: "in", from: "Reviewer", to: "Builder", state: "queued" },
+    },
+  } as Page;
+  model.pages = new Map(model.pages).set(model.draftKey, first);
+  transport.emit({
+    t: "conv.events",
+    m: page.m,
+    key: page.key,
+    events: [event],
+    cursor: page.cursor,
+  });
+  await settle();
+  assert.equal(model.page?.peerChat?.[msg], undefined);
+  assert.equal(model.page?.peerChat?.retained?.state, "queued");
+});
 
 test("positions merge numerically without duplicates; only actual prompts form an aim", () => {
   const a: TranscriptEvent = {

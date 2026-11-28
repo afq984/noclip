@@ -151,7 +151,6 @@ export interface PeerMessage {
   state: "queued" | "claimed" | "read" | "expired" | "failed" | "cancelled";
   reason?: string;
   awaitsReply?: boolean;
-  reply?: boolean;
   autoReply?: boolean;
   answered?: boolean;
   answerAutoReply?: boolean;

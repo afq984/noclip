@@ -97,8 +97,7 @@ function peerChip(fact: PeerMessage | undefined) {
     case "cancelled":
       return "";
     default:
-      if (fact.answered || (fact.state === "read" && fact.reply))
-        return "replied";
+      if (fact.answered) return "replied";
       if (fact.state === "read") return "read";
       return fact.awaitsReply ? "waiting" : "queued";
   }
@@ -114,7 +113,10 @@ export function messageRow(
   if (!refused && !peers.length) return nothing;
   const command = call.command?.text ?? "";
   const snippet = command
-    .replace(/^.*?\bmsg\s+(send|reply)\s+/, "")
+    .replace(
+      /^.*?\bmsg\s+(?:send\s+|reply\s+(?:['"]?msg_[a-z2-7]{16}['"]?\s+)?)/,
+      "",
+    )
     .replace(
       /^(?:--(?:to|thread|reply-to|timeout|cid)(?:=|\s+)\S+\s+|--(?:wait|json)\s+)*/,
       "",

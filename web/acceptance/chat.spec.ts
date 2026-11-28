@@ -24,7 +24,7 @@ test("agent message rows use hub delivery facts and transcript bodies", async ({
 
   const reply = row("Transcript reply body");
   await expect(reply.locator(".msg-dir")).toHaveText("← Actual sender");
-  await expect(reply.locator(".chip")).toHaveText("replied");
+  await expect(reply.locator(".chip")).toHaveText("read");
   await reply.click();
   await expect(reply.locator("..").getByText("Auto-reply")).toHaveCount(0);
 
@@ -40,6 +40,62 @@ test("agent message rows use hub delivery facts and transcript bodies", async ({
   await expect(answered.locator(".chip")).toHaveText("replied");
   await answered.click();
   await expect(answered.locator("..").getByText("Auto-reply")).toBeVisible();
+});
+
+test("agent message chips in Log describe the row's own delivery with owner chat off", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states-off");
+  const log = page.getByTestId("transcript");
+  await expect(page.getByTestId("filter-chat")).toHaveCount(0);
+  for (const [body, chip] of [
+    ["Unanswered reply body", "read"],
+    ["Queued transcript body", "queued"],
+    ["Waiting transcript body", "waiting"],
+    ["Failed transcript body", "✕ agent gone"],
+  ] as const) {
+    const row = log.locator(".step--msg").filter({ hasText: body });
+    await expect(row.locator(".target")).toHaveText(body);
+    await expect(row.locator(".chip")).toHaveText(chip);
+  }
+});
+
+test("peer overflow preserves the transcript cursor in the page cache", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states-off");
+  await expect(
+    page
+      .getByTestId("transcript")
+      .locator(".step--msg .target")
+      .getByText("Read this message"),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string | undefined>((resolve, reject) => {
+            const open = indexedDB.open("hub-lit-v1", 1);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const request = db
+                .transaction("data")
+                .objectStore("data")
+                .get("page:local/claude/builder");
+              request.onsuccess = () => {
+                db.close();
+                resolve(request.result?.cursor);
+              };
+              request.onerror = () => {
+                db.close();
+                reject(request.error);
+              };
+            };
+          }),
+      ),
+    )
+    .toBe("cursor:fixture:gen:pv:rv:181:anchor");
 });
 
 test("All keeps an expired unread message at the end with Send again", async ({

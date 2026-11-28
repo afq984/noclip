@@ -190,32 +190,11 @@ func (x *connection) peerChat(machine, key string, ids []string) ([]channel.Peer
 	if x.s.Chat == nil || len(ids) == 0 || machine == "" || key == "" {
 		return nil, nil
 	}
-	agents := x.s.State.All()
-	term := ""
-	for _, a := range agents {
-		if a.M != machine || a.Conv == nil || a.Conv.Key != key {
-			continue
-		}
-		if term != "" {
-			// The transcript does not identify a unique terminal.
-			return nil, nil
-		}
-		term = a.Term
-	}
-	if term == "" {
-		err := x.s.Store.DB.QueryRowContext(x.ctx, "SELECT terminal FROM sightings WHERE machine=? AND conv_key=?", machine, key).Scan(&term)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	facts, err := x.s.Chat.Chat().PeerMessages(x.ctx, hub.AgentRef{M: machine, Term: term}, ids)
+	facts, err := x.s.Chat.Chat().PeerMessages(x.ctx, machine, key, ids)
 	if err != nil || len(facts) == 0 {
 		return facts, err
 	}
-	labels := channel.Labels(machine, agents)
+	labels := channel.Labels(machine, x.s.State.All())
 	for i := range facts {
 		p := &facts[i]
 		p.To = agentwire.CleanLabel(labels[p.Recipient])

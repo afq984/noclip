@@ -519,10 +519,12 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   progress; the full frame limit always applies.
 - **Agent message facts:** optional `peerChat` maps transcript message IDs to hub records
   with direction, sender and recipient labels, delivery state and reply flags. The hub
-  includes only records involving the transcript's agent and its machine, and reserves up
-  to 4 KiB for them. It sends excess references in `conv.events` with an empty `events`
-  array and `peerChatMissing`. Fetch those IDs with `chat.get` and a `peer` object containing
-  `m` and `key`. The `chat.page` reply includes the same scoped `peerChat` map.
+  includes only same-machine messages sent from or read in that conversation, and reserves
+  up to 4 KiB for the records. It sends excess references in `chat.peerRefs` before the
+  associated transcript frame. Match them by `m`, `key`, `forCursor` and optional
+  `forRequest`, and save the IDs with the page. Fetch those IDs with `chat.get` and a
+  `peer` object containing `m` and `key`. The `chat.page` reply includes the same
+  scoped `peerChat` map.
 - **Partial turns:** bytes take precedence over prompt boundaries. A page can start
   with assistant text or an orphan tool result. `start` is the first included row's
   byte position and `fromStart` is true only at offset zero; `more` means forward

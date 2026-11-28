@@ -57,6 +57,7 @@ func TestLongConversationFrames(t *testing.T) {
 				}
 			}
 			f := newAPI(t)
+			enableBudgetChat(t, f)
 			f.fake.Handler = func(_ context.Context, method string, params, out any) error {
 				if method == "transcript.open" {
 					return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": svc.Key}})

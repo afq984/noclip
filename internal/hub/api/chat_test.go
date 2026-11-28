@@ -539,15 +539,23 @@ func TestPeerChatPageFactsAndScope(t *testing.T) {
 		{"owner", builder, "owner", "read", nil, false, false},
 		{"deleted", builder, reviewer, "read", nil, false, false},
 	} {
+		thread := row.id
+		if row.reply != nil {
+			thread = row.reply.(string)
+		} else {
+			exec(`INSERT INTO threads(id,created_by,created_at) VALUES(?,?,1)`, thread, row.sender)
+		}
 		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,
-			reply_to,awaits_reply,auto_reply) VALUES(?,'peer',?,?,'Frozen sender',x'','private body',x'',12,1,10,?,?,?)`,
-			row.id, i+1, row.sender, row.reply, row.awaits, row.auto)
-		exec(`INSERT INTO deliveries(msg,recipient,state,reason,claim,lease_until)
+			reply_to,awaits_reply,auto_reply) VALUES(?,?,?,?,'Frozen sender',x'','private body',x'',12,1,10,?,?,?)`,
+			row.id, thread, i+1, row.sender, row.reply, row.awaits, row.auto)
+		exec(`INSERT INTO deliveries(msg,recipient,state,reason,claim,lease_until,expires_at)
 			VALUES(?,?,?,CASE WHEN ?='failed' THEN 'agent_gone' END,
-			CASE WHEN ?='claimed' THEN 'lease' END,CASE WHEN ?='claimed' THEN 10 END)`,
+			CASE WHEN ?='claimed' THEN 'lease' END,CASE WHEN ?='claimed' THEN 10 END,4102444800000)`,
 			row.id, row.recipient, row.state, row.state, row.state, row.state)
 		ids = append(ids, row.id)
 	}
+	exec(`UPDATE messages SET sender_conv='claude/session' WHERE sender='agent:local/t1'`)
+	exec(`UPDATE deliveries SET read_conv='claude/session' WHERE recipient='agent:local/t1'`)
 	exec(`UPDATE messages SET deleted_at=2 WHERE id='deleted'`)
 	ids = append(ids, "missing")
 	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
@@ -579,7 +587,7 @@ func TestPeerChatPageFactsAndScope(t *testing.T) {
 			!explicit.Answered || explicit.AnswerAutoReply {
 			t.Fatalf("answers: %+v %+v", answered, explicit)
 		}
-		if reply := facts["auto"]; !reply.Reply || !reply.AutoReply || reply.Answered ||
+		if reply := facts["auto"]; !reply.AutoReply || reply.Answered ||
 			reply.Dir != "in" || reply.From != "Frozen sender" || reply.To != "Builder" {
 			t.Fatalf("incoming auto-reply: %+v", reply)
 		}
@@ -606,36 +614,51 @@ func TestPeerChatPageBudgetAndOverflow(t *testing.T) {
 	var ids []string
 	for i := 1; i <= 125; i++ {
 		msg := fmt.Sprintf("msg_%016d", i)
-		exec(`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
-			VALUES(?,'peer',?,'agent:local/t1','Builder',x'','',x'',0,1,10)`, msg, i)
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+			VALUES(?,'peer',?,'agent:local/t1','claude/session','Builder',x'','',x'',0,1,10)`, msg, i)
 		exec(`INSERT INTO deliveries(msg,recipient,state) VALUES(?,'agent:local/t2','read')`, msg)
 		ids = append(ids, msg)
 	}
 	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
 	for _, nearLimit := range []bool{false, true} {
 		page := peerChatEvents(ids)
+		page["cursor"] = json.RawMessage(`"cursor:page"`)
 		if nearLimit {
 			page["padding"], _ = json.Marshal(strings.Repeat("x", (64<<10)-len(page["events"])-1024))
 		}
 		if !x.convReply("page", "local", "claude/session", "conv.page", page) {
 			t.Fatal("transcript rejected")
 		}
-		frame := popPeerChatFrame(t, x, "conv.page")
-		inline := get[map[string]channel.PeerMessage](frame, "peerChat")
-		if len(inline) == 0 || len(inline) == len(ids) || len(frame["peerChat"])+len(`,"peerChat":`) > pageChatBudget {
-			t.Fatalf("nearLimit=%v: inline %d facts in %d bytes", nearLimit, len(inline), len(frame["peerChat"]))
-		}
-		seen := inline
 		var batches [][]string
-		for omitted := len(ids) - len(inline); omitted > 0; {
-			ref := popPeerChatFrame(t, x, "conv.events")
-			batch := get[[]string](ref, "peerChatMissing")
-			if len(batch) == 0 || len(batch) > pageChatRefBatch || string(ref["events"]) != "[]" {
+		for {
+			next, ok := x.out.pop()
+			var ref map[string]json.RawMessage
+			if !ok || json.Unmarshal(next.data, &ref) != nil || len(next.data) > 64<<10 {
+				t.Fatalf("invalid page or refs frame: %s", next.data)
+			}
+			if get[string](ref, "t") == "conv.page" {
+				frame := ref
+				inline := get[map[string]channel.PeerMessage](frame, "peerChat")
+				if len(batches) == 0 || len(inline) == 0 || len(frame["peerChat"])+len(`,"peerChat":`) > pageChatBudget {
+					t.Fatalf("nearLimit=%v: inline %d facts in %d bytes, %d batches before the page", nearLimit, len(inline), len(frame["peerChat"]), len(batches))
+				}
+				if get[string](frame, "cursor") != "cursor:page" {
+					t.Fatalf("unexpected transcript cursor: %s", frame["cursor"])
+				}
+				if _, ok := x.out.pop(); ok {
+					t.Fatal("unexpected frame after the transcript page")
+				}
+				page = frame
+				break
+			}
+			batch := get[[]string](ref, "msgs")
+			if get[string](ref, "t") != "chat.peerRefs" || len(batch) == 0 || len(batch) > pageChatRefBatch ||
+				get[string](ref, "forCursor") != "cursor:page" || get[string](ref, "forRequest") != "page" {
 				t.Fatalf("overflow frame: %+v", ref)
 			}
 			batches = append(batches, batch)
-			omitted -= len(batch)
 		}
+		seen := get[map[string]channel.PeerMessage](page, "peerChat")
 		for _, batch := range batches {
 			msgs, _ := json.Marshal(batch)
 			query := map[string]json.RawMessage{"msgs": msgs, "peer": json.RawMessage(`{"m":"local","key":"claude/session"}`)}
@@ -658,5 +681,62 @@ func TestPeerChatPageBudgetAndOverflow(t *testing.T) {
 				}
 			}
 		}
+		if len(seen) != len(ids) {
+			t.Fatalf("recovered %d of %d facts", len(seen), len(ids))
+		}
+	}
+}
+
+func TestPeerChatUsesRecordedConversations(t *testing.T) {
+	f, exec := peerChatFixture(t)
+	for i, row := range []struct{ id, sender, sent, recipient, read string }{
+		{"sent", "t1", "claude/old", "t2", "claude/review"},
+		{"received", "t2", "claude/review", "t1", "claude/old"},
+		{"unbound", "t2", "claude/review", "t1", ""},
+		{"unrelated", "t1", "claude/session", "t2", "claude/review"},
+		{"resumed", "t2", "claude/old", "t1", "claude/session"},
+	} {
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+			VALUES(?,'peer',?,'agent:local/'||?,?,'Sender',x'','',x'',0,1,10)`, row.id, i+1, row.sender, row.sent)
+		exec(`INSERT INTO deliveries(msg,recipient,state,read_conv) VALUES(?,'agent:local/'||?,'read',NULLIF(?,''))`, row.id, row.recipient, row.read)
+	}
+	exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at)
+		VALUES('local','claude/old','claude','t2',1,2)`)
+	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
+	page := peerChatEvents([]string{"sent", "received", "unbound", "unrelated", "resumed"})
+	if !x.convReply("old", "local", "claude/old", "conv.page", page) {
+		t.Fatal("resumed transcript rejected")
+	}
+	facts := get[map[string]channel.PeerMessage](popPeerChatFrame(t, x, "conv.page"), "peerChat")
+	if len(facts) != 3 || facts["sent"].Dir != "out" || facts["received"].Dir != "in" || facts["resumed"].Dir != "out" {
+		t.Fatalf("resumed facts: %+v", facts)
+	}
+}
+
+func TestPeerChatThreadAnswerAndUnsweptExpiry(t *testing.T) {
+	f, exec := peerChatFixture(t)
+	for i, row := range []struct{ id, from, to, state string }{
+		{"thread-question", "t1", "t2", "read"},
+		{"thread-answer", "t2", "t1", "read"},
+		{"stale-queue", "t1", "t2", "queued"},
+		{"stale-claim", "t1", "t2", "claimed"},
+	} {
+		exec(`INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+			VALUES(?,'peer',?,'agent:local/'||?,'claude/session','Sender',x'','',x'',0,1,10)`, row.id, i+1, row.from)
+		exec(`INSERT INTO deliveries(msg,recipient,state,expires_at,claim,lease_until)
+			VALUES(?,'agent:local/'||?,?,10,CASE WHEN ?='claimed' THEN 'lease' END,CASE WHEN ?='claimed' THEN 10 END)`,
+			row.id, row.to, row.state, row.state, row.state)
+	}
+	x := &connection{s: f.s, ctx: t.Context(), out: newOutbound(nil)}
+	page := peerChatEvents([]string{"thread-question", "thread-answer", "stale-queue", "stale-claim"})
+	if !x.convReply("page", "local", "claude/session", "conv.page", page) {
+		t.Fatal("transcript rejected")
+	}
+	facts := get[map[string]channel.PeerMessage](popPeerChatFrame(t, x, "conv.page"), "peerChat")
+	if !facts["thread-question"].Answered {
+		t.Errorf("thread question: %+v", facts["thread-question"])
+	}
+	if facts["stale-queue"].State != "expired" || facts["stale-claim"].State != "expired" {
+		t.Errorf("unswept delivery: %+v %+v", facts["stale-queue"], facts["stale-claim"])
 	}
 }

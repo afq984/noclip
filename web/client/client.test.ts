@@ -90,6 +90,19 @@ const hello = { t: "hello", proto: 2, hubId: "hub_test", nonce: "nonce", now: 0 
 const welcome: HubMessage = { t: "welcome", device: { id: "dev_phone", name: "Phone" }, epoch: "epoch", now: 0, vapidKey: "key", limits: { textBytes: 16384, queuePerAgent: 8 }, settings: { delays: { needsYouS: 20 } } };
 const flush = async () => { await new Promise<void>(resolve => setImmediate(resolve)); };
 
+test("transport delivers peer references separately from the transcript cursor", t => {
+  const { transport, sockets } = setup(); t.after(() => transport.close());
+  const seen: HubMessage[] = []; transport.subscribe(m => seen.push(m));
+  transport.connect();
+  const cursor = "cursor:key:gen:pv:rv:20:anchor";
+  const refs = { t: "chat.peerRefs", m: "local", key: "claude/session",
+    forCursor: cursor, msgs: ["msg_aaaaaaaaaaaaaaaa"] } as const;
+  const events: HubMessage = { t: "conv.events", m: refs.m, key: refs.key, cursor, events: [] };
+  sockets[0]!.message(refs);
+  sockets[0]!.message(events);
+  assert.deepEqual(seen, [refs, events]);
+});
+
 test("all close actions, bounded jitter, retry, offline and visibility", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   assert.deepEqual([4400, 4401, 4403, 4408, 4426, 1006].map(closeAction), ["reconnect", "pair", "revoke", "reconnect", "update", "reconnect"]);

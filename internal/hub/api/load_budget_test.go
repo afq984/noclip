@@ -365,6 +365,26 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 		slots = append(slots, fmt.Sprintf("%d:0", data.Len()))
 		fmt.Fprintf(data, `{"type":"assistant","timestamp":"2026-11-28T09:30:%02dZ","message":{"content":[{"type":"text","text":"Checked the retry case and recorded result %02d for review."}]}}`+"\n", i, i+1)
 	}
+	peerIDs := []string{budgetIdentifier("msg_", 100), budgetIdentifier("msg_", 101), budgetIdentifier("msg_", 102)}
+	for i, msg := range peerIDs {
+		fmt.Fprintf(data, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"peer-%d","name":"Bash","input":{"command":"noclip msg send --to reviewer 'Check the release'"} }]}}`+"\n", i)
+		fmt.Fprintf(data, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"peer-%d","content":"sent %s in thread thr_gy2crn732mewbvqh"}]}}`+"\n", i, msg)
+	}
+	if err := f.s.Store.Tx(t.Context(), func(db *sql.Conn) error {
+		for i, msg := range peerIDs {
+			budgetExec(t, t.Context(), db, `INSERT INTO threads(id,created_by,created_at) VALUES(?,'agent:local/t1',?)`, msg, budgetFixtureAt)
+			key := budgetConvKey
+			if i == 2 {
+				key = "claude/other"
+			}
+			budgetExec(t, t.Context(), db, `INSERT INTO messages(id,thread,seq,sender,sender_conv,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+				VALUES(?,?,1,'agent:local/t1',?,'API reviewer',x'','Check the release',x'',17,?,?)`, msg, msg, key, budgetFixtureAt, budgetFixtureAt+86400000)
+			budgetExec(t, t.Context(), db, `INSERT INTO deliveries(msg,recipient,state) VALUES(?,'agent:local/t2','read')`, msg)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
 		t.Fatal(err)
@@ -394,6 +414,9 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 			if req.Mode != "tail" {
 				return fmt.Errorf("unexpected transcript mode %q", req.Mode)
 			}
+			if req.Budget.EnvelopeBytes < pageChatBudget {
+				return fmt.Errorf("missing peer fact reservation: %+v", req.Budget)
+			}
 			page, err := svc.Tail(req.Budget)
 			if err != nil {
 				return err
@@ -404,7 +427,13 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 		}
 	}
 	stream := hubtest.NewStream()
-	f.fake.WatchHandler = func(context.Context, string, any) (hub.Stream, error) { return stream, nil }
+	f.fake.WatchHandler = func(_ context.Context, _ string, params any) (hub.Stream, error) {
+		budget, _ := params.(map[string]any)["budget"].(map[string]int)
+		if budget["envelopeBytes"] < pageChatBudget {
+			return nil, fmt.Errorf("missing peer fact reservation in watch budget: %+v", budget)
+		}
+		return stream, nil
+	}
 	ws := openBudgetSocket(t, f)
 	ws.receiveUntil(t, "welcome")
 	start := len(ws.raw)
@@ -416,6 +445,14 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 	if len(get[[]json.RawMessage](page, "events")) == 0 || get[bool](page, "fromStart") || cursor.Off <= startPos.Off {
 		t.Fatal("expected a partial conversation page")
 	}
+	checkPeerFacts := func(frame map[string]json.RawMessage) {
+		t.Helper()
+		facts := get[map[string]channel.PeerMessage](frame, "peerChat")
+		if len(facts) != 2 || facts[peerIDs[0]].State != "read" || facts[peerIDs[1]].State != "read" {
+			t.Fatalf("peer facts: %+v", facts)
+		}
+	}
+	checkPeerFacts(page)
 	send(t, ws.Conn, map[string]any{"t": "chat.history", "id": "2", "m": "local", "term": "t1", "tail": true, "conv": budgetConvKey})
 	tail := ws.receiveUntil(t, "chat.page")
 	if len(get[[]chatMessage](tail, "msgs")) != 0 || get[bool](tail, "more") {
@@ -430,6 +467,28 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 	}
 	t.Logf("first transcript page %d JSON bytes, chat tail %d JSON bytes, chat window %d JSON bytes", firstPageBytes, tailBytes, ws.raw[len(ws.raw)-1])
 	ws.check(t, start, openAgentWireCap)
+
+	var events []json.RawMessage
+	for _, event := range get[[]json.RawMessage](page, "events") {
+		if bytes.Contains(event, []byte(`"channel":{"msgs":`)) {
+			events = append(events, event)
+		}
+	}
+	if len(events) != len(peerIDs) {
+		t.Fatalf("expected %d transcript results, got %d", len(peerIDs), len(events))
+	}
+	// Start the burst immediately after a watch flush.
+	stream.Push(map[string]any{"cursor": cursor, "start": startPos, "events": []json.RawMessage{}})
+	ws.receiveUntil(t, "conv.events")
+	for _, event := range events {
+		cursor.Off++
+		stream.Push(map[string]any{"cursor": cursor, "start": startPos, "events": []json.RawMessage{event}})
+	}
+	live := ws.receiveUntil(t, "conv.events")
+	if len(get[[]json.RawMessage](live, "events")) != len(events) || ws.raw[len(ws.raw)-1] > 64<<10 {
+		t.Fatal("expected one bounded coalesced transcript update")
+	}
+	checkPeerFacts(live)
 }
 
 // Measured 3,717 wire bytes on 2026-11-28 for the first page of 500 chats with attachments.

@@ -155,14 +155,21 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	if t == "conv.page" || t == "conv.events" {
 		missing = x.pagePeerChat(m, key, page, min(pageChatBudget, limit-len(b)))
 	}
-	x.out.push(page, 2)
+	// Queue refs before their page so the client can persist both together.
+	// Older clients ignore this frame type and apply the real cursor unchanged.
 	for len(missing) > 0 {
 		n := min(pageChatRefBatch, len(missing))
-		x.out.push(map[string]any{"t": "conv.events", "m": m, "key": key,
-			"cursor": "", "events": []any{}, "peerChatMissing": missing[:n]}, 2)
+		refs := map[string]any{"t": "chat.peerRefs", "m": m, "key": key,
+			"forCursor": get[string](page, "cursor"), "msgs": missing[:n]}
+		if id != "" {
+			refs["forRequest"] = id
+		}
+		if !x.out.push(refs, 2) {
+			return false
+		}
 		missing = missing[n:]
 	}
-	return true
+	return x.out.push(page, 2)
 }
 func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
 	x.mu.Lock()

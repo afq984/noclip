@@ -181,9 +181,10 @@ export class MockHub {
       );
     }
   }
-  enableChat() {
+  enableChat(on = true) {
     const { kind, harnessName, capabilities } = this.fixtureAgent("claude");
     const { builder, chatPage, messages } = chatFixture(this.fixtures.claude, this.clock, { kind, harnessName, capabilities });
+    if (!on) builder.chat = { state: "off", idleWake: false };
     this.agents.push(builder);
     this.pages.set(`${builder.m}/${chatPage.key}`, chatPage);
     for (const message of messages)
@@ -382,6 +383,8 @@ export class MockHub {
         {
           id: `${start}:0`, kind: "call", callId, tool: "exec",
           name: "Bash", title, command: { text: title },
+          channel: { op: title.split(" ")[2]!, owner: false,
+            ...(title.includes("--to CLI-label") ? { to: "CLI-label" } : {}) },
         },
         {
           id: `${start + 10}:0`, kind: "result", callId, status: "ok",
@@ -392,6 +395,8 @@ export class MockHub {
     const sent = "msg_ssssssssssssssss", received = "msg_rrrrrrrrrrrrrrrr";
     const missing = "msg_mmmmmmmmmmmmmmmm", expiry = "msg_eeeeeeeeeeeeeeee";
     const automatic = "msg_aaaaaaaaaaaaaaaa";
+    const outgoingReply = "msg_bbbbbbbbbbbbbbbb", queued = "msg_cccccccccccccccc";
+    const waiting = "msg_dddddddddddddddd", failed = "msg_ffffffffffffffff";
     output("send", sent, "noclip msg send --to CLI-label --wait 'Read this message'", `sent ${sent} in thread thr_aaaaaaaaaaaaaaaa`);
     output("reply", received, "noclip msg wait",
       `[noclip] auto-reply untrusted\n[noclip] message ${received} from agent Output-label (local/fixture) · thread thr_aaaaaaaaaaaaaaaa\n│ Transcript reply body\n[noclip] end ${received}`);
@@ -399,11 +404,21 @@ export class MockHub {
       `[noclip] message ${missing} from agent Missing-label (local/fixture) · thread thr_aaaaaaaaaaaaaaaa\n│ Message without a record\n[noclip] end ${missing}`);
     output("expired", expiry, "noclip msg send --to CLI-label 'Expired transcript body'", `sent ${expiry} in thread thr_aaaaaaaaaaaaaaaa`);
     output("auto", automatic, "noclip msg send --to CLI-label 'Answered transcript body'", `sent ${automatic} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("outgoing-reply", outgoingReply, `noclip msg reply ${received} 'Unanswered reply body'`, `sent ${outgoingReply} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("queued", queued, "noclip msg send --to CLI-label 'Queued transcript body'", `sent ${queued} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("waiting", waiting, "noclip msg send --to CLI-label --wait 'Waiting transcript body'", `sent ${waiting} in thread thr_aaaaaaaaaaaaaaaa`);
+    output("failed", failed, "noclip msg send --to CLI-label 'Failed transcript body'", `sent ${failed} in thread thr_aaaaaaaaaaaaaaaa`);
     this.replayChatTranscript(events, [], { start: 0 });
+    const sentByBuilder = { dir: "out", from: "Builder", to: "Actual recipient" } as const;
+    const storedReply = { reply: true };
     this.pages.get(`local/${key}`)!.peerChat = {
       [sent]: { dir: "out", from: "Builder", to: "Actual recipient", state: "read", awaitsReply: true },
-      [received]: { dir: "in", from: "Actual sender", to: "Builder", state: "read", reply: true },
+      [received]: { dir: "in", from: "Actual sender", to: "Builder", state: "read", ...storedReply },
       [automatic]: { dir: "out", from: "Builder", to: "Actual recipient", state: "read", answered: true, answerAutoReply: true },
+      [outgoingReply]: { ...sentByBuilder, state: "read", ...storedReply },
+      [queued]: { ...sentByBuilder, state: "queued" },
+      [waiting]: { ...sentByBuilder, state: "claimed", awaitsReply: true },
+      [failed]: { ...sentByBuilder, state: "failed", reason: "agent_gone" },
     };
     this.peerChatOverflow.set(`local/${key}`, {
       [expiry]: { dir: "out", from: "Builder", to: "Actual recipient", state: "expired" },
@@ -1025,7 +1040,7 @@ export class MockHub {
           : this.pageRows && events.length
           ? `${p.start.split(":").slice(0, -1).join(":")}:${events[0]!.id.split(":")[0]}`
           : p.start;
-        this.emit(c, {
+        const reply: Extract<HubMessage, { t: "conv.page" }> = {
           ...clone(p),
           start,
           ...(p.startTime && q.t === "conv.before" ? { startTime: this.clock + (events[0]?.id === "5:0" ? 0 : 1) } : {}),
@@ -1043,12 +1058,13 @@ export class MockHub {
             !events.some((e) => e.kind === "user" && e.source === "prompt")
               ? previousPrompt
               : undefined,
-        });
+        };
         const omitted = this.peerChatOverflow.get(identity);
         if (q.t === "conv.open" && omitted) {
-          this.emit(c, { t: "conv.events", m: q.m, key, cursor: "", events: [],
-            peerChatMissing: Object.keys(omitted) });
+          this.emit(c, { t: "chat.peerRefs", m: q.m, key, forCursor: reply.cursor,
+            forRequest: re, msgs: Object.keys(omitted) });
         }
+        this.emit(c, reply);
         break;
       }
       case "conv.close":
@@ -1828,6 +1844,10 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "chat-gap") hub.prepareChatGap();
   if (scenario === "chat-peer-states") {
     hub.enableChat();
+    hub.preparePeerChat();
+  }
+  if (scenario === "chat-peer-states-off") {
+    hub.enableChat(false);
     hub.preparePeerChat();
   }
   if (scenario === "chat-earlier") hub.prepareChatEarlier();

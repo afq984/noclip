@@ -288,6 +288,7 @@ export interface Page {
   liveness: Liveness;
   events: TranscriptEvent[];
   peerChat?: PeerChat | undefined;
+  peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
   previousPrompt?: EventID | undefined;
   start: Pos;
@@ -667,12 +668,19 @@ export type HubMessage =
       stream?: Stream;
       events: TranscriptEvent[];
       peerChat?: PeerChat;
-      peerChatMissing?: string[];
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
       liveness?: Liveness;
     }
   | { t: "conv.moved"; m: string; key: string; to: string }
+  | {
+      t: "chat.peerRefs";
+      m: string;
+      key: string;
+      forCursor: Cursor;
+      forRequest?: string;
+      msgs: string[];
+    }
   | {
       t: "conv.text";
       re: string;
