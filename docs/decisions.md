@@ -48,10 +48,11 @@ The owner asked for or accepted each of these. Where a decision below covers a f
 - **Agent list.** Every agent on every machine (B5-Machines), showing which ones need you. Web Push (B3-Web Push) tells
   you when one does. You can mark an agent as managed by another agent, and managed agents are told apart from the ones
   you watch yourself. (G4-Several agents)
-- **Transcript.** Each agent's session, rendered for reading, with chat messages in place (B13-Chat in place).
-  (G1-Phone, G2-Desktop)
-- **Chat.** You and an agent message each other through noclip's channel, with images. It is off by default
-  (B9-Chat opt-in). Agents use the same channel to message each other. (G1-Phone, G2-Desktop, G5-Cross-harness)
+- **Transcript.** Each agent's session, rendered for reading, with chat messages in place (B13-Chat in place). Not
+  yet for Antigravity. (G1-Phone, G2-Desktop)
+- **Chat.** You and an agent message each other through noclip's channel, with images. It is off by default (B9-Chat
+  opt-in), and not yet available for Antigravity. Agents use the same channel to message each other. (G1-Phone,
+  G2-Desktop, G5-Cross-harness)
 - **Approvals and questions.** Answer them from a card, including typed answers (B11-Approvals). Stop a turn.
   (G1-Phone, G2-Desktop)
 - **Screen and keystrokes.** The TUI's screen and a key pad, for anything noclip hasn't built and for recovery
@@ -99,7 +100,9 @@ reaches the browser's push service, and the browser is already trusted (G8-No ex
 ### B4-Access: devices reach the hub over Tailscale, and only paired devices are accepted over the network
 
 A paired device is a phone or computer that the owner has paired using a one-time code
-from `noclip pair` on the hub. It then proves itself with its own key on every connection.
+from `noclip pair` on the hub. It then proves itself with its own key on every connection. Attachment downloads and
+uploads, which the browser makes outside that connection, use short-lived links bound to the device and checked
+against revocation.
 
 - **Serves:** G7-Security, G8-No extra trust.
 - **Basis:** derived for paired devices. Tailscale is arbitrary: it is the network the owner already uses, so it adds
@@ -167,7 +170,9 @@ changes to the TUI's layout.
 
 Limitations accepted for now:
 - an idle Codex or Antigravity agent isn't woken by a new message, and reads it at its next turn;
-- Codex sessions on the shared app-server daemon, and Antigravity run with `--sandbox`, have no channel.
+- Codex sessions on the shared app-server daemon, and Antigravity run with `--sandbox`, have no channel;
+- a Codex agent is refused until its mode is known, which is after its first prompt;
+- Antigravity has no owner chat (not yet).
 
 - **Serves:** G5-Cross-harness, G10-Correct by construction.
 - **Basis:** evidence: typing failed in live use (2026-11), for example when the TUI's suggestion was sent instead
@@ -182,9 +187,10 @@ Limitations accepted for now:
 ### B9-Chat opt-in: chat is off until you turn it on for an agent
 
 Chat is new, and the TUI is the fallback (B1-TUI), so each agent starts with chat off. With chat on, the composer (the
-text box under an agent's view) sends through the channel. With chat off, it types a prompt into the TUI, as you would
-at its terminal. The composer's safeguards, such as not typing while a dialog is open, stay proportionate: a
-safeguard gets lighter when it causes development pain.
+text box under an agent's view) sends through the channel, except in the Log and Screen views: Send follows the view,
+and those views show the TUI. With chat off, it types a prompt into the TUI, as you would at its terminal. The
+composer's safeguards, such as not typing while a dialog is open, stay proportionate: a safeguard gets lighter when it
+causes development pain.
 
 - **Serves:** G1-Phone, G2-Desktop, G9-Cheap to maintain.
 - **Basis:** derived from B1-TUI.
@@ -200,9 +206,9 @@ each other are all set by noclip or the owner.
   message was read because a `noclip msg` call shows up in a transcript. A guessed fact goes wrong when a transcript
   row is late or missing.
 
-One rule infers a fact on purpose. An agent's final output in a turn becomes its reply to the messages of yours it
-read in that turn, because agents often answer in their output instead of through the channel. The output comes from
-the harness's Stop hook, not from the transcript.
+One rule infers a fact on purpose. An agent's final output in a turn becomes its reply to the messages it read in that
+turn: yours, and those from agents waiting for a reply. Agents often answer in their output instead of through the
+channel. The output comes from the harness's Stop hook, not from the transcript.
 
 An agent may message the owner when its chat is on. It may message another agent only when the owner has linked
 the two, one managing the other, or when it replies in a thread between them. Links join agents on one machine
@@ -229,16 +235,17 @@ same request as a card. noclip answers it in one of two ways:
 - **Keystrokes:** noclip types the answer into the TUI's dialog, after checking that the screen still shows that
   dialog. This depends on the dialog's layout, so it is less reliable. It is still the default for tool approvals.
 
-On some harnesses, a held tool approval hides its dialog from the terminal until the hold ends, and the terminal
-must keep working (B1-TUI). So tool approvals hold only when Hold is on, for one agent or for a whole harness (not
-yet: per agent only today). A question's dialog stays live during a hold, so questions hold wherever the harness has
-a hook for them, which today is Claude Code only. When a hold
-ends without an answer from noclip, for example on a timeout, the dialog goes back to the terminal and to its card.
+On some harnesses, a held tool approval hides its dialog from the terminal until the hold ends, and the terminal must
+keep working (B1-TUI). So tool approvals hold only when Hold is on: for a whole harness as its default, or for one
+agent, which overrides the default (not yet: per agent only today). A question's dialog stays live during a hold, so
+questions hold wherever the harness has a hook for them, which today is Claude Code only. Antigravity holds nothing yet.
+When a hold ends without an answer from noclip, for example on a timeout, the dialog goes back to the terminal and to
+its card.
 
 - **Serves:** G1-Phone, G2-Desktop, G10-Correct by construction.
 - **Basis:** derived from G10-Correct by construction for preferring hooks, and from B1-TUI for keeping the terminal
-  working. Which dialogs stay live during a hold is evidence from Claude Code 2.1.330, Codex 0.167.0 and Antigravity
-  1.5.13.
+  working. Arbitrary for how the harness default and the agent switch combine. Which dialogs stay live during a hold is
+  evidence from Claude Code 2.1.330, Codex 0.167.0 and Antigravity 1.5.13.
 - **Revisit when:** every dialog of a harness stays live at the terminal during a hold. That harness then holds by
   default.
 
@@ -252,8 +259,8 @@ cached copy becomes a record once its source is gone.
 - **Expiry:** caches and operational logs may expire. A record that is the only copy of something the owner keeps,
   such as chat messages and their places, attachments, or History's session records, is not deleted automatically
   (not yet: session records expire after 365 days today).
-- **Queued text:** text that the composer is waiting to type into a TUI isn't persisted. Losing it on a restart is
-  acceptable, since you can send it again (not yet: it is stored for up to 24 hours today).
+- **Queued text:** text that the composer is waiting to type into a TUI may be lost on a restart, since you can send
+  it again. The hub's copy, kept for up to 24 hours, is a cache.
 
 - **Serves:** G8-No extra trust, G10-Correct by construction.
 - **Basis:** derived.
@@ -271,7 +278,8 @@ facts).
     read, or never will, stays at the end with its delivery state and controls. With no readable transcript, All
     lists the messages as Chat does.
   - **Known anchors hold:** when the hub knows where in the transcript a message was sent or read, the message sits
-    there.
+    there. Where an anchor conflicts with order, for example when an agent reads your messages out of order, the
+    anchor wins.
 
   Between anchors, a message may be placed by any reasonable rule, including by time. A reply that the agent gives
   in its normal output instead of through the channel is picked up by a hook and marked in place.
@@ -344,12 +352,13 @@ from the owner's design reviews of 2026-11-08 to 11-10 and of 2026-11-26.
 - **Select, then Send.** A dialog option is chosen first and then sent with Send. No option is answered by a double
   tap, so a stray tap can't widen a permission. Basis: derived from G7-Security, so this isn't tuned away.
   (G1-Phone, G2-Desktop, G7-Security)
-- **Typed answers.** Questions accept a typed answer, in a field that looks like a field. (G1-Phone, G2-Desktop)
+- **Typed answers.** Questions accept a typed answer, in a field that looks like a field. Not yet for questions read
+  from the screen with multi-select, previews or notes, such as Codex's. (G1-Phone, G2-Desktop)
 - **No quick replies.** Nothing needs them. (G9-Cheap to maintain)
 - **A request card collapses to a bar,** so you can scroll back and the composer stays visible while an approval or
   question is open. (G1-Phone)
-- **Keystrokes live in the Screen view,** the view of the TUI's screen. A Stop button sits on the row that shows the
-  agent working. (G1-Phone, G2-Desktop)
+- **Keystrokes live in the Screen view,** the view of the TUI's screen. Two keys appear elsewhere: a Stop button on
+  the row that shows the agent working, and an Esc button on a card read from the screen. (G1-Phone, G2-Desktop)
 
 ## Nice to have
 
@@ -385,7 +394,7 @@ why not yet. Revisit when that reason stops holding, or when the owner becomes c
 There are three tiers.
 
 1. **Goals:** what the owner wants noclip to achieve. They are confirmed by the owner and unlikely to change.
-2. **Blessed decisions:** how noclip meets the goals, confirmed by the owner. Everything in this file below the goals is
+2. **Blessed decisions:** how noclip meets the goals, confirmed by the owner. Everything in this file after the goals is
    blessed, except what is marked Open or Not decided. These decisions may change when new evidence or technology
    appears.
 3. **Working decisions:** like blessed decisions, but not confirmed with the owner. Most are made by the agents that
