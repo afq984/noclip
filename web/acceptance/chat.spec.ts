@@ -295,6 +295,106 @@ test("An empty All page uses its live transcript references when they arrive", a
   expect(windows[0]!.window?.since).toBeUndefined();
 });
 
+for (const total of [5, 52]) {
+  test(`All completes an undated page across wire frames with ${total} messages`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/a/local/builder?mock=1&scenario=chat-undated-${total === 5 ? "short" : "full"}`,
+    );
+    const log = page.getByTestId("transcript");
+    const cards = log.getByTestId("chat-message");
+    await expect(
+      log.getByText("Undated transcript event", { exact: true }),
+    ).toBeAttached();
+    await expect(cards).toHaveCount(Math.min(total, 50));
+    const windows = () =>
+      page.evaluate(() =>
+        window
+          .__mockHub!.inspect()
+          .historyRequests.filter(({ window }) => window),
+      );
+    const first = await windows();
+    expect(first.map(({ limit, before }) => [limit, before])).toEqual([
+      [50, undefined],
+      [47, `msg_undated${total - 2}`],
+    ]);
+    expect(
+      first.every(
+        ({ window }) => !window!.fromStart && window!.since === undefined,
+      ),
+    ).toBe(true);
+
+    if (total > 50) {
+      await expect(log.locator('[data-chat-msg="msg_undated1"]')).toHaveCount(
+        0,
+      );
+      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      await expect(
+        log.getByText("Earlier transcript event", { exact: true }),
+      ).toBeAttached();
+      await expect(cards).toHaveCount(total);
+      const earlier = (await windows()).at(-1);
+      expect(earlier?.before).toBe("msg_undated3");
+      expect(earlier?.limit).toBe(50);
+      expect(earlier?.window?.fromStart).toBe(false);
+      expect(earlier?.window?.since).toBeUndefined();
+      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      await expect(
+        log.getByText("First transcript event", { exact: true }),
+      ).toBeAttached();
+      expect(await windows()).toHaveLength(3);
+    }
+  });
+}
+
+test("Unreadable All keeps its own pages after Chat loaded the whole history", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=chat-no-transcript-paged");
+  const row = page
+    .getByTestId("agent-row")
+    .filter({ hasText: "builder" })
+    .first();
+  await expect(row).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("chat.page", true),
+  );
+  await row.click();
+  const requests = () =>
+    page.evaluate(() => window.__mockHub!.inspect().historyRequests);
+  await expect
+    .poll(async () => (await requests()).filter(({ tail }) => tail).length)
+    .toBe(1);
+  await page.getByTestId("filter-chat").click();
+  await expect
+    .poll(
+      async () =>
+        (await requests()).filter(({ conv }) => conv === undefined).length,
+    )
+    .toBe(1);
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("chat.page", false),
+  );
+
+  const log = page.getByTestId("transcript");
+  const cards = log.getByTestId("chat-message");
+  const earlier = log.getByRole("button", { name: "Load earlier messages" });
+  const oldest = log.getByText("Automatic reply without a slot");
+  await expect(cards).toHaveCount(50);
+  await earlier.click();
+  await expect(cards).toHaveCount(68);
+  await expect(oldest).toBeAttached();
+
+  await page.getByTestId("filter-all").click();
+  await expect(cards).toHaveCount(51);
+  await expect(oldest).toHaveCount(0);
+  await earlier.click();
+  await expect(oldest).toBeAttached();
+  await expect(cards).toHaveCount(68);
+  await expect(log.locator(".chat-edge")).toHaveText("Start of chat");
+});
+
 for (const scenario of ["chat", "chat-open-fails"]) {
   test(`Pending chat stays below Working while history loads (${scenario})`, async ({
     page,

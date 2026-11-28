@@ -52,7 +52,8 @@ type HistoryRequest = Omit<
   Extract<ChatRequest, { t: "chat.history" }>,
   "t" | "id" | "m" | "term"
 >;
-type HistoryCursor = { before?: string; more: boolean; messages?: Set<string> };
+type HistoryCursor = { before?: string; more: boolean; messages: Set<string> };
+const ordinaryPageSize = 50;
 const historyScope = (id: string, conv?: string) =>
   JSON.stringify(conv === undefined ? [id] : [id, conv]);
 function chatOrder(a: ChatMessage, b: ChatMessage) {
@@ -92,6 +93,10 @@ export class ChatModel {
   private tailRequests = new Map<string, Promise<boolean>>();
   private tailCursors = new Map<string, string>();
   private completedWindows = new Map<string, Set<string>>();
+  private undatedWindows = new Map<
+    string,
+    { signature: string; remaining: number }
+  >();
   private activeWindows = new Set<string>();
   private generation = 0;
   private contextSlots = new Signal.State(
@@ -167,13 +172,27 @@ export class ChatModel {
   }
   get history() {
     const page = this.histories.get()[this.chatScope];
-    if (!page) return [];
-    const first = page.before && this.messages.get(page.before);
-    return this.agentRows.filter(
+    return page ? this.loadedHistory(this.agentRows, page) : [];
+  }
+  get allHistory() {
+    return this.loadedHistory(
+      this.conversation,
+      this.histories.get()[this.allScope],
+      true,
+    );
+  }
+  private loadedHistory(
+    rows: ChatMessage[],
+    page?: HistoryCursor,
+    includeTail = false,
+  ) {
+    const first = page?.before && this.messages.get(page.before);
+    return rows.filter(
       (row) =>
-        page.messages?.has(row.msg) ||
+        page?.messages.has(row.msg) ||
+        (includeTail && row.dir === "out" && row.delivery.state !== "read") ||
         (this.liveRows.has(row.msg) &&
-          (!page.more || !first || chatOrder(first, row) <= 0)),
+          (!page?.more || !first || chatOrder(first, row) <= 0)),
     );
   }
   get historyMore() {
@@ -263,6 +282,7 @@ export class ChatModel {
     this.tailRequests.clear();
     this.tailCursors.clear();
     this.completedWindows.clear();
+    this.undatedWindows.clear();
     this.activeWindows.clear();
     this.contextSlots.set(new Map());
     this.disconnect();
@@ -571,21 +591,31 @@ export class ChatModel {
           );
           return;
         }
+        const undated = !window.fromStart && window.since === undefined;
+        const outstanding = this.undatedWindows.get(scope);
+        const remaining = undated
+          ? outstanding?.signature === signature
+            ? outstanding.remaining
+            : ordinaryPageSize
+          : undefined;
         const reply = await this.pageHistory(a, scope, {
           window,
           skipTails: [conv],
+          ...(remaining !== undefined ? { limit: remaining } : {}),
         });
         if (!reply) {
           retry = true;
           return;
         }
-        if (
-          reply.bounded ||
-          (!window.fromStart && window.since === undefined)
-        ) {
+        const owed =
+          remaining === undefined ? undefined : remaining - reply.msgs.length;
+        if (reply.bounded || !reply.more || owed === 0) {
+          this.undatedWindows.delete(scope);
           const done = completed ?? new Set<string>();
           done.add(signature);
           this.completedWindows.set(scope, done);
+        } else if (owed !== undefined) {
+          this.undatedWindows.set(scope, { signature, remaining: owed });
         }
       }
     } finally {
@@ -608,7 +638,7 @@ export class ChatModel {
       (earlier ? !this.historyMore : this.historyReady)
     )
       return false;
-    return !!(await this.pageHistory(a, this.chatScope, {}, true));
+    return !!(await this.pageHistory(a, this.chatScope, {}));
   }
   async loadAllEarlier(): Promise<boolean> {
     const a = this.host.agent;
@@ -623,7 +653,6 @@ export class ChatModel {
     a: Agent,
     scope: string,
     options: HistoryRequest,
-    chat = false,
   ): Promise<HistoryReply | undefined> {
     const active = this.historyRequests.get(scope);
     if (active) return active;
@@ -645,14 +674,10 @@ export class ChatModel {
           [scope]: {
             ...(cursor ? { before: cursor } : {}),
             more: reply.more,
-            ...(chat
-              ? {
-                  messages: new Set([
-                    ...(page?.messages ?? []),
-                    ...reply.msgs.map((row) => row.msg),
-                  ]),
-                }
-              : {}),
+            messages: new Set([
+              ...(page?.messages ?? []),
+              ...reply.msgs.map((row) => row.msg),
+            ]),
           },
         });
         return reply;

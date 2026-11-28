@@ -694,11 +694,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       </div>`;
     const atTail = (row: ChatMessage) =>
       row.dir === "out" && row.delivery.state !== "read";
-    const rows = all
-      ? m.chat.conversation.filter((row) => !atTail(row))
-      : m.chat.history;
+    const history = all ? m.chat.allHistory : m.chat.history;
+    const rows = all ? history.filter((row) => !atTail(row)) : history;
     const unlisted = all
-      ? [...m.chat.conversation.filter(atTail), ...m.chat.localPending]
+      ? [...history.filter(atTail), ...m.chat.localPending]
       : m.chat.localPending;
     const ready = all ? m.chat.allHistoryReady : m.chat.historyReady;
     const loading = all ? m.chat.loadingAllHistory : m.chat.loadingHistory;

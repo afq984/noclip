@@ -352,6 +352,26 @@ export class MockHub {
     this.chatHistoryLimit = 15;
     this.replayChatTranscript([], [], { start: 80 });
   }
+  prepareUndatedChat(count: number) {
+    const template = { ...this.chats.get("msg_bbbbbbbbbbbbbbbb")!.message };
+    delete template.slot;
+    delete template.readConv;
+    this.chats.clear();
+    this.pageRows = 2;
+    const rows: ChatMessage[] = Array.from({ length: count }, (_, i) => ({
+      ...template, msg: `msg_undated${i+1}`, seq: i+1, dir: "in",
+      createdAt: this.clock + i, attachments: [],
+      body: i >= count - 5 ? "Long undated message " + "x".repeat(15 << 10) : "Earlier undated message",
+      delivery: { state: "read", cancellable: false },
+    }));
+    this.replayChatTranscript([
+      { id: "10:0", kind: "text", text: "First transcript event" },
+      { id: "30:0", kind: "text", text: "Earlier transcript event" },
+      { id: "50:0", kind: "text", text: "Earlier transcript step" },
+      { id: "90:0", kind: "text", text: "Undated transcript event" },
+      { id: "100:0", kind: "text", text: "Last transcript event" },
+    ], rows, { start: 0, storedOnly: true });
+  }
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
     const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
     const machine = this.fixtures.agents.machines.find((m) => m.m === "local")!;
@@ -844,9 +864,17 @@ export class MockHub {
         const lower = timed ? (relevant.at(-1)?.message.createdAt ?? Infinity) : -Infinity;
         const page = available.filter(({ message }) => message.createdAt >= lower);
         const limit = Math.min(q.limit || 50, this.chatHistoryLimit);
-        const msgs = page.slice(0, limit).map(({ message, version }) => ({ ...message, version }));
+        const msgs: ChatMessage[] = [];
+        let size = 2;
+        const encoder = new TextEncoder();
+        for (const {message, version} of page.slice(0, limit)) {
+          const row = { ...message, version };
+          size += encoder.encode(JSON.stringify(row)).length + 1;
+          if (msgs.length && size >= (60 << 10)) break;
+          msgs.push(row);
+        }
         const reply = () => this.emit(c, { t: "chat.page", re: q.id, msgs, more: available.length > msgs.length,
-          ...(window && (!timed || page.length <= limit) ? { bounded: true } : {}) });
+          ...(window && msgs.length === Math.min(page.length, limit) && (!timed || page.length <= limit) ? { bounded: true } : {}) });
         if (window && this.heldWindows) this.heldWindows.push(reply);
         else reply();
         break;
@@ -1752,6 +1780,10 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "chat-retained") hub.prepareRetainedChat();
   if (scenario === "chat-unreadable-scoped") hub.prepareScopedUnreadableChat();
   if (scenario === "chat-empty-live") hub.prepareEmptyLiveChat();
+  if (scenario === "chat-undated-short" || scenario === "chat-undated-full") {
+    hub.enableChat();
+    hub.prepareUndatedChat(scenario === "chat-undated-short" ? 5 : 52);
+  }
   if (scenario === "chat-long-toggle") hub.prepareChatLong();
   if (scenario === "chat-open-fails") hub.failConversation();
   if (scenario === "chat-no-transcript-paged") {

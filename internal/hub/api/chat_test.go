@@ -334,6 +334,12 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 }
 
 func TestChatHistoryWireTruncationAdvancesCursor(t *testing.T) {
+	t.Run("from start", func(t *testing.T) { testChatHistoryWireFrames(t, true) })
+	t.Run("undated window", func(t *testing.T) { testChatHistoryWireFrames(t, false) })
+}
+
+func testChatHistoryWireFrames(t *testing.T, fromStart bool) {
+	t.Helper()
 	f := newAPI(t)
 	ctx := t.Context()
 	c, err := channel.New(ctx, f.s.Store, channel.DefaultLimits())
@@ -363,7 +369,7 @@ func TestChatHistoryWireTruncationAdvancesCursor(t *testing.T) {
 	next := count
 	for page := 1; ; page++ {
 		send(t, ws, map[string]any{"t": "chat.history", "id": fmt.Sprint(page), "m": "local", "term": "t1",
-			"window": map[string]any{"conv": "claude/session", "fromStart": true}, "before": before})
+			"window": map[string]any{"conv": "claude/session", "fromStart": fromStart}, "before": before, "limit": 50 - (count - next)})
 		reply := read(t, ws)
 		rows := get[[]channel.Message](reply, "msgs")
 		if len(rows) == 0 || len(rows) > 3 || get[bool](reply, "bounded") != (next == len(rows)) ||
