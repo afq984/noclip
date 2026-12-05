@@ -800,6 +800,9 @@ func TestRealCodexCompaction(t *testing.T) {
 	v2Action(t, c.log, "SessionStart", v2HookAction{Output: json.RawMessage(mustJSON(map[string]any{
 		"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": hookContext},
 	}))})
+	realWait(t, "Codex finished the first turn", func() bool {
+		return strings.Contains(realScreen(c.Machine), "Worked for ")
+	})
 	realPrompt(t, c.Machine, "/compact")
 	t.Cleanup(func() { v2Screen(t, c.Machine, "compaction") })
 	realWait(t, "Codex recorded compaction in its rollout", func() bool {
