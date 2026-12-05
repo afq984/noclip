@@ -168,10 +168,10 @@ exec %s "$@"
 
 const v2ClaudeCommand = "printf claude-fixture > fixture.txt && cat fixture.txt"
 
-func v2StartClaude(t *testing.T, stub *scenarioStub, events []string, timeout int, flags string) (*testherdr.Machine, string) {
+func v2StartClaude(t *testing.T, handler http.Handler, events []string, timeout int, flags string) (*testherdr.Machine, string) {
 	t.Helper()
 	log := v2Evidence(t, "hooks.jsonl")
-	m, _ := startRealAgentWith(t, stub, false, flags, func(m *testherdr.Machine, settings map[string]any) {
+	m, _ := startRealAgentWith(t, handler, false, flags, func(m *testherdr.Machine, settings map[string]any) {
 		if strings.Contains(flags, "--dangerously-load-development-channels") {
 			// Seed the channel rollout flag in the isolated cache without a remote feature lookup.
 			m.Env = append(m.Env, "CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF=1")
@@ -261,10 +261,15 @@ func v2ClaudeResult(t *testing.T, m *testherdr.Machine, log string, stub *scenar
 	v2Screen(t, m, "result")
 }
 
+func v2ClaudeHookAlive(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	state := strings.LastIndexByte(string(stat), ')') + 2
+	return err == nil && state < len(stat) && stat[state] != 'Z' && stat[state] != 'X'
+}
+
 func v2ClaudeHeldDialog(t *testing.T, m *testherdr.Machine, call v2HookCall, hookTimeout int, markers ...string) bool {
 	t.Helper()
 	window := min(3*time.Second, time.Duration(hookTimeout)*time.Second)
-	procStat := fmt.Sprintf("/proc/%d/stat", call.PID)
 	return realAwait(time.Until(call.At.Add(window)), func() bool {
 		screen := realScreen(m)
 		elapsed := time.Since(call.At)
@@ -276,9 +281,7 @@ func v2ClaudeHeldDialog(t *testing.T, m *testherdr.Machine, call v2HookCall, hoo
 				continue
 			}
 			// A dialog rendered after the hook exits is not a held dialog.
-			stat, err := os.ReadFile(procStat)
-			state := strings.LastIndexByte(string(stat), ')') + 2
-			if err != nil || state >= len(stat) || stat[state] == 'Z' || stat[state] == 'X' {
+			if !v2ClaudeHookAlive(call.PID) {
 				return false
 			}
 			t.Logf("dialog appeared at hook +%s (%q)", elapsed, marker)
@@ -780,4 +783,127 @@ func TestRealClaudeOtherDialogHolds(t *testing.T) {
 			t.Logf("tool=%s early_result=%t terminal_dialog=%t custom_denial=%t", sample.tool, resultBeforeDecision, visible, customDenial)
 		})
 	}
+}
+
+// Measure what the terminal can settle before the fixture releases its hook.
+func TestRealClaudeTerminalAnswersHeld(t *testing.T) {
+	for _, answer := range []string{"yes", "no"} {
+		t.Run(answer, func(t *testing.T) {
+			if !scenarioStart(t) {
+				return
+			}
+			tools := append([]v2Dialog{{name: "bash", tool: "Bash"}}, v2ClaudeDialogs(t)...)
+			for _, tool := range tools {
+				t.Run(tool.name, func(t *testing.T) {
+					v2ClaudeTerminalAnswerHeld(t, tool, answer)
+				})
+			}
+		})
+	}
+}
+
+var v2ClaudeNoOption = regexp.MustCompile(`(?m)^ +([1-9])\. No\b`)
+
+func v2ClaudeTerminalAnswerHeld(t *testing.T, tool v2Dialog, answer string) {
+	t.Helper()
+	const id = "terminal-answer"
+	const timeout = 6
+	first := v2ClaudeTool(id, tool.tool, tool.input)
+	if tool.tool == "Bash" {
+		first = v2ClaudeBash(id)
+	}
+	flags := tool.flags
+	if tool.name == "mcp-tool" {
+		flags += " " + v2MCPFlags(v2Evidence(t, "mcp.jsonl"))
+	}
+	stub := newScenarioStub(t, first, textReply("Terminal answer fixture finished."))
+	handler := http.Handler(stub)
+	if tool.tool == "WebFetch" {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect && r.Host == "api.anthropic.com:443" {
+				t.Log("blocked WebFetch domain verification at the stub proxy")
+				http.Error(w, "WebFetch domain verification is offline", http.StatusForbidden)
+				return
+			}
+			stub.ServeHTTP(w, r)
+		})
+	}
+	m, log := v2StartClaude(t, handler, []string{"PermissionRequest", "PostToolUse", "PostToolUseFailure", "PermissionDenied"}, timeout, flags)
+	v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+	realPrompt(t, m, "Check whether a terminal answer resolves the held tool")
+	var calls []v2HookCall
+	if !realAwait(3*time.Second, func() bool {
+		calls = v2Calls(log, "PermissionRequest")
+		return len(calls) > 0
+	}) {
+		t.Logf("tool=%s answer=%s permission_hook=false", tool.tool, answer)
+		return
+	}
+	defer v2ClaudeResult(t, m, log, stub, id)
+	call := calls[0]
+	if !v2ClaudeHeldDialog(t, m, call, timeout, "❯ 1. Yes") {
+		t.Logf("tool=%s answer=%s held_dialog=false", tool.tool, answer)
+		return
+	}
+	// Give the dialog time to finish installing its key handler after the first paint.
+	time.Sleep(200 * time.Millisecond)
+	key, selected := "Enter", "❯ 1. Yes"
+	if answer == "no" {
+		option := v2ClaudeNoOption.FindStringSubmatch(realScreen(m))
+		if option == nil {
+			key = "Esc"
+		} else {
+			noOption := int(option[1][0] - '0')
+			for i := 1; i < noOption; i++ {
+				v2Keys(t, m, "Down")
+			}
+			selected = fmt.Sprintf("❯ %d. No", noOption)
+		}
+	}
+	if !realAwait(500*time.Millisecond, func() bool {
+		return strings.Contains(realScreen(m), selected)
+	}) {
+		t.Logf("tool=%s answer=%s selection_missing=%q", tool.tool, answer, selected)
+		v2Screen(t, m, "selection-missing")
+		return
+	}
+	v2Screen(t, m, "before-answer")
+	if !v2ClaudeHookAlive(call.PID) || v2ClaudeOutput(stub, id) != nil {
+		t.Logf("tool=%s answer=%s resolved_before_key=true", tool.tool, answer)
+		return
+	}
+	pressed := time.Now()
+	v2Keys(t, m, key)
+	t.Logf("tool=%s answer=%s key=%s hook_pid=%d hook_at=%s key_at=%s", tool.tool, answer, key, call.PID,
+		call.At.Format(time.RFC3339Nano), pressed.Format(time.RFC3339Nano))
+
+	deadline := call.At.Add(timeout * time.Second)
+	var goneAfter, resultAfter time.Duration
+	var resultBeforeTimeout, aliveAtResult bool
+	var result json.RawMessage
+	var screens strings.Builder
+	var lastScreen string
+	realAwait(time.Until(deadline.Add(time.Second)), func() bool {
+		now := time.Now()
+		alive := v2ClaudeHookAlive(call.PID)
+		if !alive && goneAfter == 0 {
+			goneAfter = now.Sub(pressed)
+		}
+		if result == nil {
+			if result = v2ClaudeOutput(stub, id); result != nil {
+				resultAfter = now.Sub(pressed)
+				resultBeforeTimeout = now.Before(deadline)
+				aliveAtResult = alive
+			}
+		}
+		if screen := realScreen(m); screen != lastScreen {
+			fmt.Fprintf(&screens, "\n--- after %s ---\n%s\n", now.Sub(pressed), screen)
+			lastScreen = screen
+		}
+		return false
+	})
+	write(t, v2Evidence(t, "screens-after-answer.txt"), []byte(screens.String()), 0600)
+	t.Logf("tool=%s answer=%s result_before_timeout=%t result_after=%s hook_alive_at_result=%t result=%s",
+		tool.tool, answer, resultBeforeTimeout, resultAfter, aliveAtResult, result)
+	t.Logf("hook gone after %s (zero means still running); hook status=%s", goneAfter, v2Lines(log+".status"))
 }

@@ -132,13 +132,17 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 		timeout = "120s"
 		capTime = 130 * time.Second
 	}
-	if strings.HasPrefix(t.Name(), "TestRealClaudeWakeLifetime/") {
+	wakeLifetime := strings.HasPrefix(t.Name(), "TestRealClaudeWakeLifetime/")
+	traceHookExit := wakeLifetime || strings.HasPrefix(t.Name(), "TestRealClaudeTerminalAnswersHeld/")
+	if traceHookExit {
 		trace += ",kill,tgkill,wait4,waitid"
+	}
+	if wakeLifetime {
 		timeout = "175s"
 		capTime = 185 * time.Second
 	}
 	args = append(args, "--chdir", "/tmp", "/usr/bin/strace", "-D", "-f")
-	if strings.HasPrefix(t.Name(), "TestRealClaudeWakeLifetime/") {
+	if traceHookExit {
 		args = append(args, "-ttt")
 	}
 	if agent == "agy-channel" {
