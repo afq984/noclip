@@ -23,8 +23,8 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 )
 
-const claudeVersion = "2.1.330"
-const agyVersion = "1.5.13"
+const claudeVersion = "2.1.332"
+const agyVersion = "1.5.23"
 const rewake = true
 
 type fileRecord struct {

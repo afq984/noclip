@@ -31,7 +31,7 @@ const composerPrompt = "realagent composer delivery sentinel"
 var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 var tracedIP = regexp.MustCompile(`(?:inet_addr\(|inet_pton\(AF_INET6, )"([^"]+)"`)
 
-const realClaudeVersion = "2.1.330"
+const realClaudeVersion = "2.1.332"
 
 // The outer test only resolves Bazel runfiles. Everything that can run an agent,
 // herdr, hub or coord happens in a private mount/PID/network namespace. Fail

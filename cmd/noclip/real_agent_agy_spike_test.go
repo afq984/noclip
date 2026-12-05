@@ -23,7 +23,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const agyVersion = "1.5.13"
+const agyVersion = "1.5.23"
 const agyReplyText = "Antigravity fixture reply."
 
 var agyEvents = []string{"SessionStart", "PreInvocation", "PostInvocation", "PreToolUse", "PostToolUse", "Stop"}

@@ -633,7 +633,7 @@ func TestAgyInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(0, "install", "--agy")
-	if out, warning := run(0, "status", "--agy"); !strings.Contains(out, path+": current") || !strings.Contains(warning, "expected 1.5.13") {
+	if out, warning := run(0, "status", "--agy"); !strings.Contains(out, path+": current") || !strings.Contains(warning, "expected 1.5.23") {
 		t.Fatal(out, warning)
 	}
 	installed, err := os.ReadFile(path)
@@ -657,7 +657,7 @@ func TestAgyInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(0, "install")
-	if out, _ := run(0, "status"); !strings.Contains(out, "agy: 1.5.14 (expected 1.5.13)") ||
+	if out, _ := run(0, "status"); !strings.Contains(out, "agy: 1.5.14 (expected 1.5.23)") ||
 		!strings.Contains(out, path+": current") {
 		t.Fatal(out)
 	}

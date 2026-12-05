@@ -130,7 +130,7 @@ mount, PID and network namespaces available:
 bazel test //cmd/noclip:real_agent_test
 ```
 
-This default test target pins official Claude Code 2.1.330 through Bazel and talks only
+This default test target pins official Claude Code 2.1.332 through Bazel and talks only
 to a local Go Messages API stub. It starts real isolated herdr, hub and embedded
 coordinator processes and pairs a Go phone. The harness runs inside the Bazel Linux
 sandbox. Bubblewrap hides the host home, configuration, sockets and network.
