@@ -77,7 +77,8 @@ noclip builds its own path for what is used often, and reaches the rest through 
 - **Not decided:** whether noclip should read and drive agents through a harness's app-server or SDK instead of its
   hooks and transcripts, as it does today. An app-server is an alternative if it proves cheap to maintain and gets
   new features soon after the TUI does. Measured so far: Codex's TUI already runs on its app-server and shows a
-  session driven from outside live, while Antigravity's ACP sessions don't appear in its TUI.
+  session driven from outside live. Antigravity 1.5.23's idle TUI also shows a turn started over ACP, its prompt and
+  reply, live. Whether the TUI's own process runs that turn isn't known yet.
 - **Revisit when:** noclip can start sessions, or TUIs stop getting features first.
 
 ### B2-Web app: the client is a web app (PWA)
@@ -233,21 +234,21 @@ same request as a card. noclip answers it in one of two ways:
 - **Hold, the structured path:** the harness's hook waits for noclip's answer and returns it directly. This is the
   reliable path, and it allows answers that keystrokes can't give, such as a denial with a reason.
 - **Keystrokes:** noclip types the answer into the TUI's dialog, after checking that the screen still shows that
-  dialog. This depends on the dialog's layout, so it is less reliable. It is still the default for tool approvals.
+  dialog. This depends on the dialog's layout, so it is less reliable. It is the default for tool approvals on a
+  harness whose dialogs hide during a hold.
 
-On some harnesses, a held tool approval hides its dialog from the terminal until the hold ends, and the terminal must
-keep working (B1-TUI). So tool approvals hold only when Hold is on: for a whole harness as its default, or for one
-agent, which overrides the default. A question's dialog stays live during a hold, so
-questions hold wherever the harness has a hook for them, which today is Claude Code only. Antigravity holds nothing yet.
-When a hold ends without an answer from noclip, for example on a timeout, the dialog goes back to the terminal and to
-its card.
+On some harnesses, such as Codex, a held tool approval hides its dialog from the terminal until the hold ends, and the
+terminal must keep working (B1-TUI). So a harness holds tool approvals by default only when every dialog stays live and
+answerable at the terminal during a hold, which today is Claude Code. You can change a harness's default, and one
+agent's switch overrides it. A question's dialog stays live during a hold, so questions hold wherever the harness has a
+hook for them, which today is Claude Code only. Antigravity holds nothing yet. When a hold ends without an answer from
+noclip, for example on a timeout, the dialog goes back to the terminal and to its card.
 
 - **Serves:** G1-Phone, G2-Desktop, G10-Correct by construction.
 - **Basis:** derived from G10-Correct by construction for preferring hooks, and from B1-TUI for keeping the terminal
-  working. Arbitrary for how the harness default and the agent switch combine. Which dialogs stay live during a hold is
-  evidence from Claude Code 2.1.330, Codex 0.167.0 and Antigravity 1.5.13.
-- **Revisit when:** every dialog of a harness stays live at the terminal during a hold. That harness then holds by
-  default.
+  working. Arbitrary for how the harness default and the agent switch combine. Which dialogs stay live and answerable
+  during a hold is evidence from Claude Code 2.1.332 (2026-12-05), Codex 0.167.0 and Antigravity 1.5.23.
+- **Revisit when:** a pinned harness version changes which of its dialogs stay live during a hold.
 
 ### B12-Source of truth: each piece of data has one source of truth
 

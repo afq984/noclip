@@ -189,8 +189,10 @@ channel-v2 §1.4 applies, with these agy readings:
 
 **Idle:** nothing local starts a turn in an idle agy TUI [m G7].
 - `--remote-control` is unavailable with an API key, and it is a remote service anyway.
-- `agy acp` can load the TUI's conversation in a separate process and run a prompt on it, but the
-  TUI never shows that prompt. That makes two writers on one conversation, so it is never used.
+- `agy acp` can load the TUI's conversation in a separate process and run a prompt on it. On 1.5.13
+  the TUI never showed that prompt. On 1.5.23 the idle TUI shows the prompt and the reply live
+  (probe, 2026-12-05), but whether the TUI's own process runs the turn, or a second writer does, isn't
+  known yet. Until it is, it is never used.
 - `Agent.chat.idleWake` is false. A message waits for the next turn's PreInvocation, as for idle
   embedded Codex (channel-v2 §1.5).
 
