@@ -261,6 +261,33 @@ func v2ClaudeResult(t *testing.T, m *testherdr.Machine, log string, stub *scenar
 	v2Screen(t, m, "result")
 }
 
+func v2ClaudeHeldDialog(t *testing.T, m *testherdr.Machine, call v2HookCall, hookTimeout int, markers ...string) bool {
+	t.Helper()
+	window := min(3*time.Second, time.Duration(hookTimeout)*time.Second)
+	procStat := fmt.Sprintf("/proc/%d/stat", call.PID)
+	return realAwait(time.Until(call.At.Add(window)), func() bool {
+		screen := realScreen(m)
+		elapsed := time.Since(call.At)
+		if elapsed > window {
+			return false
+		}
+		for _, marker := range markers {
+			if !strings.Contains(screen, marker) {
+				continue
+			}
+			// A dialog rendered after the hook exits is not a held dialog.
+			stat, err := os.ReadFile(procStat)
+			state := strings.LastIndexByte(string(stat), ')') + 2
+			if err != nil || state >= len(stat) || stat[state] == 'Z' || stat[state] == 'X' {
+				return false
+			}
+			t.Logf("dialog appeared at hook +%s (%q)", elapsed, marker)
+			return true
+		}
+		return false
+	})
+}
+
 func TestRealClaudePermissionHold(t *testing.T) {
 	if !scenarioStart(t) {
 		return
@@ -275,8 +302,12 @@ func TestRealClaudePermissionHold(t *testing.T) {
 			m, log := v2StartClaude(t, stub, []string{"PermissionRequest", "PostToolUseFailure", "PermissionDenied"}, timeout, "")
 			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
 			realPrompt(t, m, "Run the permission hold fixture")
-			realWait(t, "PermissionRequest hook", func() bool { return len(v2Calls(log, "PermissionRequest")) > 0 })
-			shown := realAwait(400*time.Millisecond, func() bool { return strings.Contains(realScreen(m), "Do you want to proceed?") })
+			var calls []v2HookCall
+			realWait(t, "PermissionRequest hook", func() bool {
+				calls = v2Calls(log, "PermissionRequest")
+				return len(calls) > 0
+			})
+			shown := v2ClaudeHeldDialog(t, m, calls[0], timeout, "Do you want to proceed?")
 			t.Logf("dialog visible while hook holds = %t", shown)
 			v2Screen(t, m, "holding")
 			switch answer {
@@ -725,18 +756,23 @@ func TestRealClaudeOtherDialogHolds(t *testing.T) {
 				flags += " " + v2MCPFlags(v2Evidence(t, "mcp.jsonl"))
 			}
 			stub := newScenarioStub(t, v2ClaudeTool("held-dialog", sample.tool, sample.input), textReply("Other dialog fixture finished."))
-			m, log := v2StartClaude(t, stub, []string{"PermissionRequest"}, 5, flags)
+			const timeout = 5
+			m, log := v2StartClaude(t, stub, []string{"PermissionRequest"}, timeout, flags)
 			if sample.tool == "NotebookEdit" {
 				write(t, m.Home+"/project/fixture.ipynb", []byte(`{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}`), 0600)
 			}
 			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
 			realPrompt(t, m, "Check whether the permission hook gates this fixture")
-			if !realAwait(3*time.Second, func() bool { return len(v2Calls(log, "PermissionRequest")) > 0 }) {
+			var calls []v2HookCall
+			if !realAwait(3*time.Second, func() bool {
+				calls = v2Calls(log, "PermissionRequest")
+				return len(calls) > 0
+			}) {
 				t.Logf("tool=%s permission_hook=false tool_result=%t", sample.tool, len(v2ClaudeOutput(stub, "held-dialog")) > 0)
 				return
 			}
-			resultBeforeDecision := realAwait(400*time.Millisecond, func() bool { return len(v2ClaudeOutput(stub, "held-dialog")) > 0 })
-			visible := strings.Contains(realScreen(m), "Esc to cancel") || strings.Contains(realScreen(m), "Do you want")
+			visible := v2ClaudeHeldDialog(t, m, calls[0], timeout, "Esc to cancel", "Do you want", "Exit plan mode?")
+			resultBeforeDecision := len(v2ClaudeOutput(stub, "held-dialog")) > 0
 			v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
 			customDenial := realAwait(2*time.Second, func() bool {
 				return strings.Contains(string(v2ClaudeOutput(stub, "held-dialog")), "Denied by the fixture")
