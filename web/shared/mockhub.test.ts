@@ -18,6 +18,18 @@ const fixtures = {
   fetch: read("fetch"),
 } as Fixtures;
 const flush = () => new Promise<void>((r) => queueMicrotask(r));
+test("new fixture agents inherit their own harness approval default", () => {
+  const hub = new MockHub(fixtures);
+  hub.prepareFreshAgents(false);
+  hub.enableChat();
+  const agents = hub.inspect().agents;
+  const approvals = (term: string) => agents.find((agent) => agent.term === term)?.approvals;
+  assert.equal(approvals("fresh-codex")?.hold, false);
+  assert.equal(approvals("fresh-agy"), undefined);
+  assert.equal(approvals("fresh-claude")?.hold, true);
+  assert.equal(approvals("builder")?.hold, true);
+});
+
 async function setup(device = "dev_phone", hub = new MockHub(fixtures)) {
   const transport = hub.transport(device),
     messages: HubMessage[] = [];

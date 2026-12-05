@@ -200,10 +200,19 @@ export class MockHub {
     const { kind, harnessName, capabilities } = this.fixtureAgent("claude");
     const { builder, chatPage, messages } = chatFixture(this.fixtures.claude, this.clock, { kind, harnessName, capabilities });
     if (!on) builder.chat = { state: "off", idleWake: false };
-    this.agents.push(builder);
+    this.addFixtureAgent(builder);
     this.pages.set(`${builder.m}/${chatPage.key}`, chatPage);
     for (const message of messages)
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
+  }
+  private addFixtureAgent(agent: Agent) {
+    const approval = this.approvalDefaults.find((entry) => entry.kind === agent.kind);
+    if (agent.capabilities?.hold && approval) {
+      agent.approvals = { hold: approval.hold, defaultHold: approval.hold };
+    } else {
+      delete agent.approvals;
+    }
+    this.agents.push(agent);
   }
   private fixtureAgent(term: string) {
     const agent = this.agents.find((entry) => entry.term === term);
@@ -229,7 +238,7 @@ export class MockHub {
         agent.conv = { key: page.key, liveness: "pending" };
         this.pages.set(`local/${page.key}`, page);
       }
-      this.agents.push(agent);
+      this.addFixtureAgent(agent);
     }
   }
   private freshPage(kind: Agent["kind"]): Page {
