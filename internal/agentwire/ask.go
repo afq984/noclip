@@ -156,4 +156,5 @@ type AskResult struct {
 	SessionID string            `json:"session_id"`
 	CallID    string            `json:"callId,omitempty"`
 	Answers   map[string]string `json:"answers,omitempty"`
+	Terminal  bool              `json:"terminal,omitempty"`
 }

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "ask.go",
         "files.go",
+        "hold_screen.go",
         "main.go",
         "screen.go",
         "summaries.go",

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,8 +17,19 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 )
 
-// FindAskCall is supplied by the coordinator's transcript reader.
-type FindAskCall func(context.Context, agentwire.Attribution, agentwire.AskRequest) (string, func(context.Context) *agentwire.AskResult)
+var (
+	ErrApprovalAnswered   = errors.New("approval answered at the terminal")
+	ErrApprovalUnverified = errors.New("terminal approval is not currently visible")
+)
+
+// AskObservation is local to one held connection.
+type AskObservation struct {
+	CallID        string
+	Watch         func(context.Context) *agentwire.AskResult
+	CheckDecision func(context.Context) error
+}
+
+type FindAskCall func(context.Context, agentwire.Attribution, agentwire.AskRequest, agentwire.AskOpen) AskObservation
 
 func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, bool) {
 	digest, err := hex.DecodeString(request.InputSHA)

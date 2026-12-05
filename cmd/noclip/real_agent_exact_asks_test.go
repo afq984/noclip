@@ -42,7 +42,10 @@ func TestRealExactAsks(t *testing.T) {
 	}{
 		{"A1/exact-preview", exactObserveClaude},
 		{"A1/repeated-observation", exactObserveClaudeTwice},
-		{"A2/default-terminal-answer", exactDefaultHoldClaude},
+		{"A2/default-terminal-edit", func(t *testing.T) { exactDefaultHoldClaude(t, "Edit") }},
+		{"A2/default-terminal-write", func(t *testing.T) { exactDefaultHoldClaude(t, "Write") }},
+		{"A2/default-terminal-slow-bash", func(t *testing.T) { exactDefaultHoldClaude(t, "Bash") }},
+		{"A2/default-terminal-no", func(t *testing.T) { exactDefaultHoldClaude(t, "No") }},
 		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
 		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
 		{"A2/device-release", func(t *testing.T) { exactHoldClaude(t, "device") }},
@@ -330,11 +333,35 @@ func exactObserveClaudeTwice(t *testing.T) {
 	realWait(t, "the displayed command ran", func() bool { return strings.Contains(string(stub.results()["toolu_duplicate"]), exactSentinel) })
 }
 
-func exactDefaultHoldClaude(t *testing.T) {
-	f := approvalFixture(t, "")
+func exactDefaultHoldClaude(t *testing.T, tool string) {
+	opts := ""
+	if tool == "Bash" {
+		opts = "[delays]\nneeds_you_s = 3\n"
+	}
+	f := approvalFixture(t, opts)
 	m := f.planner
 	const id = "toolu_default_hold"
-	stub := newScenarioStub(t, bashReply(id, "printf "+exactSentinel+" > approval.marker && cat approval.marker"), textReply("Approval completed."))
+	first := bashReply(id, "printf "+exactSentinel+" > approval.marker && cat approval.marker")
+	wantResult := exactSentinel
+	switch tool {
+	case "Edit":
+		first = scenarioReply{blocks: []map[string]any{toolBlock(id, tool, map[string]string{
+			"file_path": "README.txt", "old_string": "Isolated channel fixture.", "new_string": "Edited by terminal approval.",
+		})}}
+		wantResult = "updated successfully"
+	case "Write":
+		first = scenarioReply{blocks: []map[string]any{toolBlock(id, tool, map[string]string{
+			"file_path": "terminal.txt", "content": exactSentinel,
+		})}}
+		wantResult = "File created successfully"
+	case "Bash":
+		first = bashReply(id, "touch approval.started; sleep 20; printf "+exactSentinel+" > approval.marker && cat approval.marker")
+	}
+	replies := []scenarioReply{first}
+	if tool == "Bash" {
+		replies = append(replies, bashReply("toolu_later_hold", "printf later-approval > later.marker"))
+	}
+	stub := newScenarioStub(t, append(replies, textReply("Approval completed."))...)
 	p := startApprovalActor(t, f, stub)
 	realPrompt(t, m, exactPrompt)
 	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
@@ -346,26 +373,71 @@ func exactDefaultHoldClaude(t *testing.T) {
 	}
 	realWait(t, "Claude Yes option", func() bool { return strings.Contains(realScreen(m), "❯ 1. Yes") })
 	time.Sleep(200 * time.Millisecond)
+	if tool == "No" {
+		exactKeys(t, m, "Up")
+		noOption := regexp.MustCompile(`❯ [1-9]\. No\b`)
+		realWait(t, "Claude No option", func() bool {
+			return noOption.MatchString(realScreen(m))
+		})
+	}
 	if hookOutcome("release") || len(stub.results()[id]) != 0 {
 		t.Fatal("the hold ended before the terminal answer")
 	}
 	pressed := time.Now()
 	exactKeys(t, m, "Enter")
-	if !realAwait(5*time.Second, func() bool {
-		return strings.Contains(string(stub.results()[id]), exactSentinel) && hookOutcome("release")
-	}) {
-		t.Fatal("the terminal answer did not run the tool and release the hook within five seconds")
+	if tool == "Bash" {
+		realWait(t, "slow tool has started", func() bool {
+			_, err := os.Stat(m.Home + "/planner/approval.started")
+			return err == nil
+		})
+		result := sendApproval(t, p, m, ask, "race-held-card", map[string]any{"option": "deny"})
+		if value[string](result, "outcome") != "refused" {
+			t.Fatalf("racing phone answer was not refused: %v", result)
+		}
 	}
 	p.until(t, func() bool {
 		a := p.agents["local/"+m.Terminal]
 		return a.Ask == nil && a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
 	})
-	elapsed := time.Since(pressed)
-	if elapsed > 5*time.Second {
+	if tool != "No" && !realAwait(time.Until(pressed.Add(2*time.Second)), func() bool { return hookOutcome("release") }) {
+		t.Fatal("the held hook was not released within two seconds of the terminal answer")
+	}
+	if elapsed := time.Since(pressed); elapsed > 2*time.Second {
 		t.Fatalf("the card did not close promptly after the terminal answer: %s", elapsed)
 	}
-	t.Logf("terminal answer ran the tool, closed the card and released the hook in %s", elapsed)
+	t.Logf("terminal answer closed the card in %s", time.Since(pressed))
 	submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone")
+	if tool == "No" {
+		if _, err := os.Stat(m.Home + "/planner/approval.marker"); !os.IsNotExist(err) {
+			t.Fatalf("the refused command ran: %v", err)
+		}
+		return
+	}
+	if tool == "Bash" {
+		if len(stub.results()[id]) != 0 {
+			t.Fatal("the slow command should still be running after the card closes")
+		}
+	}
+	if !realAwait(25*time.Second, func() bool { return strings.Contains(string(stub.results()[id]), wantResult) }) {
+		t.Fatal("the tool did not run to completion")
+	}
+	if tool == "Bash" {
+		later := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.ID != ask.ID && d.Hold != nil })
+		if later.Tool == nil || later.Tool.Name != "Bash" || approvalInputString(later, "command") != "printf later-approval > later.marker" {
+			t.Fatalf("later approval bound to the wrong tool: %+v", later)
+		}
+		db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var notices int
+		if err := db.QueryRow(`SELECT count(*) FROM notifications
+			WHERE machine='local' AND terminal=? AND kind='needs_you' AND decided_at>=? AND decided_at<?`,
+			m.Terminal, ask.OpenedAt, later.OpenedAt).Scan(&notices); err != nil || notices != 0 {
+			t.Fatalf("the old card left a needs_you notification: count=%d err=%v", notices, err)
+		}
+	}
 }
 
 func exactHoldClaude(t *testing.T, mode string) {
@@ -445,9 +517,11 @@ func exactReuseAfterExit(t *testing.T) {
 	f := approvalFixture(t, "")
 	m := f.planner
 	stub := newScenarioStub(t, bashReply("toolu_exit", "printf first > first.marker && cat first.marker"), textReply("Completed."))
-	p := approvalActor(t, f, stub, true)
+	p := approvalActor(t, f, stub, false)
 	realPrompt(t, m, exactPrompt)
-	first := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Hold != nil })
+	bashApprovalDialog(t, m)
+	m.Report(t, "claude", "blocked")
+	first := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold == nil })
 	if err := syscall.Kill(agentPID(t, m), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}

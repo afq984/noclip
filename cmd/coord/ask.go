@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
@@ -16,7 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
-func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req agentwire.AskRequest) (string, func(context.Context) *agentwire.AskResult) {
+func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req agentwire.AskRequest, open agentwire.AskOpen) agentsock.AskObservation {
 	resolve := func() conv.Service {
 		r := s.transcriptResolver()
 		home, proc := r.Home, r.Proc
@@ -85,11 +87,17 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 		call = find(lookup)
 	}
 	if who.Kind != "claude" || !watchClaudeAsk(req.ToolName) {
-		return call, nil
+		return agentsock.AskObservation{CallID: call}
+	}
+	var screen *claudeHoldScreen
+	observation := agentsock.AskObservation{CallID: call}
+	if open.Tool.Kind != "question" {
+		screen = s.claudeHoldScreen(ctx, who, open)
+		observation.CheckDecision = screen.checkDecision
 	}
 	// Claude may flush the tool-use row after PermissionRequest. The watcher
 	// advances from the opening boundary and recognizes both calls and results.
-	return call, func(wait context.Context) *agentwire.AskResult {
+	observation.Watch = func(wait context.Context) *agentwire.AskResult {
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
 		watcher := claudeAskWatcher{call: call, offset: boundary, boundary: boundary, early: map[string]int64{}}
@@ -100,6 +108,9 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 			if result := watcher.scan(wait, svc, req); result != nil {
 				return result
 			}
+			if screen != nil && ctx.Err() == nil && screen.observe(wait) == holdScreenAnswered {
+				return &agentwire.AskResult{SessionID: req.SessionID, CallID: watcher.call, Terminal: true}
+			}
 			select {
 			case <-wait.Done():
 				return nil
@@ -107,6 +118,7 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 			}
 		}
 	}
+	return observation
 }
 
 func watchClaudeAsk(tool string) bool {
@@ -208,6 +220,19 @@ func (b claudeAskBlock) matches(request agentwire.AskRequest) bool {
 	}
 	if agentwire.AskHash(b.Name, b.Input) == request.InputSHA {
 		return true
+	}
+	if (b.Name == "Edit" || b.Name == "Write") && filepath.IsAbs(request.Cwd) {
+		var input map[string]json.RawMessage
+		var path string
+		if json.Unmarshal(b.Input, &input) != nil || json.Unmarshal(input["file_path"], &path) != nil || path == "" {
+			return false
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(request.Cwd, path)
+		}
+		input["file_path"], _ = json.Marshal(filepath.Clean(path))
+		raw, err := json.Marshal(input)
+		return err == nil && agentwire.AskHash(b.Name, raw) == request.InputSHA
 	}
 	// Claude can persist the tool-use row with the updatedInput from a
 	// PermissionRequest decision. The answers are output from this episode.

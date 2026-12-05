@@ -47,10 +47,11 @@ type peerConn struct {
 	hello       bool
 	chat        bool
 	*net.UnixConn
-	mu      sync.Mutex
-	pending uint64
-	onHold  func()
-	term    string
+	mu            sync.Mutex
+	pending       uint64
+	onHold        func()
+	checkDecision func(context.Context) error
+	term          string
 }
 
 func New(client herdrsock.Identity) *Server {
@@ -298,7 +299,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 		case "send", "ask":
 			var p agentwire.Send
 			if json.Unmarshal(req.Params, &p) != nil {
-				_ = s.Reply(agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("bad_request")}})
+				_ = s.Reply(ctx, agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("bad_request")}})
 				if !scanner.Scan() {
 					return
 				}
@@ -330,7 +331,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 		case "blob.put", "blob.data":
 			relay, err := s.chatUpload(conn, &event)
 			if !relay {
-				_ = s.Reply(agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: err, OK: []byte("{}")}})
+				_ = s.Reply(ctx, agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: err, OK: []byte("{}")}})
 				if !scanner.Scan() {
 					return
 				}
@@ -346,17 +347,18 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				return
 			}
 			if !exact.Clipped && s.FindAskCall != nil {
-				var result func(context.Context) *agentwire.AskResult
-				exact.CallID, result = s.FindAskCall(ctx, who, p)
-				if result != nil {
+				observation := s.FindAskCall(ctx, who, p, exact)
+				exact.CallID = observation.CallID
+				if observation.Watch != nil {
 					conn.mu.Lock()
 					conn.onHold = func() {
+						conn.checkDecision = observation.CheckDecision
 						go func() {
 							wait, cancel := context.WithTimeout(parent, time.Hour)
 							defer cancel()
 							stop := context.AfterFunc(ctx, func() { time.AfterFunc(3*time.Second, cancel) })
 							defer stop()
-							if ended := result(wait); ended != nil {
+							if ended := observation.Watch(wait); ended != nil {
 								raw, _ := json.Marshal(ended)
 								if len(raw) < agentwire.MaxFrame-4096 {
 									_ = emit(agentwire.Event{Type: "ask.result", Conn: id, Who: who, Request: agentwire.Request{Params: raw}})
@@ -421,7 +423,7 @@ func (s *Server) reserveAgent(conn *peerConn, who agentwire.Attribution) string 
 	return ""
 }
 
-func (s *Server) Reply(relay agentwire.Relay) error {
+func (s *Server) Reply(ctx context.Context, relay agentwire.Relay) error {
 	s.mu.Lock()
 	conn := s.conns[relay.Conn]
 	s.mu.Unlock()
@@ -432,6 +434,11 @@ func (s *Server) Reply(relay agentwire.Relay) error {
 	defer conn.mu.Unlock()
 	if relay.ID != 0 && relay.ID != conn.pending {
 		return errors.New("stale agent socket reply")
+	}
+	if relay.Push == "decide" && conn.checkDecision != nil {
+		if err := conn.checkDecision(ctx); err != nil {
+			return err
+		}
 	}
 	if relay.Close {
 		defer conn.Close()

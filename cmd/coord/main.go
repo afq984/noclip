@@ -268,9 +268,14 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			reply(nil, fmt.Errorf("invalid agent socket relay"))
 			return
 		}
-		err = s.agentSocket.Reply(relay)
-		if errors.Is(err, net.ErrClosed) {
+		err = s.agentSocket.Reply(ctx, relay)
+		switch {
+		case errors.Is(err, net.ErrClosed):
 			err = &proto.Error{Code: "agent_socket_gone", Message: "agent socket connection closed"}
+		case errors.Is(err, agentsock.ErrApprovalAnswered):
+			err = &proto.Error{Code: "approval_answered_at_terminal", Message: err.Error()}
+		case errors.Is(err, agentsock.ErrApprovalUnverified):
+			err = &proto.Error{Code: "approval_screen_unverified", Message: err.Error()}
 		}
 		reply(struct{}{}, err)
 		return

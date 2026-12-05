@@ -757,3 +757,61 @@ func TestDecisionAckCanArriveDuringFrameWrite(t *testing.T) {
 	waitState(t, r, observedState{"approval", "sending"})
 	waitState(t, r, observedState{"approval", "answered"})
 }
+
+func TestTerminalToolResultRefusesPendingPhoneDecision(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := &testRegistry{states: make(chan observedState, 4)}
+	s := New(db, r, time.Minute)
+	questionSendRow(t, s)
+	if _, err := db.DB.Exec(`INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at)
+		VALUES('approval','local','pane',1,'h','permission',1)`); err != nil {
+		t.Fatal(err)
+	}
+	h := testHold(t, s, "approval", "bash", 1)
+	h.who.Kind, h.ready = "claude", true
+	h.open.CallID, h.open.InputSHA = "tool", "digest"
+	h.opened = make(chan struct{})
+	close(h.opened)
+	reached := make(chan struct{}, 1)
+	released := make(chan struct{}, 1)
+	h.write = func(_ context.Context, relay agentwire.Relay) error {
+		switch relay.Frame.Push {
+		case "decide":
+			reached <- struct{}{}
+		case "release":
+			released <- struct{}{}
+		default:
+			t.Errorf("unexpected frame: %s", relay.Frame.Push)
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	done := make(chan coordapi.SendResult, 1)
+	go func() {
+		done <- s.Decide(ctx, h.ref, h.id, "phone", "Yes", 1, agentwire.Decision{InputSHA: "digest", Behavior: "allow"})
+	}()
+	select {
+	case <-reached:
+	case <-ctx.Done():
+		t.Fatal("decision did not start")
+	}
+	s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s", CallID: "tool"})
+	if err := s.Ack(h.ref, h.conn); !errors.Is(err, NotFound) {
+		t.Fatalf("late ACK was accepted: %v", err)
+	}
+	if got := <-done; got.Outcome != "refused" || got.Reason != "dialog_gone" {
+		t.Fatalf("racing phone answer: %+v", got)
+	}
+	waitState(t, r, observedState{"approval", "sending"})
+	waitState(t, r, observedState{"approval", "answered_elsewhere"})
+	select {
+	case <-released:
+	default:
+		t.Fatal("the held hook was not released")
+	}
+}

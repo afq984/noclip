@@ -3,12 +3,14 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "coordapi",
     srcs = [
+        "approval.go",
         "normalize.go",
         "types.go",
         "unicode_tables.go",
     ],
     importpath = "github.com/afq984/noclip/internal/coordapi",
     visibility = ["//:__subpackages__"],
+    deps = ["//internal/agentwire"],
 )
 
 go_test(

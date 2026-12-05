@@ -57,6 +57,7 @@ type held struct {
 	deciding     bool
 	typedAnswers bool
 	answered     bool
+	terminal     bool
 	by           string
 	expected     map[string]string
 	result       *agentwire.AskResult
@@ -289,14 +290,17 @@ func (s *Service) closedHook(h *held) {
 func (s *Service) finish(h *held, state string) {
 	delete(s.held, h.id)
 	close(h.stop)
+	h.terminal = state == "answered_elsewhere"
 	if h.deciding && !h.answered {
 		h.ack <- state == "answered"
 	}
 	label := ""
-	if state == "answered_elsewhere" {
+	by := h.by
+	if h.terminal {
 		label = "Answered at the terminal"
+		by = ""
 	}
-	s.registry.ExactState(h.ref, h.id, state, h.by, label)
+	s.registry.ExactState(h.ref, h.id, state, by, label)
 }
 
 // The holds have been removed from the live map, so ready can no longer change.
@@ -392,6 +396,9 @@ func (s *Service) Decide(ctx context.Context, ref hub.AgentRef, id, device, labe
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if h.terminal {
+		return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}
+	}
 	if h.answered {
 		return coordapi.SendResult{Outcome: "delivered"}
 	}
@@ -412,20 +419,58 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	release := false
+	defer func() {
+		s.mu.Unlock()
+		if release {
+			releaseFrames([]*held{h})
+		}
+	}()
+	if h.terminal {
+		return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
+	}
 	if h.answered {
 		return coordapi.SendResult{Outcome: "delivered"}, nil
 	}
 	if s.held[id] == h {
+		var relayError *proto.Error
+		if errors.As(err, &relayError) {
+			switch relayError.Code {
+			case "approval_answered_at_terminal":
+				s.finish(h, "answered_elsewhere")
+				release = true
+				return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
+			case "approval_screen_unverified":
+				if s.unreserve(ctx, h, sendID) {
+					s.registry.ExactState(ref, id, "holding", "", "")
+					return coordapi.SendResult{Outcome: "refused", Reason: "dialog_changed"}, nil
+				}
+			}
+		}
 		if socketGone(err) {
-			_, _ = s.store.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", id, sendID)
-			s.finish(h, "interrupted")
+			unreserved := s.unreserve(ctx, h, sendID)
+			if unreserved && h.who.Kind == "claude" && h.open.Tool.Kind != "question" {
+				// Terminal No can close the socket just before its result arrives.
+				go s.closedHook(h)
+			} else {
+				s.finish(h, "interrupted")
+			}
 			return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
 		}
 		// A coordinator can disconnect after writing the commit frame.
 		s.finish(h, "unknown")
 	}
 	return coordapi.SendResult{Outcome: "unknown", Reason: "coordinator_lost"}, nil
+}
+
+func (s *Service) unreserve(ctx context.Context, h *held, sendID int64) bool {
+	if _, err := s.store.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", h.id, sendID); err != nil {
+		return false
+	}
+	h.deciding = false
+	h.expected = nil
+	h.by = ""
+	return true
 }
 
 func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, device, label string, sendID int64, decision agentwire.Decision) (coordapi.SendResult, *held) {
@@ -515,7 +560,10 @@ func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResu
 		if h.ref != ref || h.conn != conn || h.open.SessionID != result.SessionID || result.CallID != "" && h.open.CallID != "" && h.open.CallID != result.CallID {
 			continue
 		}
-		if !h.deciding {
+		// A phone tool approval writes its ACK before the hook exits and
+		// Claude starts the tool. A Claude tool result before that ACK is
+		// therefore a terminal answer, including an on-disk denial.
+		if !h.deciding || result.Terminal || h.who.Kind == "claude" && h.open.Tool.Kind != "question" {
 			s.finish(h, "answered_elsewhere")
 			releases = append(releases, h)
 		} else if h.open.Tool.Kind == "question" {

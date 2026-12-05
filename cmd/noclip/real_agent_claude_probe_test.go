@@ -907,3 +907,89 @@ func v2ClaudeTerminalAnswerHeld(t *testing.T, tool v2Dialog, answer string) {
 		tool.tool, answer, resultBeforeTimeout, resultAfter, aliveAtResult, result)
 	t.Logf("hook gone after %s (zero means still running); hook status=%s", goneAfter, v2Lines(log+".status"))
 }
+
+func TestRealClaudeHeldApprovalEvidence(t *testing.T) {
+	if !scenarioStart(t) {
+		return
+	}
+	tools := append(v2ClaudeDialogs(t), v2Dialog{name: "late-bash-deny", tool: "Bash",
+		input: map[string]string{"command": "touch started; sleep 4; printf completed > finished; cat finished", "description": "Run the timed fixture"}})
+	for _, tool := range tools {
+		if tool.name == "exit-plan" {
+			continue
+		}
+		if tool.name == "webfetch" {
+			tool.input = map[string]string{"url": "http://webfetch.invalid/fixture", "prompt": "Summarize this fixture"}
+		}
+		if tool.name == "mcp-tool" {
+			tool.input = map[string]any{"sample": map[string]any{"enabled": false, "value": "fixture"}}
+		}
+		t.Run(tool.name, func(t *testing.T) {
+			const id = "toolu_measure_hold"
+			stub := newScenarioStub(t, v2ClaudeTool(id, tool.tool, tool.input), textReply("Evidence fixture completed."))
+			var calls []v2HookCall
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tool.name == "webfetch" && (r.Method == http.MethodConnect || r.URL.IsAbs()) {
+					t.Logf("offline proxy blocked %s %s", r.Method, r.Host)
+					http.Error(w, "offline fixture", http.StatusForbidden)
+					return
+				}
+				stub.ServeHTTP(w, r)
+			})
+			flags := tool.flags
+			if tool.name == "mcp-tool" {
+				flags += " " + v2MCPFlags(v2Evidence(t, "mcp.jsonl"))
+			}
+			const timeout = 8
+			m, log := v2StartClaude(t, handler, []string{"PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"}, timeout, flags)
+			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+			origin := time.Now()
+			realPrompt(t, m, "Measure the held approval")
+			realWait(t, "permission hook", func() bool {
+				calls = v2Calls(log, "PermissionRequest")
+				return len(calls) != 0
+			})
+			call := calls[0]
+			t.Logf("permission at +%s: %s", call.At.Sub(origin), call.Input)
+			var permission struct {
+				Path string `json:"transcript_path"`
+			}
+			if err := json.Unmarshal(call.Input, &permission); err != nil {
+				t.Fatal(err)
+			}
+			record := func(label string) {
+				data, _ := os.ReadFile(permission.Path)
+				write(t, v2Evidence(t, label+".jsonl"), data, 0600)
+				t.Logf("%s at +%s hook_alive=%t", label, time.Since(origin), v2ClaudeHookAlive(call.PID))
+			}
+			record("at-hook")
+			if !v2ClaudeHeldDialog(t, m, call, timeout, "❯ 1. Yes") {
+				t.Fatal("held dialog never appeared")
+			}
+			record("at-dialog")
+			v2Screen(t, m, "before-key")
+			time.Sleep(250 * time.Millisecond)
+			record("at-key")
+			v2Keys(t, m, "Enter")
+			realWait(t, "dismissed dialog", func() bool { return !strings.Contains(realScreen(m), "❯ 1. Yes") })
+			record("at-dismissal")
+			v2Screen(t, m, "after-key")
+			if tool.name == "late-bash-deny" {
+				realWait(t, "running Bash", func() bool {
+					_, err := os.Stat(m.Home + "/project/started")
+					return err == nil
+				})
+				time.Sleep(500 * time.Millisecond)
+				if _, err := os.Stat(m.Home + "/project/finished"); !os.IsNotExist(err) {
+					t.Fatalf("fixture was not in flight before the late denial: %v", err)
+				}
+				record("late-denial")
+				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
+			}
+			realAwait(6*time.Second, func() bool { return v2ClaudeOutput(stub, id) != nil })
+			record("at-result")
+			t.Logf("hook status=%s", v2Lines(log+".status"))
+			v2ClaudeResult(t, m, log, stub, id)
+		})
+	}
+}

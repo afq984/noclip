@@ -1,16 +1,87 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
+
+func TestClaudeFileApprovalMatchesResolvedPath(t *testing.T) {
+	for _, tool := range []string{"Edit", "Write"} {
+		t.Run(tool, func(t *testing.T) {
+			request := agentwire.AskRequest{ToolName: tool, SessionID: "s", Cwd: "/project"}
+			request.InputSHA = agentwire.AskHash(tool, json.RawMessage(`{"file_path":"/project/dir/file.txt","content":"same"}`))
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			appendAskRows(t, path, fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"relative","name":%q,"input":{"file_path":"dir/file.txt","content":"same"}}]}}`, tool))
+			if got, _ := claudeAskCall(t.Context(), path, request); got != "relative" {
+				t.Fatalf("relative transcript path did not match hook input: %q", got)
+			}
+			for _, input := range []json.RawMessage{
+				json.RawMessage(`{"file_path":"/project/dir/file.txt","content":"same"}`),
+				json.RawMessage(`{"file_path":"./dir/file.txt","content":"same"}`),
+			} {
+				if block := (claudeAskBlock{Type: "tool_use", Name: tool, ID: "id", Input: input}); !block.matches(request) {
+					t.Fatalf("same file and content did not match: %s", input)
+				}
+			}
+			for _, input := range []json.RawMessage{
+				json.RawMessage(`{"file_path":"../other/dir/file.txt","content":"same"}`),
+				json.RawMessage(`{"file_path":"dir/file.txt","content":"different"}`),
+			} {
+				if block := (claudeAskBlock{Type: "tool_use", Name: tool, ID: "id", Input: input}); block.matches(request) {
+					t.Fatalf("different file or content matched: %s", input)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeHeldScreenRequiresDebouncedDismissal(t *testing.T) {
+	visible := &coordapi.Dialog{Parsed: true, Kind: "permission",
+		ApprovalMatch: &coordapi.ApprovalMatch{Family: "file", Lines: []string{"file.txt"}}}
+	var dialog *coordapi.Dialog
+	readable := true
+	w := &claudeHoldScreen{
+		open: agentwire.AskOpen{Tool: agentwire.Tool{Kind: "edit"}, Targets: []string{"/project/file.txt"}},
+		read: func(context.Context) (*coordapi.Dialog, bool) { return dialog, readable },
+	}
+	check := func(want holdScreenState) {
+		t.Helper()
+		if got := w.observe(t.Context()); got != want {
+			t.Fatalf("screen state %d, want %d", got, want)
+		}
+	}
+	check(holdScreenUnknown)
+	dialog = visible
+	check(holdScreenVisible)
+	dialog = nil
+	check(holdScreenUnknown)
+	dialog = visible
+	check(holdScreenVisible)
+	dialog = nil
+	check(holdScreenUnknown)
+	w.missingSince = time.Now().Add(-holdScreenDebounce)
+	readable = false
+	check(holdScreenUnknown)
+	readable = true
+	check(holdScreenUnknown)
+	w.missingSince = time.Now().Add(-holdScreenDebounce)
+	check(holdScreenAnswered)
+	if err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
+		t.Fatalf("terminal dismissal must block a phone decision: %v", err)
+	}
+}
 
 func appendAskRows(t *testing.T, path string, rows ...string) {
 	t.Helper()
