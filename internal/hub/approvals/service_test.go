@@ -24,6 +24,7 @@ type observedState struct {
 
 type testRegistry struct {
 	states chan observedState
+	check  func(hub.AgentRef, string)
 }
 
 func (r *testRegistry) OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error) {
@@ -32,6 +33,12 @@ func (r *testRegistry) OpenExact(context.Context, hub.AgentRef, agentwire.AskOpe
 
 func (r *testRegistry) ExactState(_ hub.AgentRef, id, state, _, _ string) {
 	r.states <- observedState{id, state}
+}
+
+func (r *testRegistry) CheckTerminalAnswer(ref hub.AgentRef, id string) {
+	if r.check != nil {
+		r.check(ref, id)
+	}
 }
 
 func (*testRegistry) ApprovalSettingsFor(context.Context, hub.AgentRef, string, coordapi.AgentProcess) (hub.ApprovalSettings, error) {
@@ -778,13 +785,25 @@ func TestTerminalToolResultRefusesPendingPhoneDecision(t *testing.T) {
 	h.opened = make(chan struct{})
 	close(h.opened)
 	reached := make(chan struct{}, 1)
-	released := make(chan struct{}, 1)
+	released := make(chan struct{})
+	checked := false
+	r.check = func(ref hub.AgentRef, id string) {
+		if ref != h.ref || id != h.id {
+			t.Errorf("checked the wrong terminal answer: %+v %s", ref, id)
+		}
+		select {
+		case <-released:
+			checked = true
+		default:
+			t.Error("the screen was checked before the release frame")
+		}
+	}
 	h.write = func(_ context.Context, relay agentwire.Relay) error {
 		switch relay.Frame.Push {
 		case "decide":
 			reached <- struct{}{}
 		case "release":
-			released <- struct{}{}
+			close(released)
 		default:
 			t.Errorf("unexpected frame: %s", relay.Frame.Push)
 		}
@@ -811,10 +830,8 @@ func TestTerminalToolResultRefusesPendingPhoneDecision(t *testing.T) {
 	waitState(t, r, observedState{"approval", "sending"})
 	waitState(t, r, observedState{"approval", "answered_elsewhere"})
 	assertApprovalUnspent(t, s, h.id)
-	select {
-	case <-released:
-	default:
-		t.Fatal("the held hook was not released")
+	if !checked {
+		t.Fatal("the screen was not checked after releasing the hold")
 	}
 }
 
@@ -827,7 +844,7 @@ func assertApprovalUnspent(t *testing.T, s *Service, id string) {
 }
 
 func TestPushClaudeDecision(t *testing.T) {
-	for _, code := range []string{"approval_answered_at_terminal", "approval_screen_unverified", "agent_socket_gone"} {
+	for _, code := range []string{"approval_answered_at_terminal", "agent_socket_gone"} {
 		t.Run(code, func(t *testing.T) {
 			db, err := store.Open(filepath.Join(t.TempDir(), "state"))
 			if err != nil {
@@ -849,24 +866,11 @@ func TestPushClaudeDecision(t *testing.T) {
 					return nil
 				}
 				writes++
-				if code == "approval_screen_unverified" {
-					return nil
-				}
 				return &proto.Error{Code: code}
 			}
 			decision := agentwire.Decision{InputSHA: "digest", Behavior: "deny"}
 			got, pending := s.pushDecision(t.Context(), h.ref, h.id, "phone", "No", 1, decision)
 			waitState(t, r, observedState{h.id, "sending"})
-			if code == "approval_screen_unverified" {
-				if pending != h || got.Outcome != "" || writes != 1 {
-					t.Fatalf("unverified screen did not pass the decision to the hook: %+v, %d writes", got, writes)
-				}
-				if err := s.Ack(h.ref, h.conn); err != nil {
-					t.Fatal(err)
-				}
-				waitState(t, r, observedState{h.id, "answered"})
-				return
-			}
 			if pending != nil || got.Outcome != "refused" || got.Reason != "dialog_gone" {
 				t.Fatalf("closed decision: %+v", got)
 			}

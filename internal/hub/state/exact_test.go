@@ -125,6 +125,10 @@ func TestTerminalAnswerRecoversStillVisibleDialog(t *testing.T) {
 		t.Fatalf("open hold: %q %v", id, err)
 	}
 	r.ExactState(ref, id, "answered_elsewhere", "", "Answered at the terminal")
+	if checked != "" {
+		t.Fatalf("terminal receipt checked the screen before release: %q", checked)
+	}
+	r.CheckTerminalAnswer(ref, id)
 	if checked != id {
 		t.Errorf("terminal answer did not request a fresh screen read: %q", checked)
 	}
@@ -134,6 +138,21 @@ func TestTerminalAnswerRecoversStillVisibleDialog(t *testing.T) {
 	got, _, _ := r.Get(ref.M, ref.Term)
 	if got.Ask != nil {
 		t.Fatalf("an older screen observation reopened the dialog: %+v", got.Ask)
+	}
+	for _, sample := range []hub.Agent{
+		{Status: "blocked"},
+		{Status: "blocked", ScreenCheck: id, Ask: &hub.Dialog{Parsed: false, Hash: "composer"}},
+		{Status: "blocked", ScreenCheck: id, Ask: &hub.Dialog{Parsed: true, Kind: "question", Hash: "unrelated"}},
+	} {
+		observed := terminal
+		observed.Status, observed.ScreenCheck, observed.Ask = sample.Status, sample.ScreenCheck, sample.Ask
+		if err := r.Observe(t.Context(), observed); err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := r.Get(ref.M, ref.Term)
+		if got.Status != "working" || got.Ask != nil {
+			t.Fatalf("unverified screen observation reopened the dialog: %+v", got)
+		}
 	}
 	terminal.ScreenCheck = id
 	if err := r.Observe(t.Context(), terminal); err != nil {

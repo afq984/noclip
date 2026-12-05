@@ -568,7 +568,6 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 		}
 		if status == "answered_elsewhere" && ep.until != 0 && a.Kind == "claude" && ep.open.Tool.Kind != "question" {
 			ep.answeredAt = now
-			check = !a.Stale
 		}
 		a.Ask, a.Status = nil, r.rawStatus[k]
 		if a.Status == "blocked" && !ep.released() {
@@ -602,6 +601,22 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 		r.publish(Delta{Upsert: []hub.Agent{a}})
 	default:
 		r.projectExact(k, a, ep, now)
+	}
+}
+
+// CheckTerminalAnswer requests a fresh view after the terminal hold is released.
+func (r *Registry) CheckTerminalAnswer(ref hub.AgentRef, id string) {
+	if r.CheckScreen == nil {
+		return
+	}
+	r.mu.Lock()
+	k := key(ref.M, ref.Term)
+	ep := r.exact[k]
+	a, ok := r.agents[k]
+	check := ep != nil && ep.id == id && ep.answeredAt != 0 && ok && !a.Stale
+	r.mu.Unlock()
+	if check {
+		r.CheckScreen(ref, id)
 	}
 }
 
@@ -701,11 +716,17 @@ func (r *Registry) observeExact(ctx context.Context, c *sql.Conn, k string, a *h
 		return true, nil
 	}
 	if ep.state == "answered" || ep.state == "answered_elsewhere" {
-		// Ignore a queued view of the old menu. A fresh screen check can
-		// immediately restore a real prompt, and a missed check cannot
-		// suppress it indefinitely.
-		stale := ep.answeredAt == 0 || a.ScreenCheck != ep.id && now-ep.answeredAt < observeWindow.Milliseconds()
-		if stale && matches(*a, screen, r.screenSubject[k], ep.open) {
+		matched := matches(*a, screen, r.screenSubject[k], ep.open)
+		if ep.answeredAt != 0 && a.Status == "blocked" {
+			// herdr may still report the old block after the hook exits.
+			// Keep the receipt until this block ends or the matching menu
+			// is positively seen again.
+			fresh := a.ScreenCheck == ep.id || now-ep.answeredAt >= observeWindow.Milliseconds()
+			if !matched || !fresh {
+				a.Ask, a.Status, a.Since = nil, "working", ep.answeredAt
+				return false, nil
+			}
+		} else if matched {
 			a.Ask, a.Status = nil, "working"
 			return false, nil
 		}

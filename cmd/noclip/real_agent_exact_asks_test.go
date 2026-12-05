@@ -338,11 +338,7 @@ func exactObserveClaudeTwice(t *testing.T) {
 }
 
 func exactDefaultHoldClaude(t *testing.T, tool string) {
-	opts := ""
-	if tool == "Bash" {
-		opts = "[delays]\nneeds_you_s = 3\n"
-	}
-	f := approvalFixture(t, opts)
+	f := approvalFixture(t, "[delays]\nneeds_you_s = 3\n")
 	m := f.planner
 	const id = "toolu_default_hold"
 	first := bashReply(id, "printf "+exactSentinel+" > approval.marker && cat approval.marker")
@@ -376,6 +372,10 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 		t.Fatalf("default hold should have the ten-minute deadline, got %s remaining", remaining)
 	}
 	realWait(t, "Claude Yes option", func() bool { return strings.Contains(realScreen(m), "❯ 1. Yes") })
+	agentKey := "local/" + m.Terminal
+	seq := p.agents[agentKey].StateSeq
+	m.Report(t, "claude", "blocked")
+	p.until(t, func() bool { return p.agents[agentKey].StateSeq != seq })
 	time.Sleep(200 * time.Millisecond)
 	noOption := regexp.MustCompile(`❯ [1-9]\. No\b`)
 	if tool == "No" {
@@ -427,6 +427,30 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 	}
 	t.Logf("terminal answer closed the card in %s", time.Since(pressed))
 	checkNoPhone(submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone"))
+
+	// Keep herdr blocked through the explicit screen check and periodic
+	// reads, across the notification delay.
+	time.Sleep(4250 * time.Millisecond)
+	p.send(t, map[string]any{"t": "ping"})
+	p.until(t, func() bool { return p.last["pong"] != nil })
+	if a := p.agents[agentKey]; a.Ask != nil || a.Status != "working" {
+		t.Errorf("terminal answer left the agent %s with card %+v", a.Status, a.Ask)
+	}
+	db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var reopened, notices int
+	if err := db.QueryRow(`SELECT count(*) FROM asks WHERE machine='local' AND terminal=? AND opened_at>=? AND id<>?`,
+		m.Terminal, pressed.UnixMilli(), ask.ID).Scan(&reopened); err != nil || reopened != 0 {
+		t.Errorf("terminal answer reopened %d approval cards: %v", reopened, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM notifications
+		WHERE machine='local' AND terminal=? AND kind='needs_you' AND decided_at>=?`,
+		m.Terminal, pressed.UnixMilli()).Scan(&notices); err != nil || notices != 0 {
+		t.Errorf("terminal answer left %d needs_you notifications: %v", notices, err)
+	}
 	if tool == "No" {
 		if _, err := os.Stat(m.Home + "/planner/approval.marker"); !os.IsNotExist(err) {
 			t.Fatalf("the refused command ran: %v", err)
@@ -446,12 +470,6 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 		if later.Tool == nil || later.Tool.Name != "Bash" || approvalInputString(later, "command") != "printf later-approval > later.marker" {
 			t.Fatalf("later approval bound to the wrong tool: %+v", later)
 		}
-		db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		var notices int
 		if err := db.QueryRow(`SELECT count(*) FROM notifications
 			WHERE machine='local' AND terminal=? AND kind='needs_you' AND decided_at>=? AND decided_at<?`,
 			m.Terminal, ask.OpenedAt, later.OpenedAt).Scan(&notices); err != nil || notices != 0 {

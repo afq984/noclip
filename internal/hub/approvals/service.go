@@ -24,6 +24,7 @@ const questionHold = time.Hour - 5*time.Second
 type Registry interface {
 	OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error)
 	ExactState(hub.AgentRef, string, string, string, string)
+	CheckTerminalAnswer(hub.AgentRef, string)
 	ApprovalSettingsFor(context.Context, hub.AgentRef, string, coordapi.AgentProcess) (hub.ApprovalSettings, error)
 	SetApprovalOverride(context.Context, hub.AgentRef, string, *bool, *coordapi.AgentProcess) (hub.ApprovalSettings, error)
 	SetApprovalDefault(context.Context, string, bool) error
@@ -95,7 +96,7 @@ func (s *Service) Set(ctx context.Context, ref hub.AgentRef, device string, hold
 		releases = s.releaseToolHolds(func(h *held) bool { return h.ref == ref })
 	}
 	s.mu.Unlock()
-	releaseFrames(releases)
+	s.releaseFrames(releases)
 	return err
 }
 
@@ -113,7 +114,7 @@ func (s *Service) SetDefault(ctx context.Context, kind string, hold bool) error 
 		})
 	}
 	s.mu.Unlock()
-	releaseFrames(releases)
+	s.releaseFrames(releases)
 	return err
 }
 
@@ -161,7 +162,7 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 			s.mu.Unlock()
 			// A release can win before the opening reply.
 			if written {
-				_ = h.frame(agentwire.Frame{Push: "release"}, true)
+				s.releaseFrame(h)
 			}
 			return
 		}
@@ -257,7 +258,7 @@ func (s *Service) keepalive(h *held) {
 		}
 		s.mu.Unlock()
 		if release {
-			releaseFrames([]*held{h})
+			s.releaseFrames([]*held{h})
 		}
 	}
 }
@@ -320,11 +321,18 @@ func (s *Service) finish(h *held, state string) {
 }
 
 // The holds have been removed from the live map, so ready can no longer change.
-func releaseFrames(holds []*held) {
+func (s *Service) releaseFrames(holds []*held) {
 	for _, h := range holds {
 		if h.ready {
-			_ = h.frame(agentwire.Frame{Push: "release"}, true)
+			s.releaseFrame(h)
 		}
+	}
+}
+
+func (s *Service) releaseFrame(h *held) {
+	_ = h.frame(agentwire.Frame{Push: "release"}, true)
+	if h.terminal {
+		s.registry.CheckTerminalAnswer(h.ref, h.id)
 	}
 }
 
@@ -337,7 +345,7 @@ func (s *Service) Release(dialog string) error {
 	}
 	s.finish(h, "released")
 	s.mu.Unlock()
-	releaseFrames([]*held{h})
+	s.releaseFrames([]*held{h})
 	return nil
 }
 
@@ -351,7 +359,7 @@ func (s *Service) ReleaseAgent(ref *hub.AgentRef) int {
 		}
 	}
 	s.mu.Unlock()
-	releaseFrames(releases)
+	s.releaseFrames(releases)
 	return len(releases)
 }
 
@@ -364,7 +372,7 @@ func (s *Service) Gone(dialog string) {
 	}
 	s.mu.Unlock()
 	if release {
-		releaseFrames([]*held{h})
+		s.releaseFrames([]*held{h})
 	}
 }
 
@@ -439,7 +447,7 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	defer func() {
 		s.mu.Unlock()
 		if release {
-			releaseFrames([]*held{h})
+			s.releaseFrames([]*held{h})
 		}
 	}()
 	if h.terminal {
@@ -565,7 +573,7 @@ func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResu
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		releaseFrames(releases)
+		s.releaseFrames(releases)
 	}()
 	for _, h := range s.held {
 		if h.ref != ref || h.conn != conn || h.open.SessionID != result.SessionID || result.CallID != "" && h.open.CallID != "" && h.open.CallID != result.CallID {
@@ -611,7 +619,7 @@ func (s *Service) Stop(ref hub.AgentRef, session string) {
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		releaseFrames(releases)
+		s.releaseFrames(releases)
 	}()
 	for _, h := range s.held {
 		if h.ref != ref || h.open.SessionID != session || h.open.Tool.Kind != "question" {
