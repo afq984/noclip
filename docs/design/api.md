@@ -411,9 +411,11 @@ A permission Ask may carry a hub-supplied `badge` for its heading.
 **Hold settings.** The authenticated agent stream includes `approvalDefaults` in
 `agents.snapshot` and when the settings change in `agents.delta`. Each entry has
 `kind`, `name`, `hold`, and `holdShowsDialog`. Entries follow the harness table order
-and include only harnesses that support Hold. A paired device sets one with
-`approvals.default.set{id,kind,hold}`. An agent's `approvals.hold` is its effective
-setting, `defaultHold` is the harness default and `overridden` marks a process override.
+and include only harnesses that support Hold. The entry's `hold` is the effective
+default: the owner's explicit choice, or `holdShowsDialog` when no choice is stored.
+A paired device stores an explicit on or off with `approvals.default.set{id,kind,hold}`.
+An agent's `approvals.hold` is its effective setting, `defaultHold` is the effective
+harness default and `overridden` marks a process override.
 Omitted flags are false. `approvals.set{id,m,term,hold}` takes a boolean to set
 an override or `null` to follow the default. Both mutations reply `ok{re}`.
 An agent whose live process cannot be identified has `approvals.processUnavailable`

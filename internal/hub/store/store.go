@@ -151,7 +151,7 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	const latest = 9
+	const latest = 10
 	if v > latest {
 		return errors.New("database schema is newer than this hub")
 	}
@@ -173,15 +173,16 @@ func (s *Store) migrate() error {
 	return s.Tx(context.Background(), func(c *sql.Conn) error {
 		for next := v + 1; next <= latest; next++ {
 			name := map[int]string{
-				1: "migrations/0001_init.sql",
-				2: "migrations/0002_managed.sql",
-				3: "migrations/0003_channel.sql",
-				4: "migrations/0004_channel_limits.sql",
-				5: "migrations/0005_exact_asks.sql",
-				6: "migrations/0006_chat.sql",
-				7: "migrations/0007_sighting_indexes.sql",
-				8: "migrations/0008_approval_defaults.sql",
-				9: "migrations/0009_chat_conversations.sql",
+				1:  "migrations/0001_init.sql",
+				2:  "migrations/0002_managed.sql",
+				3:  "migrations/0003_channel.sql",
+				4:  "migrations/0004_channel_limits.sql",
+				5:  "migrations/0005_exact_asks.sql",
+				6:  "migrations/0006_chat.sql",
+				7:  "migrations/0007_sighting_indexes.sql",
+				8:  "migrations/0008_approval_defaults.sql",
+				9:  "migrations/0009_chat_conversations.sql",
+				10: "migrations/0010_approval_default_values.sql",
 			}[next]
 			b, err := schema.ReadFile(name)
 			if err != nil {

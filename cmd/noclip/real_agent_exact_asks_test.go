@@ -42,6 +42,7 @@ func TestRealExactAsks(t *testing.T) {
 	}{
 		{"A1/exact-preview", exactObserveClaude},
 		{"A1/repeated-observation", exactObserveClaudeTwice},
+		{"A2/default-terminal-answer", exactDefaultHoldClaude},
 		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
 		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
 		{"A2/device-release", func(t *testing.T) { exactHoldClaude(t, "device") }},
@@ -147,6 +148,13 @@ func approvalPhone(t *testing.T, f *channelFixture) *phone {
 
 func approvalActor(t *testing.T, f *channelFixture, stub http.Handler, hold bool, flags ...string) *phone {
 	t.Helper()
+	p := startApprovalActor(t, f, stub, flags...)
+	setApprovalHold(t, f, p, f.planner, hold)
+	return p
+}
+
+func startApprovalActor(t *testing.T, f *channelFixture, stub http.Handler, flags ...string) *phone {
+	t.Helper()
 	f.startHub(t, false)
 	if len(flags) == 0 {
 		flags = []string{"--permission-mode", "default"}
@@ -154,13 +162,10 @@ func approvalActor(t *testing.T, f *channelFixture, stub http.Handler, hold bool
 	f.launch(t, "planner", stub, flags...)
 	p := approvalPhone(t, f)
 	p.until(t, func() bool { return p.agents["local/"+f.planner.Terminal].Kind == "claude" })
-	if hold {
-		setApprovalHold(t, f, p, f.planner)
-	}
 	return p
 }
 
-func setApprovalHold(t *testing.T, f *channelFixture, p *phone, m *testherdr.Machine) {
+func setApprovalHold(t *testing.T, f *channelFixture, p *phone, m *testherdr.Machine, hold bool) {
 	t.Helper()
 	db, err := sql.Open("sqlite", f.state+"/hub.db?mode=ro")
 	if err != nil {
@@ -171,8 +176,11 @@ func setApprovalHold(t *testing.T, f *channelFixture, p *phone, m *testherdr.Mac
 		var count int
 		return db.QueryRow("SELECT COUNT(*) FROM channel_sessions WHERE principal=?", "agent:local/"+m.Terminal).Scan(&count) == nil && count == 1
 	})
-	p.send(t, map[string]any{"t": "approvals.set", "m": "local", "term": m.Terminal, "hold": true})
-	p.until(t, func() bool { return p.agents["local/"+m.Terminal].Approvals.Hold })
+	p.send(t, map[string]any{"t": "approvals.set", "m": "local", "term": m.Terminal, "hold": hold})
+	p.until(t, func() bool {
+		approval := p.agents["local/"+m.Terminal].Approvals
+		return approval.Overridden && approval.Hold == hold
+	})
 }
 
 func waitApprovalAsk(t *testing.T, p *phone, m *testherdr.Machine, valid func(*hub.Dialog) bool) *hub.Dialog {
@@ -322,6 +330,44 @@ func exactObserveClaudeTwice(t *testing.T) {
 	realWait(t, "the displayed command ran", func() bool { return strings.Contains(string(stub.results()["toolu_duplicate"]), exactSentinel) })
 }
 
+func exactDefaultHoldClaude(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	const id = "toolu_default_hold"
+	stub := newScenarioStub(t, bashReply(id, "printf "+exactSentinel+" > approval.marker && cat approval.marker"), textReply("Approval completed."))
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	if approval := p.agents["local/"+m.Terminal].Approvals; !approval.Hold || !approval.DefaultHold || approval.Overridden {
+		t.Fatalf("tool did not inherit the Claude default: %+v", approval)
+	}
+	if remaining := time.Until(time.UnixMilli(ask.Hold.Until)); remaining < 9*time.Minute {
+		t.Fatalf("default hold should have the ten-minute deadline, got %s remaining", remaining)
+	}
+	realWait(t, "Claude Yes option", func() bool { return strings.Contains(realScreen(m), "❯ 1. Yes") })
+	time.Sleep(200 * time.Millisecond)
+	if hookOutcome("release") || len(stub.results()[id]) != 0 {
+		t.Fatal("the hold ended before the terminal answer")
+	}
+	pressed := time.Now()
+	exactKeys(t, m, "Enter")
+	if !realAwait(5*time.Second, func() bool {
+		return strings.Contains(string(stub.results()[id]), exactSentinel) && hookOutcome("release")
+	}) {
+		t.Fatal("the terminal answer did not run the tool and release the hook within five seconds")
+	}
+	p.until(t, func() bool {
+		a := p.agents["local/"+m.Terminal]
+		return a.Ask == nil && a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
+	})
+	elapsed := time.Since(pressed)
+	if elapsed > 5*time.Second {
+		t.Fatalf("the card did not close promptly after the terminal answer: %s", elapsed)
+	}
+	t.Logf("terminal answer ran the tool, closed the card and released the hook in %s", elapsed)
+	submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone")
+}
+
 func exactHoldClaude(t *testing.T, mode string) {
 	opts := ""
 	if mode == "timeout" {
@@ -412,13 +458,13 @@ func exactReuseAfterExit(t *testing.T) {
 	m.Report(t, "claude", "idle")
 	p.until(t, func() bool {
 		a := p.agents["local/"+m.Terminal]
-		return a.Kind == "claude" && a.Status == "idle" && a.Ask == nil && !a.Approvals.Hold
+		return a.Kind == "claude" && a.Status == "idle" && a.Ask == nil && a.Approvals.Hold && !a.Approvals.Overridden
 	})
 	realPrompt(t, m, exactPrompt)
 	bashApprovalDialog(t, m)
 	m.Report(t, "claude", "blocked")
 	waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool {
-		return d.ID != first.ID && d.Source == "hook" && d.Hold == nil
+		return d.ID != first.ID && d.Source == "hook" && d.Hold != nil
 	})
 }
 
@@ -619,7 +665,7 @@ func exactCodex(t *testing.T, tool, answer string, hold bool) {
 		realWait(t, "Codex session start and initial reply", func() bool {
 			return strings.Contains(realScreen(m), "Ready for the approval fixture.")
 		})
-		setApprovalHold(t, f, p, m)
+		setApprovalHold(t, f, p, m, true)
 	}
 	realPrompt(t, m, exactPrompt)
 	if !hold {

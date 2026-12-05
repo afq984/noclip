@@ -367,7 +367,7 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, "new preview")
 	baseline := r.Catchup("", 0)[0].(state.Snapshot).V
 	r.Answered(ref.M, ref.Term, "dialog", "Phone", "Yes")
-	if err := r.SetApprovalDefault(ctx, a.Kind, true); err != nil {
+	if err := r.SetApprovalDefault(ctx, a.Kind, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Manage(ctx, ref, true, nil); err != nil {

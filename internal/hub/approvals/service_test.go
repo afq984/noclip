@@ -120,9 +120,9 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 			t.Fatalf("%s approval settings %+v, want %+v", a.Term, got.Approvals, want)
 		}
 	}
-	check(inherited, false, false, false)
+	check(inherited, true, true, false)
 	before := r.Catchup("", 0)[0].(state.Snapshot)
-	if err := s.SetDefault(ctx, "claude", true); err != nil {
+	if err := s.SetDefault(ctx, "claude", false); err != nil {
 		t.Fatal(err)
 	}
 	deltas := r.Catchup(before.Epoch, before.V)
@@ -131,6 +131,14 @@ func TestHarnessHoldDefaultsAndProcessOverrides(t *testing.T) {
 	}
 	if delta := deltas[0].(state.Delta); len(delta.ApprovalDefaults) != 2 || len(delta.Upsert) != 2 {
 		t.Fatalf("default and affected agents must publish together: %+v", delta)
+	}
+	check(inherited, false, false, false)
+	settings, err := r.ApprovalSettingsFor(ctx, ref(inherited), inherited.Kind, inherited.Process)
+	if err != nil || settings.Hold || settings.DefaultHold {
+		t.Fatalf("explicit off must beat the built-in default on for a hook: %+v %v", settings, err)
+	}
+	if err := s.SetDefault(ctx, "claude", true); err != nil {
+		t.Fatal(err)
 	}
 	check(inherited, true, true, false)
 	check(codex, false, false, false)

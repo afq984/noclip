@@ -139,9 +139,9 @@ test("conversation sheet toggles Hold approvals", async ({ page }) => {
   await open(page, "bash");
   await page.getByRole("button", { name: "More", exact: true }).click();
   const hold = page.getByTestId("hold-switch");
-  await expect(hold).toHaveAttribute("aria-checked", "false");
-  await hold.click();
   await expect(hold).toHaveAttribute("aria-checked", "true");
+  await hold.click();
+  await expect(hold).toHaveAttribute("aria-checked", "false");
 });
 
 test("an Unknown prompt disables dialog keys in Screen", async ({ page }) => {

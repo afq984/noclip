@@ -14,20 +14,21 @@ import (
 func approvalDefaults(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) ([]hub.ApprovalDefault, error) {
-	rows, err := db.QueryContext(ctx, "SELECT harness FROM approval_defaults")
+	rows, err := db.QueryContext(ctx, "SELECT harness, hold FROM approval_defaults")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	enabled := map[string]bool{}
+	choices := map[string]bool{}
 	for rows.Next() {
 		var kind string
-		if err := rows.Scan(&kind); err != nil {
+		var hold bool
+		if err := rows.Scan(&kind, &hold); err != nil {
 			return nil, err
 		}
-		enabled[kind] = true
+		choices[kind] = hold
 	}
-	return hub.ApprovalDefaults(enabled), rows.Err()
+	return hub.ApprovalDefaults(choices), rows.Err()
 }
 
 var ErrApprovalProcessUnavailable = errors.New("approval_process_unavailable")
@@ -64,9 +65,9 @@ func approvalSettings(ctx context.Context, db approvalQuery, a hub.Agent, p coor
 	verified := p.Valid()
 	var defaultHold bool
 	var override sql.NullBool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_defaults WHERE harness=?), (
+	err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT hold FROM approval_defaults WHERE harness=?), ?), (
 		SELECT hold FROM approval_holds WHERE ? AND machine=? AND terminal=? AND boot_id=? AND agent_pid=? AND agent_start=?
-	)`, a.Kind, verified, a.M, a.Term, p.Boot, p.PID, p.Start).Scan(&defaultHold, &override)
+	)`, a.Kind, hub.HarnessFor(a.Kind).Caps.HoldShowsDialog, verified, a.M, a.Term, p.Boot, p.PID, p.Start).Scan(&defaultHold, &override)
 	settings := hub.ApprovalSettings{Hold: override.Bool, Overridden: override.Valid, ProcessUnavailable: !verified}
 	return settings.WithDefault(defaultHold), err
 }
@@ -157,11 +158,8 @@ func (r *Registry) SetApprovalDefault(ctx context.Context, kind string, hold boo
 	defer r.mu.Unlock()
 	var defaults []hub.ApprovalDefault
 	if err := r.Store.Tx(ctx, func(c *sql.Conn) error {
-		query := "DELETE FROM approval_defaults WHERE harness=?"
-		if hold {
-			query = "INSERT INTO approval_defaults(harness) VALUES(?) ON CONFLICT DO NOTHING"
-		}
-		if _, err := c.ExecContext(ctx, query, kind); err != nil {
+		if _, err := c.ExecContext(ctx, `INSERT INTO approval_defaults(harness, hold) VALUES(?,?)
+			ON CONFLICT(harness) DO UPDATE SET hold=excluded.hold`, kind, hold); err != nil {
 			return err
 		}
 		var err error

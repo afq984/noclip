@@ -29,7 +29,7 @@ test("Settings shows available Hold defaults in order and disables them offline"
   const codex = settings.getByRole("checkbox", {
     name: "Hold Codex approvals",
   });
-  await expect(claude).not.toBeChecked();
+  await expect(claude).toBeChecked();
   await expect(codex).not.toBeChecked();
   await expect(
     settings.getByText("Claude may show a dialog during the hold."),
@@ -38,7 +38,7 @@ test("Settings shows available Hold defaults in order and disables them offline"
     settings.getByText("Codex may show a dialog during the hold."),
   ).toHaveCount(0);
   await claude.click();
-  await expect(claude).toBeChecked();
+  await expect(claude).not.toBeChecked();
   await expect(codex).not.toBeChecked();
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(claude).toBeDisabled();
@@ -48,7 +48,17 @@ test("Settings shows available Hold defaults in order and disables them offline"
 test("an override of an off default stays visible offline and cannot be cleared", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/permission?mock=1");
+  await page.goto("/settings?mock=1");
+  const defaultHold = page.getByRole("checkbox", {
+    name: "Hold Claude approvals",
+  });
+  await defaultHold.click();
+  await expect(defaultHold).not.toBeChecked();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await page
+    .getByTestId("needs-you")
+    .locator('[data-testid="agent-row"][data-agent="devbox/permission"]')
+    .click();
   await page.getByRole("button", { name: "More", exact: true }).click();
   const hold = page.getByTestId("hold-switch");
   const clear = page.getByTestId("hold-default");
@@ -69,7 +79,6 @@ test("the agent switch shows its override and can return to the default", async 
   const defaultHold = page.getByRole("checkbox", {
     name: "Hold Claude approvals",
   });
-  await defaultHold.click();
   await expect(defaultHold).toBeChecked();
   await page.getByRole("button", { name: "Close settings" }).click();
   await page

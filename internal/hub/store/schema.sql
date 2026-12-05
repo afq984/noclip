@@ -267,3 +267,5 @@ BEGIN
   UPDATE meta SET v=CAST(v AS INTEGER)+1 WHERE k='chat_version';
   UPDATE messages SET version=(SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version') WHERE id=NEW.id;
 END;
+
+ALTER TABLE approval_defaults ADD COLUMN hold INTEGER NOT NULL DEFAULT 1 CHECK (hold IN (0, 1));

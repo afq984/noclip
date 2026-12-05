@@ -33,8 +33,7 @@ unreliable, so it must not depend on typing.
   delivery.
 - **Delivery** happens only through hooks (§1.3–1.5) and pulls.
 - **Approvals:** observe mode answers by keys, so it lies outside this rule: it belongs to the
-  existing input path, not to the channel. Hold is the non-TUI answer path (§5.1). The defaults don't
-  change.
+  existing input path, not to the channel. Hold is the non-TUI answer path (§5.1).
 
 **Enforcement.** Bazel restricts `internal/input` to `cmd/coord`. The screen libraries are visible
 only to their existing coordinator, input, watch and transcript consumers. The agent socket uses
@@ -60,10 +59,11 @@ non-identity `hub.Agent` fields through defined types as well as through the ori
 - **N5.** **Headless hub:** `noclip serve --headless` runs coordinators and the channel with no HTTP
   listener, pairing or push (§3).
 - **N6.** Doorbells and hook prompts parse as **notices, not prompts** (§4).
-- **N7.** Approvals **observe** by default. The per-agent **Hold approvals** switch is off by
-  default and holds the hook for allowlisted tools for up to 10 minutes. AskUserQuestion always
-  holds. Answers use **semantic option ids** (`allow`, `deny`), which never map to a terminal
-  option that widens permissions (§5).
+- **N7.** For allowlisted tools, Claude approvals **hold** by default and Codex approvals
+  **observe**. Settings can change the harness default, and an agent's **Hold approvals** switch
+  overrides it for that process. Tool holds last up to 10 minutes. AskUserQuestion always holds.
+  Answers use **semantic option ids** (`allow`, `deny`), which never map to a terminal option
+  that widens permissions (§5).
 - **N8.** Chat: `owner` comes only from device-authenticated requests; owner threads are bound to an
   agent process; **owner-thread bodies and attachments are kept indefinitely**, until the owner
   deletes a message or a thread (§6.5). Agent↔agent bodies are still wiped at read.
@@ -348,19 +348,21 @@ Parser versions bump (`codex3`, Claude's next). `PromptShas` uses the same class
 | | observe | hold |
 |---|---|---|
 | Hook | records the exact input, exits within 1 s with no decision | waits for the hub's decision |
-| Terminal | dialog as usual | Codex exec and patch dialogs wait for release. Claude Bash can display its dialog and accept an answer during the hold [m V2, V3]. AskUserQuestion stays live [m question]. |
+| Terminal | dialog as usual | Codex exec and patch dialogs wait for release. On Claude 2.1.332, dialogs for the hold allowlist accept terminal answers during the hold. AskUserQuestion stays live [m question]. |
 | Phone answers by | keys on the screen dialog: the measured path | hook stdout `decision` [m hold, approvals] |
 | Binding | screen hash plus the §5.3 match | the hook process holding that exact input |
 | Deny with reason | not offered: No by key, then the composer, as today | `deny` + `message` in one step; the turn continues [m hold] |
 | Hub lost | nothing changes | the hook releases to the terminal dialog |
 
-**Default: observe.** It leaves the desk unchanged, fails open, and answers on the measured key path,
-while the card still shows the exact input. Because it answers by keys through `input.send`, observe
-lies outside the channel rule (§0): it is the existing input path. Hold is the non-TUI answer path.
+**Built-in defaults.** A harness that supports Hold starts on when `holdShowsDialog` is true.
+Claude starts on and Codex starts off. Antigravity does not support Hold. An explicit harness
+choice in Settings overrides the built-in default, and a process-bound override takes precedence
+over either. Observe still shows the exact input on the card and answers on the measured key path
+through `input.send` (§0).
 
-**Hold applies** when the agent's Hold approvals switch is on (set only from a paired device with
-`approvals.set`; bound to the agent process like chat, §6.1), the machine's channel is up, the input
-is ≤ 192 KiB, and the tool is on the **hold allowlist**. Claude `Bash`, `Edit`, `Write`,
+**Hold applies** when the identified agent process has Hold enabled, the machine's channel is up,
+the input is ≤ 192 KiB, and the tool is on the **hold allowlist**. A paired device can set a
+process override with `approvals.set` (§6.1). Claude `Bash`, `Edit`, `Write`,
 `WebFetch` and `mcp__*` hold, as do Codex `Bash` and `apply_patch` [m V2, V5].
 The pinned Claude fixtures for `MultiEdit` and `NotebookEdit` returned a result without a
 PermissionRequest, so they remain in observe with other tools, including ExitPlanMode.

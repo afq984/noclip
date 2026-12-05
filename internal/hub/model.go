@@ -90,11 +90,15 @@ func HarnessFor(kind string) Harness {
 	return Harness{Name: "Agent", HoldUnavailable: "unsupported", Allow: "Yes", Deny: "No"}
 }
 
-func ApprovalDefaults(enabled map[string]bool) []ApprovalDefault {
+func ApprovalDefaults(choices map[string]bool) []ApprovalDefault {
 	defaults := []ApprovalDefault{}
 	for _, h := range harnesses {
 		if h.Caps.Hold {
-			defaults = append(defaults, ApprovalDefault{h.kind, h.Name, enabled[h.kind], h.Caps.HoldShowsDialog})
+			hold, explicit := choices[h.kind]
+			if !explicit {
+				hold = h.Caps.HoldShowsDialog
+			}
+			defaults = append(defaults, ApprovalDefault{h.kind, h.Name, hold, h.Caps.HoldShowsDialog})
 		}
 	}
 	return defaults

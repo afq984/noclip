@@ -283,10 +283,10 @@ func TestApprovalDefaultsWire(t *testing.T) {
 	snapshot := until(t, c, "agents.snapshot")
 	defaults := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
 	if len(defaults) != 2 || defaults[0].Kind != "claude" || defaults[1].Kind != "codex" ||
-		defaults[0].Hold || defaults[1].Hold {
+		!defaults[0].Hold || defaults[1].Hold {
 		t.Fatalf("unexpected settings catalog: %+v", defaults)
 	}
-	send(t, c, map[string]any{"t": "approvals.default.set", "id": "set", "kind": "claude", "hold": true})
+	send(t, c, map[string]any{"t": "approvals.default.set", "id": "set", "kind": "claude", "hold": false})
 	ack, updated := false, false
 	for !ack || !updated {
 		reply := read(t, c)
@@ -295,7 +295,7 @@ func TestApprovalDefaultsWire(t *testing.T) {
 			ack = get[string](reply, "re") == "set"
 		case "agents.delta":
 			next := get[[]hub.ApprovalDefault](reply, "approvalDefaults")
-			updated = updated || len(next) == 2 && next[0].Hold && !next[1].Hold
+			updated = updated || len(next) == 2 && !next[0].Hold && !next[1].Hold
 		case "err":
 			t.Fatalf("setting harness default: %v", reply)
 		}
@@ -305,7 +305,7 @@ func TestApprovalDefaultsWire(t *testing.T) {
 	snapshot = until(t, c2, "agents.snapshot")
 	next := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
 	agents := get[[]hub.Agent](snapshot, "agents")
-	if len(next) != 2 || !next[0].Hold || len(agents) != 1 || !agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
+	if len(next) != 2 || next[0].Hold || len(agents) != 1 || agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
 		t.Fatalf("reconnecting device did not see the default: %+v %+v", next, agents)
 	}
 	for _, tc := range []struct {
@@ -313,8 +313,8 @@ func TestApprovalDefaultsWire(t *testing.T) {
 		hold any
 		want hub.ApprovalSettings
 	}{
-		{"off", false, hub.ApprovalSettings{DefaultHold: true, Overridden: true}},
-		{"clear", nil, hub.ApprovalSettings{Hold: true, DefaultHold: true}},
+		{"on", true, hub.ApprovalSettings{Hold: true, Overridden: true}},
+		{"clear", nil, hub.ApprovalSettings{}},
 	} {
 		send(t, c, map[string]any{"t": "approvals.set", "id": tc.id, "m": "local", "term": "t1", "hold": tc.hold})
 		updated := false

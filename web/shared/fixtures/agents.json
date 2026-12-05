@@ -399,7 +399,7 @@
     {
       "kind": "claude",
       "name": "Claude",
-      "hold": false,
+      "hold": true,
       "holdShowsDialog": true
     },
     {

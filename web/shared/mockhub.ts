@@ -143,11 +143,26 @@ export class MockHub {
     unreachable: false,
     showText: true,
   };
+  private applyApprovalDefault(approval: ApprovalDefault): Agent[] {
+    const agents = this.agents.filter((a) => a.kind === approval.kind && a.capabilities?.hold);
+    for (const a of agents) {
+      const overridden = a.approvals?.overridden ?? false;
+      a.approvals = {
+        ...a.approvals,
+        defaultHold: approval.hold,
+        overridden,
+        hold: !a.approvals?.processUnavailable && (overridden ? !!a.approvals?.hold : approval.hold),
+      };
+    }
+    return agents;
+  }
+
   readonly fixtures: Fixtures;
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
     this.agents = clone(fixtures.agents.agents);
     this.approvalDefaults = clone(fixtures.agents.approvalDefaults ?? []);
+    for (const approval of this.approvalDefaults) this.applyApprovalDefault(approval);
     // Conversations are identified by (machine, stream), even when fixtures reuse a key.
     this.pages = new Map(
       fixtures.agents.machines.flatMap((machine) =>
@@ -788,15 +803,10 @@ export class MockHub {
         const approval = this.approvalDefaults.find((d) => d.kind === q.kind);
         if (!approval) { err("approvals_unavailable"); break; }
         approval.hold = q.hold;
-        const changed = this.agents.filter((a) => a.kind === q.kind && a.capabilities?.hold);
-        for (const a of changed) {
-          const overridden = a.approvals?.overridden ?? false;
-          a.approvals = {
-            ...a.approvals, defaultHold: q.hold, overridden,
-            hold: overridden ? !!a.approvals?.hold : q.hold && !a.approvals?.processUnavailable,
-          };
-        }
-        this.agentDelta({ upsert: changed, approvalDefaults: this.approvalDefaults });
+        this.agentDelta({
+          upsert: this.applyApprovalDefault(approval),
+          approvalDefaults: this.approvalDefaults,
+        });
         this.emit(c, { t: "ok", re: q.id });
         break;
       }

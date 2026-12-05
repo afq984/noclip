@@ -1014,9 +1014,6 @@ func TestLegacyClaudeHookUsesApprovalDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Approvals = approvals.New(c.store, r, time.Minute)
-	if err := s.Approvals.SetDefault(t.Context(), "claude", true); err != nil {
-		t.Fatal(err)
-	}
 	socket := testAgentSocket{events: make(testAgentEvents, 1), frames: make(chan agentwire.Relay, 2)}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	done := make(chan error, 1)

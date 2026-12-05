@@ -201,7 +201,7 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
 		t.Fatalf("user_version %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
@@ -212,7 +212,51 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("existing process override lost on upgrade: %t, %v", hold, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM approval_defaults").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("approvals should default to off after upgrade: %d, %v", count, err)
+		t.Fatalf("upgrade should not create explicit approval defaults: %d, %v", count, err)
+	}
+}
+
+func TestUpgradeVersionNinePreservesApprovalDefault(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old.Close() })
+	files, err := schema.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files[:9] {
+		migration, err := schema.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec("PRAGMA user_version=9; INSERT INTO approval_defaults(harness) VALUES('codex')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var hold bool
+	if err := s.DB.QueryRow("SELECT hold FROM approval_defaults WHERE harness='codex'").Scan(&hold); err != nil || !hold {
+		t.Fatalf("existing Codex opt-in should remain on: %t, %v", hold, err)
+	}
+	var count int
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM approval_defaults").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("migration should preserve the single explicit choice: %d, %v", count, err)
 	}
 }
 

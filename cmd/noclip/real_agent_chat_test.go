@@ -1016,7 +1016,7 @@ func chatPaneReuse(t *testing.T) {
 	old := chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.Conv != nil && a.Chat != nil && a.Chat.State == "off" })
 	chatSet(t, p, f.builder.Terminal, true)
 	chatRequest(t, p, map[string]any{"t": "approvals.set", "m": "local", "term": f.builder.Terminal, "hold": true}, "ok")
-	chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.Approvals.Hold })
+	chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool { return a.Approvals.Hold && a.Approvals.Overridden })
 	queued := chatSend(t, p, f.builder.Terminal, "Message for the old process")
 	// Resume from the same terminal's interactive shell with a new agent process.
 	realPrompt(t, f.builder, "/exit")
@@ -1042,7 +1042,8 @@ func chatPaneReuse(t *testing.T) {
 	realPrompt(t, f.builder, "Bind a second process in the same terminal")
 	waitResult(t, stub, "toolu_reused_inbox", "no unread messages")
 	a := chatAgent(t, p, f.builder.Terminal, func(a hub.Agent) bool {
-		return a.Conv != nil && a.Conv.Key != old.Conv.Key && a.Chat != nil && a.Chat.State == "off" && !a.Approvals.Hold
+		return a.Conv != nil && a.Conv.Key != old.Conv.Key && a.Chat != nil && a.Chat.State == "off" &&
+			a.Approvals == (hub.ApprovalSettings{Hold: true, DefaultHold: true})
 	})
 	if a.Term != old.Term || chatDeliveryState(f, queued.Msg) != "failed" {
 		t.Fatal("replacement inherited owner delivery")

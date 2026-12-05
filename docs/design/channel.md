@@ -490,8 +490,9 @@ bodies), stub request shapes, the hook trace, screens and the hub log.
 
 ## 9. Later phases (sketches, not specs)
 
-- **L1. Approvals and questions.** `PermissionRequest` hooks in observe mode first; Claude's
-  channel permission relay for first-answer-wins with the terminal live [doc]; full
+- **L1. Approvals and questions.** See [exact approvals](channel-v2.md#51-observe-or-hold)
+  for current PermissionRequest defaults. Claude's channel permission relay for
+  first-answer-wins with the terminal live [doc]; full
   `AskUserQuestion` text from `PreToolUse`. Hold mode (answering with `decision.behavior` or
   `updatedInput.answers` [doc]) only after a real-agent check shows the dialog renders while a hook waits,
   and then with a heartbeat: the hook exits 0 after 15 s without hub keep-alives. Hook EOF while
