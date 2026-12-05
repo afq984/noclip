@@ -131,10 +131,10 @@ func parseAgyArgs(args []string) (parsed agyArgs) {
 		}
 		flag, value, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
 		switch flag {
-		// Value-taking global flags from Antigravity 1.5.13's --help.
+		// Value-taking global flags from Antigravity 1.5.23's --help.
 		case "add-dir", "agent", "conversation", "effort", "input-format", "json-schema",
 			"log-file", "mode", "model", "output-format", "p", "print", "print-timeout", "project",
-			"prompt", "i", "prompt-interactive", "settings":
+			"prompt", "i", "prompt-interactive", "r", "resume", "settings":
 			if !inline {
 				i++
 				if i == len(args) {
@@ -273,8 +273,8 @@ func (p process) isAnchor(kind string) bool {
 			return false
 		}
 		switch parseAgyArgs(p.argv[min(1, len(p.argv)):]).subcommand {
-		case "acp", "agent", "agents", "changelog", "help", "install", "mcp",
-			"mic-serve", "models", "plugin", "plugins", "remote-control", "update":
+		case "acp", "agent", "agents", "changelog", "conversations", "help", "install", "mcp",
+			"mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage":
 			return false
 		}
 		return true

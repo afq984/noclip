@@ -420,6 +420,10 @@ func TestAgySubcommandFollowsGlobalFlags(t *testing.T) {
 		anchor bool
 	}{
 		{[]string{"--disable-slash-commands", "acp", "--stdio"}, false},
+		{[]string{"--resume", "session", "acp"}, false},
+		{[]string{"-r", "session", "acp"}, false},
+		{[]string{"conversations", "list"}, false},
+		{[]string{"usage"}, false},
 		{[]string{"--model", "value", "acp", "--stdio"}, false},
 		{[]string{"--model=value", "--settings", "settings.json", "acp"}, false},
 		{[]string{"--print", "acp"}, true},
