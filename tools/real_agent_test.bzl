@@ -46,7 +46,8 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
         data = data,
         env = env,
         tags = ["realagent"] + (["manual"] if manual else []),
-        timeout = "long" if cli_probes or mixed_channel or agy else "moderate",
+        # The combined opt-in CLI probes can exceed the 15-minute "long" limit.
+        timeout = "eternal" if cli_probes else "long" if mixed_channel or agy else "moderate",
         deps = [
             "//internal/coordapi",
             "//internal/hub",
