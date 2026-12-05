@@ -29,5 +29,6 @@ go_test(
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/hubtest",
+        "//internal/hub/notify",
     ],
 )

@@ -160,7 +160,7 @@ func (r *Registry) RecheckMachine(machine string) {
 	checks := make(map[hub.AgentRef]string)
 	for k, ep := range r.exact {
 		a := r.agents[k]
-		if a.M == machine && (ep.state == "unknown" || ep.released()) {
+		if a.M == machine && (ep.state == "unknown" || ep.released() || ep.answeredAt != 0) {
 			checks[hub.AgentRef{M: a.M, Term: a.Term}] = ep.id
 		}
 	}

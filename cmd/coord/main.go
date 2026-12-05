@@ -274,8 +274,6 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			err = &proto.Error{Code: "agent_socket_gone", Message: "agent socket connection closed"}
 		case errors.Is(err, agentsock.ErrApprovalAnswered):
 			err = &proto.Error{Code: "approval_answered_at_terminal", Message: err.Error()}
-		case errors.Is(err, agentsock.ErrApprovalUnverified):
-			err = &proto.Error{Code: "approval_screen_unverified", Message: err.Error()}
 		}
 		reply(struct{}{}, err)
 		return

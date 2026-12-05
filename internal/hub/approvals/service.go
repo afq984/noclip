@@ -4,6 +4,7 @@ package approvals
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -54,7 +55,9 @@ type held struct {
 	stop         chan struct{}
 	ack          chan bool
 	ready        bool
+	hookClosed   bool
 	deciding     bool
+	sendID       int64
 	typedAnswers bool
 	answered     bool
 	terminal     bool
@@ -219,9 +222,11 @@ func (s *Service) keepalive(h *held) {
 			if trigger == "expired" {
 				s.questionReceipt(h, nil)
 			}
+		case h.hookClosed:
+			// closedHook is waiting for the transcript.
 		case h.deciding:
 			if trigger == "closed" {
-				go s.closedHook(h)
+				s.waitForClosedHook(h)
 			}
 		case trigger == "keepalive" && closed != nil:
 			s.mu.Unlock()
@@ -231,7 +236,7 @@ func (s *Service) keepalive(h *held) {
 				if socketGone(err) {
 					closed = nil
 					if waitsForTerminalResult(h.open.Tool.Kind) {
-						go s.closedHook(h)
+						s.waitForClosedHook(h)
 					} else {
 						s.finish(h, "interrupted")
 					}
@@ -243,7 +248,7 @@ func (s *Service) keepalive(h *held) {
 		case trigger == "closed" && waitsForTerminalResult(h.open.Tool.Kind):
 			// The terminal may have killed the hook just before writing its
 			// result. Wait briefly for the transcript or Stop to identify it.
-			go s.closedHook(h)
+			s.waitForClosedHook(h)
 		case trigger == "closed":
 			s.finish(h, "interrupted")
 		case trigger == "expired":
@@ -264,6 +269,14 @@ func waitsForTerminalResult(kind string) bool {
 func socketGone(err error) bool {
 	var relayError *proto.Error
 	return errors.As(err, &relayError) && relayError.Code == "agent_socket_gone"
+}
+
+// Called under the service lock so a new decision cannot reserve this hook.
+func (s *Service) waitForClosedHook(h *held) {
+	if !h.hookClosed {
+		h.hookClosed = true
+		go s.closedHook(h)
+	}
 }
 
 func (s *Service) closedHook(h *held) {
@@ -291,6 +304,9 @@ func (s *Service) finish(h *held, state string) {
 	delete(s.held, h.id)
 	close(h.stop)
 	h.terminal = state == "answered_elsewhere"
+	if h.terminal {
+		s.clearReservation(h)
+	}
 	if h.deciding && !h.answered {
 		h.ack <- state == "answered"
 	}
@@ -434,24 +450,18 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	}
 	if s.held[id] == h {
 		var relayError *proto.Error
-		if errors.As(err, &relayError) {
-			switch relayError.Code {
-			case "approval_answered_at_terminal":
-				s.finish(h, "answered_elsewhere")
-				release = true
-				return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
-			case "approval_screen_unverified":
-				if s.unreserve(ctx, h, sendID) {
-					s.registry.ExactState(ref, id, "holding", "", "")
-					return coordapi.SendResult{Outcome: "refused", Reason: "dialog_changed"}, nil
-				}
-			}
+		if errors.As(err, &relayError) && relayError.Code == "approval_answered_at_terminal" {
+			s.finish(h, "answered_elsewhere")
+			release = true
+			return coordapi.SendResult{Outcome: "refused", Reason: "dialog_gone"}, nil
 		}
 		if socketGone(err) {
-			unreserved := s.unreserve(ctx, h, sendID)
-			if unreserved && h.who.Kind == "claude" && h.open.Tool.Kind != "question" {
+			s.clearReservation(h)
+			h.deciding, h.expected, h.by = false, nil, ""
+			if h.who.Kind == "claude" && h.open.Tool.Kind != "question" {
 				// Terminal No can close the socket just before its result arrives.
-				go s.closedHook(h)
+				s.waitForClosedHook(h)
+				s.registry.ExactState(ref, id, "holding", "", "")
 			} else {
 				s.finish(h, "interrupted")
 			}
@@ -463,14 +473,15 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	return coordapi.SendResult{Outcome: "unknown", Reason: "coordinator_lost"}, nil
 }
 
-func (s *Service) unreserve(ctx context.Context, h *held, sendID int64) bool {
-	if _, err := s.store.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", h.id, sendID); err != nil {
-		return false
+func (s *Service) clearReservation(h *held) {
+	if h.sendID == 0 {
+		return
 	}
-	h.deciding = false
-	h.expected = nil
-	h.by = ""
-	return true
+	if _, err := s.store.DB.Exec("UPDATE asks SET spent_by=NULL WHERE id=? AND spent_by=?", h.id, h.sendID); err != nil {
+		log.Printf("clear refused approval decision: %v", err)
+		return
+	}
+	h.sendID = 0
 }
 
 func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, device, label string, sendID int64, decision agentwire.Decision) (coordapi.SendResult, *held) {
@@ -480,7 +491,7 @@ func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, dev
 		return coordapi.SendResult{Outcome: "refused", Reason: reason}, nil
 	}
 	h := s.held[id]
-	if h == nil || h.ref != ref || h.deciding || h.ctx.Err() != nil || !h.ready {
+	if h == nil || h.ref != ref || h.deciding || h.hookClosed || h.ctx.Err() != nil || !h.ready {
 		return refuse("dialog_gone")
 	}
 	if h.open.InputSHA != decision.InputSHA {
@@ -511,7 +522,7 @@ func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, dev
 	if n, _ := result.RowsAffected(); n == 0 {
 		return refuse("dialog_gone")
 	}
-	h.deciding = true
+	h.deciding, h.sendID = true, sendID
 	if h.open.Tool.Kind != "question" {
 		h.expected = map[string]string{"label": label}
 	}

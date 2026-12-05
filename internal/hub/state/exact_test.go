@@ -11,6 +11,7 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
@@ -107,6 +108,49 @@ func TestEndedHoldRestoresUnmatchedScreen(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTerminalAnswerRecoversStillVisibleDialog(t *testing.T) {
+	ref, terminal, open := approvalFixture()
+	db := hubtest.Store(t)
+	r := state.New(db)
+	var checked string
+	r.CheckScreen = func(_ hub.AgentRef, id string) { checked = id }
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("open hold: %q %v", id, err)
+	}
+	r.ExactState(ref, id, "answered_elsewhere", "", "Answered at the terminal")
+	if checked != id {
+		t.Errorf("terminal answer did not request a fresh screen read: %q", checked)
+	}
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := r.Get(ref.M, ref.Term)
+	if got.Ask != nil {
+		t.Fatalf("an older screen observation reopened the dialog: %+v", got.Ask)
+	}
+	terminal.ScreenCheck = id
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = r.Get(ref.M, ref.Term)
+	if got.Status != "blocked" || got.Ask == nil || got.Ask.ID == id || got.Ask.Hold != nil || got.Ask.Source != "screen" {
+		t.Fatalf("the still-visible dialog did not recover as a screen ask: %+v", got)
+	}
+	notifier := notify.New(db, r, nil)
+	if err := notifier.Tick(t.Context(), time.UnixMilli(got.Since).Add(notifier.NeedsDelay)); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.DB.QueryRow("SELECT count(*) FROM notifications WHERE machine=? AND terminal=? AND kind='needs_you'",
+		ref.M, ref.Term).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("recovered screen has %d needs_you notifications: %v", count, err)
 	}
 }
 

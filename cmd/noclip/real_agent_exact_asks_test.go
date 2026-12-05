@@ -46,6 +46,7 @@ func TestRealExactAsks(t *testing.T) {
 		{"A2/default-terminal-write", func(t *testing.T) { exactDefaultHoldClaude(t, "Write") }},
 		{"A2/default-terminal-slow-bash", func(t *testing.T) { exactDefaultHoldClaude(t, "Bash") }},
 		{"A2/default-terminal-no", func(t *testing.T) { exactDefaultHoldClaude(t, "No") }},
+		{"A2/wrapped-approval-phone", exactWrappedClaudeApproval},
 		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
 		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
 		{"A2/device-release", func(t *testing.T) { exactHoldClaude(t, "device") }},
@@ -178,6 +179,9 @@ func setApprovalHold(t *testing.T, f *channelFixture, p *phone, m *testherdr.Mac
 	realWait(t, "attributed approval settings session", func() bool {
 		var count int
 		return db.QueryRow("SELECT COUNT(*) FROM channel_sessions WHERE principal=?", "agent:local/"+m.Terminal).Scan(&count) == nil && count == 1
+	})
+	p.until(t, func() bool {
+		return !p.agents["local/"+m.Terminal].Approvals.ProcessUnavailable
 	})
 	p.send(t, map[string]any{"t": "approvals.set", "m": "local", "term": m.Terminal, "hold": hold})
 	p.until(t, func() bool {
@@ -373,9 +377,9 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 	}
 	realWait(t, "Claude Yes option", func() bool { return strings.Contains(realScreen(m), "❯ 1. Yes") })
 	time.Sleep(200 * time.Millisecond)
+	noOption := regexp.MustCompile(`❯ [1-9]\. No\b`)
 	if tool == "No" {
 		exactKeys(t, m, "Up")
-		noOption := regexp.MustCompile(`❯ [1-9]\. No\b`)
 		realWait(t, "Claude No option", func() bool {
 			return noOption.MatchString(realScreen(m))
 		})
@@ -385,15 +389,31 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 	}
 	pressed := time.Now()
 	exactKeys(t, m, "Enter")
+	var racingOption string
 	if tool == "Bash" {
 		realWait(t, "slow tool has started", func() bool {
 			_, err := os.Stat(m.Home + "/planner/approval.started")
 			return err == nil
 		})
-		result := sendApproval(t, p, m, ask, "race-held-card", map[string]any{"option": "deny"})
-		if value[string](result, "outcome") != "refused" {
-			t.Fatalf("racing phone answer was not refused: %v", result)
+		racingOption = "deny"
+	} else if tool == "No" {
+		realWait(t, "Claude has accepted No", func() bool { return !noOption.MatchString(realScreen(m)) })
+		racingOption = "allow"
+	}
+	checkNoPhone := func(result map[string]json.RawMessage) {
+		t.Helper()
+		var detail struct{ By string }
+		if raw := result["detail"]; len(raw) != 0 {
+			if err := json.Unmarshal(raw, &detail); err != nil {
+				t.Fatal(err)
+			}
 		}
+		if detail.By != "" {
+			t.Fatalf("terminal answer attributed to the refused phone: %+v", result)
+		}
+	}
+	if racingOption != "" {
+		checkNoPhone(submitApproval(t, p, m, ask, "race-held-card", map[string]any{"option": racingOption}, "refused", "dialog_gone"))
 	}
 	p.until(t, func() bool {
 		a := p.agents["local/"+m.Terminal]
@@ -406,7 +426,7 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 		t.Fatalf("the card did not close promptly after the terminal answer: %s", elapsed)
 	}
 	t.Logf("terminal answer closed the card in %s", time.Since(pressed))
-	submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone")
+	checkNoPhone(submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone"))
 	if tool == "No" {
 		if _, err := os.Stat(m.Home + "/planner/approval.marker"); !os.IsNotExist(err) {
 			t.Fatalf("the refused command ran: %v", err)
@@ -438,6 +458,27 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 			t.Fatalf("the old card left a needs_you notification: count=%d err=%v", notices, err)
 		}
 	}
+}
+
+func exactWrappedClaudeApproval(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	content := strings.Repeat("wrapped fixture ", 18) + "end"
+	command := "printf '" + content + "' > approval.marker"
+	stub := newScenarioStub(t, bashReply("toolu_wrapped_hold", command), textReply("Wrapped approval completed."))
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	realWait(t, "Claude menu with a wrapped Bash command", func() bool {
+		view := realScreen(m)
+		return strings.Contains(view, "❯ 1. Yes") && strings.Contains(view, "wrapped fixture") &&
+			strings.Contains(view, "end' > approval.marker") && !strings.Contains(view, command)
+	})
+	submitApproval(t, p, m, ask, "allow-wrapped-command", map[string]any{"option": "allow"}, "delivered", "")
+	realWait(t, "the approved command writes its marker", func() bool {
+		data, err := os.ReadFile(m.Home + "/planner/approval.marker")
+		return err == nil && string(data) == content
+	})
 }
 
 func exactHoldClaude(t *testing.T, mode string) {

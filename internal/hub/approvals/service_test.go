@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -809,9 +810,82 @@ func TestTerminalToolResultRefusesPendingPhoneDecision(t *testing.T) {
 	}
 	waitState(t, r, observedState{"approval", "sending"})
 	waitState(t, r, observedState{"approval", "answered_elsewhere"})
+	assertApprovalUnspent(t, s, h.id)
 	select {
 	case <-released:
 	default:
 		t.Fatal("the held hook was not released")
+	}
+}
+
+func assertApprovalUnspent(t *testing.T, s *Service, id string) {
+	t.Helper()
+	var spent sql.NullInt64
+	if err := s.store.DB.QueryRow("SELECT spent_by FROM asks WHERE id=?", id).Scan(&spent); err != nil || spent.Valid {
+		t.Fatalf("approval %s still has a phone reservation: %v (%v)", id, spent, err)
+	}
+}
+
+func TestPushClaudeDecision(t *testing.T) {
+	for _, code := range []string{"approval_answered_at_terminal", "approval_screen_unverified", "agent_socket_gone"} {
+		t.Run(code, func(t *testing.T) {
+			db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			r := &testRegistry{states: make(chan observedState, 6)}
+			s := New(db, r, time.Minute)
+			questionSendRow(t, s)
+			if _, err := db.DB.Exec(`INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at)
+				VALUES('approval','local','pane',1,'h','permission',1)`); err != nil {
+				t.Fatal(err)
+			}
+			h := testHold(t, s, "approval", "bash", 1)
+			h.who.Kind, h.ready, h.open.InputSHA = "claude", true, "digest"
+			writes := 0
+			h.write = func(_ context.Context, relay agentwire.Relay) error {
+				if relay.Frame.Push == "release" {
+					return nil
+				}
+				writes++
+				if code == "approval_screen_unverified" {
+					return nil
+				}
+				return &proto.Error{Code: code}
+			}
+			decision := agentwire.Decision{InputSHA: "digest", Behavior: "deny"}
+			got, pending := s.pushDecision(t.Context(), h.ref, h.id, "phone", "No", 1, decision)
+			waitState(t, r, observedState{h.id, "sending"})
+			if code == "approval_screen_unverified" {
+				if pending != h || got.Outcome != "" || writes != 1 {
+					t.Fatalf("unverified screen did not pass the decision to the hook: %+v, %d writes", got, writes)
+				}
+				if err := s.Ack(h.ref, h.conn); err != nil {
+					t.Fatal(err)
+				}
+				waitState(t, r, observedState{h.id, "answered"})
+				return
+			}
+			if pending != nil || got.Outcome != "refused" || got.Reason != "dialog_gone" {
+				t.Fatalf("closed decision: %+v", got)
+			}
+			assertApprovalUnspent(t, s, h.id)
+			if code == "approval_answered_at_terminal" {
+				waitState(t, r, observedState{h.id, "answered_elsewhere"})
+				return
+			}
+			waitState(t, r, observedState{h.id, "holding"})
+			got, pending = s.pushDecision(t.Context(), h.ref, h.id, "phone", "No", 1, decision)
+			if pending != nil || got.Outcome != "refused" || got.Reason != "dialog_gone" || writes != 1 {
+				t.Fatalf("a second decision reached the closed hook: %+v, %d writes", got, writes)
+			}
+			select {
+			case <-h.stop:
+			case <-time.After(2 * time.Second):
+				t.Fatal("closedHook did not settle the hold")
+			}
+			waitState(t, r, observedState{h.id, "interrupted"})
+		})
 	}
 }

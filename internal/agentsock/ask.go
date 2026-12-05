@@ -17,10 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 )
 
-var (
-	ErrApprovalAnswered   = errors.New("approval answered at the terminal")
-	ErrApprovalUnverified = errors.New("terminal approval is not currently visible")
-)
+var ErrApprovalAnswered = errors.New("approval answered at the terminal")
 
 // AskObservation is local to one held connection.
 type AskObservation struct {

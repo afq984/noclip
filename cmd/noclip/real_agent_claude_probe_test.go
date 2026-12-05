@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -928,9 +929,23 @@ func TestRealClaudeHeldApprovalEvidence(t *testing.T) {
 			const id = "toolu_measure_hold"
 			stub := newScenarioStub(t, v2ClaudeTool(id, tool.tool, tool.input), textReply("Evidence fixture completed."))
 			var calls []v2HookCall
+			lateDeny := tool.name != "mcp-tool"
+			fetchStarted := make(chan struct{}, 1)
+			fetch, finishFetch := context.WithCancel(t.Context())
+			defer finishFetch()
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tool.name == "webfetch" && (r.Method == http.MethodConnect || r.URL.IsAbs()) {
 					t.Logf("offline proxy blocked %s %s", r.Method, r.Host)
+					if r.Method == http.MethodConnect && r.Host == "api.anthropic.com:443" {
+						select {
+						case fetchStarted <- struct{}{}:
+						default:
+						}
+						select {
+						case <-fetch.Done():
+						case <-r.Context().Done():
+						}
+					}
 					http.Error(w, "offline fixture", http.StatusForbidden)
 					return
 				}
@@ -943,6 +958,9 @@ func TestRealClaudeHeldApprovalEvidence(t *testing.T) {
 			const timeout = 8
 			m, log := v2StartClaude(t, handler, []string{"PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"}, timeout, flags)
 			v2Action(t, log, "PermissionRequest", v2HookAction{Hold: true})
+			if tool.name == "edit" || tool.name == "write" {
+				v2Action(t, log, "PostToolUse", v2HookAction{Hold: true})
+			}
 			origin := time.Now()
 			realPrompt(t, m, "Measure the held approval")
 			realWait(t, "permission hook", func() bool {
@@ -974,7 +992,27 @@ func TestRealClaudeHeldApprovalEvidence(t *testing.T) {
 			realWait(t, "dismissed dialog", func() bool { return !strings.Contains(realScreen(m), "❯ 1. Yes") })
 			record("at-dismissal")
 			v2Screen(t, m, "after-key")
-			if tool.name == "late-bash-deny" {
+			switch tool.name {
+			case "edit", "write":
+				realWait(t, "completed file operation in PostToolUse", func() bool {
+					return len(v2Calls(log, "PostToolUse")) != 0
+				})
+				name, content := "fixture.txt", "Claude write fixture"
+				if tool.name == "edit" {
+					name, content = "README.txt", "An edited imaginary project"
+				}
+				data, err := os.ReadFile(filepath.Join(m.Home, "project", name))
+				if err != nil || !strings.Contains(string(data), content) {
+					t.Fatalf("%s did not change on disk: %q (%v)", name, data, err)
+				}
+				t.Logf("terminal Yes changed %s on disk: %q", name, data)
+			case "webfetch":
+				select {
+				case <-fetchStarted:
+				case <-time.After(3 * time.Second):
+					t.Fatal("no WebFetch request reached the offline proxy")
+				}
+			case "late-bash-deny":
 				realWait(t, "running Bash", func() bool {
 					_, err := os.Stat(m.Home + "/project/started")
 					return err == nil
@@ -983,13 +1021,49 @@ func TestRealClaudeHeldApprovalEvidence(t *testing.T) {
 				if _, err := os.Stat(m.Home + "/project/finished"); !os.IsNotExist(err) {
 					t.Fatalf("fixture was not in flight before the late denial: %v", err)
 				}
+			}
+			if lateDeny {
+				if !v2ClaudeHookAlive(call.PID) {
+					t.Fatal("permission hook exited before the late deny")
+				}
 				record("late-denial")
 				v2Action(t, log, "PermissionRequest", v2HookAction{Output: v2ClaudeDecision("deny", nil)})
+				realWait(t, "permission hook wrote the late deny", func() bool {
+					for _, line := range v2Lines(log + ".status") {
+						var status struct {
+							PID    int
+							Event  string
+							Stdout int `json:"stdout_bytes"`
+						}
+						if json.Unmarshal(line, &status) == nil && status.PID == call.PID && status.Event == "exit" && status.Stdout > 0 {
+							t.Logf("late deny write confirmed: %s", line)
+							return true
+						}
+					}
+					return false
+				})
+				finishFetch()
+				if tool.name == "edit" || tool.name == "write" {
+					v2Action(t, log, "PostToolUse", v2HookAction{})
+				}
 			}
 			realAwait(6*time.Second, func() bool { return v2ClaudeOutput(stub, id) != nil })
 			record("at-result")
 			t.Logf("hook status=%s", v2Lines(log+".status"))
 			v2ClaudeResult(t, m, log, stub, id)
+			if lateDeny {
+				result := string(v2ClaudeOutput(stub, id))
+				if strings.Contains(result, "Denied by the fixture") {
+					t.Fatalf("Claude obeyed the late deny for %s: %s", tool.tool, result)
+				}
+				if tool.name == "webfetch" {
+					if !strings.Contains(result, "Unable to verify if domain") {
+						t.Fatalf("expected the offline WebFetch result: %s", result)
+					}
+				} else if result == "" || strings.Contains(result, `"is_error":true`) {
+					t.Fatalf("expected a successful %s result: %s", tool.tool, result)
+				}
+			}
 		})
 	}
 }

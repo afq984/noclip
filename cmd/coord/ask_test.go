@@ -14,6 +14,8 @@ import (
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/screen"
+	"github.com/afq984/noclip/internal/screen/profile"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -50,11 +52,13 @@ func TestClaudeFileApprovalMatchesResolvedPath(t *testing.T) {
 func TestClaudeHeldScreenRequiresDebouncedDismissal(t *testing.T) {
 	visible := &coordapi.Dialog{Parsed: true, Kind: "permission",
 		ApprovalMatch: &coordapi.ApprovalMatch{Family: "file", Lines: []string{"file.txt"}}}
-	var dialog *coordapi.Dialog
-	readable := true
+	size := [2]int{24, 80}
+	clear := holdScreenSample{clear: true, size: size}
+	menu := holdScreenSample{dialog: visible, size: size}
+	sample := clear
 	w := &claudeHoldScreen{
 		open: agentwire.AskOpen{Tool: agentwire.Tool{Kind: "edit"}, Targets: []string{"/project/file.txt"}},
-		read: func(context.Context) (*coordapi.Dialog, bool) { return dialog, readable },
+		read: func(context.Context) holdScreenSample { return sample },
 	}
 	check := func(want holdScreenState) {
 		t.Helper()
@@ -63,23 +67,91 @@ func TestClaudeHeldScreenRequiresDebouncedDismissal(t *testing.T) {
 		}
 	}
 	check(holdScreenUnknown)
-	dialog = visible
+	sample = menu
 	check(holdScreenVisible)
-	dialog = nil
-	check(holdScreenUnknown)
-	dialog = visible
+	sample = clear
+	check(holdScreenDismissing)
+	sample = menu
 	check(holdScreenVisible)
-	dialog = nil
-	check(holdScreenUnknown)
+	sample = clear
+	check(holdScreenDismissing)
 	w.missingSince = time.Now().Add(-holdScreenDebounce)
-	readable = false
+	sample = holdScreenSample{}
 	check(holdScreenUnknown)
-	readable = true
-	check(holdScreenUnknown)
+	sample = clear
+	check(holdScreenDismissing)
 	w.missingSince = time.Now().Add(-holdScreenDebounce)
 	check(holdScreenAnswered)
 	if err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
 		t.Fatalf("terminal dismissal must block a phone decision: %v", err)
+	}
+}
+
+func TestClaudeHeldScreenUnknownAllowsPhone(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		w := &claudeHoldScreen{read: func(ctx context.Context) holdScreenSample {
+			if slow {
+				<-ctx.Done()
+			}
+			return holdScreenSample{}
+		}}
+		start := time.Now()
+		if err := w.checkDecision(t.Context()); err != nil {
+			t.Fatalf("unreadable screen refused the phone decision: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*holdScreenReadTimeout {
+			t.Fatalf("unknown screen used %v of the frame budget", elapsed)
+		}
+	}
+}
+
+func TestClaudeHeldScreenDifferentDialogIsNotDismissal(t *testing.T) {
+	size := [2]int{24, 80}
+	w := &claudeHoldScreen{
+		matchedSize: size, lastClear: time.Now(), missingSince: time.Now().Add(-holdScreenDebounce),
+		read: func(context.Context) holdScreenSample {
+			return holdScreenSample{dialog: &coordapi.Dialog{Parsed: true, Kind: "question"}, size: size}
+		},
+	}
+	if got := w.observe(t.Context()); got == holdScreenAnswered {
+		t.Fatal("a different dialog was treated as a terminal answer")
+	}
+}
+
+func TestClaudeHeldScreenRejectsPartialRedrawAndResize(t *testing.T) {
+	// Claude 2.1.332 showed this composer while the PermissionRequest hook
+	// remained open after terminal Yes.
+	const rule = "───────────────────────────────────────────────"
+	composer := "✢ Mulling… (running PermissionRequest hook)\n\n" + rule + "\n❯ \n" +
+		rule + "\n  ⏸ manual mode on · esc to interrupt · ← for agents"
+	// Simulate a redraw that has restored the composer but still contains
+	// the old dialog's clipped body. Neither screen contains a parsable menu.
+	for _, tc := range []struct {
+		name, text string
+		wantClear  bool
+	}{
+		{"composer", composer, true},
+		{"partial redraw", strings.Replace(composer, "\n\n", "\n╌╌╌╌╌\n", 1), false},
+		{"subview", strings.Replace(composer, "← for agents", "ctrl+o to close transcript", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := screen.Convert("t", tc.text, profile.For("claude"), false)
+			sample := classifyHoldScreen(view)
+			if !view.Analysis.Input.Found || sample.dialog != nil || sample.clear != tc.wantClear {
+				t.Fatalf("classified %s as %+v (input=%v)", tc.name, sample, view.Analysis.Input.Found)
+			}
+			size := sample.size
+			if tc.name == "composer" {
+				// A real composer at a different viewport size is not a
+				// continuation of the sample from the original geometry.
+				size[0]++
+			}
+			w := &claudeHoldScreen{matchedSize: size, lastClear: time.Now(), missingSince: time.Now().Add(-holdScreenDebounce),
+				read: func(context.Context) holdScreenSample { return sample }}
+			if got := w.observe(t.Context()); got != holdScreenUnknown {
+				t.Fatalf("%s produced terminal evidence: %d", tc.name, got)
+			}
+		})
 	}
 }
 
