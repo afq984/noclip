@@ -64,7 +64,7 @@ export function markdown(text: string) {
         return html`<hr />`;
       case "list":
         return b.ordered
-          ? html`<ol>
+          ? html`<ol start=${b.start === 1 ? nothing : b.start}>
               ${b.items.map((s) => html`<li>${spans(s)}</li>`)}
             </ol>`
           : html`<ul>

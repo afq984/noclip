@@ -65,7 +65,8 @@ export type MdBlock =
   | { kind: "paragraph"; spans: MdSpan[] }
   /** Fenced code. `text` is verbatim — never inline-parsed. */
   | { kind: "code"; lang: string; text: string }
-  | { kind: "list"; ordered: boolean; items: MdSpan[][] }
+  | { kind: "list"; ordered: true; start: number; items: MdSpan[][] }
+  | { kind: "list"; ordered: false; items: MdSpan[][] }
   | { kind: "quote"; spans: MdSpan[] }
   /**
    * GFM table. `align` is one entry per column (null = unaligned), and every row is padded or
@@ -396,8 +397,7 @@ function collectRefDefs(lines: readonly string[]): RefDefs {
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const FENCE = /^\s*(?:```|~~~)\s*(\S*)/;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const UL_ITEM = /^\s*[-*+]\s+(.*)$/;
-const OL_ITEM = /^\s*\d+[.)]\s+(.*)$/;
+const LIST_ITEM = /^\s*(?:(\d{1,9})[.)]|[-*+])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 
 // A table is recognised by its DELIMITER row, never by the header alone: a line of prose containing
@@ -469,6 +469,16 @@ const startsTable = (line: string, next: string | undefined) =>
   next.length <= MAX_LINE_CHARS &&
   TABLE_DELIM.test(next) &&
   splitRow(next).length === splitRow(line).length;
+
+const endsParagraph = (line: string, next: string | undefined) =>
+  line.trim() === "" ||
+  HEADING.test(line) ||
+  FENCE.test(line) ||
+  RULE.test(line) ||
+  QUOTE.test(line) ||
+  LIST_ITEM.test(line) ||
+  readRefDef(line) !== null ||
+  startsTable(line, next);
 
 /**
  * Parse Markdown into blocks. The pure parser is independent of Lit and the DOM,
@@ -549,19 +559,26 @@ export function parseMarkdown(
       continue;
     }
 
-    const isItem = (l: string) => UL_ITEM.exec(l) ?? OL_ITEM.exec(l);
-    const firstItem = isItem(line);
-    if (firstItem) {
-      const ordered = OL_ITEM.test(line);
+    let item = LIST_ITEM.exec(line);
+    if (item) {
+      const firstNumber = item[1];
+      const ordered = firstNumber !== undefined;
       const items: MdSpan[][] = [];
-      while (i < lines.length) {
-        const item = isItem(lines[i]!);
-        // A run stays one list only while its marker kind holds — a switch starts a new block.
-        if (!item || OL_ITEM.test(lines[i]!) !== ordered) break;
-        items.push(parseBounded(item[1] ?? "", [lines[i]!], doc));
-        i++;
+      // A switch between bullets and numbers starts a new list.
+      while (item && (item[1] !== undefined) === ordered) {
+        const start = i++;
+        const body = [item[2]!];
+        while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
+          body.push(lines[i++]!.trim());
+        }
+        items.push(parseBounded(body.join(" "), lines.slice(start, i), doc));
+        item = i < lines.length ? LIST_ITEM.exec(lines[i]!) : null;
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push(
+        firstNumber === undefined
+          ? { kind: "list", ordered: false, items }
+          : { kind: "list", ordered: true, start: Number(firstNumber), items },
+      );
       continue;
     }
 
@@ -601,20 +618,8 @@ export function parseMarkdown(
     // a space, since a hard-wrapped paragraph should reflow to the phone's width, not keep its
     // source line breaks.
     const para: string[] = [];
-    while (i < lines.length) {
-      const l = lines[i]!;
-      if (
-        l.trim() === "" ||
-        HEADING.test(l) ||
-        FENCE.test(l) ||
-        RULE.test(l) ||
-        QUOTE.test(l) ||
-        isItem(l) ||
-        readRefDef(l) !== null ||
-        startsTable(l, lines[i + 1])
-      )
-        break;
-      para.push(l.trim());
+    while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
+      para.push(lines[i]!.trim());
       i++;
     }
     blocks.push({
