@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMarkdown } from "./markdown.ts";
+import { parseMarkdown, spansText } from "./markdown.ts";
 import type { MdBlock, MdSpan } from "./markdown.ts";
 
 const text = (value: string): MdSpan => ({ kind: "text", text: value });
+const br: MdSpan = { kind: "break" };
 const paragraph = (...spans: MdSpan[]): MdBlock => ({
   kind: "paragraph",
   spans,
@@ -37,6 +38,58 @@ test("Markdown reflows continued list items and keeps numbering across blank lin
     ]),
     orderedList(3, [text("Third item.")]),
   ]);
+});
+
+test("Markdown with breaks preserves the lines within continued list items", () => {
+  assert.deepEqual(parseMarkdown(message, { breaks: true }), [
+    paragraph(text("Intro line.")),
+    orderedList(1, [text("First item.")]),
+    orderedList(2, [
+      text("Second item, one line."),
+      br,
+      text("A line under the second item."),
+      br,
+      text("(a) a choice"),
+      br,
+      text("(b) another choice"),
+    ]),
+    orderedList(3, [text("Third item.")]),
+  ]);
+});
+
+test("Breaks apply inside paragraphs and quotes when enabled", () => {
+  const source = "First line\nSecond line\n\n> Quoted line\n> Another quote";
+  assert.deepEqual(parseMarkdown(source), [
+    paragraph(text("First line Second line")),
+    { kind: "quote", spans: [text("Quoted line Another quote")] },
+  ]);
+  assert.deepEqual(parseMarkdown(source, { breaks: true }), [
+    paragraph(text("First line"), br, text("Second line")),
+    { kind: "quote", spans: [text("Quoted line"), br, text("Another quote")] },
+  ]);
+});
+
+test("Bold and link labels can contain a break", () => {
+  const [block] = parseMarkdown(
+    "**Bold\nphrase** [linked\nphrase](https://example.test) `inline\ncode`",
+    { breaks: true },
+  );
+  assert.ok(block?.kind === "paragraph");
+  assert.deepEqual(block.spans, [
+    { kind: "bold", spans: [text("Bold"), br, text("phrase")] },
+    text(" "),
+    {
+      kind: "link",
+      href: "https://example.test",
+      spans: [text("linked"), br, text("phrase")],
+    },
+    text(" "),
+    { kind: "code", text: "inline code" },
+  ]);
+  assert.equal(
+    spansText(block.spans),
+    "Bold\nphrase linked\nphrase inline code",
+  );
 });
 
 test("Ordered lists start at their first marker and accept up to nine digits", () => {
@@ -92,8 +145,12 @@ test("A reference definition immediately after an item ends the list", () => {
 test("A long hostile continuation bypasses inline parsing", () => {
   const line = "**[![[".repeat(30_000);
   const start = performance.now();
-  assert.deepEqual(parseMarkdown(`1. **Item**\n${line}`), [
+  const source = `1. **Item**\n${line}`;
+  assert.deepEqual(parseMarkdown(source), [
     orderedList(1, [text(`**Item** ${line}`)]),
+  ]);
+  assert.deepEqual(parseMarkdown(source, { breaks: true }), [
+    orderedList(1, [text("**Item**"), br, text(line)]),
   ]);
   assert.ok(performance.now() - start < 1000);
 });

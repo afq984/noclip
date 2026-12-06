@@ -10,6 +10,8 @@ export function spans(items: readonly MdSpan[]): unknown[] {
     switch (s.kind) {
       case "text":
         return s.text;
+      case "break":
+        return html`<br />`;
       case "code":
         return html`<code>${s.text}</code>`;
       case "bold":
@@ -32,8 +34,8 @@ export function spans(items: readonly MdSpan[]): unknown[] {
     }
   });
 }
-export function markdown(text: string) {
-  return parseMarkdown(text).map((b) => {
+export function markdown(text: string, opts?: { breaks?: boolean }) {
+  return parseMarkdown(text, opts).map((b) => {
     switch (b.kind) {
       case "paragraph":
         return html`<p>${spans(b.spans)}</p>`;

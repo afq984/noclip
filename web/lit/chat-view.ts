@@ -410,7 +410,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
           ${this.contextSlot ? html`<button class="btn btn-quiet ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
         </div>
         <div class=${open ? "prose ask-q" : "prose"}>
-          ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""))}
+          ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""), { breaks: true })}
         </div>
         ${
           imgs.length

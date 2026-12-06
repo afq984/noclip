@@ -31,6 +31,7 @@
  */
 export type MdSpan =
   | { kind: "text"; text: string }
+  | { kind: "break" }
   | { kind: "code"; text: string }
   | { kind: "bold"; spans: MdSpan[] }
   | { kind: "italic"; spans: MdSpan[] }
@@ -163,22 +164,22 @@ export function findBareUrls(text: string): BareUrl[] {
 //    a wiki address is written: `https://en.wikipedia.org/wiki/Foo_(bar)`.
 //  - TITLE is the optional `"title"` or `'title'` after the address. It is dropped.
 // Excluding `[` from a label also makes a run of `[` fail in one step each instead of 500.
-const LABEL = String.raw`(?:[^\[\]\n]|!\[[^\[\]\n]{0,500}\]\([^)\s]{0,500}\)){0,500}`;
+const LABEL = String.raw`(?:[^\[\]]|!\[[^\[\]]{0,500}\]\([^)\s]{0,500}\)){0,500}`;
 const URL_BODY = String.raw`(?:[^()\s]|\([^()\s]{0,200}\)){1,500}`;
-const TITLE = String.raw`(?:\s{1,20}(?:"[^"\n]{0,300}"|'[^'\n]{0,300}'))?`;
+const TITLE = String.raw`(?:\s{1,20}(?:"[^"]{0,300}"|'[^']{0,300}'))?`;
 const DEST = String.raw`\(\s{0,20}(${URL_BODY})${TITLE}\s{0,20}\)`;
 
 // Ordered so the greedier delimiters win: ``code`` before **bold** before *italic*.
-// Emphasis bodies forbid a leading/trailing space (see the glob note above) and can't span a newline.
+// Emphasis can span a newline, but still forbids leading/trailing whitespace (see the glob note).
 const INLINE_RE = new RegExp(
   [
     "(`+)([^`]+?)\\1", // 1,2   inline code
-    "\\*\\*(\\S(?:[^\\n]{0,500}?\\S)?)\\*\\*", // 3     bold
-    "\\*(\\S(?:[^\\n*]*?\\S)?)\\*", // 4     italic
-    String.raw`!\[([^\[\]\n]{0,500})\]\(\s{0,20}(?:${URL_BODY})${TITLE}\s{0,20}\)`, // 5     an image, read as its alt text
+    "\\*\\*(\\S(?:[\\s\\S]{0,500}?\\S)?)\\*\\*", // 3     bold
+    "\\*(\\S(?:[^*]*?\\S)?)\\*", // 4     italic
+    String.raw`!\[([^\[\]]{0,500})\]\(\s{0,20}(?:${URL_BODY})${TITLE}\s{0,20}\)`, // 5     an image, read as its alt text
     String.raw`\[(${LABEL})\]${DEST}`, // 6,7   [label](url "title")
-    String.raw`\[(${LABEL})\]\[([^\[\]\n]{0,200})\]`, // 8,9   [label][ref] and [label][]
-    String.raw`\[([^\[\]\n]{1,200})\]`, // 10    [ref], when a definition names it
+    String.raw`\[(${LABEL})\]\[([^\[\]]{0,200})\]`, // 8,9   [label][ref] and [label][]
+    String.raw`\[([^\[\]]{1,200})\]`, // 10    [ref], when a definition names it
     "<((?:https?://|mailto:)[^\\s<>]{1,500})>", // 11    <https://x>
     BARE_URL, // 12    a bare URL
   ].join("|"),
@@ -213,12 +214,24 @@ interface DocContext {
 
 // The parts of an image, re-read off the whole match: the alternation's own group holds only the alt.
 const IMAGE_PARTS = new RegExp(
-  String.raw`^!\[([^\[\]\n]{0,500})\]\(\s{0,20}(${URL_BODY})${TITLE}\s{0,20}\)$`,
+  String.raw`^!\[([^\[\]]{0,500})\]\(\s{0,20}(${URL_BODY})${TITLE}\s{0,20}\)$`,
 );
 
 /** `[Foo  Bar]` and `[foo bar]` name the same definition. */
 const refKey = (label: string) =>
   label.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** Keep source line breaks in plain text, including text inside inline markup. */
+function appendText(spans: MdSpan[], text: string): void {
+  for (const [i, line] of text.split("\n").entries()) {
+    if (i > 0) spans.push({ kind: "break" });
+    if (line === "") continue;
+    // Adjacent text can come from separate matches, such as a bracket that was prose.
+    const prev = spans.at(-1);
+    if (prev?.kind === "text") prev.text += line;
+    else spans.push({ kind: "text", text: line });
+  }
+}
 
 /**
  * Parse one line/paragraph of inline Markdown. Pure, and recursive through emphasis/link bodies.
@@ -239,12 +252,7 @@ export function parseInline(
 ): MdSpan[] {
   const spans: MdSpan[] = [];
   const push = (span: MdSpan) => {
-    if (span.kind === "text" && span.text === "") return;
-    // Two runs of text side by side are one run: a bracket that turned out to be prose is pushed on
-    // its own, and the reader (and a test) should not see where the parser changed its mind.
-    const prev = spans[spans.length - 1];
-    if (span.kind === "text" && prev?.kind === "text")
-      spans[spans.length - 1] = { kind: "text", text: prev.text + span.text };
+    if (span.kind === "text") appendText(spans, span.text);
     else spans.push(span);
   };
   if (depth >= MAX_INLINE_DEPTH) {
@@ -283,7 +291,7 @@ export function parseInline(
     push({ kind: "text", text: text.slice(last, m.index) });
     last = m.index + m[0].length;
     if (m[2] !== undefined)
-      push({ kind: "code", text: m[2] }); // leaf: content is verbatim
+      push({ kind: "code", text: m[2].replaceAll("\n", " ") });
     else if (m[3] !== undefined)
       push({
         kind: "bold",
@@ -356,7 +364,9 @@ function parseBounded(
     text.length > MAX_JOINED_CHARS ||
     lines.some((l) => l.length > MAX_LINE_CHARS)
   ) {
-    return text === "" ? [] : [{ kind: "text", text }];
+    const spans: MdSpan[] = [];
+    appendText(spans, text);
+    return spans;
   }
   return parseInline(text, 0, false, doc.defs, doc.images);
 }
@@ -486,12 +496,14 @@ const endsParagraph = (line: string, next: string | undefined) =>
  *
  * `images` asks for `![alt](src)` as image spans, the first {@link MAX_DOCUMENT_IMAGES} of the
  * document in reading order; without it every image is its alt text, as the transcript wants.
+ * `breaks` keeps single source line breaks in prose. By default prose reflows.
  */
 export function parseMarkdown(
   source: string,
-  opts: { images?: boolean } = {},
+  opts: { images?: boolean; breaks?: boolean } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
+  const separator = opts.breaks ? "\n" : " ";
   const defs = collectRefDefs(lines);
   const doc: DocContext =
     opts.images === true
@@ -554,7 +566,7 @@ export function parseMarkdown(
       }
       blocks.push({
         kind: "quote",
-        spans: parseBounded(body.join(" ").trim(), body, doc),
+        spans: parseBounded(body.join(separator).trim(), body, doc),
       });
       continue;
     }
@@ -571,7 +583,9 @@ export function parseMarkdown(
         while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
           body.push(lines[i++]!.trim());
         }
-        items.push(parseBounded(body.join(" "), lines.slice(start, i), doc));
+        items.push(
+          parseBounded(body.join(separator), lines.slice(start, i), doc),
+        );
         item = i < lines.length ? LIST_ITEM.exec(lines[i]!) : null;
       }
       blocks.push(
@@ -614,9 +628,7 @@ export function parseMarkdown(
       continue;
     }
 
-    // Paragraph: consecutive lines until a blank or a line that starts some other block. Joined with
-    // a space, since a hard-wrapped paragraph should reflow to the phone's width, not keep its
-    // source line breaks.
+    // Paragraph: consecutive lines until a blank or the start of another block.
     const para: string[] = [];
     while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
       para.push(lines[i]!.trim());
@@ -624,7 +636,7 @@ export function parseMarkdown(
     }
     blocks.push({
       kind: "paragraph",
-      spans: parseBounded(para.join(" "), para, doc),
+      spans: parseBounded(para.join(separator), para, doc),
     });
   }
 
@@ -641,6 +653,8 @@ function spanText(span: MdSpan): string {
     case "text":
     case "code":
       return span.text;
+    case "break":
+      return "\n";
     case "image":
       return span.alt;
     case "stretch-close":
