@@ -25,6 +25,8 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	const missing = "/fixtures/gone"
 	const virtual = "/fixtures/virtual.txt"
 	const oversizedVirtual = "/fixtures/oversized-virtual.txt"
+	const stalled = "/fixtures/stalled.txt"
+	const stalledReason = "Still waiting for an earlier read of this file. Try again later."
 	const shortVirtual = "/fixtures/short-virtual.txt"
 	const shortTail = "/fixtures/short-tail.txt"
 	files := map[string][]byte{
@@ -40,6 +42,9 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 		req, ok := p.(coordapi.FileRead)
 		if method != "files.read" || !ok {
 			return errors.New("unexpected coordinator request")
+		}
+		if req.Path == stalled {
+			return hubtest.Put(output, coordapi.FileContents{Error: "read_pending", Reason: stalledReason})
 		}
 		if req.Path == oversizedVirtual {
 			if req.Offset == nil {
@@ -101,6 +106,9 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	if meta, download := open("missing", missing); meta.Error != "gone" || download != "" {
 		t.Fatal(meta, download)
 	}
+	if meta, download := open("stalled-open", stalled); meta.Error != "read_pending" || meta.Reason != stalledReason || download != "" {
+		t.Fatalf("stalled open: %+v, download %q", meta, download)
+	}
 	f.fake.SetUp(false)
 	if meta, download := open("offline", target); meta.Error != "offline" || download != "" {
 		t.Fatal(meta, download)
@@ -158,6 +166,10 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 			t.Fatalf("unexpected renewed download TTL %d", ttl)
 		}
 		return get[string](reply, "download")
+	}
+	pending := request(ticket("stalled", stalled), "")
+	if pending.Code != http.StatusServiceUnavailable || strings.TrimSpace(pending.Body.String()) != stalledReason {
+		t.Fatalf("stalled download: status %d, body %q", pending.Code, pending.Body.String())
 	}
 	whole := request(ticket("virtual", virtual), "")
 	if whole.Code != 200 || !bytes.Equal(whole.Body.Bytes(), files[virtual]) {

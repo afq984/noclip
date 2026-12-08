@@ -261,7 +261,7 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			reply(nil, err)
 			return
 		}
-		reply(s.fileReads.read(ctx, func(ctx context.Context) (coordapi.FileContents, error) {
+		reply(s.fileReads.read(ctx, request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
 			return openFile(ctx, request)
 		}), nil)
 		return

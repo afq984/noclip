@@ -30,7 +30,7 @@ export interface FileSelection {
 type Opened = { file: FileContents; download?: string; downloadTTL?: number };
 type DownloadTicket = { url: string; expires: number };
 const renewBefore = 60_000;
-const retryAfter = 3_000;
+const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
 const count = (value: number) => value.toLocaleString("en-US");
 const previewStart = (total: number, line: number) =>
@@ -50,7 +50,9 @@ export class HubFileView extends LitElement {
   @state() private accessor ticket: DownloadTicket | undefined;
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
   private expireTimer: ReturnType<typeof setTimeout> | undefined;
-  private renewing: FileSelection | undefined;
+  private renewing: object | undefined;
+  private retryAttempt = 0;
+  private retryAt = 0;
   private scrollTarget: string | undefined;
 
   protected createRenderRoot() {
@@ -62,7 +64,7 @@ export class HubFileView extends LitElement {
     window.addEventListener("keydown", this.escape, true);
     window.addEventListener("focus", this.checkTicket);
     window.addEventListener("pageshow", this.checkTicket);
-    document.addEventListener("visibilitychange", this.checkTicket);
+    document.addEventListener("visibilitychange", this.visibilityChanged);
     this.checkTicket();
   }
 
@@ -70,7 +72,7 @@ export class HubFileView extends LitElement {
     window.removeEventListener("keydown", this.escape, true);
     window.removeEventListener("focus", this.checkTicket);
     window.removeEventListener("pageshow", this.checkTicket);
-    document.removeEventListener("visibilitychange", this.checkTicket);
+    document.removeEventListener("visibilitychange", this.visibilityChanged);
     this.clearTicket();
     super.disconnectedCallback();
   }
@@ -112,7 +114,7 @@ export class HubFileView extends LitElement {
       m: machine,
       path,
     });
-    if (this.selection !== selection) return;
+    if (!this.isConnected || this.selection !== selection) return;
     this.result =
       response?.t === "file.content"
         ? response
@@ -162,6 +164,8 @@ export class HubFileView extends LitElement {
     clearTimeout(this.expireTimer);
     this.renewing = undefined;
     this.ticket = undefined;
+    this.retryAttempt = 0;
+    this.retryAt = 0;
   }
 
   private installTicket(url: string, ttl?: number) {
@@ -172,16 +176,32 @@ export class HubFileView extends LitElement {
       void this.renewTicket();
       return;
     }
+    this.retryAttempt = 0;
+    this.retryAt = 0;
     const ticket: DownloadTicket = { url, expires: Date.now() + ttl };
     this.ticket = ticket;
-    this.renewTimer = setTimeout(
-      () => void this.renewTicket(),
-      ttl - Math.min(renewBefore, ttl / 2),
-    );
+    this.scheduleRenewal(ttl - Math.min(renewBefore, ttl / 2));
     this.expireTimer = setTimeout(() => {
       if (this.ticket === ticket) this.ticket = undefined;
     }, ttl);
   }
+
+  private scheduleRenewal(delay: number) {
+    clearTimeout(this.renewTimer);
+    if (!document.hidden) {
+      this.renewTimer = setTimeout(() => void this.renewTicket(), delay);
+    }
+  }
+
+  private visibilityChanged = () => {
+    if (document.hidden) {
+      clearTimeout(this.renewTimer);
+      return;
+    }
+    if (this.ticket && this.ticket.expires <= Date.now())
+      this.ticket = undefined;
+    void this.renewTicket(true);
+  };
 
   private checkTicket = () => {
     if (document.hidden) return;
@@ -190,16 +210,19 @@ export class HubFileView extends LitElement {
     if (left <= renewBefore) void this.renewTicket();
   };
 
-  private async renewTicket() {
+  private async renewTicket(onShow = false) {
     const selection = this.selection;
     if (
       !selection ||
       !this.result?.download ||
       this.renewing ||
-      !this.isConnected
+      !this.isConnected ||
+      document.hidden ||
+      (!onShow && this.retryAt > performance.now())
     )
       return;
-    this.renewing = selection;
+    const attempt = {};
+    this.renewing = attempt;
     const { machine, path } = selection.link;
     const started = performance.now();
     const reply = await this.model.chat.request({
@@ -208,7 +231,12 @@ export class HubFileView extends LitElement {
       m: machine,
       path,
     });
-    if (selection !== this.selection || this.renewing !== selection) return;
+    if (
+      !this.isConnected ||
+      selection !== this.selection ||
+      this.renewing !== attempt
+    )
+      return;
     this.renewing = undefined;
     const ttl =
       reply?.t === "file.ticket"
@@ -217,8 +245,13 @@ export class HubFileView extends LitElement {
     if (reply?.t === "file.ticket" && ttl > 0) {
       this.installTicket(reply.download, ttl);
     } else {
-      clearTimeout(this.renewTimer);
-      this.renewTimer = setTimeout(() => void this.renewTicket(), retryAfter);
+      const delay = renewalRetryDelays[this.retryAttempt]!;
+      this.retryAt = performance.now() + delay;
+      this.retryAttempt = Math.min(
+        this.retryAttempt + 1,
+        renewalRetryDelays.length - 1,
+      );
+      this.scheduleRenewal(delay);
     }
   }
 
@@ -266,7 +299,10 @@ export class HubFileView extends LitElement {
             ? `${machine} is offline, so this file can't be opened now.`
             : file.error === "busy"
               ? `Too many files are being read on ${machine}. Try again shortly.`
-              : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
+              : file.error === "read_pending"
+                ? (file.reason ??
+                  "Still waiting for an earlier read of this file. Try again later.")
+                : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
       return this.center(html`<p role="status">${reason}</p>`);
     }
     if (file.kind === "image" && download && !this.failedImage) {

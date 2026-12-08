@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { scanFileMarkdown } from "../lit/file-links.ts";
+import type { HubFileView } from "../lit/file-view.ts";
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "../shared/browser-test.ts";
 import type { ChatMessage } from "../shared/chat.ts";
@@ -2508,13 +2509,21 @@ test("file views explain busy reads and hide downloads for unknown oversize file
   } satisfies ChatMessage;
   await page.evaluate(
     ({ row, path }) => {
-      window.__mockHub!.setFile(path, { error: "busy" });
+      window.__mockHub!.setFile(path, { error: "read_pending" });
       window.__mockHub!.appendChat(row);
     },
     { row, path },
   );
   const link = page.getByRole("link", { name: "Open sample" });
   const view = page.getByRole("dialog", { name: "File viewer" });
+  await link.click();
+  await expect(view.getByRole("status")).toHaveText(
+    "Still waiting for an earlier read of this file. Try again later.",
+  );
+  await view.getByRole("button", { name: "Close file" }).click();
+  await page.evaluate((path) => {
+    window.__mockHub!.setFile(path, { error: "busy" });
+  }, path);
   await link.click();
   await expect(view.getByRole("status")).toHaveText(
     /^Too many files are being read on .+\. Try again shortly\.$/,
@@ -2567,3 +2576,141 @@ for (const extension of ["md", "txt"]) {
     );
   });
 }
+
+test("a detached file view discards the open response and its ticket", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/detached.txt";
+  const body = "[Open detached file](detached.txt)";
+  const row = {
+    ...fixtureChat("msg_detached_view", 31, 1_800_000_000_012),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(
+        path,
+        {
+          kind: "text",
+          size: 6,
+          modified: row.createdAt,
+          data: btoa("sample"),
+        },
+        "/v1/file?t=detached",
+      );
+      const view = document.querySelector<HubFileView>("hub-file-view")!;
+      const chat = view.model.chat;
+      const request = chat.request.bind(chat);
+      chat.request = async (message) => {
+        const response = await request(message);
+        if (message.t === "file.open" && message.path === path) {
+          view.remove();
+          setTimeout(async () => {
+            await view.updateComplete;
+            const ticket = view.querySelector(
+              'a[aria-label="Download file"][href]',
+            );
+            document.body.dataset.detachedDownload = ticket
+              ? "installed"
+              : "discarded";
+          }, 0);
+        }
+        return response;
+      };
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  await page.getByRole("link", { name: "Open detached file" }).click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-detached-download",
+    "discarded",
+  );
+});
+
+test("file ticket renewal backs off and resumes when the page becomes visible", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  const path = "/fixtures/renew.txt";
+  const body = "[Open renewable file](renew.txt)";
+  const row = {
+    ...fixtureChat("msg_ticket_backoff", 32, 1_800_000_000_013),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(
+        path,
+        {
+          kind: "text",
+          size: 6,
+          modified: row.createdAt,
+          data: btoa("sample"),
+        },
+        "/v1/file?t=initial",
+        120_000,
+      );
+      const view = document.querySelector<HubFileView>("hub-file-view")!;
+      const chat = view.model.chat;
+      const request = chat.request.bind(chat);
+      let calls = 0;
+      chat.request = async (message) => {
+        if (message.t === "file.ticket" && message.path === path) {
+          document.body.dataset.ticketCalls = String(++calls);
+          if (document.hidden || calls < 6) return undefined;
+        }
+        return request(message);
+      };
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  await page.getByRole("link", { name: "Open renewable file" }).click();
+  const download = page.getByRole("link", { name: "Download file" });
+  await expect(download).toHaveAttribute("href", "/v1/file?t=initial");
+  await page.clock.pauseAt(
+    new Date(await page.evaluate(() => Date.now() + 1_000)),
+  );
+  const calls = (count: number) =>
+    expect(page.locator("body")).toHaveAttribute(
+      "data-ticket-calls",
+      String(count),
+    );
+  await page.clock.fastForward(65_000);
+  await calls(1);
+  for (const [attempt, delay] of [3_000, 6_000, 12_000, 30_000].entries()) {
+    await page.clock.fastForward(delay - 100);
+    await calls(attempt + 1);
+    await page.clock.fastForward(100);
+    await calls(attempt + 2);
+  }
+
+  const visibility = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await visibility(true);
+  await page.clock.fastForward(60_000);
+  await calls(5);
+  await expect(download).toHaveCount(0);
+  await page.evaluate((path) => {
+    window.__mockHub!.setFile(path, { error: "gone" }, "/v1/file?t=renewed");
+  }, path);
+  await visibility(false);
+  await calls(6);
+  await expect(download).toHaveAttribute("href", "/v1/file?t=renewed");
+  await expect(
+    page.getByRole("dialog", { name: "File viewer" }).getByText("sample"),
+  ).toBeVisible();
+});

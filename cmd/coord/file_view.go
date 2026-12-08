@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"unicode/utf8"
 
@@ -28,20 +28,34 @@ type fileReader interface {
 
 const maxFileReads = 4
 
-type fileReadPool struct{ active atomic.Int32 }
+type fileReadPool struct {
+	mu    sync.Mutex
+	paths map[string]struct{}
+}
 
-// A canceled request keeps its slot until the underlying syscall returns.
-func (p *fileReadPool) read(ctx context.Context, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
-	for {
-		active := p.active.Load()
-		if active >= maxFileReads {
-			return coordapi.FileContents{Error: "busy"}
-		}
-		if p.active.CompareAndSwap(active, active+1) {
-			break
+// A canceled request keeps its path and slot until the underlying syscall returns.
+func (p *fileReadPool) read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+	p.mu.Lock()
+	if _, outstanding := p.paths[path]; outstanding {
+		p.mu.Unlock()
+		return coordapi.FileContents{
+			Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
 		}
 	}
-	defer p.active.Add(-1)
+	if len(p.paths) >= maxFileReads {
+		p.mu.Unlock()
+		return coordapi.FileContents{Error: "busy"}
+	}
+	if p.paths == nil {
+		p.paths = make(map[string]struct{}, maxFileReads)
+	}
+	p.paths[path] = struct{}{}
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		delete(p.paths, path)
+		p.mu.Unlock()
+	}()
 
 	out, err := open(ctx)
 	if errors.Is(err, os.ErrNotExist) {
@@ -174,7 +188,9 @@ func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path st
 		out.Kind = "unknown_large"
 		return out, nil
 	}
-	if out.Size == 0 && info.Size() == 0 {
+	// A complete short read is common for virtual files with a nominal size.
+	if out.Size == 0 && info.Size() == 0 ||
+		len(data) <= coordapi.FilePreviewLimit && int64(len(data)) < out.Size {
 		out.Size = int64(len(data))
 	}
 	out.Modified = current.ModTime().UnixMilli()

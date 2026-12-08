@@ -89,7 +89,7 @@ func TestFilePreviewBoundsAndFormats(t *testing.T) {
 func TestCurrentFileAndBoundedDownloadChunk(t *testing.T) {
 	var pool fileReadPool
 	readFile := func(request coordapi.FileRead) coordapi.FileContents {
-		return pool.read(t.Context(), func(ctx context.Context) (coordapi.FileContents, error) {
+		return pool.read(t.Context(), request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
 			return openFile(ctx, request)
 		})
 	}
@@ -176,12 +176,12 @@ func (r stalledRead) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
-func TestStalledFileReadsKeepTheirSlotsAndStopAfterCancellation(t *testing.T) {
+func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	var pool fileReadPool
 	info := emptyFileInfo(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	entered := make(chan struct{}, 8)
+	entered := make(chan struct{}, maxFileReads)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -191,47 +191,88 @@ func TestStalledFileReadsKeepTheirSlotsAndStopAfterCancellation(t *testing.T) {
 	open := func(ctx context.Context) (coordapi.FileContents, error) {
 		return filePreview(ctx, reportedFile{Reader: reader, info: info}, info, "sample.txt")
 	}
-	finished := make(chan coordapi.FileContents, 4)
-	for range 4 {
-		go func() { finished <- pool.read(ctx, open) }()
-	}
-	for range 4 {
-		select {
-		case <-entered:
-		case <-time.After(time.Second):
-			t.Fatal("four reads did not start")
-		}
+	const path = "/fixtures/stalled.txt"
+	stalled := make(chan coordapi.FileContents, 1)
+	go func() { stalled <- pool.read(ctx, path, open) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("the first read did not start")
 	}
 	cancel()
-	excess := make(chan coordapi.FileContents, 1)
-	go func() { excess <- pool.read(t.Context(), open) }()
-	select {
-	case got := <-excess:
-		if got.Error != "busy" {
-			t.Fatalf("excess read: %+v", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("excess read waited for a slot")
-	}
-	unblock()
-	for range 4 {
+
+	receive := func(ch <-chan coordapi.FileContents) coordapi.FileContents {
+		t.Helper()
 		select {
-		case got := <-finished:
-			if got.Error != "unreadable" || got.Reason != context.Canceled.Error() {
-				t.Fatalf("canceled read: %+v", got)
-			}
+		case got := <-ch:
+			return got
 		case <-time.After(time.Second):
-			t.Fatal("canceled read did not stop")
+			t.Fatal("file read waited for a slot")
+			return coordapi.FileContents{}
 		}
 	}
-	if n := calls.Load(); n != 4 {
-		t.Fatalf("made %d read calls after starting four", n)
+	for range 3 {
+		retry := make(chan coordapi.FileContents, 1)
+		go func() { retry <- pool.read(t.Context(), path, open) }()
+		if got := receive(retry); got.Error != "read_pending" || got.Reason != "Still waiting for an earlier read of this file. Try again later." {
+			t.Fatalf("retry: %+v", got)
+		}
 	}
-	got := pool.read(t.Context(), func(ctx context.Context) (coordapi.FileContents, error) {
+
+	healthyEntered := make(chan struct{}, maxFileReads)
+	healthyRelease := make(chan struct{})
+	var healthyOnce sync.Once
+	releaseHealthy := func() { healthyOnce.Do(func() { close(healthyRelease) }) }
+	defer releaseHealthy()
+	preview := func(ctx context.Context) (coordapi.FileContents, error) {
 		return filePreview(ctx, reportedFile{Reader: strings.NewReader("sample"), info: info}, info, "sample.txt")
-	})
-	if got.Error != "" || string(got.Data) != "sample" {
-		t.Fatalf("slot not released: %+v", got)
+	}
+	healthyOpen := func(ctx context.Context) (coordapi.FileContents, error) {
+		healthyEntered <- struct{}{}
+		<-healthyRelease
+		return preview(ctx)
+	}
+	healthy := make(chan coordapi.FileContents, 3)
+	for _, path := range []string{"/fixtures/one.txt", "/fixtures/two.txt", "/fixtures/three.txt"} {
+		go func() { healthy <- pool.read(t.Context(), path, healthyOpen) }()
+	}
+	for range 3 {
+		select {
+		case <-healthyEntered:
+		case <-time.After(time.Second):
+			t.Fatal("three other paths did not get slots while the first read was blocked")
+		}
+	}
+	excess := make(chan coordapi.FileContents, 1)
+	go func() { excess <- pool.read(t.Context(), "/fixtures/four.txt", healthyOpen) }()
+	if got := receive(excess); got.Error != "busy" {
+		t.Fatalf("fifth concurrent read: %+v", got)
+	}
+	releaseHealthy()
+	for range 3 {
+		if got := receive(healthy); got.Error != "" || string(got.Data) != "sample" {
+			t.Fatalf("healthy read: %+v", got)
+		}
+	}
+
+	unblock()
+	if got := receive(stalled); got.Error != "unreadable" || got.Reason != context.Canceled.Error() {
+		t.Fatalf("canceled read: %+v", got)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("made %d reads of the stalled path", n)
+	}
+	if got := pool.read(t.Context(), path, preview); got.Error != "" || string(got.Data) != "sample" {
+		t.Fatalf("stalled path wasn't released: %+v", got)
+	}
+}
+
+func TestFilePreviewReportsActualSizeOnShortEOF(t *testing.T) {
+	info := reportedSize{emptyFileInfo(t), 4096}
+	file := reportedFile{Reader: strings.NewReader("sample"), info: info}
+	got, err := filePreview(t.Context(), file, info, "/fixtures/short.txt")
+	if err != nil || got.Size != 6 || string(got.Data) != "sample" {
+		t.Fatalf("short preview: %+v, %v", got, err)
 	}
 }
 

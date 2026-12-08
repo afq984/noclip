@@ -103,6 +103,9 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		case "too_large":
 			http.Error(w, first.Reason, http.StatusRequestEntityTooLarge)
 			return
+		case "read_pending":
+			http.Error(w, first.Reason, http.StatusServiceUnavailable)
+			return
 		case "busy":
 			http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
 			return
