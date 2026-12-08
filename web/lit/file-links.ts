@@ -93,7 +93,11 @@ function unquote(text: string[]) {
   return text.join("").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 function refKey(label: string) {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
+  // Go lowercases one Unicode scalar at a time. JavaScript otherwise applies
+  // context-sensitive sigma rules and expands capital I with dot.
+  return Array.from(label.trim().replace(/\s+/g, " "), (ch) =>
+    ch === "İ" ? "i" : ch.toLowerCase(),
+  ).join("");
 }
 
 function skipSpace(text: string[], from: number) {
@@ -221,7 +225,7 @@ function useTarget(
   return target === undefined ? undefined : [target, next];
 }
 
-function codeEnds(text: string[]) {
+export function codeEnds(text: ArrayLike<string>) {
   const ends = new Map<number, number>();
   const byWidth = new Map<number, number>();
   for (let i = text.length - 1; i >= 0;) {
@@ -309,6 +313,37 @@ function scanLinks(
   }
 }
 
+export function readFileFence(line: string) {
+  const indent = line.search(/[^ \t]/);
+  const char = line[indent];
+  let edge = indent;
+  if (char === "`" || char === "~") while (line[edge] === char) edge++;
+  if (edge - indent < 3) return undefined;
+  const mark = line.slice(indent, edge);
+  const rest = line.slice(edge);
+  if (char === "`" && rest.includes("`")) return undefined;
+  return { mark, rest, lang: rest.trim().split(/\s+/, 1)[0] ?? "" };
+}
+
+export function closesFileFence(
+  fence: string,
+  next: ReturnType<typeof readFileFence>,
+) {
+  return next?.mark.startsWith(fence) && !next.rest.trim();
+}
+
+export async function fileOccurrenceDigest({
+  start,
+  end,
+  target,
+}: FileOccurrence) {
+  const bytes = new TextEncoder().encode(`${start}:${end}:${target}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 // Keep this bounded scanner in step with internal/filelink/markdown.go. Code
 // points (not UTF-16 offsets) make the two implementations agree on boundaries.
 export function scanFileMarkdown(source: string) {
@@ -320,16 +355,11 @@ export function scanFileMarkdown(source: string) {
     const text = Array.from(line);
     const entry = { text, start, skip: true };
     start += text.length + 1;
-    const indent = line.search(/[^ \t]/);
-    const char = line[indent];
-    let edge = indent;
-    if (char === "`" || char === "~") while (line[edge] === char) edge++;
-    const mark = edge - indent >= 3 ? line.slice(indent, edge) : undefined;
-    const rest = mark === undefined ? undefined : line.slice(edge);
+    const next = readFileFence(line);
     if (fence) {
-      if (mark?.startsWith(fence) && !rest?.trim()) fence = undefined;
-    } else if (mark && (!mark.startsWith("`") || !rest?.includes("`"))) {
-      fence = mark;
+      if (closesFileFence(fence, next)) fence = undefined;
+    } else if (next) {
+      fence = next.mark;
     } else if (line.length <= 2000 && line.trim()) {
       const def = definition(text);
       if (def) {

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { scanFileMarkdown } from "../lit/file-links.ts";
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "../shared/browser-test.ts";
 import type { ChatMessage } from "../shared/chat.ts";
@@ -2090,6 +2092,27 @@ test("Retry uses the refused message's attachments and a new client ID", async (
   await expect(page.getByTestId("chat-tray")).toContainText("other.log");
 });
 
+function checkedFileLinks(
+  body: string,
+  paths: { path: string; line?: number; heading?: string }[],
+) {
+  return scanFileMarkdown(body).links.flatMap((link, occurrence) => {
+    const file = paths[occurrence];
+    return file
+      ? [
+          {
+            occurrence,
+            digest: createHash("sha256")
+              .update(`${link.start}:${link.end}:${link.target}`)
+              .digest("hex"),
+            machine: "local",
+            ...file,
+          },
+        ]
+      : [];
+  });
+}
+
 test("a checked chat file link opens the current file at its line", async ({
   page,
 }) => {
@@ -2100,7 +2123,7 @@ test("a checked chat file link opens the current file at its line", async ({
     ...fixtureChat("msg_file_fixture", 20, 1_800_000_000_000),
     dir: "in",
     body,
-    fileLinks: [{ occurrence: 0, machine: "local", path, line: 42 }],
+    fileLinks: checkedFileLinks(body, [{ path, line: 42 }]),
   } satisfies ChatMessage;
   await page.evaluate(
     ({ row, path }) => {
@@ -2160,7 +2183,7 @@ test("linked raster images use the file download URL in the viewer", async ({
     ...fixtureChat("msg_image_file", 21, 1_800_000_000_002),
     dir: "in",
     body: "![Open image](pixel.png)",
-    fileLinks: [{ occurrence: 0, machine: "local", path }],
+    fileLinks: checkedFileLinks("![Open image](pixel.png)", [{ path }]),
   } satisfies ChatMessage;
   await page.route("**/v1/file?fixture=pixel", (route) =>
     route.fulfill({ body: png, contentType: "image/png" }),
@@ -2188,4 +2211,228 @@ test("linked raster images use the file download URL in the viewer", async ({
       image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
     )
     .toBe(1);
+});
+
+test("a file record cannot activate a different occurrence", async ({
+  page,
+}) => {
+  await open(page);
+  const body = "[Wrong](other.txt)";
+  const row = {
+    ...fixtureChat("msg_wrong_file", 22, 1_800_000_000_003),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks("[Right](right.txt)", [
+      { path: "/fixtures/right.txt" },
+    ]),
+  } satisfies ChatMessage;
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), row);
+  const message = page.locator('[data-chat-msg="msg_wrong_file"]');
+  await expect(message).toContainText("Wrong (other.txt)");
+  // Include a matching record to wait for asynchronous verification on the row.
+  const goodBody = "[Live](good.txt)";
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), {
+    ...row,
+    msg: "msg_right_file",
+    body: goodBody,
+    fileLinks: checkedFileLinks(goodBody, [{ path: "/fixtures/good.txt" }]),
+  });
+  await expect(page.getByRole("link", { name: "Live" })).toBeVisible();
+  await expect(message.getByRole("link")).toHaveCount(0);
+});
+
+test("chat fences and code spans keep file links and never show marker characters", async ({
+  page,
+}) => {
+  await open(page);
+  const body =
+    "````md\n```\n````\n[After backticks](a.txt)\n\n~~~md\n```\n~~~\n[After tildes](b.txt)\n\n``a ` b``\n[After inline code](c.txt)\n\n\\` [Inert fallback](d.txt) ` \ue006";
+  const row = {
+    ...fixtureChat("msg_code_file", 23, 1_800_000_000_004),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(
+      body,
+      ["a", "b", "c", "d"].map((name) => ({ path: `/fixtures/${name}.txt` })),
+    ),
+  } satisfies ChatMessage;
+  await page.evaluate((row) => window.__mockHub!.appendChat(row), row);
+  const message = page.locator('[data-chat-msg="msg_code_file"]');
+  for (const name of ["After backticks", "After tildes", "After inline code"]) {
+    await expect(message.getByRole("link", { name })).toBeVisible();
+  }
+  await expect(message).toContainText("Inert fallback (d.txt)");
+  await expect(
+    message.getByRole("link", { name: "Inert fallback" }),
+  ).toHaveCount(0);
+  await expect(message).not.toContainText("\ue006");
+});
+
+test("large linked text bounds the line window around a late line", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/long.txt";
+  const body = "[Start](long.txt) and [Late](long.txt:30000)";
+  const row = {
+    ...fixtureChat("msg_long_file", 24, 1_800_000_000_005),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }, { path, line: 30_000 }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      const text = "x\n".repeat(50_000);
+      window.__mockHub!.setFile(path, {
+        kind: "text",
+        size: text.length,
+        modified: row.createdAt,
+        data: btoa(text),
+      });
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await page.getByRole("link", { name: "Start", exact: true }).click();
+  await expect(view.getByRole("status")).toHaveText(
+    "Showing lines 1–20,000 of 50,000. Download for the rest.",
+  );
+  await expect(view.locator(".file-line")).toHaveCount(20_000);
+  await view.getByRole("button", { name: "Close file" }).click();
+  await page.getByRole("link", { name: "Late", exact: true }).click();
+  await expect(view.getByRole("status")).toHaveText(
+    "Showing lines 20,000–39,999 of 50,000. Download for the rest.",
+  );
+  await expect(view.locator(".file-line")).toHaveCount(20_000);
+  await expect(view.locator("#L30000")).toHaveClass(/file-line--selected/);
+  await expect(view.locator("#L30000")).toBeInViewport();
+});
+
+test("file Escape works after clicking text and the header escapes bidi controls", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/dir\u202e/name\u202e.txt";
+  const body = "[Escaped name](note.txt)";
+  const row = {
+    ...fixtureChat("msg_escaped_file", 25, 1_800_000_000_006),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(path, {
+        kind: "text",
+        size: 4,
+        modified: row.createdAt,
+        data: btoa("text"),
+      });
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  const link = page.getByRole("link", { name: "Escaped name" });
+  await link.click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await expect(view.locator(".viewer-details b")).toHaveText("name\\u202e.txt");
+  await expect(view.locator(".viewer-details small")).toContainText(
+    "/fixtures/dir\\u202e",
+  );
+  await view.locator(".file-line-text").click();
+  await expect(
+    view.getByRole("button", { name: "Close file" }),
+  ).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(link).toBeFocused();
+});
+
+test("Download fetches a fresh ticket without reopening the preview", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/sample.bin";
+  const body = "[Binary sample](sample.bin)";
+  const row = {
+    ...fixtureChat("msg_download_file", 26, 1_800_000_000_007),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(
+        path,
+        { kind: "binary", size: 24, modified: row.createdAt },
+        "/v1/file?t=expired",
+      );
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  await page.route("**/v1/file?t=expired", (route) =>
+    route.fulfill({ status: 403 }),
+  );
+  await page.route("**/v1/file?t=fresh", (route) =>
+    route.fulfill({
+      body: "fixture",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": 'attachment; filename="sample.bin"',
+      },
+    }),
+  );
+  await page.getByRole("link", { name: "Binary sample" }).click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await expect(
+    view.getByRole("link", { name: "Download file" }),
+  ).toHaveAttribute("href", "/v1/file?t=expired");
+  await page.evaluate((path) => {
+    window.__mockHub!.setFile(path, { error: "gone" }, "/v1/file?t=fresh");
+  }, path);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    view.getByRole("link", { name: "Download", exact: true }).click(),
+  ]);
+  expect(download.url()).toMatch(/t=fresh$/);
+  await expect(view.getByText("Not a text file.")).toBeVisible();
+});
+
+test("large linked Markdown can open at a late duplicate heading", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/chapters.md";
+  const body = "[Open later chapter](chapters.md#topic-1)";
+  const row = {
+    ...fixtureChat("msg_late_heading", 27, 1_800_000_000_008),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path, heading: "topic-1" }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      const text =
+        "# Topic\n\n" +
+        "Body line\n".repeat(30_000) +
+        "\n# Topic\nLater section.";
+      window.__mockHub!.setFile(path, {
+        kind: "text",
+        size: text.length,
+        modified: row.createdAt,
+        data: btoa(text),
+      });
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  await page.getByRole("link", { name: "Open later chapter" }).click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await expect(view.getByRole("status")).toHaveText(
+    "Showing lines 10,006–30,005 of 30,005. Download for the rest.",
+  );
+  await expect(view.getByRole("heading", { name: "Topic" })).toBeInViewport();
+  await expect(view.getByText("Later section.")).toBeVisible();
 });

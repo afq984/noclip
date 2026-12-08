@@ -154,3 +154,25 @@ test("A long hostile continuation bypasses inline parsing", () => {
   ]);
   assert.ok(performance.now() - start < 1000);
 });
+
+test("file Markdown caps total table cells before padding rows", () => {
+  const width = 100;
+  const table = [
+    Array(width).fill("x").join("|"),
+    Array(width).fill("---").join("|"),
+    ...Array(800).fill("x|x"),
+  ].join("\n");
+  const parsed = parseMarkdown(table + "\n\n" + table, {
+    maxTableCells: 20_000,
+  });
+  const tables = parsed.filter((block) => block.kind === "table");
+  assert.equal(tables.length, 2);
+  assert.ok(tables.every((table) => table.clipped));
+  assert.equal(
+    tables.reduce(
+      (sum, table) => sum + table.header.length + table.rows.flat().length,
+      0,
+    ),
+    20_000,
+  );
+});

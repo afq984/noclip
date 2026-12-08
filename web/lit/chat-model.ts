@@ -337,7 +337,8 @@ export class ChatModel {
           m.t === "err" ||
           m.t === "ok" ||
           m.t === "blob.ready" ||
-          m.t === "file.content"
+          m.t === "file.content" ||
+          m.t === "file.ticket"
         )
           return true;
       }

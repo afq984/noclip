@@ -9,6 +9,7 @@ import { parseMarkdown } from "./markdown.ts";
 type TextRenderer = (text: string) => unknown;
 type RenderOptions = {
   text?: TextRenderer;
+  literal?: (text: string) => string;
   containsFileLink?: (span: MdSpan) => boolean;
 };
 
@@ -23,19 +24,24 @@ export function spans(
       case "break":
         return html`<br />`;
       case "code":
-        return html`<code>${s.text}</code>`;
+        return html`<code>${opts.literal?.(s.text) ?? s.text}</code>`;
       case "bold":
         return html`<strong>${spans(s.spans, opts)}</strong>`;
       case "italic":
         return html`<em>${spans(s.spans, opts)}</em>`;
-      case "link":
+      case "link": {
+        const href = opts.literal?.(s.href) ?? s.href;
+        if (href !== s.href) return html`${spans(s.spans, opts)} (${href})`;
         return s.rel || s.spans.some((part) => opts.containsFileLink?.(part))
           ? spans(s.spans, opts)
           : html`<a href=${s.href} target="_blank" rel="noopener noreferrer"
               >${spans(s.spans, opts)}</a
             >`;
+      }
       case "image":
-        return html`<span class="image-stub">Image · ${s.alt}</span>`;
+        return html`<span class="image-stub"
+          >Image · ${opts.literal?.(s.alt) ?? s.alt}</span
+        >`;
       case "tint":
       case "stretch":
         return spans(s.spans, opts);
@@ -65,19 +71,22 @@ export function markdownBlocks(
         >
           ${spans(b.spans, opts)}
         </div>`;
-      case "code":
+      case "code": {
+        const text = opts.literal?.(b.text) ?? b.text;
+        const lang = opts.literal?.(b.lang) ?? b.lang;
         return html`<div class="code-wrap">
           <div class="code-caption">
-            <span>${b.lang || "Code"}</span
+            <span>${lang || "Code"}</span
             ><button
               class="tiny"
-              @click=${() => navigator.clipboard?.writeText(b.text)}
+              @click=${() => navigator.clipboard?.writeText(text)}
             >
               Copy
             </button>
           </div>
-          <pre><code>${b.text}</code></pre>
+          <pre><code>${text}</code></pre>
         </div>`;
+      }
       case "quote":
         return html`<blockquote>${spans(b.spans, opts)}</blockquote>`;
       case "rule":

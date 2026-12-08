@@ -29,6 +29,8 @@
  * ``**`c6fe96`**`` (bold wrapping code) is routine in agent prose, and a flat model rendered those
  * backticks literally. `code` is the one leaf: its content is verbatim by definition.
  */
+import { closesFileFence, codeEnds, readFileFence } from "./file-links.ts";
+
 export type MdSpan =
   | { kind: "text"; text: string }
   | { kind: "break" }
@@ -79,6 +81,7 @@ export type MdBlock =
       align: MdAlign[];
       header: MdSpan[][];
       rows: MdSpan[][][];
+      clipped?: true;
     }
   | { kind: "rule" };
 
@@ -171,20 +174,18 @@ const DEST = String.raw`\(\s{0,20}(${URL_BODY})${TITLE}\s{0,20}\)`;
 
 // Ordered so the greedier delimiters win: ``code`` before **bold** before *italic*.
 // Emphasis can span a newline, but still forbids leading/trailing whitespace (see the glob note).
-const INLINE_RE = new RegExp(
-  [
-    "(`+)([^`]+?)\\1", // 1,2   inline code
-    "\\*\\*(\\S(?:[\\s\\S]{0,500}?\\S)?)\\*\\*", // 3     bold
-    "\\*(\\S(?:[^*]*?\\S)?)\\*", // 4     italic
-    String.raw`!\[([^\[\]]{0,500})\]\(\s{0,20}(?:${URL_BODY})${TITLE}\s{0,20}\)`, // 5     an image, read as its alt text
-    String.raw`\[(${LABEL})\]${DEST}`, // 6,7   [label](url "title")
-    String.raw`\[(${LABEL})\]\[([^\[\]]{0,200})\]`, // 8,9   [label][ref] and [label][]
-    String.raw`\[([^\[\]]{1,200})\]`, // 10    [ref], when a definition names it
-    "<((?:https?://|mailto:)[^\\s<>]{1,500})>", // 11    <https://x>
-    BARE_URL, // 12    a bare URL
-  ].join("|"),
-  "g",
-);
+const INLINE_TAIL = [
+  "\\*\\*(\\S(?:[\\s\\S]{0,500}?\\S)?)\\*\\*", // 3     bold
+  "\\*(\\S(?:[^*]*?\\S)?)\\*", // 4     italic
+  String.raw`!\[([^\[\]]{0,500})\]\(\s{0,20}(?:${URL_BODY})${TITLE}\s{0,20}\)`, // 5     an image, read as its alt text
+  String.raw`\[(${LABEL})\]${DEST}`, // 6,7   [label](url "title")
+  String.raw`\[(${LABEL})\]\[([^\[\]]{0,200})\]`, // 8,9   [label][ref] and [label][]
+  String.raw`\[([^\[\]]{1,200})\]`, // 10    [ref], when a definition names it
+  "<((?:https?://|mailto:)[^\\s<>]{1,500})>", // 11    <https://x>
+  BARE_URL, // 12    a bare URL
+].join("|");
+const INLINE_RE = "(`+)([^`]+?)\\1|" + INLINE_TAIL;
+const CHAT_INLINE_RE = "(`+)()|" + INLINE_TAIL;
 
 // Emphasis nests, so parsing recurses into each body. Every level strips at least one delimiter pair,
 // so it always terminates — this bound is belt-and-braces against pathological input, past which the
@@ -210,6 +211,8 @@ export const MAX_DOCUMENT_IMAGES = 20;
 interface DocContext {
   defs: RefDefs;
   images?: ImageBudget;
+  chat: boolean;
+  remainingTableCells?: number;
 }
 
 // The parts of an image, re-read off the whole match: the alternation's own group holds only the alt.
@@ -249,6 +252,7 @@ export function parseInline(
   inLink = false,
   defs?: RefDefs,
   images?: ImageBudget,
+  chat = false,
 ): MdSpan[] {
   const spans: MdSpan[] = [];
   const push = (span: MdSpan) => {
@@ -267,7 +271,7 @@ export function parseInline(
    */
   const pushLink = (label: string, rawHref: string) => {
     const target = classifyHref(rawHref);
-    const body = parseInline(label, depth + 1, true, defs);
+    const body = parseInline(label, depth + 1, true, defs, undefined, chat);
     if (target === null) {
       for (const span of body) push(span);
       return;
@@ -283,24 +287,36 @@ export function parseInline(
 
   // A fresh regex per call: INLINE_RE is stateful (`g`), and recursion would otherwise clobber the
   // parent's lastIndex mid-scan.
-  const re = new RegExp(INLINE_RE.source, "g");
+  const re = new RegExp(chat ? CHAT_INLINE_RE : INLINE_RE, "g");
+  const code = chat ? codeEnds(text) : undefined;
   let last = 0;
   let m: RegExpExecArray | null;
 
   while ((m = re.exec(text)) !== null) {
     push({ kind: "text", text: text.slice(last, m.index) });
     last = m.index + m[0].length;
-    if (m[2] !== undefined)
-      push({ kind: "code", text: m[2].replaceAll("\n", " ") });
-    else if (m[3] !== undefined)
+    if (m[2] !== undefined) {
+      if (!code) push({ kind: "code", text: m[2].replaceAll("\n", " ") });
+      else {
+        const end = code.get(m.index);
+        if (end === undefined) push({ kind: "text", text: m[0] });
+        else {
+          push({
+            kind: "code",
+            text: text.slice(last, end - m[0].length).replaceAll("\n", " "),
+          });
+          last = re.lastIndex = end;
+        }
+      }
+    } else if (m[3] !== undefined)
       push({
         kind: "bold",
-        spans: parseInline(m[3], depth + 1, inLink, defs, images),
+        spans: parseInline(m[3], depth + 1, inLink, defs, images, chat),
       });
     else if (m[4] !== undefined)
       push({
         kind: "italic",
-        spans: parseInline(m[4], depth + 1, inLink, defs, images),
+        spans: parseInline(m[4], depth + 1, inLink, defs, images, chat),
       });
     else if (m[5] !== undefined) {
       // An image is its alt text, unless the caller asked for images and the budget lasts. Inside a
@@ -368,7 +384,7 @@ function parseBounded(
     appendText(spans, text);
     return spans;
   }
-  return parseInline(text, 0, false, doc.defs, doc.images);
+  return parseInline(text, 0, false, doc.defs, doc.images, doc.chat);
 }
 
 // A LINK REFERENCE DEFINITION: `[ref]: https://x "Title"` on a line of its own, up to three spaces in.
@@ -389,15 +405,20 @@ function readRefDef(line: string): [string, string] | null {
 }
 
 /** First pass: every definition outside a fenced block. The first definition of a label wins. */
-function collectRefDefs(lines: readonly string[]): RefDefs {
+function collectRefDefs(lines: readonly string[], chat: boolean): RefDefs {
   const defs = new Map<string, string>();
-  let fenced = false;
+  let fence: string | undefined;
   for (const line of lines) {
-    if (FENCE.test(line)) {
-      fenced = !fenced;
+    if (fence !== undefined) {
+      if (closesFence(line, fence, chat)) fence = undefined;
       continue;
     }
-    if (fenced || defs.size >= MAX_REF_DEFS) continue;
+    const next = readFence(line, chat);
+    if (next) {
+      fence = next.mark;
+      continue;
+    }
+    if (defs.size >= MAX_REF_DEFS) continue;
     const def = readRefDef(line);
     if (def !== null && !defs.has(def[0])) defs.set(def[0], def[1]);
   }
@@ -406,6 +427,16 @@ function collectRefDefs(lines: readonly string[]): RefDefs {
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const FENCE = /^\s*(?:```|~~~)\s*(\S*)/;
+function readFence(line: string, chat: boolean) {
+  if (chat) return readFileFence(line);
+  const fence = FENCE.exec(line);
+  return fence ? { mark: "", lang: fence[1] ?? "" } : undefined;
+}
+
+function closesFence(line: string, fence: string, chat: boolean) {
+  return chat ? closesFileFence(fence, readFileFence(line)) : FENCE.test(line);
+}
+
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const LIST_ITEM = /^\s*(?:(\d{1,9})[.)]|[-*+])\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
@@ -480,15 +511,56 @@ const startsTable = (line: string, next: string | undefined) =>
   TABLE_DELIM.test(next) &&
   splitRow(next).length === splitRow(line).length;
 
-const endsParagraph = (line: string, next: string | undefined) =>
+const endsParagraph = (line: string, next: string | undefined, chat: boolean) =>
   line.trim() === "" ||
   HEADING.test(line) ||
-  FENCE.test(line) ||
+  readFence(line, chat) !== undefined ||
   RULE.test(line) ||
   QUOTE.test(line) ||
   LIST_ITEM.test(line) ||
   readRefDef(line) !== null ||
   startsTable(line, next);
+
+/** Locate a heading without constructing the blocks for an entire file. */
+export function locateHeading(lines: readonly string[], fragment: string) {
+  const alternate = headingSlug(fragment);
+  const seen = new Map<string, number>();
+  let fenced = false;
+  let fallback: number | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (FENCE.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const heading = HEADING.exec(line)?.[2];
+    if (!heading) continue;
+    const text =
+      line.length <= MAX_LINE_CHARS && /[`*\[<>]/.test(heading)
+        ? spansText(parseInline(heading))
+        : heading;
+    const slug = headingSlug(text);
+    if (!slug) continue;
+    const duplicates = seen.get(slug) ?? 0;
+    seen.set(slug, duplicates + 1);
+    const anchor = duplicates ? `${slug}-${duplicates}` : slug;
+    if (anchor === fragment) return i;
+    if (anchor === alternate && fallback === undefined) fallback = i;
+  }
+  return fallback;
+}
+
+/** Avoid treating the closer of a fence spanning the window boundary as an opener. */
+export function markdownWindowStart(lines: readonly string[], start: number) {
+  let fenced = false;
+  for (let i = 0; i < start; i++) {
+    if (FENCE.test(lines[i]!)) fenced = !fenced;
+  }
+  if (!fenced) return start;
+  while (start < lines.length && !FENCE.test(lines[start]!)) start++;
+  return start + 1;
+}
 
 /**
  * Parse Markdown into blocks. The pure parser is independent of Lit and the DOM,
@@ -500,15 +572,26 @@ const endsParagraph = (line: string, next: string | undefined) =>
  */
 export function parseMarkdown(
   source: string,
-  opts: { images?: boolean; breaks?: boolean } = {},
+  opts: {
+    images?: boolean;
+    breaks?: boolean;
+    chat?: boolean;
+    maxTableCells?: number;
+    onHeading?: (line: number, block: number) => void;
+  } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
   const separator = opts.breaks ? "\n" : " ";
-  const defs = collectRefDefs(lines);
-  const doc: DocContext =
-    opts.images === true
-      ? { defs, images: { left: MAX_DOCUMENT_IMAGES } }
-      : { defs };
+  const chat = opts.chat === true;
+  const defs = collectRefDefs(lines, chat);
+  const doc: DocContext = {
+    defs,
+    chat,
+    ...(opts.images ? { images: { left: MAX_DOCUMENT_IMAGES } } : {}),
+    ...(opts.maxTableCells !== undefined
+      ? { remainingTableCells: opts.maxTableCells }
+      : {}),
+  };
   const blocks: MdBlock[] = [];
   let i = 0;
 
@@ -521,12 +604,13 @@ export function parseMarkdown(
     }
 
     // Fenced code first: its body is literal, so nothing inside is parsed as Markdown.
-    const fence = FENCE.exec(line);
+    const fence = readFence(line, chat);
     if (fence) {
-      const lang = fence[1] ?? "";
+      const { lang } = fence;
       const body: string[] = [];
       i++;
-      while (i < lines.length && !FENCE.test(lines[i]!)) body.push(lines[i++]!);
+      while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat))
+        body.push(lines[i++]!);
       i++; // consume the closing fence (or run off the end on an unterminated block)
       blocks.push({ kind: "code", lang, text: body.join("\n") });
       continue;
@@ -547,6 +631,7 @@ export function parseMarkdown(
 
     const heading = HEADING.exec(line);
     if (heading) {
+      opts.onHeading?.(i, blocks.length);
       blocks.push({
         kind: "heading",
         level: heading[1]!.length,
@@ -580,7 +665,10 @@ export function parseMarkdown(
       while (item && (item[1] !== undefined) === ordered) {
         const start = i++;
         const body = [item[2]!];
-        while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
+        while (
+          i < lines.length &&
+          !endsParagraph(lines[i]!, lines[i + 1], chat)
+        ) {
           body.push(lines[i++]!.trim());
         }
         items.push(
@@ -600,12 +688,17 @@ export function parseMarkdown(
     // read as either, and a table is the only one that needs to look ahead.
     if (startsTable(line, lines[i + 1])) {
       const start = i;
-      const header = splitRow(line).map((cell) =>
-        parseBounded(cell, [line], doc),
-      );
+      const columns = splitRow(line);
+      const width = columns.length;
+      const header = columns
+        .slice(0, doc.remainingTableCells)
+        .map((cell) => parseBounded(cell, [line], doc));
       // Widths already match — `startsTable` refused the row otherwise — so the columns line up
       // without padding either side.
-      const align = parseAlign(lines[i + 1]!);
+      const align = parseAlign(lines[i + 1]!).slice(0, header.length);
+      if (doc.remainingTableCells !== undefined)
+        doc.remainingTableCells -= header.length;
+      let clipped = header.length < width;
       i += 2;
       const rows: MdSpan[][][] = [];
       // The body runs until a blank line or anything that isn't a pipe row — a table that bumps
@@ -615,7 +708,15 @@ export function parseMarkdown(
         lines[i]!.trim() !== "" &&
         lines[i]!.includes("|")
       ) {
-        rows.push(fitRow(lines[i]!, header.length, doc));
+        if (
+          !clipped &&
+          (doc.remainingTableCells === undefined ||
+            doc.remainingTableCells >= width)
+        ) {
+          rows.push(fitRow(lines[i]!, width, doc));
+          if (doc.remainingTableCells !== undefined)
+            doc.remainingTableCells -= width;
+        } else clipped = true;
         i++;
       }
       blocks.push({
@@ -624,13 +725,14 @@ export function parseMarkdown(
         align,
         header,
         rows,
+        ...(clipped ? { clipped: true } : {}),
       });
       continue;
     }
 
     // Paragraph: consecutive lines until a blank or the start of another block.
     const para: string[] = [];
-    while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1])) {
+    while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1], chat)) {
       para.push(lines[i]!.trim());
       i++;
     }

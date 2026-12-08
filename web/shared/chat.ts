@@ -51,6 +51,7 @@ export interface FilePosition {
 }
 export interface FileLink extends FilePosition {
   occurrence: number;
+  digest: string;
   machine: string;
   path: string;
 }
@@ -122,6 +123,7 @@ export interface ChatAgent {
 type AgentRef = { m: string; term: string };
 export type ChatRequest =
   | { t: "file.open"; id: string; m: string; path: string }
+  | { t: "file.ticket"; id: string; m: string; path: string }
   | ({ t: "chat.set"; id: string; on: boolean } & AgentRef)
   | ({
       t: "chat.send";
@@ -177,6 +179,7 @@ export type PeerChat = Record<string, PeerMessage>;
 
 export type ChatReply =
   | { t: "file.content"; re: string; file: FileContents; download?: string }
+  | { t: "file.ticket"; re: string; download: string }
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
   | { t: "chat.ready" | "chat.more"; since: number }

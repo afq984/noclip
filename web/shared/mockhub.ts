@@ -890,6 +890,12 @@ export class MockHub {
         this.emit(c, { t: "file.content", re: q.id, ...result });
         break;
       }
+      case "file.ticket": {
+        const download = this.files.get(q.path)?.download;
+        if (!download) err("not_found");
+        else this.emit(c, { t: "file.ticket", re: q.id, download });
+        break;
+      }
       case "blob.begin": {
         const blob = "blb_" + String(++this.chatVersion).replace(/[0189]/g, "a").padStart(16, "a");
         this.emit(c,{ t: "blob.ready", re: q.id, blob, put: "/v1/blob/" + blob + "?u=fixture" });
