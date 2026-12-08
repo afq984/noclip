@@ -201,7 +201,7 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 11 {
 		t.Fatalf("user_version %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
@@ -337,4 +337,64 @@ func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
 			t.Errorf("%s: conversation %+v, want %q, %v", id, got, want, err)
 		}
 	}
+}
+
+func TestUpgradeVersionTenKeepsMessagesAndWipesFileLinks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := PrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	files, err := schema.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files[:10] {
+		migration, err := schema.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version=10;
+		INSERT INTO threads(id,created_by,created_at) VALUES('thread','author',1);
+		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
+		VALUES ('msg','thread',1,'author','Author',x'','[sample](note.txt)',x'',18,2,3)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var body string
+	if err := s.DB.QueryRow("SELECT body FROM messages WHERE id='msg'").Scan(&body); err != nil || body != "[sample](note.txt)" {
+		t.Fatal(body, err)
+	}
+	records := func(want int) {
+		t.Helper()
+		var count int
+		if err := s.DB.QueryRow("SELECT count(*) FROM message_file_links").Scan(&count); err != nil || count != want {
+			t.Fatal(count, err)
+		}
+	}
+	records(0)
+	if _, err := s.DB.Exec(`INSERT INTO message_file_links(msg,occurrence,machine,path) VALUES
+		('msg',0,'fixture','/fixtures/note.txt'), ('msg',1,'fixture','/fixtures/note.txt')`); err != nil {
+		t.Fatal(err)
+	}
+	records(2)
+	if _, err := s.DB.Exec("UPDATE messages SET body=NULL,wiped_at=4 WHERE id='msg'"); err != nil {
+		t.Fatal(err)
+	}
+	records(0)
 }

@@ -4,6 +4,7 @@ go_library(
     name = "coord_lib",
     srcs = [
         "ask.go",
+        "file_view.go",
         "files.go",
         "hold_screen.go",
         "main.go",
@@ -21,7 +22,9 @@ go_library(
         "//internal/agentswatch",
         "//internal/agentwire",
         "//internal/coordapi",
+        "//internal/filelink",
         "//internal/herdrsock",
+        "//internal/hub/blob",
         "//internal/input",
         "//internal/proto",
         "//internal/redact",
@@ -49,6 +52,7 @@ go_test(
     srcs = [
         "agentsock_test.go",
         "ask_test.go",
+        "file_view_test.go",
         "main_test.go",
         "perf_test.go",
         "transcript_test.go",

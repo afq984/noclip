@@ -520,18 +520,22 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, id string) {
 	h.Set("Content-Disposition", "inline")
 	if u.File.Media == "text/plain" {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
-		name := agentwire.FilenameDisplay(u.File.Name)
-		fallback := strings.Map(func(r rune) rune {
-			if r > 127 {
-				return '_'
-			}
-			return r
-		}, name)
-		base := mime.FormatMediaType("attachment", map[string]string{"filename": fallback})
-		h.Set("Content-Disposition", base+"; filename*=UTF-8''"+strings.ReplaceAll(url.QueryEscape(name), "+", "%20"))
+		h.Set("Content-Disposition", attachmentDisposition(u.File.Name))
 	}
 	h.Set("Content-Length", strconv.FormatInt(u.File.Bytes, 10))
 	_, _ = io.Copy(w, file)
+}
+
+func attachmentDisposition(name string) string {
+	name = agentwire.FilenameDisplay(name)
+	fallback := strings.Map(func(r rune) rune {
+		if r > 127 {
+			return '_'
+		}
+		return r
+	}, name)
+	base := mime.FormatMediaType("attachment", map[string]string{"filename": fallback})
+	return base + "; filename*=UTF-8''" + strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 }
 
 func (s *Server) RefreshChat(ctx context.Context) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -20,6 +21,7 @@ type Message struct {
 	Peer         agentwire.Principal     `json:"peer"`
 	CreatedAt    int64                   `json:"createdAt"`
 	Body         *string                 `json:"body,omitempty"`
+	FileLinks    []filelink.Record       `json:"fileLinks,omitempty"`
 	Attachments  []agentwire.File        `json:"-"`
 	ReplyTo      string                  `json:"replyTo,omitempty"`
 	AwaitsReply  bool                    `json:"awaitsReply"`
@@ -169,6 +171,10 @@ func (c *Channel) list(ctx context.Context, suffix string, args ...any) ([]Messa
 		m := &result[i]
 		if m.Deleted {
 			continue
+		}
+		m.FileLinks, err = c.fileLinks(ctx, m.Msg)
+		if err != nil {
+			return nil, err
 		}
 		m.Attachments, err = chatFiles(ctx, c.store.DB, m.Msg)
 		if err != nil {

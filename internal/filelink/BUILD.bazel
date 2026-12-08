@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "filelink",
+    srcs = [
+        "markdown.go",
+        "reader.go",
+        "target.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/filelink",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "filelink_test",
+    srcs = [
+        "grammar_test.go",
+        "reader_test.go",
+    ],
+    data = ["//web/lit:testdata/file-links.json"],
+    embed = [":filelink"],
+)

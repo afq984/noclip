@@ -6,6 +6,7 @@ go_library(
         "blobs.go",
         "channel.go",
         "delivery.go",
+        "filelinks.go",
         "history.go",
         "owner.go",
         "service.go",
@@ -15,6 +16,7 @@ go_library(
     deps = [
         "//internal/agentwire",
         "//internal/coordapi",
+        "//internal/filelink",
         "//internal/hub",
         "//internal/hub/approvals",
         "//internal/hub/blob",
@@ -27,12 +29,14 @@ go_test(
     name = "channel_test",
     srcs = [
         "channel_test.go",
+        "filelinks_test.go",
         "owner_test.go",
     ],
     embed = [":channel"],
     deps = [
         "//internal/agentwire",
         "//internal/coordapi",
+        "//internal/filelink",
         "//internal/hub",
         "//internal/hub/approvals",
         "//internal/hub/state",

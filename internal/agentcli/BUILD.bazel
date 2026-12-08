@@ -7,6 +7,7 @@ go_library(
         "chat.go",
         "cli.go",
         "client.go",
+        "filelinks.go",
         "hooks.go",
         "install.go",
         "settings.go",
@@ -16,6 +17,7 @@ go_library(
     deps = [
         "//internal/agentcli/hookjson",
         "//internal/agentwire",
+        "//internal/filelink",
         "//internal/hub",
     ],
 )
@@ -24,6 +26,7 @@ go_test(
     name = "agentcli_test",
     srcs = [
         "client_test.go",
+        "filelinks_test.go",
         "install_test.go",
     ],
     data = glob(["testdata/*.json"]),

@@ -16,14 +16,21 @@ func uploadFiles(ctx context.Context, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	if len(paths) > 10 {
-		return nil, agentwire.Refuse("too_many_files")
-	}
 	c, err := connectAs(ctx, agentwire.Hello{Client: "cli", Version: 2}, time.Second, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer c.close()
+	return uploadOn(c, paths)
+}
+
+func uploadOn(c *client, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if len(paths) > 10 {
+		return nil, agentwire.Refuse("too_many_files")
+	}
 	uploads := make([]string, 0, len(paths))
 	for _, path := range paths {
 		id, err := uploadFile(c, path)

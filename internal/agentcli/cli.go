@@ -226,13 +226,8 @@ func (t terminal) send(ctx context.Context, command string, o options) int {
 		op = "ask"
 		req.Question = &agentwire.ChatQuestion{Options: o.options, Multi: o.multi}
 	}
-	files, err := uploadFiles(ctx, o.files)
-	if err != nil {
-		return t.failure(err, o.thread, "")
-	}
-	req.Attachments = files
 	var sent agentwire.Sent
-	if err := call(ctx, false, op, req, &sent); err != nil {
+	if err := sendMessage(ctx, op, req, o.files, &sent); err != nil {
 		hint := o.cid
 		if command == "reply" {
 			hint = ""
@@ -479,7 +474,7 @@ func (t terminal) failure(err error, thread, cid string) int {
 	switch failure.Code {
 	case "internal":
 		code = 1
-	case "bad_body", "too_large", "bad_request", "bad_attachment", "too_many_files", "bad_type":
+	case "bad_body", "too_large", "bad_request", "bad_attachment", "too_many_files", "bad_type", "broken_file_link":
 		code = 2
 	case "timeout":
 		code = 4

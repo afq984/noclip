@@ -123,6 +123,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveBlob(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/file" {
+		s.serveLinkedFile(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/meta":
 		if r.Method != "GET" {
@@ -440,6 +444,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		return
 	}
 	switch t {
+	case "file.open":
+		x.openLinkedFile(id, req)
 	case "ping":
 		x.s.Notify.Ping(x.id)
 		x.reply(id, map[string]any{"t": "pong", "now": time.Now().UnixMilli()}, 0)

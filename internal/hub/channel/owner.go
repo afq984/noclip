@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/transcript"
@@ -152,7 +153,7 @@ func validOwnerSlot(agent hub.Agent, slot *agentwire.LastText) bool {
 	return keyErr == nil && key.Agent == agent.Kind && key.Subagent == "" && posErr == nil
 }
 
-func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, slot *agentwire.LastText, now int64, out *Sent) error {
+func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, slot *agentwire.LastText, links []filelink.Record, now int64, out *Sent) error {
 	if agent.Kind == "agy" {
 		return refuse("chat_off")
 	}
@@ -196,6 +197,9 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 		if _, err = db.ExecContext(ctx, `UPDATE messages SET question=? WHERE id=?`, q, out.Msg); err != nil {
 			return err
 		}
+	}
+	if err := storeFileLinks(ctx, db, out.Msg, agent.M, links); err != nil {
+		return err
 	}
 	if err := c.attach(ctx, db, out.Msg, Principal(ref(agent)), req.Attachments, now); err != nil {
 		return err

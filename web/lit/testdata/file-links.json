@@ -1,0 +1,133 @@
+[
+  {
+    "body": "See **[sample](src/sample.go:42:7)** and [same](src/sample.go#L10-L20).",
+    "links": [
+      {
+        "label": "sample",
+        "target": "src/sample.go:42:7",
+        "path": "src/sample.go",
+        "position": { "line": 42, "column": 7 }
+      },
+      {
+        "label": "same",
+        "target": "src/sample.go#L10-L20",
+        "path": "src/sample.go",
+        "position": { "line": 10, "endLine": 20 }
+      }
+    ]
+  },
+  {
+    "body": "🌱 [guide](<docs/a b.md#Quick%20start> \"Title\") and ![chart](~/chart%23one.png) and <file:///fixtures/a%3Fb.txt>",
+    "links": [
+      {
+        "label": "guide",
+        "target": "docs/a b.md#Quick%20start",
+        "path": "docs/a b.md",
+        "position": { "heading": "Quick start" }
+      },
+      {
+        "label": "chart",
+        "target": "~/chart%23one.png",
+        "path": "~/chart#one.png"
+      },
+      {
+        "label": "file:///fixtures/a%3Fb.txt",
+        "target": "file:///fixtures/a%3Fb.txt",
+        "path": "/fixtures/a?b.txt"
+      }
+    ]
+  },
+  {
+    "body": "[A][ref], [ref] and ![ref][].\n\n[ref]: <file://localhost/fixtures/a b.txt#L5> 'Title'\n[unused]: missing.txt",
+    "links": [
+      {
+        "label": "A",
+        "target": "file://localhost/fixtures/a b.txt#L5",
+        "path": "/fixtures/a b.txt",
+        "position": { "line": 5 }
+      },
+      {
+        "label": "ref",
+        "target": "file://localhost/fixtures/a b.txt#L5",
+        "path": "/fixtures/a b.txt",
+        "position": { "line": 5 }
+      },
+      {
+        "label": "ref",
+        "target": "file://localhost/fixtures/a b.txt#L5",
+        "path": "/fixtures/a b.txt",
+        "position": { "line": 5 }
+      }
+    ]
+  },
+  {
+    "body": "Bare lib/sample.go:42 and file:///fixtures/archive.txt. `[inline](in.txt)` and ``[long](out.txt) ` text`` and [unresolved][???].\n\n~~~md\n[fenced](file:/no)\n~~~\n[x](file:/fixtures/x.md)",
+    "links": [
+      {
+        "label": "x",
+        "target": "file:/fixtures/x.md",
+        "path": "/fixtures/x.md"
+      }
+    ]
+  },
+  {
+    "body": "[future](x.txt?later=1) [relative](file:x.txt) [remote](file://server/a) [percent](a%2x.txt) [nul](a%00.txt) [tab](<a\tb>) [invalid UTF-8](a%FF) [zero](x.txt:0) [backwards](x.txt#L19-L9)",
+    "links": [
+      {
+        "label": "future",
+        "target": "x.txt?later=1",
+        "error": "queries are reserved"
+      },
+      { "label": "relative", "target": "file:x.txt", "error": "drop file:" },
+      {
+        "label": "remote",
+        "target": "file://server/a",
+        "error": "empty or localhost authority"
+      },
+      {
+        "label": "percent",
+        "target": "a%2x.txt",
+        "error": "malformed percent escape"
+      },
+      { "label": "nul", "target": "a%00.txt", "error": "control character" },
+      { "label": "tab", "target": "a\tb", "error": "control character" },
+      { "label": "invalid UTF-8", "target": "a%FF", "error": "valid UTF-8" },
+      {
+        "label": "zero",
+        "target": "x.txt:0",
+        "error": "positive 32-bit integers"
+      },
+      { "label": "backwards", "target": "x.txt#L19-L9", "error": "ends before" }
+    ]
+  },
+  {
+    "body": "[external](https://example.test/a) [mail](mailto:box@example.test) [scheme](javascript:42) [same page](#here) [external](//example.test/x) \\[escaped](ignored.txt) [real](x(a).md) [literal](x%2523.txt)",
+    "links": [
+      { "label": "real", "target": "x(a).md", "path": "x(a).md" },
+      { "label": "literal", "target": "x%2523.txt", "path": "x%23.txt" }
+    ]
+  },
+  {
+    "body": "> [with a colon](/fixtures/memo%3A1)\n\n- [bare name](README:514)\n- [parent](../note.txt#L2)\n\n[![picture](img.png)](https://example.test)",
+    "links": [
+      {
+        "label": "with a colon",
+        "target": "/fixtures/memo%3A1",
+        "path": "/fixtures/memo:1"
+      },
+      {
+        "label": "bare name",
+        "target": "README:514",
+        "path": "README",
+        "position": { "line": 514 }
+      },
+      {
+        "label": "parent",
+        "target": "../note.txt#L2",
+        "path": "../note.txt",
+        "position": { "line": 2 }
+      },
+      { "label": "picture", "target": "img.png", "path": "img.png" }
+    ]
+  }
+]

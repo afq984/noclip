@@ -4,7 +4,6 @@ package agentsock
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -247,6 +246,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 	first := true
 	var who agentwire.Attribution
 	forwarded := false
+	var checked *checkedSend
 	defer func() {
 		if forwarded && parent.Err() == nil {
 			_ = emit(agentwire.Event{Type: "closed", Conn: id})
@@ -296,6 +296,18 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 		conn.mu.Unlock()
 		event := agentwire.Event{Type: "call", Conn: id, Who: who, Request: req}
 		switch req.Op {
+		case "filelinks.check":
+			var failure *agentwire.Refusal
+			if !chat {
+				failure = agentwire.Refuse("chat_off")
+			} else {
+				checked, failure = checkFileLinks(req.Params)
+			}
+			_ = s.Reply(ctx, agentwire.Relay{Conn: id, Frame: agentwire.Frame{ID: req.ID, Err: failure, OK: []byte("{}")}})
+			if !scanner.Scan() {
+				return
+			}
+			continue
 		case "send", "ask":
 			var p agentwire.Send
 			if json.Unmarshal(req.Params, &p) != nil {
@@ -305,14 +317,19 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				}
 				continue
 			}
-			cid := p.CID
-			p.CID = ""
-			data, _ := json.Marshal(p)
-			key := sha256.Sum256(data)
+			key := agentwire.SendKey(p)
+			if checked != nil && checked.cid == p.CID {
+				shape := p
+				shape.Attachments = nil
+				if agentwire.SendKey(shape) == checked.shape {
+					key = checked.key
+					event.FileLinks = checked.links
+				}
+			}
+			checked = nil
 			event.ReqSHA = &key
 			rawBytes := len(p.Body)
 			event.BodyBytes = &rawBytes
-			p.CID = cid
 			p.Body = redact.Text(p.Body)
 			if p.Question != nil {
 				for i := range p.Question.Options {

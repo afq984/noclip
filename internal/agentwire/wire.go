@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/filelink"
 )
 
 const (
@@ -198,9 +200,10 @@ type Attribution struct {
 }
 
 type Event struct {
-	Type string      `json:"type"`
-	Conn uint64      `json:"conn"`
-	Who  Attribution `json:"who,omitempty"`
+	FileLinks []filelink.Record `json:"fileLinks,omitempty"`
+	Type      string            `json:"type"`
+	Conn      uint64            `json:"conn"`
+	Who       Attribution       `json:"who,omitempty"`
 	Request
 	BodyBytes    *int      `json:"bodyBytes,omitempty"`
 	ReqSHA       *[32]byte `json:"reqSha,omitempty"`

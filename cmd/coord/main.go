@@ -254,6 +254,14 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 		path, err := s.files.write(chunk)
 		reply(map[string]string{"path": path}, attachmentCacheError(err))
 		return
+	case "files.read":
+		var request coordapi.FileRead
+		if err := json.Unmarshal(req.Params, &request); err != nil {
+			reply(nil, err)
+			return
+		}
+		reply(readFile(request), nil)
+		return
 	case "files.delete":
 		var p struct{ Term, Msg string }
 		if err = json.Unmarshal(req.Params, &p); err != nil {

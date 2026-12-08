@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -196,11 +197,15 @@ func (c *Channel) Send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 }
 
 func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int, slot *agentwire.LastText, processes ...ownerProcess) (Sent, error) {
-	var sent Sent
 	var process ownerProcess
 	if len(processes) > 0 {
 		process = processes[0]
 	}
+	return c.sendWithLinks(ctx, sender, agents, req, key, rawBytes, slot, nil, process)
+}
+
+func (c *Channel) sendWithLinks(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int, slot *agentwire.LastText, links []filelink.Record, process ownerProcess) (Sent, error) {
+	var sent Sent
 	if len(req.CID) < 16 || len(req.CID) > 64 || (req.Thread != "" && req.ReplyTo != "") {
 		return sent, refuse("bad_request")
 	}
@@ -218,34 +223,14 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 		sha = *key
 	}
 	err = c.store.Tx(ctx, func(db *sql.Conn) error {
-		var old []byte
-		var previousRecipient string
-		err := db.QueryRowContext(ctx, `SELECT id,thread,seq,req_sha,recipient FROM messages JOIN deliveries ON msg=id WHERE sender=? AND cid=?`, p, cid).
-			Scan(&sent.Msg, &sent.Thread, &sent.Seq, &old, &previousRecipient)
+		old, previousRecipient, err := previousSend(ctx, db, p, cid, &sent)
 		if err == nil {
 			if !bytes.Equal(old, sha[:]) {
 				return refuse("cid_conflict")
 			}
 			sent.Dup = true
 			if previousRecipient == Owner {
-				since, err := switchOn(ctx, db, ref(sender), process)
-				if err != nil {
-					return err
-				}
-				if since == 0 {
-					return refuse("chat_off")
-				}
-				var same bool
-				if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND owner_boot=? AND owner_pid=? AND owner_start=?)`,
-					sent.Thread, process.boot, process.pid, process.start).Scan(&same); err != nil {
-					return err
-				}
-				if !same {
-					return refuse("not_member")
-				}
-				sent.Owner, sent.To = true, Owner
-				sent.Files, err = chatFiles(ctx, db, sent.Msg)
-				return err
+				return ownerReplay(ctx, db, sender, process, &sent)
 			}
 			if principalPrefix(previousRecipient) != agentPrefix(sender.M) {
 				return refuse("other_machine")
@@ -266,45 +251,13 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 			return refuse("rate_limited")
 		}
 
-		to := req.To
-		if req.ReplyTo != "" {
-			var original string
-			err = db.QueryRowContext(ctx, `SELECT m.thread,m.sender,d.recipient FROM messages m JOIN deliveries d ON m.id=d.msg WHERE m.id=?`, req.ReplyTo).
-				Scan(&req.Thread, &to, &original)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				return refuse("not_found")
-			case err != nil:
-				return err
-			case original != p:
-				return refuse("not_member")
-			case to != Owner && principalPrefix(to) != agentPrefix(sender.M):
-				return refuse("other_machine")
-			}
-			if req.To != "" && !(req.To == Owner && to == Owner) {
-				target, e := resolve(sender, req.To, agents, labels)
-				if e != nil {
-					return e
-				}
-				if Principal(ref(target)) != to {
-					return refuse("not_member")
-				}
-			}
+		to, thread, err := sendTarget(ctx, db, sender, agents, req.To, req.Thread, req.ReplyTo)
+		if err != nil {
+			return err
 		}
-		if req.Thread != "" && to != Owner {
-			var ownerOf sql.NullString
-			if err := db.QueryRowContext(ctx, `SELECT owner_of FROM threads WHERE id=?`, req.Thread).Scan(&ownerOf); err == nil && ownerOf.Valid {
-				if ownerOf.String != p {
-					return refuse("not_member")
-				}
-				if to != "" {
-					return refuse("not_member")
-				}
-				to = Owner
-			}
-		}
+		req.Thread = thread
 		if to == Owner {
-			return c.sendToOwner(ctx, db, sender, process, ownerLabel(sender, agents), cid, sha, req, rawBytes, slot, now, &sent)
+			return c.sendToOwner(ctx, db, sender, process, ownerLabel(sender, agents), cid, sha, req, rawBytes, slot, links, now, &sent)
 		}
 		if len(req.Attachments) > 0 || req.Question != nil {
 			return refuse("bad_request")
@@ -355,6 +308,48 @@ func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent
 		return c.insert(ctx, db, sender, labels[p], r, cid, sha, req, false, now, &sent)
 	})
 	return sent, err
+}
+
+func sendTarget(ctx context.Context, db queryRower, sender hub.Agent, agents []hub.Agent, requested, thread, replyTo string) (string, string, error) {
+	to := requested
+	p := Principal(ref(sender))
+	if replyTo != "" {
+		var original string
+		err := db.QueryRowContext(ctx, `SELECT m.thread,m.sender,d.recipient FROM messages m JOIN deliveries d ON m.id=d.msg WHERE m.id=?`, replyTo).
+			Scan(&thread, &to, &original)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return "", "", refuse("not_found")
+		case err != nil:
+			return "", "", err
+		case original != p:
+			return "", "", refuse("not_member")
+		case to != Owner && principalPrefix(to) != agentPrefix(sender.M):
+			return "", "", refuse("other_machine")
+		}
+		if requested != "" && !(requested == Owner && to == Owner) {
+			target, e := resolve(sender, requested, agents, Labels(sender.M, agents))
+			if e != nil {
+				return "", "", e
+			}
+			if Principal(ref(target)) != to {
+				return "", "", refuse("not_member")
+			}
+		}
+	}
+	if thread != "" && to != Owner {
+		var ownerOf sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT owner_of FROM threads WHERE id=?`, thread).Scan(&ownerOf); err == nil && ownerOf.Valid {
+			if ownerOf.String != p {
+				return "", "", refuse("not_member")
+			}
+			if to != "" {
+				return "", "", refuse("not_member")
+			}
+			to = Owner
+		}
+	}
+	return to, thread, nil
 }
 
 func (c *Channel) insert(ctx context.Context, db *sql.Conn, sender hub.Agent, label, recipient, cid string, sha [32]byte, req Send, auto bool, now int64, sent *Sent) error {

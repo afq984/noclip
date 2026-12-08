@@ -3,6 +3,8 @@ load("//tools/web:defs.bzl", "web_test")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["testdata/file-links.json"])
+
 js_library(
     name = "sources",
     srcs = glob(

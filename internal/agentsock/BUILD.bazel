@@ -6,6 +6,7 @@ go_library(
         "ask.go",
         "attribution.go",
         "chat.go",
+        "filelinks.go",
         "socket.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentsock",
@@ -13,6 +14,7 @@ go_library(
     deps = [
         "//internal/agentwire",
         "//internal/coordapi",
+        "//internal/filelink",
         "//internal/herdrsock",
         "//internal/redact",
         "//internal/transcript",
@@ -26,10 +28,12 @@ go_test(
         "ask_test.go",
         "attribution_test.go",
         "chat_test.go",
+        "filelinks_test.go",
     ],
     embed = [":agentsock"],
     deps = [
         "//internal/agentwire",
+        "//internal/filelink",
         "//internal/herdrsock",
     ],
 )
