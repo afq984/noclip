@@ -8,6 +8,8 @@ import {
 import { agentHasNeed, filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
+import type { FileSelection } from "./file-view.ts";
+import "./file-view.ts";
 import type { Agent } from "../shared/protocol.ts";
 import "./screen.ts";
 import "./settings.ts";
@@ -43,6 +45,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
+  @state() private accessor file: FileSelection | undefined;
   private composerField: HTMLTextAreaElement | null = null;
   private composerValue = "";
   private composerWidth = 0;
@@ -93,7 +96,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       void this.hub.storage.set("drafts", this.hub.drafts);
   };
   private keyboard = (e: KeyboardEvent) => {
-    if (this.media) return;
+    if (this.media || this.file) return;
     if (
       this.hub.chat.on &&
       this.hub.view === "transcript" &&
@@ -423,6 +426,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       @drop=${this.drop}
       @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
       @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
+      @chat-file=${(event: CustomEvent<FileSelection>) => (this.file = event.detail)}
     >
       <header class="conv-header">
         <button
@@ -915,7 +919,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
-      ></hub-chat-viewer>`;
+      ></hub-chat-viewer
+      ><hub-file-view
+        .model=${m}
+        .selection=${this.file}
+        @close=${() => (this.file = undefined)}
+      ></hub-file-view>`;
   }
 }
 

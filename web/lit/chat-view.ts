@@ -6,6 +6,7 @@ import type {
   ChatFilter,
   ChatMessage,
   ChatSlot,
+  FileLink,
   PeerMessage,
 } from "../shared/chat.ts";
 import type { EventID, TranscriptEvent } from "../shared/protocol.ts";
@@ -13,7 +14,8 @@ import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { icon } from "./icons.ts";
-import { markdown } from "./markdown-view.ts";
+import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
+import type { FileSelection } from "./file-view.ts";
 import { time } from "./presentation.ts";
 
 export function fileSize(bytes: number) {
@@ -177,7 +179,7 @@ export function messageRow(
             }
           </summary>
           <div class="step-content">
-            <div class="msg-quote">${row.text}</div>
+            <div class="msg-quote">${inertFileLinks(row.text)}</div>
             ${row.auto ? html`<p class="desc">Auto-reply</p>` : nothing}
             ${
               row.state === "Chat off"
@@ -254,6 +256,15 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
       }),
     );
   }
+  private openFile = (link: FileLink, trigger: HTMLElement) => {
+    this.dispatchEvent(
+      new CustomEvent<FileSelection>("chat-file", {
+        bubbles: true,
+        detail: { link, trigger },
+      }),
+    );
+  };
+
   private select(index: number, multi?: boolean) {
     this.choices = multi
       ? this.choices.includes(index)
@@ -410,7 +421,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
           ${this.contextSlot ? html`<button class="btn btn-quiet ctx" data-testid="chat-context" @click=${this.context}>Show in context</button>` : nothing}
         </div>
         <div class=${open ? "prose ask-q" : "prose"}>
-          ${m.deleted ? "Message deleted" : markdown(chatDisplay(m.body ?? ""), { breaks: true })}
+          ${m.deleted ? "Message deleted" : chatMarkdown(chatDisplay(m.body ?? ""), m.fileLinks ?? [], this.openFile)}
         </div>
         ${
           imgs.length

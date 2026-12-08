@@ -1,5 +1,5 @@
 import { chatFixture } from "./mock-chat.ts";
-import type { ChatMessage } from "./chat.ts";
+import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
   Agent,
   ApprovalDefault,
@@ -79,6 +79,10 @@ export class MockHub {
   private version = 1;
   private sendVersion = 0;
   private chatVersion = 0;
+  private files = new Map<string, { file: FileContents; download?: string }>();
+  setFile(path: string, file: FileContents, download?: string) {
+    this.files.set(path, download ? { file, download } : { file });
+  }
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
@@ -879,6 +883,11 @@ export class MockHub {
         for (const r of rows.slice(0, 500)) this.emit(c, r.state);
         if (rows.length > 500)
           this.emit(c, { t: "sends.more", since: rows[499]!.state.version });
+        break;
+      }
+      case "file.open": {
+        const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
+        this.emit(c, { t: "file.content", re: q.id, ...result });
         break;
       }
       case "blob.begin": {
@@ -1757,6 +1766,7 @@ type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
 type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
 
 export interface MockControl {
+  setFile(path: string, file: FileContents, download?: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   setChatIdleWake(idleWake: boolean): void;
@@ -1899,6 +1909,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
+    setFile: (path, file, download) => hub.setFile(path, file, download),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),

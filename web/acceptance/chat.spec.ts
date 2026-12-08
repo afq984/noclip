@@ -2089,3 +2089,103 @@ test("Retry uses the refused message's attachments and a new client ID", async (
   );
   await expect(page.getByTestId("chat-tray")).toContainText("other.log");
 });
+
+test("a checked chat file link opens the current file at its line", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/notes.txt";
+  const body = "[Open at line 42](notes.txt:42) and [older](old.txt)";
+  const row = {
+    ...fixtureChat("msg_file_fixture", 20, 1_800_000_000_000),
+    dir: "in",
+    body,
+    fileLinks: [{ occurrence: 0, machine: "local", path, line: 42 }],
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      const text = Array.from(
+        { length: 100 },
+        (_, i) => `Content on line ${i + 1}`,
+      ).join("\n");
+      window.__mockHub!.setFile(path, {
+        kind: "text",
+        size: text.length,
+        modified: row.createdAt,
+        data: btoa(text),
+      });
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+
+  const message = page.locator('[data-chat-msg="msg_file_fixture"]');
+  await expect(message.getByText("older (old.txt)")).toBeVisible();
+  const link = message.getByRole("link", { name: "Open at line 42" });
+  await link.click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  const line = view.locator("#L42");
+  await expect(line).toContainText("Content on line 42");
+  await expect(line).toHaveClass(/file-line--selected/);
+  await expect(line).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(link).toBeFocused();
+
+  await page.evaluate((path) => {
+    window.__mockHub!.setFile(path, {
+      kind: "text",
+      size: 3,
+      modified: 1_800_000_000_001,
+      data: btoa("new"),
+    });
+  }, path);
+  await link.click();
+  await expect(view.getByRole("status")).toHaveText(
+    "Line 42 is past the end of the file (1 lines). It may have changed since the link was sent.",
+  );
+});
+
+test("linked raster images use the file download URL in the viewer", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/pixel.png";
+  const download = "/v1/file?fixture=pixel";
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOor6//DwAFewJ94ITM6gAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const row = {
+    ...fixtureChat("msg_image_file", 21, 1_800_000_000_002),
+    dir: "in",
+    body: "![Open image](pixel.png)",
+    fileLinks: [{ occurrence: 0, machine: "local", path }],
+  } satisfies ChatMessage;
+  await page.route("**/v1/file?fixture=pixel", (route) =>
+    route.fulfill({ body: png, contentType: "image/png" }),
+  );
+  await page.evaluate(
+    ({ row, path, download, size }) => {
+      window.__mockHub!.setFile(
+        path,
+        { kind: "image", size, modified: row.createdAt },
+        download,
+      );
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path, download, size: png.length },
+  );
+  await page.getByRole("link", { name: "Open image" }).click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await expect(
+    view.getByRole("link", { name: "Download file" }),
+  ).toHaveAttribute("href", download);
+  const image = view.getByRole("img", { name: "pixel.png" });
+  await expect(image).toHaveAttribute("src", download);
+  await expect
+    .poll(() =>
+      image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
+    )
+    .toBe(1);
+});

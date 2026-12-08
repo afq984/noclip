@@ -333,7 +333,13 @@ export class ChatModel {
       if (resolve) {
         this.requests.delete(m.re);
         resolve(m);
-        if (m.t === "err" || m.t === "ok" || m.t === "blob.ready") return true;
+        if (
+          m.t === "err" ||
+          m.t === "ok" ||
+          m.t === "blob.ready" ||
+          m.t === "file.content"
+        )
+          return true;
       }
     }
     switch (m.t) {

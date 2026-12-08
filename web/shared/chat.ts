@@ -43,6 +43,21 @@ export interface ChatAnswer {
   by: { device: string; name: string };
   at: number;
 }
+export interface FilePosition {
+  line?: number;
+  column?: number;
+  endLine?: number;
+  heading?: string;
+}
+export interface FileLink extends FilePosition {
+  occurrence: number;
+  machine: string;
+  path: string;
+}
+export type FileContents =
+  | { kind: "text" | "binary" | "large" | "image"; size: number; modified: number; data?: string; error?: never }
+  | { error: "gone" | "offline" | "unreadable"; reason?: string };
+
 export interface ChatMessage {
   msg: string;
   thread: string;
@@ -53,6 +68,7 @@ export interface ChatMessage {
   createdAt: number;
   body?: string;
   attachments: Attachment[];
+  fileLinks?: FileLink[];
   replyTo?: string;
   awaitsReply: boolean;
   autoReply: boolean;
@@ -105,6 +121,7 @@ export interface ChatAgent {
 }
 type AgentRef = { m: string; term: string };
 export type ChatRequest =
+  | { t: "file.open"; id: string; m: string; path: string }
   | ({ t: "chat.set"; id: string; on: boolean } & AgentRef)
   | ({
       t: "chat.send";
@@ -159,6 +176,7 @@ export interface PeerMessage {
 export type PeerChat = Record<string, PeerMessage>;
 
 export type ChatReply =
+  | { t: "file.content"; re: string; file: FileContents; download?: string }
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
   | { t: "chat.ready" | "chat.more"; since: number }

@@ -1,51 +1,69 @@
 import { html, nothing } from "lit";
-import type { MdSpan } from "./markdown.ts";
+import { ifDefined } from "lit/directives/if-defined.js";
+import type { MdBlock, MdSpan } from "./markdown.ts";
 import { parseMarkdown } from "./markdown.ts";
 
 // Parser adapted from Collie (MIT), Copyright (c) 2026 Altan Sarisin.
 // The parser is markdown.ts; its license ships in public/COLLIE-LICENSE.
 // Agent-provided HTML is always a text value, including within code blocks.
-export function spans(items: readonly MdSpan[]): unknown[] {
+type TextRenderer = (text: string) => unknown;
+type RenderOptions = {
+  text?: TextRenderer;
+  containsFileLink?: (span: MdSpan) => boolean;
+};
+
+export function spans(
+  items: readonly MdSpan[],
+  opts: RenderOptions = {},
+): unknown[] {
   return items.map((s): unknown => {
     switch (s.kind) {
       case "text":
-        return s.text;
+        return opts.text ? opts.text(s.text) : s.text;
       case "break":
         return html`<br />`;
       case "code":
         return html`<code>${s.text}</code>`;
       case "bold":
-        return html`<strong>${spans(s.spans)}</strong>`;
+        return html`<strong>${spans(s.spans, opts)}</strong>`;
       case "italic":
-        return html`<em>${spans(s.spans)}</em>`;
+        return html`<em>${spans(s.spans, opts)}</em>`;
       case "link":
-        return s.rel
-          ? spans(s.spans)
+        return s.rel || s.spans.some((part) => opts.containsFileLink?.(part))
+          ? spans(s.spans, opts)
           : html`<a href=${s.href} target="_blank" rel="noopener noreferrer"
-              >${spans(s.spans)}</a
+              >${spans(s.spans, opts)}</a
             >`;
       case "image":
         return html`<span class="image-stub">Image · ${s.alt}</span>`;
       case "tint":
       case "stretch":
-        return spans(s.spans);
+        return spans(s.spans, opts);
       case "stretch-close":
         return nothing;
     }
   });
 }
 export function markdown(text: string, opts?: { breaks?: boolean }) {
-  return parseMarkdown(text, opts).map((b) => {
+  return markdownBlocks(parseMarkdown(text, opts));
+}
+
+export function markdownBlocks(
+  blocks: readonly MdBlock[],
+  opts: RenderOptions & { anchors?: (string | null)[] } = {},
+) {
+  return blocks.map((b, i) => {
     switch (b.kind) {
       case "paragraph":
-        return html`<p>${spans(b.spans)}</p>`;
+        return html`<p>${spans(b.spans, opts)}</p>`;
       case "heading":
         return html`<div
+          id=${ifDefined(opts.anchors?.[i] ?? undefined)}
           role="heading"
           aria-level=${b.level}
           class="md-heading"
         >
-          ${spans(b.spans)}
+          ${spans(b.spans, opts)}
         </div>`;
       case "code":
         return html`<div class="code-wrap">
@@ -61,30 +79,30 @@ export function markdown(text: string, opts?: { breaks?: boolean }) {
           <pre><code>${b.text}</code></pre>
         </div>`;
       case "quote":
-        return html`<blockquote>${spans(b.spans)}</blockquote>`;
+        return html`<blockquote>${spans(b.spans, opts)}</blockquote>`;
       case "rule":
         return html`<hr />`;
       case "list":
         return b.ordered
           ? html`<ol start=${b.start === 1 ? nothing : b.start}>
-              ${b.items.map((s) => html`<li>${spans(s)}</li>`)}
+              ${b.items.map((s) => html`<li>${spans(s, opts)}</li>`)}
             </ol>`
           : html`<ul>
-              ${b.items.map((s) => html`<li>${spans(s)}</li>`)}
+              ${b.items.map((s) => html`<li>${spans(s, opts)}</li>`)}
             </ul>`;
       case "table":
         return html`<div class="table-wrap">
           <table>
             <thead>
               <tr>
-                ${b.header.map((s, i) => html`<th class=${`align-${b.align[i] ?? "left"}`}>${spans(s)}</th>`)}
+                ${b.header.map((s, i) => html`<th class=${`align-${b.align[i] ?? "left"}`}>${spans(s, opts)}</th>`)}
               </tr>
             </thead>
             <tbody>
               ${b.rows.map(
                 (row) =>
                   html`<tr>
-                    ${row.map((s, i) => html`<td class=${`align-${b.align[i] ?? "left"}`}>${spans(s)}</td>`)}
+                    ${row.map((s, i) => html`<td class=${`align-${b.align[i] ?? "left"}`}>${spans(s, opts)}</td>`)}
                   </tr>`,
               )}
             </tbody>
