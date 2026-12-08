@@ -79,9 +79,9 @@ export class MockHub {
   private version = 1;
   private sendVersion = 0;
   private chatVersion = 0;
-  private files = new Map<string, { file: FileContents; download?: string }>();
-  setFile(path: string, file: FileContents, download?: string) {
-    this.files.set(path, download ? { file, download } : { file });
+  private files = new Map<string, { file: FileContents; download?: string; downloadTTL?: number }>();
+  setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000) {
+    this.files.set(path, download ? { file, download, downloadTTL } : { file });
   }
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
@@ -891,9 +891,9 @@ export class MockHub {
         break;
       }
       case "file.ticket": {
-        const download = this.files.get(q.path)?.download;
-        if (!download) err("not_found");
-        else this.emit(c, { t: "file.ticket", re: q.id, download });
+        const file = this.files.get(q.path);
+        if (!file?.download || file.downloadTTL === undefined) err("not_found");
+        else this.emit(c, { t: "file.ticket", re: q.id, download: file.download, downloadTTL: file.downloadTTL });
         break;
       }
       case "blob.begin": {
@@ -1772,7 +1772,7 @@ type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
 type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
 
 export interface MockControl {
-  setFile(path: string, file: FileContents, download?: string): void;
+  setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   setChatIdleWake(idleWake: boolean): void;
@@ -1915,7 +1915,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
-    setFile: (path, file, download) => hub.setFile(path, file, download),
+    setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),

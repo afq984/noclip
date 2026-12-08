@@ -9,11 +9,18 @@ import {
 } from "./file-links.ts";
 import { markdownBlocks, spans } from "./markdown-view.ts";
 import {
+  MAX_MARKDOWN_TABLE_CELLS,
   parseInline,
   parseMarkdown,
   spansText,
   type MdSpan,
 } from "./markdown.ts";
+
+const chatOptions = {
+  breaks: true,
+  chat: true,
+  maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
+};
 
 type OpenFile = (link: FileLink, trigger: HTMLElement) => void;
 
@@ -65,9 +72,7 @@ export function chatMarkdown(
 ) {
   const { links, definitions } = scanFileMarkdown(source);
   if (!links.length && !definitions.length)
-    return markdownBlocks(
-      parseMarkdown(escapeMarker(source), { breaks: true, chat: true }),
-    );
+    return markdownBlocks(parseMarkdown(escapeMarker(source), chatOptions));
   const byOccurrence = new Map(
     records.map((record) => [record.occurrence, record]),
   );
@@ -120,7 +125,7 @@ export function chatMarkdown(
     return "spans" in span && span.spans.some(containsFileLink);
   };
   const renderedBlocks = markdownBlocks(
-    parseMarkdown(chunks.join(""), { breaks: true, chat: true }),
+    parseMarkdown(chunks.join(""), chatOptions),
     {
       containsFileLink,
       literal: (text) =>

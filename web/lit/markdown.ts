@@ -367,6 +367,7 @@ export function parseInline(
 // A SOURCE LINE this long is a minified file or a data dump, not prose, and every inline branch is
 // superlinear in the worst case. Long lines render as plain text. The paragraph
 // bound also catches many short lines joined into one run.
+export const MAX_MARKDOWN_TABLE_CELLS = 20_000;
 const MAX_LINE_CHARS = 2000;
 const MAX_JOINED_CHARS = 50_000;
 
@@ -405,7 +406,10 @@ function readRefDef(line: string): [string, string] | null {
 }
 
 /** First pass: every definition outside a fenced block. The first definition of a label wins. */
-function collectRefDefs(lines: readonly string[], chat: boolean): RefDefs {
+export function collectRefDefs(
+  lines: readonly string[],
+  chat = false,
+): RefDefs {
   const defs = new Map<string, string>();
   let fence: string | undefined;
   for (const line of lines) {
@@ -522,7 +526,11 @@ const endsParagraph = (line: string, next: string | undefined, chat: boolean) =>
   startsTable(line, next);
 
 /** Locate a heading without constructing the blocks for an entire file. */
-export function locateHeading(lines: readonly string[], fragment: string) {
+export function locateHeading(
+  lines: readonly string[],
+  fragment: string,
+  defs = collectRefDefs(lines),
+) {
   const alternate = headingSlug(fragment);
   const seen = new Map<string, number>();
   let fenced = false;
@@ -538,7 +546,7 @@ export function locateHeading(lines: readonly string[], fragment: string) {
     if (!heading) continue;
     const text =
       line.length <= MAX_LINE_CHARS && /[`*\[<>]/.test(heading)
-        ? spansText(parseInline(heading))
+        ? spansText(parseInline(heading, 0, false, defs))
         : heading;
     const slug = headingSlug(text);
     if (!slug) continue;
@@ -577,13 +585,14 @@ export function parseMarkdown(
     breaks?: boolean;
     chat?: boolean;
     maxTableCells?: number;
+    refs?: RefDefs;
     onHeading?: (line: number, block: number) => void;
   } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
   const separator = opts.breaks ? "\n" : " ";
   const chat = opts.chat === true;
-  const defs = collectRefDefs(lines, chat);
+  const defs = opts.refs ?? collectRefDefs(lines, chat);
   const doc: DocContext = {
     defs,
     chat,

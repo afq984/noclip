@@ -2349,9 +2349,10 @@ test("file Escape works after clicking text and the header escapes bidi controls
   await expect(link).toBeFocused();
 });
 
-test("Download fetches a fresh ticket without reopening the preview", async ({
+test("Download renews an expiring link before a native click", async ({
   page,
 }) => {
+  await page.clock.install();
   await open(page);
   const path = "/fixtures/sample.bin";
   const body = "[Binary sample](sample.bin)";
@@ -2367,6 +2368,7 @@ test("Download fetches a fresh ticket without reopening the preview", async ({
         path,
         { kind: "binary", size: 24, modified: row.createdAt },
         "/v1/file?t=expired",
+        120_000,
       );
       window.__mockHub!.appendChat(row);
     },
@@ -2392,15 +2394,41 @@ test("Download fetches a fresh ticket without reopening the preview", async ({
   await page.evaluate((path) => {
     window.__mockHub!.setFile(path, { error: "gone" }, "/v1/file?t=fresh");
   }, path);
+  await page.clock.fastForward(65_000);
+  const downloadLink = view.getByRole("link", {
+    name: "Download",
+    exact: true,
+  });
+  await expect(downloadLink).toHaveAttribute("href", "/v1/file?t=fresh");
+  // Let the original URL expire before activating its replacement.
+  await page.clock.fastForward(60_000);
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => {
+      if (
+        !(event.target instanceof HTMLAnchorElement) ||
+        !event.target.download
+      )
+        return;
+      queueMicrotask(() => {
+        document.body.dataset.directDownload = String(
+          event.isTrusted && !event.defaultPrevented,
+        );
+      });
+    });
+  });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    view.getByRole("link", { name: "Download", exact: true }).click(),
+    downloadLink.click(),
   ]);
   expect(download.url()).toMatch(/t=fresh$/);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-direct-download",
+    "true",
+  );
   await expect(view.getByText("Not a text file.")).toBeVisible();
 });
 
-test("large linked Markdown can open at a late duplicate heading", async ({
+test("large linked Markdown finds a late reference heading with an earlier definition", async ({
   page,
 }) => {
   await open(page);
@@ -2415,9 +2443,9 @@ test("large linked Markdown can open at a late duplicate heading", async ({
   await page.evaluate(
     ({ row, path }) => {
       const text =
-        "# Topic\n\n" +
+        "[docs]: https://example.test/guide\n\n# Topic\n\n" +
         "Body line\n".repeat(30_000) +
-        "\n# Topic\nLater section.";
+        "\n# [Topic][docs]\nLater section.";
       window.__mockHub!.setFile(path, {
         kind: "text",
         size: text.length,
@@ -2431,8 +2459,111 @@ test("large linked Markdown can open at a late duplicate heading", async ({
   await page.getByRole("link", { name: "Open later chapter" }).click();
   const view = page.getByRole("dialog", { name: "File viewer" });
   await expect(view.getByRole("status")).toHaveText(
-    "Showing lines 10,006–30,005 of 30,005. Download for the rest.",
+    "Showing lines 10,008–30,007 of 30,007. Download for the rest.",
   );
   await expect(view.getByRole("heading", { name: "Topic" })).toBeInViewport();
+  await expect(
+    view.getByRole("heading", { name: "Topic" }).getByRole("link"),
+  ).toHaveAttribute("href", "https://example.test/guide");
   await expect(view.getByText("Later section.")).toBeVisible();
 });
+
+for (const withFileLink of [false, true]) {
+  test(`chat Markdown caps padded cells ${withFileLink ? "with" : "without"} file link substitutions`, async ({
+    page,
+  }) => {
+    await open(page);
+    const table = [
+      Array(100).fill("Heading").join("|"),
+      Array(100).fill("---").join("|"),
+      ...Array(120).fill("item|detail"),
+    ].join("\n");
+    const row = {
+      ...fixtureChat("msg_table_budget", 28, 1_800_000_000_009),
+      dir: "in",
+      body:
+        (withFileLink ? "[Sample](notes.txt)\n\n" : "") +
+        table +
+        "\n\n" +
+        table,
+    } satisfies ChatMessage;
+    await page.evaluate((row) => window.__mockHub!.appendChat(row), row);
+    const message = page.locator('[data-chat-msg="msg_table_budget"]');
+    await expect(message.locator("table")).toHaveCount(2);
+    await expect(message.locator("th, td")).toHaveCount(20_000);
+  });
+}
+
+test("file views explain busy reads and hide downloads for unknown oversize files", async ({
+  page,
+}) => {
+  await open(page);
+  const path = "/fixtures/sample.txt";
+  const body = "[Open sample](sample.txt)";
+  const row = {
+    ...fixtureChat("msg_busy_file", 29, 1_800_000_000_010),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(path, { error: "busy" });
+      window.__mockHub!.appendChat(row);
+    },
+    { row, path },
+  );
+  const link = page.getByRole("link", { name: "Open sample" });
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await link.click();
+  await expect(view.getByRole("status")).toHaveText(
+    /^Too many files are being read on .+\. Try again shortly\.$/,
+  );
+  await view.getByRole("button", { name: "Close file" }).click();
+  await page.evaluate((path) => {
+    window.__mockHub!.setFile(path, {
+      kind: "unknown_large",
+      size: 0,
+      modified: 1_800_000_000_010,
+    });
+  }, path);
+  await link.click();
+  await expect(view.getByText("Over 1 MiB, not shown here.")).toBeVisible();
+  await expect(view.locator(".viewer-details small")).toContainText(
+    "Over 1 MiB",
+  );
+  await expect(view.getByRole("link", { name: /Download/ })).toHaveCount(0);
+});
+
+for (const extension of ["md", "txt"]) {
+  test(`file view escapes a missing heading in .${extension}`, async ({
+    page,
+  }) => {
+    await open(page);
+    const path = `/fixtures/example.${extension}`;
+    const body = `[Open example](example.${extension}#left%E2%80%AEright)`;
+    const row = {
+      ...fixtureChat("msg_missing_heading", 30, 1_800_000_000_011),
+      dir: "in",
+      body,
+      fileLinks: checkedFileLinks(body, [{ path, heading: "left\u202eright" }]),
+    } satisfies ChatMessage;
+    await page.evaluate(
+      ({ row, path }) => {
+        window.__mockHub!.setFile(path, {
+          kind: "text",
+          size: 6,
+          modified: row.createdAt,
+          data: btoa("sample"),
+        });
+        window.__mockHub!.appendChat(row);
+      },
+      { row, path },
+    );
+    await page.getByRole("link", { name: "Open example" }).click();
+    const view = page.getByRole("dialog", { name: "File viewer" });
+    await expect(view.getByRole("status")).toHaveText(
+      "No heading “left\\u202eright” in the file now. It may have changed since the link was sent.",
+    );
+  });
+}

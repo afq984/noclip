@@ -1,6 +1,7 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
+import { ifDefined } from "lit/directives/if-defined.js";
 import {
   attachmentName,
   type FileContents,
@@ -10,10 +11,12 @@ import { fileSize } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks } from "./markdown-view.ts";
 import {
+  collectRefDefs,
   headingAnchors,
   headingSlug,
   locateHeading,
   markdownWindowStart,
+  MAX_MARKDOWN_TABLE_CELLS,
   parseMarkdown,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
@@ -24,9 +27,11 @@ export interface FileSelection {
   trigger: HTMLElement;
 }
 
-type Opened = { file: FileContents; download?: string };
+type Opened = { file: FileContents; download?: string; downloadTTL?: number };
+type DownloadTicket = { url: string; expires: number };
+const renewBefore = 60_000;
+const retryAfter = 3_000;
 const maxPreviewLines = 20_000;
-const maxPreviewTableCells = 20_000;
 const count = (value: number) => value.toLocaleString("en-US");
 const previewStart = (total: number, line: number) =>
   line > maxPreviewLines
@@ -42,7 +47,10 @@ export class HubFileView extends LitElement {
   @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor result: Opened | undefined;
   @state() private accessor failedImage = false;
-  @state() private accessor downloadError = "";
+  @state() private accessor ticket: DownloadTicket | undefined;
+  private renewTimer: ReturnType<typeof setTimeout> | undefined;
+  private expireTimer: ReturnType<typeof setTimeout> | undefined;
+  private renewing: FileSelection | undefined;
   private scrollTarget: string | undefined;
 
   protected createRenderRoot() {
@@ -52,10 +60,18 @@ export class HubFileView extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener("keydown", this.escape, true);
+    window.addEventListener("focus", this.checkTicket);
+    window.addEventListener("pageshow", this.checkTicket);
+    document.addEventListener("visibilitychange", this.checkTicket);
+    this.checkTicket();
   }
 
   disconnectedCallback() {
     window.removeEventListener("keydown", this.escape, true);
+    window.removeEventListener("focus", this.checkTicket);
+    window.removeEventListener("pageshow", this.checkTicket);
+    document.removeEventListener("visibilitychange", this.checkTicket);
+    this.clearTicket();
     super.disconnectedCallback();
   }
 
@@ -70,7 +86,7 @@ export class HubFileView extends LitElement {
     if (changed.has("selection")) {
       this.result = undefined;
       this.failedImage = false;
-      this.downloadError = "";
+      this.clearTicket();
       if (this.selection) void this.open(this.selection);
     }
   }
@@ -89,6 +105,7 @@ export class HubFileView extends LitElement {
 
   private async open(selection: FileSelection) {
     const { machine, path } = selection.link;
+    const started = performance.now();
     const response = await this.model.chat.request({
       t: "file.open",
       id: this.model.id(),
@@ -110,6 +127,12 @@ export class HubFileView extends LitElement {
                 }
               : { error: "offline" },
           };
+    if (this.result.download) {
+      this.installTicket(
+        this.result.download,
+        (this.result.downloadTTL ?? 0) - (performance.now() - started),
+      );
+    }
   }
 
   private close() {
@@ -134,30 +157,77 @@ export class HubFileView extends LitElement {
     }
   }
 
-  private download = async (event: MouseEvent) => {
-    event.preventDefault();
+  private clearTicket() {
+    clearTimeout(this.renewTimer);
+    clearTimeout(this.expireTimer);
+    this.renewing = undefined;
+    this.ticket = undefined;
+  }
+
+  private installTicket(url: string, ttl?: number) {
+    clearTimeout(this.renewTimer);
+    clearTimeout(this.expireTimer);
+    if (!ttl || ttl <= 0) {
+      this.ticket = undefined;
+      void this.renewTicket();
+      return;
+    }
+    const ticket: DownloadTicket = { url, expires: Date.now() + ttl };
+    this.ticket = ticket;
+    this.renewTimer = setTimeout(
+      () => void this.renewTicket(),
+      ttl - Math.min(renewBefore, ttl / 2),
+    );
+    this.expireTimer = setTimeout(() => {
+      if (this.ticket === ticket) this.ticket = undefined;
+    }, ttl);
+  }
+
+  private checkTicket = () => {
+    if (document.hidden) return;
+    const left = (this.ticket?.expires ?? 0) - Date.now();
+    if (left <= 0) this.ticket = undefined;
+    if (left <= renewBefore) void this.renewTicket();
+  };
+
+  private async renewTicket() {
     const selection = this.selection;
-    if (!selection) return;
-    const name = (event.currentTarget as HTMLAnchorElement).download;
-    this.downloadError = "";
+    if (
+      !selection ||
+      !this.result?.download ||
+      this.renewing ||
+      !this.isConnected
+    )
+      return;
+    this.renewing = selection;
     const { machine, path } = selection.link;
-    const ticket = await this.model.chat.request({
+    const started = performance.now();
+    const reply = await this.model.chat.request({
       t: "file.ticket",
       id: this.model.id(),
       m: machine,
       path,
     });
-    if (selection !== this.selection) return;
-    if (ticket?.t !== "file.ticket") {
-      this.downloadError = "Could not prepare the download.";
-      return;
+    if (selection !== this.selection || this.renewing !== selection) return;
+    this.renewing = undefined;
+    const ttl =
+      reply?.t === "file.ticket"
+        ? reply.downloadTTL - (performance.now() - started)
+        : 0;
+    if (reply?.t === "file.ticket" && ttl > 0) {
+      this.installTicket(reply.download, ttl);
+    } else {
+      clearTimeout(this.renewTimer);
+      this.renewTimer = setTimeout(() => void this.renewTicket(), retryAfter);
     }
-    const anchor = document.createElement("a");
-    anchor.href = ticket.download;
-    anchor.download = name;
-    this.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+  }
+
+  // A backgrounded tab can miss its renewal timer. Never navigate to the
+  // expired URL, and let the user click the real link once renewal finishes.
+  private checkDownload = (event: MouseEvent) => {
+    if (this.ticket && this.ticket.expires > Date.now()) return;
+    event.preventDefault();
+    this.checkTicket();
   };
 
   private lineLimitNote(start: number, end: number, total: number) {
@@ -194,7 +264,9 @@ export class HubFileView extends LitElement {
           ? `This file is gone: ${attachmentName(link.path)}`
           : file.error === "offline"
             ? `${machine} is offline, so this file can't be opened now.`
-            : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
+            : file.error === "busy"
+              ? `Too many files are being read on ${machine}. Try again shortly.`
+              : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
       return this.center(html`<p role="status">${reason}</p>`);
     }
     if (file.kind === "image" && download && !this.failedImage) {
@@ -212,10 +284,23 @@ export class HubFileView extends LitElement {
             ${
               file.kind === "large"
                 ? `${fileSize(file.size)}, not shown here.`
-                : "Not a text file."
+                : file.kind === "unknown_large"
+                  ? "Over 1 MiB, not shown here."
+                  : "Not a text file."
             }
           </p>
-          ${download ? html`<a class="btn" href=${download} download=${name} @click=${this.download}>Download</a>` : nothing}`,
+          ${
+            download
+              ? html`<a
+                  class="btn"
+                  href=${ifDefined(this.ticket?.url)}
+                  download=${name}
+                  aria-disabled=${!this.ticket}
+                  @click=${this.checkDownload}
+                  >Download</a
+                >`
+              : nothing
+          }`,
       );
     }
     const bytes = Uint8Array.from(atob(file.data ?? ""), (ch) =>
@@ -242,7 +327,7 @@ export class HubFileView extends LitElement {
             )
           : link.heading
             ? this.note(
-                `No heading “${link.heading}” in the file now. It may have changed since the link was sent.`,
+                `No heading “${attachmentName(link.heading)}” in the file now. It may have changed since the link was sent.`,
               )
             : nothing
       }
@@ -273,16 +358,16 @@ export class HubFileView extends LitElement {
 
   private markdownPreview(lines: string[], heading: string | undefined) {
     const total = lines.length;
+    const refs = total > maxPreviewLines ? collectRefDefs(lines) : undefined;
     const target =
-      heading && total > maxPreviewLines
-        ? locateHeading(lines, heading)
-        : undefined;
+      heading && refs ? locateHeading(lines, heading, refs) : undefined;
     const desired = previewStart(total, (target ?? -1) + 1);
     const from = desired ? markdownWindowStart(lines, desired) : 0;
     const to = Math.min(total, from + maxPreviewLines);
     let targetBlock: number | undefined;
     const blocks = parseMarkdown(lines.slice(from, to).join("\n"), {
-      maxTableCells: maxPreviewTableCells,
+      maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
+      ...(refs ? { refs } : {}),
       onHeading: (line, block) => {
         if (line + from === target) targetBlock = block;
       },
@@ -301,12 +386,12 @@ export class HubFileView extends LitElement {
     return html`${
         heading && !this.scrollTarget
           ? this.note(
-              `No heading “${heading}” in the file now. It may have changed since the link was sent.`,
+              `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`,
             )
           : nothing
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
-      ${clippedTable ? this.note(`Table preview limited to ${count(maxPreviewTableCells)} cells. Download for the rest.`) : nothing}
+      ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
       <div class="prose">${markdownBlocks(blocks, { anchors })}</div>`;
   }
 
@@ -341,8 +426,8 @@ export class HubFileView extends LitElement {
               >
                 <b>${name}</b
                 ><small
-                  >${fileSize(file.size)} · modified ${time(file.modified)} ·
-                  ${directory}</small
+                  >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
+                  · modified ${time(file.modified)} · ${directory}</small
                 >
               </span>`
             : nothing
@@ -351,19 +436,17 @@ export class HubFileView extends LitElement {
           download
             ? html`<a
                 class="icon-btn"
-                href=${download}
+                href=${ifDefined(this.ticket?.url)}
                 download=${name}
                 aria-label="Download file"
-                @click=${this.download}
+                aria-disabled=${!this.ticket}
+                @click=${this.checkDownload}
                 >${icon("download")}</a
               >`
             : nothing
         }
       </header>
-      <div class="viewer-stage">
-        ${this.downloadError ? this.note(this.downloadError) : nothing}
-        ${this.stage(link, name)}
-      </div>
+      <div class="viewer-stage">${this.stage(link, name)}</div>
     </section>`;
   }
 }

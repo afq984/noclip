@@ -56,8 +56,8 @@ export interface FileLink extends FilePosition {
   path: string;
 }
 export type FileContents =
-  | { kind: "text" | "binary" | "large" | "image"; size: number; modified: number; data?: string; error?: never }
-  | { error: "gone" | "offline" | "unreadable"; reason?: string };
+  | { kind: "text" | "binary" | "large" | "unknown_large" | "image"; size: number; modified: number; data?: string; error?: never }
+  | { error: "gone" | "offline" | "unreadable" | "busy"; reason?: string };
 
 export interface ChatMessage {
   msg: string;
@@ -178,8 +178,8 @@ export interface PeerMessage {
 export type PeerChat = Record<string, PeerMessage>;
 
 export type ChatReply =
-  | { t: "file.content"; re: string; file: FileContents; download?: string }
-  | { t: "file.ticket"; re: string; download: string }
+  | { t: "file.content"; re: string; file: FileContents; download?: string; downloadTTL?: number }
+  | { t: "file.ticket"; re: string; download: string; downloadTTL: number }
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
   | { t: "chat.ready" | "chat.more"; since: number }
