@@ -6,13 +6,19 @@
         "label": "sample",
         "target": "src/sample.go:42:7",
         "path": "src/sample.go",
-        "position": { "line": 42, "column": 7 }
+        "position": {
+          "line": 42,
+          "column": 7
+        }
       },
       {
         "label": "same",
         "target": "src/sample.go#L10-L20",
         "path": "src/sample.go",
-        "position": { "line": 10, "endLine": 20 }
+        "position": {
+          "line": 10,
+          "endLine": 20
+        }
       }
     ]
   },
@@ -23,7 +29,9 @@
         "label": "guide",
         "target": "docs/a b.md#Quick%20start",
         "path": "docs/a b.md",
-        "position": { "heading": "Quick start" }
+        "position": {
+          "heading": "Quick start"
+        }
       },
       {
         "label": "chart",
@@ -44,19 +52,25 @@
         "label": "A",
         "target": "file://localhost/fixtures/a b.txt#L5",
         "path": "/fixtures/a b.txt",
-        "position": { "line": 5 }
+        "position": {
+          "line": 5
+        }
       },
       {
         "label": "ref",
         "target": "file://localhost/fixtures/a b.txt#L5",
         "path": "/fixtures/a b.txt",
-        "position": { "line": 5 }
+        "position": {
+          "line": 5
+        }
       },
       {
         "label": "ref",
         "target": "file://localhost/fixtures/a b.txt#L5",
         "path": "/fixtures/a b.txt",
-        "position": { "line": 5 }
+        "position": {
+          "line": 5
+        }
       }
     ]
   },
@@ -78,7 +92,11 @@
         "target": "x.txt?later=1",
         "error": "queries are reserved"
       },
-      { "label": "relative", "target": "file:x.txt", "error": "drop file:" },
+      {
+        "label": "relative",
+        "target": "file:x.txt",
+        "error": "drop file:"
+      },
       {
         "label": "remote",
         "target": "file://server/a",
@@ -89,22 +107,46 @@
         "target": "a%2x.txt",
         "error": "malformed percent escape"
       },
-      { "label": "nul", "target": "a%00.txt", "error": "control character" },
-      { "label": "tab", "target": "a\tb", "error": "control character" },
-      { "label": "invalid UTF-8", "target": "a%FF", "error": "valid UTF-8" },
+      {
+        "label": "nul",
+        "target": "a%00.txt",
+        "error": "control character"
+      },
+      {
+        "label": "tab",
+        "target": "a\tb",
+        "error": "control character"
+      },
+      {
+        "label": "invalid UTF-8",
+        "target": "a%FF",
+        "error": "valid UTF-8"
+      },
       {
         "label": "zero",
         "target": "x.txt:0",
         "error": "positive 32-bit integers"
       },
-      { "label": "backwards", "target": "x.txt#L19-L9", "error": "ends before" }
+      {
+        "label": "backwards",
+        "target": "x.txt#L19-L9",
+        "error": "ends before"
+      }
     ]
   },
   {
     "body": "[external](https://example.test/a) [mail](mailto:box@example.test) [scheme](javascript:42) [same page](#here) [external](//example.test/x) \\[escaped](ignored.txt) [real](x(a).md) [literal](x%2523.txt)",
     "links": [
-      { "label": "real", "target": "x(a).md", "path": "x(a).md" },
-      { "label": "literal", "target": "x%2523.txt", "path": "x%23.txt" }
+      {
+        "label": "real",
+        "target": "x(a).md",
+        "path": "x(a).md"
+      },
+      {
+        "label": "literal",
+        "target": "x%2523.txt",
+        "path": "x%23.txt"
+      }
     ]
   },
   {
@@ -119,15 +161,98 @@
         "label": "bare name",
         "target": "README:514",
         "path": "README",
-        "position": { "line": 514 }
+        "position": {
+          "line": 514
+        }
       },
       {
         "label": "parent",
         "target": "../note.txt#L2",
         "path": "../note.txt",
-        "position": { "line": 2 }
+        "position": {
+          "line": 2
+        }
       },
-      { "label": "picture", "target": "img.png", "path": "img.png" }
+      {
+        "label": "picture",
+        "target": "img.png",
+        "path": "img.png"
+      }
+    ]
+  },
+  {
+    "body": "```\n```﻿\n[fake](missing.txt)\n```\n[real](real.txt)",
+    "links": [
+      {
+        "label": "fake",
+        "target": "missing.txt",
+        "path": "missing.txt"
+      }
+    ]
+  },
+  {
+    "body": "`first\n﻿\n[note](note.txt) `",
+    "links": [
+      {
+        "label": "note",
+        "target": "note.txt",
+        "path": "note.txt"
+      }
+    ]
+  },
+  {
+    "body": "[İ]: first.txt\n[i]\n[real](real.txt)",
+    "links": [
+      {
+        "label": "i",
+        "target": "first.txt",
+        "path": "first.txt"
+      },
+      {
+        "label": "real",
+        "target": "real.txt",
+        "path": "real.txt"
+      }
+    ]
+  },
+  {
+    "body": "[İ]: missing.txt\n[i̇]\n[real](real.txt)",
+    "links": [
+      {
+        "label": "real",
+        "target": "real.txt",
+        "path": "real.txt"
+      }
+    ]
+  },
+  {
+    "body": "[ΟΣ]: sample.txt\n[οσ]\n[ος]",
+    "links": [
+      {
+        "label": "οσ",
+        "target": "sample.txt",
+        "path": "sample.txt"
+      }
+    ]
+  },
+  {
+    "body": "````md\n```\n````\n[real](real.txt)\n\n~~~md\n```\n~~~\n[next](next.txt)\n\n``a ` b``\n[last](last.txt)",
+    "links": [
+      {
+        "label": "real",
+        "target": "real.txt",
+        "path": "real.txt"
+      },
+      {
+        "label": "next",
+        "target": "next.txt",
+        "path": "next.txt"
+      },
+      {
+        "label": "last",
+        "target": "last.txt",
+        "path": "last.txt"
+      }
     ]
   }
 ]

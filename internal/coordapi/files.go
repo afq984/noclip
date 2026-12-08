@@ -3,6 +3,8 @@ package coordapi
 const (
 	FilePreviewLimit = 1 << 20
 	FileChunkSize    = 96 << 10
+	// Unknown-size downloads fit in one coordinator frame, before HTTP headers commit.
+	FileUnknownSizeDownloadLimit = FilePreviewLimit
 )
 
 // FileRead requests a preview, or one download chunk when Offset is set.
@@ -19,6 +21,7 @@ type FileRevision struct {
 }
 
 type FileContents struct {
+	Whole    bool          `json:"whole,omitempty"`
 	Revision *FileRevision `json:"revision,omitempty"`
 	Size     int64         `json:"size"`
 	Modified int64         `json:"modified"`

@@ -388,8 +388,8 @@ func TestUpgradeVersionTenKeepsMessagesAndWipesFileLinks(t *testing.T) {
 		}
 	}
 	records(0)
-	if _, err := s.DB.Exec(`INSERT INTO message_file_links(msg,occurrence,machine,path) VALUES
-		('msg',0,'fixture','/fixtures/note.txt'), ('msg',1,'fixture','/fixtures/note.txt')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO message_file_links(msg,occurrence,digest,machine,path) VALUES
+		('msg',0,hex(zeroblob(32)),'fixture','/fixtures/note.txt'), ('msg',1,hex(zeroblob(32)),'fixture','/fixtures/note.txt')`); err != nil {
 		t.Fatal(err)
 	}
 	records(2)

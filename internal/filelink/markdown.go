@@ -40,7 +40,7 @@ func Find(source string) []Occurrence {
 		mark, width, rest := fenceMarker(line.text)
 		if fence != 0 {
 			line.skip = true
-			if mark == fence && width >= fenceWidth && strings.TrimSpace(rest) == "" {
+			if mark == fence && width >= fenceWidth && strings.TrimFunc(rest, space) == "" {
 				fence = 0
 			}
 			continue
@@ -50,7 +50,7 @@ func Find(source string) []Occurrence {
 			line.skip = true
 			continue
 		}
-		line.skip = units(line.text) > maxLine || strings.TrimSpace(string(line.text)) == ""
+		line.skip = units(line.text) > maxLine || strings.TrimFunc(string(line.text), space) == ""
 		if !line.skip {
 			if key, target := definition(line.text); key != "" {
 				line.skip = true

@@ -16,10 +16,20 @@ import (
 	"github.com/afq984/noclip/internal/hub/blob"
 )
 
+var errUnknownSizeLimit = errors.New("file with unknown size exceeds the 1 MiB download limit")
+
+type fileReader interface {
+	io.Reader
+	io.ReaderAt
+	Stat() (os.FileInfo, error)
+}
+
 func readFile(request coordapi.FileRead) coordapi.FileContents {
 	out, err := openFile(request)
 	if errors.Is(err, os.ErrNotExist) {
 		out.Error = "gone"
+	} else if errors.Is(err, errUnknownSizeLimit) {
+		out.Error, out.Reason = "too_large", err.Error()
 	} else if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
@@ -36,44 +46,47 @@ func openFile(request coordapi.FileRead) (coordapi.FileContents, error) {
 		return coordapi.FileContents{}, err
 	}
 	defer file.Close()
-	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli()}
 	if request.Offset != nil {
-		offset := *request.Offset
-		if offset < 0 || offset > out.Size {
-			return out, errors.New("download offset is outside the file")
+		return fileDownload(file, info, *request.Offset)
+	}
+	return filePreview(file, info, request.Path)
+}
+
+func fileDownload(file fileReader, info os.FileInfo, offset int64) (coordapi.FileContents, error) {
+	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli()}
+	if offset < 0 || offset > out.Size {
+		return out, errors.New("download offset is outside the file")
+	}
+	if out.Size == 0 {
+		data, err := io.ReadAll(io.LimitReader(file, coordapi.FileUnknownSizeDownloadLimit+1))
+		if err != nil {
+			return out, err
 		}
+		if len(data) > coordapi.FileUnknownSizeDownloadLimit {
+			return out, errUnknownSizeLimit
+		}
+		out.Whole, out.Data, out.Size = true, data, int64(len(data))
+	} else {
 		data := make([]byte, min(int64(coordapi.FileChunkSize), out.Size-offset))
 		n, err := file.ReadAt(data, offset)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return out, err
 		}
 		out.Data = data[:n]
-		before := fileRevision(info)
-		after, err := file.Stat()
-		if err != nil {
-			return out, err
-		}
-		if before != fileRevision(after) || out.Size != after.Size() {
-			return out, errors.New("file changed during download")
-		}
-		out.Revision = &before
-		if offset == 0 && out.Size <= coordapi.FilePreviewLimit {
-			out.Media, _ = blob.SniffImage(out.Data)
-		}
-		return out, nil
 	}
-
-	out.Kind = "large"
-	if out.Size <= coordapi.FilePreviewLimit {
-		out.Kind, out.Media, out.Data, err = filePreview(file, request.Path)
-		if out.Kind == "large" {
-			if current, statErr := file.Stat(); statErr == nil {
-				out.Size = max(current.Size(), coordapi.FilePreviewLimit+1)
-				out.Modified = current.ModTime().UnixMilli()
-			}
-		}
+	before := fileRevision(info)
+	after, err := file.Stat()
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	if before != fileRevision(after) || info.Size() != after.Size() {
+		return out, errors.New("file changed during download")
+	}
+	out.Revision = &before
+	if offset == 0 && out.Size <= coordapi.FilePreviewLimit {
+		out.Media, _ = blob.SniffImage(out.Data)
+	}
+	return out, nil
 }
 
 func fileRevision(info os.FileInfo) coordapi.FileRevision {
@@ -84,21 +97,35 @@ func fileRevision(info os.FileInfo) coordapi.FileRevision {
 	}
 }
 
-func filePreview(r io.Reader, path string) (kind, media string, text []byte, err error) {
-	data, err := io.ReadAll(io.LimitReader(r, coordapi.FilePreviewLimit+1))
-	switch {
-	case err != nil:
-		return "", "", nil, err
-	case len(data) > coordapi.FilePreviewLimit:
-		return "large", "", nil, nil
+func filePreview(file fileReader, info os.FileInfo, path string) (coordapi.FileContents, error) {
+	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "large"}
+	if out.Size > coordapi.FilePreviewLimit {
+		return out, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, coordapi.FilePreviewLimit+1))
+	if err != nil {
+		return out, err
+	}
+	current, err := file.Stat()
+	if err != nil {
+		return out, err
+	}
+	out.Size = current.Size()
+	if out.Size == 0 && info.Size() == 0 {
+		out.Size = int64(len(data))
+	}
+	out.Modified = current.ModTime().UnixMilli()
+	if out.Size > coordapi.FilePreviewLimit || len(data) > coordapi.FilePreviewLimit {
+		return out, nil
 	}
 	if media, _ := blob.SniffImage(data); media != "" {
-		return "image", media, nil, nil
+		out.Kind, out.Media = "image", media
+	} else if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || svg(data, path) {
+		out.Kind = "binary"
+	} else {
+		out.Kind, out.Data = "text", data
 	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || svg(data, path) {
-		return "binary", "", nil, nil
-	}
-	return "text", "", data, nil
+	return out, nil
 }
 
 func svg(data []byte, path string) bool {

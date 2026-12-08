@@ -446,6 +446,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 	switch t {
 	case "file.open":
 		x.openLinkedFile(id, req)
+	case "file.ticket":
+		x.linkedFileTicket(id, req)
 	case "ping":
 		x.s.Notify.Ping(x.id)
 		x.reply(id, map[string]any{"t": "pong", "now": time.Now().UnixMilli()}, 0)

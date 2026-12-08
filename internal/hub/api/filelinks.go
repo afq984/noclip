@@ -47,6 +47,21 @@ func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *
 	return data
 }
 
+func (x *connection) fileDownloadURL(target fileTarget) string {
+	token := x.s.blobToken("file", target.binding(), x.device, time.Now().Add(fileTicketLife), "")
+	query := url.Values{"m": {target.Machine}, "path": {target.Path}, "t": {token}}
+	return "/v1/file?" + query.Encode()
+}
+
+func (x *connection) linkedFileTicket(id string, req map[string]json.RawMessage) {
+	target := fileTarget{get[string](req, "m"), get[string](req, "path")}
+	if !target.valid() {
+		x.err(id, "bad_request")
+		return
+	}
+	x.reply(id, map[string]any{"t": "file.ticket", "download": x.fileDownloadURL(target)}, 0)
+}
+
 func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 	target := fileTarget{get[string](req, "m"), get[string](req, "path")}
 	if !target.valid() {
@@ -56,9 +71,7 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 	data := x.s.readLinkedFile(x.ctx, target, nil)
 	result := map[string]any{"t": "file.content", "file": data}
 	if data.Error == "" {
-		token := x.s.blobToken("file", target.binding(), x.device, time.Now().Add(fileTicketLife), "")
-		query := url.Values{"m": {target.Machine}, "path": {target.Path}, "t": {token}}
-		result["download"] = "/v1/file?" + query.Encode()
+		result["download"] = x.fileDownloadURL(target)
 	}
 	x.reply(id, result, 0)
 }
@@ -84,12 +97,19 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	if first.Error != "" || first.Revision == nil {
 		status := http.StatusUnprocessableEntity
 		switch first.Error {
+		case "too_large":
+			http.Error(w, first.Reason, http.StatusRequestEntityTooLarge)
+			return
 		case "offline":
 			status = http.StatusServiceUnavailable
 		case "gone":
 			status = http.StatusNotFound
 		}
 		w.WriteHeader(status)
+		return
+	}
+	if first.Whole && (first.Size > coordapi.FileUnknownSizeDownloadLimit || int64(len(first.Data)) != first.Size) {
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
 	media := "application/octet-stream"
@@ -114,9 +134,12 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Length", strconv.FormatInt(first.Size, 10))
 	chunk := first
 	for {
-		remaining := first.Size - offset
+		expected := min(first.Size-offset, coordapi.FileChunkSize)
+		if first.Whole && offset == 0 {
+			expected = first.Size
+		}
 		if chunk.Error != "" || chunk.Revision == nil || *chunk.Revision != *first.Revision ||
-			chunk.Size != first.Size || int64(len(chunk.Data)) != min(remaining, coordapi.FileChunkSize) {
+			chunk.Size != first.Size || int64(len(chunk.Data)) != expected {
 			// A short response with a Content-Length is a failed download.
 			if offset == 0 {
 				h.Del("Content-Length")

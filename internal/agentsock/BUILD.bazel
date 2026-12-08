@@ -35,5 +35,6 @@ go_test(
         "//internal/agentwire",
         "//internal/filelink",
         "//internal/herdrsock",
+        "//internal/redact",
     ],
 )

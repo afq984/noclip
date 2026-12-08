@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -20,9 +21,12 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	const target = "/fixtures/archive.bin"
 	const image = "/fixtures/picture.png"
 	const missing = "/fixtures/gone"
+	const virtual = "/fixtures/virtual.txt"
+	const oversizedVirtual = "/fixtures/oversized-virtual.txt"
 	files := map[string][]byte{
-		target: bytes.Repeat([]byte{0, 255, 55, 192}, 3*coordapi.FileChunkSize/4+7),
-		image:  []byte("\x89PNG\r\n\x1a\n"),
+		target:  bytes.Repeat([]byte{0, 255, 55, 192}, 3*coordapi.FileChunkSize/4+7),
+		image:   []byte("\x89PNG\r\n\x1a\n"),
+		virtual: bytes.Repeat([]byte("sample"), coordapi.FileChunkSize),
 	}
 	var mu sync.Mutex
 	var offsets []int64
@@ -30,6 +34,9 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 		req, ok := p.(coordapi.FileRead)
 		if method != "files.read" || !ok {
 			return errors.New("unexpected coordinator request")
+		}
+		if req.Path == oversizedVirtual && req.Offset != nil {
+			return hubtest.Put(output, coordapi.FileContents{Error: "too_large", Reason: "unknown size exceeds the download limit"})
 		}
 		data, exists := files[req.Path]
 		if !exists {
@@ -47,7 +54,14 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 				mu.Unlock()
 			}
 			out.Revision = &coordapi.FileRevision{Device: 1, Inode: 2}
-			out.Data = data[offset:min(int64(len(data)), offset+coordapi.FileChunkSize)]
+			if req.Path == virtual {
+				if offset != 0 {
+					return errors.New("a whole download must not request further chunks")
+				}
+				out.Whole, out.Data = true, data
+			} else {
+				out.Data = data[offset:min(int64(len(data)), offset+coordapi.FileChunkSize)]
+			}
 		}
 		return hubtest.Put(output, out)
 	}
@@ -113,6 +127,18 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	downloaded := request(imgLink, "")
 	if downloaded.Code != 200 || downloaded.Header().Get("Content-Disposition") == "" {
 		t.Fatalf("image download: %d, %v", downloaded.Code, downloaded.Header())
+	}
+	ticket := func(id, path string) string {
+		send(t, c, map[string]any{"t": "file.ticket", "id": id, "m": "fixture/box", "path": path})
+		return get[string](until(t, c, "file.ticket"), "download")
+	}
+	whole := request(ticket("virtual", virtual), "")
+	if whole.Code != 200 || !bytes.Equal(whole.Body.Bytes(), files[virtual]) {
+		t.Fatalf("size-zero download: status %d, bytes %d", whole.Code, whole.Body.Len())
+	}
+	oversize := request(ticket("oversized", oversizedVirtual), "")
+	if oversize.Code != http.StatusRequestEntityTooLarge || !strings.Contains(oversize.Body.String(), "download limit") {
+		t.Fatalf("size-zero cap: status %d, body %q", oversize.Code, oversize.Body.String())
 	}
 	if err := f.s.Auth.Revoke(t.Context(), f.device.ID); err != nil {
 		t.Fatal(err)

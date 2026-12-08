@@ -99,8 +99,8 @@ func ownerReplay(ctx context.Context, db interface {
 
 func storeFileLinks(ctx context.Context, db *sql.Conn, msg, machine string, links []filelink.Record) error {
 	for _, link := range links {
-		if _, err := db.ExecContext(ctx, `INSERT INTO message_file_links(msg,occurrence,machine,path,line,column_no,end_line,heading)
-			VALUES(?,?,?,?,?,?,?,?)`, msg, link.Occurrence, machine, link.Path, link.Line, link.Column, link.EndLine, link.Heading); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO message_file_links(msg,occurrence,digest,machine,path,line,column_no,end_line,heading)
+			VALUES(?,?,?,?,?,?,?,?,?)`, msg, link.Occurrence, link.Digest, machine, link.Path, link.Line, link.Column, link.EndLine, link.Heading); err != nil {
 			return err
 		}
 	}
@@ -108,7 +108,7 @@ func storeFileLinks(ctx context.Context, db *sql.Conn, msg, machine string, link
 }
 
 func (c *Channel) fileLinks(ctx context.Context, msg string) ([]filelink.Record, error) {
-	rows, err := c.store.DB.QueryContext(ctx, `SELECT occurrence,machine,path,line,column_no,end_line,heading
+	rows, err := c.store.DB.QueryContext(ctx, `SELECT occurrence,digest,machine,path,line,column_no,end_line,heading
 		FROM message_file_links WHERE msg=? ORDER BY occurrence`, msg)
 	if err != nil {
 		return nil, err
@@ -117,7 +117,7 @@ func (c *Channel) fileLinks(ctx context.Context, msg string) ([]filelink.Record,
 	var links []filelink.Record
 	for rows.Next() {
 		var link filelink.Record
-		if err := rows.Scan(&link.Occurrence, &link.Machine, &link.Path, &link.Line, &link.Column, &link.EndLine, &link.Heading); err != nil {
+		if err := rows.Scan(&link.Occurrence, &link.Digest, &link.Machine, &link.Path, &link.Line, &link.Column, &link.EndLine, &link.Heading); err != nil {
 			return nil, err
 		}
 		links = append(links, link)

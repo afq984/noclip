@@ -2,7 +2,10 @@
 package filelink
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -21,9 +24,16 @@ type Position struct {
 
 type Record struct {
 	Occurrence int    `json:"occurrence"`
+	Digest     string `json:"digest"`
 	Machine    string `json:"machine"`
 	Path       string `json:"path"`
 	Position
+}
+
+// Digest binds a record to one source range and destination in the display body.
+func (o Occurrence) Digest() string {
+	hash := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", o.Start, o.End, o.Target)))
+	return hex.EncodeToString(hash[:])
 }
 
 var (

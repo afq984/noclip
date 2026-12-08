@@ -273,6 +273,7 @@ ALTER TABLE approval_defaults ADD COLUMN hold INTEGER NOT NULL DEFAULT 1 CHECK (
 CREATE TABLE message_file_links (
     msg TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     occurrence INTEGER NOT NULL CHECK (occurrence >= 0),
+    digest TEXT NOT NULL CHECK (length(digest) = 64),
     machine TEXT NOT NULL,
     path TEXT NOT NULL CHECK (substr(path, 1, 1) = '/'),
     line INTEGER NOT NULL DEFAULT 0,

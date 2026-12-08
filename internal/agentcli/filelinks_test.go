@@ -2,12 +2,16 @@ package agentcli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/filelink"
 )
 
 func TestOwnerFileLinkRefusesBeforeUploadOrReplays(t *testing.T) {
@@ -45,7 +49,7 @@ func TestOwnerFileLinkRefusesBeforeUploadOrReplays(t *testing.T) {
 			})
 			var out, stderr bytes.Buffer
 			code := Run(t.Context(), []string{"msg", "send", "--to", "owner", "--cid", "synthetic-cid-123", "--attach",
-				"missing-attachment.txt", "[Read](missing.txt:2)"}, strings.NewReader(""), &out, &stderr)
+				"missing-attachment.txt", "[Read][r]\r[r]: missing.txt:2"}, strings.NewReader(""), &out, &stderr)
 			if replay {
 				if code != 0 || !strings.Contains(out.String(), "msg_fixture") || stderr.Len() != 0 {
 					t.Fatal(code, out.String(), stderr.String())
@@ -56,5 +60,47 @@ func TestOwnerFileLinkRefusesBeforeUploadOrReplays(t *testing.T) {
 				t.Fatal(code, out.String(), stderr.String())
 			}
 		})
+	}
+}
+
+func TestLinkedAttachmentCanOutlastPreparationDeadline(t *testing.T) {
+	path := socketFixture(t)
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("note.txt", []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const preparation = 350 * time.Millisecond
+	fakePeer(t, path, func(_ int, decoder *json.Decoder, encoder *json.Encoder) {
+		if !peerHello(decoder, encoder) {
+			return
+		}
+		for _, operation := range []struct{ op, reply string }{
+			{"send.prepare", `{"owner":true}`},
+			{"filelinks.check", `{}`},
+			{"blob.put", `{"blob":"blob_fixture","chunk":1024}`},
+			{"blob.data", `{}`},
+			{"send", `{"msg":"msg_fixture"}`},
+		} {
+			var request agentwire.Request
+			if err := decoder.Decode(&request); err != nil || request.Op != operation.op {
+				t.Errorf("want %s, got %q (%v)", operation.op, request.Op, err)
+				return
+			}
+			if operation.op == "blob.data" {
+				time.Sleep(preparation + 50*time.Millisecond)
+			}
+			if err := encoder.Encode(agentwire.Frame{ID: request.ID, OK: json.RawMessage(operation.reply)}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var sent agentwire.Sent
+	req := agentwire.Send{CID: "synthetic-cid-123", To: "owner", Body: "[note](note.txt)"}
+	err := sendLinkedMessage(ctx, "send", req, []string{"note.txt"}, filelink.Find(req.Body), &sent, preparation)
+	if err != nil || sent.Msg != "msg_fixture" {
+		t.Fatal(sent, err)
 	}
 }
