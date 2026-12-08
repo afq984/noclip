@@ -38,6 +38,7 @@ import (
 type server struct {
 	screenChecks chan coordapi.AgentScreenCheck
 	files        fileCache
+	fileReads    fileReadPool
 	agentSocket  *agentsock.Server
 	debug        bool
 	transcripts  *conv.Resolver
@@ -260,7 +261,9 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			reply(nil, err)
 			return
 		}
-		reply(readFile(request), nil)
+		reply(s.fileReads.read(ctx, func(ctx context.Context) (coordapi.FileContents, error) {
+			return openFile(ctx, request)
+		}), nil)
 		return
 	case "files.delete":
 		var p struct{ Term, Msg string }

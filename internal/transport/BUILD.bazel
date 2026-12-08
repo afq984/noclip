@@ -21,6 +21,7 @@ go_library(
 go_test(
     name = "transport_test",
     srcs = [
+        "call_cancel_test.go",
         "selection_test.go",
         "startup_test.go",
         "stderr_test.go",

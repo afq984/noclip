@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"unicode/utf8"
 
@@ -20,12 +22,28 @@ var errUnknownSizeLimit = errors.New("file with unknown size exceeds the 1 MiB d
 
 type fileReader interface {
 	io.Reader
-	io.ReaderAt
+	io.Seeker
 	Stat() (os.FileInfo, error)
 }
 
-func readFile(request coordapi.FileRead) coordapi.FileContents {
-	out, err := openFile(request)
+const maxFileReads = 4
+
+type fileReadPool struct{ active atomic.Int32 }
+
+// A canceled request keeps its slot until the underlying syscall returns.
+func (p *fileReadPool) read(ctx context.Context, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+	for {
+		active := p.active.Load()
+		if active >= maxFileReads {
+			return coordapi.FileContents{Error: "busy"}
+		}
+		if p.active.CompareAndSwap(active, active+1) {
+			break
+		}
+	}
+	defer p.active.Add(-1)
+
+	out, err := open(ctx)
 	if errors.Is(err, os.ErrNotExist) {
 		out.Error = "gone"
 	} else if errors.Is(err, errUnknownSizeLimit) {
@@ -40,25 +58,48 @@ func readFile(request coordapi.FileRead) coordapi.FileContents {
 	return out
 }
 
-func openFile(request coordapi.FileRead) (coordapi.FileContents, error) {
+type fileContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r fileContextReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.r.Read(buf)
+	if stop := r.ctx.Err(); stop != nil {
+		return n, stop
+	}
+	return n, err
+}
+
+func openFile(ctx context.Context, request coordapi.FileRead) (coordapi.FileContents, error) {
+	if err := ctx.Err(); err != nil {
+		return coordapi.FileContents{}, err
+	}
 	file, info, err := filelink.OpenRegular(request.Path)
 	if err != nil {
 		return coordapi.FileContents{}, err
 	}
 	defer file.Close()
 	if request.Offset != nil {
-		return fileDownload(file, info, *request.Offset)
+		return fileDownload(ctx, file, info, *request.Offset)
 	}
-	return filePreview(file, info, request.Path)
+	return filePreview(ctx, file, info, request.Path)
 }
 
-func fileDownload(file fileReader, info os.FileInfo, offset int64) (coordapi.FileContents, error) {
+func fileDownload(ctx context.Context, file fileReader, info os.FileInfo, offset int64) (coordapi.FileContents, error) {
 	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli()}
 	if offset < 0 || offset > out.Size {
 		return out, errors.New("download offset is outside the file")
 	}
+	reader := fileContextReader{ctx, file}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	if out.Size == 0 {
-		data, err := io.ReadAll(io.LimitReader(file, coordapi.FileUnknownSizeDownloadLimit+1))
+		data, err := io.ReadAll(io.LimitReader(reader, coordapi.FileUnknownSizeDownloadLimit+1))
 		if err != nil {
 			return out, err
 		}
@@ -68,11 +109,20 @@ func fileDownload(file fileReader, info os.FileInfo, offset int64) (coordapi.Fil
 		out.Whole, out.Data, out.Size = true, data, int64(len(data))
 	} else {
 		data := make([]byte, min(int64(coordapi.FileChunkSize), out.Size-offset))
-		n, err := file.ReadAt(data, offset)
-		if err != nil && !errors.Is(err, io.EOF) {
+		if offset != 0 {
+			if _, err := file.Seek(offset, io.SeekStart); err != nil {
+				return out, err
+			}
+		}
+		n, err := io.ReadFull(reader, data)
+		out.EOF = errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+		if err != nil && !out.EOF {
 			return out, err
 		}
 		out.Data = data[:n]
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
 	}
 	before := fileRevision(info)
 	after, err := file.Stat()
@@ -81,6 +131,9 @@ func fileDownload(file fileReader, info os.FileInfo, offset int64) (coordapi.Fil
 	}
 	if before != fileRevision(after) || info.Size() != after.Size() {
 		return out, errors.New("file changed during download")
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err
 	}
 	out.Revision = &before
 	if offset == 0 && out.Size <= coordapi.FilePreviewLimit {
@@ -97,12 +150,15 @@ func fileRevision(info os.FileInfo) coordapi.FileRevision {
 	}
 }
 
-func filePreview(file fileReader, info os.FileInfo, path string) (coordapi.FileContents, error) {
+func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path string) (coordapi.FileContents, error) {
 	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "large"}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	if out.Size > coordapi.FilePreviewLimit {
 		return out, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(file, coordapi.FilePreviewLimit+1))
+	data, err := io.ReadAll(io.LimitReader(fileContextReader{ctx, file}, coordapi.FilePreviewLimit+1))
 	if err != nil {
 		return out, err
 	}
@@ -110,7 +166,14 @@ func filePreview(file fileReader, info os.FileInfo, path string) (coordapi.FileC
 	if err != nil {
 		return out, err
 	}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	out.Size = current.Size()
+	if info.Size() == 0 && out.Size == 0 && len(data) > coordapi.FileUnknownSizeDownloadLimit {
+		out.Kind = "unknown_large"
+		return out, nil
+	}
 	if out.Size == 0 && info.Size() == 0 {
 		out.Size = int64(len(data))
 	}

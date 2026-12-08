@@ -47,10 +47,12 @@ func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *
 	return data
 }
 
-func (x *connection) fileDownloadURL(target fileTarget) string {
-	token := x.s.blobToken("file", target.binding(), x.device, time.Now().Add(fileTicketLife), "")
+func (x *connection) fileDownloadTicket(target fileTarget) (string, int64) {
+	now := time.Now()
+	expires := now.Add(fileTicketLife).Truncate(time.Second)
+	token := x.s.blobToken("file", target.binding(), x.device, expires, "")
 	query := url.Values{"m": {target.Machine}, "path": {target.Path}, "t": {token}}
-	return "/v1/file?" + query.Encode()
+	return "/v1/file?" + query.Encode(), expires.Sub(now).Milliseconds()
 }
 
 func (x *connection) linkedFileTicket(id string, req map[string]json.RawMessage) {
@@ -59,7 +61,8 @@ func (x *connection) linkedFileTicket(id string, req map[string]json.RawMessage)
 		x.err(id, "bad_request")
 		return
 	}
-	x.reply(id, map[string]any{"t": "file.ticket", "download": x.fileDownloadURL(target)}, 0)
+	download, ttl := x.fileDownloadTicket(target)
+	x.reply(id, map[string]any{"t": "file.ticket", "download": download, "downloadTTL": ttl}, 0)
 }
 
 func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
@@ -70,8 +73,8 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 	}
 	data := x.s.readLinkedFile(x.ctx, target, nil)
 	result := map[string]any{"t": "file.content", "file": data}
-	if data.Error == "" {
-		result["download"] = x.fileDownloadURL(target)
+	if data.Error == "" && data.Kind != "unknown_large" {
+		result["download"], result["downloadTTL"] = x.fileDownloadTicket(target)
 	}
 	x.reply(id, result, 0)
 }
@@ -100,6 +103,9 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		case "too_large":
 			http.Error(w, first.Reason, http.StatusRequestEntityTooLarge)
 			return
+		case "busy":
+			http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
+			return
 		case "offline":
 			status = http.StatusServiceUnavailable
 		case "gone":
@@ -108,7 +114,7 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	if first.Whole && (first.Size > coordapi.FileUnknownSizeDownloadLimit || int64(len(first.Data)) != first.Size) {
+	if !validFileChunk(first, first, 0) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
@@ -131,31 +137,39 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	if !imageView {
 		h.Set("Content-Disposition", attachmentDisposition(filepath.Base(target.Path)))
 	}
-	h.Set("Content-Length", strconv.FormatInt(first.Size, 10))
+	// The first read can establish a complete body. After a partial chunk,
+	// st_size is only an upper bound, since virtual files may reach EOF early.
+	if first.Whole || first.EOF || int64(len(first.Data)) == first.Size {
+		h.Set("Content-Length", strconv.Itoa(len(first.Data)))
+	}
 	chunk := first
 	for {
-		expected := min(first.Size-offset, coordapi.FileChunkSize)
-		if first.Whole && offset == 0 {
-			expected = first.Size
-		}
-		if chunk.Error != "" || chunk.Revision == nil || *chunk.Revision != *first.Revision ||
-			chunk.Size != first.Size || int64(len(chunk.Data)) != expected {
-			// A short response with a Content-Length is a failed download.
-			if offset == 0 {
-				h.Del("Content-Length")
-				h.Del("Content-Disposition")
-				w.WriteHeader(http.StatusConflict)
-			}
-			return
-		}
 		n, err := w.Write(chunk.Data)
 		offset += int64(n)
-		if err != nil || n != len(chunk.Data) || offset == first.Size {
+		if err != nil || n != len(chunk.Data) || chunk.EOF || offset == first.Size {
 			return
 		}
 		if err := http.NewResponseController(w).Flush(); err != nil && err != http.ErrNotSupported {
 			return
 		}
 		chunk = s.readLinkedFile(ctx, target, &offset)
+		if !validFileChunk(first, chunk, offset) {
+			// An invalid continuation must abort a chunked HTTP response so it
+			// cannot be mistaken for a successful short read.
+			panic(http.ErrAbortHandler)
+		}
 	}
+}
+
+func validFileChunk(first, chunk coordapi.FileContents, offset int64) bool {
+	if chunk.Error != "" || chunk.Revision == nil || *chunk.Revision != *first.Revision ||
+		chunk.Size != first.Size || chunk.Size < offset {
+		return false
+	}
+	n := int64(len(chunk.Data))
+	if chunk.Whole {
+		return offset == 0 && !chunk.EOF && n == chunk.Size && n <= coordapi.FileUnknownSizeDownloadLimit
+	}
+	expected := min(chunk.Size-offset, coordapi.FileChunkSize)
+	return n == expected || chunk.EOF && n < expected
 }

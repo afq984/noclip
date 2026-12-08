@@ -21,6 +21,7 @@ type FileRevision struct {
 }
 
 type FileContents struct {
+	EOF      bool          `json:"eof,omitempty"`
 	Whole    bool          `json:"whole,omitempty"`
 	Revision *FileRevision `json:"revision,omitempty"`
 	Size     int64         `json:"size"`

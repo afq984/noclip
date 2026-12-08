@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub/hubtest"
@@ -23,10 +25,14 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	const missing = "/fixtures/gone"
 	const virtual = "/fixtures/virtual.txt"
 	const oversizedVirtual = "/fixtures/oversized-virtual.txt"
+	const shortVirtual = "/fixtures/short-virtual.txt"
+	const shortTail = "/fixtures/short-tail.txt"
 	files := map[string][]byte{
-		target:  bytes.Repeat([]byte{0, 255, 55, 192}, 3*coordapi.FileChunkSize/4+7),
-		image:   []byte("\x89PNG\r\n\x1a\n"),
-		virtual: bytes.Repeat([]byte("sample"), coordapi.FileChunkSize),
+		target:       bytes.Repeat([]byte{0, 255, 55, 192}, 3*coordapi.FileChunkSize/4+7),
+		image:        []byte("\x89PNG\r\n\x1a\n"),
+		virtual:      bytes.Repeat([]byte("sample"), coordapi.FileChunkSize),
+		shortVirtual: []byte("sample"),
+		shortTail:    bytes.Repeat([]byte("x"), coordapi.FileChunkSize+6),
 	}
 	var mu sync.Mutex
 	var offsets []int64
@@ -35,7 +41,10 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 		if method != "files.read" || !ok {
 			return errors.New("unexpected coordinator request")
 		}
-		if req.Path == oversizedVirtual && req.Offset != nil {
+		if req.Path == oversizedVirtual {
+			if req.Offset == nil {
+				return hubtest.Put(output, coordapi.FileContents{Kind: "unknown_large"})
+			}
 			return hubtest.Put(output, coordapi.FileContents{Error: "too_large", Reason: "unknown size exceeds the download limit"})
 		}
 		data, exists := files[req.Path]
@@ -62,6 +71,14 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 			} else {
 				out.Data = data[offset:min(int64(len(data)), offset+coordapi.FileChunkSize)]
 			}
+			switch req.Path {
+			case shortVirtual:
+				out.Size = 4096
+				out.EOF = true
+			case shortTail:
+				out.Size = 2 * coordapi.FileChunkSize
+				out.EOF = int64(len(data)) == offset+int64(len(out.Data))
+			}
 		}
 		return hubtest.Put(output, out)
 	}
@@ -70,7 +87,12 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	open := func(id, path string) (coordapi.FileContents, string) {
 		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "fixture/box", "path": path})
 		reply := until(t, c, "file.content")
-		return get[coordapi.FileContents](reply, "file"), get[string](reply, "download")
+		download := get[string](reply, "download")
+		ttl := get[int64](reply, "downloadTTL")
+		if download != "" && (ttl <= 0 || ttl > fileTicketLife.Milliseconds()) {
+			t.Fatalf("unexpected initial download TTL %d", ttl)
+		}
+		return get[coordapi.FileContents](reply, "file"), download
 	}
 	meta, download := open("open", target)
 	if meta.Kind != "binary" || meta.Size != int64(len(files[target])) || download == "" || len(meta.Data) != 0 {
@@ -130,11 +152,32 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	}
 	ticket := func(id, path string) string {
 		send(t, c, map[string]any{"t": "file.ticket", "id": id, "m": "fixture/box", "path": path})
-		return get[string](until(t, c, "file.ticket"), "download")
+		reply := until(t, c, "file.ticket")
+		ttl := get[int64](reply, "downloadTTL")
+		if ttl < (fileTicketLife-time.Second).Milliseconds() || ttl > fileTicketLife.Milliseconds() {
+			t.Fatalf("unexpected renewed download TTL %d", ttl)
+		}
+		return get[string](reply, "download")
 	}
 	whole := request(ticket("virtual", virtual), "")
 	if whole.Code != 200 || !bytes.Equal(whole.Body.Bytes(), files[virtual]) {
 		t.Fatalf("size-zero download: status %d, bytes %d", whole.Code, whole.Body.Len())
+	}
+	for i, path := range []string{shortVirtual, shortTail} {
+		short := request(ticket("short"+strconv.Itoa(i), path), "")
+		if short.Code != 200 || !bytes.Equal(short.Body.Bytes(), files[path]) {
+			t.Fatalf("short download %s: status %d, bytes %d", path, short.Code, short.Body.Len())
+		}
+		wantLength := ""
+		if path == shortVirtual {
+			wantLength = strconv.Itoa(len(files[path]))
+		}
+		if length := short.Header().Get("Content-Length"); length != wantLength {
+			t.Fatalf("short download %s has Content-Length %q, want %q", path, length, wantLength)
+		}
+	}
+	if meta, link := open("oversize-open", oversizedVirtual); meta.Kind != "unknown_large" || meta.Size != 0 || link != "" {
+		t.Fatalf("oversize unknown preview: %+v, download %q", meta, link)
 	}
 	oversize := request(ticket("oversized", oversizedVirtual), "")
 	if oversize.Code != http.StatusRequestEntityTooLarge || !strings.Contains(oversize.Body.String(), "download limit") {

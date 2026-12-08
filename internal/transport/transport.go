@@ -328,8 +328,13 @@ func (c *Client) Call(ctx context.Context, method string, params any, result any
 	if err != nil {
 		return err
 	}
-	defer c.remove(s.ID, nil)
 	f, err := s.Recv(ctx)
+	if err != nil && ctx.Err() != nil {
+		// Open owns cancellation. Removing the stream here could wake its
+		// watcher on done before it sends the remote cancellation.
+		return err
+	}
+	defer c.remove(s.ID, nil)
 	if err != nil {
 		return err
 	}
