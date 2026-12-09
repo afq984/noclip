@@ -261,7 +261,7 @@ func TestManagedDurabilityPaneReuseAndCleanup(t *testing.T) {
 	r := state.New(db)
 	r.Machine(hub.Machine{M: "local", State: "up"})
 	a := hub.Agent{M: "local", Term: "worker", Pane: "w3:p6", Status: "working"}
-	if err := r.Snapshot(ctx, "local", []hub.Agent{a}); err != nil {
+	if err := r.Snapshot(ctx, "local", []hub.Agent{a, {Term: "owner"}}); err != nil {
 		t.Fatal(err)
 	}
 	ref, err := r.Resolve("local", "w3:p6")
@@ -353,6 +353,110 @@ func TestManagedDurabilityPaneReuseAndCleanup(t *testing.T) {
 	}
 }
 
+func TestManageRequiresCurrentAcyclicManager(t *testing.T) {
+	ctx := t.Context()
+	r := state.New(hubtest.Store(t))
+	if err := r.Snapshot(ctx, "local", []hub.Agent{{Term: "a"}, {Term: "b"}, {Term: "c"}, {Term: "d"}}); err != nil {
+		t.Fatal(err)
+	}
+	ref := func(term string) *hub.AgentRef { return &hub.AgentRef{M: "local", Term: term} }
+	manage := func(target string, by *hub.AgentRef, want string) {
+		t.Helper()
+		err := r.Manage(ctx, *ref(target), true, by)
+		if want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
+			t.Errorf("manage %s by %v: got %v, want %q", target, by, err, want)
+		}
+	}
+	manage("a", nil, "manager_required")
+	manage("a", &hub.AgentRef{M: "remote", Term: "b"}, "other_machine")
+	manage("a", ref("a"), "self")
+	manage("a", ref("missing"), "unknown_manager")
+	manage("a", ref("b"), "")
+	manage("b", ref("c"), "")
+	manage("c", ref("a"), "cycle")
+	if err := r.Gone(ctx, "local", "b"); err != nil {
+		t.Fatal(err)
+	}
+	manage("c", ref("a"), "cycle") // A durable link through an absent agent still counts.
+	manage("a", ref("d"), "")
+	got, _, _ := r.Get("local", "a")
+	if got.Managed == nil || got.Managed.By == nil || *got.Managed.By != *ref("d") {
+		t.Fatalf("replacement manager: %+v", got.Managed)
+	}
+	if err := r.Manage(ctx, *ref("a"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = r.Get("local", "a")
+	if got.Managed != nil {
+		t.Fatalf("unmark left management: %+v", got.Managed)
+	}
+}
+
+func TestGoneManagerHandsAgentBack(t *testing.T) {
+	ctx := t.Context()
+	r := state.New(hubtest.Store(t))
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	worker := hub.Agent{M: "local", Term: "worker", Status: "blocked"}
+	manager := hub.Agent{M: "local", Term: "owner"}
+	snapshot := func(agents ...hub.Agent) {
+		t.Helper()
+		if err := r.Snapshot(ctx, "local", agents); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot(worker, manager)
+	if err := r.Manage(ctx, hub.AgentRef{M: worker.M, Term: worker.Term}, true, &hub.AgentRef{M: manager.M, Term: manager.Term}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	check := func(seconds int, away bool) {
+		t.Helper()
+		if err := r.CleanupManaged(ctx, now.Add(time.Duration(seconds)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := r.Get(worker.M, worker.Term)
+		if got.Managed == nil || got.Managed.By == nil || got.Managed.By.Term != manager.Term || got.Managed.Away != away {
+			t.Fatalf("at %ds: managed=%+v, want away=%t with the original manager", seconds, got.Managed, away)
+		}
+	}
+	snapshot(worker)
+	check(0, false)
+	check(59, false)
+	snapshot(worker, manager)
+	check(60, false)
+	snapshot(worker)
+	check(61, false)
+	check(100, false)
+	r.Machine(hub.Machine{M: "local", State: "down"})
+	check(130, false)
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	check(190, false)
+	snapshot(worker)
+	check(200, false)
+	check(259, false)
+	v := r.Catchup("", 0)[0].(state.Snapshot).V
+	check(260, true)
+	deltas := r.Catchup(r.Epoch, v)
+	if len(deltas) != 1 || len(deltas[0].(state.Delta).Upsert) != 1 || !deltas[0].(state.Delta).Upsert[0].Managed.Away {
+		t.Fatalf("handing back the agent did not publish its new mark: %+v", deltas)
+	}
+	snapshot(worker, manager)
+	check(261, false)
+	snapshot(worker)
+	check(262, false)
+	check(322, true)
+	db := r.Store
+	r = state.New(db)
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	if err := r.Observe(ctx, worker); err != nil {
+		t.Fatal(err)
+	}
+	check(500, false) // The hub restarted and has no fresh snapshot.
+	snapshot(worker)
+	check(501, false)
+	check(561, true)
+}
+
 func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	ctx := t.Context()
 	r := state.New(hubtest.Store(t))
@@ -361,7 +465,7 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	a := hub.Agent{M: ref.M, Term: ref.Term, Kind: "claude", Status: "working",
 		Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40},
 		Line2:   json.RawMessage(`{"src":"step","text":"running"}`)}
-	if err := r.Snapshot(ctx, ref.M, []hub.Agent{a}); err != nil {
+	if err := r.Snapshot(ctx, ref.M, []hub.Agent{a, {Term: "owner"}}); err != nil {
 		t.Fatal(err)
 	}
 	r.SetChat(ref.M, ref.Term, hub.ChatView{State: "on"}, 1, nil, "new preview")
@@ -370,7 +474,7 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	if err := r.SetApprovalDefault(ctx, a.Kind, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Manage(ctx, ref, true, nil); err != nil {
+	if err := r.Manage(ctx, ref, true, &hub.AgentRef{M: ref.M, Term: "owner"}); err != nil {
 		t.Fatal(err)
 	}
 	r.Machine(hub.Machine{M: ref.M, State: "down"})
@@ -380,8 +484,14 @@ func TestChatPreviewSurvivesEveryAgentPublish(t *testing.T) {
 	}
 	for _, d := range deltas {
 		up := d.(state.Delta).Upsert
-		if len(up) != 1 || !strings.Contains(string(up[0].Line2), `"src":"chat"`) ||
-			!strings.Contains(string(up[0].Line2), "new preview") {
+		found := false
+		for _, agent := range up {
+			if agent.Term == ref.Term && strings.Contains(string(agent.Line2), `"src":"chat"`) &&
+				strings.Contains(string(agent.Line2), "new preview") {
+				found = true
+			}
+		}
+		if !found {
 			t.Fatalf("chat preview missing from update: %+v", up)
 		}
 	}

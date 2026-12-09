@@ -54,7 +54,6 @@ func TestAgentsCLIOverAdminSocket(t *testing.T) {
 	for _, args := range [][]string{
 		{"agents", "manage", "w3:p6", "--by", "w3:p5", "--machine", "remote"},
 		{"agents", "unmanage", "worker", "--machine=remote"},
-		{"agents", "manage", "--machine", "remote", "worker"},
 	} {
 		request, err := admin.AgentsRequest(args)
 		if err != nil {
@@ -90,7 +89,7 @@ func TestAgentsCLIOverAdminSocket(t *testing.T) {
 	if err != nil || request.Params["machine"] != "local" {
 		t.Fatal(request, err)
 	}
-	for _, args := range [][]string{{"agents", "manage"}, {"agents", "manage", "t", "--machine"}, {"agents", "unmanage", "t", "--by", "owner"}, {"agents", "manage", "a", "b"}} {
+	for _, args := range [][]string{{"agents", "manage"}, {"agents", "manage", "worker"}, {"agents", "manage", "t", "--machine"}, {"agents", "unmanage", "t", "--by", "owner"}, {"agents", "manage", "a", "b"}} {
 		if _, err := admin.AgentsRequest(args); err == nil {
 			t.Fatal("accepted invalid command", args)
 		}

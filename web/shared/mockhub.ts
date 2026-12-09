@@ -1,4 +1,5 @@
 import { chatFixture } from "./mock-chat.ts";
+import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
   Agent,
@@ -7,6 +8,7 @@ import type {
   ClientMessage,
   Frame,
   Diff,
+  ErrorCode,
   HubMessage,
   Page,
   Presence,
@@ -135,6 +137,8 @@ export class MockHub {
   }
   private inputFailureReason: Reason | undefined;
   inputFailure(reason?: Reason) { this.inputFailureReason = reason; }
+  private nextManageFailure?: ErrorCode;
+  failNextManage(code: ErrorCode) { this.nextManageFailure = code; }
   private phase = 0;
   private nextDialog = 0;
   private awaitsWorking = new Map<string, number>();
@@ -842,10 +846,30 @@ export class MockHub {
         break;
       }
       case "agent.manage": {
-        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (!a) { err("not_found"); break; }
-        if (q.managed) a.managed = {}; else delete a.managed;
-        this.delta(a);
+        if (this.nextManageFailure) {
+          err(this.nextManageFailure);
+          delete this.nextManageFailure;
+          break;
+        }
+        if (!q.m || !q.term || typeof q.managed !== "boolean" || !q.managed && "by" in q) {
+          err("bad_request"); break;
+        }
+        const agents = new Map(this.agents.map((agent) => [agentID(agent), agent]));
+        const a = agents.get(agentID(q));
+        if (q.managed) {
+          const by = q.by;
+          if (by == null) { err("manager_required"); break; }
+          if (typeof by.m !== "string" || !by.m || typeof by.term !== "string" || !by.term) {
+            err("bad_request"); break;
+          }
+          if (by.m !== q.m) { err("other_machine"); break; }
+          if (by.term === q.term) { err("self"); break; }
+          const manager = agents.get(agentID(by));
+          if (!manager || manager.stale) { err("unknown_manager"); break; }
+          if (managerChainIncludes(agents, by, q)) { err("cycle"); break; }
+          if (a) a.managed = { by: clone(by) };
+        } else if (a) delete a.managed;
+        if (a) this.delta(a);
         this.emit(c, { t: "ok", re: q.id });
         break;
       }
@@ -1789,6 +1813,7 @@ export interface MockControl {
   append(m: string, key: string, text: string): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
+  failNextManage(code: ErrorCode): void;
   setStatus(m: string, term: string, status: Status): void;
   holdSendRequests(hold: boolean): void;
   patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
@@ -1934,6 +1959,7 @@ export async function createMockTransport(): Promise<Transport> {
     },
     resetPage: (m, key) => hub.resetPage(m, key),
     inputFailure: reason => hub.inputFailure(reason),
+    failNextManage: code => hub.failNextManage(code),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),
     holdSendRequests: hold => hub.holdSendRequests(hold),
     patchAsk: (update, m, term) => hub.patchAsk(update, m, term),

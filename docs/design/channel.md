@@ -24,7 +24,7 @@ machine's coordinator, using one CLI.
   keystrokes; owner text through the existing composer path is unchanged.
 - **D2. Identity comes from the kernel.** The coordinator reads the peer's pid and walks the
   process ancestry to a herdr pane's agent process (§3). No request carries a sender.
-- **D3. Addressing is not authority.** A managed-by link made through the admin socket or CLI only
+- **D3. Addressing is not authority.** A managed-by link made through the Conversation sheet or local admin API only
   makes `--to manager` resolve and lets the two agents message each other. Any authority (answering
   asks or approvals, future keystroke delivery) needs a grant set from a paired device; v1 has none.
 - **D4. Chat with the owner is opt-in.** Agent→owner sends get `chat_off` unless the owner turned

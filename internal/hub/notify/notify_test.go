@@ -158,9 +158,19 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 	if err := n.Subscribe(ctx, device.ID, server.URL+"/push", base64.RawURLEncoding.EncodeToString(pub.PublicKey().Bytes()), base64.RawURLEncoding.EncodeToString(key), ""); err != nil {
 		t.Fatal(err)
 	}
+	st.Machine(hub.Machine{M: "local", State: "up"})
+	owner := hub.AgentRef{M: "local", Term: "owner"}
+	other := hub.AgentRef{M: "local", Term: "other"}
+	if err := st.Snapshot(ctx, "local", []hub.Agent{{Term: owner.Term, Status: "idle"}, {Term: other.Term, Status: "idle"}}); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 5; i++ {
 		term := fmt.Sprint("worker", i)
-		if err := st.Manage(ctx, hub.AgentRef{M: "local", Term: term}, true, nil); err != nil {
+		by := &other
+		if i == 0 {
+			by = &owner
+		}
+		if err := st.Manage(ctx, hub.AgentRef{M: "local", Term: term}, true, by); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.Observe(ctx, hub.Agent{M: "local", Term: term, Status: "blocked", StateSeq: 1}); err != nil {
@@ -175,6 +185,9 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 	}
 	if calls.Load() != 0 || len(n.bursts) != 0 {
 		t.Fatal("managed agents notified", calls.Load(), n.bursts)
+	}
+	if badge, _ := attentionSummary(st.All()); badge != 0 {
+		t.Fatalf("managed agents added %d to the badge", badge)
 	}
 	var count int
 	if err := db.DB.QueryRow("SELECT COUNT(*) FROM notifications").Scan(&count); err != nil || count != 0 {
@@ -205,5 +218,22 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatal("expected only mine summary and push", calls.Load())
+	}
+	if err := st.Gone(ctx, "local", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Gone(ctx, owner.M, owner.Term); err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range []time.Duration{14, 74} {
+		if err := n.Tick(ctx, now.Add(sec*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if badge, _ := attentionSummary(st.All()); badge != 1 {
+		t.Fatalf("worker with an away manager should count toward the badge: %d", badge)
+	}
+	if err := db.DB.QueryRow("SELECT pushed FROM notifications WHERE terminal='worker0' AND kind='needs_you'").Scan(&count); err != nil || count != 1 || calls.Load() != 3 {
+		t.Fatalf("worker with an away manager should push once: %d, calls=%d, err=%v", count, calls.Load(), err)
 	}
 }

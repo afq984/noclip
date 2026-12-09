@@ -56,6 +56,7 @@ type Registry struct {
 	screen                 map[string]*hub.Dialog
 	rawStatus              map[string]string
 	absent                 map[string]time.Time
+	managerAbsent          map[string]time.Time
 	lastMetadata           map[string]time.Time
 	pending                map[string]bool
 	LockLane               func(string, string) func()
@@ -74,7 +75,7 @@ type Registry struct {
 }
 
 func New(s *store.Store) *Registry {
-	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, managerAbsent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
@@ -131,9 +132,11 @@ func (r *Registry) Machine(m hub.Machine) {
 	r.machines[m.M] = m
 	if m.State != "up" {
 		r.ready[m.M] = false
-		for k := range r.absent {
-			if strings.HasPrefix(k, m.M+"\x00") {
-				delete(r.absent, k)
+		for _, clock := range []map[string]time.Time{r.absent, r.managerAbsent} {
+			for k := range clock {
+				if strings.HasPrefix(k, m.M+"\x00") {
+					delete(clock, k)
+				}
 			}
 		}
 	}
@@ -143,6 +146,9 @@ func (r *Registry) Machine(m hub.Machine) {
 			a.Stale = m.State != "up"
 			if a.Stale {
 				a.Chat = nil
+				if a.Managed != nil && a.Managed.Away {
+					a.Managed = &hub.Managed{By: a.Managed.By}
+				}
 			}
 			r.agents[k] = a
 			changed = append(changed, a)
@@ -199,17 +205,17 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	defer r.mu.Unlock()
 	now := time.Now().UnixMilli()
 	delete(r.absent, key(a.M, a.Term))
+	delete(r.managerAbsent, key(a.M, a.Term))
 	a.Managed = nil
 	var bm, bt sql.NullString
 	err := r.Store.DB.QueryRowContext(ctx, "SELECT by_machine,by_terminal FROM managed_agents WHERE machine=? AND terminal=?", a.M, a.Term).Scan(&bm, &bt)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if err == nil {
-		a.Managed = &hub.Managed{}
-		if bm.Valid {
-			a.Managed.By = &hub.AgentRef{M: bm.String, Term: bt.String}
-		}
+	if err == nil && bm.Valid {
+		since, absent := r.managerAbsent[key(bm.String, bt.String)]
+		a.Managed = &hub.Managed{By: &hub.AgentRef{M: bm.String, Term: bt.String},
+			Away: absent && time.UnixMilli(now).Sub(since) >= time.Minute}
 	}
 	old, exists := r.agents[key(a.M, a.Term)]
 	if exists && old.Status == a.Status {
@@ -651,26 +657,45 @@ func (r *Registry) Resolve(m, target string) (hub.AgentRef, error) {
 }
 
 func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, by *hub.AgentRef) error {
-	if ref.M == "" || ref.Term == "" || by != nil && (by.M == "" || by.Term == "") {
+	if ref.M == "" || ref.Term == "" || by != nil && (!managed || by.M == "" || by.Term == "") {
 		return errors.New("bad_request")
-	}
-	if managed && by != nil && ref.M != by.M {
-		return errors.New("other_machine")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var mark *hub.Managed
 	if managed {
-		var bm, bt any
-		if by != nil {
-			copy := *by
-			by = &copy
-			bm, bt = by.M, by.Term
+		if by == nil {
+			return errors.New("manager_required")
 		}
-		if _, err := r.Store.DB.ExecContext(ctx, `INSERT INTO managed_agents(machine,terminal,by_machine,by_terminal,since) VALUES(?,?,?,?,?) ON CONFLICT(machine,terminal) DO UPDATE SET by_machine=excluded.by_machine,by_terminal=excluded.by_terminal,since=excluded.since`, ref.M, ref.Term, bm, bt, time.Now().UnixMilli()); err != nil {
+		manager := *by
+		if ref.M != manager.M {
+			return errors.New("other_machine")
+		}
+		if ref == manager {
+			return errors.New("self")
+		}
+		if a, ok := r.agents[key(manager.M, manager.Term)]; !ok || a.Stale {
+			return errors.New("unknown_manager")
+		}
+		// Follow stored links, including links through agents that are away.
+		// UNION also terminates if a legacy chain already contains a loop.
+		var cycle bool
+		if err := r.Store.DB.QueryRowContext(ctx, `WITH RECURSIVE chain(m,t) AS (
+			SELECT ?,?
+			UNION
+			SELECT a.by_machine,a.by_terminal FROM managed_agents a JOIN chain c
+				ON a.machine=c.m AND a.terminal=c.t WHERE a.by_machine IS NOT NULL
+		) SELECT EXISTS(SELECT 1 FROM chain WHERE m=? AND t=?)`,
+			manager.M, manager.Term, ref.M, ref.Term).Scan(&cycle); err != nil {
 			return err
 		}
-		mark = &hub.Managed{By: by}
+		if cycle {
+			return errors.New("cycle")
+		}
+		if _, err := r.Store.DB.ExecContext(ctx, `INSERT INTO managed_agents(machine,terminal,by_machine,by_terminal,since) VALUES(?,?,?,?,?) ON CONFLICT(machine,terminal) DO UPDATE SET by_machine=excluded.by_machine,by_terminal=excluded.by_terminal,since=excluded.since`, ref.M, ref.Term, manager.M, manager.Term, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		mark = &hub.Managed{By: &manager}
 	} else {
 		if _, err := r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
 			return err
@@ -691,41 +716,59 @@ func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, b
 func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rows, err := r.Store.DB.QueryContext(ctx, "SELECT machine,terminal FROM managed_agents")
+	rows, err := r.Store.DB.QueryContext(ctx, "SELECT machine,terminal,by_machine,by_terminal FROM managed_agents WHERE by_machine IS NOT NULL")
 	if err != nil {
 		return err
 	}
-	var refs []hub.AgentRef
+	type link struct{ worker, manager hub.AgentRef }
+	var links []link
 	for rows.Next() {
-		var ref hub.AgentRef
-		if err = rows.Scan(&ref.M, &ref.Term); err != nil {
+		var pair link
+		if err = rows.Scan(&pair.worker.M, &pair.worker.Term, &pair.manager.M, &pair.manager.Term); err != nil {
 			rows.Close()
 			return err
 		}
-		refs = append(refs, ref)
+		links = append(links, pair)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
-	for _, ref := range refs {
+	absent, managerAbsent := make(map[string]time.Time), make(map[string]time.Time)
+	absentForMinute := func(ref hub.AgentRef, previous, current map[string]time.Time) bool {
 		k := key(ref.M, ref.Term)
 		if _, present := r.agents[k]; present || !r.ready[ref.M] || r.machines[ref.M].State != "up" {
-			delete(r.absent, k)
-			continue
+			return false
 		}
-		since, ok := r.absent[k]
+		since, ok := previous[k]
 		if !ok {
-			r.absent[k] = now
-			continue
+			since = now
 		}
-		if now.Sub(since) >= time.Minute {
-			if _, err = r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", ref.M, ref.Term); err != nil {
+		current[k] = since
+		return now.Sub(since) >= time.Minute
+	}
+	var changed []hub.Agent
+	for _, pair := range links {
+		if absentForMinute(pair.worker, r.absent, absent) {
+			if _, err = r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", pair.worker.M, pair.worker.Term); err != nil {
 				return err
 			}
-			delete(r.absent, k)
+			continue
 		}
+		away := absentForMinute(pair.manager, r.managerAbsent, managerAbsent)
+		k := key(pair.worker.M, pair.worker.Term)
+		if a, ok := r.agents[k]; ok && a.Managed != nil && a.Managed.Away != away {
+			a.Managed = &hub.Managed{By: a.Managed.By, Away: away}
+			changed = append(changed, a)
+		}
+	}
+	r.absent, r.managerAbsent = absent, managerAbsent
+	for _, a := range changed {
+		r.agents[key(a.M, a.Term)] = a
+	}
+	if len(changed) != 0 {
+		r.publish(Delta{Upsert: changed})
 	}
 	return nil
 }

@@ -97,7 +97,7 @@ func Listen(path string, handler Handler) (*Server, error) {
 }
 func safeError(e error) string {
 	switch e.Error() {
-	case "not_found", "bad_request", "unknown command", "headless":
+	case "not_found", "bad_request", "unknown command", "headless", "manager_required", "other_machine", "self", "unknown_manager", "cycle":
 		return e.Error()
 	}
 	return "internal"
@@ -141,7 +141,7 @@ func Call(ctx context.Context, path string, r Request) (json.RawMessage, error) 
 
 // AgentsRequest parses the agents subcommand, including flags after the target.
 func AgentsRequest(args []string) (Request, error) {
-	bad := errors.New("usage: noclip agents manage|unmanage <pane-or-terminal> [--by <pane-or-terminal>] [--machine <m>]")
+	bad := errors.New("usage: noclip agents manage <pane-or-terminal> --by <pane-or-terminal> [--machine <m>] or noclip agents unmanage <pane-or-terminal> [--machine <m>]")
 	if len(args) < 3 || args[0] != "agents" || (args[1] != "manage" && args[1] != "unmanage") {
 		return Request{}, bad
 	}
@@ -171,7 +171,7 @@ func AgentsRequest(args []string) (Request, error) {
 			r.Params["target"] = arg
 		}
 	}
-	if r.Params["target"] == "" {
+	if r.Params["target"] == "" || args[1] == "manage" && r.Params["by"] == "" {
 		return Request{}, bad
 	}
 	return r, nil
@@ -194,6 +194,9 @@ func Agents(ctx context.Context, registry *state.Registry, r Request) (any, erro
 	if target := r.Params["by"]; target != "" {
 		resolved, err := registry.Resolve(m, target)
 		if err != nil {
+			if err.Error() == "not_found" {
+				return nil, errors.New("unknown_manager")
+			}
 			return nil, err
 		}
 		by = &resolved

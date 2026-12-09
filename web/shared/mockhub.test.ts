@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MockHub } from "./mockhub.ts";
 import type { Fixtures } from "./mockhub.ts";
-import type { HubMessage, Send, SendState } from "./protocol.ts";
+import type { AgentRef, ClientMessage, HubMessage, Send, SendState } from "./protocol.ts";
 const read = (name: string): unknown =>
   JSON.parse(
     readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"),
@@ -43,6 +43,30 @@ async function setup(device = "dev_phone", hub = new MockHub(fixtures)) {
 }
 const states = (messages: HubMessage[]) =>
   messages.filter((m): m is SendState => m.t === "send.state");
+
+test("management requires a current same-machine manager and refuses cycles", async () => {
+  const { hub, transport, messages } = await setup();
+  const request = async (term: string, managed: boolean, by?: AgentRef) => {
+    messages.length = 0;
+    transport.send({
+      t: "agent.manage", id: "manage", m: "devbox", term, managed, ...(by && { by }),
+    } as ClientMessage);
+    await flush();
+    const reply = messages.find((message) => "re" in message && message.re === "manage");
+    return reply?.t === "err" ? reply.code : reply?.t;
+  };
+  const devbox = (term: string) => ({ m: "devbox", term });
+  assert.equal(await request("worker", true), "manager_required");
+  assert.equal(await request("worker", false, devbox("permission")), "bad_request");
+  assert.equal(await request("worker", true, { m: "local", term: "claude" }), "other_machine");
+  assert.equal(await request("worker", true, devbox("worker")), "self");
+  assert.equal(await request("worker", true, devbox("missing")), "unknown_manager");
+  assert.equal(await request("codex", true, devbox("worker-working")), "cycle");
+  assert.equal(await request("worker", true, devbox("permission")), "ok");
+  assert.deepEqual(messages.find((m) => m.t === "agents.delta")?.upsert?.[0]?.managed?.by, devbox("permission"));
+  assert.equal(await request("worker", false), "ok");
+  assert.equal(hub.inspect().agents.find((a) => a.term === "worker")?.managed, undefined);
+});
 function text(hub: MockHub, rid = "request-0001", term = "claude"): Send {
   const a = hub.inspect().agents.find((a) => a.term === term)!;
   const p = fixtures.claude.events

@@ -430,25 +430,31 @@ unclear whether the harness received a decision. A possibly answered Ask keeps i
 binding until a fresh live-screen read shows the prompt has cleared or the hub observes
 a different live session.
 
-**Explicit management.** Agents are Mine by default. An optional
-`managed: { by?: { m, term } }` on an Agent marks a quiet managed terminal.
-The hub persists `(machine, terminal_id) → {by?, since}` in `managed_agents`;
-`since` is a Unix millisecond timestamp, kept in the database rather than sent to clients.
-The mark survives pane reuse and hub restarts. No parent is inferred from names.
+**Explicit management.** An Agent carries `managed: { by: { m, term }, away?: true }`
+when the owner has assigned a manager. The hub persists the link and its Unix
+millisecond timestamp in `managed_agents`. Links survive pane reuse and hub restarts.
 
-An authenticated request `{"t":"agent.manage","id":"m1","m":"local","term":"t7","managed":true}`
-sets a mark without `by`; `managed:false` clears it. Success replies with
+An authenticated request
+`{"t":"agent.manage","id":"m1","m":"local","term":"t7","managed":true,"by":{"m":"local","term":"t3"}}`
+assigns or replaces the manager. Send `managed:false` and omit `by` to clear the link. Success replies with
 `{"t":"ok","re":"m1"}` and publishes the changed Agent through `agents.delta`.
+An omitted manager on assignment returns `manager_required`. An unmark with
+`by` returns `bad_request`. Assignment also returns `other_machine`, `self`,
+`unknown_manager`, or `cycle` for a cross-machine, self, absent, or cyclic link.
 The same-user local admin commands are `noclip agents manage <pane-or-terminal>
-[--by <pane-or-terminal>] [--machine <m>]` and `noclip agents unmanage
+--by <pane-or-terminal> [--machine <m>]` and `noclip agents unmanage
 <pane-or-terminal> [--machine <m>]`; machine defaults to `local`. Pane IDs resolve
 from the coordinator snapshot on that machine. Results print the resolved
-`m`, `term`, `managed` boolean, and optional `by`. Terminal IDs can be marked before
-an agent appears. A mark is removed after 60 seconds continuously absent from a
-fresh snapshot on an up machine; disconnects reset the absence clock and preserve marks.
-Managed agents are excluded from attention counts, notification summaries and pushes,
-and Alt+N/↑/↓ navigation. They remain fully interactive when opened; blocked agents
-never escalate automatically.
+`m`, `term`, `managed` boolean, and `by` for an assignment. A worker's terminal
+ID can be assigned before it appears, with a current manager.
+
+The hub removes a link after the worker is continuously absent for 60 seconds
+on an up machine with a fresh snapshot. If the manager is continuously absent
+for that long, the hub derives `managed.away: true` and publishes the change
+through `agents.delta`. Disconnects reset the absence clocks. The worker
+counts as yours while its manager is away and goes quiet when the manager
+returns. Quiet agents stay out of attention counts, non-chat pushes and
+Alt+N/↑/↓ navigation. They remain interactive when opened.
 
 **Agent fields.**
 

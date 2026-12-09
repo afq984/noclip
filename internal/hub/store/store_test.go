@@ -155,7 +155,7 @@ func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 	}
 }
 
-func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
+func TestUpgradeVersionFivePreservesApprovalAndManagementLinks(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	if err := PrivateDir(dir); err != nil {
 		t.Fatal(err)
@@ -184,7 +184,9 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
 		VALUES('phone','Phone',X'00',X'00',1,1);
 		INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
-		VALUES('local','builder','boot',30,40,'phone',1)`); err != nil {
+		VALUES('local','builder','boot',30,40,'phone',1);
+		INSERT INTO managed_agents(machine,terminal,by_machine,by_terminal,since)
+		VALUES('local','worker','local','manager',1),('local','anonymous',NULL,NULL,1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := old.Close(); err != nil {
@@ -196,13 +198,19 @@ func TestUpgradeVersionFivePreservesExactApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var source, digest string
+	var source, digest, value string
 	if err := s.DB.QueryRow("SELECT source,hex(input_sha) FROM asks WHERE id='dialog'").Scan(&source, &digest); err != nil || source != "hook" || digest != "0102" {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
 	}
 	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 11 {
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
 		t.Fatalf("user_version %d: %v", version, err)
+	}
+	if err := s.DB.QueryRow("SELECT terminal || '/' || by_terminal FROM managed_agents").Scan(&value); err != nil || value != "worker/manager" {
+		t.Fatalf("unexpected surviving management link %q: %v", value, err)
+	}
+	if err := s.DB.QueryRow("SELECT count(*) FROM managed_agents").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("unexpected number of management links %d: %v", count, err)
 	}
 	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("chat switch rows %d: %v", count, err)

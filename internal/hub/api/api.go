@@ -407,7 +407,7 @@ func publicError(e error) string {
 	if e == nil {
 		return ""
 	}
-	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required", "approvals_unavailable"} {
+	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required", "approvals_unavailable", "manager_required", "other_machine", "self", "unknown_manager", "cycle"} {
 		if e.Error() == s {
 			return s
 		}
@@ -485,8 +485,13 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			x.err(id, "bad_request")
 			return
 		}
-		if err := x.s.State.Manage(x.ctx, hub.AgentRef{M: m, Term: term}, *managed, nil); err != nil {
-			x.err(id, "internal")
+		var by *hub.AgentRef
+		if raw, ok := req["by"]; ok && (!*managed || json.Unmarshal(raw, &by) != nil) {
+			x.err(id, "bad_request")
+			return
+		}
+		if err := x.s.State.Manage(x.ctx, hub.AgentRef{M: m, Term: term}, *managed, by); err != nil {
+			x.err(id, publicError(err))
 			return
 		}
 		x.reply(id, map[string]any{"t": "ok"}, 0)

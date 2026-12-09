@@ -188,6 +188,19 @@ func (n *Manager) Run(ctx context.Context) {
 		}
 	}
 }
+func attentionSummary(agents []hub.Agent) (int, []string) {
+	badge := 0
+	resolved := []string{}
+	for _, a := range agents {
+		if (a.Status == "blocked" || a.ChatQuestion != nil) && !a.Quiet() {
+			badge++
+		} else if len(resolved) < 20 {
+			resolved = append(resolved, "agent:"+a.M+":"+a.Term)
+		}
+	}
+	return badge, resolved
+}
+
 func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	n.tickMu.Lock()
 	defer n.tickMu.Unlock()
@@ -195,15 +208,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	agents := n.State.All()
-	badge := 0
-	resolved := []string{}
-	for _, a := range agents {
-		if (a.Status == "blocked" || a.ChatQuestion != nil) && a.Managed == nil {
-			badge++
-		} else if len(resolved) < 20 {
-			resolved = append(resolved, "agent:"+a.M+":"+a.Term)
-		}
-	}
+	badge, resolved := attentionSummary(agents)
 	if e := n.summaries(ctx, now, badge); e != nil {
 		return e
 	}
@@ -220,7 +225,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 				return err
 			}
 		}
-		if a.Managed != nil {
+		if a.Quiet() {
 			continue
 		}
 		if a.Status == "blocked" && now.Sub(time.UnixMilli(a.Since)) >= n.NeedsDelay {

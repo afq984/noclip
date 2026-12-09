@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Agent } from "../shared/protocol.ts";
+import { isQuiet } from "../shared/management.ts";
 import { conversationID } from "./model.ts";
 import { statusWords, time } from "./presentation.ts";
 import "./age.ts";
@@ -93,8 +94,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
     else
       this.displayedNeeds = this.displayedNeeds
         .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
-        .filter((a) => !a.managed);
-    const managed = m.agents.filter((a) => a.managed);
+        .filter((a) => !isQuiet(a));
+    const managed = m.agents.filter(isQuiet);
     const working = managed.filter((a) => a.status === "working").length;
     return html`<section
       data-testid="agents-list"
@@ -157,7 +158,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   </button>
                 </h2>
                 <div ?hidden=${!!m.folded[machine.m]}>
-                  ${m.agents.filter((a) => a.m === machine.m && !a.managed).map((a) => this.row(a))}
+                  ${m.agents.filter((a) => a.m === machine.m && !isQuiet(a)).map((a) => this.row(a))}
                 </div>
               </section>`,
           )}

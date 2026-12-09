@@ -351,8 +351,8 @@
       "m": "devbox",
       "managed": {
         "by": {
-          "m": "local",
-          "term": "claude"
+          "m": "devbox",
+          "term": "codex"
         }
       },
       "name": "worker",
@@ -383,8 +383,8 @@
       "m": "devbox",
       "managed": {
         "by": {
-          "m": "local",
-          "term": "claude"
+          "m": "devbox",
+          "term": "worker"
         }
       },
       "name": "worker-working",

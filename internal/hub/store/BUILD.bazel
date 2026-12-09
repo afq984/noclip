@@ -15,6 +15,7 @@ go_library(
         "migrations/0009_chat_conversations.sql",
         "migrations/0010_approval_default_values.sql",
         "migrations/0011_file_links.sql",
+        "migrations/0012_managed_managers.sql",
         "schema.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",

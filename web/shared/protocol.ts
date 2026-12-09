@@ -209,6 +209,7 @@ export interface Machine {
   since?: number;
   error?: string;
 }
+export type AgentRef = { m: string; term: string };
 export interface Agent extends ChatAgent {
   harnessName?: string;
   capabilities?: {
@@ -222,7 +223,7 @@ export interface Agent extends ChatAgent {
     overridden?: boolean;
     processUnavailable?: boolean;
   };
-  managed?: { by?: { m: string; term: string } };
+  managed?: { by?: AgentRef; away?: boolean };
   m: string;
   term: string;
   kind: AgentKind;
@@ -506,6 +507,11 @@ export type ErrorCode =
   | "verification_required"
   | "approvals_unavailable"
   | "approval_process_unavailable"
+  | "manager_required"
+  | "other_machine"
+  | "self"
+  | "unknown_manager"
+  | "cycle"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict";
 export interface Meta {
@@ -539,7 +545,8 @@ export type ClientMessage =
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
-  | { t: "agent.manage"; id: string; m: string; term: string; managed: boolean }
+  | ({ t: "agent.manage"; id: string } & AgentRef &
+      ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
   | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
   | {
       t: "resume";

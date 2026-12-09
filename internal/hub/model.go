@@ -170,8 +170,14 @@ type AgentRef struct {
 	Term string `json:"term"`
 }
 type Managed struct {
-	By *AgentRef `json:"by,omitempty"`
+	By   *AgentRef `json:"by,omitempty"`
+	Away bool      `json:"away,omitempty"`
 }
+
+func (a Agent) Quiet() bool {
+	return a.Managed != nil && !a.Managed.Away
+}
+
 type ChatView struct {
 	State    string `json:"state"`
 	Reason   string `json:"reason,omitempty"`

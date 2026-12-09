@@ -115,15 +115,24 @@ Input notices use `data-testid=input-refusal`, one per agent, Dismiss, transient
 
 ## Explicit managed agents
 
-Agent entries optionally carry `managed: { by?: { m, term } }`; absence means Mine.
-Managed agents appear only in the Managed group, use the existing rows, and stay out
-of Needs you, its counts, the desktop empty-state count and Alt+N/↑/↓ navigation.
-Opening one keeps transcript, Screen, Ask and composer available. Header metadata
-appends ` · managed by {label || name}` when `by` matches a known agent, otherwise
-` · managed`. The header More button opens the Conversation sheet. Its existing
-prompt list is followed by `button.btn.btn-quiet`, Mark as managed or Mark as mine,
-which sends `agent.manage {id,m,term,managed:boolean}` and closes the sheet.
-The server replies `ok` and publishes the mark in the normal agent delta stream;
-the app marks without `by`. Existing touch sizing gives the button a 44 px target.
-The mock includes blocked and working managed agents with `by: {m:"local",term:"claude"}`
-and supports the same request/delta round trip.
+Agent entries optionally carry `managed: { by: { m, term }, away?: true }`.
+A managed agent is quiet while `away` is unset. Quiet agents appear in the
+Managed group and stay out of Needs you, its counts, the desktop empty-state
+count and Alt+N/↑/↓ navigation. Agents with an away manager appear in their
+machine group and count as yours. Their existing manager link returns them to
+the Managed group when the manager comes back.
+
+Opening a managed agent keeps transcript, Screen, Ask and composer available.
+Header metadata appends ` · managed by {label || name}` for a known manager,
+` · managed` when the manager is missing, or ` · manager away` once the hub
+sets `away`.
+
+The Conversation sheet places the 44 px **Managed by** select after the prompt
+list and approval controls. It lists current agents on the same machine by
+label or name in case-insensitive order, excluding the agent and its
+management descendants. A missing current manager stays selected as
+**Not running**. Choosing a manager sends `agent.manage {id,m,term,managed:true,by:{m,term}}`.
+**Nobody (yours)** sends `managed:false` without `by`. The select is disabled
+while offline, stale, or awaiting a reply. On success the sheet closes and
+the changed mark arrives in the agent delta stream. On refusal the sheet
+stays open with the current selection and an inline status message.

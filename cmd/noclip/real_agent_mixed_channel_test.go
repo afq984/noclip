@@ -232,7 +232,6 @@ func mixedHandoff(t *testing.T, mode string) {
 		assertHeadlessChannel(t, f)
 	}
 	launch(f.builder, "builder", embeddedFlags)
-	f.manage(t)
 	planner := channelStub(t, "planner", func(r scenarioRequest, n int) scenarioReply {
 		switch n {
 		case 0:
@@ -249,6 +248,7 @@ func mixedHandoff(t *testing.T, mode string) {
 		return textReply("Planner finished.")
 	})
 	f.launch(t, "planner", planner)
+	f.manage(t)
 	if mode == "interrupt" {
 		f.helper = f.planner.NewPane(t)
 		helper := channelStub(t, "helper", func(r scenarioRequest, n int) scenarioReply {
@@ -407,7 +407,6 @@ func mixedStopCap(t *testing.T) {
 	f.integration(t, "install", "--codex")
 	f.startHub(t, false)
 	launch(f.builder, "builder", embeddedFlags)
-	f.manage(t)
 	planner := channelStub(t, "planner", func(r scenarioRequest, n int) scenarioReply {
 		if n != 0 {
 			return textReply("Planner finished.")
@@ -417,6 +416,7 @@ func mixedStopCap(t *testing.T) {
 		return bashReply("toolu_cap", command)
 	})
 	f.launch(t, "planner", planner)
+	f.manage(t)
 	realPrompt(t, f.planner, "Coordinate the continuation experiment")
 	realPrompt(t, f.builder, "Finish the builder turn using text")
 	waitResult(t, planner, "toolu_cap", "sent msg_")
@@ -479,7 +479,6 @@ func mixedDaemon(t *testing.T) {
 	realPrompt(t, starter, "Start the shared daemon")
 	assertDaemonCommand(t, stub, "starter")
 	launch(f.builder, "builder", "-s workspace-write -a never")
-	f.manage(t)
 	p := f.phone(t)
 	p.until(t, func() bool { return p.agents["local/"+f.builder.Terminal].CodexMode == "daemon" })
 	realPrompt(t, f.builder, "Use the shared daemon from a different pane")
@@ -491,6 +490,7 @@ func mixedDaemon(t *testing.T) {
 		return textReply("Planner finished.")
 	})
 	f.launch(t, "planner", planner)
+	f.manage(t)
 	realPrompt(t, f.planner, "Try the daemon recipient")
 	waitResult(t, planner, "toolu_refuse", "codex_daemon", "send_exit=3")
 	starter.Call(t, "pane.close", map[string]any{"pane_id": starter.Pane}, nil)
@@ -542,7 +542,6 @@ func mixedPromptAim(t *testing.T) {
 	f.integration(t, "install", "--codex")
 	f.startHub(t, false)
 	launch(f.builder, "builder", embeddedFlags)
-	f.manage(t)
 	planner := channelStub(t, "planner", func(r scenarioRequest, n int) scenarioReply {
 		if n == 0 {
 			return bashReply("toolu_queue", f.launcher+" msg send --to builder 'task for the Stop hook'")
@@ -550,6 +549,7 @@ func mixedPromptAim(t *testing.T) {
 		return textReply("Planner finished.")
 	})
 	f.launch(t, "planner", planner)
+	f.manage(t)
 	realPrompt(t, f.builder, prompt)
 	realWait(t, "owner aim prompt reached the gated model request", func() bool {
 		rs := stub.snapshot()
@@ -662,7 +662,6 @@ func mixedConcurrentWaits(t *testing.T) {
 	f := mixedFixture(t)
 	f.helper = f.planner.NewPane(t)
 	f.startHub(t, false)
-	f.managePane(t, f.helper, f.planner)
 	dir := f.planner.Home
 	stub := func(role, other string) *scenarioStub {
 		return channelStub(t, role, func(r scenarioRequest, n int) scenarioReply {
@@ -691,6 +690,7 @@ func mixedConcurrentWaits(t *testing.T) {
 	p, h := stub("planner", "helper"), stub("helper", "planner")
 	f.launch(t, "planner", p)
 	f.launch(t, "helper", h)
+	f.managePane(t, f.helper, f.planner)
 	start := time.Now()
 	realPrompt(t, f.planner, "Send a task and wait")
 	realPrompt(t, f.helper, "Send a task and wait")

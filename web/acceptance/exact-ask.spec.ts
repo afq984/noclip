@@ -189,7 +189,7 @@ test("Antigravity has no Hold approvals switch", async ({ page }) => {
   ).toBeVisible();
   await expect(sheet.getByTestId("hold-switch")).toHaveCount(0);
   await expect(
-    sheet.getByRole("button", { name: "Mark as managed" }),
+    sheet.getByRole("combobox", { name: "Managed by" }),
   ).toBeVisible();
 });
 

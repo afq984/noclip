@@ -667,13 +667,29 @@ func TestScreenDeliversLastChangeAfterViewerInterval(t *testing.T) {
 
 func TestAgentManageRequestPublishesProtocolMark(t *testing.T) {
 	f := newAPI(t)
+	manager := hub.AgentRef{M: "local", Term: "owner"}
+	if err := f.s.State.Observe(t.Context(), hub.Agent{M: manager.M, Term: manager.Term, Status: "idle"}); err != nil {
+		t.Fatal(err)
+	}
 	c := connect(t, f, websocket.CompressionDisabled)
 	send(t, c, map[string]any{"t": "resume", "id": "resume"})
 	for get[string](read(t, c), "t") != "agents.snapshot" {
 	}
+	send(t, c, map[string]any{"t": "agent.manage", "id": "no-manager", "m": "local", "term": "t1", "managed": true})
+	if msg := read(t, c); get[string](msg, "code") != "manager_required" {
+		t.Fatalf("missing manager: %s", msg)
+	}
+	send(t, c, map[string]any{"t": "agent.manage", "id": "unmark-with-manager", "m": "local", "term": "t1", "managed": false, "by": manager})
+	if msg := read(t, c); get[string](msg, "code") != "bad_request" {
+		t.Fatalf("unmark with manager: %s", msg)
+	}
 	for i, managed := range []bool{true, false} {
 		id := fmt.Sprint("manage", i)
-		send(t, c, map[string]any{"t": "agent.manage", "id": id, "m": "local", "term": "t1", "managed": managed})
+		request := map[string]any{"t": "agent.manage", "id": id, "m": "local", "term": "t1", "managed": managed}
+		if managed {
+			request["by"] = manager
+		}
+		send(t, c, request)
 		ack, delta := false, false
 		for !ack || !delta {
 			msg := read(t, c)
@@ -686,7 +702,7 @@ func TestAgentManageRequestPublishesProtocolMark(t *testing.T) {
 			if get[string](msg, "t") == "agents.delta" {
 				agents := get[[]hub.Agent](msg, "upsert")
 				if len(agents) > 0 && agents[0].Term == "t1" {
-					if (agents[0].Managed != nil) != managed || managed && agents[0].Managed.By != nil {
+					if (agents[0].Managed != nil) != managed || managed && (agents[0].Managed.By == nil || *agents[0].Managed.By != manager) {
 						t.Fatal(string(msg["upsert"]))
 					}
 					delta = true

@@ -176,21 +176,29 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		}
 		return string(out)
 	}
-	for _, command := range [][]string{{"agents", "manage", "worker", "--by", "owner"}, {"agents", "unmanage", "worker"}} {
-		var marked struct {
-			M, Term string
-			Managed bool
-			By      *struct{ M, Term string }
+	for _, check := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"agents", "manage", "worker"}, "usage: noclip agents manage"},
+		{[]string{"agents", "manage", "worker", "--by", "owner"}, "unknown_manager"},
+	} {
+		c := exec.Command(binary, check.args...)
+		c.Env = cmd.Env
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), check.want) {
+			t.Fatalf("%v: want %s, got %v %s", check.args, check.want, err, out)
 		}
-		if err := json.Unmarshal([]byte(run(command...)), &marked); err != nil {
-			t.Fatal(err)
-		}
-		if marked.M != "local" || marked.Term != "worker" || marked.Managed != (command[1] == "manage") {
-			t.Fatal(marked)
-		}
-		if marked.Managed && (marked.By == nil || marked.By.Term != "owner") {
-			t.Fatal(marked)
-		}
+	}
+	var mark struct {
+		M, Term string
+		Managed bool
+	}
+	if err := json.Unmarshal([]byte(run("agents", "unmanage", "worker")), &mark); err != nil {
+		t.Fatal(err)
+	}
+	if mark.M != "local" || mark.Term != "worker" || mark.Managed {
+		t.Fatal(mark)
 	}
 	var paired map[string]string
 	if e = json.Unmarshal([]byte(run("pair")), &paired); e != nil || len(paired["code"]) != 8 {

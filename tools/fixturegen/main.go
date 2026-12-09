@@ -203,7 +203,11 @@ func generate(write func(string, any)) {
 			a["ask"] = x
 		}
 		if i >= 7 {
-			a["managed"] = map[string]any{"by": map[string]string{"m": "local", "term": "claude"}}
+			manager := "codex"
+			if term == "worker-working" {
+				manager = "worker"
+			}
+			a["managed"] = hub.Managed{By: &hub.AgentRef{M: m, Term: manager}}
 		}
 		agents = append(agents, a)
 	}
