@@ -392,6 +392,29 @@ func TestManageRequiresCurrentAcyclicManager(t *testing.T) {
 	}
 }
 
+func TestManageRequiresFreshSnapshotAfterReconnect(t *testing.T) {
+	ctx := t.Context()
+	r := state.New(hubtest.Store(t))
+	worker := hub.AgentRef{M: "local", Term: "worker"}
+	manager := hub.AgentRef{M: "local", Term: "owner"}
+	agents := []hub.Agent{{Term: worker.Term}, {Term: manager.Term}}
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	if err := r.Snapshot(ctx, "local", agents); err != nil {
+		t.Fatal(err)
+	}
+	r.Machine(hub.Machine{M: "local", State: "down"})
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	if err := r.Manage(ctx, worker, true, &manager); err == nil || err.Error() != "unknown_manager" {
+		t.Fatalf("cached manager accepted before a fresh snapshot: %v", err)
+	}
+	if err := r.Snapshot(ctx, "local", agents); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Manage(ctx, worker, true, &manager); err != nil {
+		t.Fatalf("fresh manager refused: %v", err)
+	}
+}
+
 func TestGoneManagerHandsAgentBack(t *testing.T) {
 	ctx := t.Context()
 	r := state.New(hubtest.Store(t))
@@ -418,6 +441,9 @@ func TestGoneManagerHandsAgentBack(t *testing.T) {
 		if got.Managed == nil || got.Managed.By == nil || got.Managed.By.Term != manager.Term || got.Managed.Away != away {
 			t.Fatalf("at %ds: managed=%+v, want away=%t with the original manager", seconds, got.Managed, away)
 		}
+		if needsAttention := got.Status == "blocked" && !got.Quiet(); needsAttention != away {
+			t.Fatalf("at %ds: worker attention=%t, want %t", seconds, needsAttention, away)
+		}
 	}
 	snapshot(worker)
 	check(0, false)
@@ -440,11 +466,35 @@ func TestGoneManagerHandsAgentBack(t *testing.T) {
 	if len(deltas) != 1 || len(deltas[0].(state.Delta).Upsert) != 1 || !deltas[0].(state.Delta).Upsert[0].Managed.Away {
 		t.Fatalf("handing back the agent did not publish its new mark: %+v", deltas)
 	}
-	snapshot(worker, manager)
-	check(261, false)
+	v = r.Catchup("", 0)[0].(state.Snapshot).V
+	r.Machine(hub.Machine{M: "local", State: "down"})
+	check(261, true)
+	r.Machine(hub.Machine{M: "local", State: "up"})
+	if err := r.Observe(ctx, manager); err != nil {
+		t.Fatal(err)
+	}
+	check(262, true)
 	snapshot(worker)
-	check(262, false)
-	check(322, true)
+	check(263, true)
+	for _, update := range r.Catchup(r.Epoch, v) {
+		for _, a := range update.(state.Delta).Upsert {
+			if a.Term == worker.Term && (a.Quiet() || a.Status != "blocked") {
+				t.Fatalf("reconnect removed worker from attention: %+v", a)
+			}
+		}
+	}
+	// A temporarily absent worker retains the same link and away state.
+	snapshot()
+	snapshot(worker)
+	check(263, true)
+	snapshot(worker, manager)
+	if err := r.Gone(ctx, "local", manager.Term); err != nil {
+		t.Fatal(err)
+	}
+	check(264, false)
+	snapshot(worker)
+	check(265, false)
+	check(324, true)
 	db := r.Store
 	r = state.New(db)
 	r.Machine(hub.Machine{M: "local", State: "up"})

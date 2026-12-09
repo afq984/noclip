@@ -50,13 +50,18 @@ type Snapshot struct {
 	Machines         []hub.Machine         `json:"machines"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 }
+type managerAbsence struct {
+	since time.Time
+	away  bool
+}
+
 type Registry struct {
 	screenSubject          map[string]*coordapi.ApprovalMatch
 	exact                  map[string]*exactEpisode
 	screen                 map[string]*hub.Dialog
 	rawStatus              map[string]string
 	absent                 map[string]time.Time
-	managerAbsent          map[string]time.Time
+	managerAbsent          map[string]managerAbsence
 	lastMetadata           map[string]time.Time
 	pending                map[string]bool
 	LockLane               func(string, string) func()
@@ -75,7 +80,7 @@ type Registry struct {
 }
 
 func New(s *store.Store) *Registry {
-	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, managerAbsent: map[string]time.Time{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, managerAbsent: map[string]managerAbsence{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
@@ -132,11 +137,14 @@ func (r *Registry) Machine(m hub.Machine) {
 	r.machines[m.M] = m
 	if m.State != "up" {
 		r.ready[m.M] = false
-		for _, clock := range []map[string]time.Time{r.absent, r.managerAbsent} {
-			for k := range clock {
-				if strings.HasPrefix(k, m.M+"\x00") {
-					delete(clock, k)
-				}
+		for k := range r.absent {
+			if strings.HasPrefix(k, m.M+"\x00") {
+				delete(r.absent, k)
+			}
+		}
+		for k, absence := range r.managerAbsent {
+			if !absence.away && strings.HasPrefix(k, m.M+"\x00") {
+				delete(r.managerAbsent, k)
 			}
 		}
 	}
@@ -146,9 +154,6 @@ func (r *Registry) Machine(m hub.Machine) {
 			a.Stale = m.State != "up"
 			if a.Stale {
 				a.Chat = nil
-				if a.Managed != nil && a.Managed.Away {
-					a.Managed = &hub.Managed{By: a.Managed.By}
-				}
 			}
 			r.agents[k] = a
 			changed = append(changed, a)
@@ -205,7 +210,6 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	defer r.mu.Unlock()
 	now := time.Now().UnixMilli()
 	delete(r.absent, key(a.M, a.Term))
-	delete(r.managerAbsent, key(a.M, a.Term))
 	a.Managed = nil
 	var bm, bt sql.NullString
 	err := r.Store.DB.QueryRowContext(ctx, "SELECT by_machine,by_terminal FROM managed_agents WHERE machine=? AND terminal=?", a.M, a.Term).Scan(&bm, &bt)
@@ -213,9 +217,8 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 		return err
 	}
 	if err == nil && bm.Valid {
-		since, absent := r.managerAbsent[key(bm.String, bt.String)]
 		a.Managed = &hub.Managed{By: &hub.AgentRef{M: bm.String, Term: bt.String},
-			Away: absent && time.UnixMilli(now).Sub(since) >= time.Minute}
+			Away: r.managerAbsent[key(bm.String, bt.String)].away}
 	}
 	old, exists := r.agents[key(a.M, a.Term)]
 	if exists && old.Status == a.Status {
@@ -305,7 +308,10 @@ func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	if err != nil {
 		return err
 	}
-	r.agents[key(a.M, a.Term)] = a
+	r.agents[k] = a
+	if r.ready[a.M] && r.machines[a.M].State == "up" {
+		delete(r.managerAbsent, k)
+	}
 	before, _ := json.Marshal(old)
 	after, _ := json.Marshal(a)
 	if string(before) != string(after) {
@@ -452,6 +458,11 @@ func (r *Registry) Snapshot(ctx context.Context, m string, agents []hub.Agent) e
 	}
 	r.mu.Lock()
 	r.ready[m] = true
+	if r.machines[m].State == "up" {
+		for term := range present {
+			delete(r.managerAbsent, key(m, term))
+		}
+	}
 	for c := range r.subs {
 		select {
 		case c <- struct{}{}:
@@ -674,7 +685,7 @@ func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, b
 		if ref == manager {
 			return errors.New("self")
 		}
-		if a, ok := r.agents[key(manager.M, manager.Term)]; !ok || a.Stale {
+		if a, ok := r.agents[key(manager.M, manager.Term)]; !ok || a.Stale || !r.ready[manager.M] {
 			return errors.New("unknown_manager")
 		}
 		// Follow stored links, including links through agents that are away.
@@ -712,7 +723,8 @@ func (r *Registry) Manage(ctx context.Context, ref hub.AgentRef, managed bool, b
 }
 
 // CleanupManaged measures continuous absence only after an up machine's snapshot.
-// A disconnect resets the clock; marks survive downtime and hub restarts.
+// A disconnect resets pending clocks. A manager already away remains away
+// until seen again on an up, ready machine.
 func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -735,28 +747,46 @@ func (r *Registry) CleanupManaged(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	absent, managerAbsent := make(map[string]time.Time), make(map[string]time.Time)
-	absentForMinute := func(ref hub.AgentRef, previous, current map[string]time.Time) bool {
+	absent := make(map[string]time.Time)
+	managerAbsent := make(map[string]managerAbsence)
+	absentForMinute := func(ref hub.AgentRef) bool {
 		k := key(ref.M, ref.Term)
 		if _, present := r.agents[k]; present || !r.ready[ref.M] || r.machines[ref.M].State != "up" {
 			return false
 		}
-		since, ok := previous[k]
+		since, ok := r.absent[k]
 		if !ok {
 			since = now
 		}
-		current[k] = since
+		absent[k] = since
 		return now.Sub(since) >= time.Minute
+	}
+	managerAway := func(ref hub.AgentRef) bool {
+		k := key(ref.M, ref.Term)
+		absence := r.managerAbsent[k]
+		if r.ready[ref.M] && r.machines[ref.M].State == "up" {
+			if _, present := r.agents[k]; present {
+				return false
+			}
+			if absence.since.IsZero() {
+				absence.since = now
+			}
+			absence.away = absence.away || now.Sub(absence.since) >= time.Minute
+		}
+		if !absence.since.IsZero() {
+			managerAbsent[k] = absence
+		}
+		return absence.away
 	}
 	var changed []hub.Agent
 	for _, pair := range links {
-		if absentForMinute(pair.worker, r.absent, absent) {
+		if absentForMinute(pair.worker) {
 			if _, err = r.Store.DB.ExecContext(ctx, "DELETE FROM managed_agents WHERE machine=? AND terminal=?", pair.worker.M, pair.worker.Term); err != nil {
 				return err
 			}
 			continue
 		}
-		away := absentForMinute(pair.manager, r.managerAbsent, managerAbsent)
+		away := managerAway(pair.manager)
 		k := key(pair.worker.M, pair.worker.Term)
 		if a, ok := r.agents[k]; ok && a.Managed != nil && a.Managed.Away != away {
 			a.Managed = &hub.Managed{By: a.Managed.By, Away: away}

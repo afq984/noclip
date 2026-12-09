@@ -439,8 +439,9 @@ An authenticated request
 assigns or replaces the manager. Send `managed:false` and omit `by` to clear the link. Success replies with
 `{"t":"ok","re":"m1"}` and publishes the changed Agent through `agents.delta`.
 An omitted manager on assignment returns `manager_required`. An unmark with
-`by` returns `bad_request`. Assignment also returns `other_machine`, `self`,
-`unknown_manager`, or `cycle` for a cross-machine, self, absent, or cyclic link.
+`by` returns `bad_request`. Cross-machine, self and cyclic links return
+`other_machine`, `self` and `cycle` respectively. A missing manager or one on
+a machine awaiting its first fresh snapshot returns `unknown_manager`.
 The same-user local admin commands are `noclip agents manage <pane-or-terminal>
 --by <pane-or-terminal> [--machine <m>]` and `noclip agents unmanage
 <pane-or-terminal> [--machine <m>]`; machine defaults to `local`. Pane IDs resolve
@@ -451,9 +452,10 @@ ID can be assigned before it appears, with a current manager.
 The hub removes a link after the worker is continuously absent for 60 seconds
 on an up machine with a fresh snapshot. If the manager is continuously absent
 for that long, the hub derives `managed.away: true` and publishes the change
-through `agents.delta`. Disconnects reset the absence clocks. The worker
-counts as yours while its manager is away and goes quiet when the manager
-returns. Quiet agents stay out of attention counts, non-chat pushes and
+through `agents.delta`. Disconnects reset pending absence clocks. The worker
+counts as yours while its manager is away, including during a reconnect.
+It goes quiet when the manager is seen again on an up, ready machine.
+Quiet agents stay out of attention counts, non-chat pushes and
 Alt+N/↑/↓ navigation. They remain interactive when opened.
 
 **Agent fields.**
