@@ -231,23 +231,53 @@ func TestCancelledSocketBindLeavesExistingListener(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "agent.sock")
-	listener, lock, err := listen(t.Context(), path)
+	owner := New(herdrsock.Client{})
+	listener, lock, err := owner.listen(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
 	defer listener.Close()
+	// Leave a socket path in place with the lock available. The cancelled
+	// bind must get past flock before it checks whether it can replace it.
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 	original, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := listen(ctx, path); !errors.Is(err, context.Canceled) {
+	contender := New(herdrsock.Client{})
+	if replacement, replacementLock, err := contender.listen(ctx, path); !errors.Is(err, context.Canceled) {
+		if err == nil {
+			replacement.Close()
+			replacementLock.Close()
+		}
 		t.Fatalf("cancelled bind: %v", err)
 	}
 	if current, err := os.Stat(path); err != nil || !os.SameFile(original, current) {
 		t.Fatalf("original socket was changed: %v", err)
+	}
+}
+
+func TestCloseListenerPreventsBindDuringShutdown(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "agent-stop-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "agent.sock")
+	s := New(herdrsock.Client{})
+	s.CloseListener()
+	listener, lock, err := s.listen(t.Context(), path)
+	if err == nil {
+		listener.Close()
+		lock.Close()
+		t.Fatal("listener started after shutdown")
+	}
+	if !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("bind during shutdown: %v", err)
 	}
 }
 

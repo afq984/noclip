@@ -28,7 +28,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
@@ -113,20 +112,15 @@ func main() {
 }
 
 func (s *server) serveStdio() error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-	stopShutdown := context.AfterFunc(ctx, func() {
-		// Request contexts close the listening socket. Bound shutdown even
-		// if closing the inherited stdin cannot interrupt a blocked read.
-		time.AfterFunc(900*time.Millisecond, func() { os.Exit(1) })
-		_ = os.Stdin.Close()
-	})
-	defer stopShutdown()
-	err := s.serve(ctx, os.Stdin)
-	if ctx.Err() != nil {
-		return nil
-	}
-	return err
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(signals)
+	go func() {
+		<-signals
+		s.agentSocket.CloseListener()
+		os.Exit(0)
+	}()
+	return s.serve(context.Background(), os.Stdin)
 }
 
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }

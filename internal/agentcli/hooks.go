@@ -216,7 +216,7 @@ func hookSocketActivity(started time.Time, reachedHello bool) (recent, socketPre
 	// A cold restart also waits for the agent snapshot. Allow for slower
 	// startup on busy hosts while keeping long outages off this path.
 	const recentWindow = 15 * time.Second
-	oldest, now := started.Add(-recentWindow), time.Now()
+	oldest := started.Add(-recentWindow)
 	for _, path := range agentwire.SocketCandidates() {
 		info, err := os.Lstat(path)
 		isSocket := err == nil && info.Mode()&os.ModeSocket != 0
@@ -227,7 +227,7 @@ func hookSocketActivity(started time.Time, reachedHello bool) (recent, socketPre
 			continue
 		}
 		if dir, err := os.Stat(filepath.Dir(path)); err == nil {
-			if modified := dir.ModTime(); !modified.Before(oldest) && !modified.After(now) {
+			if modified := dir.ModTime(); !modified.Before(oldest) && !modified.After(time.Now()) {
 				return true, socketPresent
 			}
 		}

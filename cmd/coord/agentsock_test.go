@@ -29,7 +29,13 @@ func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
 			}
 			t.Cleanup(func() { os.RemoveAll(dir) })
 			path := filepath.Join(dir, "agent.sock")
-			cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), "--stdio", "--herdr-socket", filepath.Join(dir, "herdr.sock"))
+			herdrPath := filepath.Join(dir, "herdr.sock")
+			herdr, err := net.ListenUnix("unix", &net.UnixAddr{Name: herdrPath, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer herdr.Close()
+			cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), "--stdio", "--herdr-socket", herdrPath)
 			cmd.Env = []string{"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "NOCLIP_AGENT_SOCK=" + path}
 			in, err := cmd.StdinPipe()
 			if err != nil {
@@ -39,9 +45,9 @@ func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
 				in.Close()
 				t.Fatal(err)
 			}
-			exited := make(chan struct{})
+			exited := make(chan error, 1)
 			go func() {
-				_ = cmd.Wait()
+				exited <- cmd.Wait()
 				close(exited)
 			}()
 			t.Cleanup(func() {
@@ -49,7 +55,8 @@ func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
 				<-exited
 				in.Close()
 			})
-			if err := json.NewEncoder(in).Encode(proto.Request{ID: "socket", Method: "agentsock.serve"}); err != nil {
+			requests := json.NewEncoder(in)
+			if err := requests.Encode(proto.Request{ID: "socket", Method: "agentsock.serve"}); err != nil {
 				t.Fatal(err)
 			}
 			testherdr.Wait(t, func() bool {
@@ -60,18 +67,39 @@ func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
 				conn.Close()
 				return true
 			})
+			if err := requests.Encode(proto.Request{ID: "in-flight", Method: "hello"}); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(time.Second)
+			herdr.SetDeadline(deadline)
+			blocked, err := herdr.AcceptUnix()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer blocked.Close()
+			blocked.SetReadDeadline(deadline)
+			var ping proto.Request
+			if err := json.NewDecoder(blocked).Decode(&ping); err != nil || ping.Method != "ping" {
+				t.Fatalf("in-flight herdr request = %v, error = %v", ping, err)
+			}
+
+			start := time.Now()
 			if err := cmd.Process.Signal(sig); err != nil {
 				t.Fatal(err)
 			}
-			// Keep the input writer open, so EOF cannot drive the shutdown.
+			// Leave both stdin and the herdr request open during shutdown.
 			select {
-			case <-exited:
-			case <-time.After(1100 * time.Millisecond):
-				t.Fatal("coordinator did not exit after the signal")
+			case err := <-exited:
+				if err != nil {
+					t.Fatalf("coordinator exit: %v", err)
+				}
+			case <-time.After(100 * time.Millisecond):
+				t.Fatal("coordinator did not exit within 100 ms of the signal")
 			}
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				t.Fatalf("socket survived shutdown: %v", err)
 			}
+			t.Logf("signal to exit and unlink: %s", time.Since(start))
 		})
 	}
 }

@@ -25,6 +25,9 @@ type Server struct {
 	SendPosition func(context.Context, agentwire.Attribution) *agentwire.LastText
 	FindAskCall  FindAskCall
 	client       herdrsock.Identity
+	listenerMu   sync.Mutex
+	listener     *net.UnixListener
+	stopping     bool
 	mu           sync.Mutex
 	next         uint64
 	conns        map[uint64]*peerConn
@@ -57,7 +60,7 @@ func New(client herdrsock.Identity) *Server {
 	return &Server{client: client, conns: make(map[uint64]*peerConn), agents: make(map[string]int), pids: make(map[int]int)}
 }
 
-func listen(ctx context.Context, path string) (*net.UnixListener, *os.File, error) {
+func (s *Server) listen(ctx context.Context, path string) (*net.UnixListener, *os.File, error) {
 	if !filepath.IsAbs(path) || len(path) >= 108 {
 		return nil, nil, errors.New("invalid agent socket path")
 	}
@@ -99,6 +102,14 @@ func listen(ctx context.Context, path string) (*net.UnixListener, *os.File, erro
 			lock.Close()
 		}
 	}()
+	// Serialize binding and publication with process shutdown. Never hold
+	// this mutex while waiting for another coordinator's flock.
+	s.listenerMu.Lock()
+	defer s.listenerMu.Unlock()
+	if s.stopping {
+		err = net.ErrClosed
+		return nil, nil, err
+	}
 	if err = ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -124,15 +135,32 @@ func listen(ctx context.Context, path string) (*net.UnixListener, *os.File, erro
 		listener.Close()
 		return nil, nil, err
 	}
+	s.listener = listener
 	return listener, lock, nil
 }
 
+// CloseListener unlinks the owned listener synchronously and prevents another
+// bind on this server. Its Serve call retains the flock until cleanup.
+func (s *Server) CloseListener() {
+	s.listenerMu.Lock()
+	defer s.listenerMu.Unlock()
+	s.stopping = true
+	if s.listener != nil {
+		s.listener.Close()
+	}
+}
+
 func (s *Server) Serve(ctx context.Context, emit func(any) error) error {
-	listener, lock, err := listen(ctx, agentwire.Socket())
+	listener, lock, err := s.listen(ctx, agentwire.Socket())
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	defer func() {
+		s.listenerMu.Lock()
+		s.listener = nil
+		s.listenerMu.Unlock()
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	var peers sync.WaitGroup
 	defer peers.Wait()
