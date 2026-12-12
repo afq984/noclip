@@ -165,7 +165,7 @@ func TestCoordinatorProfileChild(t *testing.T) {
 		return nil, nil
 	}}
 	s := &server{debug: true, transcripts: &r, client: herdrsock.Client{Socket: os.Getenv("NOCLIP_PERF_SOCKET")}, writer: proto.Writer{Encoder: json.NewEncoder(os.Stdout)}, active: map[string]context.CancelFunc{}}
-	e = s.serve(os.Stdin)
+	e = s.serve(t.Context(), os.Stdin)
 	pprof.StopCPUProfile()
 	f.Close()
 	if e != nil {

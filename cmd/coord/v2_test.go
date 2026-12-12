@@ -29,7 +29,7 @@ func startServer(t *testing.T, s *server) *session {
 	s.active = map[string]context.CancelFunc{}
 	s.screenChecks = make(chan coordapi.AgentScreenCheck, 64)
 	v := &session{enc: json.NewEncoder(w), frames: make(chan proto.Frame, 128), done: make(chan error, 1), write: w, read: r}
-	go func() { v.done <- s.serve(in); out.Close() }()
+	go func() { v.done <- s.serve(t.Context(), in); out.Close() }()
 	go func() {
 		defer close(v.frames)
 		dec := json.NewDecoder(r)

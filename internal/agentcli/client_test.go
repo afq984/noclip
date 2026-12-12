@@ -201,15 +201,20 @@ func TestHookStaleSocketRecoveryAndFastFailure(t *testing.T) {
 	got := <-done
 	server.Close()
 	staleHookSocket(t, path)
-	for _, state := range []string{"stale", "missing"} {
-		if state == "missing" {
+	for _, state := range []string{"fresh stale", "aged stale", "aged missing"} {
+		if state == "aged missing" {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
 		}
-		ageDirectory()
+		limit := 300 * time.Millisecond
+		if state == "fresh stale" {
+			limit = 200 * time.Millisecond
+		} else {
+			ageDirectory()
+		}
 		start := time.Now()
-		if output := runFixtureHook(t.Context(), "claude", "SessionStart"); output != "" || time.Since(start) >= 300*time.Millisecond {
+		if output := runFixtureHook(t.Context(), "claude", "SessionStart"); output != "" || time.Since(start) >= limit {
 			t.Fatalf("%s permanent outage: output=%q elapsed=%v", state, output, time.Since(start))
 		}
 	}
@@ -218,16 +223,59 @@ func TestHookStaleSocketRecoveryAndFastFailure(t *testing.T) {
 	}
 }
 
-func TestHookRecentShutdownFailsOpen(t *testing.T) {
+func TestHookRecentShutdownUsesCallerBudget(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "pane")
 	path := socketFixture(t)
 	staleHookSocket(t, path)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 340*time.Millisecond)
+	defer cancel()
 	start := time.Now()
-	if out := runFixtureHook(t.Context(), "claude", "SessionStart"); out != "" || time.Since(start) >= 300*time.Millisecond {
-		t.Fatalf("recent shutdown: output=%q elapsed=%v", out, time.Since(start))
+	out := runFixtureHook(ctx, "claude", "SessionStart")
+	if elapsed := time.Since(start); out != "" || elapsed < 320*time.Millisecond || elapsed > 450*time.Millisecond {
+		t.Fatalf("recent shutdown: output=%q elapsed=%v", out, elapsed)
+	}
+}
+
+func TestHookRecoversFromSlowRestart(t *testing.T) {
+	for _, tc := range []struct{ kind, event, output string }{
+		{"claude", "SessionStart", "Introduction and pending messages"},
+		{"codex", "Stop", "Pending messages after Stop"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			t.Setenv("HERDR_PANE_ID", "pane")
+			path := socketFixture(t)
+			dir := filepath.Dir(path)
+			recent := time.Now().Add(-5 * time.Second)
+			if err := os.Chtimes(dir, recent, recent); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan string, 1)
+			go func() { done <- runFixtureHook(t.Context(), tc.kind, tc.event) }()
+			time.Sleep(1500 * time.Millisecond)
+			server := fakePeer(t, path, func(_ int, dec *json.Decoder, enc *json.Encoder) {
+				if peerHello(dec, enc) {
+					hookFixtureReply(dec, enc, tc.event, tc.output)
+				}
+			})
+			got := <-done
+			if err := server.Close(); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-time.Minute)
+			if err := os.Chtimes(dir, old, old); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if out := runFixtureHook(t.Context(), tc.kind, tc.event); out != "" || time.Since(start) >= 300*time.Millisecond {
+				t.Fatalf("aged outage: output=%q elapsed=%v", out, time.Since(start))
+			}
+			if got != tc.output+"\n" {
+				t.Fatalf("hook output during restart = %q", got)
+			}
+		})
 	}
 }
 

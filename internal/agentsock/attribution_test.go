@@ -224,6 +224,33 @@ func TestSocketDoesNotReplaceRegularFile(t *testing.T) {
 	}
 }
 
+func TestCancelledSocketBindLeavesExistingListener(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "agent-lock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "agent.sock")
+	listener, lock, err := listen(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	defer listener.Close()
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := listen(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled bind: %v", err)
+	}
+	if current, err := os.Stat(path); err != nil || !os.SameFile(original, current) {
+		t.Fatalf("original socket was changed: %v", err)
+	}
+}
+
 func TestCodexAncestry(t *testing.T) {
 	exe := image{1, 1}
 	tree := map[int]process{

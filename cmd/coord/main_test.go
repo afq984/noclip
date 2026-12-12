@@ -29,7 +29,7 @@ func TestCancelAndEOF(t *testing.T) {
 	read, out := io.Pipe()
 	s := &server{debug: true, client: herdrsock.Client{Socket: dir + "/missing.sock"}, writer: proto.Writer{Encoder: json.NewEncoder(out)}, active: map[string]context.CancelFunc{}, build: "test"}
 	result := make(chan error, 1)
-	go func() { result <- s.serve(in); out.Close() }()
+	go func() { result <- s.serve(t.Context(), in); out.Close() }()
 	t.Cleanup(func() { write.Close(); read.Close(); in.Close(); out.Close() })
 	frames := make(chan proto.Frame, 16)
 	go func() {
@@ -115,7 +115,7 @@ func TestMalformedAndMethodErrors(t *testing.T) {
 	var out bytes.Buffer
 	s := &server{debug: true, client: herdrsock.Client{Socket: dir + "/missing.sock"}, writer: proto.Writer{Encoder: json.NewEncoder(&out)}, active: map[string]context.CancelFunc{}}
 	input := "not-json\n" + `{"id":"method","method":"missing","params":{}}` + "\n"
-	if err = s.serve(strings.NewReader(input)); err != nil {
+	if err = s.serve(t.Context(), strings.NewReader(input)); err != nil {
 		t.Fatal(err)
 	}
 	dec := json.NewDecoder(&out)

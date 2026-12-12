@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
@@ -106,10 +107,28 @@ func main() {
 	s.agentSocket.LastText = s.lastText
 	s.agentSocket.SendPosition = s.sendPosition
 	s.agentSocket.FindAskCall = s.findAskCall
-	if err := s.serve(os.Stdin); err != nil {
+	if err := s.serveStdio(); err != nil {
 		fatal(err)
 	}
 }
+
+func (s *server) serveStdio() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	stopShutdown := context.AfterFunc(ctx, func() {
+		// Request contexts close the listening socket. Bound shutdown even
+		// if closing the inherited stdin cannot interrupt a blocked read.
+		time.AfterFunc(900*time.Millisecond, func() { os.Exit(1) })
+		_ = os.Stdin.Close()
+	})
+	defer stopShutdown()
+	err := s.serve(ctx, os.Stdin)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 func agentBoot() string {
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -122,8 +141,8 @@ func wireError(err error) *proto.Error {
 	}
 	return &proto.Error{Code: "coordinator", Message: err.Error()}
 }
-func (s *server) serve(in io.Reader) error {
-	ctx, cancel := context.WithCancel(context.Background())
+func (s *server) serve(ctx context.Context, in io.Reader) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if s.agentSocket != nil {
 		s.wg.Go(func() { s.files.sweep(ctx) })
@@ -131,6 +150,9 @@ func (s *server) serve(in io.Reader) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 4096), proto.MaxFrame)
 	for scanner.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
 		var req proto.Request
 		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil || req.ID == "" || req.Method == "" {
 			s.writer.Send(proto.Frame{ID: req.ID, Error: &proto.Error{Code: "invalid_request", Message: "expected id, method, params"}})

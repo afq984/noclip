@@ -99,6 +99,9 @@ func listen(ctx context.Context, path string) (*net.UnixListener, *os.File, erro
 			lock.Close()
 		}
 	}()
+	if err = ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	existing, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):

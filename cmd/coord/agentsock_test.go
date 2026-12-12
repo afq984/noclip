@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
@@ -16,6 +19,62 @@ import (
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testherdr"
 )
+
+func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			dir, err := os.MkdirTemp("/tmp", "coord-stop-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			path := filepath.Join(dir, "agent.sock")
+			cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), "--stdio", "--herdr-socket", filepath.Join(dir, "herdr.sock"))
+			cmd.Env = []string{"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "NOCLIP_AGENT_SOCK=" + path}
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				in.Close()
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			go func() {
+				_ = cmd.Wait()
+				close(exited)
+			}()
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				<-exited
+				in.Close()
+			})
+			if err := json.NewEncoder(in).Encode(proto.Request{ID: "socket", Method: "agentsock.serve"}); err != nil {
+				t.Fatal(err)
+			}
+			testherdr.Wait(t, func() bool {
+				conn, err := net.DialTimeout("unix", path, 50*time.Millisecond)
+				if err != nil {
+					return false
+				}
+				conn.Close()
+				return true
+			})
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			// Keep the input writer open, so EOF cannot drive the shutdown.
+			select {
+			case <-exited:
+			case <-time.After(1100 * time.Millisecond):
+				t.Fatal("coordinator did not exit after the signal")
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatalf("socket survived shutdown: %v", err)
+			}
+		})
+	}
+}
 
 func TestAgentSocketPeer(t *testing.T) {
 	path := os.Getenv("NOCLIP_TEST_AGENT_PEER")

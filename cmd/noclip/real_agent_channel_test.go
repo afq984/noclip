@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -967,6 +968,12 @@ func runChannelRefusal(t *testing.T, name string) {
 	f.startHub(t, false)
 	if name == "OfflineFailOpen" {
 		f.stopHub(t, false)
+		// The restart window intentionally allows freshly interrupted hooks
+		// to wait. Model a persistent outage for the fast fail-open check.
+		old := time.Now().Add(-time.Minute)
+		if err := os.Chtimes(filepath.Dir(f.agentSocket), old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p := channelStub(t, "planner", func(r scenarioRequest, n int) scenarioReply {
 		if n == 0 {
