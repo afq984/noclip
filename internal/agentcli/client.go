@@ -164,11 +164,15 @@ func retryable(err error) bool {
 }
 
 func retry(ctx context.Context, wait bool, action func(context.Context) error) error {
+	return retryWhen(ctx, wait, 250*time.Millisecond, retryable, action)
+}
+
+func retryWhen(ctx context.Context, wait bool, delay time.Duration, shouldRetry func(error) bool, action func(context.Context) error) error {
 	deadline := time.Now().Add(30 * time.Second)
 	if d, ok := ctx.Deadline(); ok && (wait || d.Before(deadline)) {
 		deadline = d
 	}
-	for delay := 250 * time.Millisecond; ; delay = min(4*time.Second, delay*2) {
+	for ; ; delay = min(4*time.Second, delay*2) {
 		attempt := ctx
 		var cancel context.CancelFunc
 		if !wait {
@@ -178,7 +182,7 @@ func retry(ctx context.Context, wait bool, action func(context.Context) error) e
 		if cancel != nil {
 			cancel()
 		}
-		if !retryable(err) {
+		if !shouldRetry(err) {
 			return err
 		}
 		pause := min(delay, time.Until(deadline))

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -59,7 +60,11 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		budget = 500 * time.Millisecond
 	case "PermissionRequest":
 		budget = time.Second
-	case "SessionStart", "Stop", "UserPromptSubmit":
+	case "SessionStart":
+		if !wake {
+			budget = 4 * time.Second
+		}
+	case "Stop", "UserPromptSubmit":
 	default:
 		return 0
 	}
@@ -125,12 +130,19 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		t.approve(ctx, hookCtx, hello, agentwire.AskRequest{SessionID: payload.SessionID, TurnID: payload.TurnID, Cwd: payload.Cwd, PermissionMode: payload.PermissionMode, ToolName: payload.ToolName, Raw: payload.ToolInput}, &outcome)
 		return 0
 	}
-	c, err := connectAs(hookCtx, hello, 200*time.Millisecond, nil)
+	var c *client
+	switch event {
+	case "SessionStart", "Stop", "UserPromptSubmit":
+		c, err = connectRestartingHook(hookCtx, hello)
+	default:
+		c, err = connectAs(hookCtx, hello, 200*time.Millisecond, nil)
+	}
 	if err != nil {
 		outcome = hookError(err)
 		return 0
 	}
 	defer c.close()
+	// Once the hook write starts, the hub may have acted even if we lose its reply.
 	var result agentwire.HookResult
 	if err = c.call("hook", agentwire.Hook{Event: event, Input: input}, &result); err != nil {
 		outcome = hookError(err)
@@ -159,6 +171,66 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		}
 	}
 	return 0
+}
+
+func connectRestartingHook(ctx context.Context, hello agentwire.Hello) (*client, error) {
+	const dialTimeout = 200 * time.Millisecond
+	var c *client
+	attempts := 0
+	restarting := false
+	pendingHello := false
+	started := time.Now()
+	err := retryWhen(ctx, true, 75*time.Millisecond, func(err error) bool {
+		var refusal *agentwire.Refusal
+		notReady := errors.As(err, &refusal) &&
+			(refusal.Code == "not_an_agent" || refusal.Code == "hub_unreachable")
+		if !retryable(err) && !notReady {
+			return false
+		}
+		var socketPresent bool
+		if !restarting {
+			restarting, socketPresent = hookSocketActivity(started)
+		}
+		if restarting {
+			// Recent unlinking also happens during a shutdown. Without a
+			// hello from a live coordinator, stop after probes at 75 and 225 ms.
+			pendingHello = pendingHello || notReady
+			return pendingHello || attempts < 3
+		}
+		// SIGTERM can leave a stale socket without changing the directory.
+		// Give it one short recovery probe, including when the state fallback
+		// masked the runtime socket's ECONNREFUSED with ENOENT.
+		return attempts == 1 && (errors.Is(err, syscall.ECONNREFUSED) ||
+			errors.Is(err, syscall.ENOENT) && socketPresent ||
+			errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE))
+	}, func(attempt context.Context) error {
+		if err := attempt.Err(); err != nil {
+			return err
+		}
+		attempts++
+		var err error
+		c, err = connectAs(attempt, hello, dialTimeout, nil)
+		return err
+	})
+	return c, err
+}
+
+func hookSocketActivity(started time.Time) (recent, socketPresent bool) {
+	// Leave time for the initial 650 ms attribution probe in addition to
+	// the socket restart. Use metadata only so sandboxed hooks can check it.
+	const recentWindow = time.Second
+	oldest, now := started.Add(-recentWindow), time.Now()
+	for _, path := range agentwire.SocketCandidates() {
+		if dir, err := os.Stat(filepath.Dir(path)); err == nil {
+			if modified := dir.ModTime(); !modified.Before(oldest) && !modified.After(now) {
+				return true, false
+			}
+		}
+		if s, err := os.Lstat(path); err == nil && s.Mode()&os.ModeSocket != 0 {
+			socketPresent = true
+		}
+	}
+	return false, socketPresent
 }
 
 func decodeAgyHook(event string, data []byte) (agentwire.AgyHookInput, error) {

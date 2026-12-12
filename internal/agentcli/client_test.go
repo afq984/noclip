@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -57,6 +58,201 @@ func peerHello(dec *json.Decoder, enc *json.Encoder) bool {
 	var req agentwire.Request
 	return dec.Decode(&req) == nil && req.Op == "hello" &&
 		enc.Encode(agentwire.Frame{ID: req.ID, OK: json.RawMessage(`{}`)}) == nil
+}
+
+func runFixtureHook(ctx context.Context, kind, event string) string {
+	var out bytes.Buffer
+	Run(ctx, []string{"hook", kind, event}, strings.NewReader(`{"session_id":"session","last_assistant_message":"completed turn"}`), &out, io.Discard)
+	return out.String()
+}
+
+func staleHookSocket(t *testing.T, path string) {
+	t.Helper()
+	socket, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket.SetUnlinkOnClose(false)
+	if err := socket.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hookFixtureReply(dec *json.Decoder, enc *json.Encoder, event, output string) {
+	var req agentwire.Request
+	var hook agentwire.Hook
+	if dec.Decode(&req) != nil || req.Op != "hook" || json.Unmarshal(req.Params, &hook) != nil || hook.Event != event ||
+		(event == "Stop" && hook.Input.LastAssistantMessage != "completed turn") {
+		return
+	}
+	body, _ := json.Marshal(agentwire.HookResult{Stdout: output})
+	_ = enc.Encode(agentwire.Frame{ID: req.ID, OK: body})
+}
+
+func TestHookRetriesAbsentThenRefusedSocket(t *testing.T) {
+	for _, tc := range []struct{ kind, event, output string }{
+		{"claude", "SessionStart", "Introduction and pending messages"},
+		{"codex", "Stop", "Pending messages after Stop"},
+		{"claude", "UserPromptSubmit", "Delivery point recorded"},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			t.Setenv("HERDR_PANE_ID", "pane")
+			path := socketFixture(t)
+			done := make(chan string, 1)
+			go func() { done <- runFixtureHook(t.Context(), tc.kind, tc.event) }()
+			time.Sleep(40 * time.Millisecond)
+			staleHookSocket(t, path)
+			time.Sleep(140 * time.Millisecond)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			fakePeer(t, path, func(_ int, dec *json.Decoder, enc *json.Encoder) {
+				if peerHello(dec, enc) {
+					hookFixtureReply(dec, enc, tc.event, tc.output)
+				}
+			})
+			if got := <-done; got != tc.output+"\n" {
+				t.Fatalf("hook output = %q, want %q", got, tc.output)
+			}
+		})
+	}
+}
+
+func TestHookRetriesOnlyTemporaryHelloRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		followup   bool
+	}{
+		{"not ready", "not_an_agent", true},
+		{"hub starting", "hub_unreachable", true},
+		{"never attributed", "not_an_agent", false},
+		{"sandbox", "sandbox_blocked", false},
+		{"nested", "nested_agent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HERDR_PANE_ID", "pane")
+			var attempts atomic.Int32
+			fakePeer(t, socketFixture(t), func(i int, dec *json.Decoder, enc *json.Encoder) {
+				attempts.Add(1)
+				if i > 0 && tc.followup {
+					if peerHello(dec, enc) {
+						hookFixtureReply(dec, enc, "Stop", "delivered")
+					}
+					return
+				}
+				var req agentwire.Request
+				if dec.Decode(&req) == nil {
+					_ = enc.Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse(tc.code)})
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 265*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			got := runFixtureHook(ctx, "codex", "Stop")
+			count, elapsed := attempts.Load(), time.Since(start)
+			switch {
+			case tc.followup:
+				if got != "delivered\n" || count != 2 {
+					t.Fatalf("output=%q attempts=%d", got, count)
+				}
+			case tc.code == "not_an_agent":
+				if got != "" || count < 2 || elapsed < 240*time.Millisecond || elapsed > 360*time.Millisecond {
+					t.Fatalf("persistent refusal: output=%q attempts=%d elapsed=%v", got, count, elapsed)
+				}
+			default:
+				if got != "" || count != 1 {
+					t.Fatalf("permanent refusal: output=%q attempts=%d", got, count)
+				}
+			}
+		})
+	}
+}
+
+func TestHookStaleSocketRecoveryAndFastFailure(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "pane")
+	root := filepath.Dir(socketFixture(t))
+	t.Setenv("NOCLIP_AGENT_SOCK", "")
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(root, "runtime"))
+	t.Setenv("XDG_STATE_HOME", root)
+	path := agentwire.Socket()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ageDirectory := func() {
+		old := time.Now().Add(-10 * time.Minute)
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleHookSocket(t, path)
+	ageDirectory()
+	done := make(chan string, 1)
+	go func() { done <- runFixtureHook(t.Context(), "claude", "SessionStart") }()
+	time.Sleep(40 * time.Millisecond)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	server := fakePeer(t, path, func(_ int, dec *json.Decoder, enc *json.Encoder) {
+		if peerHello(dec, enc) {
+			hookFixtureReply(dec, enc, "SessionStart", "introduced")
+		}
+	})
+	got := <-done
+	server.Close()
+	staleHookSocket(t, path)
+	for _, state := range []string{"stale", "missing"} {
+		if state == "missing" {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ageDirectory()
+		start := time.Now()
+		if output := runFixtureHook(t.Context(), "claude", "SessionStart"); output != "" || time.Since(start) >= 300*time.Millisecond {
+			t.Fatalf("%s permanent outage: output=%q elapsed=%v", state, output, time.Since(start))
+		}
+	}
+	if got != "introduced\n" {
+		t.Fatalf("stale-socket recovery output = %q", got)
+	}
+}
+
+func TestHookRecentShutdownFailsOpen(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "pane")
+	path := socketFixture(t)
+	staleHookSocket(t, path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if out := runFixtureHook(t.Context(), "claude", "SessionStart"); out != "" || time.Since(start) >= 300*time.Millisecond {
+		t.Fatalf("recent shutdown: output=%q elapsed=%v", out, time.Since(start))
+	}
+}
+
+func TestHookDoesNotResendAfterLostReply(t *testing.T) {
+	t.Setenv("HERDR_PANE_ID", "pane")
+	var writes atomic.Int32
+	fakePeer(t, socketFixture(t), func(i int, dec *json.Decoder, enc *json.Encoder) {
+		if i == 0 {
+			var req agentwire.Request
+			if dec.Decode(&req) == nil {
+				_ = enc.Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("hub_unreachable")})
+			}
+			return
+		}
+		if peerHello(dec, enc) {
+			var req agentwire.Request
+			if dec.Decode(&req) == nil && req.Op == "hook" {
+				writes.Add(1)
+			}
+		}
+		// The client cannot know whether the hub handled the request.
+	})
+	if out := runFixtureHook(t.Context(), "codex", "Stop"); out != "" || writes.Load() != 1 {
+		t.Fatalf("output=%q hook writes=%d, want exactly one write", out, writes.Load())
+	}
 }
 
 type unreadableHookInput struct{}
