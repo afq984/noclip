@@ -306,6 +306,133 @@ func TestFirstEnabledHarnesses(t *testing.T) {
 	}
 }
 
+func TestFirstLiteralHarnesses(t *testing.T) {
+	cases := []struct{ name, path string }{
+		{"claude", firstPath},
+		{"codex", secondPath},
+		{"agy", deepPath},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host, box := homes(t)
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				put(t, filepath.Join(host, path), secret)
+			}
+			var guarded []string
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				if path != tc.path {
+					guarded = append(guarded, filepath.Join(host, path))
+				}
+			}
+			check := guard(t, guarded...)
+			missing, err := First(host, box, []Harness{Harness(tc.name)})
+			must(t, err)
+			check()
+			if len(missing) != 0 {
+				t.Fatal("reported missing logins for disabled harnesses")
+			}
+			checkFile(t, filepath.Join(box, tc.path), secret)
+			entries, err := os.ReadDir(box)
+			must(t, err)
+			if len(entries) != 1 || entries[0].Name() != strings.Split(tc.path, "/")[0] {
+				t.Fatal("copied a disabled harness")
+			}
+		})
+	}
+}
+
+func TestFirstInvalidSelection(t *testing.T) {
+	cases := []struct {
+		name    string
+		enabled []Harness
+		bad     string
+	}{
+		{"unknown old name", []Harness{HarnessClaudeCode, Harness("antigravity")}, "antigravity"},
+		{"unknown", []Harness{HarnessCodex, Harness("nope")}, "nope"},
+		{"duplicate", []Harness{Harness("claude"), Harness("codex"), Harness("claude")}, "claude"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host, box := homes(t)
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				put(t, filepath.Join(host, path), secret)
+			}
+			check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+			_, err := First(host, box, tc.enabled)
+			if err == nil {
+				t.Fatal("invalid selection succeeded")
+			}
+			if !strings.Contains(err.Error(), tc.bad) {
+				t.Fatalf("error %q does not name %q", err, tc.bad)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("secret in error")
+			}
+			check()
+			entries, err := os.ReadDir(box)
+			must(t, err)
+			if len(entries) != 0 {
+				t.Fatal("copied with invalid selection")
+			}
+		})
+	}
+}
+
+func TestFirstEmptySelection(t *testing.T) {
+	host, box := homes(t)
+	for _, path := range []string{firstPath, secondPath, deepPath} {
+		put(t, filepath.Join(host, path), secret)
+	}
+	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+	missing, err := First(host, box, []Harness{})
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins with no harnesses enabled")
+	}
+	entries, err := os.ReadDir(box)
+	must(t, err)
+	if len(entries) != 0 {
+		t.Fatal("copied with no harnesses enabled")
+	}
+}
+
+func TestFirstDisabledDanglingSymlink(t *testing.T) {
+	paths := map[Harness]string{
+		HarnessClaudeCode:  firstPath,
+		HarnessCodex:       secondPath,
+		HarnessAntigravity: deepPath,
+	}
+	for _, disabled := range allHarnesses {
+		t.Run(string(disabled), func(t *testing.T) {
+			host, box := homes(t)
+			var enabled []Harness
+			for _, h := range allHarnesses {
+				if h != disabled {
+					enabled = append(enabled, h)
+					put(t, filepath.Join(host, paths[h]), secret)
+				}
+			}
+			disabledPath := filepath.Join(host, paths[disabled])
+			must(t, os.MkdirAll(filepath.Dir(disabledPath), 0700))
+			must(t, os.Symlink(filepath.Join(t.TempDir(), "nowhere"), disabledPath))
+			missing, err := First(host, box, enabled)
+			must(t, err)
+			if len(missing) != 0 {
+				t.Fatal("reported missing logins for enabled harnesses")
+			}
+			for _, h := range enabled {
+				checkFile(t, filepath.Join(box, paths[h]), secret)
+			}
+			entries, err := os.ReadDir(box)
+			must(t, err)
+			if len(entries) != len(enabled) {
+				t.Fatal("copied a disabled harness")
+			}
+		})
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	for _, kind := range []string{"fifo", "directory", "hardlink", "existing", "existing without source", "public folder", "destination fifo"} {
 		t.Run(kind, func(t *testing.T) {

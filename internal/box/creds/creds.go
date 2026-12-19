@@ -19,12 +19,7 @@ type Harness string
 const (
 	HarnessClaudeCode  Harness = "claude"
 	HarnessCodex       Harness = "codex"
-	HarnessAntigravity Harness = "antigravity"
-
-	// Short aliases for call sites that already name the harness.
-	ClaudeCode  = HarnessClaudeCode
-	Codex       = HarnessCodex
-	Antigravity = HarnessAntigravity
+	HarnessAntigravity Harness = "agy"
 )
 
 type login struct {
@@ -42,23 +37,33 @@ var logins = []login{
 	{HarnessAntigravity, ".gemini/antigravity-cli/antigravity-oauth-token"},
 }
 
-// selectLogins returns the enabled harnesses in canonical order, dropping
-// duplicates and unknown values. An empty list selects nothing.
-func selectLogins(enabled []Harness) []login {
+// selectLogins returns the enabled harnesses in canonical order. An
+// empty list selects nothing. An unknown or duplicate name is an error.
+func selectLogins(enabled []Harness) ([]login, error) {
 	if len(enabled) == 0 {
-		return nil
+		return nil, nil
 	}
-	want := make(map[Harness]bool, len(enabled))
+	known := make(map[Harness]bool, len(logins))
+	for _, l := range logins {
+		known[l.harness] = true
+	}
+	seen := make(map[Harness]bool, len(enabled))
 	for _, h := range enabled {
-		want[h] = true
+		if !known[h] {
+			return nil, fmt.Errorf("unknown harness %q", string(h))
+		}
+		if seen[h] {
+			return nil, fmt.Errorf("duplicate harness %q", string(h))
+		}
+		seen[h] = true
 	}
 	var out []login
 	for _, l := range logins {
-		if want[l.harness] {
+		if seen[l.harness] {
 			out = append(out, l)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func openPath(dir int, path string, flags uint64) (int, error) {
@@ -81,6 +86,10 @@ func openRoot(path string) (int, error) {
 // First populates an existing, private home before the box ever starts.
 // Discard the new home on failure. Once started, use Refresh exclusively.
 func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
+	selected, err := selectLogins(enabled)
+	if err != nil {
+		return nil, err
+	}
 	root, err := openRoot(boxHome)
 	if err != nil {
 		return nil, fmt.Errorf("open box home: %w", err)
@@ -96,7 +105,7 @@ func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
 	if st.Mode&07777 != 0700 {
 		return nil, errors.New("box home must have mode 0700")
 	}
-	return copyLogins(hostHome, enabled, func(path string, src *os.File) error {
+	return copyLogins(hostHome, selected, func(path string, src *os.File) error {
 		if src == nil {
 			// A missing source must leave the new box signed out.
 			fd, err := openPath(root, path, 0)
@@ -144,14 +153,14 @@ func create(dir int, path string, src *os.File) error {
 	return errors.Join(err, dst.Close())
 }
 
-func copyLogins(home string, enabled []Harness, put func(string, *os.File) error) (missing []string, err error) {
+func copyLogins(home string, selected []login, put func(string, *os.File) error) (missing []string, err error) {
 	root, err := openRoot(home)
 	if err != nil {
 		return nil, fmt.Errorf("open host home: %w", err)
 	}
 	defer unix.Close(root)
-	for _, selected := range selectLogins(enabled) {
-		path := selected.path
+	for _, sel := range selected {
+		path := sel.path
 		src, err := source(root, path)
 		if err == nil {
 			if src == nil {

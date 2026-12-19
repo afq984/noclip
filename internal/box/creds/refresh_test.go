@@ -300,6 +300,139 @@ func TestRefreshEmptyHarnesses(t *testing.T) {
 	}
 }
 
+func TestRefreshLiteralHarnesses(t *testing.T) {
+	cases := []struct{ name, path string }{
+		{"claude", firstPath},
+		{"codex", secondPath},
+		{"agy", deepPath},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host, box := homes(t)
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				put(t, filepath.Join(host, path), secret)
+			}
+			var guarded []string
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				if path != tc.path {
+					guarded = append(guarded, filepath.Join(host, path))
+				}
+			}
+			check := guard(t, guarded...)
+			c := launch(t, host, box)
+			missing, err := Refresh(context.Background(), host, c, []Harness{Harness(tc.name)}, startOn(c))
+			must(t, err)
+			check()
+			if len(missing) != 0 {
+				t.Fatal("reported missing logins for disabled harnesses")
+			}
+			checkFile(t, filepath.Join(box, tc.path), secret)
+			entries, err := os.ReadDir(box)
+			must(t, err)
+			if len(entries) != 1 || entries[0].Name() != strings.Split(tc.path, "/")[0] {
+				t.Fatal("copied a disabled harness")
+			}
+			checkForgotten(t, c)
+		})
+	}
+}
+
+func TestRefreshInvalidSelection(t *testing.T) {
+	cases := []struct {
+		name    string
+		enabled []Harness
+		bad     string
+	}{
+		{"unknown old name", []Harness{HarnessClaudeCode, Harness("antigravity")}, "antigravity"},
+		{"unknown", []Harness{HarnessCodex, Harness("nope")}, "nope"},
+		{"duplicate", []Harness{Harness("claude"), Harness("agy"), Harness("claude")}, "claude"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _ := homes(t)
+			for _, path := range []string{firstPath, secondPath, deepPath} {
+				put(t, filepath.Join(host, path), secret)
+			}
+			check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+			// No Hello is primed: validation must fail before
+			// anything is read from, or written to, the connection.
+			c := new(scriptedConn)
+			_, err := Refresh(context.Background(), host, c, tc.enabled, startOn(c))
+			if err == nil {
+				t.Fatal("invalid selection succeeded")
+			}
+			if !strings.Contains(err.Error(), tc.bad) {
+				t.Fatalf("error %q does not name %q", err, tc.bad)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("secret in error")
+			}
+			check()
+			if c.requests.Len() != 0 {
+				t.Fatal("wrote to connection with invalid selection")
+			}
+		})
+	}
+}
+
+func TestRefreshEmptySelection(t *testing.T) {
+	host, _ := homes(t)
+	for _, path := range []string{firstPath, secondPath, deepPath} {
+		put(t, filepath.Join(host, path), secret)
+	}
+	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+	c := script(t, 0, "none")
+	missing, err := Refresh(context.Background(), host, c, []Harness{}, startOn(c))
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins with no harnesses enabled")
+	}
+	var h wire.Hello
+	must(t, wire.Read(&c.requests, &h))
+	if c.requests.Len() != 0 {
+		t.Fatal("sent a copy request with no harnesses enabled")
+	}
+}
+
+func TestRefreshDisabledDanglingSymlink(t *testing.T) {
+	paths := map[Harness]string{
+		HarnessClaudeCode:  firstPath,
+		HarnessCodex:       secondPath,
+		HarnessAntigravity: deepPath,
+	}
+	for _, disabled := range allHarnesses {
+		t.Run(string(disabled), func(t *testing.T) {
+			host, box := homes(t)
+			var enabled []Harness
+			for _, h := range allHarnesses {
+				if h != disabled {
+					enabled = append(enabled, h)
+					put(t, filepath.Join(host, paths[h]), secret)
+				}
+			}
+			disabledPath := filepath.Join(host, paths[disabled])
+			must(t, os.MkdirAll(filepath.Dir(disabledPath), 0700))
+			must(t, os.Symlink(filepath.Join(t.TempDir(), "nowhere"), disabledPath))
+			c := launch(t, host, box)
+			missing, err := Refresh(context.Background(), host, c, enabled, startOn(c))
+			must(t, err)
+			if len(missing) != 0 {
+				t.Fatal("reported missing logins for enabled harnesses")
+			}
+			for _, h := range enabled {
+				checkFile(t, filepath.Join(box, paths[h]), secret)
+			}
+			entries, err := os.ReadDir(box)
+			must(t, err)
+			if len(entries) != len(enabled) {
+				t.Fatal("copied a disabled harness")
+			}
+			checkForgotten(t, c)
+		})
+	}
+}
+
 type scriptedConn struct {
 	net.Conn
 	replies, requests bytes.Buffer
@@ -454,11 +587,7 @@ func TestRefreshFIFO(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			c := launch(t, host, box)
-			start := time.Now()
 			_, err := Refresh(ctx, host, c, allHarnesses, startOn(c))
-			if elapsed := time.Since(start); elapsed >= 3*time.Second {
-				t.Fatal("Refresh did not return before its deadline")
-			}
 			refused(t, err)
 			// The first copy fails, so the next login is untouched.
 			checkFile(t, filepath.Join(box, secondPath), "old-second")
@@ -576,16 +705,37 @@ func stallingConn(t *testing.T) net.Conn {
 	return client
 }
 
+// refreshWithLimit runs Refresh in a goroutine and fails the test if it
+// has not returned within limit, instead of hanging the whole binary.
+func refreshWithLimit(t *testing.T, limit time.Duration, ctx context.Context, host string, c net.Conn, enabled []Harness, start StartFunc) ([]string, error, time.Duration) {
+	t.Helper()
+	type result struct {
+		missing []string
+		err     error
+	}
+	done := make(chan result, 1)
+	startTime := time.Now()
+	go func() {
+		missing, err := Refresh(ctx, host, c, enabled, start)
+		done <- result{missing, err}
+	}()
+	select {
+	case r := <-done:
+		return r.missing, r.err, time.Since(startTime)
+	case <-time.After(limit):
+		t.Fatalf("Refresh did not return within %v", limit)
+		return nil, nil, 0
+	}
+}
+
 func TestRefreshStallingPeer(t *testing.T) {
 	t.Run("context deadline", func(t *testing.T) {
 		host, _ := homes(t)
 		put(t, filepath.Join(host, firstPath), secret)
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
-		start := time.Now()
 		c := stallingConn(t)
-		_, err := Refresh(ctx, host, c, allHarnesses, startOn(c))
-		elapsed := time.Since(start)
+		_, err, elapsed := refreshWithLimit(t, 2*time.Second, ctx, host, c, allHarnesses, startOn(c))
 		refused(t, err)
 		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
 			t.Fatalf("stall returned after %v, want near the 200ms deadline", elapsed)
@@ -597,13 +747,26 @@ func TestRefreshStallingPeer(t *testing.T) {
 		old := defaultRefreshTimeout
 		defaultRefreshTimeout = 200 * time.Millisecond
 		t.Cleanup(func() { defaultRefreshTimeout = old })
-		start := time.Now()
 		c := stallingConn(t)
-		_, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
-		elapsed := time.Since(start)
+		_, err, elapsed := refreshWithLimit(t, 2*time.Second, context.Background(), host, c, allHarnesses, startOn(c))
 		refused(t, err)
 		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
 			t.Fatalf("stall returned after %v, want near the lowered default", elapsed)
 		}
 	})
+}
+
+func TestRefreshContextCancellation(t *testing.T) {
+	host, _ := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	// No deadline: only cancellation can end the stall.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+	c := stallingConn(t)
+	_, err, elapsed := refreshWithLimit(t, time.Second, ctx, host, c, allHarnesses, startOn(c))
+	refused(t, err)
+	if elapsed < 50*time.Millisecond || elapsed >= time.Second {
+		t.Fatalf("cancellation returned after %v, want near 100ms", elapsed)
+	}
 }

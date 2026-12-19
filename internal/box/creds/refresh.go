@@ -37,6 +37,10 @@ type StartFunc func(ctx context.Context, instance string, args []string) (int, e
 // deadline expired or a reply was lost. Earlier copies in the same call
 // may also have succeeded. Refresh never retries automatically.
 func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harness, start StartFunc) ([]string, error) {
+	selected, err := selectLogins(enabled)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, defaultRefreshTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -49,7 +53,7 @@ func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harn
 	if wire.Read(conn, &h) != nil || h.Version != wire.Version || h.Instance == "" || wire.Write(conn, h) != nil {
 		return nil, errors.New("box handshake failed")
 	}
-	return copyLogins(hostHome, enabled, func(path string, src *os.File) error {
+	return copyLogins(hostHome, selected, func(path string, src *os.File) error {
 		if src == nil {
 			return nil
 		}
