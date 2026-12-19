@@ -3,7 +3,9 @@ package launch
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -22,29 +24,44 @@ import (
 func TestMain(m *testing.M) {
 	// Helpers built with the race detector otherwise sleep a second on exit.
 	os.Setenv("GORACE", "atexit_sleep_ms=0")
+	// An inner stage's job, past the descriptor Private passes it.
+	inner := func() string {
+		args, err := Entered(os.Args[2:])
+		if err != nil || len(args) != 1 {
+			fmt.Fprintln(os.Stderr, "launch:", err)
+			os.Exit(1)
+		}
+		return args[0]
+	}
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
 		case "launch-step":
-			// As `noclip box`: the namespace step, then os.Args[2:], the
-			// launcher's inner stage.
-			fmt.Fprintln(os.Stderr, "launch:", Private(os.Args[2:]))
+			// As `noclip box`: the namespace step, then the inner stage
+			// os.Args[2] with its job.
+			fmt.Fprintln(os.Stderr, "launch:", Private(os.Args[2], os.Args[3:]...))
 			os.Exit(1)
 		case "launch-mounts":
 			mountsMain(os.Args[2])
 		case "launch-swap":
-			swapMain(os.Args[2])
+			swapMain(inner())
 		case "launch-outputs":
 			outputsMain(os.Args[2], os.Args[3])
 		case "launch-run":
-			runMain(os.Args[2])
+			runMain(inner())
 		case "launch-hostns":
 			hostMain(os.Args[2])
 		case "launch-hooked":
-			hookedMain(os.Args[2], true)
+			hookedMain(inner(), true)
 		case "launch-hooked-unchecked":
 			hookedMain(os.Args[2], false)
 		case "launch-privatecheck":
 			privateCheckMain()
+		case "launch-save":
+			saveMain(os.Args[2])
+		case "launch-retry":
+			retryMain(inner())
+		case "launch-boxfds":
+			boxFDsMain()
 		}
 	}
 	os.Exit(m.Run())
@@ -350,6 +367,24 @@ func TestPrepareRefuses(t *testing.T) {
 		{"journals in the runtime folder", "inside protected", func(t *testing.T, c *Config) { c.State = c.Runtime + "/state" }},
 		{"homes in the hub's state", "inside protected", func(t *testing.T, c *Config) { c.Data = c.State + "/data" }},
 		{"journals in the configuration", "inside protected", func(t *testing.T, c *Config) { c.State = c.Protected[1] + "/state" }},
+		// /run/noclip is the box's own; no source lies there, by either name.
+		{"homes in /run/noclip", "box folder /run/noclip/data/boxes/b1/home is inside /run/noclip", func(t *testing.T, c *Config) {
+			c.Data = "/run/noclip/data"
+		}},
+		{"journals linked into /run/noclip", "box folder /run/noclip/state/boxes/b1 is inside /run/noclip", func(t *testing.T, c *Config) {
+			mustLink(t, "/run/noclip/state", filepath.Dir(c.Home)+"/state-link")
+			c.State = filepath.Dir(c.Home) + "/state-link"
+		}},
+		// The name as given is refused on its own: it resolves to the
+		// ordinary data folder.
+		{"homes named through /proc", "/boxes/b1/home is inside /proc", func(t *testing.T, c *Config) {
+			f, err := os.Open(c.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.Close() })
+			c.Data = fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+		}},
 		{"a link left in the box's home", "symbolic link at", func(t *testing.T, c *Config) {
 			mustLink(t, "/", c.Data+"/boxes/b1/home/.local")
 		}},
@@ -358,23 +393,93 @@ func TestPrepareRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := layout(t)
 			tc.change(t, &c)
-			folders := []string{c.Data + "/boxes/b1/home", c.State + "/boxes/b1"}
-			var before []bool
-			for _, p := range folders {
-				_, err := os.Lstat(p)
-				before = append(before, err == nil)
-			}
+			before := absent(boxFolders(c))
 			_, err := prepare(c)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Prepare = %v, want an error containing %q", err, tc.want)
 			}
-			// A refused box gets no folders.
-			for i, p := range folders {
-				if _, err := os.Lstat(p); err == nil && !before[i] {
+			// A refused box gets no folders, nor any folder on the way.
+			for _, p := range before {
+				if _, err := os.Lstat(p); err == nil {
 					t.Errorf("Prepare created %s before refusing", p)
 				}
 			}
 		})
+	}
+}
+
+// boxFolders lists each folder on the way to the box's own folders, from
+// their roots.
+func boxFolders(c Config) []string {
+	var paths []string
+	for _, f := range ownFolderList(c, &guard{}) {
+		p := f.root
+		paths = append(paths, p)
+		for _, part := range f.parts {
+			p = filepath.Join(p, part)
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// absent lists the paths that don't exist.
+func absent(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// The box's folders are created where they were checked: a root swapped for
+// a link between the checks and creating them is refused.
+func TestFolderMoved(t *testing.T) {
+	c := layout(t)
+	elsewhere := filepath.Dir(c.Home) + "/elsewhere"
+	_, err := prepareHook(c, func() {
+		if err := os.Rename(c.Data, elsewhere); err == nil {
+			err = os.Symlink(elsewhere, c.Data)
+		}
+	})
+	if want := "box folder " + c.Data + "/boxes/b1/home came out as " + elsewhere + "/boxes/b1/home"; err == nil || err.Error() != want {
+		t.Fatalf("Prepare = %v, want %q", err, want)
+	}
+}
+
+// Prepare returns only the descriptors it names: the one it opened only to
+// check a harness installed below a system folder is closed.
+func TestPrepareCloses(t *testing.T) {
+	c := layout(t)
+	root := filepath.Dir(c.Home)
+	mkfile(t, root+"/system/lib/tool/bin/tool", 0700)
+	mustLink(t, root+"/system/lib/tool/bin/tool", root+"/system/bin/tool")
+	installs["system-tool"] = install{command: root + "/system/bin/tool", under: root + "/system/lib/tool"}
+	t.Cleanup(func() { delete(installs, "system-tool") })
+	c.Harnesses = append(c.Harnesses, "system-tool")
+	open := func() []string {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fds []string
+		for _, e := range entries {
+			fds = append(fds, e.Name())
+		}
+		return fds
+	}
+	before := open()
+	_, fds, err := Prepare(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if after := open(); !slices.Equal(after, before) {
+		t.Errorf("open descriptors %v after Prepare, %v before", after, before)
 	}
 }
 
@@ -483,12 +588,13 @@ type mountsJob struct {
 	Files   []string    // executable files to write after the mounts
 	Binds   [][2]string // source, target
 	Protect []string    // more protected paths
-	Later   [][2]string // binds made after the box's folders are created, before the final checks
+	Renames [][2]string // old, new: renamed once the checks are done, before the box's folders are created
 	Config  Config
 }
 
 // mountsMain runs in its own user and mount namespace: it makes the mounts,
-// then prints what Prepare says, and whether it created the box's folders.
+// then prints what Prepare says, and each folder on the way to the box's
+// folders that it created.
 func mountsMain(arg string) {
 	var job mountsJob
 	if err := json.Unmarshal([]byte(arg), &job); err != nil {
@@ -513,13 +619,14 @@ func mountsMain(arg string) {
 	for _, b := range job.Binds {
 		setup(unix.Mount(b[0], b[1], "", unix.MS_BIND, ""))
 	}
+	before := absent(boxFolders(job.Config))
 	_, err := prepareHook(job.Config, func() {
-		for _, b := range job.Later {
-			setup(unix.Mount(b[0], b[1], "", unix.MS_BIND, ""))
+		for _, r := range job.Renames {
+			setup(os.Rename(r[0], r[1]))
 		}
 	})
 	fmt.Println("prepare:", err)
-	for _, p := range []string{job.Config.Data + "/boxes/b1/home", job.Config.State + "/boxes/b1"} {
+	for _, p := range before {
 		if _, err := os.Lstat(p); err == nil {
 			fmt.Println("created", p)
 		}
@@ -550,73 +657,72 @@ func TestPrepareRefusesMounts(t *testing.T) {
 	etc := etcFolder(t)
 	cases := []struct {
 		name, want string
-		existed    bool // whether the box's folders existed before
 		nbsp       bool // the stand-in host's path has a no-break space
 		job        func(t *testing.T, c Config) mountsJob
 	}{
-		{"none", "prepare: <nil>", false, false, func(*testing.T, Config) mountsJob { return mountsJob{} }},
-		{"a sibling's home bound over the home", "another mount", true, false, func(t *testing.T, c Config) mountsJob {
+		{"none", "prepare: <nil>", false, func(*testing.T, Config) mountsJob { return mountsJob{} }},
+		{"a sibling's home bound over the home", "another mount", false, func(t *testing.T, c Config) mountsJob {
 			mkfile(t, c.Data+"/boxes/b2/home/f", 0600)
 			os.MkdirAll(c.Data+"/boxes/b1/home", 0700)
 			return mountsJob{Binds: [][2]string{{c.Data + "/boxes/b2/home", c.Data + "/boxes/b1/home"}}}
 		}},
-		{"a sibling's journals bound over the journals", "another mount", true, false, func(t *testing.T, c Config) mountsJob {
+		{"a sibling's journals bound over the journals", "another mount", false, func(t *testing.T, c Config) mountsJob {
 			mkfile(t, c.State+"/boxes/b2/out", 0600)
 			os.MkdirAll(c.State+"/boxes/b1", 0700)
 			return mountsJob{Binds: [][2]string{{c.State + "/boxes/b2", c.State + "/boxes/b1"}}}
 		}},
-		{"a same-filesystem bind below the root", "another mount", false, false, func(t *testing.T, c Config) mountsJob {
+		{"a same-filesystem bind below the root", "another mount", false, func(t *testing.T, c Config) mountsJob {
 			os.MkdirAll(c.Data+"/boxes", 0700)
 			os.MkdirAll(c.Data+"/elsewhere", 0700)
 			return mountsJob{Binds: [][2]string{{c.Data + "/elsewhere", c.Data + "/boxes"}}}
 		}},
-		{"the hub's state mounted below a home", "mount beneath it", true, false, func(t *testing.T, c Config) mountsJob {
+		{"the hub's state mounted below a home", "mount beneath it", false, func(t *testing.T, c Config) mountsJob {
 			os.MkdirAll(c.Data+"/boxes/b1/home/x", 0700)
 			return mountsJob{Binds: [][2]string{{c.State, c.Data + "/boxes/b1/home/x"}}}
 		}},
-		{"a mount beneath the programs folder", "mount beneath it", false, false, func(t *testing.T, c Config) mountsJob {
+		{"a mount beneath the programs folder", "mount beneath it", false, func(t *testing.T, c Config) mountsJob {
 			mkfile(t, filepath.Dir(c.Home)+"/other/tool", 0700)
 			os.MkdirAll(c.Programs+"/sub", 0700)
 			return mountsJob{Binds: [][2]string{{filepath.Dir(c.Home) + "/other", c.Programs + "/sub"}}}
 		}},
-		{"a mount beneath a versions folder whose path has a no-break space", "mount beneath it", false, true, func(t *testing.T, c Config) mountsJob {
+		{"a mount beneath a versions folder whose path has a no-break space", "mount beneath it", true, func(t *testing.T, c Config) mountsJob {
 			// A parser that splits on any space would cut the mount point
 			// short, above the versions folder.
 			mkfile(t, filepath.Dir(c.Home)+"/other/tool", 0700)
 			os.MkdirAll(versions(c)+"/sub", 0700)
 			return mountsJob{Binds: [][2]string{{filepath.Dir(c.Home) + "/other", versions(c) + "/sub"}}}
 		}},
-		{"a protected bind under a system folder", "system folder /etc has a mount beneath it at " + etc, false, false, func(t *testing.T, c Config) mountsJob {
+		{"a protected bind under a system folder", "system folder /etc has a mount beneath it at " + etc, false, func(t *testing.T, c Config) mountsJob {
 			return mountsJob{Binds: [][2]string{{c.State, etc}}}
 		}},
-		{"a mount made under a system folder between the checks", "/etc has a mount beneath it at " + etc, true, false, func(t *testing.T, c Config) mountsJob {
-			return mountsJob{Later: [][2]string{{c.State, etc}}}
-		}},
-		{"a versions folder that shows a protected folder", "through its filesystem", false, false, func(t *testing.T, c Config) mountsJob {
+		{"a versions folder that shows a protected folder", "through its filesystem", false, func(t *testing.T, c Config) mountsJob {
 			mkfile(t, filepath.Dir(c.Protected[0])+"/2.0", 0700)
 			return mountsJob{Binds: [][2]string{{filepath.Dir(c.Protected[0]), versions(c)}}}
 		}},
-		{"a versions folder that shows a protected folder's submount", "through its filesystem", false, false, func(t *testing.T, c Config) mountsJob {
+		{"a versions folder that shows a protected folder's submount", "through its filesystem", false, func(t *testing.T, c Config) mountsJob {
 			root := filepath.Dir(c.Home)
 			mkfile(t, root+"/hidden/2.0", 0700)
 			os.MkdirAll(root+"/web/dist", 0700)
 			return mountsJob{Binds: [][2]string{{root + "/hidden", root + "/web/dist"}, {root + "/hidden", versions(c)}},
 				Protect: []string{root + "/web"}}
 		}},
-		{"a versions folder inside a protected filesystem's root", "through its filesystem", false, false, func(t *testing.T, c Config) mountsJob {
+		{"a versions folder inside a protected filesystem's root", "through its filesystem", false, func(t *testing.T, c Config) mountsJob {
 			root := filepath.Dir(c.Home)
 			return mountsJob{Mounts: [][3]string{{"tmpfs", root + "/web", ""}}, Files: []string{root + "/web/sub/2.0"},
 				Binds: [][2]string{{root + "/web/sub", versions(c)}}, Protect: []string{root + "/web"}}
 		}},
-		{"a mount made below the home between the checks", "mount beneath it", true, false, func(t *testing.T, c Config) mountsJob {
-			os.MkdirAll(c.Data+"/boxes/b1/home/x", 0700)
-			return mountsJob{Later: [][2]string{{c.State, c.Data + "/boxes/b1/home/x"}}}
+		// Accepted (council session 011, answer 1): the checks hold when they
+		// are made. No host mount reaches the launcher's own namespace, but
+		// a rename after the checks can still move a mount it copied from
+		// the host, here one below a versions folder, and bubblewrap's
+		// recursive bind brings it along, read-only. Only the user's own
+		// processes and root can do this, as they can change the folder's
+		// contents at any time.
+		{"an existing mount moved below a versions folder after the checks", "prepare: <nil>", false, func(t *testing.T, c Config) mountsJob {
+			root := filepath.Dir(c.Home)
+			return mountsJob{Mounts: [][3]string{{"tmpfs", root + "/x/m", ""}}, Renames: [][2]string{{root + "/x", versions(c) + "/x"}}}
 		}},
-		{"a mount made below the programs folder between the checks", "mount beneath it", true, false, func(t *testing.T, c Config) mountsJob {
-			mkfile(t, filepath.Dir(c.Home)+"/other/tool", 0700)
-			return mountsJob{Later: [][2]string{{filepath.Dir(c.Home) + "/other/tool", c.Programs + "/noclip-box-1"}}}
-		}},
-		{"programs on a kernel interface filesystem", "kernel interface filesystem", false, false, func(t *testing.T, c Config) mountsJob {
+		{"programs on a kernel interface filesystem", "kernel interface filesystem", false, func(t *testing.T, c Config) mountsJob {
 			return mountsJob{Mounts: [][3]string{{"devpts", c.Programs, "newinstance"}}}
 		}},
 	}
@@ -639,9 +745,9 @@ func TestPrepareRefusesMounts(t *testing.T) {
 			if err != nil || !strings.Contains(string(out), tc.want) {
 				t.Fatalf("got %v %q, want %q", err, out, tc.want)
 			}
-			// A refused box gets no folders.
-			if tc.name != "none" && !tc.existed && strings.Contains(string(out), "created") {
-				t.Errorf("Prepare created a box folder before refusing: %q", out)
+			// A refused box gets no folders, nor any folder on the way.
+			if tc.want != "prepare: <nil>" && strings.Contains(string(out), "created") {
+				t.Errorf("Prepare created a folder before refusing: %q", out)
 			}
 		})
 	}
@@ -720,6 +826,140 @@ func TestListen(t *testing.T) {
 	}
 	if _, err := Listen(long, "b1"); err == nil || !strings.Contains(err.Error(), "is too long") {
 		t.Errorf("Listen with a socket path past the limit = %v", err)
+	}
+	if _, err := os.Lstat(long + "/noclip"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Listen with a socket path past the limit created %s/noclip: %v", long, err)
+	}
+}
+
+// A launch whose socket path is too long is refused before any folder is
+// created.
+func TestLongSocketPath(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "nbs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	c := layoutAt(t, root)
+	c.Runtime = root + "/" + strings.Repeat("x", 100)
+	os.Mkdir(c.Runtime, 0700)
+	before := absent(append(boxFolders(c), c.Runtime+"/noclip"))
+	b, _ := json.Marshal(runJob{Config: c})
+	out, err := exec.Command(os.Args[0], "launch-step", "launch-run", string(b)).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "is too long") {
+		t.Fatalf("launch with a long socket path: %v %q", err, out)
+	}
+	for _, p := range before {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("the refused launch created %s", p)
+		}
+	}
+}
+
+// saveMain, given "restore", saves its output and error, then puts them
+// back for a failed launch with the descriptor limit at 2, so the copy can't
+// go back on 2, and reports what restoreOutputs said. Otherwise it leaves
+// room for one more descriptor from 4, then saves its output and error, and
+// reports what saveOutputs said and whether that descriptor is free again.
+func saveMain(mode string) {
+	var lim unix.Rlimit
+	unix.Getrlimit(unix.RLIMIT_NOFILE, &lim)
+	if mode == "restore" {
+		saved, err := saveOutputs()
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		low, failed := lim, errors.New("the launch failed")
+		low.Cur = 2
+		unix.Setrlimit(unix.RLIMIT_NOFILE, &low)
+		err = restoreOutputs(saved, failed)
+		unix.Setrlimit(unix.RLIMIT_NOFILE, &lim)
+		fmt.Printf("%v %v: %v\n", errors.Is(err, failed), errors.Is(err, unix.EBADF), strings.ReplaceAll(err.Error(), "\n", " | "))
+		os.Exit(0)
+	}
+	free, err := unix.FcntlInt(1, unix.F_DUPFD_CLOEXEC, 4)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	unix.Close(free)
+	lim.Cur = uint64(free + 1)
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &lim); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	saved, err := saveOutputs()
+	_, open := unix.FcntlInt(uintptr(free), unix.F_GETFD, 0)
+	fmt.Printf("saved %v: %v; descriptor %d free: %v\n", saved, err, free, open != nil)
+	os.Exit(0)
+}
+
+// When the caller's output and error can't both be saved, the launch says
+// so before replacing either, and keeps no partial copy. A copy that can't
+// be put back is reported with the launch's own error.
+func TestSaveOutputs(t *testing.T) {
+	out, err := exec.Command(os.Args[0], "launch-save", "-").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "saved []: can't keep descriptor 2 to report errors on: too many open files;") ||
+		!strings.HasSuffix(string(out), "free: true\n") {
+		t.Errorf("saving with room for one copy: %v %q", err, out)
+	}
+	out, err = exec.Command(os.Args[0], "launch-save", "restore").CombinedOutput()
+	if want := "true true: the launch failed | can't put back descriptor 2: bad file descriptor\n"; err != nil || string(out) != want {
+		t.Errorf("putting back with the limit at 2: %v %q, want %q", err, out, want)
+	}
+}
+
+// retryMain is a launcher's inner stage that fails once it listens: its hook
+// sets the descriptor limit so that the lock and the listener fit, which
+// leaves room for one copy of its output and error, not two. Once run fails,
+// it restores the limit, reports what descriptor 3 is, and listens again.
+func retryMain(arg string) {
+	var job runJob
+	if err := json.Unmarshal([]byte(arg), &job); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	var lim unix.Rlimit
+	unix.Getrlimit(unix.RLIMIT_NOFILE, &lim)
+	err := run(job.Config, options{peer: job.Journal, checked: func() {
+		// The two lowest free descriptors.
+		a, _ := unix.Dup(0)
+		b, _ := unix.Dup(0)
+		unix.Close(a)
+		unix.Close(b)
+		low := lim
+		low.Cur = uint64(b + 1)
+		unix.Setrlimit(unix.RLIMIT_NOFILE, &low)
+	}})
+	unix.Setrlimit(unix.RLIMIT_NOFILE, &lim)
+	fmt.Fprintln(os.Stderr, "launch:", err)
+	_, err = unix.Getsockname(3)
+	fmt.Fprintln(os.Stderr, "descriptor 3:", err)
+	_, err = Listen(job.Config.Runtime, job.Config.ID)
+	fmt.Fprintln(os.Stderr, "listening again:", err)
+	os.Exit(1)
+}
+
+// A launch that fails once it listens stops listening: it says why on the
+// caller's own error output, and a second launch can listen.
+func TestFailedLaunchStopsListening(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "nbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	c := layoutAt(t, root)
+	os.Mkdir(c.Runtime, 0700)
+	b, _ := json.Marshal(runJob{Config: c})
+	cmd := exec.Command(os.Args[0], "launch-step", "launch-retry", string(b))
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	cmd.Run()
+	want := "launch: can't keep descriptor 2 to report errors on: too many open files\n" +
+		"descriptor 3: bad file descriptor\nlistening again: <nil>\n"
+	if stderr.String() != want {
+		t.Errorf("after a launch that failed once it listened: %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -996,6 +1236,7 @@ func TestReplacedAfterCheck(t *testing.T) {
 type runJob struct {
 	Config  Config
 	Journal string // journald's stand-in
+	Close   []int  // standard descriptors to close first
 }
 
 // runMain is a launcher's inner stage: it says whether descriptor 3 is free
@@ -1011,6 +1252,9 @@ func runMain(arg string) {
 		fmt.Println("fd3 free")
 	} else {
 		fmt.Println("fd3 open")
+	}
+	for _, fd := range job.Close {
+		unix.Close(fd)
 	}
 	err := run(job.Config, options{peer: job.Journal})
 	fmt.Fprintln(os.Stderr, "launch:", err)
@@ -1037,13 +1281,43 @@ func journalStandIn(t *testing.T, path string) (net.Listener, *os.File, string, 
 	return ln, stream, fmt.Sprintf("JOURNAL_STREAM=%d:%d", st.Dev, st.Ino), st.Ino
 }
 
+// boxFDsMain is the box process: it reports its descriptors 0 to 3, and
+// whether 3 is a listening socket and its name.
+func boxFDsMain() {
+	for fd := range 4 {
+		link, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+		if err != nil {
+			link = "none"
+		}
+		fmt.Println(link)
+	}
+	listening, err := unix.GetsockoptInt(3, unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
+	sa, err2 := unix.Getsockname(3)
+	name := ""
+	if a, ok := sa.(*unix.SockaddrUnix); ok {
+		name = a.Name
+	}
+	fmt.Println("listening", listening, err, name, err2)
+	os.Exit(0)
+}
+
 // The whole handoff, with descriptor 3 free when the launcher starts (the Go
-// runtime closes its cgroup file under containermaxprocs=0) and with it
-// taken by an inherited file: the box process holds the journal on 1, null
-// on 2 and the listener, nothing else, on 3.
+// runtime closes its cgroup file under containermaxprocs=0), with it taken by
+// an inherited file, and with standard descriptors closed: the box process
+// holds null on 0 and 2, the journal on 1, and the box's listening socket,
+// nothing else, on 3.
 func TestHandoff(t *testing.T) {
-	for _, free := range []bool{true, false} {
-		t.Run(map[bool]string{true: "fd3 free", false: "fd3 open"}[free], func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		open3 bool  // descriptor 3 is an inherited file
+		close []int // standard descriptors the launcher closes first
+	}{
+		{"fd3 free", false, nil},
+		{"fd3 open", true, nil},
+		{"input closed", false, []int{0}},
+		{"input and error closed", true, []int{0, 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root, err := os.MkdirTemp("/tmp", "nbh")
 			if err != nil {
 				t.Fatal(err)
@@ -1051,15 +1325,20 @@ func TestHandoff(t *testing.T) {
 			defer os.RemoveAll(root)
 			c := layoutAt(t, root)
 			os.Mkdir(c.Runtime, 0700)
-			os.WriteFile(c.Programs+"/noclip-box-1", []byte("#!/bin/sh\nfor fd in 1 2 3; do readlink /proc/$$/fd/$fd || echo none; done\n"), 0700)
+			self, err := os.ReadFile(os.Args[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(c.Programs+"/noclip-box-1", self, 0700)
+			c.Args = []string{"launch-boxfds", "-"}
 			ln, stream, journalEnv, ino := journalStandIn(t, root+"/journal.sock")
 			file, _ := os.Create(root + "/err.txt")
 			defer file.Close()
-			b, _ := json.Marshal(runJob{c, root + "/journal.sock"})
+			b, _ := json.Marshal(runJob{c, root + "/journal.sock", tc.close})
 			cmd := exec.Command(os.Args[0], "launch-step", "launch-run", string(b))
 			cmd.Stdout, cmd.Stderr = stream, file
 			cmd.Env = append(os.Environ(), journalEnv, "GODEBUG=containermaxprocs=0")
-			if !free {
+			if tc.open3 {
 				cmd.ExtraFiles = []*os.File{file}
 			}
 			if err := cmd.Start(); err != nil {
@@ -1077,9 +1356,10 @@ func TestHandoff(t *testing.T) {
 			}
 			cmd.Wait()
 			errText, _ := os.ReadFile(root + "/err.txt")
-			want := []string{map[bool]string{true: "fd3 free", false: "fd3 open"}[free], fmt.Sprintf("socket:[%d]", ino), "/dev/null"}
-			if len(lines) != 4 || !slices.Equal(lines[:3], want) || !strings.HasPrefix(lines[3], "socket:[") || lines[3] == want[1] {
-				t.Fatalf("box process descriptors %q, want %q and the listener on 3\n%s", lines, want, errText)
+			want := []string{map[bool]string{false: "fd3 free", true: "fd3 open"}[tc.open3], "/dev/null", fmt.Sprintf("socket:[%d]", ino), "/dev/null"}
+			if len(lines) != 6 || !slices.Equal(lines[:4], want) || !strings.HasPrefix(lines[4], "socket:[") || lines[4] == want[2] ||
+				lines[5] != "listening 1 <nil> "+SocketPath(c.Runtime, c.ID)+" <nil>" {
+				t.Fatalf("box process descriptors %q, want %q, then the box's listener on 3\n%s", lines, want, errText)
 			}
 		})
 	}
@@ -1096,7 +1376,7 @@ func TestLateError(t *testing.T) {
 	c := layoutAt(t, root)
 	c.Bwrap = root + "/missing/bwrap"
 	os.Mkdir(c.Runtime, 0700)
-	b, _ := json.Marshal(runJob{c, root + "/journal.sock"})
+	b, _ := json.Marshal(runJob{Config: c, Journal: root + "/journal.sock"})
 	cmd := exec.Command(os.Args[0], "launch-step", "launch-run", string(b))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

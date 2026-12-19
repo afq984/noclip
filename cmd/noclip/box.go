@@ -8,9 +8,9 @@ import (
 )
 
 // boxStage is the launcher's inner stage: `noclip box`'s namespace step
-// (launch.Private) runs `noclip box-launch start ID`. It is internal. Run
-// directly, it skips the step, and Exec's check still refuses mounts that
-// receive mounts from the host.
+// (launch.Private) runs `noclip box-launch N start ID`, N a descriptor for
+// the namespace it left. It is internal: run by hand, it refuses
+// (launch.Entered).
 const boxStage = "box-launch"
 
 // boxConfig reads `noclip box start ID`. It uses only the environment's home

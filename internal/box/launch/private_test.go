@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -262,14 +263,14 @@ func realBox(t *testing.T, c *Config) {
 
 // A host mount made after the launcher's last check and before its exec,
 // below the read-only /usr, never reaches the box: not in a stand-in host
-// whose mounts are shared, as systemd makes the host's, and not in one
-// whose mounts are already private, where the launcher's check passes
-// without the step, with NOCLIP_BOX_PRIVATE_MOUNTS (which once marked the
-// step) inherited empty or set: nothing inherited skips the step. The positive controls launch without
-// the step and show the mount: without the check in the shared host, and
-// through the inner stage alone in the private one. Each launch must start
-// the real box process, which runs the probe as its child and is still
-// running when the host stops it.
+// whose mounts are shared, as systemd makes the host's, and not in one whose
+// mounts are already private, where the launcher's check passes without the
+// step, with NOCLIP_BOX_PRIVATE_MOUNTS (which once marked the step) inherited
+// empty or set: nothing inherited skips the step. The positive controls
+// launch without the step, and without the check, and show the mount in both
+// hosts. The inner stage run by hand, without the step, refuses before its
+// checks. Each launch must start the real box process, which runs the probe
+// as its child and is still running when the host stops it.
 func TestMountBeforeExec(t *testing.T) {
 	target := usrFolder(t)
 	script := fmt.Sprintf(`echo "marker: $(cat %[1]s/noclip-marker 2>&1)"
@@ -278,16 +279,18 @@ echo "mounts: $(grep -c -F " %[1]s " /proc/self/mountinfo)"
 	hidden := "marker: cat: " + target + "/noclip-marker: No such file or directory\nmounts: 0\n"
 	shown := "marker: host marker\nmounts: 1\n"
 	step := []string{"launch-step", "launch-hooked"}
+	unchecked := []string{"launch-hooked-unchecked"}
 	for _, tc := range []struct {
 		name, propagation string
 		launcher, env     []string
-		want              string
+		want              string // inside the box; "" for a launch refused before its checks
 	}{
 		{"private", "shared", step, nil, hidden},
 		{"private host, inherited empty marker", "private", step, []string{"NOCLIP_BOX_PRIVATE_MOUNTS="}, hidden},
 		{"private host, inherited marker", "private", step, []string{"NOCLIP_BOX_PRIVATE_MOUNTS=1"}, hidden},
-		{"without the private step", "shared", []string{"launch-hooked-unchecked"}, nil, shown},
-		{"private host, inner stage alone", "private", []string{"launch-hooked"}, []string{"NOCLIP_BOX_PRIVATE_MOUNTS=1"}, shown},
+		{"without the private step", "shared", unchecked, nil, shown},
+		{"private host without the private step", "private", unchecked, nil, shown},
+		{"private host, inner stage run by hand", "private", []string{"launch-hooked"}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, err := os.MkdirTemp("/tmp", "nbp")
@@ -303,21 +306,53 @@ echo "mounts: $(grep -c -F " %[1]s " /proc/self/mountinfo)"
 			r := standIn(t, hostJob{Config: c, Propagation: tc.propagation, Launcher: tc.launcher, Env: tc.env,
 				Target: target, Script: script})
 			t.Logf("inside the box: %q; the launcher: %s", r.Inside, r.Launcher)
-			if r.Error != "" || r.Inside != tc.want || r.Launcher != "signal: terminated" {
-				t.Errorf("stand-in host: %+v\nwant %q inside, and the box running until the host stopped it", r, tc.want)
+			want := hostReport{Inside: tc.want, Launcher: "signal: terminated"}
+			if tc.want == "" {
+				want = hostReport{Launcher: "exit status 1", Error: "the launcher never reached its checks: EOF"}
+			}
+			if r != want {
+				t.Errorf("stand-in host: %+v\nwant %+v", r, want)
 			}
 		})
 	}
 }
 
-// privateCheckMain prints what privateMounts says in the namespace it runs in.
+// privateCheckMain prints what Exec says, with an empty config, in the
+// namespace it runs in.
 func privateCheckMain() {
-	fmt.Println("privateMounts:", privateMounts())
+	fmt.Println("Exec:", Exec(Config{}))
 	os.Exit(0)
 }
 
-// The launcher refuses to run where its mounts receive mounts from
-// elsewhere, and the namespace step makes them private.
+// Entered refuses an inner stage run without the namespace step: with no
+// descriptor, with one that isn't a mount namespace, and with the namespace
+// it is in now. It closes the descriptor.
+func TestEntered(t *testing.T) {
+	if _, err := Entered(nil); err == nil || !strings.Contains(err.Error(), "use noclip box start") {
+		t.Errorf("Entered with no arguments = %v", err)
+	}
+	if _, err := Entered([]string{"start", "b1"}); err == nil || !strings.Contains(err.Error(), "use noclip box start") {
+		t.Errorf("Entered without a descriptor = %v", err)
+	}
+	for path, want := range map[string]string{"/proc/self/ns/net": "is not a mount namespace", os.Args[0]: "is not a mount namespace",
+		"/proc/self/ns/mnt": "the mount namespace didn't change"} {
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Entered([]string{strconv.Itoa(fd), "start", "b1"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Entered with %s = %v, want %q", path, err, want)
+		}
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != unix.EBADF {
+			t.Errorf("Entered left %s open", path)
+			unix.Close(fd)
+		}
+	}
+}
+
+// Exec refuses to run where its mounts receive mounts from elsewhere, before
+// anything else; in the namespace step's namespace it goes on to check the
+// config.
 func TestPrivateMounts(t *testing.T) {
 	ns := func(propagation string) []string {
 		return []string{"/usr/bin/unshare", "--user", "--map-current-user", "--mount", "--propagation", propagation}
@@ -332,7 +367,7 @@ func TestPrivateMounts(t *testing.T) {
 		// launcher's would below the host's without the private step.
 		"slave": {slices.Concat(ns("shared"), []string{"/usr/bin/bwrap", "--dev-bind", "/", "/", "--"}, check),
 			"receives mounts from the host (master:"},
-		"private": {slices.Concat(ns("shared"), ns("private"), check), "privateMounts: <nil>"},
+		"private": {slices.Concat(ns("shared"), ns("private"), check), `Exec: invalid box ID ""`},
 	} {
 		out, err := exec.Command(c.argv[0], c.argv[1:]...).CombinedOutput()
 		if err != nil || !strings.Contains(string(out), c.want) {

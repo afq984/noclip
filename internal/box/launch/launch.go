@@ -106,8 +106,7 @@ type mount struct {
 	src  string // the source's host path, or a link's target
 	fs   fsName // the source by its filesystem, as checked
 	dest string
-	obj  object     // the open source; fd -1 for none
-	root *protected // for the box's own folders: their one enclosing protected root
+	obj  object // the open source; fd -1 for none
 }
 
 // setup owns the descriptors Prepare opens: it closes all of them if Prepare
@@ -165,15 +164,17 @@ func (s *setup) name(fd int, name string) (object, error) {
 
 // Prepare checks c, opens every object the box mounts, and returns
 // bubblewrap's argument list with the descriptors it names, which the caller
-// keeps open until exec. In order: it checks the config and gathers the
-// protected paths; opens and checks every read-only source; checks the box's
-// own folders, creating nothing; creates and opens them; checks the open
-// folders again; and builds the arguments.
+// keeps open until exec; every other descriptor it opened is closed. In
+// order: it checks the config and gathers the protected paths; opens and
+// checks every read-only source; checks the box's own folders, creating
+// nothing; creates and opens them, where they were checked; and builds the
+// arguments. The checks hold when they are made: the user's own processes
+// and root can still rename or mount below a source afterwards.
 func Prepare(c Config) (args []string, fds []int, err error) { return prepareWith(c, nil) }
 
-// prepareWith is Prepare, with a hook between creating the box's folders and
-// the final checks, for tests.
-func prepareWith(c Config, created func()) (args []string, fds []int, err error) {
+// prepareWith is Prepare, with a hook between the checks and creating the
+// box's folders, for tests.
+func prepareWith(c Config, checked func()) (args []string, fds []int, err error) {
 	s := &setup{}
 	defer func() {
 		if err != nil {
@@ -196,17 +197,21 @@ func prepareWith(c Config, created func()) (args []string, fds []int, err error)
 	if err != nil {
 		return nil, nil, err
 	}
+	if checked != nil {
+		checked()
+	}
 	if err := s.create(c, own); err != nil {
-		return nil, nil, err
-	}
-	if created != nil {
-		created()
-	}
-	if err := s.recheck(own, slices.Concat(system, harnesses)); err != nil {
 		return nil, nil, err
 	}
 	// The harnesses live in the home, so they come after it.
 	args, fds = arguments(c, slices.Concat(system, own, harnesses))
+	// Descriptors opened only to check, such as a system harness's command,
+	// end here.
+	for _, fd := range s.opened {
+		if !slices.Contains(fds, fd) {
+			unix.Close(fd)
+		}
+	}
 	return args, fds, nil
 }
 
@@ -294,7 +299,7 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 			if err != nil {
 				return nil, nil, err
 			}
-			if err := s.check(obj, []string{p}, nil); err != nil {
+			if err := s.check(obj, []string{p}); err != nil {
 				return nil, nil, err
 			}
 			// bubblewrap binds recursively, so a mount below would come along.
@@ -367,11 +372,11 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 
 // check refuses a source on a kernel interface filesystem, or that would
 // reach a protected path.
-func (s *setup) check(obj object, names []string, root *protected) error {
+func (s *setup) check(obj object, names []string) error {
 	if err := pseudo(obj.fd, obj.path); err != nil {
 		return err
 	}
-	return s.g.check(append(names, obj.path), obj.fs, obj.info, root)
+	return s.g.check(append(names, obj.path), obj.fs, obj.info, nil)
 }
 
 // exported checks a read-only folder or file of the user's that a box gets:
@@ -387,10 +392,8 @@ func (s *setup) exported(obj object, given, home string) error {
 				return fmt.Errorf("read-only mount %s would cover %s", name, r)
 			}
 		}
-		for _, r := range []string{"/proc", "/sys", "/dev", "/run/noclip"} {
-			if within(name, r) {
-				return fmt.Errorf("read-only mount %s is inside %s", name, r)
-			}
+		if err := interfaces("read-only mount", name); err != nil {
+			return err
 		}
 	}
 	if under := beneath(s.g.table, obj.path); len(under) > 0 {
@@ -403,7 +406,18 @@ func (s *setup) exported(obj object, given, home string) error {
 	} else if err := executablesOnly(obj, given); err != nil {
 		return err
 	}
-	return s.check(obj, []string{given}, nil)
+	return s.check(obj, []string{given})
+}
+
+// interfaces refuses a source named in /proc, /sys, /dev or /run/noclip,
+// whatever filesystem holds it there.
+func interfaces(what, name string) error {
+	for _, r := range []string{"/proc", "/sys", "/dev", "/run/noclip"} {
+		if within(name, r) {
+			return fmt.Errorf("%s %s is inside %s", what, name, r)
+		}
+	}
+	return nil
 }
 
 // executablesOnly refuses a folder holding anything but executable files:
@@ -502,13 +516,18 @@ func (s *setup) ownFolders(c Config, sources []mount) ([]mount, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, name := range []string{filepath.Join(append([]string{f.root}, f.parts...)...), obj.path} {
+			if err := interfaces("box folder", name); err != nil {
+				return nil, err
+			}
+		}
 		if err := s.g.check([]string{obj.path}, obj.fs, nil, f.guard); err != nil {
 			return nil, err
 		}
 		if under := beneath(s.g.table, obj.path); len(under) > 0 {
 			return nil, fmt.Errorf("box folder %s has a mount beneath it at %s", obj.path, under[0].point)
 		}
-		own = append(own, mount{kind: "--bind-fd", src: obj.path, fs: obj.fs, dest: f.dest, obj: object{fd: -1}, root: f.guard})
+		own = append(own, mount{kind: "--bind-fd", src: obj.path, fs: obj.fs, dest: f.dest, obj: object{fd: -1}})
 	}
 	// A writable mount shares nothing with any other mount.
 	binds := slices.Concat(own, sources)
@@ -533,56 +552,18 @@ func (s *setup) ownFolders(c Config, sources []mount) ([]mount, error) {
 	return own, nil
 }
 
-// create makes the box's folders and holds them open.
+// create makes the box's folders and holds them open. Each must be where it
+// was checked, by the descriptor it opens.
 func (s *setup) create(c Config, own []mount) error {
 	for i, f := range ownFolderList(c, s.g) {
 		obj, err := s.boxDir(f, true)
 		if err != nil {
 			return err
 		}
+		if obj.path != own[i].src {
+			return fmt.Errorf("box folder %s came out as %s", own[i].src, obj.path)
+		}
 		own[i].obj = obj
-	}
-	return nil
-}
-
-// recheck reads the mount table again and checks the open objects against
-// it: every source still shows the same filesystem with the same mounts below
-// it, and the box's folders are where they were checked, with nothing mounted
-// below them and reaching nothing protected.
-func (s *setup) recheck(own, sources []mount) error {
-	fresh, err := mountTable()
-	if err != nil {
-		return err
-	}
-	ids := func(ms []mountPoint) (out []uint64) {
-		for _, m := range ms {
-			out = append(out, m.id)
-		}
-		return out
-	}
-	for _, m := range slices.Concat(sources, own) {
-		if m.obj.fd < 0 {
-			continue
-		}
-		// Every source is bound recursively, so nothing may be mounted below it.
-		if under := beneath(fresh, m.obj.path); len(under) > 0 {
-			return fmt.Errorf("mount %s has a mount beneath it at %s", m.obj.path, under[0].point)
-		}
-		name, err := identify(fresh, m.obj.fd, m.obj.path)
-		if err != nil || name != m.fs || !slices.Equal(ids(beneath(fresh, m.obj.path)), ids(beneath(s.g.table, m.obj.path))) {
-			return fmt.Errorf("the mounts at %s changed while the box was set up: %v", m.obj.path, err)
-		}
-	}
-	for _, m := range own {
-		if m.obj.path != m.src {
-			return fmt.Errorf("box folder %s came out as %s", m.src, m.obj.path)
-		}
-		if under := beneath(fresh, m.obj.path); len(under) > 0 {
-			return fmt.Errorf("box folder %s has a mount beneath it at %s", m.obj.path, under[0].point)
-		}
-		if err := s.check(m.obj, nil, m.root); err != nil {
-			return err
-		}
 	}
 	return nil
 }

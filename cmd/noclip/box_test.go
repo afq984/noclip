@@ -230,9 +230,9 @@ func TestBoxStartUnit(t *testing.T) {
 // here NOCLIP_BOX_PRIVATE_MOUNTS (which once marked the step), empty or set,
 // in a stand-in host whose mounts are already private, where the launcher's
 // own check would pass without the step. Once the box's socket answers, the
-// launcher's process, by then bubblewrap, is in a mount namespace other than
-// the host's. The positive control: a process left in the stand-in host
-// shows the host's namespace, which differs from the test's.
+// launcher's process is in a mount namespace other than the host's. The
+// positive control: a process left in the stand-in host shows the host's
+// namespace, which differs from the test's.
 func TestBoxStartNamespace(t *testing.T) {
 	ns := func(pid string) string {
 		link, err := os.Readlink("/proc/" + pid + "/ns/mnt")
@@ -265,6 +265,41 @@ func TestBoxStartNamespace(t *testing.T) {
 					t.Errorf("mount namespaces: the test's %s, the stand-in host's %s, the launcher's %s", ns("self"), hostNS, launcherNS)
 				}
 			})
+		})
+	}
+}
+
+// The launcher's inner stage run by hand, without the namespace step, on a
+// host whose mounts are already private, refuses before it reads the box's
+// settings (here missing) or creates anything: with no descriptor, and with
+// one for the namespace it runs in.
+func TestBoxLaunchByHand(t *testing.T) {
+	for name, cmd := range map[string][]string{
+		"no descriptor":     {"/bin/sh", "-c", `exec "$@"`, "sh"},
+		"its own namespace": {"/bin/sh", "-c", `exec 3</proc/self/ns/mnt; exec "$@"`, "sh"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUnitBox(t)
+			if err := os.Remove(u.home + "/.config/noclip/boxes/u1.json"); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"box-launch", "start", "u1"}
+			if name == "its own namespace" {
+				args = []string{"box-launch", "3", "start", "u1"}
+			}
+			argv := slices.Concat([]string{"/usr/bin/unshare", "--user", "--map-current-user", "--mount", "--propagation", "private", "--"},
+				cmd, []string{u.argv[0]}, args)
+			c := exec.Command(argv[0], argv[1:]...)
+			c.Env = []string{"HOME=" + u.home, "XDG_RUNTIME_DIR=" + u.root + "/run", "PATH=/usr/bin:/bin"}
+			out, err := c.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "runs only after its namespace step: use noclip box start") {
+				t.Errorf("%q: %v %q", argv, err, out)
+			}
+			for _, p := range []string{u.root + "/run/noclip", u.home + "/.local/share/noclip/boxes", u.home + "/.local/state/noclip"} {
+				if _, err := os.Lstat(p); err == nil {
+					t.Errorf("the refused launch created %s", p)
+				}
+			}
 		})
 	}
 }

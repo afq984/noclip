@@ -107,6 +107,9 @@ func hostnsMain(launcher, config, boxHome string, premount bool) {
 	log, _ := os.Create(c.Runtime + "/../launcher.log")
 	cmd := exec.Command("/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--", self(), launcher, config)
 	cmd.Stdout, cmd.Stderr = log, log
+	// The Go runtime leaves descriptor 3 free, so the control's handling of it
+	// is exercised as the launcher's is in TestHandoff.
+	cmd.Env = append(os.Environ(), "GODEBUG=containermaxprocs=0")
 	if err := cmd.Start(); err != nil {
 		reply("start: %v", err)
 		os.Exit(1)

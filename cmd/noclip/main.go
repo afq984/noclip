@@ -359,12 +359,16 @@ func main() {
 	// runs the launcher's inner stage, boxStage, in a mount namespace of its
 	// own: no settings are read and nothing is checked outside it.
 	if len(os.Args) > 1 && os.Args[1] == "box" {
-		err := launch.Private(append([]string{boxStage}, os.Args[2:]...))
+		err := launch.Private(boxStage, os.Args[2:]...)
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == boxStage {
-		c, err := boxConfig(os.Args[2:], os.Getenv)
+		args, err := launch.Entered(os.Args[2:])
+		var c launch.Config
+		if err == nil {
+			c, err = boxConfig(args, os.Getenv)
+		}
 		if err == nil {
 			err = launch.Exec(c)
 		}
