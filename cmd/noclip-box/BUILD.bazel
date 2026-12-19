@@ -1,0 +1,51 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//internal/depcheck:sources.bzl", "dependency_sources")
+
+go_library(
+    name = "noclip-box_lib",
+    srcs = [
+        "input.go",
+        "main.go",
+    ],
+    importpath = "github.com/afq984/noclip/cmd/noclip-box",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//internal/box/journal",
+        "//internal/box/wire",
+        "@org_golang_x_sys//unix",
+    ],
+)
+
+go_binary(
+    name = "noclip-box",
+    embed = [":noclip-box_lib"],
+    pure = "on",
+    race = "off",
+    visibility = ["//visibility:public"],
+)
+
+dependency_sources(
+    name = "box_sources",
+    roots = [":noclip-box_lib"],
+)
+
+go_test(
+    name = "noclip-box_test",
+    srcs = [
+        "imports_test.go",
+        "input_test.go",
+        "lifecycle_test.go",
+        "main_test.go",
+    ],
+    data = [
+        ":box_sources",
+        ":noclip-box",
+    ],  # keep
+    embed = [":noclip-box_lib"],
+    env = {"NOCLIP_BOX_BIN": "$(rootpath :noclip-box)"},  # keep
+    deps = [
+        "//internal/box/journal",
+        "//internal/box/wire",
+        "@org_golang_x_sys//unix",
+    ],
+)

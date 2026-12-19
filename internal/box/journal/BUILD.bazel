@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "journal",
+    srcs = ["journal.go"],
+    importpath = "github.com/afq984/noclip/internal/box/journal",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/box/wire",
+        "@org_golang_x_sys//unix",
+    ],
+)
+
+go_test(
+    name = "journal_test",
+    srcs = ["journal_test.go"],
+    embed = [":journal"],
+    deps = [
+        "//internal/box/wire",
+        "@org_golang_x_sys//unix",
+    ],
+)

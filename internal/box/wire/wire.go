@@ -1,0 +1,157 @@
+// Package wire frames JSON with a four-byte big-endian length. Data is base64.
+// The box sends Hello first. The hub answers with Hello. A mismatch gets an
+// error Reply and disconnect. Otherwise each Request gets one Reply, in order.
+// Use a write connection per child and a separate watcher. A blocked write
+// can outlive its connection. Use another connection to query or close it.
+package wire
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+const Version = 1
+const MaxFrame = 1 << 20    // Hello and Reply
+const MaxRequest = 20 << 20 // encoded JSON, never split an input across requests
+
+// Send the previous Instance on reconnect.
+type Hello struct {
+	Version  int    `json:"version"`
+	Instance string `json:"instance,omitempty"`
+}
+
+// Process numbers, input IDs and byte offsets are local to one instance.
+// close ends stdin only and can be repeated. forget discards an exited child's
+// record and output, closing the pipes even for descendants (SIGPIPE).
+// stop ends the box.
+type Request struct {
+	Op      string `json:"op"`
+	Process int    `json:"process,omitempty"`
+
+	// start. The hub rejects invalid UTF-8 in Args, Env and Dir before encoding.
+	// Bare commands use the box's PATH. Use an absolute path to select a binary.
+	Args []string `json:"args,omitempty"`
+	Env  []string `json:"env"` // nil inherits, [] clears
+	Dir  string   `json:"dir,omitempty"`
+
+	// write and query. Serialize writes and increase ID per process.
+	// Query after a disconnect. A query above LastID reserves that ID and
+	// rules out any later write under it. While input is pending, a higher
+	// ID gets "input busy". Never resend unknown input.
+	ID   uint64 `json:"id,omitempty"`
+	Data []byte `json:"data,omitempty"`
+
+	// read. Acknowledge both streams even after exit. Consumed explicitly
+	// releases bytes before that offset.
+	Stream   string `json:"stream,omitempty"` // stdout or stderr
+	Offset   int64  `json:"offset,omitempty"`
+	Consumed int64  `json:"consumed,omitempty"`
+
+	// Group signalling uses pidfd_send_signal(2) on Linux 6.9 or newer.
+	// It reaches surviving members after the leader exits, until forget.
+	Signal int  `json:"signal,omitempty"`
+	Group  bool `json:"group,omitempty"` // signal the child's process group
+
+	// list waits up to 60 seconds for Counter > Since on page one only.
+	// Page with the last process number. Keep page one's counter for the next wait.
+	After     int    `json:"after,omitempty"`
+	Since     uint64 `json:"since,omitempty"`
+	TimeoutMS int64  `json:"timeoutMs,omitempty"` // zero returns immediately
+}
+
+type Stream struct {
+	End  int64 `json:"end"`
+	EOF  bool  `json:"eof,omitempty"`
+	Gap  bool  `json:"gap,omitempty"`
+	Full bool  `json:"full,omitempty"` // reading paused at the cap or for a storage retry
+}
+
+type Process struct {
+	Number      int    `json:"number"`
+	Exit        *int   `json:"exit,omitempty"`        // negative for signals
+	ExitUnknown bool   `json:"exitUnknown,omitempty"` // exited without a status
+	LastID      uint64 `json:"lastId,omitempty"`
+	Stopped     bool   `json:"inputStopped,omitempty"`
+	Stdout      Stream `json:"stdout"`
+	Stderr      Stream `json:"stderr"`
+}
+
+type Reply struct {
+	Error     string    `json:"error,omitempty"`
+	Process   int       `json:"process,omitempty"`
+	Processes []Process `json:"processes,omitempty"`
+	More      bool      `json:"more,omitempty"`
+	Counter   uint64    `json:"counter,omitempty"`
+	Outcome   string    `json:"outcome,omitempty"` // written, notWritten, pending or unknown
+	Data      []byte    `json:"data,omitempty"`    // up to 64 KiB per read
+	First     int64     `json:"first,omitempty"`   // earliest available offset
+	Full      bool      `json:"full,omitempty"`    // same as Stream.Full
+	EOF       bool      `json:"eof,omitempty"`
+}
+
+var ErrSize = errors.New("invalid frame size")
+
+func limit(v any) int {
+	switch v.(type) {
+	case Request, *Request:
+		return MaxRequest
+	}
+	return MaxFrame
+}
+
+func Read(r io.Reader, v any) error {
+	var n uint32
+	if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+		return err
+	}
+	if n == 0 || n > uint32(limit(v)) {
+		return ErrSize
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(r, b); err == io.EOF {
+		return io.ErrUnexpectedEOF
+	} else if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+func Write(w io.Writer, v any) error {
+	// Reject inputs whose base64 alone would fill the frame before encoding.
+	if q, ok := v.(*Request); ok && q != nil {
+		v = *q
+	}
+	if q, ok := v.(Request); ok && len(q.Data) >= MaxRequest/4*3 {
+		return ErrSize
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(b) > limit(v) {
+		return ErrSize
+	}
+	if _, err := WriteAll(w, binary.BigEndian.AppendUint32(nil, uint32(len(b)))); err != nil {
+		return err
+	}
+	_, err = WriteAll(w, b)
+	return err
+}
+
+// WriteAll finishes short writes and counts bytes accepted before an error.
+func WriteAll(w io.Writer, data []byte) (int, error) {
+	total := 0
+	for total < len(data) {
+		n, err := w.Write(data[total:])
+		total += n
+		if err != nil && err != io.ErrShortWrite {
+			return total, err
+		}
+		if n == 0 {
+			return total, io.ErrShortWrite
+		}
+	}
+	return total, nil
+}

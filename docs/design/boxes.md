@@ -129,22 +129,25 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 
 ## The box process
 
-`noclip-box` is the box's main process.
+`noclip-box` is the box's main process. It starts agents and short-lived commands for Files, Changes and session
+discovery. The hub can restart while those children run. The box process owns their pipes, records their exits and
+relays bytes without interpreting the harness protocol. Version 1 has no terminals or messaging socket.
+Terminals, resizing and `/run/noclip/agent.sock` belong to a later protocol version.
 
-- **What it does:** starts agents, terminals and short-lived commands as its children, and holds their pipes. It
-  appends each output stream to a journal in `/run/noclip/state`, records exits, accepts the hub's connection on the
-  inherited socket, and serves `/run/noclip/agent.sock` inside the box.
-- **It is the only reader of each agent's output and the only writer of its input,** so nothing that restarts can
-  lose output or tear a message.
-- **It sets no parent-death signal on agents.**
-- **What stays out of it:** Files, Changes and session discovery run as commands it starts (such as `git diff`), and
-  the messaging forwarder only adds the caller's identity to what it forwards. Their changes never need a new box
-  process.
-- **When it exits, the box ends.** bwrap's outer process exits with its status, and `--die-with-parent` then takes
-  bwrap's first process; the kernel kills everything in a PID namespace when its first process exits. (Measured:
-  without `--die-with-parent`, an orphan outlived the command by 300 ms.)
-- **A running box keeps its box process.** A newer `noclip-box` takes effect when that box next starts. The hub speaks
-  the running box's version, or tells the user the box needs a restart.
+- **Startup.** The box process takes the listening Unix socket on descriptor 3. Once it wraps the socket, it closes
+  the original descriptor. Before accepting connections, it checks that the filesystem at `/run/noclip/state`
+  supports moving bytes from a pipe into a journal and freeing confirmed ranges with hole punching. If either
+  operation fails, startup fails with a diagnostic.
+- **Children.** Each child starts in its own process group with only standard input, output and error open.
+  The box process sets no parent-death signal. It alone writes to the child's input and reads its two output pipes.
+  It keeps the default pipe size. The user's pipes share a 64 MiB budget on this machine
+  (`/proc/sys/fs/pipe-user-pages-soft`).
+- **Records.** Each process gets a number that the running box never reuses. The box keeps the process record,
+  input history and remaining output until the hub forgets the process or the box ends. A failed wait without an
+  exit status records an unknown exit. Output can still arrive after exit when a descendant holds a pipe open.
+- **Lifetime.** A running box keeps its box process across hub upgrades and rollbacks. A new box binary takes
+  effect the next time the box starts. When the box process exits, bwrap's outer process exits with its status.
+  With `--die-with-parent`, the first process in the PID namespace exits and the kernel ends every process there.
 
 **Security rules for the box process:**
 
@@ -163,39 +166,71 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   mounted in a box. A box can reach the hub's web front end over the shared network, which refuses it (Network).
 - **Identity.** The socket path says which box is speaking. Under the user's own ID, the peer's credentials can't tell
   boxes apart, so the hub never reads a box ID from a message.
-- **Protocol.** Length-prefixed frames, with the protocol version in the first frame both ways. Operations:
-  - start a process (an argument list, environment and working folder);
-  - write to its input;
-  - read an output stream from a byte offset;
-  - signal it;
-  - resize a terminal;
-  - list processes and exits;
-  - stop the box.
 
-  File operations for Files and Changes are processes the hub starts the same way, such as `git diff`, or small
-  built-in operations.
-- **Output.** Each stream goes to a journal. The hub records the offset it has consumed, and after a restart it reads
-  on from there.
-  - **Measured** with a prototype relay: it replayed 3,326 bytes
-    exactly from the consumed offset after its client was killed.
-  - **Still needed:** journal limits, detectable gaps when a journal rotates, and a disk-full policy. Output the
-    hub hasn't confirmed is kept; when space runs short the box process stops reading (the agent then blocks) rather
-    than drop bytes, and reports any gap it can't avoid.
-  - **Pipe sizes.** All of a user's pipes share one budget: 16,384 pages, 64 MiB here
-    (`/proc/sys/fs/pipe-user-pages-soft`). Past it, new pipes get two pages and can't grow. Boxes run as the user's
-    ID, so pipes keep the default 64 KiB, or a modest size, never the 1 MiB maximum.
-- **Input.** The box process is the only writer to each agent's input, and the hub serialises what it sends.
-  - The box process accepts a whole frame before writing any of it, and finishes short writes.
-  - It remembers each request's ID and outcome across reconnects, so the hub can ask what happened.
-  - "Written to the pipe" is not "the harness took it"; the hub's adapter decides the second.
-  - A write whose fate is unknown is never sent again. The hub reconciles it from the journal or marks the turn
-    unknown.
-  - If an input stream's framing is ever in doubt, that stream stops and the user is offered recovery.
-- **Versions.** A box process keeps running across hub deploys, so a newer or older hub meets an older or newer box
-  process. Both state their versions, and the hub speaks the box's, or tells the user the box needs a restart.
-  - **Measured** with the prototype relay: a version mismatch was reported cleanly while the old relay and its children
-    stayed alive.
-  - Rollback works the same way.
+### Protocol
+
+The box speaks first. It sends its protocol version and the instance identifier it generated at startup. The hub
+answers with the version it will use and, on reconnect, the instance it expects. A mismatch gets an error and
+ends that connection. Children keep running. If the hub cannot speak the box's version, it tells the user the
+box needs a restart. A change of instance invalidates all process numbers, input outcomes and output offsets.
+
+Version 1 uses length-prefixed JSON frames. The encoded limits are 20 MiB for a request and 1 MiB for a greeting
+or reply. The receiver checks the length before allocating the body. The
+[field definitions](../../internal/box/wire/wire.go) cover these operations.
+
+- Start a child with an argument list, environment and working folder. The hub checks that these are valid UTF-8.
+  Bare commands use the box process's search path.
+- Write one complete message to a child's input, query the outcome by request ID, or close that input.
+- Read stdout or stderr from a byte offset and optionally confirm how much the hub has consumed.
+- Signal a child or its process group. The box keeps a pidfd until it forgets the child, so group signals
+  reach surviving members even after the leader exits (`pidfd_send_signal(2)`, Linux 6.9 or newer).
+- List processes, exits and output status, optionally waiting for a change.
+- Forget an exited process and discard its remaining output.
+- Stop the box.
+
+Each connection handles requests in order. The hub uses one write connection per child, a separate connection
+to watch the box and another for reads and control while a write or watch is waiting.
+
+### Input
+
+The hub serialises writes to each child and assigns increasing request IDs. Each message must fit in one frame.
+The hub refuses oversized messages before sending any part of them. The box accepts the whole frame before
+writing any bytes and finishes short writes even if the connection drops. It remembers the last 128 outcomes
+per child. Repeating an ID cannot write the message twice.
+
+After a lost reply, the hub queries the ID. A write can still be pending. A completed write confirms delivery
+to the pipe. The hub's adapter decides whether the harness accepted it. A failure before any byte was written
+has the definite outcome “not written”. A query for a new ID reserves it and returns the same outcome, so a
+delayed write under that ID cannot arrive later. While a write is pending the box refuses to reserve newer IDs.
+An expired outcome or a partial write is unknown. The hub never resends an unknown input. It reconciles the turn
+from the journal or marks it unknown.
+
+Closing input sends EOF once the child drains the pipe. Repeating the close succeeds. A close on another
+connection can interrupt a blocked write. A partial write stops the stream and leaves its outcome unknown.
+Earlier completed outcomes stand. If the hub doubts the framing, it closes the input and offers recovery.
+
+### Output and changes
+
+Each output pipe has a journal in the state folder. Reads return up to 64 KiB. The hub records the offset it
+has consumed before confirming it. Confirmation releases the preceding bytes. A read alone releases nothing.
+On reconnect the hub resumes at the recorded offset. A read before the retained range reports a gap and
+the first available offset.
+
+All streams in the box share a configurable limit of 256 MiB of unconfirmed output on disk. At the limit the
+box stops reading and reports that the journals are full. A child blocks when its pipe fills. Disk space,
+quota and memory shortages also pause reading and trigger retries. Persistent I/O errors report a gap.
+The hub drains and confirms both streams even after a child exits.
+
+The box advances a change counter for output, status changes, starts, exits and removals. The first list page
+can wait for a higher counter or a timeout. It takes the counter before scanning. Each process entry includes
+the end offset, EOF, gaps and space pressure for each stream. The hub reads the streams that advanced, pages
+by the last process number without waiting again, and uses the first page's counter for the next wait. A change
+during the scan therefore wakes the next wait.
+
+The hub can forget an exited command once it no longer needs the record. This discards the input history and
+unread output, returns space to the shared budget and wakes blocked readers. The box closes both read ends
+even if descendants still hold the write ends. A descendant writing to a closed pipe gets `SIGPIPE`.
+Forgetting a running child fails. Later requests for a forgotten number report an unknown process.
 
 ## Agent messaging
 
@@ -381,7 +416,7 @@ sandbox. Each test asserts failure:
 - the unit template;
 - what `/etc` needs;
 - the pasta-outside, bwrap-inside nesting with nft;
-- journal limits;
+- how well the default journal limit fits typical workloads;
 - size: the relay part was estimated at 540–850 lines, tests included.
 
 ## Prototype plan (about a day)
