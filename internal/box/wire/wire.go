@@ -51,6 +51,7 @@ type Request struct {
 
 	// Group signalling uses pidfd_send_signal(2) on Linux 6.9 or newer.
 	// It reaches surviving members after the leader exits, until forget.
+	// It can't reach a descendant that moved to another process group or session.
 	Signal int  `json:"signal,omitempty"`
 	Group  bool `json:"group,omitempty"` // signal the child's process group
 

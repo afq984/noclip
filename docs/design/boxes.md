@@ -184,6 +184,7 @@ or reply. The receiver checks the length before allocating the body. The
 - Read stdout or stderr from a byte offset and optionally confirm how much the hub has consumed.
 - Signal a child or its process group. The box keeps a pidfd until it forgets the child, so group signals
   reach surviving members even after the leader exits (`pidfd_send_signal(2)`, Linux 6.9 or newer).
+  A descendant that moved to another process group or session is out of its reach.
 - List processes, exits and output status, optionally waiting for a change.
 - Forget an exited process and discard its remaining output.
 - Stop the box.
