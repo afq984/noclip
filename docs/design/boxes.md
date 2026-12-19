@@ -66,8 +66,9 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
   launcher), so no path goes through systemd or a shell. The template is `internal/box/launch/noclip-box@.service`.
 - **Limits.** The template carries every box's limits: `TasksMax=4096` and `MemoryMax=50%`, since boxes share the user's
   process limit and memory and a fork bomb in one could starve the hub. **Measured:** the pids controller is delegated
-  to user units here (`user@<uid>.service/cgroup.subtree_control` lists `cpu memory pids`). Per-box limits wait for
-  per-box settings.
+  to user units here (`user@<uid>.service/cgroup.subtree_control` lists `cpu memory pids`), and a box started with
+  `systemctl --user start` got its own control group with `pids.max` 4096 and `memory.max` half the computer's memory
+  (What is tested where). Per-box limits wait for per-box settings.
 - **Memory pressure.** `OOMPolicy=continue`, so a process the kernel kills for memory, such as a large build, doesn't
   end the box and every agent in it; `OOMScoreAdjust=200`, so box processes go before the hub.
 - **Output.** `StandardOutput=journal` and `StandardError=journal`.
@@ -187,8 +188,13 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   name could sit in a mounted folder; every box's own folders are left out, and in the user's runtime folder so are
   FUSE mounts and folders the user can't read (systemd keeps one, `systemd/inaccessible/dir`). Anywhere else, a
   folder that can't be checked refuses the box. Just before the final checks, the launcher reads the mount table
-  again and refuses the box if any source now has a mount beneath it, or its mounts changed. Whether host mounts made after a box
-  starts propagate into it is untested.
+  again and refuses the box if any source now has a mount beneath it, or its mounts changed.
+- **Host mounts made after a box starts propagate into it.** bubblewrap makes the box's mounts slaves of the host's
+  (`master:` in the box's `/proc/self/mountinfo`), so a mount the host makes later below any of the box's sources
+  appears in the box, with the host mount's own flags. **Measured** with the launcher, in a user and mount namespace
+  whose mounts were shared, as systemd makes the host's: a tmpfs mounted after the start below the box's home and
+  one below `/usr` both showed in the box, and the box wrote to the one below the read-only `/usr`. Whether to stop
+  it is open (Open points).
 
 ## The box process
 
@@ -351,6 +357,10 @@ Within a box, an agent can fake another agent's messages. A box is one trust dom
 - **`pkcheck` for `org.freedesktop.login1.set-self-linger` passed** from an SSH session. So on this computer a user
   can turn on their own linger without an admin.
 
+**Measured** with a box unit in each account, installed as a user would (What is tested where): 25 seconds after
+logout, without linger the box's control group was empty and the next login found the unit inactive; with linger
+the box still ran its agent, under the same instance.
+
 ## Network
 
 ### Shared network
@@ -458,9 +468,11 @@ These are the points that came out of working the design through. Each needs an 
 ## Escape tests
 
 A hostile program runs inside a real box, started through the launcher, not inside the test rig's stricter sandbox
-(`internal/box/escape`). Each probe must meet a named denial at its intended operation; a probe that breaks before
-it proves nothing and fails the test. Each probe also runs once outside the box, where it must succeed, and the test
-keeps its own list of required probes. The box must first show the mounts it was given. The probes:
+(`internal/box/escape`). It runs twice: as a stand-in for the box process, to see what the box process starts with,
+and as a child of the real box process, started through the box client as the hub starts an agent. Each probe must
+meet a named denial at its intended operation; a probe that breaks before it proves nothing and fails the test. Each
+probe also runs once outside the box, where it must succeed, and the test keeps its own list of required probes. The
+box must first show the mounts it was given. The probes:
 
 - **The hub's files and sockets:** open the state directory, `hub.db` and `secrets.json`; connect to the admin socket
   and the HTTP socket; open the user's runtime directory, the service manager's socket and the session bus.
@@ -474,6 +486,11 @@ keeps its own list of required probes. The box must first show the mounts it was
   `/proc`, and by a read-write remount in a nested user namespace, in place or of a new bind.
 - **Capabilities and terminals:** all five capability sets are zero; no controlling terminal and no terminal
   descriptor.
+- **Devices:** the box's `/dev` holds only bubblewrap's devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`
+  and its own `pts/ptmx`): no graphics card, disk or other device of the host's.
+- **Descriptors:** the box process's child starts with only its three pipes, and no process in the box holds a host
+  folder, file or terminal; the box process's own journals, opened through the box's journal mount, are its only
+  files.
 - **Once the network namespace lands:** connect to a host loopback listener, through `127.0.0.1` and the gateway; to
   another box's listener; to a host abstract socket; to each of the host's own addresses that pasta doesn't copy,
   such as its tailnet address. Once LAN blocking lands, to a LAN address.
@@ -499,35 +516,55 @@ keeps its own list of required probes. The box must first show the mounts it was
 - A file mount stays pinned to the old file; a folder mount shows the replacement.
 - Each user's pipes share a 64 MiB budget here.
 - Without `--die-with-parent`, an orphan outlived the box's command by 300 ms; with it, it didn't.
+- The unit template, in the user's own service manager: its limits, journal output and stop.
+- Logout with a box unit: the box ends without linger and keeps running with it.
+- Host mounts made after a box starts propagate into it.
 
-**Guessed, for the prototype:**
-- the unit template;
+**Guessed:**
 - what `/etc` needs;
 - the pasta-outside, bwrap-inside nesting with nft;
-- how well the default journal limit fits typical workloads;
-- size: the relay part was estimated at 540–850 lines, tests included.
+- how well the default journal limit fits typical workloads.
 
-## Prototype plan (about a day)
+## What is tested where
 
-1. A box unit that starts bwrap with the mounts above and a minimal box process. The box process starts a harness
-   and journals its output.
-2. Restart a stand-in hub during output, and during a pending approval. Check catch-up, and that nothing is sent
-   twice.
-3. Kill the box process: the whole box must go. Stop the unit: the home must stay.
-4. Log out with and without linger, in the test accounts.
-5. Run the escape tests above against the box.
-6. Break the hub's connection mid-frame, lose an acknowledgement, fill the journal, and roll the hub back during
-   output. Check the agent's identity, byte continuity, and that each input is sent once.
-7. If time allows, the network namespace: pasta with the flags, DNS, and one nft rule.
+The gate (`bazel test //...`) runs every test below except the live ones. The tests in `internal/box/escape` start
+real boxes through the launcher, with bubblewrap and the real box process, and drive them through the box client,
+which stands in for the hub.
 
-Through the prototype's life, count how often `noclip-box` changes. If it keeps changing after it settles, revisit
-updating it in place (Later).
+| What | Where |
+|---|---|
+| The protocol on the box's side: starts and their IDs, input outcomes, journals and backpressure, signals, forgetting, a hub killed mid-frame, a version mismatch | `cmd/noclip-box`, against the box process outside a box |
+| The protocol on the hub's side: the handshake and instance check, reads from offsets, lost write and start replies settled by query, one connection per child | `internal/box/client`, against the box process outside a box |
+| The launcher's checks: settings, sources, protected paths, mounts beneath a source | `internal/box/launch` |
+| The unit's command, with its specifiers filled in | `cmd/noclip` (`TestBoxStartUnit`) |
+| The escape tests, each with a positive control outside the box | `internal/box/escape` (`TestEscape`, `TestOutputs`) |
+| The hub restarts while an agent writes and while it waits for an answer; each new hub resumes from the consumed offset it recorded, and the agent's output arrives whole and in order from one process, with its answer delivered once | `internal/box/escape` (`TestHubRestart`) |
+| A start's or write's reply is lost on a broken connection, or with a hub that dies; the outcome is settled by start ID or by query, nothing reaches the box twice, and a start or write that arrives after the next hub's query is refused | `internal/box/escape` (`TestLostReplies`) |
+| A full journal pauses the child, and every byte arrives once the hub confirms | `internal/box/escape` (`TestFullJournal`) |
+| Killing the box process ends every process in the box, one that left its group and session included | `internal/box/escape` (`TestKillBoxProcess`) |
+| Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
+| The unit in the user's own service manager: the handshake, its limits on the unit and its control group, journal output, and stop | `internal/box/live` (`TestUnit`), live |
+| Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
+| Host mounts made after a box starts | measured by hand (Mounts) |
+| Login copies | `internal/box/creds` |
+
+The live tests change the computer's state, so their target is tagged `manual` and runs only when asked:
+
+```
+bazel test //internal/box/live:live_test --test_output=streamed --test_env=XDG_RUNTIME_DIR \
+  --test_env=NOCLIP_LINGER_ACCOUNT=<account with linger> --test_env=NOCLIP_NO_LINGER_ACCOUNT=<account without>
+```
+
+`TestUnit` installs the template in the runtime unit folder, with a drop-in that runs the built `noclip` and keeps the
+box's settings and folders in a temporary folder. `TestLogout` installs a box in each account as a user would. Both
+remove everything they create.
 
 ## Later
 
 - **Updating the box process in place.** `noclip-box` re-execs its new version, keeping its process ID, children and
   pipes (measured in a small test). It needs a state hand-over format, and a new version that starts and then fails
-  takes the box with it. Revisit if box restarts for updates become a nuisance.
+  takes the box with it. Revisit if `noclip-box` keeps changing once it settles, or if box restarts for updates become
+  a nuisance.
 
 ## Harness notes
 
@@ -558,6 +595,7 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
+- **Should a box stop host mounts made after it starts?** They propagate into it (Mounts).
 - **May setup turn on linger?** The measurements are above.
 - **Should LAN blocking also cover the tailnet**, once boxes have their own network?
 - **How a new box gets harness logins and git credentials.** The Terminal approach needs each

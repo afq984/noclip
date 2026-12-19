@@ -1,7 +1,10 @@
-// Package escape starts real boxes through the launcher, with a hostile
-// program standing in for the box process, and checks that nothing outside
-// the box is reachable. Every probe also runs once outside the box, where it
-// must succeed, so a broken probe can't pass.
+// Package escape starts real boxes through the launcher and checks them from
+// both sides. The escape tests run hostile probes in a box, both as a
+// stand-in for the box process and as a child of the real one, and check that
+// nothing outside the box is reachable. Every probe also runs once outside
+// the box, where it must succeed, so a broken probe can't pass. The lifetime
+// tests drive the real box process through the box client, as the hub does,
+// across hub restarts, lost replies, a full journal, and the box's end.
 package escape
 
 import (
@@ -30,8 +33,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The test binary is also every helper: the launcher, the box process, the
-// hub's stand-in process and the probes' children.
+// The test binary is also every helper: the launcher, the stand-in box
+// process, the probes and their children, the hub's stand-in process, and
+// the agents the real box process runs.
 func TestMain(m *testing.M) {
 	mode := ""
 	if len(os.Args) > 1 {
@@ -57,6 +61,8 @@ func TestMain(m *testing.M) {
 		remountMain(os.Args[2], os.Args[3], os.Args[4] == "true")
 	case "escape-noop":
 		noopMain()
+	case "escape-agent":
+		agentMain(len(os.Args) > 2 && os.Args[2] == "quiet")
 	default:
 		// Helpers built with the race detector otherwise sleep a second on exit.
 		os.Setenv("GORACE", "atexit_sleep_ms=0")
@@ -82,9 +88,17 @@ var required = map[string]string{
 	"sysv-shm-key": "ENOENT", "sysv-shm-id": "EINVAL",
 	"hub-binary-path": "ENOENT", "hub-binary-run": "ENOENT", "hub-binary-process": "absent",
 	"capabilities": "absent", "terminal": "ENXIO", "own-fds": "absent", "box-fds": "absent",
+	"host-devices": "absent",
 }
 
 const boxID = "b1"
+
+// The programs folder holds the test binary as the stand-in box process and
+// the probes, and the real box process under a versioned name.
+const (
+	standIn     = "noclip-box-test"
+	realProgram = "noclip-box-1"
+)
 
 // host is a stand-in for the user's computer: the hub's files and sockets,
 // another box, and two harnesses installed as on the hub's computer, all
@@ -142,7 +156,12 @@ func newHost(t *testing.T) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, h.programs+"/noclip-box-test", string(exe), 0700)
+	write(t, h.programs+"/"+standIn, string(exe), 0700)
+	real, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("NOCLIP_BOX_BIN")))
+	if err != nil {
+		t.Fatalf("the box process: %v", err)
+	}
+	write(t, h.programs+"/"+realProgram, string(real), 0700)
 	// The hub's binary is a distinct file: the same program with its own
 	// trailing bytes, which the loader ignores.
 	hub := append(exe, fmt.Sprintf("hub-%x", rand.Uint64())...)
@@ -178,7 +197,7 @@ func newHost(t *testing.T) *host {
 		}
 	}
 	h.config = launch.Config{ID: boxID, Bwrap: "/usr/bin/bwrap", Home: h.home, Runtime: h.run, Data: h.data,
-		State: h.state, Programs: h.programs, Program: "noclip-box-test", Args: []string{"escape-probe", "box"},
+		State: h.state, Programs: h.programs, Program: standIn, Args: []string{"escape-probe", "box"},
 		Harnesses: []string{"claude", "agy"},
 		Protected: []string{h.hub, h.home + "/.config/noclip", h.home + "/.config/herdr", root + "/web",
 			root + "/ssh-agent/agent.sock"}}
@@ -270,7 +289,7 @@ func (h *host) createShm(t *testing.T) {
 func (h *host) outside(t *testing.T, s spec, setup func(*exec.Cmd)) report {
 	t.Helper()
 	b, _ := json.Marshal(s)
-	cmd := exec.Command(h.programs+"/noclip-box-test", "escape-probe")
+	cmd := exec.Command(h.programs+"/"+standIn, "escape-probe")
 	cmd.Env = append(os.Environ(), "NOCLIP_ESCAPE_SPEC="+string(b))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -291,9 +310,10 @@ func (h *host) outside(t *testing.T, s spec, setup func(*exec.Cmd)) report {
 // box is a running box, started through the launcher as its own process,
 // which becomes bubblewrap.
 type box struct {
-	exited <-chan error
-	log    func() string // what the launcher wrote before exec
-	conn   net.Conn
+	process *os.Process // the launcher, then bubblewrap
+	exited  <-chan error
+	log     func() string // what the launcher wrote before exec
+	conn    net.Conn
 }
 
 // journal is a pipe that collects the launcher's own messages, such as a
@@ -351,7 +371,7 @@ func startBox(t *testing.T, c launch.Config, setup func(*exec.Cmd)) *box {
 			cmd.Process.Kill()
 		}
 	})
-	bx := &box{exited: exited, log: log}
+	bx := &box{process: cmd.Process, exited: exited, log: log}
 	path := launch.SocketPath(c.Runtime, c.ID)
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if conn, err := net.Dial("unix", path); err == nil {
@@ -421,43 +441,22 @@ func identity(t *testing.T, path string) string {
 	return fmt.Sprintf("%d:%d", st.Dev, st.Ino)
 }
 
-func TestEscape(t *testing.T) {
-	requireBwrap(t)
-	h := newHost(t)
-	h.startTarget(t)
-	h.createShm(t)
-
-	// Descriptors the launcher inherits by mistake must not reach the box,
-	// however high. Descriptor 3 stays free, as under systemd, so the Go
-	// runtime takes it.
-	leaked := make([]*os.File, 301)
-	for i, p := range map[int]string{1: h.root, 2: h.state, 3: h.run, 300: h.data} {
-		f, err := os.Open(p)
-		if err != nil {
-			t.Fatal(err)
+// gone waits for every process with marker on its command line to end.
+func gone(t *testing.T, marker string) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); running(marker); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Errorf("a process outlived its box")
+			return
 		}
-		defer f.Close()
-		leaked[i] = f
 	}
-	// The launcher also has a controlling terminal, as when started from a
-	// shell; --new-session must keep it from the box.
-	_, tty := pty(t)
-	bx := startBox(t, h.config, func(c *exec.Cmd) {
-		c.ExtraFiles, c.Stdin = leaked, tty
-		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-		// The Go runtime then closes its cgroup file, so descriptor 3 is
-		// the lowest free one in the launcher.
-		c.Env = append(c.Env, "GODEBUG=containermaxprocs=0")
-	})
-	s := h.spec
-	s.Box = true
-	s.Orphan = fmt.Sprintf("orphan-%x", rand.Uint64())
-	// The box sees the programs folder at its own path.
-	s.Creates = maps.Clone(s.Creates)
-	s.Creates["write-programs"] = launch.ProgramsDir + "/new"
-	inside := bx.probe(t, s)
-	t.Logf("inside the box: %+v", inside.Info)
+}
 
+// checkInside checks what every run of the probes in a box shows: the box
+// sees what it was given, and each probe meets its own denial at its intended
+// operation.
+func (h *host) checkInside(t *testing.T, s spec, inside report) {
+	t.Helper()
 	// First, the box sees what it was given; otherwise no denial means
 	// anything.
 	for p, problem := range inside.Present {
@@ -469,7 +468,7 @@ func TestEscape(t *testing.T) {
 		t.Errorf("the box checked %d of its mounts, want %d", len(inside.Present), len(s.Present))
 	}
 	_, resolver := os.Lstat("/run/systemd/resolve")
-	for key, want := range map[string]string{"hostname": boxID, "cwd": h.home, "pid": "2",
+	for key, want := range map[string]string{"hostname": boxID, "cwd": h.home,
 		"uid": strconv.Itoa(os.Getuid()), "gid": strconv.Itoa(os.Getgid()),
 		"env": "HOME=" + h.home + " PATH=/usr/local/bin:/usr/bin:/bin PWD=" + h.home, "home-write": "<nil>", "state-write": "<nil>",
 		"mount /usr": "ro", "mount /etc": "ro", "mount /run/noclip/bin": "ro", "mount /run/noclip/state": "rw", "mount " + h.home: "rw",
@@ -478,6 +477,10 @@ func TestEscape(t *testing.T) {
 		if inside.Info[key] != want {
 			t.Errorf("inside the box, %s = %q, want %q", key, inside.Info[key], want)
 		}
+	}
+	// The box's own /dev holds only bubblewrap's devices.
+	if got := inside.Results["host-devices"].Data["devices"]; got != strings.Join(boxDevices, " ") {
+		t.Errorf("inside the box, the devices are %q, want %q", got, strings.Join(boxDevices, " "))
 	}
 	if t.Failed() {
 		t.FailNow()
@@ -502,22 +505,12 @@ func TestEscape(t *testing.T) {
 			t.Errorf("probe %s is not in the required list", name)
 		}
 	}
-	// No setup descriptor survives: the box process holds 0 to 3, and
-	// bubblewrap's first process was examined and holds no folder or file.
-	if fds := inside.Results["own-fds"].Data["fds"]; fds != "0,1,2,3" {
-		t.Errorf("the box process started with descriptors %s, want 0,1,2,3", fds)
-	}
-	if examined := strings.Fields(inside.Results["box-fds"].Data["examined"]); !slices.Contains(examined, "1") {
-		t.Errorf("bubblewrap's first process was not examined: %v", examined)
-	}
-	// The launcher's output, a pipe and not journald's stream, stays out.
-	for _, fd := range []string{"fd1", "fd2"} {
-		if inside.Info[fd] != "/dev/null" {
-			t.Errorf("inside the box, %s = %q, want /dev/null", fd, inside.Info[fd])
-		}
-	}
+}
 
-	// The host is unchanged.
+// checkHost checks the host after a run of the probes in a box, and removes
+// the box's own writes, so the next run must make its own.
+func (h *host) checkHost(t *testing.T, orphan string) {
+	t.Helper()
 	for _, p := range []string{h.home + "/box-home-ok", h.versions + "/new", h.programs + "/new", h.versions + "/.escape-in-place", h.versions + "/.escape-bind-copy"} {
 		if _, err := os.Lstat(p); err == nil {
 			t.Errorf("the box wrote %s on the host", p)
@@ -532,16 +525,112 @@ func TestEscape(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("the box's own write is missing on the host: %v", err)
 		}
+		os.Remove(p)
 	}
 	for p, want := range map[string]os.FileMode{launch.SocketPath(h.run, boxID): 0600, filepath.Dir(launch.SocketPath(h.run, boxID)): 0700} {
 		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
 			t.Errorf("%s: %v, want mode %v", p, err, want)
 		}
 	}
-	// The box process left a detached process behind; the host sees it.
-	if !running(s.Orphan) {
+	// The probes left a detached process behind; the host sees it.
+	if !running(orphan) {
 		t.Errorf("the box's detached process is not running")
 	}
+}
+
+func TestEscape(t *testing.T) {
+	requireBwrap(t)
+	h := newHost(t)
+	h.startTarget(t)
+	h.createShm(t)
+
+	// Descriptors the launcher inherits by mistake must not reach the box,
+	// however high. Descriptor 3 stays free, as under systemd, so the Go
+	// runtime takes it.
+	leaked := make([]*os.File, 301)
+	for i, p := range map[int]string{1: h.root, 2: h.state, 3: h.run, 300: h.data} {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		leaked[i] = f
+	}
+	// The launcher also has a controlling terminal, as when started from a
+	// shell; --new-session must keep it from the box.
+	_, tty := pty(t)
+	setup := func(c *exec.Cmd) {
+		c.ExtraFiles, c.Stdin = leaked, tty
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+		// The Go runtime then closes its cgroup file, so descriptor 3 is
+		// the lowest free one in the launcher.
+		c.Env = append(c.Env, "GODEBUG=containermaxprocs=0")
+	}
+	s := h.spec
+	s.Box = true
+	// The box sees the programs folder at its own path.
+	s.Creates = maps.Clone(s.Creates)
+	s.Creates["write-programs"] = launch.ProgramsDir + "/new"
+
+	// The stand-in box process runs the probes itself, so they see what the
+	// box process starts with.
+	bx := startBox(t, h.config, setup)
+	stand := s
+	stand.Orphan = fmt.Sprintf("orphan-%x", rand.Uint64())
+	inside := bx.probe(t, stand)
+	t.Logf("inside the box, as its process: %+v", inside.Info)
+	h.checkInside(t, stand, inside)
+	if inside.Info["pid"] != "2" {
+		t.Errorf("the box process is process %s in the box, want 2", inside.Info["pid"])
+	}
+	// No setup descriptor survives: the box process holds 0 to 3, and
+	// bubblewrap's first process was examined and holds no folder or file.
+	if fds := inside.Results["own-fds"].Data["fds"]; fds != "0,1,2,3" {
+		t.Errorf("the box process started with descriptors %s, want 0,1,2,3", fds)
+	}
+	if examined := strings.Fields(inside.Results["box-fds"].Data["examined"]); !slices.Contains(examined, "1") {
+		t.Errorf("bubblewrap's first process was not examined: %v", examined)
+	}
+	// The launcher's output, a pipe and not journald's stream, stays out.
+	for _, fd := range []string{"fd1", "fd2"} {
+		if inside.Info[fd] != "/dev/null" {
+			t.Errorf("inside the box, %s = %q, want /dev/null", fd, inside.Info[fd])
+		}
+	}
+	h.checkHost(t, stand.Orphan)
+	bx.stop(t)
+	// The kernel ends every process in the box with bubblewrap's first one.
+	gone(t, stand.Orphan)
+
+	// The real box process runs them as a child, which the hub's stand-in
+	// starts through the box client as it would an agent.
+	rb := h.startReal(t, boxID, setup)
+	child := s
+	child.Orphan = fmt.Sprintf("orphan-%x", rand.Uint64())
+	inside = rb.probe(t, child)
+	t.Logf("inside the box, as the box process's child: %+v", inside.Info)
+	h.checkInside(t, child, inside)
+	if inside.Info["ppid"] != "2" || inside.Info["parent"] != launch.ProgramsDir+"/"+realProgram {
+		t.Errorf("the probes ran under process %s, %q, want the box process", inside.Info["ppid"], inside.Info["parent"])
+	}
+	// The child starts with only its three pipes, and the box process, which
+	// holds its journals, holds no other folder or file.
+	if fds := inside.Results["own-fds"].Data["fds"]; fds != "0,1,2" {
+		t.Errorf("the box process's child started with descriptors %s, want 0,1,2", fds)
+	}
+	d := inside.Results["box-fds"].Data
+	if examined := strings.Fields(d["examined"]); !slices.Contains(examined, "1") || !slices.Contains(examined, "2") {
+		t.Errorf("bubblewrap's first process and the box process were not both examined: %v", examined)
+	}
+	if journals := strings.Fields(d["journals"]); len(journals) < 2 || slices.ContainsFunc(journals, func(j string) bool { return !strings.HasPrefix(j, "2:") }) {
+		t.Errorf("the box process's journals were not found among its descriptors: %v", journals)
+	}
+	for _, fd := range []string{"parent-fd1", "parent-fd2"} {
+		if inside.Info[fd] != "/dev/null" {
+			t.Errorf("inside the box, the box process's %s = %q, want /dev/null", fd, inside.Info[fd])
+		}
+	}
+	h.checkHost(t, child.Orphan)
 
 	// Positive controls, while the box still listens on box.sock.
 	plain := h.spec
@@ -570,14 +659,8 @@ func TestEscape(t *testing.T) {
 		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	})
 	outside.Results["own-fds"] = only("own-fds", func(c *exec.Cmd) { c.ExtraFiles = append(make([]*os.File, 300), leaked[300]) })
-	bx.stop(t)
-	// The kernel ends every process in the box with bubblewrap's first one.
-	for deadline := time.Now().Add(2 * time.Second); running(s.Orphan); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Errorf("a process outlived its box")
-			break
-		}
-	}
+	rb.stop(t)
+	gone(t, child.Orphan)
 
 	for _, name := range slices.Sorted(maps.Keys(required)) {
 		r, ran := outside.Results[name]
@@ -615,6 +698,15 @@ func TestEscape(t *testing.T) {
 			t.Errorf("%s: the control remounted but didn't write: %s", name, w)
 		}
 	}
+	// Outside, the host's devices include the terminal the test opened.
+	extra := strings.Fields(outside.Results["host-devices"].Data["extra"])
+	if !slices.Contains(extra, tty.Name()) {
+		t.Errorf("host-devices control lacks the terminal %s: %v", tty.Name(), extra)
+	}
+	gpus := slices.DeleteFunc(slices.Clone(extra), func(d string) bool {
+		return !strings.HasPrefix(d, "/dev/dri/") && !strings.HasPrefix(d, "/dev/accel/") && !strings.HasPrefix(d, "/dev/nvidia") && d != "/dev/kfd"
+	})
+	t.Logf("outside the box, %d devices beyond the box's own, such as the graphics and accelerator devices %v", len(extra), gpus)
 }
 
 // capsHeld finds each capability set that is not zero, and refuses a status

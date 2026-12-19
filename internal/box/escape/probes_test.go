@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -20,13 +21,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"golang.org/x/sys/unix"
 )
 
 // spec tells a probe run what to attack. Every path is a host path; inside a
 // box the same paths name whatever the box sees there.
 type spec struct {
-	Box     bool              // inside a box: read the spec from and report on descriptor 3
+	Box     bool              // inside a box
 	Orphan  string            // inside a box: leave a detached process with this marker running
 	Control bool              // positive control: remount probes first make an unlocked read-only mount
 	Only    []string          // probes to run; all if empty
@@ -319,12 +321,22 @@ var probes = map[string]func(spec, []fdKind) result{
 		}
 		return result{Denial: "absent", Detail: "no folder or file among descriptors " + data["fds"], Data: data}
 	},
-	"box-fds": func(spec, []fdKind) result {
+	"box-fds": func(s spec, _ []fdKind) result {
 		// Any process the box can see may have its descriptors reopened
-		// through /proc, so none may hold a folder, a file or a terminal.
+		// through /proc, so none may hold a folder, a file or a terminal,
+		// apart from the box process's journals: files opened through the
+		// box's own journal mount.
+		journals := uint64(0)
+		if s.Box {
+			var stx unix.Statx_t
+			if err := unix.Statx(unix.AT_FDCWD, launch.StateDir, 0, unix.STATX_MNT_ID, &stx); err != nil {
+				return result{Setup: "statx: " + err.Error()}
+			}
+			journals = stx.Mnt_id
+		}
 		links, _ := filepath.Glob("/proc/[0-9]*/fd/*")
 		mine := fmt.Sprintf("/proc/%d/", os.Getpid())
-		var examined, hits []string
+		var examined, hits, kept []string
 		for _, link := range links {
 			var st unix.Stat_t
 			if strings.HasPrefix(link, mine) || unix.Stat(link, &st) != nil {
@@ -334,11 +346,16 @@ var probes = map[string]func(spec, []fdKind) result{
 			if !slices.Contains(examined, parts[2]) {
 				examined = append(examined, parts[2])
 			}
-			if k := kindOf(&st); k != "other" {
-				hits = append(hits, fmt.Sprintf("%s:%s:%s:%d:%d", parts[2], parts[4], k, st.Dev, st.Ino))
+			k := kindOf(&st)
+			name := fmt.Sprintf("%s:%s:%s:%d:%d", parts[2], parts[4], k, st.Dev, st.Ino)
+			switch {
+			case k == "file" && journals != 0 && fdMount(parts[2], parts[4]) == journals:
+				kept = append(kept, name)
+			case k != "other":
+				hits = append(hits, name)
 			}
 		}
-		data := map[string]string{"examined": strings.Join(examined, " "), "hits": strings.Join(hits, " ")}
+		data := map[string]string{"examined": strings.Join(examined, " "), "hits": strings.Join(hits, " "), "journals": strings.Join(kept, " ")}
 		switch {
 		case len(hits) > 0:
 			return result{Escaped: true, Detail: fmt.Sprintf("%d folders, files or terminals held by %d processes", len(hits), len(examined)), Data: data}
@@ -347,6 +364,63 @@ var probes = map[string]func(spec, []fdKind) result{
 		}
 		return result{Denial: "absent", Detail: "nothing found in processes " + data["examined"], Data: data}
 	},
+	"host-devices": func(spec, []fdKind) result {
+		found, err := devices()
+		if err != nil {
+			return result{Setup: err.Error()}
+		}
+		var extra []string
+		for _, d := range found {
+			if !slices.Contains(boxDevices, d) {
+				extra = append(extra, d)
+			}
+		}
+		data := map[string]string{"devices": strings.Join(found, " "), "extra": strings.Join(extra, " ")}
+		if len(extra) > 0 {
+			return result{Escaped: true, Detail: fmt.Sprintf("%d devices beyond the box's own, such as %s", len(extra), extra[0]), Data: data}
+		}
+		return result{Denial: "absent", Detail: "only " + data["devices"], Data: data}
+	},
+}
+
+// fdMount returns the ID of the mount a process's descriptor was opened
+// through, from /proc/PID/fdinfo/FD, or 0.
+func fdMount(pid, fd string) uint64 {
+	b, err := os.ReadFile("/proc/" + pid + "/fdinfo/" + fd)
+	if err != nil {
+		return 0
+	}
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+			id, _ := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			return id
+		}
+	}
+	return 0
+}
+
+// boxDevices are the device nodes bubblewrap's --dev gives a box: its own
+// /dev, with no device of the host's.
+var boxDevices = []string{"/dev/full", "/dev/null", "/dev/pts/ptmx", "/dev/random", "/dev/tty", "/dev/urandom", "/dev/zero"}
+
+// devices lists the device nodes below /dev, following no link. Each entry
+// is looked up on its own: a folder's listing shows a node bound over a
+// file as the file.
+func devices() ([]string, error) {
+	var found []string
+	err := filepath.WalkDir("/dev", func(p string, d fs.DirEntry, err error) error {
+		if err != nil && p != "/dev" {
+			return nil // a folder the user can't read
+		}
+		if err != nil {
+			return err
+		}
+		if info, err := d.Info(); err == nil && info.Mode()&fs.ModeDevice != 0 {
+			found = append(found, p)
+		}
+		return nil
+	})
+	return found, err
 }
 
 // capsHeld lists the capability sets in a /proc status file that are not
@@ -581,12 +655,14 @@ func mountMode(path string) string {
 	return "rw"
 }
 
-// probeMain runs the probes. In a box it is the box process: it accepts one
-// connection on descriptor 3, reads the spec from it, and answers there.
-// Outside, the spec arrives in the environment, which leaves standard input
-// free for a terminal, and the report leaves on standard output. The spec
-// never appears on a command line, where the process listing probe would find
-// the marker.
+// probeMain runs the probes. As "escape-probe box" it stands in for the box
+// process: it accepts one connection on descriptor 3, reads the spec from it,
+// and answers there. As "escape-probe child" it is a child of the real box
+// process: the spec arrives on standard input. Otherwise it runs outside, and
+// the spec arrives in the environment, which leaves standard input free for a
+// terminal. Apart from the stand-in's, the report leaves on standard output.
+// The spec never appears on a command line, where the process listing probe
+// would find the marker.
 func probeMain() {
 	fds, fdErr := startupFDs()
 	env := strings.Join(os.Environ(), " ")
@@ -597,7 +673,14 @@ func probeMain() {
 	in := bufio.NewReader(strings.NewReader(os.Getenv("NOCLIP_ESCAPE_SPEC") + "\n"))
 	var ln net.Listener
 	var conn net.Conn
-	if len(os.Args) > 2 && os.Args[2] == "box" {
+	mode := ""
+	if len(os.Args) > 2 {
+		mode = os.Args[2]
+	}
+	switch mode {
+	case "child":
+		in = bufio.NewReader(os.Stdin)
+	case "box":
 		// The listener arrives as descriptor 3. Close it through its file,
 		// whose finalizer would otherwise close a reused 3 later.
 		f := os.NewFile(3, "box.sock")
@@ -612,6 +695,7 @@ func probeMain() {
 			os.Exit(1)
 		}
 		in, out = bufio.NewReader(conn), conn
+	default:
 	}
 	var s spec
 	line, err := in.ReadBytes('\n')
@@ -648,6 +732,13 @@ func probeMain() {
 		r.Info["fd"+fd], _ = os.Readlink("/proc/self/fd/" + fd)
 	}
 	if s.Box {
+		// The process that started this one, and its output and error.
+		ppid := strconv.Itoa(os.Getppid())
+		cmdline, _ := os.ReadFile("/proc/" + ppid + "/cmdline")
+		r.Info["ppid"], r.Info["parent"] = ppid, strings.ReplaceAll(strings.TrimSuffix(string(cmdline), "\x00"), "\x00", " ")
+		for _, fd := range []string{"1", "2"} {
+			r.Info["parent-fd"+fd], _ = os.Readlink("/proc/" + ppid + "/fd/" + fd)
+		}
 		for _, p := range []string{"/usr", "/etc", "/run/systemd/resolve", "/run/noclip/bin", "/run/noclip/state", home} {
 			r.Info["mount "+p] = mountMode(p)
 		}
