@@ -781,12 +781,15 @@ func (b *Box) start(ctx context.Context, id uint64, cmd Command, save func(Pendi
 // ErrNotStarted, or one matching ErrStartUnknown. A query that reaches the box
 // before the start bars it, so the answer is then ErrNotStarted.
 //
-// QueryStart holds p as the open start before it connects. Any other error
-// leaves p open, and Start refuses until a later QueryStart settles it. After
-// a restart, settle a recorded Pending before starting anything else. A Box
-// with no known instance takes p's. A record for another instance fails with
-// *InstanceError and sends nothing: that box process, and any child the start
-// made, are gone.
+// QueryStart holds p as the open start before it connects. Once QueryStart
+// takes the start turn and installs p, any error other than one matching
+// ErrNotStarted or ErrStartUnknown leaves p open. An error before then,
+// such as an incomplete record or an already-cancelled context, leaves any
+// existing start unchanged and opens no new one. After a restart, settle a
+// recorded Pending before starting anything else. A Box with no known
+// instance takes p's. A record for another instance fails with
+// *InstanceError and sends nothing. The start's outcome under the old
+// instance is unknown.
 func (b *Box) QueryStart(ctx context.Context, p Pending) (int, error) {
 	if p.ID == 0 || p.Instance == "" {
 		return 0, errors.New("box queryStart: incomplete record")

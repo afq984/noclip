@@ -1135,7 +1135,13 @@ func TestStartRecovery(t *testing.T) {
 	// The query reaches the box first: it bars the start, which then never runs.
 	short, giveUp := context.WithCancel(ctx)
 	arrived, release := r.hold("start", 5, false)
-	go func() { <-arrived; giveUp() }()
+	go func() {
+		select {
+		case <-arrived:
+			giveUp()
+		case <-ctx.Done():
+		}
+	}()
 	_, err = b.Start(short, 5, echo("five"), save)
 	five := lostStart(err, 5)
 	if _, err := b.QueryStart(ctx, five); !errors.Is(err, ErrNotStarted) {
@@ -1151,7 +1157,13 @@ func TestStartRecovery(t *testing.T) {
 	// started, and neither ever runs.
 	short, giveUp = context.WithCancel(ctx)
 	arrived, release = r.hold("start", 6, false)
-	go func() { <-arrived; giveUp() }()
+	go func() {
+		select {
+		case <-arrived:
+			giveUp()
+		case <-ctx.Done():
+		}
+	}()
 	_, err = b.Start(short, 6, echo("A"), save)
 	if _, err := b.QueryStart(ctx, lostStart(err, 6)); !errors.Is(err, ErrNotStarted) {
 		t.Fatal(err)
@@ -1248,7 +1260,13 @@ func TestStartRecoveryBeforeHandshake(t *testing.T) {
 	arrived, release := r.holdHello()
 	defer release()
 	short, giveUp := context.WithCancel(ctx)
-	go func() { <-arrived; giveUp() }()
+	go func() {
+		select {
+		case <-arrived:
+			giveUp()
+		case <-ctx.Done():
+		}
+	}()
 	if _, err := b.QueryStart(short, saved); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -1281,6 +1299,65 @@ func TestStartRecoveryBeforeHandshake(t *testing.T) {
 	fresh := open(t, r.path, "")
 	if _, err := fresh.QueryStart(ctx, Pending{"replaced", 13}); !errors.As(err, new(*InstanceError)) || r.count(is("queryStart", 0, 13)) != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestStartResult(t *testing.T) {
+	tests := []struct {
+		name         string
+		op           string
+		reply        wire.Reply
+		want         int
+		wantSettled  bool
+		wantErr      error
+		wantNotErr   error
+		wantAnyErr   bool
+		wantContains string
+	}{
+		{name: "start started", op: "start", reply: wire.Reply{Outcome: "started", Process: 7}, want: 7, wantSettled: true},
+		{name: "queryStart started", op: "queryStart", reply: wire.Reply{Outcome: "started", Process: 7}, want: 7, wantSettled: true},
+		{name: "start notStarted with error", op: "start", reply: wire.Reply{Outcome: "notStarted", Error: "child failed"}, wantSettled: true, wantErr: ErrNotStarted, wantContains: "child failed"},
+		{name: "queryStart notStarted with error", op: "queryStart", reply: wire.Reply{Outcome: "notStarted", Error: "recorded failure"}, wantSettled: true, wantErr: ErrNotStarted, wantContains: "recorded failure"},
+		{name: "start notStarted no error", op: "start", reply: wire.Reply{Outcome: "notStarted"}, wantSettled: true, wantErr: ErrNotStarted},
+		{name: "queryStart notStarted no error", op: "queryStart", reply: wire.Reply{Outcome: "notStarted"}, wantSettled: true, wantErr: ErrNotStarted},
+		{name: "start unknown", op: "start", reply: wire.Reply{Outcome: "unknown"}, wantSettled: true, wantErr: ErrStartUnknown},
+		{name: "queryStart unknown", op: "queryStart", reply: wire.Reply{Outcome: "unknown"}, wantSettled: true, wantErr: ErrStartUnknown},
+		{name: "start empty outcome with error", op: "start", reply: wire.Reply{Error: "start ID reused"}, wantSettled: true, wantErr: ErrNotStarted, wantContains: "start ID reused"},
+		{name: "queryStart empty outcome with error", op: "queryStart", reply: wire.Reply{Error: "start ID reused"}, wantAnyErr: true, wantNotErr: ErrNotStarted, wantContains: "start ID reused"},
+		{name: "start started zero process", op: "start", reply: wire.Reply{Outcome: "started"}, wantErr: ErrProtocol},
+		{name: "queryStart started zero process", op: "queryStart", reply: wire.Reply{Outcome: "started"}, wantErr: ErrProtocol},
+		{name: "start notStarted nonzero process", op: "start", reply: wire.Reply{Outcome: "notStarted", Process: 3}, wantErr: ErrProtocol},
+		{name: "queryStart notStarted nonzero process", op: "queryStart", reply: wire.Reply{Outcome: "notStarted", Process: 3}, wantErr: ErrProtocol},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			n, settled, err := startResult(tc.op, tc.reply)
+			if n != tc.want || settled != tc.wantSettled {
+				t.Fatalf("startResult(%q, %+v) = %d, %v, %v; want %d, %v", tc.op, tc.reply, n, settled, err, tc.want, tc.wantSettled)
+			}
+			switch {
+			case tc.wantAnyErr:
+				if err == nil {
+					t.Fatalf("startResult(%q, %+v) error is nil; want an error", tc.op, tc.reply)
+				}
+			case tc.wantErr == nil:
+				if err != nil {
+					t.Fatalf("startResult(%q, %+v) error = %v; want nil", tc.op, tc.reply, err)
+				}
+			default:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("startResult(%q, %+v) error = %v; want errors.Is(..., %v)", tc.op, tc.reply, err, tc.wantErr)
+				}
+			}
+			if tc.wantNotErr != nil && errors.Is(err, tc.wantNotErr) {
+				t.Fatalf("startResult(%q, %+v) error = %v; want not errors.Is(..., %v)", tc.op, tc.reply, err, tc.wantNotErr)
+			}
+			if tc.wantContains != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantContains) {
+					t.Fatalf("startResult(%q, %+v) error = %v; want it to contain %q", tc.op, tc.reply, err, tc.wantContains)
+				}
+			}
+		})
 	}
 }
 
