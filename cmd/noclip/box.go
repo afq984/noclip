@@ -7,6 +7,12 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 )
 
+// boxStage is the launcher's inner stage: `noclip box`'s namespace step
+// (launch.Private) runs `noclip box-launch start ID`. It is internal. Run
+// directly, it skips the step, and Exec's check still refuses mounts that
+// receive mounts from the host.
+const boxStage = "box-launch"
+
 // boxConfig reads `noclip box start ID`. It uses only the environment's home
 // and XDG folders and the box's settings file, never the hub's state.
 func boxConfig(args []string, getenv func(string) string) (launch.Config, error) {

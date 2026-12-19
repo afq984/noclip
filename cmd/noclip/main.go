@@ -355,8 +355,15 @@ func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
 
 func main() {
 	// `noclip box start` replaces this process with the box, before any of
-	// the hub's setup runs.
+	// the hub's setup runs. It always takes the namespace step first, which
+	// runs the launcher's inner stage, boxStage, in a mount namespace of its
+	// own: no settings are read and nothing is checked outside it.
 	if len(os.Args) > 1 && os.Args[1] == "box" {
+		err := launch.Private(append([]string{boxStage}, os.Args[2:]...))
+		fmt.Fprintln(os.Stderr, "noclip box:", err)
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == boxStage {
 		c, err := boxConfig(os.Args[2:], os.Getenv)
 		if err == nil {
 			err = launch.Exec(c)

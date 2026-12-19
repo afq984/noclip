@@ -24,6 +24,11 @@ func TestMain(m *testing.M) {
 	os.Setenv("GORACE", "atexit_sleep_ms=0")
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
+		case "launch-step":
+			// As `noclip box`: the namespace step, then os.Args[2:], the
+			// launcher's inner stage.
+			fmt.Fprintln(os.Stderr, "launch:", Private(os.Args[2:]))
+			os.Exit(1)
 		case "launch-mounts":
 			mountsMain(os.Args[2])
 		case "launch-swap":
@@ -32,6 +37,14 @@ func TestMain(m *testing.M) {
 			outputsMain(os.Args[2], os.Args[3])
 		case "launch-run":
 			runMain(os.Args[2])
+		case "launch-hostns":
+			hostMain(os.Args[2])
+		case "launch-hooked":
+			hookedMain(os.Args[2], true)
+		case "launch-hooked-unchecked":
+			hookedMain(os.Args[2], false)
+		case "launch-privatecheck":
+			privateCheckMain()
 		}
 	}
 	os.Exit(m.Run())
@@ -906,9 +919,9 @@ func TestReadSettings(t *testing.T) {
 	}
 }
 
-// swapMain starts a box, swapping claude's versions folder for a link to the
-// hub's state between the checks and exec. Its output goes to a stand-in
-// journal socket, named by its second argument.
+// swapMain is a launcher's inner stage that swaps claude's versions folder
+// for a link to the hub's state between the checks and exec. Its output goes
+// to a stand-in journal socket, named by $TEST_JOURNAL.
 func swapMain(arg string) {
 	var c Config
 	if err := json.Unmarshal([]byte(arg), &c); err != nil {
@@ -916,11 +929,11 @@ func swapMain(arg string) {
 		os.Exit(1)
 	}
 	versions := c.Home + "/.local/share/claude/versions"
-	err := run(c, os.Getenv("TEST_JOURNAL"), func() {
+	err := run(c, options{peer: os.Getenv("TEST_JOURNAL"), checked: func() {
 		if err := os.Rename(versions, versions+".old"); err == nil {
 			err = os.Symlink(c.State, versions)
 		}
-	})
+	}})
 	fmt.Fprintln(os.Stderr, "launch:", err)
 	os.Exit(1)
 }
@@ -955,7 +968,7 @@ func TestReplacedAfterCheck(t *testing.T) {
 	conn.Close()
 	var st unix.Stat_t
 	unix.Fstat(int(stream.Fd()), &st)
-	cmd := exec.Command(os.Args[0], "launch-swap", string(b))
+	cmd := exec.Command(os.Args[0], "launch-step", "launch-swap", string(b))
 	cmd.Stdout, cmd.Stderr = stream, stream
 	cmd.Env = append(os.Environ(), fmt.Sprintf("JOURNAL_STREAM=%d:%d", st.Dev, st.Ino), "TEST_JOURNAL="+journal)
 	if err := cmd.Start(); err != nil {
@@ -985,8 +998,9 @@ type runJob struct {
 	Journal string // journald's stand-in
 }
 
-// runMain says whether descriptor 3 is free on its output, then runs the
-// whole launch, and prints its error on its error output.
+// runMain is a launcher's inner stage: it says whether descriptor 3 is free
+// on its output, then runs the whole launch, and prints its error on its
+// error output.
 func runMain(arg string) {
 	var job runJob
 	if err := json.Unmarshal([]byte(arg), &job); err != nil {
@@ -998,7 +1012,7 @@ func runMain(arg string) {
 	} else {
 		fmt.Println("fd3 open")
 	}
-	err := run(job.Config, job.Journal, nil)
+	err := run(job.Config, options{peer: job.Journal})
 	fmt.Fprintln(os.Stderr, "launch:", err)
 	os.Exit(1)
 }
@@ -1042,7 +1056,7 @@ func TestHandoff(t *testing.T) {
 			file, _ := os.Create(root + "/err.txt")
 			defer file.Close()
 			b, _ := json.Marshal(runJob{c, root + "/journal.sock"})
-			cmd := exec.Command(os.Args[0], "launch-run", string(b))
+			cmd := exec.Command(os.Args[0], "launch-step", "launch-run", string(b))
 			cmd.Stdout, cmd.Stderr = stream, file
 			cmd.Env = append(os.Environ(), journalEnv, "GODEBUG=containermaxprocs=0")
 			if !free {
@@ -1083,7 +1097,7 @@ func TestLateError(t *testing.T) {
 	c.Bwrap = root + "/missing/bwrap"
 	os.Mkdir(c.Runtime, 0700)
 	b, _ := json.Marshal(runJob{c, root + "/journal.sock"})
-	cmd := exec.Command(os.Args[0], "launch-run", string(b))
+	cmd := exec.Command(os.Args[0], "launch-step", "launch-run", string(b))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()

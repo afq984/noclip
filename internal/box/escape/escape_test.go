@@ -44,10 +44,20 @@ func TestMain(m *testing.M) {
 	var err error
 	switch mode {
 	case "escape-launch":
+		// As `noclip box`: the namespace step, then the inner stage below.
+		err = launch.Private([]string{"escape-launch-inner", os.Args[2]})
+	case "escape-launch-inner":
 		var c launch.Config
 		if err = json.Unmarshal([]byte(os.Args[2]), &c); err == nil {
 			err = launch.Exec(c)
 		}
+	case "escape-launch-shared":
+		var c launch.Config
+		if err = json.Unmarshal([]byte(os.Args[2]), &c); err == nil {
+			err = launchShared(c)
+		}
+	case "escape-hostns":
+		hostnsMain(os.Args[2], os.Args[3], os.Args[4], os.Args[5] == "true")
 	case "escape-probe":
 		probeMain()
 	case "escape-target":

@@ -149,17 +149,30 @@ func place(fd, target int) error {
 	return unix.Dup3(fd, target, 0)
 }
 
-// Exec starts the box: it replaces the calling process with bubblewrap. The
-// box process gets /dev/null as input, the journal or /dev/null as output and
-// error, and the listening socket as descriptor 3. Only the descriptors of
-// the checked objects pass above it, and bubblewrap closes each once it has
-// mounted it. Exec returns only on failure, with the caller's output and
+// Exec starts the box: it replaces the calling process with bubblewrap. It
+// belongs to the launcher's inner stage, after Private's step, and first
+// refuses a mount namespace whose mounts aren't all private, so that every
+// object it opens and checks is in the namespace bubblewrap mounts from. The
+// box process gets /dev/null as input, the journal or /dev/null as output
+// and error, and the listening socket as descriptor 3. Only the descriptors
+// of the checked objects pass above it, and bubblewrap closes each once it
+// has mounted it. Exec returns only on failure, with the caller's output and
 // error back in place to report it.
-func Exec(c Config) error { return run(c, journald, nil) }
+func Exec(c Config) error { return run(c, options{peer: journald}) }
 
-// run is Exec, with the journal's peer and a hook between the checks and exec
-// for tests.
-func run(c Config, peer string, checked func()) (err error) {
+// options vary Exec for tests.
+type options struct {
+	peer    string // journald's stream socket
+	checked func() // runs between the checks and exec
+	shared  bool   // skips the private namespace check: only the positive control
+}
+
+func run(c Config, o options) (err error) {
+	if !o.shared {
+		if err := privateMounts(); err != nil {
+			return err
+		}
+	}
 	null, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -185,8 +198,8 @@ func run(c Config, peer string, checked func()) (err error) {
 			unix.Close(fd)
 		}
 	}()
-	if checked != nil {
-		checked()
+	if o.checked != nil {
+		o.checked()
 	}
 	unix.Umask(0077)
 	listener, err := Listen(c.Runtime, c.ID)
@@ -212,7 +225,7 @@ func run(c Config, peer string, checked func()) (err error) {
 			}
 		}
 	}()
-	if err := outputs(0, os.Getenv("JOURNAL_STREAM"), peer); err != nil {
+	if err := outputs(0, os.Getenv("JOURNAL_STREAM"), o.peer); err != nil {
 		return err
 	}
 	if err := unix.CloseRange(4, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {

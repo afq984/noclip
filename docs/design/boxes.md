@@ -77,20 +77,29 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
 
 The unit runs `noclip box start <id>` outside the box (`internal/box/launch`). It:
 
-1. Reads the box's settings from `$XDG_CONFIG_HOME/noclip/boxes/<id>.json`: the program's versioned name, the
+1. Enters a user and mount namespace of its own, with every mount private, before it reads its settings or opens
+   anything to mount: it re-executes itself through `unshare --user --map-current-user --mount --propagation private`,
+   without `--fork`, as its inner stage (`noclip box-launch start <id>`, internal). It keeps its process, so the unit's
+   main process still ends as bwrap. `noclip box start` takes this step every time; nothing it inherits can skip it.
+   Every step below, then bwrap, runs inside the namespace, and before it opens anything to mount, the inner stage
+   refuses to go on if any mount there still receives mounts from elsewhere (`shared:` or `master:` in its
+   `/proc/self/mountinfo`). That check backs the step up but can't replace it: it can't tell a namespace of the
+   launcher's own from a host whose mounts are already private. If the step fails, the box doesn't start. A network
+   namespace for the box would join at this step.
+2. Reads the box's settings from `$XDG_CONFIG_HOME/noclip/boxes/<id>.json`: the program's versioned name, the
    harnesses by name, the picked folders (not yet implemented, so the list must be empty), and the hub's effective state
    folder and other protected paths, including non-default ones. The hub writes the file atomically (folder 0700,
    file 0600). The launcher follows no link below `$XDG_CONFIG_HOME`, and refuses a file or folder others can read,
    a file over 1 MiB, and fields that are missing, null, repeated or unknown.
-2. Opens each object it will mount and checks the open object, not just its path (Mounts). It checks the box's own
+3. Opens each object it will mount and checks the open object, not just its path (Mounts). It checks the box's own
    folders without creating anything: the parts that exist are real folders on their root's mount.
-3. Creates the box's home and journal folders if they are missing, only once every check has passed, one component
+4. Creates the box's home and journal folders if they are missing, only once every check has passed, one component
    at a time, following no link and crossing onto no other mount, bind mounts of the same filesystem included (by
    the open folder's mount ID). It checks the open folders again.
-4. Creates `$XDG_RUNTIME_DIR/noclip/boxes/<id>/` (mode 0700) and a listening socket `box.sock` in it (mode 0600).
+5. Creates `$XDG_RUNTIME_DIR/noclip/boxes/<id>/` (mode 0700) and a listening socket `box.sock` in it (mode 0600).
    A lock in that folder serializes launchers for one box; a socket that answers, or whose state can't be told, means
    the box is running.
-5. Execs `bwrap`. The listener is descriptor 3, so its path never appears inside the box. The checked objects pass as
+6. Execs `bwrap`. The listener is descriptor 3, so its path never appears inside the box. The checked objects pass as
    descriptors above it, named by `--bind-fd` and `--ro-bind-fd`, so what was checked is what gets mounted; bwrap
    closes each once it has mounted it. Standard input is `/dev/null`. Standard output and error stay, each on its
    own, only if it is the journal stream: its device and inode match `$JOURNAL_STREAM`, it is a Unix stream socket,
@@ -98,7 +107,7 @@ The unit runs `noclip box start <id>` outside the box (`internal/box/launch`). I
    process can reopen bwrap's descriptors through `/proc`; a socket to another service, such as ssh-agent, would let
    a box log in to this computer. Every other descriptor closes on exec. If anything fails after the outputs are
    replaced, the launcher puts the caller's back to report it.
-6. bwrap execs `/run/noclip/bin/<versioned name>` inside the new namespaces.
+7. bwrap execs `/run/noclip/bin/<versioned name>` inside the new namespaces.
 
 **Measured:** bwrap passes an inherited descriptor through, maps the user's ID to itself, and leaves the child with no
 capabilities.
@@ -189,12 +198,20 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   FUSE mounts and folders the user can't read (systemd keeps one, `systemd/inaccessible/dir`). Anywhere else, a
   folder that can't be checked refuses the box. Just before the final checks, the launcher reads the mount table
   again and refuses the box if any source now has a mount beneath it, or its mounts changed.
-- **Host mounts made after a box starts propagate into it.** bubblewrap makes the box's mounts slaves of the host's
-  (`master:` in the box's `/proc/self/mountinfo`), so a mount the host makes later below any of the box's sources
-  appears in the box, with the host mount's own flags. **Measured** with the launcher, in a user and mount namespace
-  whose mounts were shared, as systemd makes the host's: a tmpfs mounted after the start below the box's home and
-  one below `/usr` both showed in the box, and the box wrote to the one below the read-only `/usr`. Whether to stop
-  it is open (Open points).
+- **Host mounts made after a box starts don't reach it.** In the host's namespace, bubblewrap would make the box's
+  mounts slaves of the host's (`master:` in the box's `/proc/self/mountinfo`), so a mount the host made later below a
+  source would appear in the box with its own flags, writable even below the read-only `/usr`. The launcher's private
+  namespace (The launcher, step 1) cuts that: the topology the checks approve is the box's for life. **Measured** with
+  the real launcher and box process (`internal/box/escape`, `TestPropagation`), in a user and mount namespace whose
+  mounts are shared, as systemd makes the host's, with a tmpfs of its own at `/etc` holding a test-owned file the host
+  can write. A tmpfs mounted after the handshake below the box's home and one below `/etc` don't appear in the box.
+  It reads the original files before and after; writing the `/etc` file gets `EROFS`, writing without creating a
+  file that is only on the host's later home mount gets `ENOENT`, and its own home write stays in its home. Without
+  the private step both mounts appear, and the host sees the box's writes. A mount made between the launcher's last
+  check and its exec, below `/usr`, doesn't appear either, in a host whose mounts are shared and in one whose mounts
+  are already private, where the check alone would pass, whatever the launcher inherits (`internal/box/launch`,
+  `TestMountBeforeExec`). `noclip box start` puts the launcher in a mount namespace other than such a host's
+  (`cmd/noclip`, `TestBoxStartNamespace`).
 
 ## The box process
 
@@ -519,7 +536,7 @@ box must first show the mounts it was given. The probes:
 - Without `--die-with-parent`, an orphan outlived the box's command by 300 ms; with it, it didn't.
 - The unit template, in the user's own service manager: its limits, journal output and stop.
 - Logout with a box unit: the box ends without linger and keeps running with it.
-- Host mounts made after a box starts propagate into it.
+- Host mounts made after a box starts don't reach it; without the launcher's private namespace they did.
 
 **Guessed:**
 - what `/etc` needs;
@@ -547,7 +564,7 @@ the hub.
 | Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
 | The unit in the user's own service manager: the handshake, its limits on the unit and its control group, journal output, and stop | `internal/box/live` (`TestUnit`), live |
 | Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
-| Host mounts made after a box starts | measured by hand (Mounts) |
+| Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`) |
 | Login copies | `internal/box/creds`, with its own bubblewrap command and starts at the wire level; not yet through the launcher and the client |
 
 The live tests change the computer's state, so their target is tagged `manual` and runs only when asked:
@@ -603,7 +620,6 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
-- **Should a box stop host mounts made after it starts?** They propagate into it (Mounts).
 - **May setup turn on linger?** The measurements are above.
 - **Should LAN blocking also cover the tailnet**, once boxes have their own network?
 - **How a new box gets harness logins and git credentials.** The Terminal approach needs each

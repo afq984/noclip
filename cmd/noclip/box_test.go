@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -100,11 +101,15 @@ func TestBoxConfig(t *testing.T) {
 	}
 }
 
-// A configured instance, started with the unit's own command, reaches the
-// box process's handshake on descriptor 3, with a harness from the table.
-// Paths with spaces, % and newlines, here in the home, pass through
-// untouched.
-func TestBoxStartUnit(t *testing.T) {
+// unitBox is box u1, configured and installed below root as the unit
+// expects, with the unit's own command for it.
+type unitBox struct {
+	root, home, versions string
+	argv                 []string
+}
+
+func newUnitBox(t *testing.T) *unitBox {
+	t.Helper()
 	if out, err := exec.Command("/usr/bin/bwrap", "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "true").CombinedOutput(); err != nil {
 		t.Fatalf("boxes need /usr/bin/bwrap and unprivileged user and PID namespaces: %v: %s", err, out)
 	}
@@ -124,7 +129,7 @@ func TestBoxStartUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
+	t.Cleanup(func() { os.RemoveAll(root) })
 	home := root + "/home dir %i %h\nline"
 	versions := home + "/.local/share/claude/versions"
 	for path, content := range map[string][]byte{home + "/.local/bin/noclip": noclip,
@@ -154,6 +159,14 @@ func TestBoxStartUnit(t *testing.T) {
 			}
 		}
 	}
+	return &unitBox{root, home, versions, argv}
+}
+
+// start runs argv, the unit's command or one that ends in it, with the
+// unit's environment and env, and requires the box process's handshake.
+// answered runs with argv's process once the box's socket answers.
+func (u *unitBox) start(t *testing.T, argv, env []string, answered func(pid int)) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -162,8 +175,8 @@ func TestBoxStartUnit(t *testing.T) {
 	unix.Fstat(int(w.Fd()), &st)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout, cmd.Stderr = w, w
-	cmd.Env = []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + root + "/run", "PATH=/usr/bin:/bin",
-		fmt.Sprintf("JOURNAL_STREAM=%d:%d", st.Dev, st.Ino)}
+	cmd.Env = append([]string{"HOME=" + u.home, "XDG_RUNTIME_DIR=" + u.root + "/run", "PATH=/usr/bin:/bin",
+		fmt.Sprintf("JOURNAL_STREAM=%d:%d", st.Dev, st.Ino)}, env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +192,7 @@ func TestBoxStartUnit(t *testing.T) {
 	}()
 	var conn net.Conn
 	for deadline := time.Now().Add(20 * time.Second); conn == nil && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		conn, _ = net.Dial("unix", launch.SocketPath(root+"/run", "u1"))
+		conn, _ = net.Dial("unix", launch.SocketPath(u.root+"/run", "u1"))
 	}
 	if conn == nil {
 		cmd.Process.Kill()
@@ -188,8 +201,11 @@ func TestBoxStartUnit(t *testing.T) {
 		t.Fatalf("box.sock never answered: %s", log.String())
 	}
 	defer conn.Close()
+	if answered != nil {
+		answered(cmd.Process.Pid)
+	}
 	conn.SetDeadline(time.Now().Add(time.Minute))
-	json.NewEncoder(conn).Encode(versions + "/1.0")
+	json.NewEncoder(conn).Encode(u.versions + "/1.0")
 	var reply map[string]string
 	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -198,5 +214,57 @@ func TestBoxStartUnit(t *testing.T) {
 	<-logged
 	if err != nil || reply["host"] != "u1" || reply["read"] != "harness\n" {
 		t.Fatalf("box: %v %v\n%s", err, reply, log.String())
+	}
+}
+
+// A configured instance, started with the unit's own command, reaches the
+// box process's handshake on descriptor 3, with a harness from the table.
+// Paths with spaces, % and newlines, here in the home, pass through
+// untouched.
+func TestBoxStartUnit(t *testing.T) {
+	u := newUnitBox(t)
+	u.start(t, u.argv, nil, nil)
+}
+
+// `noclip box start` always takes the namespace step, whatever it inherits:
+// here NOCLIP_BOX_PRIVATE_MOUNTS (which once marked the step), empty or set,
+// in a stand-in host whose mounts are already private, where the launcher's
+// own check would pass without the step. Once the box's socket answers, the
+// launcher's process, by then bubblewrap, is in a mount namespace other than
+// the host's. The positive control: a process left in the stand-in host
+// shows the host's namespace, which differs from the test's.
+func TestBoxStartNamespace(t *testing.T) {
+	ns := func(pid string) string {
+		link, err := os.Readlink("/proc/" + pid + "/ns/mnt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return link
+	}
+	for name, env := range map[string][]string{"nothing inherited": nil,
+		"inherited empty marker": {"NOCLIP_BOX_PRIVATE_MOUNTS="}, "inherited marker": {"NOCLIP_BOX_PRIVATE_MOUNTS=1"}} {
+		t.Run(name, func(t *testing.T) {
+			u := newUnitBox(t)
+			// The stand-in host: a shell that leaves a sleeper behind, says
+			// its process ID, and becomes the unit's command.
+			sleeper := u.root + "/sleeper"
+			argv := slices.Concat([]string{"/usr/bin/unshare", "--user", "--map-current-user", "--mount", "--propagation", "private",
+				"--", "/bin/sh", "-c", `(sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "$0"); exec "$@"`, sleeper}, u.argv)
+			u.start(t, argv, env, func(pid int) {
+				b, err := os.ReadFile(sleeper)
+				if err != nil {
+					t.Fatal(err)
+				}
+				other, err := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unix.Kill(other, unix.SIGKILL)
+				hostNS, launcherNS := ns(fmt.Sprint(other)), ns(fmt.Sprint(pid))
+				if hostNS == ns("self") || launcherNS == hostNS {
+					t.Errorf("mount namespaces: the test's %s, the stand-in host's %s, the launcher's %s", ns("self"), hostNS, launcherNS)
+				}
+			})
+		})
 	}
 }
