@@ -19,6 +19,8 @@ const (
 	secret     = "synthetic-only-5fc236"
 )
 
+var allHarnesses = []Harness{HarnessClaudeCode, HarnessCodex, HarnessAntigravity}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -42,8 +44,11 @@ func refused(t *testing.T, err error) {
 func homes(t *testing.T) (string, string) {
 	t.Helper()
 	host := t.TempDir()
+	must(t, os.Chmod(host, 0700))
+	box := t.TempDir()
+	must(t, os.Chmod(box, 0700))
 	t.Setenv("HOME", host)
-	return host, t.TempDir()
+	return host, box
 }
 
 func put(t *testing.T, path, data string) {
@@ -103,7 +108,7 @@ func TestFirst(t *testing.T) {
 		extras = append(extras, path)
 	}
 	check := guard(t, extras...)
-	missing, err := First(host, box)
+	missing, err := First(host, box, allHarnesses)
 	must(t, err)
 	check()
 	if len(missing) != 0 {
@@ -137,7 +142,7 @@ func TestMissing(t *testing.T) {
 	host, box := homes(t)
 	must(t, os.Mkdir(filepath.Join(host, ".claude"), 0700))
 	put(t, filepath.Join(host, secondPath), secret)
-	missing, err := First(host, box)
+	missing, err := First(host, box, allHarnesses)
 	must(t, err)
 	if !slices.Equal(missing, []string{firstPath, deepPath}) {
 		t.Fatal("wrong missing logins")
@@ -161,6 +166,7 @@ func TestSymlinks(t *testing.T) {
 					put(t, filepath.Join(host, deepPath), secret)
 				}
 				outside := t.TempDir()
+				must(t, os.Chmod(outside, 0700))
 				link, target := filepath.Join(*home, part), filepath.Join(outside, part)
 				switch part {
 				case "parent":
@@ -172,11 +178,34 @@ func TestSymlinks(t *testing.T) {
 					target = outside
 				}
 				outFile := filepath.Join(outside, deepPath)
-				put(t, outFile, secret)
+				// A link above the home, or the home itself, is followed.
+				// For a box home reached through a link, do not plant the
+				// destination first: First must create it.
+				if side == "host" || (part != "parent" && part != "home") {
+					put(t, outFile, secret)
+				}
 				must(t, os.MkdirAll(filepath.Dir(link), 0700))
 				must(t, os.Symlink(target, link))
+				if part == "parent" {
+					// The destination home itself, which put above
+					// created for the other cases.
+					must(t, os.MkdirAll(outside, 0700))
+				}
+				if part == "parent" || part == "home" {
+					missing, err := First(host, box, allHarnesses)
+					must(t, err)
+					if !slices.Equal(missing, []string{firstPath, secondPath}) {
+						t.Fatal("wrong missing logins through linked home")
+					}
+					if side == "host" {
+						checkFile(t, filepath.Join(box, deepPath), secret)
+					} else {
+						checkFile(t, outFile, secret)
+					}
+					return
+				}
 				check := guard(t, outFile, filepath.Dir(outFile))
-				_, err := First(host, box)
+				_, err := First(host, box, allHarnesses)
 				refused(t, err)
 				if !errors.Is(err, unix.ELOOP) && !(side == "box" && part == deepPath && errors.Is(err, unix.EEXIST)) {
 					t.Fatal("expected a link refusal")
@@ -184,6 +213,96 @@ func TestSymlinks(t *testing.T) {
 				check()
 			})
 		}
+	}
+}
+
+func TestLinkedParent(t *testing.T) {
+	realParent := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(realParent, "host"), 0700))
+	must(t, os.MkdirAll(filepath.Join(realParent, "box"), 0700))
+	linkParent := filepath.Join(t.TempDir(), "parent")
+	must(t, os.Symlink(realParent, linkParent))
+	host := filepath.Join(linkParent, "host")
+	box := filepath.Join(linkParent, "box")
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(host, deepPath), secret)
+	missing, err := First(host, box, allHarnesses)
+	must(t, err)
+	if len(missing) != 0 {
+		t.Fatal("reported missing files through linked parent")
+	}
+	checkFile(t, filepath.Join(box, firstPath), secret)
+	checkFile(t, filepath.Join(box, secondPath), secret)
+	checkFile(t, filepath.Join(box, deepPath), secret)
+}
+
+func TestFirstBoxHomeChecks(t *testing.T) {
+	t.Run("mode", func(t *testing.T) {
+		host, box := homes(t)
+		put(t, filepath.Join(host, firstPath), secret)
+		must(t, os.Chmod(box, 0755))
+		_, err := First(host, box, allHarnesses)
+		refused(t, err)
+		entries, err := os.ReadDir(box)
+		must(t, err)
+		if len(entries) != 0 {
+			t.Fatal("copied into a box home with a wide mode")
+		}
+	})
+	t.Run("owner", func(t *testing.T) {
+		host, box := homes(t)
+		put(t, filepath.Join(host, firstPath), secret)
+		// Pretend the box home belongs to a different uid. The
+		// environment's uid map (0 0 1) allows no chown to another
+		// uid, so stub getuid instead of skipping.
+		old := getuid
+		getuid = func() int { return os.Getuid() + 1 }
+		t.Cleanup(func() { getuid = old })
+		_, err := First(host, box, allHarnesses)
+		refused(t, err)
+		entries, err := os.ReadDir(box)
+		must(t, err)
+		if len(entries) != 0 {
+			t.Fatal("copied into a box home owned by another user")
+		}
+	})
+}
+
+func TestFirstEnabledHarnesses(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(host, deepPath), secret)
+	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, deepPath))
+	missing, err := First(host, box, []Harness{HarnessCodex})
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins for disabled harnesses")
+	}
+	checkFile(t, filepath.Join(box, secondPath), secret)
+	entries, err := os.ReadDir(box)
+	must(t, err)
+	if len(entries) != 1 || entries[0].Name() != ".codex" {
+		t.Fatal("copied a disabled harness")
+	}
+
+	host, box = homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(host, deepPath), secret)
+	check = guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+	missing, err = First(host, box, nil)
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins with no harnesses enabled")
+	}
+	entries, err = os.ReadDir(box)
+	must(t, err)
+	if len(entries) != 0 {
+		t.Fatal("copied with no harnesses enabled")
 	}
 }
 
@@ -217,7 +336,7 @@ func TestRefusals(t *testing.T) {
 				put(t, src, secret)
 				must(t, unix.Mkfifo(dst, 0600))
 			}
-			_, err := First(host, box)
+			_, err := First(host, box, allHarnesses)
 			refused(t, err)
 		})
 	}

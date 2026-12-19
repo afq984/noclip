@@ -2,16 +2,21 @@ package creds
 
 import (
 	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
+	"golang.org/x/sys/unix"
 )
 
 func isolated(command ...string) *exec.Cmd {
@@ -26,7 +31,7 @@ func isolated(command ...string) *exec.Cmd {
 
 // Run the real box server with the listener on fd 3. Give the box home the
 // same absolute name inside its mount namespace as the host home outside it.
-func launch(t *testing.T, host, box string) net.Conn {
+func launch(t *testing.T, host, box string, extra ...string) net.Conn {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "creds-")
 	must(t, err)
@@ -39,8 +44,12 @@ func launch(t *testing.T, host, box string) net.Conn {
 	must(t, err)
 	defer f.Close()
 	bin := filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("NOCLIP_BOX_BIN"))
-	cmd := isolated("--ro-bind", bin, "/noclip-box", "--bind", t.TempDir(), "/state",
-		"--bind", box, host, "/noclip-box", "--state", "/state")
+	args := []string{"--ro-bind", bin, "/noclip-box", "--bind", t.TempDir(), "/state",
+		"--bind", box, host}
+	// Extra binds come after the box-home bind so they overlay it.
+	args = append(args, extra...)
+	args = append(args, "/noclip-box", "--state", "/state")
+	cmd := isolated(args...)
 	cmd.Env = []string{"HOME=" + host, "PATH=/usr/bin:/bin"}
 	cmd.ExtraFiles = []*os.File{f}
 	cmd.Stderr = os.Stderr
@@ -66,26 +75,55 @@ func TestRefresh(t *testing.T) {
 	put(t, filepath.Join(host, firstPath), secret)
 	put(t, filepath.Join(host, secondPath), "\x00"+secret)
 	put(t, filepath.Join(box, secondPath), strings.Repeat("old", 50))
+	must(t, os.Chmod(filepath.Join(box, secondPath), 0644))
 	large := strings.Repeat(secret+"\xff\n", 10000)
 	put(t, filepath.Join(host, deepPath), large)
 	check := guard(t, target)
 	c := launch(t, host, box)
-	missing, err := Refresh(host, c)
+	missing, err := Refresh(context.Background(), host, c, allHarnesses)
 	must(t, err)
 	if len(missing) != 0 {
 		t.Fatal("reported missing files")
 	}
 	check()
+	// The rename replaces the link itself with a regular 0600 file; the
+	// link's old target is untouched and no file appears at its path in
+	// the box. A pre-existing wider mode is reset to 0600 as well.
+	checkFile(t, link, secret)
 	checkFile(t, target, "host only")
-	checkFile(t, filepath.Join(box, "target"), secret)
+	if _, err := os.Lstat(filepath.Join(box, "target")); !os.IsNotExist(err) {
+		t.Fatal("created a file at the link target in the box")
+	}
 	checkFile(t, filepath.Join(box, secondPath), "\x00"+secret)
 	checkFile(t, filepath.Join(box, deepPath), large)
-	got, err := os.Readlink(link)
-	must(t, err)
-	if got != target {
-		t.Fatal("destination link changed")
-	}
 	checkForgotten(t, c)
+
+	t.Run("link to directory", func(t *testing.T) {
+		host, box := homes(t)
+		linked := t.TempDir()
+		must(t, os.Chmod(linked, 0700))
+		put(t, filepath.Join(host, firstPath), secret)
+		must(t, os.Mkdir(filepath.Join(box, ".claude"), 0700))
+		must(t, os.Symlink(linked, filepath.Join(box, firstPath)))
+		// Bind the directory at the same absolute path inside the
+		// namespace, or the link would dangle there (its /tmp is a
+		// fresh tmpfs) and plain mv would replace it anyway.
+		c := launch(t, host, box, "--bind", linked, linked)
+		missing, err := Refresh(context.Background(), host, c, []Harness{HarnessClaudeCode})
+		must(t, err)
+		if len(missing) != 0 {
+			t.Fatal("reported missing files for link to directory")
+		}
+		// mv -fT replaces the link itself; with plain mv -f the
+		// temporary file would move into the linked directory.
+		checkFile(t, filepath.Join(box, firstPath), secret)
+		entries, err := os.ReadDir(linked)
+		must(t, err)
+		if len(entries) != 0 {
+			t.Fatal("temporary file moved into the linked directory")
+		}
+		checkForgotten(t, c)
+	})
 }
 
 func checkForgotten(t *testing.T, c net.Conn) {
@@ -98,14 +136,68 @@ func checkForgotten(t *testing.T, c net.Conn) {
 	}
 }
 
+func assertNoTemp(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".noclip.") {
+			t.Fatal("temporary file left behind")
+		}
+	}
+}
+
 func TestRefreshFailure(t *testing.T) {
 	host, box := homes(t)
 	put(t, filepath.Join(host, firstPath), secret)
 	must(t, os.MkdirAll(filepath.Join(box, firstPath), 0700))
 	c := launch(t, host, box)
-	_, err := Refresh(host, c)
+	_, err := Refresh(context.Background(), host, c, allHarnesses)
 	refused(t, err)
+	assertNoTemp(t, filepath.Join(box, ".claude"))
 	checkForgotten(t, c)
+}
+
+func TestRefreshEnabledHarnesses(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(host, deepPath), secret)
+	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, deepPath))
+	c := launch(t, host, box)
+	missing, err := Refresh(context.Background(), host, c, []Harness{HarnessCodex})
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins for disabled harnesses")
+	}
+	checkFile(t, filepath.Join(box, secondPath), secret)
+	entries, err := os.ReadDir(box)
+	must(t, err)
+	if len(entries) != 1 || entries[0].Name() != ".codex" {
+		t.Fatal("copied a disabled harness")
+	}
+	checkForgotten(t, c)
+}
+
+func TestRefreshEmptyHarnesses(t *testing.T) {
+	host, _ := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(host, deepPath), secret)
+	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
+	c := script(t, 0, "none")
+	missing, err := Refresh(context.Background(), host, c, nil)
+	must(t, err)
+	check()
+	if len(missing) != 0 {
+		t.Fatal("reported missing logins with no harnesses enabled")
+	}
+	var h wire.Hello
+	must(t, wire.Read(&c.requests, &h))
+	if c.requests.Len() != 0 {
+		t.Fatal("sent a copy request with no harnesses enabled")
+	}
 }
 
 type scriptedConn struct {
@@ -115,6 +207,7 @@ type scriptedConn struct {
 
 func (c *scriptedConn) Read(data []byte) (int, error)  { return c.replies.Read(data) }
 func (c *scriptedConn) Write(data []byte) (int, error) { return c.requests.Write(data) }
+func (c *scriptedConn) SetDeadline(time.Time) error    { return nil }
 
 const process = 400
 
@@ -158,7 +251,7 @@ func TestRefreshProtocol(t *testing.T) {
 			host, _ := homes(t)
 			put(t, filepath.Join(host, deepPath), secret)
 			c := script(t, 1, fail)
-			missing, err := Refresh(host, c)
+			missing, err := Refresh(context.Background(), host, c, allHarnesses)
 			if fail != "none" {
 				refused(t, err)
 				return
@@ -175,7 +268,16 @@ func TestRefreshProtocol(t *testing.T) {
 				if q.Op != op || strings.Contains(strings.Join(append(q.Args, q.Env...), " ")+q.Dir, secret) {
 					t.Fatal("unexpected operation or secret in command")
 				}
-				if op == "write" {
+				if op == "start" {
+					if len(q.Args) != 5 || q.Args[0] != "/bin/sh" || q.Args[1] != "-c" || q.Args[3] != "sh" || q.Args[4] != strconv.Itoa(len(secret)) {
+						t.Fatal("wrong start arguments or expected byte count")
+					}
+					for _, want := range []string{"umask 077", "mkdir -p", "mktemp", ".noclip.XXXXXX", "cat > \"$tmp\"", "wc -c", "\"$1\"", "mv -fT", "trap", "rm -f"} {
+						if !strings.Contains(q.Args[2], want) {
+							t.Fatal("copy script is missing an atomic-write step")
+						}
+					}
+				} else if op == "write" {
 					if q.Process != process || q.ID != 1 || string(q.Data) != secret {
 						t.Fatal("wrong input")
 					}
@@ -199,9 +301,9 @@ func TestHomeOpens(t *testing.T) {
 	if exe == "/probe" {
 		c := script(t, 3, "none")
 		put(t, home+"/begin", "")
-		_, err := First(home, home+"/box")
+		_, err := First(home, home+"/box", allHarnesses)
 		must(t, err)
-		_, err = Refresh(home, c)
+		_, err = Refresh(context.Background(), home, c, allHarnesses)
 		must(t, err)
 		put(t, home+"/end", "")
 		return
@@ -232,4 +334,174 @@ func TestHomeOpens(t *testing.T) {
 			t.Fatal("open outside the temporary home")
 		}
 	}
+}
+
+func TestRefreshFIFO(t *testing.T) {
+	for _, kind := range []string{"target", "folder"} {
+		t.Run(kind, func(t *testing.T) {
+			host, box := homes(t)
+			put(t, filepath.Join(host, firstPath), secret)
+			put(t, filepath.Join(host, secondPath), secret)
+			put(t, filepath.Join(box, secondPath), "old-second")
+			var fifo string
+			if kind == "target" {
+				must(t, os.MkdirAll(filepath.Join(box, ".claude"), 0700))
+				fifo = filepath.Join(box, firstPath)
+			} else {
+				fifo = filepath.Join(box, ".claude")
+			}
+			must(t, unix.Mkfifo(fifo, 0600))
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			c := launch(t, host, box)
+			start := time.Now()
+			_, err := Refresh(ctx, host, c, allHarnesses)
+			if elapsed := time.Since(start); elapsed >= 3*time.Second {
+				t.Fatal("Refresh did not return before its deadline")
+			}
+			refused(t, err)
+			// The first copy fails, so the next login is untouched.
+			checkFile(t, filepath.Join(box, secondPath), "old-second")
+			st, err := os.Lstat(fifo)
+			must(t, err)
+			if st.Mode()&os.ModeNamedPipe == 0 {
+				t.Fatal("FIFO was replaced")
+			}
+			if kind == "target" {
+				assertNoTemp(t, filepath.Join(box, ".claude"))
+			}
+			checkForgotten(t, c)
+		})
+	}
+}
+
+// shortInputConn drops one byte from each write request, simulating input
+// that arrives short of the expected count. The box receives the rest.
+type shortInputConn struct {
+	net.Conn
+	pending []byte
+}
+
+func (c *shortInputConn) Write(p []byte) (int, error) {
+	c.pending = append(c.pending, p...)
+	for len(c.pending) >= 4 {
+		n := int(binary.BigEndian.Uint32(c.pending[:4]))
+		if len(c.pending) < 4+n {
+			break
+		}
+		frame := append([]byte(nil), c.pending[4:4+n]...)
+		c.pending = c.pending[4+n:]
+		var q wire.Request
+		if err := json.Unmarshal(frame, &q); err == nil && q.Op == "write" && len(q.Data) > 0 {
+			q.Data = q.Data[:len(q.Data)-1]
+			if err := wire.Write(c.Conn, q); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if _, err := c.Conn.Write(binary.BigEndian.AppendUint32(nil, uint32(len(frame)))); err != nil {
+			return 0, err
+		}
+		if _, err := c.Conn.Write(frame); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func TestRefreshShortInput(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(box, firstPath), "old-login")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := launch(t, host, box)
+	_, err := Refresh(ctx, host, &shortInputConn{Conn: c}, allHarnesses)
+	refused(t, err)
+	checkFile(t, filepath.Join(box, firstPath), "old-login")
+	assertNoTemp(t, filepath.Join(box, ".claude"))
+	checkForgotten(t, c)
+}
+
+func TestRefreshRenameFailure(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	put(t, filepath.Join(box, secondPath), "old-second")
+	// Bind-mount an old login over the destination inside the box.
+	// Renaming onto a mount point fails with EBUSY, so the script
+	// reaches mv and fails there, after writing the temporary file.
+	old := filepath.Join(t.TempDir(), "old-login")
+	must(t, os.WriteFile(old, []byte("old-login"), 0644))
+	must(t, os.Chmod(old, 0644))
+	// A placeholder makes the parent directory and mount point exist
+	// before the bind overlays them inside the namespace.
+	put(t, filepath.Join(box, firstPath), "placeholder")
+	c := launch(t, host, box, "--bind", old, filepath.Join(host, firstPath))
+	_, err := Refresh(context.Background(), host, c, allHarnesses)
+	refused(t, err)
+	st, err := os.Lstat(old)
+	must(t, err)
+	if st.Mode() != 0644 {
+		t.Fatalf("bind-mounted old login mode changed: %v", st.Mode())
+	}
+	data, err := os.ReadFile(old)
+	must(t, err)
+	if string(data) != "old-login" {
+		t.Fatal("bind-mounted old login was replaced")
+	}
+	// The first copy failed, so the next login is untouched.
+	checkFile(t, filepath.Join(box, secondPath), "old-second")
+	assertNoTemp(t, filepath.Join(box, ".claude"))
+	checkForgotten(t, c)
+}
+
+// stallingConn returns a net.Pipe client whose peer sends Hello, echoes
+// it, and then never replies to anything else.
+func stallingConn(t *testing.T) net.Conn {
+	t.Helper()
+	client, peer := net.Pipe()
+	t.Cleanup(func() { client.Close(); peer.Close() })
+	go func() {
+		if wire.Write(peer, wire.Hello{Version: wire.Version, Instance: "stall"}) != nil {
+			return
+		}
+		var h wire.Hello
+		if wire.Read(peer, &h) != nil {
+			return
+		}
+		// Stall until cleanup closes peer.
+		_, _ = peer.Read(make([]byte, 1))
+	}()
+	return client
+}
+
+func TestRefreshStallingPeer(t *testing.T) {
+	t.Run("context deadline", func(t *testing.T) {
+		host, _ := homes(t)
+		put(t, filepath.Join(host, firstPath), secret)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := Refresh(ctx, host, stallingConn(t), allHarnesses)
+		elapsed := time.Since(start)
+		refused(t, err)
+		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
+			t.Fatalf("stall returned after %v, want near the 200ms deadline", elapsed)
+		}
+	})
+	t.Run("default timeout", func(t *testing.T) {
+		host, _ := homes(t)
+		put(t, filepath.Join(host, firstPath), secret)
+		old := defaultRefreshTimeout
+		defaultRefreshTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { defaultRefreshTimeout = old })
+		start := time.Now()
+		_, err := Refresh(context.Background(), host, stallingConn(t), allHarnesses)
+		elapsed := time.Since(start)
+		refused(t, err)
+		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
+			t.Fatalf("stall returned after %v, want near the lowered default", elapsed)
+		}
+	})
 }

@@ -13,10 +13,52 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var paths = [...]string{
-	".claude/.credentials.json",
-	".codex/auth.json",
-	".gemini/antigravity-cli/antigravity-oauth-token",
+// Harness identifies a coding agent whose login file may be copied.
+type Harness string
+
+const (
+	HarnessClaudeCode  Harness = "claude"
+	HarnessCodex       Harness = "codex"
+	HarnessAntigravity Harness = "antigravity"
+
+	// Short aliases for call sites that already name the harness.
+	ClaudeCode  = HarnessClaudeCode
+	Codex       = HarnessCodex
+	Antigravity = HarnessAntigravity
+)
+
+type login struct {
+	harness Harness
+	path    string
+}
+
+// getuid is a variable so tests can simulate a box home owned by
+// someone else without needing a uid map that allows chown.
+var getuid = unix.Getuid
+
+var logins = []login{
+	{HarnessClaudeCode, ".claude/.credentials.json"},
+	{HarnessCodex, ".codex/auth.json"},
+	{HarnessAntigravity, ".gemini/antigravity-cli/antigravity-oauth-token"},
+}
+
+// selectLogins returns the enabled harnesses in canonical order, dropping
+// duplicates and unknown values. An empty list selects nothing.
+func selectLogins(enabled []Harness) []login {
+	if len(enabled) == 0 {
+		return nil
+	}
+	want := make(map[Harness]bool, len(enabled))
+	for _, h := range enabled {
+		want[h] = true
+	}
+	var out []login
+	for _, l := range logins {
+		if want[l.harness] {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func openPath(dir int, path string, flags uint64) (int, error) {
@@ -26,15 +68,35 @@ func openPath(dir int, path string, flags uint64) (int, error) {
 	})
 }
 
+// openRoot opens a home itself, following links up to and including the
+// home folder. Components below the home are opened with openPath, which
+// still refuses links.
+func openRoot(path string) (int, error) {
+	return unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_CLOEXEC | unix.O_DIRECTORY,
+		Resolve: 0,
+	})
+}
+
 // First populates an existing, private home before the box ever starts.
 // Discard the new home on failure. Once started, use Refresh exclusively.
-func First(hostHome, boxHome string) ([]string, error) {
-	root, err := openPath(unix.AT_FDCWD, boxHome, unix.O_DIRECTORY)
+func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
+	root, err := openRoot(boxHome)
 	if err != nil {
 		return nil, fmt.Errorf("open box home: %w", err)
 	}
 	defer unix.Close(root)
-	return copyLogins(hostHome, func(path string, src *os.File) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(root, &st); err != nil {
+		return nil, fmt.Errorf("stat box home: %w", err)
+	}
+	if st.Uid != uint32(getuid()) {
+		return nil, errors.New("box home is not owned by the current user")
+	}
+	if st.Mode&07777 != 0700 {
+		return nil, errors.New("box home must have mode 0700")
+	}
+	return copyLogins(hostHome, enabled, func(path string, src *os.File) error {
 		if src == nil {
 			// A missing source must leave the new box signed out.
 			fd, err := openPath(root, path, 0)
@@ -82,13 +144,14 @@ func create(dir int, path string, src *os.File) error {
 	return errors.Join(err, dst.Close())
 }
 
-func copyLogins(home string, put func(string, *os.File) error) (missing []string, err error) {
-	root, err := openPath(unix.AT_FDCWD, home, unix.O_DIRECTORY)
+func copyLogins(home string, enabled []Harness, put func(string, *os.File) error) (missing []string, err error) {
+	root, err := openRoot(home)
 	if err != nil {
 		return nil, fmt.Errorf("open host home: %w", err)
 	}
 	defer unix.Close(root)
-	for _, path := range paths {
+	for _, selected := range selectLogins(enabled) {
+		path := selected.path
 		src, err := source(root, path)
 		if err == nil {
 			if src == nil {
