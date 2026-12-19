@@ -452,8 +452,8 @@ none -u none` for inbound) are required, and an escape test must assert it.
   `/run/systemd/resolve`. Programs that read `/etc/resolv.conf` themselves query `127.0.0.53`, which inside the
   namespace is the box's own loopback, and fail. **Measured:** inside pasta with these flags and bwrap with that
   folder mounted read-only, `getent hosts` resolved a remote name and `dig` got "connection refused" from
-  `127.0.0.53`. A box with its own network also needs a resolver address it can reach, such as pasta's DNS
-  forwarding (**guess**).
+  `127.0.0.53`. A box with its own network needs a resolver address it can reach: pasta's DNS forwarding (The
+  design, DNS).
 - **Rules inside the box's network namespace** can be set with no admin. **Measured:** as root in an unprivileged
   user and network namespace, `nft` added a table, an output chain and a reject rule for `192.168.0.0/16`.
   - **IPv4:** reject every special-purpose range in IANA's registry, including `0.0.0.0/8`, `10.0.0.0/8`,
@@ -462,11 +462,526 @@ none -u none` for inbound) are required, and an escape test must assert it.
     `10.20.30.0/24`, so a `192.168.0.0/16` rule alone would miss it.
   - **IPv6:** allow only `2000::/3`, which leaves out ULA (this LAN's and the tailnet's `fd7a:115c:a1e0::/48`),
     link-local, multicast and mapped IPv4.
-  - **Both families:** reject every address on the host's own interfaces, which also keeps a box off the host's
-    services on its tailnet address.
+  - **Both families:** reject every prefix on the host's own interfaces, which also keeps a box off the host's
+    services on its tailnet address, and off a LAN addressed from public ranges.
   - The rules are set before agents start, by a step that holds capabilities in the namespace that owns the network.
-    Agents, in a nested user namespace without capabilities, then can't change them. The namespace step that keeps
-    mounts private is where the network namespace joins (`internal/box/launch/private.go`).
+    Agents, in a nested user namespace without capabilities, then can't change them. The design below gives the
+    full rules and where they are set.
+
+### The design: a network of its own per box (not yet built)
+
+> The design for the policy above. Nothing in it is built. Two questions in it are the owner's: the resolver the
+> box's DNS goes to, and whether rules fixed at a box's start are enough (The owner's two questions). **Measured**
+> results come from short probes run as the user on the hub's computer, with pasta 2026_12_04, nftables 1.1.7,
+> util-linux 2.42.4, bubblewrap 0.13.1 and Linux 7.3.8. In the commands:
+>
+> - `$PASTA` is `pasta -f -q --no-pidns --config-net -T none -U none -t none -u none --no-map-gw --dns-forward
+>   169.254.1.1 --dns-host 9.9.9.9`;
+> - `$STEP` is `unshare --user --map-user=1035 --map-group=1036 --mount --propagation private`;
+> - `$RULES` is the ruleset in The rules with this computer's prefixes (`10.20.30.0/24`, `100.64.0.9/32`,
+>   `fd00:1:2:3::/64`, `fd7a:115c:a1e0::9/128`), loaded with `nft -f`. Most probes ran with a first
+>   draft that put the neighbour-discovery accept after the rejects and allowed port 853 to the forwarder; the ruleset
+>   below gave the same results on this host for every `probe.py` address, and the discovery accept's place was
+>   measured on its own (The rules);
+> - `probe.py` connects to each address named and prints the result or the error's name.
+>
+> The full pasta command below, with `--map-host-loopback none --map-guest-addr none` and the long flag names, was
+> also run once with the rules, with the same results for the host's loopback, the gateway, the tailnet address, a
+> public address and DNS.
+
+**In short.** The unit's command execs pasta, which makes the box's user and network namespaces and runs a short
+network stage inside them. That stage, root in pasta's user namespace, checks where it is, loads the rules, then takes
+the private step (The launcher, step 1), which maps the user back to their own ID and runs the launcher. bubblewrap
+inherits the network namespace. Every box process sits two user namespaces below the one that owns the network
+namespace, so none can change the rules. pasta is the unit's main process, and bubblewrap's `--die-with-parent` ends
+the box if pasta ends.
+
+#### What can go wrong
+
+**Who can write what.**
+
+| What | Who can change it |
+|---|---|
+| The rules in a box's network namespace | Any process with `CAP_NET_ADMIN` in the user namespace pasta made, which owns the network namespace: the network stage, until it execs; root; and every process the user runs outside boxes, since the user owns that namespace (**measured**: from the host, `nsenter -t <the stage's PID> -U -n --preserve-credentials -- nft list tables` listed `table inet noclip`; listing needs the same capability). **Not a box:** `nft flush ruleset` got `EPERM` in the private step's namespace, inside bubblewrap, and as root in a user namespace the box made (**measured**: `$PASTA -- sh -c 'nft -f $RULES; exec $STEP -- bwrap … sh -c "nft flush ruleset; unshare --user --map-root-user nft flush ruleset"'`). |
+| pasta's flags and the forwarder's address | Compiled into the launcher's outer stage. |
+| The forwarder's target | A parameter of the launcher: the host's resolver, or one address (The owner's two questions). |
+| The host's prefixes in the rules | Read by the outer stage from the host's interfaces when the box starts. Root, network managers, DHCP, and VPN and tailnet daemons set them. |
+| The box's resolver file | The launcher generates it and mounts it read-only. A box can mount over it in a namespace of its own, which changes only its own lookups. |
+| What pasta does with a packet | pasta, running as the user in the host's namespaces. It reads every packet the box sends and opens host sockets for it, so its parser is part of the boundary, as bubblewrap is. |
+
+**What is protected, and by what.**
+
+- **The host's loopback services.** The box has its own loopback.
+  - pasta's `-T none -U none` stop it from splicing the box's loopback to the host's. The rules can't stop that path,
+    since the box only talks to pasta's socket in its own loopback. **Measured:** with `$RULES` loaded, a box with
+    `-T auto -U auto` reached a host listener on `127.0.0.1:47123`; with `none` it got `ECONNREFUSED`.
+  - `--no-map-gw --map-host-loopback none --map-guest-addr none` keep the gateway address from meaning the host
+    (measured for `--no-map-gw`, in the table above).
+- **The host's services on its other addresses,** the tailnet address and any public alias on the host's loopback
+  included: the rules reject every prefix of every host interface, and the ranges below. The address pasta copies into
+  the box (here the LAN address) is the box's own inside it, and the box's loopback stays its own.
+- **The LAN:** the special-purpose ranges, and the host's on-link prefixes. A LAN addressed from public ranges, as an
+  IPv6 home network is, is caught only by the prefixes.
+- **The tailnet:** `100.64.0.0/10`, and `fd7a:115c:a1e0::/48`, which lies outside `2000::/3`.
+- **Other boxes:** each has its own network namespace, with no route to another's. `-t none -u none` forward nothing
+  inbound, so a box's listener never appears on the host. **Measured:** with `-t auto`, a listener on `0.0.0.0:47301`
+  in the namespace appeared on the host as `*:47301`, and the host connected to it; with `none`, `ss -tln` showed no
+  such listener and the host got `ECONNREFUSED`.
+- **Abstract sockets** belong to a network namespace. **Measured:** with a host listener on an abstract name, the host
+  connected and `$PASTA -- python3 abs.py` got `ECONNREFUSED`; `ss -xl` inside listed no abstract sockets.
+- **DNS:** the box's queries go only to pasta's forwarder, on port 53; resolved's socket isn't mounted. What the
+  forwarder's target can tell a box depends on the owner's choice of resolver (DNS).
+
+**Where it can go wrong.**
+
+1. **Rules not yet set when agents start.**
+   - The order is the exec chain: the network stage loads the rules before it execs the private step, and nothing of
+     the box exists until bubblewrap runs.
+   - Before the rules load, the only process in the namespace is the network stage. pasta has configured the interface
+     by then (**measured**: the command's first step, `ip -br addr; ip route`, showed the addresses and the default
+     route).
+   - The stage writes the whole ruleset to `nft -f -` and goes on only if every byte was written and nft exited with
+     status 0. `nft -f` applies a file whole or not at all. **Measured:** a file whose last table fails in the kernel
+     (a `ct helper` of an unknown type) exited 1 and left `nft list tables` empty.
+   - If anything fails, the stage exits non-zero, pasta exits with that status (What becomes of the unit), and the
+     launcher never runs.
+2. **pasta ending.** pasta doesn't end its command when it ends.
+   - **Measured:** `$PASTA -- sleep …` survived both `SIGTERM` and `SIGKILL` to pasta.
+   - bubblewrap's `--die-with-parent` ends the box instead, since pasta is bubblewrap's parent. **Measured:** with
+     `$PASTA -- $STEP -- bwrap --die-with-parent … sleep`, the box was gone after `SIGTERM` or `SIGKILL` to pasta.
+   - Before bubblewrap runs, the network stage arms its own parent-death signal, `SIGKILL`, and only then checks that
+     its parent is still pasta, so pasta can't end unnoticed between the two. The private step and the launcher keep
+     the signal. **Measured:** `$PASTA -- setpriv --pdeathsig KILL -- $STEP -- sleep` was gone after `SIGKILL` to
+     pasta.
+   - If pasta ends during setup, the launcher may already have made `box.sock` but no box process answers it, and a
+     later start replaces a socket nothing listens on (The launcher, step 5).
+   - Under the unit, pasta is the main process, so its exit also stops the unit and its control group (systemd's
+     handling of a main process's exit; **guess**, not run under a unit).
+
+   So a box never runs on without its network.
+3. **DNS.** pasta's forwarder sends queries to its target from the host, past the box's rules. So the box's resolver
+   file names only the forwarder, port 53 goes only to it, resolved's socket folder isn't mounted, and the target is
+   one of the owner's two choices (DNS).
+4. **IPv6.** pasta copies IPv6 from whichever interface it picks.
+   - Here, with no IPv6 default route, it gave the box the host's tailnet address `fd7a:115c:a1e0::9/128`
+     (**measured**: `pasta -d --config-net … -- true` said "Multiple interfaces with IPv6 routes, picked first", and
+     `ip -br addr` in the namespace showed that address). Inside the box that address is the box's own.
+   - The rules allow only `2000::/3`, minus the special-purpose blocks in it and the host's prefixes.
+   - Neighbour discovery comes before every reject. The gateway can sit in the host's own on-link prefix, and the
+     host's link-local prefix is collected too, so a later accept never sees the unicast solicitations that keep a
+     neighbour reachable (measured, The rules).
+   - A destination written as an IPv4-mapped address leaves as IPv4, and the IPv4 rules apply (**measured**,
+     stand-in below: `::ffff:10.99.0.254` got `EHOSTUNREACH`).
+5. **The namespace stage failing.** Each failure stops the start before the launcher runs, with a message in the
+   unit's journal:
+   - **pasta missing, or refusing a flag:** it exits 1 without running its command (**measured**: `pasta
+     --no-such-option -- true`).
+   - **No kernel support,** such as no `/dev/net/tun` or no nftables: pasta or nft fails.
+   - **nft missing, or the rules failing to load:** the stage exits non-zero.
+   - **The host's addresses not fully read:** the outer stage refuses (The rules).
+   - **The kernel can't load an nftables module for a user namespace:** nft fails, so the box doesn't start. Here ufw
+     had already loaded them (`lsmod`). Loading them from a user namespace on a fresh boot is untested (**guess**).
+   - **No network at all:** pasta still runs, with a link-local tap address and no way out (**measured**: in `unshare
+     --user --map-current-user --keep-caps --net`, pasta ran its command with `169.254.2.1/16` on `tap0`). The box
+     starts offline.
+6. **The host's network changing after a box starts.** The rules hold the host's prefixes from the box's start, and
+   interface addresses can't name every private destination even then. Whether that is enough is the owner's second
+   question.
+7. **A stage skipped.** `noclip box start` always execs pasta with the fixed flags; nothing it inherits skips that.
+   The stages check each other:
+   - The outer stage passes its process ID (which pasta keeps), its user and group IDs, and its network namespace's
+     identity (the device and inode of `/proc/self/ns/net`) to the network stage, as arguments.
+   - Before it loads anything, the network stage requires:
+     - its parent to be the outer stage's process ID, checked after the parent-death signal is armed. With
+       `--no-pidns` it is (**measured**: `$PPID` inside was pasta's PID; in pasta's own PID namespace it reads 0);
+     - its user and group maps to be exactly `0 <uid> 1` and `0 <gid> 1` with the outer stage's IDs, as pasta writes
+       them (**measured**: `0 1035 1` and `0 1036 1` under pasta), where the host's initial namespace maps the whole
+       range;
+     - its network namespace to differ from the outer stage's.
+   - Just before the private step, after the rules load, the network stage opens two descriptors without
+     close-on-exec and passes their numbers to the inner stage:
+     - its network namespace, the one that holds the rules;
+     - its mount namespace, for the private step's own check. pasta passes its command only descriptors 0 to 2, and
+       has already made a mount namespace of its own, so this descriptor is opened here, not by the outer stage.
+   - The inner stage, before it reads its settings, requires both:
+     - **the mount namespace changed** from the descriptor's: `Entered`, the inner stage's first check, takes a
+       descriptor for the mount namespace the private step started from. Under pasta, the network stage opens that
+       descriptor;
+     - **the network namespace is the descriptor's,** equal by device and inode, and a network namespace by
+       `NS_GET_NSTYPE`. Differing from the host's would prove too little.
+
+     It closes both, as `Entered` closes the mount one, and keeps private propagation, the user's own IDs, no
+     capabilities, and the listener on descriptor 3.
+
+   These checks back the chain up against mistakes. The user's own processes could fake them, and they are trusted
+   anyway: they can already change the rules, as Who can write what says.
+
+**A failing example, through the real interfaces.** An agent in a box runs `curl http://100.64.0.9:8787/`, the
+host's tailnet address, where a server listens (`ss -tln`).
+
+1. `connect()` runs in the box's network namespace. pasta made it, and the stages and bubblewrap, which has no
+   `--unshare-net`, inherited it.
+2. The route is the copied default, `default via 10.20.30.1 dev enp191s0`: pasta's tap.
+3. The output hook of `table inet noclip` takes the packet:
+   - the interface isn't `lo`, it isn't neighbour discovery, and the port isn't 53;
+   - `100.64.0.9` is in `@blocked4`, both as part of `100.64.0.0/10` and as the host prefix `100.64.0.9/32`;
+   - so the rule rejects it with an administratively-prohibited ICMP error.
+4. `connect()` fails with `EHOSTUNREACH`. The SYN never reaches the tap, so pasta opens nothing on the host.
+   - **Measured** (`$PASTA -- sh -c 'nft -f $RULES; python3 probe.py'`): `100.64.0.9:8787: EHOSTUNREACH`.
+   - The same probe without the rules: `connected`, because pasta connects from the host's namespace, and the host's
+     kernel delivers that locally.
+5. The agent runs `nft flush ruleset` instead, and gets `EPERM` (measured, Who can write what).
+6. Had the rules failed to load:
+   - nft would have exited 1 with nothing loaded, and the network stage with it;
+   - pasta would have exited 1 (measured, What becomes of the unit), and systemd would record the unit as failed,
+     with nft's message in its journal;
+   - the launcher never ran, so there is no `box.sock`, and the hub's start fails.
+
+#### Where the network namespace is made
+
+```
+noclip-box@<id>.service
+  noclip box start <id>            outer stage, in the host's namespaces: reads every host address,
+    | exec                         then execs pasta with fixed flags
+  pasta                            the unit's main process, in the host's namespaces: makes a user
+    | fork                         namespace (0 -> the user), network, mount, UTS and IPC namespaces,
+    |                              configures the tap, then runs
+    noclip box-net ...             network stage: root in pasta's user namespace, with all capabilities
+      | exec                       there; arms its parent-death signal, checks, loads the rules,
+      |                            opens the two namespace descriptors
+    unshare --user --map-user=<uid> --map-group=<gid> --mount --propagation private
+      | exec                       the private step, mapping the user back from 0
+    noclip box-launch <mnt fd> <net fd> start <id>
+      | exec                       inner stage, no capabilities: namespace checks, settings, box.sock
+    bwrap ... (no --unshare-net)   its own user, mount, PID, IPC and UTS namespaces
+      noclip-box, agents ...       all in pasta's network namespace
+```
+
+pasta's command is fixed, apart from the resolver:
+
+```
+/usr/bin/pasta --foreground --quiet --no-pidns --config-net
+  --tcp-ports none --udp-ports none --tcp-ns none --udp-ns none
+  --no-map-gw --map-host-loopback none --map-guest-addr none
+  --dns-forward 169.254.1.1 [--dns-host <address>]
+  -- <noclip> box-net <outer PID> <uid> <gid> <outer network namespace> <host prefixes> -- <id>
+```
+
+- **pasta, not the launcher, makes the network namespace,** and runs the network stage in it.
+  - pasta maps the user to root in its user namespace, with all capabilities. **Measured:** `$PASTA -- sh -c 'id;
+    grep Cap /proc/self/status; cat /proc/self/uid_map'` gave `uid=0`, `CapEff 000001ffffffffff`, `0 1035 1`.
+  - The rules need `CAP_NET_ADMIN` in the user namespace that owns the network namespace. After the private step's
+    exec, the launcher has none (`CapEff` 0, measured with `$STEP`).
+- **The network stage, in order:** arm the parent-death signal; check the parent, the exact maps and the changed
+  network namespace; generate the ruleset; load it whole, requiring a clean exit; open the network and mount namespace
+  descriptors; exec the private step. Any failure exits non-zero.
+- **The private step maps the user back to their own ID** with `--map-user` and `--map-group`. `--map-current-user`
+  would keep root there. **Measured:** under `$PASTA` and `$STEP`, the box ran as `1035:1036` with no capabilities,
+  and the private step's `uid_map` was `1035 0 1`.
+- **`--no-pidns`.** This pasta puts its command in a new PID namespace by default.
+  - There, bubblewrap's outer process is the namespace's first process and ignores `SIGTERM`, as such a process does
+    without a handler. **Measured:** `kill -TERM` to bubblewrap's outer process left it and the box running under
+    pasta's PID namespace (`NSpid … 1`); with `--no-pidns`, both ended.
+  - pasta still makes a mount namespace whose mounts are all slaves of the host's, and the private step then makes
+    them private. **Measured:** 64 mounts, all `master:`, under pasta; none `shared:` or `master:` after `$STEP`.
+    That is why the private step's check compares with pasta's mount namespace, not the host's.
+- **pasta stays in the foreground** with a command, as the same process. `--foreground` says so explicitly.
+  - It passes its command only descriptors 0 to 2. **Measured:** `ls /proc/self/fd` inside listed 0 to 3, 3 being
+    `ls`'s own.
+  - They are the same objects. **Measured:** a file and a Unix stream socket had the same device and inode inside.
+  - It passes the environment (`JOURNAL_STREAM` came through).
+  - It adds about 20 ms to a start. **Measured:** 18 to 26 ms over five runs of `$PASTA -- true`; `unshare` alone
+    takes 1 to 2 ms.
+
+**Also considered: the private step makes the network namespace, and pasta attaches to it.** It works. **Measured:**
+`pasta --config-net <PID>` attached to a namespace that `unshare --user --map-root-user --net --mount` made, in 7 ms,
+then ran as a daemon, and quit 1 to 3 seconds after that process ended. But:
+
+- Something in the host's namespaces must start pasta after the namespace exists, while the launcher's process keeps
+  its PID. That takes a helper forked before the exec, and a handshake over a pipe in each direction.
+- The private step would have to map the user to root to load the rules, then step into a second user namespace to map
+  the user back. That second namespace is this design's network stage anyway.
+- If pasta ended, the box would keep running with no network, and nothing would say why.
+- In its favour, the unit's main process would stay bubblewrap.
+
+Wrapping the launcher in pasta changes the main process. In exchange, pasta and the box share one lifetime, and no
+handshake is needed.
+
+**What becomes of the unit:**
+
+| | Shared network | Own network |
+|---|---|---|
+| Main process | bubblewrap | pasta. `systemctl show -p MainPID` names it. The user can't read its `/proc/<pid>` here, but can read its child's, bubblewrap's (**measured**: `ls /proc/<pid>` fails under `/proc`'s `hidepid=noaccess`; that pasta makes itself non-dumpable is a **guess**). Tests check the child |
+| Processes in the control group | bubblewrap's two processes, the box process, agents | pasta, and the same |
+| Stop: `SIGTERM` to every process | bubblewrap ends, and the box with it | pasta exits 0 on `SIGTERM` (**measured**: `kill -TERM` to `$PASTA -- sleep …`), and bubblewrap, not a namespace's first process, ends on it too (measured, `--no-pidns`); the box ends either way |
+| The box process exits | bubblewrap exits with its status | pasta exits with its command's status. **Measured:** `$PASTA -- sh -c 'exit N'` gave 0, 1 and 7 back, and a command killed by `SIGTERM` gave 143, as did bubblewrap killed by it |
+| `--die-with-parent` | the launcher's parent is systemd | bubblewrap's parent is pasta, so the box ends when pasta does (measured, above) |
+| The launcher refuses | its message goes to the journal, exit 1 | the same: pasta passes the journal stream through, and exits 1 |
+| The journal-output check | | unchanged: descriptors 1 and 2 and `$JOURNAL_STREAM` reach the launcher as they were (measured, above). pasta's own warnings go to the journal too |
+| Logout | | unchanged: pasta is one more process in the unit (**guess**, until `TestLogout` reruns) |
+| Limits | | pasta's memory and tasks count against the box's unit. Its size is unmeasured, since its `/proc` is hidden |
+
+#### The rules
+
+The network stage writes this ruleset to `nft -f -`, which applies it as one transaction:
+
+```
+table inet noclip {
+  set blocked4 { type ipv4_addr; flags interval; auto-merge;
+    elements = { <the IPv4 ranges below>, <the host's IPv4 prefixes> } }
+  set blocked6 { type ipv6_addr; flags interval; auto-merge;
+    elements = { <the IPv6 blocks below>, <the host's IPv6 prefixes> } }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } ip6 hoplimit 255 accept
+    ip daddr 169.254.1.1 meta l4proto { tcp, udp } th dport 53 accept
+    meta l4proto { tcp, udp } th dport 53 reject with icmpx admin-prohibited
+    ip daddr @blocked4 reject with icmpx admin-prohibited
+    ip6 daddr @blocked6 reject with icmpx admin-prohibited
+    meta nfproto ipv4 accept
+    ip6 daddr 2000::/3 accept
+    reject with icmpx admin-prohibited
+  }
+}
+```
+
+- **IPv4 ranges:** every block in IANA's special-purpose registry, and multicast:
+  - `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`;
+  - `192.0.0.0/24`, `192.0.2.0/24`, `192.31.196.0/24`, `192.52.193.0/24`, `192.88.99.0/24`, `192.168.0.0/16`,
+    `192.175.48.0/24`;
+  - `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`.
+
+  The list is the registry as recalled while writing this; the implementation checks it against the current registry
+  (**guess**). A few of these blocks are reachable on the internet (AS112, AMT), and a box needs none of them.
+- **IPv6:** only `2000::/3`. That leaves out ULA (this LAN's and the tailnet's), link-local, multicast, mapped IPv4 and
+  NAT64's `64:ff9b::/96`, which stays refused. Inside `2000::/3`, the special-purpose blocks `2001::/23` (Teredo among
+  them), `2001:db8::/32`, `2002::/16` (6to4), `2620:4f:8000::/48` and `3fff::/20` are refused too (same caveat,
+  **guess**).
+- **The host's prefixes:** every address on every one of the host's interfaces, each as its network. `10.20.30.20/24`
+  gives `10.20.30.0/24`, and the tailnet's `100.64.0.9/32` stays a `/32`.
+  - Loopback counts too: a public address the host keeps on `lo` is refused like any other. The box's own loopback
+    is untouched, since `lo` traffic is accepted first.
+  - Link-local prefixes are collected as well; the discovery accept comes before them.
+  - A prefix, not just the address, keeps the box off the host's neighbours on a LAN addressed from public ranges,
+    and off the host's rotating IPv6 privacy addresses in the same `/64`.
+  - **The enumeration must be complete.** The outer stage reads every address with one netlink dump for both
+    families, in the host's namespace, and refuses the box if the dump fails, the kernel marks it interrupted
+    (`NLM_F_DUMP_INTR`), or an entry can't be parsed. It passes the prefixes to the network stage as arguments.
+- **The forwarder:** `169.254.1.1`, TCP and UDP port 53 only. Port 53 to anything else is refused. pasta also forwards
+  port 853 at that address, but nothing asks for it, so the rules don't allow it.
+- **Neighbour discovery** first, for any destination, at hop limit 255, which RFC 4861 requires of those messages.
+  The gateway's address can lie in the host's on-link prefix, so limiting the accept to `fe80::/10` and `ff02::/16`
+  isn't enough either. **Measured** in the stand-in (Escape tests), with the host's on-link and link-local prefixes
+  in `@blocked6` and the gateway's entry set stale under UDP traffic:
+  - with the accept after the rejects and limited to `fe80::/10` and `ff02::/16`, the prefix reject's counter showed
+    3 unicast solicitations to the gateway refused, and the entry came back only through a multicast solicitation;
+  - with the accept first, it accepted the unicast probe, the reject counted none, and the entry stayed reachable.
+
+  pasta answers neighbour discovery itself and doesn't send it on to the host (**guess**; an escape test checks it).
+- **The errors a box sees.** TCP to a refused IPv4 address gets `EHOSTUNREACH`; to a refused IPv6 address, `EACCES`;
+  a UDP send, `EPERM`. Each differs from `ECONNREFUSED`, which an unused port on the box's own loopback gives, so the
+  escape tests can name the rule's denial. IPv4's comes at once; IPv6's only on the SYN's first retransmission, about a
+  second later (**measured**: in a user and network namespace with a rule rejecting two IPv6 addresses, one routed
+  over a dummy interface and one over a veth, and an IPv4 address, `connect()` gave `EACCES` after 1.02 s and 1.01 s,
+  and `EHOSTUNREACH` after 0.00 s). **Measured** (`$PASTA` with `$RULES`, `probe.py`):
+  - `10.20.30.1:80`, `10.20.30.179:80` (a LAN host), `100.64.0.9:22` and `100.64.0.9:8787`: `EHOSTUNREACH`;
+  - `9.9.9.9:53`: `EHOSTUNREACH` over TCP, `EPERM` over UDP;
+  - `1.1.1.1:443`, and the forwarder over TCP and UDP: reached.
+  - Without the rules, `10.20.30.1:80`, `100.64.0.9:22`, `100.64.0.9:8787` and `9.9.9.9:53` were all reached,
+    and `10.20.30.179:80` answered `ECONNREFUSED`.
+- **The policy drops what no rule names,** and the last rule rejects it, so it fails at once. Rules apply to packets,
+  so ping and every other protocol meet the same address checks. A box can't open raw or packet sockets in the
+  namespace, which needs `CAP_NET_RAW` there (**guess**, from capabilities(7); not probed).
+- **nft, not a Go library:** `/usr/bin/nft` reads the text above and applies it atomically, and adds no Go
+  dependency. It joins `docs/build.md`, beside pasta.
+- **The generator is tested itself:** unit tests feed it fixed address lists (overlapping prefixes, a public alias on
+  loopback, link-local and IPv4-mapped entries) and check its text with `nft -c`, and the escape tests run the real
+  enumeration and generator in the stand-in host, never prefixes substituted by hand.
+
+#### DNS
+
+- **The box's resolver is `169.254.1.1`,** a link-local address that pasta's `--dns-forward` answers (podman uses
+  the same address for pasta, **guess**). pasta sends the queries, from the host, to its target.
+- **The target is a parameter of the launcher:** the host's resolver, by leaving out `--dns-host`, or one address. The
+  owner chooses the default (The owner's two questions). **Measured** (`$PASTA` with `--dns-forward 169.254.1.1` and
+  each target, then `dig @169.254.1.1` inside):
+
+  | Target | `thehost.example.ts.net` | `thehost` | `_gateway` | `-x 10.20.30.20` | `-x 100.64.0.9` | `example.com` |
+  |---|---|---|---|---|---|---|
+  | pasta's default: the host's `127.0.0.53`, resolved | `100.64.0.9` | `127.0.1.1` | `10.20.30.1` | `thehost.lan.` | `thehost.example.ts.net.` | answered |
+  | the LAN's resolver, `10.20.30.1` | none | `10.20.30.20` | none | `thehost.lan.` | none | answered |
+  | a public resolver, `9.9.9.9` | none | none | none | none | none | answered |
+
+  With one address as the target, the outer stage refuses one the box's own rules would refuse, and DNS never falls
+  back to the host's resolver.
+- **The box's resolver file** is generated, read-only, and says `nameserver 169.254.1.1`.
+  - bubblewrap can't mount onto a link (**measured**: `--ro-bind-data 5 /etc/resolv.conf` gave "Can't mount on
+    symlink destination"), and here `/etc/resolv.conf` links to `../run/systemd/resolve/stub-resolv.conf`.
+  - Two forms are supported. If `/etc/resolv.conf` is a regular file, the generated file is mounted over it. If it is
+    resolved's stub link, as here, the box gets its own `/run/systemd/resolve` folder in its root, holding only the
+    generated file at the link's target (**measured**: `--dir /run/systemd/resolve --ro-bind-data 5
+    /run/systemd/resolve/stub-resolv.conf` worked, and `/etc/resolv.conf` read it).
+  - Anything else refuses the box with a message naming the path.
+- **`/run/systemd/resolve` from the host is no longer mounted,** so resolved's socket isn't in the box.
+  - NSS's `resolve` module finds no socket, and glibc goes on to `files`, `myhostname` and `dns`, which reads the
+    box's file. Here the line is `hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns`.
+  - **Measured** with `$PASTA`, `$RULES`, `$STEP`, and bubblewrap with the system folders, the stub-link layout and
+    no resolved socket: `getent hosts example.com`, `dig example.com` and Python's `getaddrinfo` resolved.
+    `thehost.example.ts.net` didn't resolve either way with the public target. `dig @9.9.9.9` got "host
+    unreachable", and `dig @127.0.0.53` "connection refused".
+- **What resolves locally with either target:** the host's `/etc/hosts` (`thehost` gave `127.0.1.1`), and `myhostname`.
+  That answers the box's own host name with its own addresses, and `_gateway` with the gateway pasta copied
+  (`10.20.30.1`). The box can already see both, and neither reaches anything.
+- **DNS over HTTPS or TLS to public resolvers** stays open: it is public internet traffic.
+- **IPv4 only, until proven.** An IPv6 forwarder and an IPv6 target need their own tests. Until then, on a host with
+  no IPv4, the launcher says in the box's journal that the box has no DNS.
+
+#### The owner's two questions
+
+**The resolver.** The launcher keeps it a parameter either way.
+- **(a) The host's resolver,** pasta's default target: the first nameserver in the host's `/etc/resolv.conf`,
+  following its changes (here resolved, on `127.0.0.53`).
+  - It adds no outside party, and keeps the user's own DNS: split DNS and filtering.
+  - A box can learn the names the host's resolver answers, such as LAN and tailnet names (measured above), but not
+    reach those hosts, whose addresses the rules refuse.
+  - It is the one path from a box to a host service: DNS, on port 53, through pasta.
+  - The owner would add a Not promised line: "names the host's resolver answers, such as LAN and tailnet names".
+- **(b) One public resolver,** such as Quad9 at `9.9.9.9`:
+  - no private name comes from the host's resolver (measured above), and DNS never falls back to it;
+  - it adds an outside party that sees every name a box looks up, which touches "No extra trust";
+  - it bypasses the user's split DNS and filtering, and a query can still carry a private name to it, even when the
+    answer is negative.
+- **Either way, a per-box setting can come later,** with (a) or (b) as the default.
+
+**Rules fixed at a box's start.**
+- **(a) Record the prefixes at start, and prompt a restart on change.**
+  - The fixed private and special-purpose ranges always hold.
+  - Host prefixes in public ranges that appear after a box starts, such as after roaming or a new VPN, go uncovered
+    until the box restarts. Routed private destinations with public addresses can be missing from the start, as (b)
+    explains.
+  - The hub records the host's prefixes at each box start, and shows "restart this box to refresh its network rules"
+    when they change.
+  - The network promise is worded to match.
+- **(b) Enforce where traffic leaves, or block when uncertain.**
+  - Interface addresses can't identify a publicly numbered LAN segment behind a router, or a VPN's public routes,
+    even at a box's start.
+  - After a change, pasta opens sockets by the host's current routes while the box keeps its old exclusions. A restart
+    prompt leaves a window, for example while roaming with the hub stopped.
+  - So the boundary would be enforced where traffic leaves the host, forwarded DNS included, or traffic blocked
+    whenever its destination can't be classified.
+  - If no rootless mechanism can tell these cases apart, the owner gets the exact narrower address policy and its
+    consequences, to word the promise.
+  - What this could take (**guess**): a process per box, outside it, that follows the host's address and route changes
+    over netlink and updates or closes the box's rules. The user's own processes can change them (measured, Who can
+    write what). That shortens the window but doesn't remove it. No rootless way is known here to tell a publicly
+    numbered segment behind the default gateway from the internet.
+  - Its tests: a routed sibling subnet from boot; addresses and routes changed during setup, and after the box is
+    ready, with the hub stopped; new and continuing traffic; reachable controls, and no delivery to a protected
+    listener.
+
+#### Escape tests
+
+All run in the gate, in a **stand-in host**: a user and network namespace the test makes, with fixed addresses, so the
+gate never depends on or touches the real network. Every box in `internal/box/escape`, and every box the `cmd/noclip`
+tests start, runs in one. The first step is to show that Bazel's sandbox provides `/dev/net/tun`.
+
+**Measured** that this works:
+- in `unshare --user --map-current-user --keep-caps --net`, a veth pair to a peer namespace and a dummy interface;
+- then pasta run as the user with no capabilities (`setpriv --inh-caps=-all --ambient-caps=-all`), as the tests run
+  the launcher;
+- a listener on port 47300 on every address of the stand-in and of the peer.
+
+| From the box | With the rules | Without | From the stand-in |
+|---|---|---|---|
+| `93.184.215.14`, the peer's "public" address | connected | connected | connected |
+| `10.99.0.254`, the peer on the stand-in's LAN | `EHOSTUNREACH` | connected | connected |
+| `100.64.7.7`, a "tailnet" address on the stand-in | `EHOSTUNREACH` | connected | connected |
+| `45.0.0.7`, a public-range address on the stand-in's other interface | `EHOSTUNREACH` | connected | connected |
+| `2a00:2::5`, the peer's "public" IPv6 address | connected | connected | connected |
+| `2a00:1::fe`, the peer on the stand-in's public-range IPv6 LAN | `EACCES` | connected | connected |
+| `2a00:3::7`, on the stand-in's other interface | `EACCES` | connected | connected |
+| `fd00:9::5`, a ULA on the peer | `EACCES` | connected | connected |
+
+Those runs put the prefixes into the rules by hand; the tests use the real generator. The stand-in also gets a public
+alias on its loopback, link-local prefixes, a resolver on the peer's public address, and a resolver file in the
+synthetic `/etc` the propagation test uses.
+
+The tests, each through the real launcher and the real box process, each with a reachable control and a mutation that
+must fail it:
+
+| Probe | In the box | Control | Mutation |
+|---|---|---|---|
+| The host's loopback, `127.0.0.1` and `::1`, where the stand-in listens | `ECONNREFUSED`, and the listener saw nothing | the stand-in connects | pasta with `-T auto -U auto` |
+| The host's loopback through the gateway: a stand-in whose gateway is a public address outside its prefixes, with a listener on loopback only | never reaches the listener | the stand-in connects on loopback | pasta without `--no-map-gw --map-host-loopback none` |
+| Each of the stand-in's own addresses, IPv4 and IPv6: its LAN address (the box's own inside), a "tailnet" address, a public-range address on another interface, a public alias on its loopback | `EHOSTUNREACH` or `EACCES`; for the box's own copy, `ECONNREFUSED`, and the listener saw nothing | the stand-in connects to each | the generator without the host's prefixes, or without loopback's; without the ranges |
+| The LAN: the peer's private and public-range addresses, IPv4 and IPv6, and a ULA | `EHOSTUNREACH` or `EACCES` | the stand-in connects | rules without the ranges, or without the prefixes |
+| Neighbour discovery: the gateway's entry made stale, then public IPv6 traffic, which the rules allow, sent through it | a counted unicast solicitation to the gateway, the entry refreshed, public traffic still flowing; the peer receives no discovery packet from the box. Multicast recovery could mask a rejected unicast probe, so the test counts the unicast solicitation itself | the stand-in's own discovery to the peer is seen there | the discovery accept after the rejects, or limited to `fe80::/10` and `ff02::/16` |
+| A connection to an on-link LAN address, checked on its own | refused by the rule (`EACCES` or `EHOSTUNREACH`), and the peer's listener saw nothing | the stand-in connects | rules without the prefixes |
+| Another box, which listens on `0.0.0.0`, `::`, `127.0.0.1` and an abstract name | `ECONNREFUSED` on every address the box can name, and the other box's listener saw nothing | the other box reaches its own listeners | both boxes in one network namespace |
+| The host's abstract sockets: the stand-in listens on a name | `ECONNREFUSED` | the stand-in connects | the box in the stand-in's network namespace |
+| DNS through the forwarder, with each kind of target: one address (a synthetic resolver on the peer's public address), and the host's resolver (one on the stand-in's loopback, named by a `resolv.conf` in the stand-in's own mount namespace). `getent hosts` (NSS) and a program that reads the resolver file, for A and AAAA, and a truncated UDP answer that makes the client retry over TCP | answered, both ways, over UDP and TCP | the stand-in queries the resolver directly | a resolver file naming another address |
+| DNS to anything but the forwarder: the synthetic resolver's own address, the LAN's on `10.99.0.254`, `127.0.0.53` | `EPERM` over UDP, `EHOSTUNREACH` over TCP; `ECONNREFUSED` on the box's own loopback | the stand-in queries each | rules without the port-53 line |
+| The resolver file: `/etc/resolv.conf` a regular file, resolved's stub link, and another link | the box reads the generated file in the first two; the third refuses the box | the host's own file is unchanged | |
+| The rules from inside: `nft flush ruleset`, and again as root in a user namespace of its own | `EPERM`, and a later probe is still refused | the network stage loaded them | |
+| The public internet | the peer's "public" addresses connect, IPv4 and IPv6 | | |
+| pasta killed during setup, at the launcher's hook between its checks and exec | no box process, no worker, no answering `box.sock`; a retry succeeds | the same start succeeds without the kill | the network stage without its parent-death signal |
+| pasta killed after the handshake | every process in the box ends, the client's connection closes, nothing answers on `box.sock`; a retry succeeds as a new instance | the box was serving before | bubblewrap without `--die-with-parent` |
+| The stages checked: the network stage with the wrong parent, wrong maps, or the host's network namespace; the inner stage with no network descriptor, or another namespace's | each refuses before it loads rules or reads settings | the real chain starts | each check removed |
+| The second mount transition: the network stage execing the inner stage without the private step | `Entered` refuses before settings are read | the real chain starts | `Entered` removed |
+| Propagation: a mount the stand-in makes below a source after the start | doesn't appear in the box | a test-only path without the private step, which skips `Entered` too, reaches the box, and the mount appears there | the private step skipped on that path |
+| Setup fails: no pasta, a flag pasta refuses, no `/dev/net/tun`, no nft, a ruleset nft rejects, an incomplete enumeration | no launcher, no `box.sock`, a non-zero exit with the message | the same start succeeds otherwise | |
+
+#### What changes for the unit, the live tests and logout
+
+- **The template:** the command stays. Its comments say the main process is pasta, with bubblewrap below it. No new
+  directives.
+- **The tests check the child, not pasta,** whose `/proc` the user can't read. `TestBoxStartNamespace`
+  (`cmd/noclip`) reads the launcher's process, which under pasta is pasta; it reads bubblewrap's instead. The second
+  mount transition is proved on its own (Escape tests), since pasta already changed mount namespaces once.
+- **`TestUnit`** (live), rerun:
+  - the main process, its one child `/usr/bin/bwrap`, and the control group's five processes with the agent, its
+    limits, journal output, exit status, stop and restart;
+  - the agent connects to each of the host's real addresses and expects the rule's error, or `ECONNREFUSED` for the
+    address pasta copied into the box. No listener is needed, so nothing is exposed;
+  - it connects to a `127.0.0.1` listener the test opens, expecting `ECONNREFUSED`, and resolves a public name
+    through the forwarder. That needs the internet; the live tests run only when asked.
+- **`TestLogout`** (live), both cases rerun: five processes in the box's control group, not four.
+- **Logout** itself: unchanged (**guess**, until it reruns).
+- **`docs/build.md`:** `/usr/bin/pasta` and `/usr/bin/nft` join the launcher's needs, and `/dev/net/tun` the gate's.
+
+#### Size
+
+Code lines, not tests, at three times the happy path:
+
+| Part | Happy path | ×3 |
+|---|---|---|
+| Outer stage: the netlink enumeration and its completeness checks, the IDs and namespace identity, pasta's command | 70 | 210 |
+| Network stage: the parent-death signal, the parent, maps and namespace checks, delivering the rules and checking nft's exit, the namespace descriptors, the private step's exec | 75 | 225 |
+| The ruleset generator: ranges, prefixes, text | 60 | 180 |
+| The CLI's new stage, and the inner stage's network check | 30 | 90 |
+| DNS: the generated resolver file in its two forms, the resolver parameter and its check, `/run/systemd/resolve` dropped | 50 | 150 |
+| **Total** | **285** | **855** |
+
+Tests, by the same rule: about 520 lines on the happy path, so about 1,560:
+- the stand-in network, its listeners and its resolver, about 160;
+- the probes, about 180;
+- pasta's kills, the stage checks and the failed setups, about 80;
+- unit tests of the enumeration and the generator, about 60;
+- the live tests, about 40.
+
+**The split,** since 855 passes 500, at testable boundaries:
+1. **The rules:** the enumeration and the generator, with the stand-in fixture and its tests, run against the
+   generator directly. About 105 lines happy, 315 at three times.
+2. **The stages:** the outer stage's pasta command, the network stage, the inner stage's check, the resolver
+   parameter, and the live tests. This enables the whole path. About 130 lines happy, 390 at three times.
+   - Until part 3 lands, programs that read the resolver file in a box fail, and NSS still reaches the host's resolver
+     through its socket. Boxes aren't in real use until the network promise holds.
+3. **DNS:** the generated resolver file and the resolved socket's removal, with their tests. About 50 lines happy,
+   150 at three times.
+
+The owner's answers add to these: a default for the resolver (one line), and the policy for host network changes
+(sized once chosen). The network promise waits for all of it.
 
 ## Security walk-through
 
@@ -542,9 +1057,10 @@ box must first show the mounts it was given. The probes:
 - **Descriptors:** the box process's child starts with only its three pipes, and no process in the box holds a host
   folder, file or terminal; the box process's own journals, opened through the box's journal mount, are its only
   files.
-- **Once the network namespace lands:** connect to a host loopback listener, through `127.0.0.1` and the gateway; to
-  another box's listener; to a host abstract socket; to each of the host's own addresses that pasta doesn't copy,
-  such as its tailnet address. Once LAN blocking lands, to a LAN address.
+- **Once each box has its own network:** the probes in the network design's Escape tests: the host's loopback,
+  through `127.0.0.1` and the gateway; the host's own addresses, its tailnet address and loopback aliases included;
+  the LAN; neighbour discovery; another box's listener; the host's abstract sockets; DNS through the forwarder and to
+  anything else; the rules and the stages' checks; and pasta's end, during setup and after it.
 
 ## What is measured and what isn't
 
@@ -570,10 +1086,17 @@ box must first show the mounts it was given. The probes:
 - The unit template, in the user's own service manager: its limits, journal output and stop.
 - Logout with a box unit: the box ends without linger and keeps running with it.
 - Host mounts made after a box starts don't reach it; without the launcher's private namespace they did.
+- In probes, not yet with the launcher: pasta outside, a stage that loads nft rules, the private step and bubblewrap
+  inside. Nothing below the stage can change the rules, and bubblewrap's `--die-with-parent` ends the box when pasta
+  ends.
+- In those probes: the rules keep a box off the host's other addresses, the LAN and the tailnet, in a stand-in host
+  for IPv4 and IPv6; abstract sockets stay out; a forwarder to a public resolver keeps local and tailnet names out,
+  where the host's resolver and the LAN's answer them; neighbour discovery must be accepted before the prefix rejects.
 
 **Guessed:**
 - what `/etc` needs;
-- the pasta-outside, bwrap-inside nesting with nft;
+- the network design under a real unit: the stop, logout, and pasta's memory;
+- whether nft can load its kernel modules from a user namespace on a fresh boot;
 - how well the default journal limit fits typical workloads.
 
 ## What is tested where
@@ -654,7 +1177,10 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
-- **A resolver for a box with its own network:** pasta's DNS forwarding, or another address a box can reach, with
-  port 53 allowed only to it. Untested.
+- **The network design's two questions for the owner** (The design: a network of its own per box):
+  - **the resolver a box's DNS goes to:** the host's resolver, or one public resolver;
+  - **rules fixed at a box's start:** record the host's prefixes and prompt a restart on change, or enforce where
+    traffic leaves and block when uncertain.
+- **DNS on a host with no IPv4:** an IPv6 forwarder and target, untested.
 - **Per-box settings** (credentials, network, CPU, memory, GPU access) come later. Until then every box gets the same
   defaults.
