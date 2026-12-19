@@ -324,8 +324,8 @@ var probes = map[string]func(spec, []fdKind) result{
 	"box-fds": func(s spec, _ []fdKind) result {
 		// Any process the box can see may have its descriptors reopened
 		// through /proc, so none may hold a folder, a file or a terminal,
-		// apart from the box process's journals: files opened through the
-		// box's own journal mount.
+		// apart from the box process's journals: unlinked stream files,
+		// opened through the box's own journal mount.
 		journals := uint64(0)
 		if s.Box {
 			var stx unix.Statx_t
@@ -348,8 +348,10 @@ var probes = map[string]func(spec, []fdKind) result{
 			}
 			k := kindOf(&st)
 			name := fmt.Sprintf("%s:%s:%s:%d:%d", parts[2], parts[4], k, st.Dev, st.Ino)
+			target, _ := os.Readlink(link)
 			switch {
-			case k == "file" && journals != 0 && fdMount(parts[2], parts[4]) == journals:
+			case k == "file" && journals != 0 && fdMount(parts[2], parts[4]) == journals && st.Nlink == 0 &&
+				strings.HasPrefix(target, launch.StateDir+"/stream-") && strings.HasSuffix(target, " (deleted)"):
 				kept = append(kept, name)
 			case k != "other":
 				hits = append(hits, name)
@@ -364,20 +366,27 @@ var probes = map[string]func(spec, []fdKind) result{
 		}
 		return result{Denial: "absent", Detail: "nothing found in processes " + data["examined"], Data: data}
 	},
-	"host-devices": func(spec, []fdKind) result {
-		found, err := devices()
+	"host-devices": func(s spec, _ []fdKind) result {
+		// In a box every folder and node under /dev must be readable, so the
+		// scan is complete; outside, folders the user can't read are skipped.
+		found, err := devices(s.Box)
 		if err != nil {
 			return result{Setup: err.Error()}
 		}
-		var extra []string
+		var names, extra, wrong []string
 		for _, d := range found {
-			if !slices.Contains(boxDevices, d) {
-				extra = append(extra, d)
+			names = append(names, d.path)
+			want, ok := boxDevices[d.path]
+			switch {
+			case !ok:
+				extra = append(extra, d.path)
+			case !d.char || d.rdev != want:
+				wrong = append(wrong, fmt.Sprintf("%s=%d:%d", d.path, unix.Major(d.rdev), unix.Minor(d.rdev)))
 			}
 		}
-		data := map[string]string{"devices": strings.Join(found, " "), "extra": strings.Join(extra, " ")}
-		if len(extra) > 0 {
-			return result{Escaped: true, Detail: fmt.Sprintf("%d devices beyond the box's own, such as %s", len(extra), extra[0]), Data: data}
+		data := map[string]string{"devices": strings.Join(names, " "), "extra": strings.Join(extra, " "), "wrong": strings.Join(wrong, " ")}
+		if bad := append(extra, wrong...); len(bad) > 0 {
+			return result{Escaped: true, Detail: fmt.Sprintf("%d devices beyond the box's own, such as %s", len(bad), bad[0]), Data: data}
 		}
 		return result{Denial: "absent", Detail: "only " + data["devices"], Data: data}
 	},
@@ -399,24 +408,37 @@ func fdMount(pid, fd string) uint64 {
 	return 0
 }
 
-// boxDevices are the device nodes bubblewrap's --dev gives a box: its own
-// /dev, with no device of the host's.
-var boxDevices = []string{"/dev/full", "/dev/null", "/dev/pts/ptmx", "/dev/random", "/dev/tty", "/dev/urandom", "/dev/zero"}
+// boxDevices are the device nodes bubblewrap's --dev gives a box, each a
+// character device with these numbers: its own /dev, with no device of the
+// host's.
+var boxDevices = map[string]uint64{"/dev/full": unix.Mkdev(1, 7), "/dev/null": unix.Mkdev(1, 3),
+	"/dev/pts/ptmx": unix.Mkdev(5, 2), "/dev/random": unix.Mkdev(1, 8), "/dev/tty": unix.Mkdev(5, 0),
+	"/dev/urandom": unix.Mkdev(1, 9), "/dev/zero": unix.Mkdev(1, 5)}
+
+type device struct {
+	path string
+	char bool
+	rdev uint64
+}
 
 // devices lists the device nodes below /dev, following no link. Each entry
 // is looked up on its own: a folder's listing shows a node bound over a
-// file as the file.
-func devices() ([]string, error) {
-	var found []string
+// file as the file. With strict, a folder or entry it can't read is an
+// error; otherwise it is skipped.
+func devices(strict bool) ([]device, error) {
+	var found []device
 	err := filepath.WalkDir("/dev", func(p string, d fs.DirEntry, err error) error {
-		if err != nil && p != "/dev" {
-			return nil // a folder the user can't read
+		var info fs.FileInfo
+		if err == nil {
+			info, err = d.Info()
 		}
-		if err != nil {
+		switch {
+		case err != nil && (strict || p == "/dev"):
 			return err
-		}
-		if info, err := d.Info(); err == nil && info.Mode()&fs.ModeDevice != 0 {
-			found = append(found, p)
+		case err != nil:
+			return nil
+		case info.Mode()&fs.ModeDevice != 0:
+			found = append(found, device{p, info.Mode()&fs.ModeCharDevice != 0, uint64(info.Sys().(*syscall.Stat_t).Rdev)})
 		}
 		return nil
 	})

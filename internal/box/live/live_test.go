@@ -22,7 +22,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -109,6 +111,65 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) {
 	}
 }
 
+// mkdir makes the folder path, which must not exist, and removes it when the
+// test ends: with tree, with everything below it, which only this run puts
+// there; otherwise it must be empty by then. A failed removal fails the test.
+func mkdir(t *testing.T, path string, tree bool) {
+	t.Helper()
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		remove := os.Remove
+		if tree {
+			remove = os.RemoveAll
+		}
+		if err := remove(path); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+}
+
+// ensureDir makes the folder path unless it is one already, which the test
+// then leaves alone.
+func ensureDir(t *testing.T, path string) {
+	t.Helper()
+	switch info, err := os.Lstat(path); {
+	case err == nil && info.IsDir():
+	case errors.Is(err, fs.ErrNotExist):
+		mkdir(t, path, false)
+	case err == nil:
+		t.Fatalf("%s is not a folder", path)
+	default:
+		t.Fatal(err)
+	}
+}
+
+// create makes the file path, which must not exist, holding data, and
+// removes it when the test ends.
+func create(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(path); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(path, mode)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func systemctl(args ...string) (string, error) {
 	out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
@@ -182,25 +243,50 @@ func readFile(t *testing.T, path string) string {
 // TestUnit starts one box from the unit template in the user's own service
 // manager. A drop-in for its instance runs this build's noclip and keeps the
 // box's settings and folders in a temporary folder; everything else is the
-// template's.
+// template's. Outside that folder, the test makes only what is absent, and
+// removes each thing it made when the test ends.
 func TestUnit(t *testing.T) {
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if runtime == "" {
 		t.Fatal("XDG_RUNTIME_DIR is not set: run with --test_env=XDG_RUNTIME_DIR")
 	}
-	if out, err := systemctl("show", "-p", "Version"); err != nil {
-		t.Fatalf("the user's service manager: %v: %s", err, out)
+	loaded := func(unit string) string {
+		t.Helper()
+		state, err := systemctl("show", "-p", "LoadState", "--value", unit)
+		if err != nil {
+			t.Fatalf("the user's service manager: %v: %s", err, state)
+		}
+		return state
 	}
-	if out, err := systemctl("cat", "noclip-box@probe.service"); err == nil {
-		t.Fatalf("a noclip-box@ unit is already installed; this test won't touch it:\n%s", out)
+	if state := loaded("noclip-box@probe.service"); state != "not-found" {
+		t.Fatalf("a noclip-box@ unit is already %s; this test won't touch it", state)
 	}
+	id := fmt.Sprintf("live-%x", rand.Uint32())
+	bad := id + "-bad"
+	// Last, once every file below is gone, the manager reloads and knows
+	// neither box.
+	t.Cleanup(func() {
+		if out, err := systemctl("daemon-reload"); err != nil {
+			t.Errorf("cleanup: daemon-reload: %v: %s", err, out)
+		}
+		for _, i := range []string{id, bad} {
+			if state := loaded("noclip-box@" + i + ".service"); state != "not-found" {
+				t.Errorf("cleanup: noclip-box@%s is still %s", i, state)
+			}
+			if _, err := os.Lstat(runtime + "/noclip/boxes/" + i); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("cleanup: the box's runtime folder is left: %v", err)
+			}
+		}
+	})
 	root, err := os.MkdirTemp("/tmp", "nlu")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	id := fmt.Sprintf("live-%x", rand.Uint32())
-	bad := id + "-bad"
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
 	copyFile(t, runfile(t, "NOCLIP_BIN"), root+"/bin/noclip", 0755)
 	copyFile(t, runfile(t, "NOCLIP_BOX_BIN"), root+"/data/noclip/box-programs/noclip-box-1", 0700)
 	settings := map[string]string{
@@ -219,40 +305,39 @@ func TestUnit(t *testing.T) {
 	// The template, and a drop-in for each instance, in the runtime unit
 	// folder, which systemd reads after the user's own.
 	units := runtime + "/systemd/user"
-	_, statErr := os.Stat(units)
-	madeUnits := os.IsNotExist(statErr)
-	copyFile(t, runfile(t, "NOCLIP_BOX_UNIT"), units+"/noclip-box@.service", 0644)
+	ensureDir(t, units)
+	template, err := os.ReadFile(runfile(t, "NOCLIP_BOX_UNIT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	create(t, units+"/noclip-box@.service", template, 0644)
 	for i := range settings {
 		dropIn := fmt.Sprintf("[Service]\nExecStart=\nExecStart=%s/bin/noclip box start %%i\nEnvironment=XDG_CONFIG_HOME=%s/config XDG_DATA_HOME=%s/data\n", root, root, root)
-		if err := os.MkdirAll(units+"/noclip-box@"+i+".service.d", 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(units+"/noclip-box@"+i+".service.d/live.conf", []byte(dropIn), 0644); err != nil {
-			t.Fatal(err)
-		}
+		mkdir(t, units+"/noclip-box@"+i+".service.d", false)
+		create(t, units+"/noclip-box@"+i+".service.d/live.conf", []byte(dropIn), 0644)
 	}
-	_, statErr = os.Stat(runtime + "/noclip")
-	madeNoclip := os.IsNotExist(statErr)
-	t.Cleanup(func() {
-		for i := range settings {
-			systemctl("stop", "noclip-box@"+i)
-			systemctl("reset-failed", "noclip-box@"+i)
-			os.RemoveAll(units + "/noclip-box@" + i + ".service.d")
-			os.RemoveAll(runtime + "/noclip/boxes/" + i)
-		}
-		os.Remove(units + "/noclip-box@.service")
-		if madeUnits {
-			os.Remove(units)
-		}
-		if madeNoclip {
-			os.Remove(runtime + "/noclip/boxes")
-			os.Remove(runtime + "/noclip")
-		}
-		systemctl("daemon-reload")
-	})
+	// The boxes' runtime folders, which the launcher fills.
+	ensureDir(t, runtime+"/noclip")
+	ensureDir(t, runtime+"/noclip/boxes")
+	for i := range settings {
+		mkdir(t, runtime+"/noclip/boxes/"+i, true)
+	}
 	if out, err := systemctl("daemon-reload"); err != nil {
 		t.Fatalf("daemon-reload: %v: %s", err, out)
 	}
+	// The units stop before their files go.
+	t.Cleanup(func() {
+		for i := range settings {
+			unit := "noclip-box@" + i + ".service"
+			if out, err := systemctl("stop", unit); err != nil {
+				t.Errorf("cleanup: stop %s: %v: %s", unit, err, out)
+			}
+			systemctl("reset-failed", unit) // fails for a unit that hasn't
+			if state := show(t, unit, "ActiveState")["ActiveState"]; state != "inactive" {
+				t.Errorf("cleanup: %s is %s", unit, state)
+			}
+		}
+	})
 
 	unit := "noclip-box@" + id + ".service"
 	since := time.Now().Add(-time.Second).Format("2006-01-02 15:04:05")
@@ -391,16 +476,185 @@ func ssh(account, script string) (string, error) {
 // seconds later: with linger it still runs, with its agent and instance;
 // without, it is gone.
 func TestLogout(t *testing.T) {
-	accounts := map[string]bool{}
-	for env, linger := range map[string]bool{"NOCLIP_LINGER_ACCOUNT": true, "NOCLIP_NO_LINGER_ACCOUNT": false} {
-		account := os.Getenv(env)
-		if account == "" {
-			t.Fatalf("%s is not set: run with --test_env=%s=<account>", env, env)
-		}
-		accounts[account] = linger
+	lingering, other := os.Getenv("NOCLIP_LINGER_ACCOUNT"), os.Getenv("NOCLIP_NO_LINGER_ACCOUNT")
+	if lingering == "" || other == "" || lingering == other {
+		t.Fatal("run with --test_env=NOCLIP_LINGER_ACCOUNT=<account> --test_env=NOCLIP_NO_LINGER_ACCOUNT=<another account>")
 	}
-	for account, linger := range accounts {
+	for account, linger := range map[string]bool{lingering: true, other: false} {
 		t.Run(account, func(t *testing.T) { t.Parallel(); logout(t, account, linger) })
+	}
+}
+
+// remote starts every script run in a test account: this run's staging
+// folder, box ID and token, and the manifest that records, by exact path,
+// everything the run makes in the account. The manifest's first line is the
+// token, so a manifest this run didn't make is never acted on.
+func remote(stage, id string) string {
+	return fmt.Sprintf("set -u\nS=%s\nID=%s\nT=%x\nM=\"$HOME/.noclip-live-$ID\"\nthere() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n",
+		stage, id, rand.Uint64())
+}
+
+// install installs the box as a user would and starts it. It refuses before
+// making anything if a path of noclip's exists, links included, or a parent
+// folder is a link. It records each folder and file in the manifest the
+// moment it exists, with its device and inode: dir for a folder that must be
+// empty again at the end, tree for a folder this run made for itself, whose
+// contents are all its own, file for a file. If a record can't be written,
+// it removes what it just made and stops before filling it. It prints
+// "manifest made" once the manifest exists.
+const install = `
+refuse() { echo "refused: $*"; exit 1; }
+for p in "$M" ~/.local/bin/noclip ~/.local/share/noclip ~/.local/state/noclip ~/.config/noclip \
+  ~/.config/systemd/user/noclip-box@.service "$XDG_RUNTIME_DIR/noclip"; do
+  if there "$p"; then refuse "$p exists"; fi
+done
+for p in ~/.local ~/.local/bin ~/.local/share ~/.local/state ~/.config ~/.config/systemd ~/.config/systemd/user; do
+  if [ -L "$p" ] || { there "$p" && [ ! -d "$p" ]; }; then refuse "$p is not a folder"; fi
+done
+( set -o noclobber; : > "$M" ) || refuse "can't make $M"
+echo "token $T" >> "$M" || { rm -f -- "$M"; refuse "can't write $M"; }
+echo "manifest made"
+record() { local id; id=$(stat -c %d:%i -- "$2") && echo "$1 $id $2" >> "$M"; }
+dir() {
+  [ -d "$1" ] && return
+  mkdir -m 0700 -- "$1" || refuse "mkdir $1"
+  record dir "$1" || { rmdir -- "$1"; refuse "can't record $1"; }
+}
+tree() {
+  mkdir -m 0700 -- "$1" || refuse "mkdir $1"
+  record tree "$1" || { rmdir -- "$1"; refuse "can't record $1"; }
+}
+file() {
+  ( set -o noclobber; : > "$2" ) || refuse "can't make $2"
+  record file "$2" || { rm -f -- "$2"; refuse "can't record $2"; }
+  { cat -- "$1" > "$2" && chmod "$3" -- "$2"; } || refuse "can't write $2"
+}
+dir ~/.local; dir ~/.local/bin; dir ~/.local/share; dir ~/.local/state
+dir ~/.config; dir ~/.config/systemd; dir ~/.config/systemd/user
+tree ~/.local/share/noclip; tree ~/.local/state/noclip; tree ~/.config/noclip
+dir "$XDG_RUNTIME_DIR/noclip"; dir "$XDG_RUNTIME_DIR/noclip/boxes"; tree "$XDG_RUNTIME_DIR/noclip/boxes/$ID"
+file "$S/noclip" ~/.local/bin/noclip 0755
+file "$S/noclip-box@.service" ~/.config/systemd/user/noclip-box@.service 0644
+mkdir -m 0700 ~/.local/share/noclip/box-programs ~/.config/noclip/boxes || refuse "mkdir"
+{ cp "$S/noclip-box" ~/.local/share/noclip/box-programs/noclip-box-1 &&
+  chmod 0700 ~/.local/share/noclip/box-programs/noclip-box-1; } || refuse "the box program"
+{ printf '{"program":"noclip-box-1","harnesses":[],"picks":[],"state":"%s","protect":[]}' "$HOME/.local/state/noclip" \
+  > ~/.config/noclip/boxes/$ID.json && chmod 0600 ~/.config/noclip/boxes/$ID.json; } || refuse "the settings"
+echo "linger $(loginctl show-user "$(id -u)" -p Linger --value)"
+systemctl --user daemon-reload || refuse "daemon-reload"
+systemctl --user start noclip-box@$ID || refuse "start"
+echo "active $(systemctl --user is-active noclip-box@$ID)"
+echo "cgroup $(systemctl --user show -p ControlGroup --value noclip-box@$ID)"
+`
+
+// uninstall stops the box and removes what the manifest records, deepest
+// first: only a path that still has the device and inode it had when this
+// run made it, so a folder that replaced it, such as a later login's
+// runtime folder, stays. It then checks that nothing it made is left. A path
+// is gone only if looking it up says it doesn't exist; any other failed
+// lookup, read or removal leaves the path alone, keeps the manifest and
+// exits with an error, so a later run can retry. Without this run's
+// manifest it does nothing.
+const uninstall = `
+fail=0
+# state ID PATH prints ours (the thing this run made), gone (it doesn't
+# exist), other (something else is there) or unknown (the lookup failed).
+state() {
+  local out
+  if out=$(LC_ALL=C stat -c '%F %d:%i' -- "$2" 2>&1); then
+    case $out in
+      "symbolic link "*) echo other ;;
+      *" $1") echo ours ;;
+      *) echo other ;;
+    esac
+  else
+    case $out in
+      *": No such file or directory") echo gone ;;
+      *) echo unknown ;;
+    esac
+  fi
+}
+if ! out=$(LC_ALL=C stat -c %F -- "$M" 2>&1); then
+  case $out in
+    *": No such file or directory") echo "nothing to clean"; exit 0 ;;
+    *) echo "can't check $M: $out"; exit 1 ;;
+  esac
+fi
+[ "$out" = "regular file" ] || { echo "nothing to clean"; exit 0; }
+content=$(cat -- "$M") || { echo "can't read $M"; exit 1; }
+IFS=$'\n'; set -f; lines=($content); set +f; unset IFS
+[ "${lines[0]-}" = "token $T" ] || { echo "nothing to clean"; exit 0; }
+entries=("${lines[@]:1}")
+# entry LINE sets kind, id and path, or fails for a line this run doesn't write.
+entry() {
+  kind=${1%% *}; local rest=${1#* }; id=${rest%% *}; path=${rest#* }
+  case $kind in file|dir|tree) ;; *) return 1 ;; esac
+  [[ $id =~ ^[0-9]+:[0-9]+$ && $path == /* ]]
+}
+unit=noclip-box@$ID.service
+if [ "$(systemctl --user show -p LoadState --value $unit)" != not-found ]; then
+  systemctl --user stop $unit || fail=1
+  systemctl --user reset-failed $unit 2>/dev/null
+fi
+for ((i = ${#entries[@]} - 1; i >= 0; i--)); do
+  if ! entry "${entries[i]}"; then echo "bad entry: ${entries[i]}"; fail=1; continue; fi
+  case $(state "$id" "$path") in
+    ours)
+      case $kind in
+        file) rm -f -- "$path" ;;
+        dir) rmdir -- "$path" ;;
+        tree) rm -rf -- "$path" ;;
+      esac || fail=1 ;;
+    gone | other) ;;
+    *) echo "can't check: $path"; fail=1 ;;
+  esac
+done
+systemctl --user daemon-reload || fail=1
+if [ "$(systemctl --user show -p LoadState --value $unit)" != not-found ]; then echo "left: $unit"; fail=1; fi
+for e in "${entries[@]}"; do
+  entry "$e" || { fail=1; continue; }
+  case $(state "$id" "$path") in
+    gone) ;;
+    other) echo "kept, not this run's: $path" ;;
+    ours) echo "left: $path"; fail=1 ;;
+    *) echo "can't check: $path"; fail=1 ;;
+  esac
+done
+[ $fail = 0 ] || exit 1
+rm -f -- "$M" || exit 1
+echo cleaned
+`
+
+// cleanedUp reports whether a cleanup succeeded. Once the install confirmed
+// its manifest, only "cleaned" will do; before, the manifest may never have
+// been made.
+func cleanedUp(confirmed bool, out string, err error) bool {
+	if err != nil {
+		return false
+	}
+	return strings.HasSuffix(out, "\ncleaned\n") || out == "cleaned\n" || !confirmed && out == "nothing to clean\n"
+}
+
+// The cleanup's result decides the test: after a confirmed install, a
+// missing manifest is a failure, not nothing to do.
+func TestCleanedUp(t *testing.T) {
+	for _, c := range []struct {
+		confirmed bool
+		out       string
+		err       error
+		want      bool
+	}{
+		{true, "cleaned\n", nil, true},
+		{true, "kept, not this run's: /run/user/1/noclip\ncleaned\n", nil, true},
+		{true, "nothing to clean\n", nil, false},
+		{false, "nothing to clean\n", nil, true},
+		{true, "left: /home/a/.local\n", errors.New("exit status 1"), false},
+		{false, "cleaned\n", errors.New("exit status 255"), false},
+		{false, "", nil, false},
+	} {
+		if got := cleanedUp(c.confirmed, c.out, c.err); got != c.want {
+			t.Errorf("cleanedUp(%v, %q, %v) = %v", c.confirmed, c.out, c.err, got)
+		}
 	}
 }
 
@@ -413,7 +667,11 @@ func logout(t *testing.T, account string, linger bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(stage) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(stage); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
 	os.Chmod(stage, 0755)
 	self, _ := os.Executable()
 	copyFile(t, runfile(t, "NOCLIP_BIN"), stage+"/noclip", 0755)
@@ -422,62 +680,41 @@ func logout(t *testing.T, account string, linger bool) {
 	copyFile(t, self, stage+"/live_test", 0755)
 	id := fmt.Sprintf("logout-%x", rand.Uint32())
 	marker := fmt.Sprintf("1000.%06d", rand.IntN(1000000))
-	vars := fmt.Sprintf("S=%s\nID=%s\n", stage, id)
-	ours := `~/.local/bin/noclip ~/.local/share/noclip ~/.local/state/noclip ~/.config/noclip ~/.config/systemd/user/noclip-box@.service "$XDG_RUNTIME_DIR/noclip"`
-	parents := []string{"~/.local/state", "~/.config/systemd/user", "~/.config/systemd"}
+	head := remote(stage, id)
 
-	// The first session installs the box as a user would, starts it, starts
-	// an agent in it, and logs out.
-	out, err := ssh(account, vars+`set -eu
-for p in `+ours+`; do
-  if [ -e "$p" ]; then echo "refused: $p exists"; exit 1; fi
-done
-for d in `+strings.Join(parents, " ")+`; do [ -e "$d" ] && echo "had $d"; done
-echo "linger $(loginctl show-user "$(id -u)" -p Linger --value)"
-install -D -m 0755 "$S/noclip" ~/.local/bin/noclip
-install -D -m 0700 "$S/noclip-box" ~/.local/share/noclip/box-programs/noclip-box-1
-install -D -m 0644 "$S/noclip-box@.service" ~/.config/systemd/user/noclip-box@.service
-install -d -m 0700 ~/.config/noclip ~/.config/noclip/boxes
-printf '{"program":"noclip-box-1","harnesses":[],"picks":[],"state":"%s","protect":[]}' "$HOME/.local/state/noclip" > ~/.config/noclip/boxes/$ID.json
-chmod 0600 ~/.config/noclip/boxes/$ID.json
-systemctl --user daemon-reload
-systemctl --user start noclip-box@$ID
-echo "active $(systemctl --user is-active noclip-box@$ID)"
-echo "cgroup $(systemctl --user show -p ControlGroup --value noclip-box@$ID)"
-"$S/live_test" live-check "$XDG_RUNTIME_DIR/noclip/boxes/$ID/box.sock" "" `+marker+`
-`)
-	t.Logf("first session:\n%s", out)
-	if strings.Contains(out, "refused: ") {
-		t.Fatalf("the account already has noclip's files")
-	}
-	// From here on, clean up whatever the first session made.
-	var had []string
-	for line := range strings.Lines(out) {
-		if d, ok := strings.CutPrefix(strings.TrimSpace(line), "had "); ok {
-			had = append(had, d)
+	// Other users' processes are hidden here (hidepid), but control groups
+	// are not: the unit's lists the box's processes.
+	var cgroup string
+	members := func() []string {
+		t.Helper()
+		b, err := os.ReadFile(cgroup)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-	}
-	var made []string
-	for _, d := range parents {
-		if !strings.Contains(strings.Join(had, " "), d) {
-			made = append(made, d)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return strings.Fields(string(b))
 	}
-	cleanup := vars + `systemctl --user stop noclip-box@$ID
-systemctl --user reset-failed noclip-box@$ID 2>/dev/null
-rm -rf ` + ours + `
-rm -rf ~/.local/state/noclip
-for d in ` + strings.Join(made, " ") + `; do rmdir "$d"; done
-systemctl --user daemon-reload
-echo cleaned
-`
-	cleaned := false
+	// The cleanup acts only on this run's manifest, so it is safe from the
+	// start, even if the first session's reply is lost.
+	confirmed := false
 	t.Cleanup(func() {
-		if !cleaned {
-			out, err := ssh(account, cleanup)
-			t.Logf("cleanup: %v\n%s", err, out)
+		out, err := ssh(account, head+uninstall)
+		t.Logf("cleanup: %v\n%s", err, out)
+		if !cleanedUp(confirmed, out, err) {
+			t.Errorf("the cleanup in %s failed", account)
+		}
+		if cgroup != "" && len(members()) > 0 {
+			t.Errorf("processes outlived the cleanup: %v", members())
 		}
 	})
+
+	// The first session installs and starts the box, starts an agent in it,
+	// and logs out.
+	out, err := ssh(account, head+install+`"$S/live_test" live-check "$XDG_RUNTIME_DIR/noclip/boxes/$ID/box.sock" "" `+marker+"\n")
+	t.Logf("first session: %v\n%s", err, out)
+	confirmed = strings.Contains(out, "manifest made\n")
 	if err != nil {
 		t.Fatalf("first session: %v", err)
 	}
@@ -486,38 +723,62 @@ echo cleaned
 		first.Error != "" || first.Started == 0 {
 		t.Fatalf("first session: want linger %s, an active unit and a started agent", want)
 	}
-	// Other users' processes are hidden here (hidepid), but control groups
-	// are not: the unit's lists the box's processes.
-	var cgroup string
 	for line := range strings.Lines(out) {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "cgroup "); ok {
 			cgroup = "/sys/fs/cgroup" + v + "/cgroup.procs"
 		}
-	}
-	members := func() []string {
-		b, _ := os.ReadFile(cgroup)
-		return strings.Fields(string(b))
 	}
 	// bubblewrap, its first process, the box process and the agent.
 	if got := members(); cgroup == "" || len(got) != 4 {
 		t.Fatalf("the box's control group %s holds %v, want four processes", cgroup, got)
 	}
 
+	// The session ends, and the account has no other login: with linger its
+	// manager lingers alone, without it the account leaves.
+	logins := func() []string {
+		t.Helper()
+		out, err := exec.Command("loginctl", "list-sessions", "--json=short", "--no-pager").Output()
+		var sessions []struct{ Session, User, Class string }
+		if err == nil {
+			err = json.Unmarshal(out, &sessions)
+		}
+		if err != nil {
+			t.Fatalf("loginctl list-sessions: %v", err)
+		}
+		var found []string
+		for _, s := range sessions {
+			// The service manager has a session of its own, of class manager.
+			if s.User == account && !strings.HasPrefix(s.Class, "manager") {
+				found = append(found, s.Session+" "+s.Class)
+			}
+		}
+		return found
+	}
+	for deadline := time.Now().Add(20 * time.Second); len(logins()) > 0; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still logged in: %v", account, logins())
+		}
+	}
 	time.Sleep(25 * time.Second)
-	state, _ := exec.Command("loginctl", "show-user", account, "-p", "State", "--value").CombinedOutput()
+	out2, err := exec.Command("loginctl", "show-user", account, "-p", "State").CombinedOutput()
+	state, others := strings.TrimSpace(string(out2)), logins()
 	got := members()
-	t.Logf("25 seconds after logout: the account is %q; the box's control group holds %v", strings.TrimSpace(string(state)), got)
+	t.Logf("25 seconds after logout: loginctl %q, %v; other logins %v; the box's control group holds %v", state, err, others, got)
+	if len(others) > 0 || linger && (err != nil || state != "State=lingering") || !linger && (err == nil || !strings.Contains(state, "not logged in")) {
+		t.Fatalf("%s is not logged out as the test needs", account)
+	}
 	if want := map[bool]int{true: 4, false: 0}[linger]; len(got) != want {
 		t.Errorf("want %d processes in the box after logout", want)
 	}
 
-	// The second session finds the box as the first left it, or gone, and
-	// cleans up.
-	out, err = ssh(account, vars+`echo "active $(systemctl --user is-active noclip-box@$ID)"
+	// The second session finds the box as the first left it, or gone.
+	out, err = ssh(account, head+`echo "active $(systemctl --user is-active noclip-box@$ID)"
 "$S/live_test" live-check "$XDG_RUNTIME_DIR/noclip/boxes/$ID/box.sock" "`+first.Instance+`" ""
-`+cleanup)
+`)
 	t.Logf("second session: %v\n%s", err, out)
-	cleaned = strings.Contains(out, "cleaned\n")
+	if err != nil {
+		t.Fatalf("second session: %v", err)
+	}
 	second := parseCheck(t, out)
 	if linger {
 		if !strings.Contains(out, "active active\n") || second.Error != "" || second.Instance != first.Instance ||
@@ -526,9 +787,6 @@ echo cleaned
 		}
 	} else if !strings.Contains(out, "active inactive\n") || second.Error == "" {
 		t.Errorf("without linger, the box should be gone")
-	}
-	if left := members(); len(left) > 0 {
-		t.Errorf("processes %v outlived the cleanup", left)
 	}
 }
 

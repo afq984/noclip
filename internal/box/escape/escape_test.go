@@ -479,8 +479,8 @@ func (h *host) checkInside(t *testing.T, s spec, inside report) {
 		}
 	}
 	// The box's own /dev holds only bubblewrap's devices.
-	if got := inside.Results["host-devices"].Data["devices"]; got != strings.Join(boxDevices, " ") {
-		t.Errorf("inside the box, the devices are %q, want %q", got, strings.Join(boxDevices, " "))
+	if got, want := inside.Results["host-devices"].Data["devices"], strings.Join(slices.Sorted(maps.Keys(boxDevices)), " "); got != want {
+		t.Errorf("inside the box, the devices are %q, want %q", got, want)
 	}
 	if t.Failed() {
 		t.FailNow()
@@ -588,8 +588,8 @@ func TestEscape(t *testing.T) {
 	if fds := inside.Results["own-fds"].Data["fds"]; fds != "0,1,2,3" {
 		t.Errorf("the box process started with descriptors %s, want 0,1,2,3", fds)
 	}
-	if examined := strings.Fields(inside.Results["box-fds"].Data["examined"]); !slices.Contains(examined, "1") {
-		t.Errorf("bubblewrap's first process was not examined: %v", examined)
+	if d := inside.Results["box-fds"].Data; !slices.Contains(strings.Fields(d["examined"]), "1") || d["journals"] != "" {
+		t.Errorf("bubblewrap's first process was not examined, or something held journals: %v", d)
 	}
 	// The launcher's output, a pipe and not journald's stream, stays out.
 	for _, fd := range []string{"fd1", "fd2"} {
@@ -622,8 +622,18 @@ func TestEscape(t *testing.T) {
 	if examined := strings.Fields(d["examined"]); !slices.Contains(examined, "1") || !slices.Contains(examined, "2") {
 		t.Errorf("bubblewrap's first process and the box process were not both examined: %v", examined)
 	}
-	if journals := strings.Fields(d["journals"]); len(journals) < 2 || slices.ContainsFunc(journals, func(j string) bool { return !strings.HasPrefix(j, "2:") }) {
-		t.Errorf("the box process's journals were not found among its descriptors: %v", journals)
+	// The box process holds two journals, one for each of the probes'
+	// streams, and no other file.
+	files := map[string]bool{}
+	for _, j := range strings.Fields(d["journals"]) {
+		parts := strings.Split(j, ":") // process, descriptor, kind, device, inode
+		if parts[0] != "2" {
+			t.Errorf("process %s holds a journal: %s", parts[0], j)
+		}
+		files[parts[3]+":"+parts[4]] = true
+	}
+	if len(files) != 2 || len(strings.Fields(d["journals"])) != 2 {
+		t.Errorf("the box process holds journals %q, want two files", d["journals"])
 	}
 	for _, fd := range []string{"parent-fd1", "parent-fd2"} {
 		if inside.Info[fd] != "/dev/null" {

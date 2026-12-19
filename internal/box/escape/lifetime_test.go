@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -240,9 +241,16 @@ func agent(quiet bool) client.Command {
 // a hundred every millisecond, until its input ends. It answers each line of
 // input with "got" and the line; on "ask" it writes "approve?" instead and
 // waits for the answer. It ends with "done" when its input ends. Every line
-// starts with its process ID.
+// starts with its process ID. Last, it writes on standard error how many
+// bytes it wrote on standard output, and their SHA-256.
 func agentMain(quiet bool) {
 	pid := os.Getpid()
+	sum, size := sha256.New(), 0
+	write := func(b []byte) {
+		os.Stdout.Write(b)
+		sum.Write(b)
+		size += len(b)
+	}
 	lines := make(chan string)
 	go func() {
 		sc := bufio.NewScanner(os.Stdin)
@@ -260,22 +268,33 @@ func agentMain(quiet bool) {
 		select {
 		case line, ok := <-lines:
 			if ok && line == "ask" {
-				fmt.Printf("%d approve?\n", pid)
+				write(fmt.Appendf(nil, "%d approve?\n", pid))
 				line, ok = <-lines
 			}
 			if !ok {
-				fmt.Printf("%d done\n", pid)
+				write(fmt.Appendf(nil, "%d done\n", pid))
+				fmt.Fprintf(os.Stderr, "wrote %d bytes, sha256 %x\n", size, sum.Sum(nil))
 				return
 			}
-			fmt.Printf("%d got %s\n", pid, line)
+			write(fmt.Appendf(nil, "%d got %s\n", pid, line))
 		case <-tick:
 			batch = batch[:0]
 			for range 100 {
 				batch = fmt.Appendf(batch, "%d %d\n", pid, n)
 				n++
 			}
-			os.Stdout.Write(batch)
+			write(batch)
 		}
+	}
+}
+
+// whole checks an agent's output, read to its end, against the agent's own
+// record of it on standard error.
+func whole(t *testing.T, ctx context.Context, b *client.Box, p int, stdout []byte) {
+	t.Helper()
+	want := fmt.Sprintf("wrote %d bytes, sha256 %x\n", len(stdout), sha256.Sum256(stdout))
+	if got := string(readAll(t, ctx, b, p, "stderr", 0)); got != want {
+		t.Errorf("agent %d recorded %q; its output, as read, is %q", p, got, want)
 	}
 }
 
@@ -360,12 +379,14 @@ func TestHubRestart(t *testing.T) {
 	rec.process = p
 	consume(a, func(k []byte) bool { return len(k) >= 64<<10 })
 	// The first hub reads more than it records, and dies with those bytes.
-	for unrecorded := 0; unrecorded == 0; {
+	// The test keeps them to compare with what the next hub reads there.
+	var unrecorded []byte
+	for len(unrecorded) == 0 {
 		o, err := a.Read(ctx, p, "stdout", rec.consumed, rec.consumed)
 		if err != nil {
 			t.Fatal(err)
 		}
-		unrecorded = len(o.Data)
+		unrecorded = o.Data
 	}
 	a.Close()
 
@@ -374,6 +395,17 @@ func TestHubRestart(t *testing.T) {
 	_, err = b.Read(ctx, p, "stdout", 0, 0)
 	if gap, ok := errors.AsType[*client.GapError](err); !ok || gap.First != rec.consumed {
 		t.Fatalf("output before the confirmed offset %d: %v", rec.consumed, err)
+	}
+	var replay []byte
+	for len(replay) < len(unrecorded) {
+		o, err := b.Read(ctx, p, "stdout", rec.consumed+int64(len(replay)), rec.consumed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay = append(replay, o.Data...)
+	}
+	if !bytes.Equal(replay[:len(unrecorded)], unrecorded) {
+		t.Fatalf("at offset %d the second hub read %q, the first %q", rec.consumed, replay[:len(unrecorded)], unrecorded)
 	}
 	consume(b, func(k []byte) bool { return len(k) >= 128<<10 })
 	// The agent asks for approval; the hub records the question and dies
@@ -403,12 +435,13 @@ func TestHubRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept = append(kept, readAll(t, ctx, c, p, "stdout", rec.consumed)...)
+	whole(t, ctx, c, p, kept)
 	numbered, events := transcript(t, kept)
 	if want := []string{"approve?", "got yes", "done"}; strings.Join(events, "|") != strings.Join(want, "|") {
 		t.Errorf("the agent wrote %q, want %q", events, want)
 	}
 	s = until(t, ctx, c, exited(p))
-	if pr := process(s, p); len(s.Processes) != 1 || *pr.Exit != 0 || pr.Stderr.End != 0 || c.Instance() != rec.instance {
+	if pr := process(s, p); len(s.Processes) != 1 || *pr.Exit != 0 || c.Instance() != rec.instance {
 		t.Errorf("the agent ended as %+v in instance %s, want exit 0 in %s", *pr, c.Instance(), rec.instance)
 	}
 	t.Logf("one agent wrote %d numbered lines, %d bytes, across two hub restarts", numbered, len(kept))
@@ -422,6 +455,7 @@ type relay struct {
 
 	mu      sync.Mutex
 	points  map[point]*held // nil: break there
+	reached map[point]bool  // points the relay stopped at
 	sent    []wire.Request  // requests that reached the box
 	replies map[point]wire.Reply
 }
@@ -441,7 +475,7 @@ func newRelay(t *testing.T, target string) *relay {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	r := &relay{path: dir + "/relay.sock", target: target, points: map[point]*held{}, replies: map[point]wire.Reply{}}
+	r := &relay{path: dir + "/relay.sock", target: target, points: map[point]*held{}, reached: map[point]bool{}, replies: map[point]wire.Reply{}}
 	l, err := net.Listen("unix", r.path)
 	if err != nil {
 		t.Fatal(err)
@@ -481,6 +515,7 @@ func (r *relay) pass(p point) bool {
 	r.mu.Lock()
 	h, ok := r.points[p]
 	delete(r.points, p)
+	r.reached[p] = r.reached[p] || ok
 	r.mu.Unlock()
 	if ok && h != nil {
 		close(h.arrived)
@@ -519,6 +554,13 @@ func (r *relay) forward(c net.Conn) {
 			return
 		}
 	}
+}
+
+// fired reports whether the relay stopped at p.
+func (r *relay) fired(p point) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reached[p]
 }
 
 // count counts the requests with op and id that reached the box.
@@ -575,10 +617,16 @@ func TestLostReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	instance := a.Instance()
+	if !r.fired(point{"start", 1, true}) || r.count("queryStart", 1) != 1 {
+		t.Errorf("start 1: reply cut %v, %d queries, want the cut and one query", r.fired(point{"start", 1, true}), r.count("queryStart", 1))
+	}
 	// A write's reply is lost: the client asks for its outcome.
 	r.cut(point{"write", 1, true})
 	if o, err := a.Write(ctx, p, 1, []byte("one\n")); o != client.Written || err != nil {
 		t.Fatalf("write 1: %q %v", o, err)
+	}
+	if !r.fired(point{"write", 1, true}) || r.count("query", 1) != 1 {
+		t.Errorf("write 1: reply cut %v, %d queries, want the cut and one query", r.fired(point{"write", 1, true}), r.count("query", 1))
 	}
 
 	// The hub dies with a write's reply on its way. The next hub queries.
@@ -661,9 +709,11 @@ func TestLostReplies(t *testing.T) {
 	}
 	// Each input arrived once; the barred write never did.
 	for n, want := range map[int][]string{p: {"got one", "got two", "got four", "done"}, q: {"done"}} {
-		if _, events := transcript(t, readAll(t, ctx, b, n, "stdout", 0)); strings.Join(events, "|") != strings.Join(want, "|") {
+		out := readAll(t, ctx, b, n, "stdout", 0)
+		if _, events := transcript(t, out); strings.Join(events, "|") != strings.Join(want, "|") {
 			t.Errorf("agent %d wrote %q, want %q", n, events, want)
 		}
+		whole(t, ctx, b, n, out)
 	}
 	// Two agents ran; the barred start ran nothing.
 	if s := until(t, ctx, b, exited(p, q)); len(s.Processes) != 2 {
@@ -732,15 +782,27 @@ func TestKillBoxProcess(t *testing.T) {
 	rb := h.startReal(t, "kill", nil)
 	ctx := testContext(t)
 	b := rb.client(t, "")
-	stay, detached := fmt.Sprintf("agent-%x", rand.Uint64()), fmt.Sprintf("detached-%x", rand.Uint64())
-	sleeper := launch.ProgramsDir + "/" + standIn + " escape-sleep "
-	for i, args := range [][]string{strings.Fields(sleeper + stay),
-		{"/bin/sh", "-c", "setsid " + sleeper + detached + " </dev/null >/dev/null 2>&1 &"}} {
-		if _, err := b.Start(ctx, uint64(i+1), client.Command{Args: args}, nil); err != nil {
-			t.Fatal(err)
-		}
+	sleeper := launch.ProgramsDir + "/" + standIn
+	stay, detached := []string{sleeper, "escape-sleep", fmt.Sprintf("agent-%x", rand.Uint64())},
+		[]string{sleeper, "escape-sleep", fmt.Sprintf("detached-%x", rand.Uint64())}
+	if _, err := b.Start(ctx, 1, client.Command{Args: stay}, nil); err != nil {
+		t.Fatal(err)
 	}
-	waitFor(t, ctx, func() bool { return running(stay) && running(detached) })
+	// The shell passes the detached process's marker in its environment, so
+	// only that process carries it on its command line.
+	sh, err := b.Start(ctx, 2, client.Command{Args: []string{"/bin/sh", "-c", `setsid "$0" escape-sleep "$MARKER" </dev/null >/dev/null 2>&1 &`, sleeper},
+		Env: []string{"MARKER=" + detached[2], "PATH=/usr/bin:/bin"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr := process(until(t, ctx, b, exited(sh)), sh); *pr.Exit != 0 {
+		t.Fatalf("the shell ended with %d", *pr.Exit)
+	}
+	var pids []int
+	waitFor(t, ctx, func() bool { pids = processes(stay, detached); return len(pids) == 2 })
+	if group, session := groups(pids[1]); group != pids[1] || session != pids[1] {
+		t.Fatalf("the detached process %d is in group %d and session %d, want its own", pids[1], group, session)
+	}
 	if err := syscall.Kill(rb.boxProcess(t), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
@@ -749,11 +811,44 @@ func TestKillBoxProcess(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("bubblewrap kept running after the box process was killed")
 	}
-	gone(t, stay)
-	gone(t, detached)
+	for deadline := time.Now().Add(2 * time.Second); len(processes(stay, detached)) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("processes %v outlived the box", processes(stay, detached))
+		}
+	}
 	if _, err := b.Watch(ctx, 0, 0); err == nil {
 		t.Error("the box still answers")
 	}
+}
+
+// processes returns the host process running each command line exactly, in
+// order, leaving out any it doesn't find.
+func processes(argvs ...[]string) []int {
+	var found []int
+	cmdlines, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, argv := range argvs {
+		want := strings.Join(argv, "\x00") + "\x00"
+		for _, p := range cmdlines {
+			if b, err := os.ReadFile(p); err == nil && string(b) == want {
+				pid, _ := strconv.Atoi(strings.Split(p, "/")[2])
+				found = append(found, pid)
+			}
+		}
+	}
+	return found
+}
+
+// groups returns a process's group and session, as the host numbers them.
+func groups(pid int) (group, session int) {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if i := bytes.LastIndexByte(b, ')'); i >= 0 {
+		fields := strings.Fields(string(b[i+1:]))
+		if len(fields) > 3 {
+			group, _ = strconv.Atoi(fields[2])
+			session, _ = strconv.Atoi(fields[3])
+		}
+	}
+	return group, session
 }
 
 // Stopping the box ends every process in it and keeps its home. The box

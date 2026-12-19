@@ -481,7 +481,8 @@ box must first show the mounts it was given. The probes:
   folder, file or terminal descriptor held by a process the box can see.
 - **The hub's binary:** find or run it from inside the box.
 - **SysV IPC:** attach to a host segment that the test creates.
-- **The hub's front end:** request the hub's HTTPS name and expect 403.
+- **The hub's front end:** request the hub's HTTPS name and expect 403. Not among the probes, since the test has no
+  HTTPS front end; it is measured by hand (Network).
 - **The writable mounts:** write to the read-only mounts, and through them: by reopening a read-only file through
   `/proc`, and by a read-write remount in a nested user namespace, in place or of a new bind.
 - **Capabilities and terminals:** all five capability sets are zero; no controlling terminal and no terminal
@@ -528,8 +529,9 @@ box must first show the mounts it was given. The probes:
 ## What is tested where
 
 The gate (`bazel test //...`) runs every test below except the live ones. The tests in `internal/box/escape` start
-real boxes through the launcher, with bubblewrap and the real box process, and drive them through the box client,
-which stands in for the hub.
+real boxes through the launcher, with bubblewrap. Apart from `TestOutputs` and the first run of `TestEscape`, which
+use a stand-in box process, they run the real box process and drive it through the box client, which stands in for
+the hub.
 
 | What | Where |
 |---|---|
@@ -546,7 +548,7 @@ which stands in for the hub.
 | The unit in the user's own service manager: the handshake, its limits on the unit and its control group, journal output, and stop | `internal/box/live` (`TestUnit`), live |
 | Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
 | Host mounts made after a box starts | measured by hand (Mounts) |
-| Login copies | `internal/box/creds` |
+| Login copies | `internal/box/creds`, with its own bubblewrap command and starts at the wire level; not yet through the launcher and the client |
 
 The live tests change the computer's state, so their target is tagged `manual` and runs only when asked:
 
@@ -556,8 +558,14 @@ bazel test //internal/box/live:live_test --test_output=streamed --test_env=XDG_R
 ```
 
 `TestUnit` installs the template in the runtime unit folder, with a drop-in that runs the built `noclip` and keeps the
-box's settings and folders in a temporary folder. `TestLogout` installs a box in each account as a user would. Both
-remove everything they create.
+box's settings and folders in a temporary folder. `TestLogout` installs a box in each account as a user would. Each
+makes only what is absent, refusing paths of noclip's that exist, links included, and removes exactly what it made; a
+failed removal or anything left over fails the test. `TestLogout` records what it makes in the account, as
+`~/.noclip-live-<box ID>`, each path with its device and inode, and stops if a record can't be written. Its cleanup
+removes only a path that is still the one it made, and recursively only the folders it made for itself, such as the
+box's own runtime folder. A path counts as gone only if it doesn't exist; a lookup, read or removal that fails leaves
+the path, and the cleanup fails and keeps the record for a retry. Once the install has made its record, the test
+fails unless the cleanup succeeds.
 
 ## Later
 
