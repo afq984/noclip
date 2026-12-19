@@ -7,7 +7,9 @@ import (
 	"sync"
 )
 
-const Version = 2
+// Version is the coordinator protocol. Hub and coordinator must agree on it
+// exactly: version 3 forwards agent text attachments in chunks, unchanged.
+const Version = 3
 const MaxFrame = 8 << 20
 
 type Request struct {

@@ -13,7 +13,6 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/proto"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 var NotFound = errors.New("not_found")
@@ -514,9 +513,6 @@ func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, dev
 		expected, ok := agentwire.QuestionAnswers(h.open.Questions, decision.Answers)
 		if !ok || decision.Behavior != "allow" || decision.Message != "" {
 			return refuse("not_supported")
-		}
-		for q, answer := range expected {
-			expected[q] = redact.Text(answer)
 		}
 		h.expected = expected
 	} else if len(decision.Answers) != 0 || decision.Behavior != "allow" && decision.Behavior != "deny" || decision.Behavior == "allow" && decision.Message != "" {

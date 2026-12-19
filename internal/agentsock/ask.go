@@ -13,7 +13,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -140,7 +139,7 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		if parsed, err := url.Parse(rawURL); err == nil {
 			targets = []string{parsed.Hostname()}
 		}
-		input["url"], input["prompt"] = display(fetchURL(rawURL)), display(str("prompt"))
+		input["url"], input["prompt"] = display(rawURL), display(str("prompt"))
 	case "apply_patch":
 		open.Tool.Kind = "codex_patch"
 		patch := str("command")
@@ -166,11 +165,8 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 		targets = []string{open.Questions[0].Question}
 		for i := range open.Questions {
 			q := &open.Questions[i]
-			q.Header, q.Question = redact.Text(q.Header), redact.Text(q.Question)
 			for j := range q.Options {
-				o := &q.Options[j]
-				o.Label, o.Description = redact.Text(o.Label), redact.Text(o.Description)
-				o.Preview = clipBytes(redact.Text(o.Preview), 8<<10)
+				q.Options[j].Preview = clipBytes(q.Options[j].Preview, 8<<10)
 			}
 		}
 	default:
@@ -196,27 +192,8 @@ func exactAsk(kind string, request agentwire.AskRequest) (agentwire.AskOpen, boo
 	return open, true
 }
 
-// fetchURL masks the authority's userinfo independently of URL validation:
-// malformed escapes elsewhere in the URL must not expose credentials.
-func fetchURL(raw string) string {
-	start := 0
-	if scheme := strings.Index(raw, "://"); scheme >= 0 {
-		start = scheme + 3
-	} else if strings.HasPrefix(raw, "//") {
-		start = 2
-	}
-	authority := raw[start:]
-	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
-		authority = authority[:end]
-	}
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		return raw[:start] + "‹redacted›@" + raw[start+at+1:]
-	}
-	return raw
-}
-
 func display(text string) string {
-	return agentwire.AskDisplay(redact.Text(text))
+	return agentwire.AskDisplay(text)
 }
 
 func clipBytes(s string, limit int) string {

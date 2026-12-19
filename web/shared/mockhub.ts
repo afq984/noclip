@@ -253,7 +253,7 @@ export class MockHub {
     const key = `${kind}/fresh`;
     return {
       m: "local", key, stream: { ...this.fixtures.claude.stream, key, gen: "" },
-      liveness: { state: "pending" }, events: [], start: "fixture::0", cursor: "c2:fixture::pv:rv:0:00000000",
+      liveness: { state: "pending" }, events: [], start: "fixture::0", cursor: "c3:fixture::pv:0:00000000",
       fromStart: true, more: false,
     };
   }
@@ -263,7 +263,7 @@ export class MockHub {
     page.liveness = { state: "live" };
     page.stream.gen = "first";
     page.start = "fixture:first:0";
-    page.cursor = "c2:fixture:first:pv:rv:10:anchor";
+    page.cursor = "c3:fixture:first:pv:10:anchor";
     page.events = [{ id: "1:0", kind: "user", source: "prompt", text: prompt }];
     this.pages.set(`local/${page.key}`, page);
     agent.conv = { key: page.key, liveness: "live" };
@@ -275,14 +275,14 @@ export class MockHub {
     const result = page.events.find((event) => event.id === "20:0");
     if (result?.kind === "result") delete result.channel;
     page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    page.cursor = "cursor:fixture:gen:pv:100:anchor";
     page.fromStart = true;
   }
   prepareChatEarlier() {
     const page = this.pages.get("local/claude/builder")!;
     page.events = page.events.filter((e) => ["5:0", "10:0", "20:0", "80:0", "90:0"].includes(e.id));
     page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    page.cursor = "cursor:fixture:gen:pv:100:anchor";
     this.pageRows = 2;
     this.chatHistoryLimit = 2;
     for (const [i, row] of [...this.chats.values()].entries()) {
@@ -299,7 +299,7 @@ export class MockHub {
       id: `${10 * (i + 1)}:0`, kind: "user", source: "prompt", text: `Long chat fixture ${i + 1}`,
     }));
     page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:rv:1600:anchor";
+    page.cursor = "cursor:fixture:gen:pv:1600:anchor";
     page.fromStart = true;
   }
   failNextHistory() { this.refuseHistory = true; }
@@ -367,7 +367,7 @@ export class MockHub {
     delete builder.chatQuestion;
     page.events = [{ id: "80:0", kind: "text", text: "Current transcript", ts: new Date(this.clock).toISOString() }];
     page.start = "fixture:gen:80";
-    page.cursor = "cursor:fixture:gen:pv:rv:100:anchor";
+    page.cursor = "cursor:fixture:gen:pv:100:anchor";
     page.fromStart = true;
   }
   prepareScopedUnreadableChat() {
@@ -501,7 +501,7 @@ export class MockHub {
       { ...result, id: "220:0" },
       { id: "300:0", kind: "text", text: "The new tail" },
     ];
-    page.cursor = "cursor:fixture:gen:pv:rv:400:anchor";
+    page.cursor = "cursor:fixture:gen:pv:400:anchor";
     this.chatTailStart = 300;
     const row = this.chats.get("msg_aaaaaaaaaaaaaaaa")!;
     this.chatMessage({ ...row.message, slot: { key: "claude/builder", event: "219:0" } });
@@ -517,7 +517,7 @@ export class MockHub {
       if (bounds.since === undefined) delete page.startTime;
       else page.startTime = bounds.since;
     }
-    page.cursor = `cursor:fixture:gen:pv:rv:${end}:anchor`;
+    page.cursor = `cursor:fixture:gen:pv:${end}:anchor`;
     for (const message of messages) this.chatMessage(message, undefined, undefined, !bounds?.storedOnly);
     this.resetPage("local", "claude/builder");
   }
@@ -525,7 +525,7 @@ export class MockHub {
     const page = this.pages.get("local/claude/builder")!;
     page.events.push(...events);
     const end = Number(page.events.at(-1)!.id.split(":")[0]) + 1;
-    page.cursor = `cursor:fixture:gen:pv:rv:${end}:anchor`;
+    page.cursor = `cursor:fixture:gen:pv:${end}:anchor`;
     for (const client of this.clients)
       if (client.watches.has("local/claude/builder"))
         this.emit(client, { t: "conv.events", m: "local", key: page.key, events, cursor: page.cursor });
@@ -1104,7 +1104,7 @@ export class MockHub {
           ...(p.startTime && q.t === "conv.before" ? { startTime: this.clock + (events[0]?.id === "5:0" ? 0 : 1) } : {}),
           fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
           ...((this.chatTailStart || this.pageRows) && q.t === "conv.before" && key === "claude/builder"
-            ? { cursor: `cursor:fixture:gen:pv:rv:${q.before.split(":").at(-1)}:anchor` }
+            ? { cursor: `cursor:fixture:gen:pv:${q.before.split(":").at(-1)}:anchor` }
             : {}),
           m: q.m,
           t: "conv.page",

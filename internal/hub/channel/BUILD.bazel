@@ -41,6 +41,5 @@ go_test(
         "//internal/hub/approvals",
         "//internal/hub/state",
         "//internal/hub/store",
-        "//internal/redact",
     ],
 )

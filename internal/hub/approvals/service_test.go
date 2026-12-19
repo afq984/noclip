@@ -529,6 +529,27 @@ func TestHookQuestionTypedAnswersRequireCapability(t *testing.T) {
 	}
 }
 
+// The receipt compares the typed answer with what the terminal reports, and
+// token-shaped text is compared as typed.
+func TestTypedAnswerExpectationKeepsTokenShapedText(t *testing.T) {
+	s, _, _, h, ready, _ := questionFixture(t, func(context.Context, agentwire.Relay) error { return nil })
+	questionSendRow(t, s)
+	ready(true)
+	token := "sk-" + strings.Repeat("a", 40)
+	decision := agentwire.Decision{InputSHA: h.open.InputSHA, Behavior: "allow", Answers: []agentwire.Answer{{Q: 0, Text: token}}}
+	if got, held := s.reserveDecision(t.Context(), h.ref, h.id, "phone", token, 1, decision); held != h {
+		t.Fatalf("typed answer did not reserve the hold: %+v", got)
+	}
+	if len(h.expected) != 1 {
+		t.Fatalf("expected answers: %v", h.expected)
+	}
+	for _, answer := range h.expected {
+		if answer != token {
+			t.Fatalf("expected answer %q, want %q", answer, token)
+		}
+	}
+}
+
 func TestDecisionOnClosedSocketRecoversWithLinkLostCause(t *testing.T) {
 	s, r, _, h, ready, _ := questionFixture(t, func(_ context.Context, relay agentwire.Relay) error {
 		if relay.Frame.Push != "decide" {

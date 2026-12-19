@@ -153,7 +153,7 @@ func validOwnerSlot(agent hub.Agent, slot *agentwire.LastText) bool {
 	return keyErr == nil && key.Agent == agent.Kind && key.Subagent == "" && posErr == nil
 }
 
-func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, rawBytes *int, slot *agentwire.LastText, links []filelink.Record, now int64, out *Sent) error {
+func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent, p ownerProcess, label, cid string, sha [32]byte, req Send, slot *agentwire.LastText, links []filelink.Record, now int64, out *Sent) error {
 	if agent.Kind == "agy" {
 		return refuse("chat_off")
 	}
@@ -174,10 +174,10 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 	req.Thread = thread
 	if req.Question == nil && req.AwaitsReply {
 		req.Question = &agentwire.ChatQuestion{Question: req.Body, State: "open", AllowText: true}
-		if err := c.normalizeWaitingChat(&req, rawBytes); err != nil {
+		if err := c.normalizeWaitingChat(&req); err != nil {
 			return err
 		}
-	} else if err := c.normalizeChat(&req, rawBytes); err != nil {
+	} else if err := c.normalizeChat(&req); err != nil {
 		return err
 	}
 	out.To, out.Owner = Owner, true
@@ -208,25 +208,21 @@ func (c *Channel) sendToOwner(ctx context.Context, db *sql.Conn, agent hub.Agent
 	return err
 }
 
-func (c *Channel) normalizeWaitingChat(req *Send, rawBytes *int) error {
+func (c *Channel) normalizeWaitingChat(req *Send) error {
 	question := req.Question
 	req.Question = nil
-	err := c.normalizeChat(req, rawBytes)
+	err := c.normalizeChat(req)
 	req.Question = question
 	question.Question = req.Body
 	return err
 }
 
-func (c *Channel) normalizeChat(req *Send, rawBytes *int) error {
-	n := len(req.Body)
-	if rawBytes != nil {
-		n = max(n, *rawBytes)
-	}
+func (c *Channel) normalizeChat(req *Send) error {
 	limit := c.limits.BodyBytes
 	if req.Question != nil {
 		limit = 2048
 	}
-	if n > limit {
+	if len(req.Body) > limit {
 		return refuse("too_large")
 	}
 	body, err := agentwire.Normalize(req.Body)
@@ -425,7 +421,7 @@ func (s *Service) ownerRequest(ctx context.Context, a hub.Agent, device string, 
 			}
 		}
 		req.Thread = thread
-		if err := c.normalizeChat(&req, nil); err != nil {
+		if err := c.normalizeChat(&req); err != nil {
 			return err
 		}
 		unread, err := unreadCount(ctx, db, p, now)

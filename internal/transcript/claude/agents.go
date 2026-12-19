@@ -15,7 +15,7 @@ type Meta struct {
 	Path    string `json:"-"`
 }
 
-func Agents(home, sid string, redactor t.Redactor) map[string]Meta {
+func Agents(home, sid string) map[string]Meta {
 	out := map[string]Meta{}
 	main, e := Find(home, sid)
 	if e != nil {
@@ -49,7 +49,6 @@ func Agents(home, sid string, redactor t.Redactor) map[string]Meta {
 		if e != nil {
 			continue
 		}
-		t.Redact(v, redactor)
 		call := v.Get("toolUseId").String()
 		if call == "" {
 			continue

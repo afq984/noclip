@@ -16,7 +16,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	inputsend "github.com/afq984/noclip/internal/input"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
 	"io"
@@ -60,7 +59,7 @@ func main() {
 		os.Exit(code)
 	}
 	signal.Ignore(syscall.SIGPIPE, syscall.SIGHUP)
-	debug := flag.Bool("debug", false, "enable unredacted debug methods")
+	debug := flag.Bool("debug", false, "enable debug methods")
 	stdio := flag.Bool("stdio", false, "serve newline JSON on stdin/stdout")
 	session := flag.String("herdr-session", "", "named herdr session")
 	socket := flag.String("herdr-socket", "", "explicit socket override")
@@ -212,7 +211,7 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			}
 		}
 		if version.Protocol != 0 && version.Protocol != proto.Version {
-			reply(nil, &proto.Error{Code: "incompatible_protocol", Message: "requires protocol 2"})
+			reply(nil, &proto.Error{Code: "incompatible_protocol", Message: fmt.Sprintf("requires protocol %d", proto.Version)})
 			return
 		}
 		if version.Protocols != nil {
@@ -223,7 +222,7 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 				}
 			}
 			if !ok {
-				reply(nil, &proto.Error{Code: "incompatible_protocol", Message: "requires protocol 2"})
+				reply(nil, &proto.Error{Code: "incompatible_protocol", Message: fmt.Sprintf("requires protocol %d", proto.Version)})
 				return
 			}
 		}
@@ -240,7 +239,7 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			status["error"] = e.Error()
 		}
 		launcher, _ := filepath.Abs(agentwire.Launcher())
-		reply(coordapi.Hello{AgentSock: 2, Launcher: launcher, AgentBoot: agentBoot(), BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, RV: redact.Version, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
+		reply(coordapi.Hello{AgentSock: 2, Launcher: launcher, AgentBoot: agentBoot(), BuildID: s.build, Protocol: proto.Version, Herdr: status, Parsers: map[string]string{"claude": claude.Version, "codex": codex.Version}, Profiles: coordapi.Profiles, Arch: runtime.GOOS + "/" + runtime.GOARCH}, nil)
 		return
 	case "screen.read":
 		var p coordapi.TerminalParams

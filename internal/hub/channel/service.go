@@ -497,7 +497,7 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 		if s.Headless {
 			process = ownerProcess{}
 		}
-		result, err := s.channel.sendWithLinks(ctx, agent, agents, data, event.ReqSHA, event.BodyBytes, event.SendSlot, event.FileLinks, process)
+		result, err := s.channel.sendWithLinks(ctx, agent, agents, data, event.ReqSHA, event.SendSlot, event.FileLinks, process)
 		if err == nil {
 			s.changedLocked()
 			log.Printf("channel send msg=%s thread=%s dup=%t", result.Msg, result.Thread, result.Dup)

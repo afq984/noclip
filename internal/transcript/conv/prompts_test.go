@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -73,7 +72,7 @@ func TestMetadataScanSkipsOversizedRows(t *testing.T) {
 	}
 }
 
-func TestPromptShasBeforeRedactionAndClipping(t *testing.T) {
+func TestPromptShasBeforeClipping(t *testing.T) {
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			text := "  café\n  second line\t秘密 sk-abcdefghijklmnopqrstuvwxyz"
@@ -97,7 +96,7 @@ func TestPromptShasBeforeRedactionAndClipping(t *testing.T) {
 			if e := os.WriteFile(path, rows, 0600); e != nil {
 				t.Fatal(e)
 			}
-			svc := Service{Key: key, Path: path, Redactor: redact.Rules{}, Parser: claude.Parse}
+			svc := Service{Key: key, Path: path, Parser: claude.Parse}
 			if agent == "codex" {
 				svc.Parser = codex.Parse
 			}
@@ -128,9 +127,9 @@ func TestSummary(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	data := `{"type":"user","timestamp":"2026-11-07T00:00:00Z","message":{"content":"password=abcdefghijk"}}` + "\n" + `{"type":"user","timestamp":"2026-11-07T00:00:01Z","message":{"content":"second"}}` + "\n"
 	os.WriteFile(path, []byte(data), 0600)
-	s := Service{Path: path, Key: "claude/" + sid, Redactor: redact.Rules{}}
+	s := Service{Path: path, Key: "claude/" + sid}
 	out, e := s.Summary(context.Background())
-	if e != nil || out.Prompts != 2 || out.FirstPrompt == "password=abcdefghijk" || out.LastTS != 1794009601000 {
+	if e != nil || out.Prompts != 2 || out.FirstPrompt != "password=abcdefghijk" || out.LastTS != 1794009601000 {
 		t.Fatal(out, e)
 	}
 }

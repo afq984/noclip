@@ -457,7 +457,7 @@ func (s *Server) putBlob(w http.ResponseWriter, r *http.Request, id string) {
 		fail(400, "bad_attachment")
 		return
 	}
-	file, err := c.FinishBlob(r.Context(), u, data, false)
+	file, err := c.FinishBlob(r.Context(), u, data)
 	if err != nil {
 		var e *agentwire.Refusal
 		if !errors.As(err, &e) {

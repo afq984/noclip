@@ -44,7 +44,6 @@ func (s Service) Fetch(handle string, offset, limit int, envelopes ...int) (Fetc
 		if err != nil {
 			return FetchReply{}, err
 		}
-		transcript.Redact(v, s.Redactor)
 		data, err := json.Marshal(v)
 		if err != nil {
 			return FetchReply{}, err

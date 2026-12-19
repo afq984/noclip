@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
@@ -18,7 +17,6 @@ type Stream struct {
 	Key string `json:"key"`
 	Gen string `json:"gen"`
 	PV  string `json:"pv"`
-	RV  string `json:"rv"`
 }
 type Liveness struct {
 	State  string `json:"state"`
@@ -72,7 +70,6 @@ type Service struct {
 	Subagent   bool
 	Parser     transcript.Parser
 	PV         string
-	Redactor   transcript.Redactor
 	Liveness   Liveness
 	AgentMap   func() map[string]AgentInfo
 	promptHash bool
@@ -80,16 +77,11 @@ type Service struct {
 	readBytes  func(int64) // optional test accounting, including snapshot/anchor reads
 }
 
-func (s Service) versions() (string, string) {
-	pv := s.PV
-	if pv == "" {
-		pv = claude.Version
+func (s Service) version() string {
+	if s.PV == "" {
+		return claude.Version
 	}
-	rv := redact.Version
-	if s.Redactor != nil {
-		rv = s.Redactor.Version()
-	}
-	return pv, rv
+	return s.PV
 }
 func (s Service) row(row jsonl.Row) []transcript.Event {
 	if row.TooLarge {
@@ -99,7 +91,6 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	if e != nil {
 		return nil
 	}
-	transcript.Redact(v, s.Redactor)
 	parse := s.Parser
 	if parse == nil {
 		parse = claude.Parse
@@ -107,18 +98,16 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent, PromptHash: s.promptHash})
 }
 func (s Service) base(r *jsonl.Reader) Reply {
-	pv, rv := s.versions()
 	live := s.Liveness
 	if live.State == "" {
 		live.State = "exited"
 	}
-	out := Reply{Stream: Stream{s.Key, r.Gen, pv, rv}, Liveness: live, Events: []transcript.Event{}, Start: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: r.Gen}}
+	out := Reply{Stream: Stream{s.Key, r.Gen, s.version()}, Liveness: live, Events: []transcript.Event{}, Start: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: r.Gen}}
 	return out
 }
 func (s Service) cursor(r *jsonl.Reader, off int64) transcript.Cursor {
-	pv, rv := s.versions()
 	a, _ := r.Anchor(off)
-	return transcript.Cursor{KeyH: transcript.KeyHash(s.Key), Gen: r.Gen, PV: pv, RV: rv, Off: off, Anchor: a}
+	return transcript.Cursor{KeyH: transcript.KeyHash(s.Key), Gen: r.Gen, PV: s.version(), Off: off, Anchor: a}
 }
 func (s Service) Tail(b Budget) (Reply, error) {
 	r, e := s.open()
@@ -241,12 +230,11 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	}
 	defer r.Close()
 	out := s.base(r)
-	pv, rv := s.versions()
 	reason := ""
 	switch {
 	case c.KeyH != transcript.KeyHash(s.Key):
 		reason = "foreign"
-	case c.PV != pv || c.RV != rv:
+	case c.Legacy || c.PV != s.version():
 		reason = "version"
 	case c.Gen != r.Gen && !(c.Gen == "" && c.Off == 0):
 		reason = "rewritten"
@@ -301,8 +289,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	return out, nil
 }
 func (s Service) Header() (Stream, error) {
-	pv, rv := s.versions()
-	out := Stream{Key: s.Key, PV: pv, RV: rv}
+	out := Stream{Key: s.Key, PV: s.version()}
 	if s.Path == "" {
 		return out, nil
 	}

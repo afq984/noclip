@@ -1,4 +1,4 @@
-// Package coordapi is the shared coordinator v2 wire contract.
+// Package coordapi is the shared coordinator wire contract.
 package coordapi
 
 import (
@@ -19,7 +19,6 @@ type Hello struct {
 	Protocol  int               `json:"protocol"`
 	Herdr     map[string]any    `json:"herdr"`
 	Parsers   map[string]string `json:"parsers"`
-	RV        string            `json:"rv"`
 	Profiles  string            `json:"profiles"`
 	Arch      string            `json:"arch"`
 }

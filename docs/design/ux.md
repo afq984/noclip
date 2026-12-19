@@ -753,7 +753,7 @@ stops counting. Reminders ignore presence. Snooze (1 h / 4 h) holds everything, 
 summary.
 
 **Wording.** Name = pane label, else session title, else folder basename. The body ends with the
-machine, is cut to 120 chars, and is already redacted on the machine (decisions).
+machine, is cut to 120 chars.
 
 | Event | Title | Body |
 |---|---|---|

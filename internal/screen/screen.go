@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/herdrsock"
-	"github.com/afq984/noclip/internal/redact"
 	"strings"
 	"time"
 )
@@ -104,7 +103,7 @@ func Convert(terminal, ansi string, p Profile, scrolled bool, status ...string) 
 	t := g.Text()
 	a := p.Analyze(g)
 	f := coordapi.CFrame{Terminal: terminal, Stable: a.Stable, Scrolled: scrolled, At: time.Now().UnixMilli(), Styles: []coordapi.Style{{}}, Lines: make([][]coordapi.Run, len(g)), RowHashes: make([]string, len(g)), Analysis: coordapi.Analysis{Input: coordapi.Input{Found: a.Input.Found, Empty: a.Input.Empty}}}
-	// Full and row hashes include styles, before masking. Hashing the canonical grid
+	// Full and row hashes include styles. Hashing the canonical grid
 	// observes color-only changes while different escape spellings remain equivalent.
 	raw, _ := json.Marshal(gWire(g))
 	f.Hash = Hash(string(raw))
@@ -113,54 +112,32 @@ func Convert(terminal, ansi string, p Profile, scrolled bool, status ...string) 
 		currentStatus = status[0]
 	}
 	a.Dialog = EffectiveDialog(currentStatus, a, f.Hash)
-	safe := maskRows(t)
 	ids := map[coordapi.Style]int{{}: 0}
 	for i, row := range g {
 		wire, _ := json.Marshal(gWire(Grid{row}))
 		f.RowHashes[i] = Hash(string(wire))[:16]
 		f.Lines[i] = []coordapi.Run{}
-		runes := []rune(safe[i])
-		for j, c := range row {
+		for _, c := range row {
 			id, ok := ids[c.style]
 			if !ok {
 				id = len(f.Styles)
 				ids[c.style] = id
 				f.Styles = append(f.Styles, c.style)
 			}
-			r := c.r
-			if j < len(runes) {
-				r = runes[j]
-			}
 			k := len(f.Lines[i]) - 1
 			if k >= 0 && f.Lines[i][k].Style == id {
-				f.Lines[i][k].Text += string(r)
+				f.Lines[i][k].Text += string(c.r)
 			} else {
-				f.Lines[i] = append(f.Lines[i], coordapi.Run{Text: string(r), Style: id})
+				f.Lines[i] = append(f.Lines[i], coordapi.Run{Text: string(c.r), Style: id})
 			}
 		}
 	}
 	if a.Dialog != nil {
 		f.DialogExact = a.Dialog.Exact
-		f.Analysis.Dialog = SafeDialog(a.Dialog)
-		// Only dialog labels are used from this masked, unstyled analysis.
-		masked := p.Analyze(Parse(strings.Join(safe, "\n"))).Dialog
-		if masked == nil || !a.Dialog.Parsed {
-			f.Analysis.Dialog = &Dialog{Parsed: false, Hash: a.Dialog.Hash, Exact: a.Dialog.Exact, Rows: a.Dialog.Rows}
+		if a.Dialog.Parsed {
+			f.Analysis.Dialog = copyDialog(a.Dialog)
 		} else {
-			out := f.Analysis.Dialog
-			out.Title = masked.Title
-			out.Subject = masked.Subject
-			out.Question = masked.Question
-			out.ApprovalMatch = masked.ApprovalMatch
-			labels := map[string]Option{}
-			for _, o := range masked.Options {
-				labels[o.N] = o
-			}
-			for i := range out.Options {
-				o := labels[out.Options[i].N]
-				out.Options[i].Label = o.Label
-				out.Options[i].Hint = o.Hint
-			}
+			f.Analysis.Dialog = &Dialog{Parsed: false, Hash: a.Dialog.Hash, Exact: a.Dialog.Exact, Rows: a.Dialog.Rows}
 		}
 	}
 	return Snapshot{Frame: f, Analysis: a, Text: t}
@@ -175,19 +152,10 @@ func gWire(g Grid) any {
 	}
 	return out
 }
-func SafeDialog(d *Dialog) *Dialog {
-	if d == nil {
-		return nil
-	}
+
+// copyDialog returns a copy that shares no option slice with d.
+func copyDialog(d *Dialog) *Dialog {
 	v := *d
-	v.Title = redact.Text(v.Title)
-	v.ApprovalMatch = nil // Only the redacted grid supplies matching content.
-	v.Subject = strings.Join(maskRows(Text(strings.Split(v.Subject, "\n"))), "\n")
-	v.Question = strings.Join(maskRows(Text(strings.Split(v.Question, "\n"))), "\n")
 	v.Options = append([]Option{}, d.Options...)
-	for i := range v.Options {
-		v.Options[i].Label = redact.Text(v.Options[i].Label)
-		v.Options[i].Hint = redact.Text(v.Options[i].Hint)
-	}
 	return &v
 }

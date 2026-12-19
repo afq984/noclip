@@ -1,11 +1,13 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -129,7 +131,7 @@ func TestOwnerChatOnRemoteMachine(t *testing.T) {
 	if err := s.SetChat(ctx, remote, "dev_test", true); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := c.send(ctx, remote, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "to the owner"}, nil, nil, nil, process)
+	sent, err := c.send(ctx, remote, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "to the owner"}, nil, nil, process)
 	if err != nil || !sent.Owner || sent.To != Owner {
 		t.Fatalf("remote agent send to owner: %+v, %v", sent, err)
 	}
@@ -181,11 +183,11 @@ func TestExplicitOwnerSendSlot(t *testing.T) {
 	}
 	req := Send{CID: hub.ID("", 16), To: Owner, Body: "fixture"}
 	first := agentwire.LastText{Key: key, Event: "123:0"}
-	sent, err := c.send(ctx, agent, agents, req, nil, nil, &first, process)
+	sent, err := c.send(ctx, agent, agents, req, nil, &first, process)
 	if err != nil {
 		t.Fatal(err)
 	}
-	duplicate, err := c.send(ctx, agent, agents, req, nil, nil, &agentwire.LastText{Key: key, Event: "999:0"}, process)
+	duplicate, err := c.send(ctx, agent, agents, req, nil, &agentwire.LastText{Key: key, Event: "999:0"}, process)
 	if err != nil || !duplicate.Dup || duplicate.Msg != sent.Msg {
 		t.Fatalf("duplicate: %+v, %v", duplicate, err)
 	}
@@ -194,7 +196,7 @@ func TestExplicitOwnerSendSlot(t *testing.T) {
 		t.Fatalf("slot window: %+v, %v", rows, err)
 	}
 	agent.Conv.Key = key
-	legacy, err := c.send(ctx, agent, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "legacy"}, nil, nil, nil, process)
+	legacy, err := c.send(ctx, agent, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "legacy"}, nil, nil, process)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +226,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := c.FinishBlob(ctx, upload, data, false)
+	file, err := c.FinishBlob(ctx, upload, data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +259,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err := c.store.DB.QueryRowContext(ctx, `SELECT body IS NULL FROM messages WHERE id=?`, ordinary.Msg).Scan(&wiped); err != nil || !wiped {
 		t.Fatalf("agent thread retention: wiped=%t, %v", wiped, err)
 	}
-	outbound, err := c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, nil, p)
+	outbound, err := c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Body: "retained unread"}, nil, nil, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +297,7 @@ func TestOwnerRetentionAndRebinding(t *testing.T) {
 	if err != nil || failed.Delivery.State != "failed" || failed.Delivery.Reason != "agent_restarted" || failed.Body == nil {
 		t.Fatalf("rebound process delivery: %+v, %v", failed.Delivery, err)
 	}
-	_, err = c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, nil, replacement)
+	_, err = c.send(ctx, builder, agents, Send{CID: hub.ID("", 16), To: Owner, Thread: sent.Thread, Body: "old thread"}, nil, nil, replacement)
 	checkCode(t, err, "chat_off")
 
 	deleted, err := c.Delete(ctx, sent.Msg, "")
@@ -550,19 +552,38 @@ func TestOwnerReplyWaitsForContinuedStopAndNewPromptClearsRead(t *testing.T) {
 	}
 }
 
-func TestFinishBlobRequiresCoordinatorRedactionForAgentText(t *testing.T) {
+func TestFinishBlobChecksAgentText(t *testing.T) {
 	c, _, _, builder, _ := fixture(t)
-	raw := []byte("BM supplied text")
-	u, err := c.BeginBlob(t.Context(), Principal(ref(builder)), agentwire.BlobPut{
-		Name: "fixture.log", Bytes: int64(len(raw)), SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
-	}, "")
+	raw := []byte("supplied text with sk-" + strings.Repeat("a", 40))
+	begin := func(name string, size int64, data []byte) Upload {
+		// An agent may hold two pending uploads; a failed finish leaves its row behind.
+		_, _ = c.store.DB.ExecContext(t.Context(), `DELETE FROM blobs WHERE state='pending'`)
+		u, err := c.BeginBlob(t.Context(), Principal(ref(builder)), agentwire.BlobPut{
+			Name: name, Bytes: size, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+		}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	_, err := c.FinishBlob(t.Context(), begin("fixture.log", int64(len(raw))+1, raw), raw)
+	checkCode(t, err, "bad_attachment")
+	_, err = c.FinishBlob(t.Context(), begin("fixture.log", int64(len(raw)), []byte("other")), raw)
+	checkCode(t, err, "bad_attachment")
+	binary := []byte("binary\x00data")
+	_, err = c.FinishBlob(t.Context(), begin("fixture.bin", int64(len(binary)), binary), binary)
+	checkCode(t, err, "bad_type")
+	file, err := c.FinishBlob(t.Context(), begin("fixture.log", int64(len(raw)), raw), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.FinishBlob(t.Context(), u, raw, false)
-	checkCode(t, err, "bad_type")
-	if _, err := c.FinishBlob(t.Context(), u, raw, true); err != nil {
+	stored, err := c.OpenBlob(file.Blob)
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer stored.Close()
+	if got, _ := io.ReadAll(stored); !bytes.Equal(got, raw) {
+		t.Fatalf("stored text changed: %q", got)
 	}
 }
 
@@ -663,7 +684,7 @@ func TestSocketUploadDoesNotWaitForServiceLock(t *testing.T) {
 	defer s.mu.Unlock()
 	finished := make(chan error, 1)
 	go func() {
-		_, err := s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.data", Params: part, RedactedBlob: true})
+		_, err := s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.data", Params: part})
 		finished <- err
 	}()
 	select {
@@ -674,6 +695,77 @@ func TestSocketUploadDoesNotWaitForServiceLock(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("upload completion waited for the service lock")
 	}
+}
+
+// Text arrives in chunks and is stored as sent. Wrong offsets, sizes and
+// digests fail, as does an attachment that is neither text nor a supported image.
+func TestSocketUploadChecksChunkedText(t *testing.T) {
+	c, _, _, builder, agents := fixture(t)
+	ctx := context.WithValue(t.Context(), uploadsKey{}, make(map[string]*socketUpload))
+	s := NewService(c, func() []hub.Agent { return agents }, false)
+	process := ownerProcess{boot: "boot", pid: 2, start: 3}
+	if err := c.bind(ctx, ref(builder), process, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.store.DB.ExecContext(ctx, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('dev_test','Test',x'01',x'02',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChat(ctx, builder, "dev_test", true); err != nil {
+		t.Fatal(err)
+	}
+	text := []byte(strings.Repeat("token sk-"+strings.Repeat("a", 40)+"\n", 2*agentwire.BlobChunk/50))
+	put := func(name string, size int64, digest []byte) string {
+		// An agent may hold two pending uploads; a refused chunk leaves its row behind.
+		_, _ = c.store.DB.ExecContext(ctx, `DELETE FROM blobs WHERE state='pending'`)
+		params, _ := json.Marshal(agentwire.BlobPut{Name: name, Bytes: size, SHA256: fmt.Sprintf("%x", sha256.Sum256(digest))})
+		start, err := s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.put", Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return start.(agentwire.BlobReady).Blob
+	}
+	data := func(id string, off int64, chunk []byte) (any, error) {
+		params, _ := json.Marshal(agentwire.BlobData{Blob: id, Off: off, Data: chunk})
+		return s.socketBlob(ctx, builder, process, agentwire.Event{Op: "blob.data", Params: params})
+	}
+	send := func(id string, body []byte) (any, error) {
+		var out any
+		var err error
+		for off := 0; off < len(body); off += agentwire.BlobChunk {
+			out, err = data(id, int64(off), body[off:min(off+agentwire.BlobChunk, len(body))])
+			if err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+
+	out, err := send(put("fixture.log", int64(len(text)), text), text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := out.(agentwire.File)
+	stored, err := c.OpenBlob(file.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stored.Close()
+	if got, _ := io.ReadAll(stored); !bytes.Equal(got, text) {
+		t.Fatal("stored text differs from the upload")
+	}
+
+	id := put("fixture.log", int64(len(text)), text)
+	if _, err := data(id, 1, text[:10]); err == nil {
+		t.Fatal("chunk at the wrong offset was accepted")
+	}
+	_, err = send(put("fixture.log", int64(len(text)), []byte("other")), text)
+	checkCode(t, err, "bad_attachment")
+	_, err = send(put("fixture.log", int64(len(text))-1, text), text)
+	checkCode(t, err, "bad_attachment")
+	binary := []byte("binary\x00data")
+	_, err = send(put("fixture.bin", int64(len(binary)), binary), binary)
+	checkCode(t, err, "bad_attachment")
 }
 
 func TestAgyChatUnavailable(t *testing.T) {

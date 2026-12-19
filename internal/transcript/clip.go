@@ -43,7 +43,7 @@ func lineTail(s string, n, cap int) string {
 	return s
 }
 
-// Trim is applied only after all mapping and redaction. The original row remains
+// Trim is applied only after all mapping. The original row remains
 // the sole source for fetch, so previews never mutate a previously emitted event.
 func Trim(events []Event, key, gen string) {
 	for i := range events {

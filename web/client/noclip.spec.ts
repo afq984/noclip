@@ -69,7 +69,7 @@ let timer;
 replies.on("line", line => {
   const { id, method } = JSON.parse(line);
   if (method === "hello") {
-    send({ id, result: { build_id: buildId, arch, protocol: 2, herdr: { running: true, protocol: 22 } } });
+    send({ id, result: { build_id: buildId, arch, protocol: 3, herdr: { running: true, protocol: 22 } } });
   } else if (method === "agents.watch") {
     const agent = { terminal: "t1", agent: "claude", label: "Regression agent", status: "idle", stateSeq: 1 };
     send({ stream: id, seq: 1, data: { type: "snapshot", agents: [agent] } });

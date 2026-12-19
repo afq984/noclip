@@ -5,23 +5,16 @@ import (
 	"testing"
 )
 
-type mask struct{}
-
-func (mask) Version() string { return "mask1" }
-func (mask) Redact(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, "SEC\n+RET", "***\n+***"), "SECRET", "******")
-}
-func TestOrderedDecodeRedaction(t *testing.T) {
-	v, e := Decode([]byte(`{"type":"SECRET","content":"SECRET","answers":{"z":"SECRET","a":"ok"},"arguments":"{\"command\":\"SECRET\"}","image":{"type":"image","source":{"data":"SECRET","other":"SECRET"}},"source":{"data":"SECRET"},"unified_diff":"+SEC\n+RET"}`))
+func TestOrderedDecodeKeepsTextAndOrder(t *testing.T) {
+	v, e := Decode([]byte(`{"type":"SECRET","content":"sk-` + strings.Repeat("a", 40) + `","answers":{"z":"SECRET","a":"ok"},"image":{"type":"image","source":{"data":"SECRET"}}}`))
 	if e != nil {
 		t.Fatal(e)
 	}
-	Redact(v, mask{})
-	if v.Get("type").String() != "SECRET" || v.Get("content").String() != "******" || v.Get("image", "source", "data").String() != "SECRET" || v.Get("image", "source", "other").String() != "******" || v.Get("source", "data").String() != "******" {
-		t.Fatal("walk failed")
+	if v.Get("content").String() != "sk-"+strings.Repeat("a", 40) || v.Get("image", "source", "data").String() != "SECRET" {
+		t.Fatal("text changed")
 	}
-	if v.Get("answers").Object[0].Key != "z" || strings.Contains(v.Get("arguments").String(), "SECRET") || strings.Contains(v.Get("unified_diff").String(), "SEC") {
-		t.Fatal("order or redaction")
+	if v.Get("answers").Object[0].Key != "z" || v.Get("answers").Object[1].Key != "a" {
+		t.Fatal("order")
 	}
 }
 func TestBadRows(t *testing.T) {

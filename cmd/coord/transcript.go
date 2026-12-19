@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 	"strings"
@@ -18,7 +17,6 @@ func (s *server) transcriptResolver() conv.Resolver {
 		return *s.transcripts
 	}
 	return conv.Resolver{
-		Redactor:     redact.Rules{},
 		PaneRead:     s.client.PaneRead,
 		ProcessStart: agentsock.ProcessStart,
 		ProcessInfo: func(ctx context.Context, pane string) ([]conv.Process, error) {
@@ -111,7 +109,7 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 			}
 			if p.Mode == "tail" {
 				header, _ := svc.Header()
-				c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV, RV: header.RV}
+				c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV}
 				return svc.Empty(c), nil
 			}
 			return nil, fmt.Errorf("transcript unavailable")

@@ -2,6 +2,7 @@ package agentsock
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -45,20 +46,35 @@ func TestAskDisplayProjection(t *testing.T) {
 	}
 }
 
-func TestWebFetchMasksUserinfoOnMalformedURLs(t *testing.T) {
-	for _, tc := range []struct{ raw, want string }{
-		{"https://user:secret@host/%ZZ", "https://‹redacted›@host/%ZZ"},
-		{"https://u%ZZ:p@host/ok", "https://‹redacted›@host/ok"},
-		{"https://user:p@ss@host/path", "https://‹redacted›@host/path"},
-		{"https://host/path@domain", "https://host/path@domain"},
+func TestWebFetchKeepsUserinfo(t *testing.T) {
+	token := "sk-" + strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		raw    string
+		target bool // whether url.Parse accepts the URL and yields a host target
+	}{
+		{"https://user:" + token + "@host/path", true},
+		{"https://" + token + "@host/?q=" + token, true},
+		{"https://user:secret@host/%ZZ", false},
+		{"https://u%ZZ:" + token + "@host/ok", false},
+		{"https://user:p@ss@host/path", true},
+		{"https://host/path@domain", true},
 	} {
 		open, input := askFixture(t, "claude", "WebFetch", map[string]string{"url": tc.raw})
 		var got string
-		if err := json.Unmarshal(input["url"], &got); err != nil || got != tc.want {
+		if err := json.Unmarshal(input["url"], &got); err != nil || got != tc.raw {
 			t.Fatalf("URL %q: %q %v", tc.raw, got, err)
 		}
-		if len(open.Targets) > 0 && open.Targets[0] != "host" {
-			t.Fatalf("host target: %+v", open.Targets)
+		if tc.target && (len(open.Targets) != 1 || open.Targets[0] != "host") {
+			t.Fatalf("URL %q: host target %+v", tc.raw, open.Targets)
 		}
+		if !tc.target && len(open.Targets) != 0 {
+			t.Fatalf("URL %q: target from a malformed URL %+v", tc.raw, open.Targets)
+		}
+	}
+	// Control characters are still escaped for display.
+	_, input := askFixture(t, "claude", "WebFetch", map[string]string{"url": "https://" + token + "@host/\x1b[31m"})
+	var got string
+	if err := json.Unmarshal(input["url"], &got); err != nil || strings.ContainsRune(got, 0x1b) || !strings.Contains(got, token+"@host/") {
+		t.Fatalf("control escape: %q %v", got, err)
 	}
 }

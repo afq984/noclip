@@ -75,7 +75,7 @@ func TestFollowerIdleMinuteAndGrowthReads(t *testing.T) {
 			data := strings.Repeat(row, size/len(row))
 			put(t, path, data)
 			var reads int64
-			s := Service{Path: path, Key: "claude/" + sid, Redactor: transcript.Identity{}, readBytes: func(n int64) { reads += n }}
+			s := Service{Path: path, Key: "claude/" + sid, readBytes: func(n int64) { reads += n }}
 			var prompts int
 			var f Follower
 			scan := func() {
@@ -210,8 +210,8 @@ func TestSummaryCacheMutations(t *testing.T) {
 	check()
 	put(t, path, row("rewrite")+row("grown"))
 	check()
-	// Parser/redaction versions must not reuse prior summaries.
-	s.Redactor = transcript.Identity{}
+	// A different parser version must not reuse prior summaries.
+	s.PV = "other-version"
 	check()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

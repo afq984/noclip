@@ -11,6 +11,7 @@ go_library(
         "//internal/hub",
         "//internal/hub/channel",
         "//internal/hub/state",
+        "//internal/proto",
         "//internal/transport",
     ],
 )
@@ -25,5 +26,6 @@ go_test(
         "//internal/hub/channel",
         "//internal/hub/hubtest",
         "//internal/hub/state",
+        "//internal/proto",
     ],
 )

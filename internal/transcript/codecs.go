@@ -131,29 +131,43 @@ func ParseHandle(s string) (Handle, error) {
 type Cursor struct {
 	KeyH   uint32
 	Gen    string
-	PV, RV string
+	PV     string
 	Off    int64
 	Anchor uint32
+	// Legacy marks a well-formed cursor in the older seven-field c2 form
+	// (c2:<keyh>:<gen>:<pv>:<rv>:<off>:<anchor>). It is accepted only so that a
+	// read or watch can answer with a fresh tail and a version reset.
+	Legacy bool
 }
 
 func (c Cursor) String() string {
-	return fmt.Sprintf("c2:%08x:%s:%s:%s:%d:%08x", c.KeyH, c.Gen, c.PV, c.RV, c.Off, c.Anchor)
+	return fmt.Sprintf("c3:%08x:%s:%s:%d:%08x", c.KeyH, c.Gen, c.PV, c.Off, c.Anchor)
 }
 func ParseCursor(s string) (Cursor, error) {
 	a := strings.Split(s, ":")
-	if len(a) != 7 || a[0] != "c2" || !genPattern.MatchString(a[2]) || a[3] == "" || a[4] == "" {
+	legacy := len(a) == 7 && a[0] == "c2" && a[4] != ""
+	if legacy {
+		// Drop the fifth field; the rest matches the current form.
+		a = append(a[:4:4], a[5:]...)
+	} else if len(a) != 6 || a[0] != "c3" {
+		return Cursor{}, fmt.Errorf("invalid cursor")
+	}
+	if !genPattern.MatchString(a[2]) || a[3] == "" {
 		return Cursor{}, fmt.Errorf("invalid cursor")
 	}
 	h, e := hash(a[1])
 	if e != nil {
 		return Cursor{}, e
 	}
-	o, e := number(a[5])
+	o, e := number(a[4])
 	if e != nil {
 		return Cursor{}, e
 	}
-	an, e := hash(a[6])
-	return Cursor{h, a[2], a[3], a[4], o, an}, e
+	an, e := hash(a[5])
+	if e != nil {
+		return Cursor{}, e
+	}
+	return Cursor{h, a[2], a[3], o, an, legacy}, nil
 }
 func (c Cursor) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
 func (c *Cursor) UnmarshalJSON(b []byte) error {

@@ -10,7 +10,6 @@ go_library(
         "//internal/coordapi",
         "//internal/herdrsock",
         "//internal/proto",
-        "//internal/redact",
         "//internal/screen",
         "//internal/screen/profile",
         "//internal/transcript",

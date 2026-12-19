@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/screen"
 	"github.com/afq984/noclip/internal/screen/profile"
 	"github.com/afq984/noclip/internal/transcript/conv"
+	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
 func TestClaudeFileApprovalMatchesResolvedPath(t *testing.T) {
@@ -165,6 +166,15 @@ func appendAskRows(t *testing.T, path string, rows ...string) {
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
 		t.Fatal(err, closeErr)
+	}
+}
+
+func TestClaudeAskResultsKeepTokenShapedAnswers(t *testing.T) {
+	token := "sk-" + strings.Repeat("a", 40)
+	data := fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"answered"}]},"toolUseResult":{"answers":{"Key?":%q}}}`, token)
+	results := claudeAskResults(jsonl.Row{Data: []byte(data)}, "s")
+	if len(results) != 1 || results[0].CallID != "c" || results[0].Answers["Key?"] != token {
+		t.Fatalf("results: %+v", results)
 	}
 }
 

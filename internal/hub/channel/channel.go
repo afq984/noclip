@@ -193,18 +193,18 @@ func linked(a, b hub.Agent) bool {
 }
 
 func (c *Channel) Send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send) (Sent, error) {
-	return c.send(ctx, sender, agents, req, nil, nil, nil)
+	return c.send(ctx, sender, agents, req, nil, nil)
 }
 
-func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int, slot *agentwire.LastText, processes ...ownerProcess) (Sent, error) {
+func (c *Channel) send(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, slot *agentwire.LastText, processes ...ownerProcess) (Sent, error) {
 	var process ownerProcess
 	if len(processes) > 0 {
 		process = processes[0]
 	}
-	return c.sendWithLinks(ctx, sender, agents, req, key, rawBytes, slot, nil, process)
+	return c.sendWithLinks(ctx, sender, agents, req, key, slot, nil, process)
 }
 
-func (c *Channel) sendWithLinks(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, rawBytes *int, slot *agentwire.LastText, links []filelink.Record, process ownerProcess) (Sent, error) {
+func (c *Channel) sendWithLinks(ctx context.Context, sender hub.Agent, agents []hub.Agent, req Send, key *[32]byte, slot *agentwire.LastText, links []filelink.Record, process ownerProcess) (Sent, error) {
 	var sent Sent
 	if len(req.CID) < 16 || len(req.CID) > 64 || (req.Thread != "" && req.ReplyTo != "") {
 		return sent, refuse("bad_request")
@@ -257,7 +257,7 @@ func (c *Channel) sendWithLinks(ctx context.Context, sender hub.Agent, agents []
 		}
 		req.Thread = thread
 		if to == Owner {
-			return c.sendToOwner(ctx, db, sender, process, ownerLabel(sender, agents), cid, sha, req, rawBytes, slot, links, now, &sent)
+			return c.sendToOwner(ctx, db, sender, process, ownerLabel(sender, agents), cid, sha, req, slot, links, now, &sent)
 		}
 		if len(req.Attachments) > 0 || req.Question != nil {
 			return refuse("bad_request")
@@ -291,11 +291,7 @@ func (c *Channel) sendWithLinks(ctx context.Context, sender hub.Agent, agents []
 		if count >= c.limits.Unread {
 			return refuse("queue_full")
 		}
-		size := len(req.Body)
-		if rawBytes != nil {
-			size = *rawBytes
-		}
-		if size > c.limits.BodyBytes {
+		if len(req.Body) > c.limits.BodyBytes {
 			return refuse("too_large")
 		}
 		req.Body, err = agentwire.Normalize(req.Body)

@@ -267,7 +267,6 @@ export interface Stream {
   key: string;
   gen: string;
   pv: string;
-  rv: string;
 }
 export interface Liveness {
   state: "live" | "pending" | "exited" | "missing" | "stale" | "none";

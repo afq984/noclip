@@ -86,7 +86,6 @@ func parse(raw []byte, parser t.Parser, key string) []t.Event {
 		row := sc.Bytes()
 		v, e := t.Decode(row)
 		must(e)
-		t.Redact(v, t.Identity{})
 		ev := parser(v, t.Context{Off: off})
 		// Capture full fields before clipping, and retain only referenced handles.
 		full := map[string]json.RawMessage{}
@@ -129,7 +128,7 @@ func page(key string, raw []byte, events []t.Event) map[string]any {
 	if len(anchor) > 64 {
 		anchor = anchor[len(anchor)-64:]
 	}
-	return map[string]any{"m": "local", "key": key, "stream": map[string]any{"key": key, "gen": gen, "pv": parserVersion(key), "rv": "identity1"}, "liveness": map[string]any{"state": "live"}, "events": events, "start": fmt.Sprintf("%08x:%s:0", t.KeyHash(key), gen), "cursor": t.Cursor{KeyH: t.KeyHash(key), Gen: gen, PV: parserVersion(key), RV: "identity1", Off: int64(len(raw)), Anchor: crc32.ChecksumIEEE(anchor)}.String(), "fromStart": true, "more": false}
+	return map[string]any{"m": "local", "key": key, "stream": map[string]any{"key": key, "gen": gen, "pv": parserVersion(key)}, "liveness": map[string]any{"state": "live"}, "events": events, "start": fmt.Sprintf("%08x:%s:0", t.KeyHash(key), gen), "cursor": t.Cursor{KeyH: t.KeyHash(key), Gen: gen, PV: parserVersion(key), Off: int64(len(raw)), Anchor: crc32.ChecksumIEEE(anchor)}.String(), "fromStart": true, "more": false}
 }
 func ask(id, kind, title string, options []map[string]any) map[string]any {
 	a := map[string]any{"id": id, "kind": kind, "parsed": true, "title": title, "subject": "go test ./auth/...", "question": title, "options": options, "footerKeys": []string{"Escape", "Tab"}, "openedAt": now - 180000, "asOf": now}

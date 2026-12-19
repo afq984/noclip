@@ -43,7 +43,7 @@ func TestLongConversationFrames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cursor := transcript.Cursor{KeyH: transcript.KeyHash(svc.Key), PV: header.PV, RV: header.RV}
+			cursor := transcript.Cursor{KeyH: transcript.KeyHash(svc.Key), PV: header.PV}
 			var pages []conv.Reply
 			for {
 				page, err := svc.Since(cursor, conv.Budget{})

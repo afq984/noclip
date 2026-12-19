@@ -1,4 +1,4 @@
-// Package input is the only v2 path that types bytes into a terminal.
+// Package input is the only path that types bytes into a terminal.
 package input
 
 import (

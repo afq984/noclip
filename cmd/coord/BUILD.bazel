@@ -27,7 +27,6 @@ go_library(
         "//internal/hub/blob",
         "//internal/input",
         "//internal/proto",
-        "//internal/redact",
         "//internal/screen",
         "//internal/screen/profile",
         "//internal/transcript",
@@ -79,6 +78,7 @@ go_test(
         "//internal/testherdr",
         "//internal/transcript",
         "//internal/transcript/conv",
+        "//internal/transcript/jsonl",
     ],
 )
 

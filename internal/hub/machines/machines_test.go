@@ -9,6 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/proto"
 	"log"
 	"os"
 	"path/filepath"
@@ -60,7 +61,7 @@ func TestDiscoveryReconnectAndFreshSnapshot(t *testing.T) {
 		connects.Add(1)
 		stream := hubtest.NewStream()
 		fake := &hubtest.Fake{Up: true, Handler: func(_ context.Context, m string, _ any, out any) error {
-			return hubtest.Put(out, map[string]any{"protocol": 2, "herdr": map[string]int{"protocol": 22}})
+			return hubtest.Put(out, map[string]any{"protocol": proto.Version, "herdr": map[string]int{"protocol": 22}})
 		}, WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil }}
 		mu.Lock()
 		streams = append(streams, stream)
@@ -120,7 +121,7 @@ func TestInvalidTerminalRejectsCoordinatorEvent(t *testing.T) {
 			stream.Push(event)
 			fake := &hubtest.Fake{
 				Handler: func(_ context.Context, _ string, _ any, out any) error {
-					return hubtest.Put(out, coordapi.Hello{Protocol: 2, Herdr: map[string]any{"protocol": 22}})
+					return hubtest.Put(out, coordapi.Hello{Protocol: proto.Version, Herdr: map[string]any{"protocol": 22}})
 				},
 				WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil },
 			}
@@ -185,7 +186,7 @@ func TestConfiguredProfilesMergeWithDiscovery(t *testing.T) {
 				stream := hubtest.NewStream()
 				fake := &hubtest.Fake{
 					Handler: func(_ context.Context, _ string, _ any, out any) error {
-						return hubtest.Put(out, coordapi.Hello{Protocol: 2, Herdr: map[string]any{"protocol": 22}})
+						return hubtest.Put(out, coordapi.Hello{Protocol: proto.Version, Herdr: map[string]any{"protocol": 22}})
 					},
 					WatchHandler: func(context.Context, string, any) (hub.Stream, error) { return stream, nil },
 				}
@@ -272,7 +273,7 @@ func TestAgentSocketStartsOnEveryCapableMachine(t *testing.T) {
 	}
 	connect := func(_ context.Context, p Profile) (Link, error) {
 		stream := hubtest.NewStream()
-		info := coordapi.Hello{Protocol: 2, AgentSock: 1, Herdr: map[string]any{"protocol": 22}}
+		info := coordapi.Hello{Protocol: proto.Version, AgentSock: 1, Herdr: map[string]any{"protocol": 22}}
 		if p.ID == "remote" {
 			info.AgentSock, info.Launcher = 2, "/agent-bin/noclip"
 		}
@@ -325,5 +326,83 @@ func TestAgentSocketCoordinatorHasOnlySocketOperations(t *testing.T) {
 		if _, ok := typ.MethodByName(name); !ok {
 			t.Fatal(name)
 		}
+	}
+}
+
+// A coordinator from before protocol 3 either refuses the hub's hello or
+// answers with protocol 2. Either way the machine is incompatible and is never
+// marked up, so no agent event or upload reaches it.
+func TestOlderCoordinatorIsIncompatibleBeforeUp(t *testing.T) {
+	older := map[string]func(out any) error{
+		"refuses hello": func(any) error {
+			return &proto.Error{Code: "incompatible_protocol", Message: "requires protocol 2"}
+		},
+		"answers protocol 2": func(out any) error {
+			return hubtest.Put(out, coordapi.Hello{Protocol: 2, Herdr: map[string]any{"protocol": 22}})
+		},
+	}
+	for name, hello := range older {
+		t.Run(name, func(t *testing.T) {
+			registry := state.New(hubtest.Store(t))
+			var watched atomic.Bool
+			// The manager calls hello on its own goroutine; the offers are
+			// checked here.
+			offers := make(chan any, 16)
+			manager := New(registry, func(context.Context) ([]Profile, error) { return nil, nil },
+				func(context.Context, Profile) (Link, error) {
+					stream := hubtest.NewStream()
+					fake := &hubtest.Fake{
+						Handler: func(_ context.Context, method string, params any, out any) error {
+							if method != "hello" {
+								t.Errorf("unexpected call %s", method)
+							}
+							select {
+							case offers <- params:
+							default:
+							}
+							return hello(out)
+						},
+						WatchHandler: func(context.Context, string, any) (hub.Stream, error) {
+							watched.Store(true)
+							return stream, nil
+						},
+					}
+					return fakeLink{fake, stream}, nil
+				})
+			if err := manager.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			defer manager.Close()
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				var got hub.Machine
+				for _, m := range registry.Machines() {
+					if m.M == "local" {
+						got = m
+					}
+				}
+				if got.State == "incompatible" {
+					if got.Error != "protocol mismatch" {
+						t.Fatal(got)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("machine state %+v", got)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if watched.Load() || registry.Ready("local") {
+				t.Fatal("an incompatible coordinator was marked up")
+			}
+			select {
+			case params := <-offers:
+				if offered := params.(map[string]any)["protocols"]; !reflect.DeepEqual(offered, []int{proto.Version}) {
+					t.Fatalf("hub offered %v", offered)
+				}
+			default:
+				t.Fatal("hub sent no hello")
+			}
+		})
 	}
 }

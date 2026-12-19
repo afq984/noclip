@@ -25,6 +25,16 @@ import (
 
 var ErrIncompatible = errors.New("incompatible coordinator platform or protocol")
 
+// IncompatibleHello wraps a coordinator's incompatible_protocol answer to
+// hello in ErrIncompatible and returns other errors unchanged.
+func IncompatibleHello(err error) error {
+	var api *proto.Error
+	if errors.As(err, &api) && api.Code == "incompatible_protocol" {
+		return fmt.Errorf("%w: %v", ErrIncompatible, err)
+	}
+	return err
+}
+
 var ErrDisconnected = errors.New("coordinator disconnected")
 var ErrSlowConsumer = errors.New("stream consumer exceeded 128 queued frames")
 
@@ -223,11 +233,11 @@ func Connect(ctx context.Context, cfg Config) (*Client, Bootstrap, error) {
 	go c.read(reader, outPipe)
 	// A hello barrier measures a usable channel and detects startup failure.
 	var hello coordapi.Hello
-	if err = c.Call(ctx, "hello", map[string]any{"protocols": []int{2}}, &hello); err != nil {
+	if err = c.Call(ctx, "hello", map[string]any{"protocols": []int{proto.Version}}, &hello); err != nil {
 		c.Close()
-		return nil, b, err
+		return nil, b, IncompatibleHello(err)
 	}
-	if hello.BuildID != b.Hash || hello.Protocol != 2 || (selectedArch != "" && hello.Arch != selectedArch) {
+	if hello.BuildID != b.Hash || hello.Protocol != proto.Version || (selectedArch != "" && hello.Arch != selectedArch) {
 		c.Close()
 		return nil, b, fmt.Errorf("%w: identity/protocol/architecture mismatch", ErrIncompatible)
 	}

@@ -6,7 +6,7 @@ test harness architecture, and known limitations that shape the implementation.
 
 Related design documents:
 - Hub↔client and hub↔coordinator protocols, send pipeline, auth, push: [api.md](api.md)
-- Transcript event model, mapping rules, cursors, redaction: [transcript-events.md](transcript-events.md)
+- Transcript event model, mapping rules, cursors: [transcript-events.md](transcript-events.md)
 - Phone/desktop UX and dialog confirmation behaviour: [ux.md](ux.md), [ui/design.md](ui/design.md)
 - Frontend DOM, mock transport, and input-emptiness contract: [frontend-contract.md](frontend-contract.md)
 - Agent message channel (hooks, attribution, wake): [channel.md](channel.md)
@@ -57,7 +57,7 @@ mutating terminal I/O goes through `input.send`; legacy v1 passthrough methods (
   Lifecycle subscriptions emit `event: pane_created` / `data.type: pane_created`, whereas status
   subscriptions emit `event: pane.agent_status_changed`. Status events omit sequence numbers, so
   each event triggers `agent.list` enrichment. A 10 s `pane.list` + `agent.list` reconciliation
-  catches missed events and re-subscribes when `pane.moved` changes a pane's ID. All coordinator v2
+  catches missed events and re-subscribes when `pane.moved` changes a pane's ID. All coordinator
   RPCs address the stable `terminal_id`, resolving `terminal_id → pane_id` via `agent.list` at the
   start of each operation.
 - **Scrolled panes.** `pane.read` with `source: "visible"` tracks the operator's scrollback
@@ -78,7 +78,7 @@ mutating terminal I/O goes through `input.send`; legacy v1 passthrough methods (
 
 The transport probes `uname -sm` (`Linux x86_64` or `Linux aarch64`), checks `~/.cache/noclip/coord-<sha>`,
 uploads atomically (`cat > tmp && chmod +x && mv`) on a cache miss, and execs the coordinator. The
-`hello` barrier checks `build_id`, `protocol == 2`, `arch`, and `herdr.protocol == 22`: a missing
+`hello` barrier checks `build_id`, `protocol == 3`, `arch`, and `herdr.protocol == 22`: a missing
 herdr server marks the machine `down`, whereas an unsupported architecture or wrong herdr protocol
 marks it `incompatible`. The coordinator ignores `SIGPIPE` and `SIGHUP`, and `transport.Close`
 closes stdin and waits up to 12 s before `SIGKILL` so an `input.send` past its first typed byte can
@@ -146,7 +146,7 @@ segment) or the hub's last sighting key (`exited`). `transcript.watch` re-runs p
 every 2 s and emits `moved` on `/clear`, resume, or a Codex rewind segment; the watch terminates so
 the caller opens the new stream key.
 
-## Transcript formats, quirks, and redaction
+## Transcript formats and quirks
 
 Full row-to-event mapping tables live in [transcript-events.md §1.4 and §2](transcript-events.md#2-mapping).
 The quirks below were verified against real logs and pinned CLIs and must stay intact across parser
@@ -166,7 +166,7 @@ updates.
 - **User string envelopes and paste unwrapping:** string `user` rows carry XML-like envelopes
   (`<system-reminder>`, `<local-command-caveat>`, `<command-name>`, `<local-command-stdout>`,
   `<task-notification>`) and `<pasted_content id="...">` wrappers. `PromptShas` unwraps pastes in
-  exact mode (preserving indentation, without redaction) so sent-prompt SHA checks match
+  exact mode (preserving indentation) so sent-prompt SHA checks match
   `coordapi.Normalize(text)`.
 - **Mid-turn prompts and sidechains:** human messages absorbed mid-turn appear as `attachment` rows
   with `attachment.type: "queued_command"`. `isSidechain: true` rows are dropped in main files and
@@ -194,18 +194,16 @@ updates.
   blocks to assistant text (no sender field in the event model); encrypted blocks and
   `inter_agent_communication_metadata` drop. `<environment_context>` user messages drop.
 
-### Framing, redaction, and drift detection
+### Framing and drift detection
 
 - **Byte-exact reader:** raw `\n` framing, byte offsets, `bufio.Reader` (never `bufio.Scanner`),
   `MaxRow` 64 MiB, JSON decoder nesting depth capped at 256. Trailing partial rows are never parsed
   in `tail`, `before`, or `since`. Rows exceeding `MaxRow` emit `notice{row-too-large}` and are
   skipped without halting `PromptShas`, `Scan`, or `Follower` scans.
-- **Redact before mapping:** `internal/redact` (ported from Collie, MIT) masks every non-exempt
-  string leaf (including object keys in `answers` and `changes`) once after ordered JSON decoding,
-  before classification, title cutting, diffing, or clipping. Masks preserve rune and line counts
-  and cross ANSI SGR boundaries without treating transcript newlines as soft wraps; wire byte
-  offsets and `More.Bytes` refer to the redacted UTF-8 text. `fetch` rounds mid-rune offsets forward
-  and errors if `limit` cannot fit the next rune.
+- **Text is not altered:** string leaves, including object keys in `answers` and `changes`, reach
+  classification, title cutting, diffing, and clipping as decoded. Wire byte offsets and
+  `More.Bytes` refer to the original UTF-8 text. `fetch` rounds mid-rune offsets forward and errors
+  if `limit` cannot fit the next rune.
 - **Format-drift test:** `bazel test //internal/transcript:drift_test --test_env=NOCLIP_DRIFT_TEST=1 --test_output=all`
   audits local transcripts read-only through the production parsers, printing only counts and
   type-shaped names (`^[A-Za-z0-9_.:-]{1,64}$`). `--test_env=DRIFT_STRICT=1` fails on unknown
@@ -217,7 +215,7 @@ Protocol shapes and refusal codes are defined in [api.md §2.5, §5.3–5.5](api
 and [ux.md §6](ux.md#6-dialog-buttons-ask). The behaviours below were verified against captured and
 live TUIs and dictate how `internal/screen` and `internal/input` stay safe.
 
-### ANSI snapshots, hashes, and wrapped-secret redaction
+### ANSI snapshots and hashes
 
 - **Snapshot parsing (`internal/screen/ansi.go`):** `pane.read` returns a screen snapshot, not a
   live PTY stream, so `screen.Parse` keeps only SGR escapes (16-color, 256-color, truecolor, bold,
@@ -225,14 +223,10 @@ live TUIs and dictate how `internal/screen` and `internal/input` stay safe.
   cursor-movement codes are never replayed. Trailing default-styled spaces are canonicalized while
   painted backgrounds are preserved.
 - **Hash scope:** full frame and per-row hashes include styles (detecting colour-only updates while
-  staying insensitive to SGR spelling); stable and dialog hashes cover unredacted text.
+  staying insensitive to SGR spelling); stable and dialog hashes cover the screen text.
 - **Volatile rows vs mode footer:** the stable hash blanks spinner/working rows and input-box rows,
   but **retains the mode/footer row**. Blanking the footer would let a `shift+tab` key press land
   after the footer changed modes (for example from plan mode into bypass permissions).
-- **Wrapped-secret redaction (`internal/screen/redact.go`):** joining only full-width rows misses
-  secrets wrapped inside indented dialogs (narrower than the widest row). After masking joined
-  max-width rows, any mask reaching a row's last non-blank cell propagates across the next row's
-  first non-space token after indentation without shifting display columns.
 
 ### Ghost suggestions, cursor rendering, and input emptiness
 
@@ -280,7 +274,7 @@ live TUIs and dictate how `internal/screen` and `internal/input` stay safe.
 | Approval widening | **Fail closed.** Only allowlisted one-shot labels (`yes`, `yes, proceed`, `yes, manually approve edits`, after stripping Codex `(y)`-style shortcut suffixes) map to `approve_once` (phone `approve`). Every other non-reject approval maps to `approve_always`. |
 | Claude question digits | Pressing an option digit in Claude `AskUserQuestion` selects **and advances immediately** (verified 2.1.299, 2.1.319, and 2.1.330). The coordinator sends the digit alone — never `digit + Enter`, which would answer step 2 or confirm Submit. |
 | Claude free-text traps | While the pointer sits on a free-text row (`Type something.` or plan feedback), Claude types digits as text, and desk text replaces the placeholder label. Fields are therefore located **by position** (above the ruled `Chat about this` separator, or the last option on plan/unseparated questions). Ordinary Ask sends refuse when `FieldFocused` is true or `ctrl+g to edit` is in the footer. `DialogReceipt` collapses editable rows/continuations and strips `ctrl+g to edit…` hints so editing a field never registers as answering; a blocked unparseable screen without a composer is never treated as delivery. |
-| Claude typed `AskUserQuestion` | Verified recipe (`internal/input/answer.go`, Collie ADR 0113): bind dialog id/hash/`blockSeq`; empty unmarked field → digit; filled or empty `✔`-marked field → single verified `Up`/`Down` arrows (≤ 12); clear exact seen desk text with `ctrl+u ctrl+k` proving deletion-only progress (≤ 26 rounds); paste once; verify exact reconstructed text + second fresh read before `Enter`. Every step requires two consecutive identical frames within 1.5 s (allowing partial paste prefixes to finish drawing). Pre-byte `answerVisible` refuses unreadable or grammar-like inputs (`answer_not_visible`: words > `cols - 10`, `[ ]`/`[✔]`, `N. `, `Enter to`, `Esc to`, `press enter`, `tab to add notes`, `ctrl+g`, `shift+tab`, `──` rules, double spaces, trailing `✔`, > 20 rows); redacted or clipped desk values refuse with `answer_field_busy`. |
+| Claude typed `AskUserQuestion` | Verified recipe (`internal/input/answer.go`, Collie ADR 0113): bind dialog id/hash/`blockSeq`; empty unmarked field → digit; filled or empty `✔`-marked field → single verified `Up`/`Down` arrows (≤ 12); clear exact seen desk text with `ctrl+u ctrl+k` proving deletion-only progress (≤ 26 rounds); paste once; verify exact reconstructed text + second fresh read before `Enter`. Every step requires two consecutive identical frames within 1.5 s (allowing partial paste prefixes to finish drawing). Pre-byte `answerVisible` refuses unreadable or grammar-like inputs (`answer_not_visible`: words > `cols - 10`, `[ ]`/`[✔]`, `N. `, `Enter to`, `Esc to`, `press enter`, `tab to add notes`, `ctrl+g`, `shift+tab`, `──` rules, double spaces, trailing `✔`, > 20 rows); clipped desk values refuse with `answer_field_busy`. |
 | Codex 0.167.0 approvals & questions | Exec (`Would you like to run the following command?`) and patch (`Would you like to make the following edits?`) approvals print digit or letter shortcuts (`(y)`, `(p)`, `(n)`, `(esc)`). `request_user_input` (reached via `/plan`, header `Question i/n (k unanswered)`, footer `tab to add notes \| enter to submit`) submits immediately on digits. Typed notes attach to `None of the above` (`Optionally, add details in notes (tab)`): `fillCodexAnswer` moves the highlight with arrows (never a digit), presses `Tab` to open the separate unnumbered `› ` notes editor (footer `tab or esc to clear notes \| enter to submit`), refuses pre-filled notes (`answer_field_busy`), bracket-pastes, verifies exact echo + fresh read, and sends `Enter`. |
 | Fallback dialogs & exact aims | Multi-select (`[ ]`/`[✔]`/`space to select`), preview-select, Claude plan feedback, permission amend notes, and unrecognised blocked layouts stay on Screen + Keys. Shared `screen.EffectiveDialog` ensures every blocked fallback exposes `dialogExact = Frame.Hash` so aimed key-pad presses work on fallback screens. |
 | Coordinator → phone mapping | Coordinator option fields (`isDefault`, roles `approve_once`/`reject`/`choose`, string palette indices, long style booleans) translate in the hub to phone wire fields (`def`, `approve`/`deny`/`answer`/`submit`, numeric palette indices, compact `b`/`d`/`i`/`u`/`r`/`s`), stripping `rowHashes`, `analysis`, and machine-only pointer flags. |
@@ -307,7 +301,7 @@ specifically to close failure modes observed in real or stress workloads:
 | Surface | Hard budget | Why it exists and how it is enforced |
 |---|---|---|
 | `conv.page` / `conv.events` | 64 KiB complete marshalled JSON | Soft turn-boundary limits overflowed (`too_large`) on single turns with 60–300 tool calls because per-event clipping did not bound event sums, full-session agent maps, JSON escaping (up to 6× per byte), or hub routing fields. The hub now passes its exact measured `EnvelopeBytes` (direct callers reserve 1 KiB); the coordinator measures the full marshalled reply (reserving worst-case `reset` overhead) before accepting each row. Bytes override prompt boundaries (pages may start mid-turn) while preserving 1-row progress. Agent maps include only calls referenced on that page (`type ≤ 80`, `desc ≤ 160` chars) and merge client-side. |
-| Single transcript row preview | 40 KiB (events + referenced agents) | Keeps previews deterministic across paging directions and leaves room for page metadata. Oversized rows shrink body previews `512 → 128 → 0` B and replace diff hunks with `More` handles; if row structure alone still exceeds 40 KiB, one `row-overflow` notice exposes the complete redacted JSON row via a `/row` handle. |
+| Single transcript row preview | 40 KiB (events + referenced agents) | Keeps previews deterministic across paging directions and leaves room for page metadata. Oversized rows shrink body previews `512 → 128 → 0` B and replace diff hunks with `More` handles; if row structure alone still exceeds 40 KiB, one `row-overflow` notice exposes the complete JSON row via a `/row` handle. |
 | `conv.text` (`transcript.fetch`) | 20 KiB complete marshalled JSON | Measures escaped JSON output after subtracting `EnvelopeBytes` (halving slice length until it fits). Oversized structured diffs fall back to paginated JSON text. |
 | `Ask` dialog payload | 3 KiB (with 128 B episode-metadata reserve) | A 200-char question cap silently cut a real 643-byte wrapped question mid-word without ellipsis, and unbounded option hints previously halved option labels to `""`. Questions and Subjects now start at 1,024 chars (Subject also ≤ 1,024 B); Title, Labels, and Hints start at 200 chars. Every cut ends with `…` (minimum 1 rune). Shrink order is **hints → Subject → Title → Question → labels**, and any cut option sets `Clipped: true` so typed sends refuse clearing partial desk text (`answer_field_busy`). |
 | Web Push plaintext / `ask` copy | 3,800 B plaintext / 2,048 B `ask` / 24-char `Topic` | RFC 8291 `aes128gcm` (`rs=4096`) leaves 3,993 B after header (86 B), tag (16 B), and delimiter (1 B). Apple rejects `Topic` > 32 chars or length ≡ 1 mod 4. `ask` fills in priority order and drops cleanly on overflow or HTTP 413. |
@@ -641,11 +635,9 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
   - `history_base` rewind chains emit `boundary{rewound}` without serving earlier retained segments;
     Codex child-thread stream discovery and inter-agent sender attribution are unimplemented.
   - Rollout schemas drift across minor versions and depend on running the drift test on upgrades.
-- **Screen, redaction, and input:**
+- **Screen and input:**
   - An operator typing directly at the terminal is outside the coordinator's `flock`, leaving a
     narrow race between the final pre-Enter screen read and the keystroke.
-  - Redaction matches structured secret patterns only (not arbitrary unshaped passwords or secrets
-    split across separate JSON leaves), and wrapped-secret propagation can mask one adjacent token.
   - Embedded Unicode 16 width tables do not perform full grapheme-cluster shaping.
   - Multi-root `CLAUDE_CONFIG_DIR` / `CODEX_HOME` discovery from `/proc/<pid>/environ` is not yet
     implemented.

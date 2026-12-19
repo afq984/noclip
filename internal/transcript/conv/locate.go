@@ -50,7 +50,6 @@ type Located struct {
 type Resolver struct {
 	Home, Proc   string
 	Panes        func(context.Context) ([]Pane, error)
-	Redactor     transcript.Redactor
 	ProcessInfo  func(context.Context, string) ([]Process, error)
 	ProcessStart func(int) uint64
 	PaneRead     func(context.Context, string, string, int) (string, error)
@@ -265,7 +264,7 @@ func (r Resolver) Open(ctx context.Context, req OpenRequest) Located {
 		if e != nil || k.Agent != "claude" || req.Parent.ToolUseID == "" || (req.Pane.Agent != "" && req.Pane.Agent != "claude") {
 			return stale("parent")
 		}
-		meta, ok := claude.Agents(home, k.Session, r.Redactor)[req.Parent.ToolUseID]
+		meta, ok := claude.Agents(home, k.Session)[req.Parent.ToolUseID]
 		if !ok {
 			return Located{Liveness: Liveness{State: "none"}}
 		}
@@ -305,7 +304,6 @@ func (r Resolver) Open(ctx context.Context, req OpenRequest) Located {
 func (r Resolver) Service(l Located) Service {
 	s := l.Service()
 	s.readBytes = r.readBytes
-	s.Redactor = r.Redactor
 	home, _ := r.roots()
 	if strings.HasPrefix(l.Key, "codex/") {
 		s.Root = filepath.Join(home, ".codex/sessions")
@@ -319,7 +317,7 @@ func (r Resolver) Service(l Located) Service {
 		if e == nil {
 			s.AgentMap = func() map[string]AgentInfo {
 				out := map[string]AgentInfo{}
-				for call, m := range claude.Agents(home, k.Session, r.Redactor) {
+				for call, m := range claude.Agents(home, k.Session) {
 					out[call] = AgentInfo{AgentID: m.AgentID, Type: m.Type, Desc: m.Desc}
 				}
 				return out

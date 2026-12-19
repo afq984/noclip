@@ -5,7 +5,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/filelink"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 type checkedSend struct {
@@ -25,10 +24,10 @@ func checkFileLinks(raw json.RawMessage) (*checkedSend, *agentwire.Refusal) {
 		return nil, agentwire.Refuse("bad_request")
 	}
 
-	// Redaction preserves code-point offsets. Project them into the normalized
-	// display body, then key records by their order in that body's Markdown.
-	masked := []rune(agentwire.Separators.Replace(redact.Text(req.Send.Body)))
-	display := filelink.Find(agentwire.AskDisplay(string(masked)))
+	// Project link offsets into the normalized display body, then key records by
+	// their order in that body's Markdown.
+	body := []rune(agentwire.Separators.Replace(req.Send.Body))
+	display := filelink.Find(agentwire.AskDisplay(string(body)))
 	cursor, displayStart, ordinal := 0, 0, 0
 	result := &checkedSend{cid: req.Send.CID, shape: agentwire.SendKey(req.Send), key: req.Key}
 	for index, link := range links {
@@ -39,13 +38,12 @@ func checkFileLinks(raw json.RawMessage) (*checkedSend, *agentwire.Refusal) {
 		if err != nil {
 			return nil, agentwire.BrokenLink(link.Target, req.CWD, path, err)
 		}
-		displayStart += len([]rune(agentwire.AskDisplay(string(masked[cursor:link.Start]))))
+		displayStart += len([]rune(agentwire.AskDisplay(string(body[cursor:link.Start]))))
 		cursor = link.Start
 		for ordinal < len(display) && display[ordinal].Start < displayStart {
 			ordinal++
 		}
-		if ordinal < len(display) && display[ordinal].Start == displayStart && display[ordinal].Target == link.Target &&
-			redact.Text(path) == path && redact.Text(position.Heading) == position.Heading {
+		if ordinal < len(display) && display[ordinal].Start == displayStart && display[ordinal].Target == link.Target {
 			result.links = append(result.links, filelink.Record{
 				Occurrence: ordinal, Digest: display[ordinal].Digest(), Path: path, Position: position,
 			})

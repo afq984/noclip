@@ -130,11 +130,10 @@ CREATE INDEX deliveries_unread ON deliveries(recipient, state, msg) WHERE state 
   inline Bash output. It returned an intact 16 KiB single-line fixture and closing
   marker in §8.1. Quoted multi-line frames can exceed the inline limit, at which
   point Claude saves the full tool output to a file and returns a preview and path.
-  Body size is checked before redaction. Migration 0004 adds indexes and a delivery expiry column
+  Migration 0004 adds indexes and a delivery expiry column
   for bounded expiry and lease sweeps.
 - **Body validation.** Valid UTF-8. C0 other than `\t` and `\n`, DEL, and C1 other than U+0085 get
-  `bad_body`; `\r\n`, `\r`, U+0085, U+2028 and U+2029 become `\n`. Bodies pass through
-  `internal/redact` in the sending coordinator, as transcripts do.
+  `bad_body`; `\r\n`, `\r`, U+0085, U+2028 and U+2029 become `\n`. Bodies are shown as sent.
 
 ## 3. Attribution
 
@@ -255,7 +254,7 @@ caller to be a recipient of MSG and addresses MSG's sender.
 `Msg = {msg, thread, seq, from:"agent:local/t7", fromLabel, replyTo?, autoReply:bool, createdAt,
 body}`.
 
-### 5.2 Hub ↔ coordinator (protocol v2, additive; `hello` advertises `agentsock:1`)
+### 5.2 Hub ↔ coordinator (protocol 3; `hello` advertises `agentsock:1`)
 
 | Method | Direction | Contents |
 |---|---|---|

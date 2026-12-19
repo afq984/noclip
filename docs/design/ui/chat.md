@@ -398,7 +398,7 @@ For the engineering design. Names may change. The shapes extend `web/shared/prot
 - `msg`, `thread`, `seq`, `dir: "in" | "out"` (relative to the owner).
 - `peer: { addr, label }`: the agent.
 - `createdAt`.
-- `body`: markdown, ≤ 16 KiB, already redacted on the machine.
+- `body`: markdown, ≤ 16 KiB.
 - `attachments: Attachment[]`.
 - `replyTo?`, `awaitsReply`, `autoReply`.
 - `question?: ChatQuestion`.

@@ -17,7 +17,6 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/coordapi",
-        "//internal/redact",
         "//internal/screen",
         "//internal/transcript",
         "//internal/transcript/claude",
@@ -34,17 +33,16 @@ go_test(
         "fetch_test.go",
         "follow_test.go",
         "locate_test.go",
+        "passthrough_test.go",
         "prompts_test.go",
         "properties_test.go",
         "read_test.go",
-        "redact_test.go",
         "watch_test.go",
     ],
     data = ["//internal/transcript:testdata"],  # keep
     embed = [":conv"],
     deps = [
         "//internal/coordapi",
-        "//internal/redact",
         "//internal/testtranscript",
         "//internal/transcript",
         "//internal/transcript/claude",

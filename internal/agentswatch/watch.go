@@ -10,7 +10,6 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/screen"
 	"github.com/afq984/noclip/internal/screen/profile"
 	"github.com/afq984/noclip/internal/transcript"
@@ -158,7 +157,7 @@ func (s Service) Watch(ctx context.Context, send func(any) error) error {
 			if cwd == "" {
 				cwd = a.CWD
 			}
-			old.agent = coordapi.CAgent{Process: old.agent.Process, AgentName: redact.Text(a.Name), PaneLabel: redact.Text(p.Label), Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: redact.Text(title), Label: redact.Text(label), CWD: redact.Text(cwd), Conv: old.agent.Conv, AgyMode: old.agent.AgyMode, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
+			old.agent = coordapi.CAgent{Process: old.agent.Process, AgentName: a.Name, PaneLabel: p.Label, Terminal: a.Terminal, Pane: a.Pane, Agent: a.Agent, Status: a.Status, StateSeq: a.StateSeq, CompletionSeq: a.CompletionSeq, Ready: a.Ready, Scrolled: p.Scroll.Offset > 0, Title: title, Label: label, CWD: cwd, Conv: old.agent.Conv, AgyMode: old.agent.AgyMode, CodexMode: old.agent.CodexMode, Line2: old.agent.Line2, Dialog: old.agent.Dialog}
 			if changed {
 				s.discover(ctx, old)
 				s.metadata(ctx, old)
@@ -340,7 +339,7 @@ func (s Service) metadata(ctx context.Context, v *tracked) {
 	}
 	v.agent.Line2 = nil
 	if line != "" {
-		v.agent.Line2 = &coordapi.Line2{Text: transcript.Chars(redact.Text(line), 120), Src: src}
+		v.agent.Line2 = &coordapi.Line2{Text: transcript.Chars(line, 120), Src: src}
 	}
 }
 func (s Service) readDialog(ctx context.Context, v *tracked, retry bool) {

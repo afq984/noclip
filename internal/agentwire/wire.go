@@ -205,11 +205,9 @@ type Event struct {
 	Conn      uint64            `json:"conn"`
 	Who       Attribution       `json:"who,omitempty"`
 	Request
-	BodyBytes    *int      `json:"bodyBytes,omitempty"`
-	ReqSHA       *[32]byte `json:"reqSha,omitempty"`
-	RedactedBlob bool      `json:"redactedBlob,omitempty"`
-	SendSlot     *LastText `json:"sendSlot,omitempty"`
-	ReadSlot     *LastText `json:"readSlot,omitempty"`
+	ReqSHA   *[32]byte `json:"reqSha,omitempty"`
+	SendSlot *LastText `json:"sendSlot,omitempty"`
+	ReadSlot *LastText `json:"readSlot,omitempty"`
 }
 
 type Relay struct {

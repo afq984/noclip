@@ -23,7 +23,7 @@ func TestCoordinatorProjections(t *testing.T) {
 	if _, ok := opts[0]["pointer"]; ok {
 		t.Fatal("pointer leaked")
 	}
-	f := FrameFromCoordinator(coordapi.CFrame{Styles: []coordapi.Style{{}, {FG: "2", BG: "#aabbcc", Bold: true, Underline: true}}, Lines: [][]coordapi.Run{{{Text: "redacted", Style: 1}}}, Analysis: coordapi.Analysis{Input: coordapi.Input{Found: true}}})
+	f := FrameFromCoordinator(coordapi.CFrame{Styles: []coordapi.Style{{}, {FG: "2", BG: "#aabbcc", Bold: true, Underline: true}}, Lines: [][]coordapi.Run{{{Text: "shown", Style: 1}}}, Analysis: coordapi.Analysis{Input: coordapi.Input{Found: true}}})
 	var styles []map[string]any
 	if e := json.Unmarshal(f.Styles, &styles); e != nil {
 		t.Fatal(e)

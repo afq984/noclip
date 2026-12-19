@@ -410,7 +410,7 @@ every tool call.
    turn_id?, cwd, permission_mode, tool_name, tool_input, inputSha}`. Above 192 KiB of input it sends
    `tool_input:{"clipped":true}` and the hub answers observe.
 2. The coordinator clears the connection's read deadline (as for `wait`), recomputes the sha,
-   redacts, builds `ExactInput` (§5.6) and forwards `{event, session_id, turn_id, tool, input,
+   builds `ExactInput` (§5.6) and forwards `{event, session_id, turn_id, tool, input,
    questions?, inputSha, callId?}`. Raw input never leaves the machine.
 3. The hub answers `{mode:"observe"}` (the hook gives no decision now) or `{mode:"hold", ask}` sent
    as `agentsock.reply{…, hold:true}`. With `hold`, the coordinator keeps the connection without a
@@ -498,8 +498,8 @@ Screen-read Asks keep today's numeric `n`.
   candidate. (On Claude's screen, "2" is "Yes, and don't ask again", `approve_always`.)
 - **Deny with a reason** exists only on held Asks: chat.md B2's reason field isn't shown in observe,
   where No is followed by today's composer focus.
-- **Picks are indexes, not labels** (unlike chat.md §3): shown labels are redacted, and only the hook
-  can map an index back to the raw label.
+- **Picks are indexes, not labels** (unlike chat.md §3): the hook maps each index back to its
+  label.
 - **Decide** (api §2.6 step 3): `aim.inputSha ≠ ask.inputSha` → `refused/dialog_changed`; a spent Ask →
   `refused/dialog_gone{by}`, so a second device loses (api §7.4); a released hold → `dialog_changed`
   with the screen Ask; `reason` on an observe Ask → `refused/not_supported`.
@@ -516,7 +516,7 @@ Screen-read Asks keep today's numeric `n`.
 ### 5.5 Questions
 
 `questions[]` come from `tool_input` (`header`, `question`, `multiSelect`, `options[{label,
-description, preview}]`) [m question], redacted; previews (≤ 8 KiB each) travel only in
+description, preview}]`) [m question]; previews (≤ 8 KiB each) travel only in
 `ask.detail`. Each answer value is the picks' raw labels joined with ", " (measured as a
 multi-select string), then any typed text, after ", " when there are picks [m question]. At the hook
 timeout (3600 s) the card falls back (B4). **Why `updatedInput`, not keys:** the key path can't
@@ -639,7 +639,7 @@ noclip msg ask [--option LABEL [--hint TEXT]]... [--multi] [--wait] [--timeout D
 
 - **`chat_switch` is checked on every path whose recipient is the owner:** `send`, `reply` (v1
   allows thread members to reply without a link check), `ask`, and `--thread`.
-- Bodies and text attachments are redacted on the sending coordinator, as in v1.
+- Bodies and text attachments are forwarded as sent.
 - **`Agent.chatQuestion?: {msg, text (≤ 200), at}`** counts as Needs you (except for managed agents).
   It is separate from `Agent.ask`, unlike chat.md's `ask.source = "chat"`, because a terminal dialog
   and a chat question can be open together (chat.md A4).
@@ -784,7 +784,7 @@ finds every other message's slot in the transcript (§6.7). `Agent` gains `chatP
 | Owner → agent | the `noclip msg inbox`, `show` or `wait` call when paired, otherwise the transcript's complete end at read time; several per slot, in order | its result or the owner-thread record |
 | Reply | the turn's final assistant `text`, when the turn read owner messages without answering them | the hub's auto-reply record (below) |
 
-**Parser tags** (pure per row, te D3; the ids come from the full redacted text before clipping):
+**Parser tags** (pure per row, te D3; the ids come from the full text before clipping):
 - **Call:** the command is tokenized (quotes, pipes, `&&`, `||` and `;`; no expansion). If any simple
   command has argv0 `noclip`, `hub`, or a path ending `/noclip` or `/hub`, followed by `msg <op>`, the
   parser sets `ToolCall.channel = {op, to?, owner}`. `owner` is true for `--to owner` and for `ask`.
@@ -908,10 +908,11 @@ list drops `image/heic`.
   `blob.data{blob, off, data:<base64>}` frames follow in order, each under 256 KiB.
 - Refused `chat_off` unless chat is on for the caller. An agent may have at most 2 pending blobs and
   20 MiB pending.
-- The coordinator checks the CLI's sha against the raw bytes. It buffers a text blob (at most 1 MiB),
-  redacts it whole, and forwards it with the **redacted** size and sha.
+- The coordinator checks the CLI's sha against the bytes it received and forwards each chunk. The
+  hub checks the declared size and sha again when the last chunk arrives, and sniffs the type from
+  the first chunk. A text blob is at most 1 MiB, an image at most 10 MiB.
 - `send` and `reply` accept only ready, unattached blobs whose `uploader` is the caller.
-- Images aren't redacted, and the context says that attachments go to the owner's devices.
+- The context says that attachments go to the owner's devices.
 
 **Processing: metadata is stripped at the container level, without re-encoding,** for all four
 formats (`internal/hub/blob`, standard library only).
@@ -1174,7 +1175,7 @@ Each records pass, fail or partial and its evidence in [integrations.md](integra
 
 **Files:**
 - new: `internal/agentcli/approve.go`, `internal/agentwire/ask.go`, `internal/agentsock/ask.go`
-  (redaction, sha, `ExactInput`, the patch parse) and
+  (sha, `ExactInput`, the patch parse) and
   `internal/hub/approvals/` (holds, states, release, the admin command);
 - changed: `internal/hub/state/state.go` (merge, no close while a hook Ask is open, the status
   override), `internal/hub/sendq/sendq.go` (semantic mapping, the hook route, `sends.text`),

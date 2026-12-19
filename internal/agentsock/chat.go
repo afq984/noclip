@@ -8,7 +8,6 @@ import (
 	"hash"
 
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 func supportedImage(data []byte) bool {
@@ -23,7 +22,6 @@ type upload struct {
 	raw   hash.Hash
 	off   int64
 	image bool
-	data  []byte
 }
 
 func (s *Server) chatUpload(conn *peerConn, event *agentwire.Event) (bool, *agentwire.Refusal) {
@@ -35,8 +33,6 @@ func (s *Server) chatUpload(conn *peerConn, event *agentwire.Event) (bool, *agen
 		if json.Unmarshal(event.Params, &req) != nil || req.Bytes < 0 {
 			return false, agentwire.Refuse("bad_request")
 		}
-		req.Name = redact.Text(req.Name)
-		event.Params, _ = json.Marshal(req)
 		conn.beginUpload = &req
 		return true, nil
 	case "blob.data":
@@ -58,22 +54,13 @@ func (s *Server) chatUpload(conn *peerConn, event *agentwire.Event) (bool, *agen
 		}
 		_, _ = u.raw.Write(part.Data)
 		u.off += int64(len(part.Data))
-		if !u.image {
-			u.data = append(u.data, part.Data...)
-		}
 		if u.off != u.req.Bytes {
-			return u.image, nil
+			return true, nil
 		}
 		delete(conn.uploads, part.Blob)
 		sha, err := hex.DecodeString(u.req.SHA256)
 		if err != nil || !bytes.Equal(u.raw.Sum(nil), sha) {
 			return false, agentwire.Refuse("bad_attachment")
-		}
-		if !u.image {
-			part.Data = []byte(redact.Text(string(u.data)))
-			part.Off = 0
-			event.RedactedBlob = true
-			event.Params, _ = json.Marshal(part)
 		}
 		return true, nil
 	}

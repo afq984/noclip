@@ -4,7 +4,6 @@ go_library(
     name = "screen",
     srcs = [
         "ansi.go",
-        "redact.go",
         "screen.go",
         "width.go",
     ],
@@ -20,7 +19,6 @@ go_library(
     deps = [
         "//internal/coordapi",
         "//internal/herdrsock",
-        "//internal/redact",
     ],
 )
 
@@ -33,6 +31,8 @@ go_test(
     data = ["//testdata/collie:screens"],  # keep
     deps = [
         ":screen",
+        "//internal/agentwire",
+        "//internal/coordapi",
         "//internal/herdrsock",
         "//internal/screen/profile",
     ],

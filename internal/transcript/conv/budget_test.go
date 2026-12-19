@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/testtranscript"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
@@ -125,7 +124,7 @@ func TestHardPageBudgets(t *testing.T) {
 				}
 			}
 			same(t, backwards, want)
-			c := transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: s.PV, RV: redact.Version}
+			c := transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: s.PV}
 			forwards := []transcript.Event{}
 			for n := 0; ; n++ {
 				if n > 1000 {

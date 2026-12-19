@@ -1,6 +1,6 @@
 // Package hub defines the phone-facing model and coordinator connection interfaces.
 // Coordinator wire types live exclusively in internal/coordapi; these views add
-// hub identity/episodes and project redacted coordinator values for the phone.
+// hub identity/episodes and project coordinator values for the phone.
 package hub
 
 import (

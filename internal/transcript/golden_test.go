@@ -52,7 +52,6 @@ func TestGoldensAndSuffixP2(test *testing.T) {
 					if e != nil {
 						test.Fatal(e)
 					}
-					t.Redact(v, nil)
 					parseRow := claude.Parse
 					if strings.Contains(path, "/codex/") {
 						parseRow = codex.Parse

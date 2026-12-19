@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/transport"
 	"io"
 	"log"
@@ -183,11 +184,12 @@ func (m *Manager) run(ctx context.Context, p Profile) {
 		incompatible := errors.Is(e, transport.ErrIncompatible)
 		var hello coordapi.Hello
 		if e == nil {
-			e = c.Call(ctx, "hello", map[string]any{"protocols": []int{2}}, &hello)
+			e = transport.IncompatibleHello(c.Call(ctx, "hello", map[string]any{"protocols": []int{proto.Version}}, &hello))
+			incompatible = errors.Is(e, transport.ErrIncompatible)
 			if e == nil {
 				if running, ok := hello.Herdr["running"].(bool); ok && !running {
 					e = errors.New("herdr unavailable")
-				} else if hello.Protocol != 2 || hello.Herdr["protocol"] != float64(22) {
+				} else if hello.Protocol != proto.Version || hello.Herdr["protocol"] != float64(22) {
 					incompatible = true
 					e = errors.New("incompatible coordinator or herdr protocol")
 				}
@@ -354,7 +356,8 @@ func (c transportLink) Watch(ctx context.Context, method string, params any) (hu
 	return transportStream{s}, nil
 }
 
-// Connector boots the architecture-matched coordinator and negotiates v2.
+// Connector boots the architecture-matched coordinator and negotiates the
+// coordinator protocol.
 func Connector(base transport.Config) ConnectFunc {
 	return func(ctx context.Context, p Profile) (Link, error) {
 		cfg := base

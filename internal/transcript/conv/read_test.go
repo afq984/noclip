@@ -3,7 +3,6 @@ package conv
 import (
 	"encoding/json"
 	"flag"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
@@ -32,7 +31,7 @@ func TestBasicProperties(t *testing.T) {
 	}
 	rng := rand.New(rand.NewSource(1))
 	var events []transcript.Event
-	c := transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: claude.Version, RV: redact.Version}
+	c := transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: claude.Version}
 	for {
 		page, e := s.Since(c, Budget{Bytes: 1 + rng.Intn(50)})
 		if e != nil {
@@ -82,9 +81,15 @@ func TestBasicProperties(t *testing.T) {
 }
 func TestMissingSince(t *testing.T) {
 	s := Service{Path: filepath.Join(t.TempDir(), "missing"), Key: "claude/test"}
-	c := transcript.Cursor{Off: 123}
+	c := transcript.Cursor{KeyH: transcript.KeyHash(s.Key), Off: 123}
 	out, e := s.Since(c, Budget{})
-	if e != nil || out.Cursor != c {
+	if e != nil || out.Cursor != c || out.Reset != nil {
+		t.Fatal(out, e)
+	}
+	// A cursor for another key resets to this stream, as with a file.
+	c.KeyH++
+	out, e = s.Since(c, Budget{})
+	if e != nil || out.Reset == nil || out.Reset.Reason != "foreign" || out.Cursor.KeyH != transcript.KeyHash(s.Key) || out.Cursor.Off != 0 {
 		t.Fatal(out, e)
 	}
 }

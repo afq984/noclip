@@ -23,6 +23,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/webpush"
+	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/transport"
 	"net"
 	"net/http"
@@ -564,7 +565,7 @@ func run() error {
 			}
 			info := map[string]any{
 				"chat": stats, "headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
-				"coordinatorIntegration": "v2 negotiated; amd64/arm64 selected on target",
+				"coordinatorIntegration": fmt.Sprintf("requires coordinator protocol %d; amd64/arm64 selected on target", proto.Version),
 			}
 			if web != nil {
 				info["hubId"] = web.auth.Info().HubID

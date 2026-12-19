@@ -12,12 +12,19 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
-func TestCleanNamePreservesExtensionAfterRedaction(t *testing.T) {
-	name := CleanName("sk-p" + strings.Repeat("•", 48) + ".html")
+func TestCleanNamePreservesExtensionOfLongNames(t *testing.T) {
+	name := CleanName("sk-p" + strings.Repeat("a", 200) + ".html")
 	if len(name) > 120 || !strings.HasSuffix(name, ".html") {
 		t.Fatalf("cleaned filename %q", name)
+	}
+	// "•" is three bytes, and the 115-byte cut falls inside the 38th one, so
+	// the name keeps 37 of them and stays valid UTF-8.
+	multibyte := CleanName("sk-" + strings.Repeat("•", 48) + ".html")
+	if !utf8.ValidString(multibyte) || multibyte != "sk-"+strings.Repeat("•", 37)+".html" {
+		t.Fatalf("cleaned multibyte filename %q", multibyte)
 	}
 	if media, _ := Sniff(name, []byte("<html><body>Fixture</body></html>")); media != "text/plain" {
 		t.Fatalf("sniffed as %q", media)

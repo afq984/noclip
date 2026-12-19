@@ -10,7 +10,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/redact"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -60,7 +59,7 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 			if e.Call != nil {
 				switch req.ToolName {
 				case "Bash":
-					if e.Call.Name == "exec_command" && e.Call.Command != nil && e.Call.Command.Text == redact.Text(raw.Command) {
+					if e.Call.Name == "exec_command" && e.Call.Command != nil && e.Call.Command.Text == raw.Command {
 						call = e.Call.CallID
 					}
 				case "apply_patch":
@@ -196,7 +195,7 @@ func (w *claudeAskWatcher) scan(ctx context.Context, svc conv.Service, request a
 	}
 	if offset, ok := w.early[w.call]; ok {
 		if row, ok, err := r.Next(offset); err == nil && ok && row.Off == offset {
-			for _, result := range claudeAskResults(row, svc.Redactor, request.SessionID) {
+			for _, result := range claudeAskResults(row, request.SessionID) {
 				if result.CallID == w.call && (request.ToolName != "AskUserQuestion" || len(result.Answers) != 0) {
 					return &result
 				}
@@ -262,12 +261,11 @@ func claudeAskBlocks(row jsonl.Row) []claudeAskBlock {
 	return envelope.Message.Content
 }
 
-func claudeAskResults(row jsonl.Row, redactor transcript.Redactor, session string) []agentwire.AskResult {
+func claudeAskResults(row jsonl.Row, session string) []agentwire.AskResult {
 	v, err := transcript.Decode(row.Data)
 	if err != nil {
 		return nil
 	}
-	transcript.Redact(v, redactor)
 	var results []agentwire.AskResult
 	for _, event := range claude.Parse(v, transcript.Context{Off: row.Off}) {
 		if event.Result == nil {

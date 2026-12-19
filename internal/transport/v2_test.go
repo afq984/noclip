@@ -30,8 +30,10 @@ func TestV2SelectionAndGracefulChannelCancellation(t *testing.T) {
 		t.Fatal(boot)
 	}
 	var hello coordapi.Hello
-	if e = c.Call(context.Background(), "hello", map[string]any{"protocols": []int{1}}, &hello); e == nil {
-		t.Fatal("v1-only negotiation accepted")
+	for _, offered := range [][]int{{1}, {2}, {1, 2}} {
+		if e = c.Call(context.Background(), "hello", map[string]any{"protocols": offered}, &hello); e == nil {
+			t.Fatal("negotiation without protocol 3 accepted:", offered)
+		}
 	}
 	second, boot, e := transport.Connect(context.Background(), cfg)
 	if e != nil {

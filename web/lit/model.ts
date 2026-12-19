@@ -36,14 +36,19 @@ export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
   const parts = page.cursor.split(":");
-  const end = Number(parts[5]);
+  const end = Number(parts[4]);
   if (
-    parts.length === 7 &&
+    parts.length === 6 &&
     Number.isSafeInteger(start) &&
     Number.isSafeInteger(end)
   )
     return { start, end };
   return undefined;
+}
+/** A page stored under the older seven-field cursor. Its range cannot be
+ * compared with current pages, so it is dropped and the next tail replaces it. */
+export function legacyPage(page: Pick<Page, "cursor">) {
+  return page.cursor.startsWith("c2:");
 }
 export function lastPrompt(
   events: TranscriptEvent[],
@@ -364,7 +369,7 @@ export class HubStore extends HubState {
     }
     if (this.machine && this.key) {
       const page = await this.storage.get<Page>(`page:${this.draftKey}`);
-      if (page) {
+      if (page && !legacyPage(page)) {
         this.pages = new Map(this.pages).set(this.draftKey, page);
         this.chat.syncPage(page);
       }

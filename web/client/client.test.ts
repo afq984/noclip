@@ -94,7 +94,7 @@ test("transport delivers peer references separately from the transcript cursor",
   const { transport, sockets } = setup(); t.after(() => transport.close());
   const seen: HubMessage[] = []; transport.subscribe(m => seen.push(m));
   transport.connect();
-  const cursor = "cursor:key:gen:pv:rv:20:anchor";
+  const cursor = "cursor:key:gen:pv:20:anchor";
   const refs = { t: "chat.peerRefs", m: "local", key: "claude/session",
     forCursor: cursor, msgs: ["msg_aaaaaaaaaaaaaaaa"] } as const;
   const events: HubMessage = { t: "conv.events", m: refs.m, key: refs.key, cursor, events: [] };

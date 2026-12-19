@@ -48,6 +48,7 @@ go_library(
         "//internal/hub/state",
         "//internal/hub/store",
         "//internal/hub/webpush",
+        "//internal/proto",
         "//internal/transport",
     ],
 )
@@ -145,6 +146,7 @@ go_test(
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/auth",
+        "//internal/proto",
         "//internal/testherdr",
         "//internal/transcript",
         "@com_github_coder_websocket//:websocket",

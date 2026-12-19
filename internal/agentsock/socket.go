@@ -17,7 +17,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/herdrsock"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 type Server struct {
@@ -359,15 +358,6 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 			}
 			checked = nil
 			event.ReqSHA = &key
-			rawBytes := len(p.Body)
-			event.BodyBytes = &rawBytes
-			p.Body = redact.Text(p.Body)
-			if p.Question != nil {
-				for i := range p.Question.Options {
-					p.Question.Options[i].Label = redact.Text(p.Question.Options[i].Label)
-					p.Question.Options[i].Hint = redact.Text(p.Question.Options[i].Hint)
-				}
-			}
 			event.Params, _ = json.Marshal(p)
 			if chat && s.SendPosition != nil && (p.To == "owner" || p.ReplyTo != "" || p.Thread != "" || req.Op == "ask") {
 				event.SendSlot = s.SendPosition(ctx, who)
@@ -435,7 +425,7 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				case "PostToolUse", "UserPromptSubmit":
 					p.Input = agentwire.HookInput{SessionID: p.Input.SessionID, ToolName: p.Input.ToolName, InputSHA: p.Input.InputSHA}
 				case "Stop":
-					p.Input.LastAssistantMessage = redact.Text(p.Input.LastAssistantMessage)
+					// The last message passes through as sent.
 				default:
 					p.Input.LastAssistantMessage = ""
 				}

@@ -3,7 +3,6 @@ package conv
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/afq984/noclip/internal/redact"
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -36,7 +35,7 @@ func TestAllFixturesChunkingAndBackward(tst *testing.T) {
 				tst.Fatal(e)
 			}
 			rng := rand.New(rand.NewSource(42))
-			c := t.Cursor{KeyH: t.KeyHash(s.Key), PV: s.PV, RV: redact.Version}
+			c := t.Cursor{KeyH: t.KeyHash(s.Key), PV: s.PV}
 			forward := []t.Event{}
 			for i := 0; ; i++ {
 				if i > 10000 {

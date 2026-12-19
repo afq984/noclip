@@ -16,7 +16,7 @@ herdr facts come from `herdr api schema` 0.9.5 (protocol 22) and collie's `HERDR
   plain HTTPS endpoints (§2.1).
 - **K2. Device credential.** A non-extractable WebCrypto ECDSA P-256 key signs a per-connection
   nonce. There are no cookies, no bearer tokens and no WebAuthn (§3).
-- **K3. Screen work runs on the coordinator.** It converts `ansi` reads to styled runs, redacts,
+- **K3. Screen work runs on the coordinator.** It converts `ansi` reads to styled runs,
   hashes and detects dialogs with per-agent profiles. The hub holds what needs state: dialog ids,
   per-viewer diffs and the send log (§5).
 - **K4. One path for typing.** Every byte typed into a pane goes through one coordinator method,
@@ -343,7 +343,7 @@ cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"sin
 **Before `welcome`** the hub accepts only `auth`, and explicitly closes with 4400 (`auth timeout`)
 after 10 s, so a slow valid device reconnects rather than being sent to Pairing. Invalid credentials
 still close with 4401. `proto` is the
-hub↔client protocol version (2), independent of the coordinator protocol (v2, §5). A version
+hub↔client protocol version (2), independent of the coordinator protocol (3, §5). A version
 mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
 so older shells can reach that update path.
 
@@ -367,7 +367,7 @@ order after each commit, so a device never sees version N+1 before N.
 |---|---|---|
 | `cred` | singleton | `{hubId, deviceId, keyPair}`; the private key is non-extractable |
 | `agents` | singleton | `{epoch, v, snapshot}` |
-| `streams` | `[m, key]` | header `{gen, pv, rv}`, cursor, `start`, `fromStart`, last-open time |
+| `streams` | `[m, key]` | header `{gen, pv}`, cursor, `start`, `fromStart`, last-open time |
 | `events` | `[m, key, off, n]` | transcript events (`te §1.3.5`) |
 | `sends` | `rid` | `{rid, m, term, conv, kind, aim, payload, state, outcome, reason, clientAt, version}`. The outbox is the rows with `state:"held"`. |
 | `drafts`, `marks`, `prefs`, `summaries` | | ux §5.3, §2.2, §4.5, §4.3 |
@@ -490,7 +490,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 | unparsed | `parsed:false` and `options:[]`; `title` is the last non-blank row above the input box |
 | size | `subject` ≤ 1 KiB; `title` and `question` ≤ 200 chars; ≤ 12 options with labels and hints ≤ 200 chars; ≤ 3 KiB total, shrinking hints before labels |
 | `clipped` | an option label or hint was shortened; typed sends to that field refuse with `answer_field_busy` because the full desk value was not shown |
-| text | every string is redacted on the machine |
+| text | every string is shown as the agent wrote it |
 
 **Conversations** pass the transcript model through unchanged (`te §1`, `te §4.4`). The hub adds
 `m` and its envelope.
@@ -504,10 +504,10 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 | `{"t":"conv.close","m","key"}` | cancels the live watch | — |
 
 ```json
-{"t":"conv.page","re":"7","m":"devbox","key":"claude/0b5f…","stream":{"key":"…","gen":"…","pv":"…","rv":"…"},
- "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","previousPrompt":"18734:0","cursor":"c2:…","fromStart":false,
+{"t":"conv.page","re":"7","m":"devbox","key":"claude/0b5f…","stream":{"key":"…","gen":"…","pv":"…"},
+ "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","previousPrompt":"18734:0","cursor":"c3:…","fromStart":false,
  "more":false,"reset":{"reason":"rewritten"}}
-{"t":"conv.events","m":"devbox","key":"…","events":[…],"cursor":"c2:…","agents":{…},"liveness":{…}}
+{"t":"conv.events","m":"devbox","key":"…","events":[…],"cursor":"c3:…","agents":{…},"liveness":{…}}
 {"t":"conv.moved","m":"devbox","key":"claude/old","to":"claude/new"}
 ```
 
@@ -549,9 +549,9 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   knowledge. A reset or new stream generation discards the old anchor.
 - **Oversized rows:** previews are deterministic across paging directions. Rows over
   40 KiB (events plus referenced agents) shorten body previews to 512, 128, then zero
-  bytes and replace diff hunks with existing `More` handles. Original redacted bodies
+  bytes and replace diff hunks with existing `More` handles. Original bodies
   remain fetchable. If event count or non-body metadata still cannot fit, one
-  `row-overflow` notice exposes the complete redacted JSON row through a `More` handle
+  `row-overflow` notice exposes the complete JSON row through a `More` handle
   ending in `/row`. Byte cursors still consume exactly that row. Oversized diff fetches
   return their JSON as paginated text; smaller diffs retain structured responses.
   The hub retains its final size guard and logs any violation before `too_large`.
@@ -690,7 +690,7 @@ Two states exist only on the client: `held` (the outbox) and "no reply" (no `sen
 | | `machine_unreachable` | `{since}` |
 | | `queue_full`, `too_large` | §1.4 |
 | | `not_supported` | unsupported field kind, missing text for `needsText`, or text for an ordinary option |
-| `refused` / `unconfirmed` | `answer_field_busy` | the field no longer holds exactly the desk text shown to the person, or its value was redacted; never clear it |
+| `refused` / `unconfirmed` | `answer_field_busy` | the field no longer holds exactly the desk text shown to the person; never clear it |
 | | `answer_not_focused` | the verified walk/focus failed; no paste or committing Enter |
 | | `answer_not_cleared` | no clear progress or the 26-round cap was reached |
 | | `answer_not_echoed` | the exact typed text was not visible, including the final read before Enter |
@@ -1040,8 +1040,7 @@ the 16-byte tag and the delimiter.
 
 **Fields.**
 - **`type`:** `needs_you | reminder | finished | unreachable | summary`.
-- **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters and comes
-  already redacted from the machine.
+- **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
 - **`badge`:** the *Needs you* count.
 - **`resolved`:** up to 20 tags of agents that no longer need you; the SW closes their
   notifications.
@@ -1089,7 +1088,7 @@ open.
   the body lists the names, and `resolved` lists the tags it covers.
 - **Snooze:** a snooze that ends with `snoozed_n > 0` sends one summary and resets the counters.
 
-## 5. Hub ↔ coordinator protocol v2
+## 5. Hub ↔ coordinator protocol 3
 
 **Wire format.** Newline-delimited `proto.Request` and `proto.Frame`, concurrent requests,
 `stream`, `seq` and `done`, cancellation, and an 8 MiB `MaxFrame`. Both sides share typed
@@ -1097,16 +1096,20 @@ parameters and results in `internal/coordapi`.
 
 ### 5.1 Versioning and process rules
 
-**`proto.Version` is 2.** `hello` returns:
+**`proto.Version` is 3.** The hub sends `hello` with `{"protocols":[3]}`; a coordinator that
+speaks none of the offered versions answers `incompatible_protocol`. `hello` returns:
 
 ```json
-{"build_id":"…","protocol":2,"herdr":{…},"parsers":{"claude":"…","codex":"…"},"rv":"…","profiles":"…","arch":"linux/amd64"}
+{"build_id":"…","protocol":3,"herdr":{…},"parsers":{"claude":"…","codex":"…"},"profiles":"…","arch":"linux/amd64"}
 ```
 
 **Version checks.**
 - **Build:** the hub embeds linux/amd64 and linux/arm64 coordinators built from its own commit.
   Content addressing makes an equal `build_id` imply matching parsers and profiles.
-- **Protocol:** the hub also refuses `protocol ≠ 2`.
+- **Protocol:** the hub also refuses `protocol ≠ 3`, and treats an `incompatible_protocol` answer
+  the same way: the machine is `incompatible` and is never marked up. Version 3 relays agent text
+  attachments chunk by chunk, so a hub and coordinator from either side of that change refuse each
+  other, including with a single coordinator override whose hash the transport accepts.
 - **herdr:** a herdr `protocol ≠ 22` marks the machine `incompatible`.
 - **Bootstrap:** accepts `Linux x86_64` and `Linux aarch64`.
 
@@ -1119,10 +1122,10 @@ parameters and results in `internal/coordapi`.
 
 ### 5.2 Methods
 
-| Method | v1 | v2 |
+| Method | v1 | current (3) |
 |---|---|---|
 | `hello`, `cancel` | ✓ | `hello` extended |
-| `herdr.call`, `herdr.watch`, `file.tail` | ✓ | **only with `--debug`**, which the hub passes only in tests; otherwise `forbidden`. They leak unredacted text and can mutate. |
+| `herdr.call`, `herdr.watch`, `file.tail` | ✓ | **only with `--debug`**, which the hub passes only in tests; otherwise `forbidden`. They expose raw herdr output and can mutate. |
 | `agents.watch`, `agents.check_screen`, `agents.process` | — | §5.3 |
 | `screen.read`, `screen.watch` | — | §5.4 |
 | `input.send`, `input.verify` | — | §5.5 |
@@ -1131,7 +1134,7 @@ parameters and results in `internal/coordapi`.
 | `transcript.summaries` | — | §5.6 |
 
 **Addressing by terminal.**
-- **v2 methods take `terminal`,** never `pane_id`, which moves.
+- **Coordinator methods take `terminal`,** never `pane_id`, which moves.
 - **Resolution:** the coordinator maps terminal → pane through `agent.list` at the start of each
   operation. An unknown terminal is `terminal_not_found`.
 - **No lasting state:** in-process maps tied to a running stream are allowed; nothing outlives the
@@ -1177,11 +1180,11 @@ CAgent = {"terminal":"t7","pane":"w1:p3","agent":"claude","label":"api-refactor"
   `agents.process{terminal}` reads that identity again before the hub writes an override.
   The hub compares the result with the watch and applies overrides only to that process.
 - **`line2`** is the newest `call` title while working, else the first line of the newest `text`.
-  It is read on status change, and every 2 s while working if the file grew. It is redacted and cut
+  It is read on status change, and every 2 s while working if the file grew. It is cut
   to 120 characters.
 
 **Ask detection** runs on the coordinator: it already reads the screen for `input.send`, screen text
-stays on the machine unless viewed, and redaction happens there.
+stays on the machine unless viewed.
 - **When:** on a change into `blocked`, the coordinator reads the screen (§5.4) and runs the profile,
   retrying up to 3 times in 1 s if the read fails.
 - **While blocked:** it re-reads every 1 s and emits when `dialog.hash` or `dialog.exact` changes.
@@ -1215,7 +1218,7 @@ carries `next`.
 ```go
 type Profile interface {
 	Name() string
-	Analyze(s screen.Text) Analysis           // s: live rows, unredacted
+	Analyze(s screen.Text) Analysis           // s: live rows
 	PasteMatches(text string, p Paste) bool   // §5.5 read-back
 	PasteMode() (bracketed bool, threshold int)
 }
@@ -1243,8 +1246,7 @@ volatile:
   rows.
 - **generic:** none.
 
-**Hashes** cover unredacted text and never leave the machine as text. Every string on the wire is
-redacted first (`te §4.3`).
+**Hashes** cover the screen text and never leave the machine as text.
 
 **Fixtures.**
 - **Format:** `testdata/collie/<agent>/<case>.txt` (screen captures adapted from Collie, MIT,
@@ -1275,8 +1277,7 @@ Integration tests cover a scrolled shell pane, and SGR escapes coming back.
 - **ANSI parsing:** the parser keeps SGR (16, 256 and truecolor; bold, dim, italic, underline,
   reverse, strike) and drops all other CSI, OSC and DCS sequences. Widths come from an embedded East
   Asian Width table.
-- **Redaction:** after `Analyze`, each row is redacted character for character, so columns hold,
-  then split back into runs.
+- **Runs:** after `Analyze`, each row is split back into runs, so columns hold.
 
 ```json
 CFrame = {"terminal":"t7","hash":"…","stable":"…","dialogExact":"…"|"","scrolled":false,"at":…,"styles":[…],
@@ -1284,8 +1285,8 @@ CFrame = {"terminal":"t7","hash":"…","stable":"…","dialogExact":"…"|"","sc
 ```
 
 **Where each step runs.**
-- **Conversion runs on the coordinator.** Redaction must happen before text leaves the machine, and
-  it is simple on run text but fragile on ANSI bytes. The profile also needs the same read.
+- **Conversion runs on the coordinator.** It is simple on run text but fragile on ANSI bytes, and
+  the profile needs the same read.
 - **Diffing runs on the hub** (§2.4), using `rowHashes` (16 hex characters each). The hub strips
   `rowHashes` and `analysis` before sending to clients.
 
@@ -1348,7 +1349,7 @@ stale hub can't interleave typing.
         (with `promptId` if seen); otherwise `unconfirmed/not_submitted`.
    - **Typed `ask`** (Collie ADR 0113 / ASK_FIELD_NOTES.md, MIT):
      1. Bind the initial field value to the phone's dialog id, block sequence and hash. Refuse
-        redacted desk values. Receipt identity retains the question, ordinary options and footer,
+        clipped desk values. Receipt identity retains the question, ordinary options and footer,
         excluding field contents and the editor hint; recheck pane, agent and sequence on each read.
      2. Empty, unmarked field: send its digit once. Filled or empty marked (`✔`) field: one verified arrow per fresh read toward
         the field, at most 12; never send its digit. Verify pointer/focus and unchanged desk text.
@@ -1382,7 +1383,7 @@ stale hub can't interleave typing.
 are pinned by profile fixtures captured from the real agents.
 
 **`PromptShas`** lives in `internal/transcript/conv`: `PromptShas(stream, after) → []{ID, Sha}`.
-- **What it reads:** rows decoded **without redaction**, classified as in `te §2` (including paste
+- **What it reads:** rows decoded in full, classified as in `te §2` (including paste
   unwrapping). It keeps only `user{source:"prompt"}` events after `after`.
 - **What it returns:** `Sha = sha256(coordapi.Normalize(text))`, never the text.
 - **Goldens:** multi-line and pasted prompts for both agents, each asserting the sha equals the sha
@@ -1396,7 +1397,7 @@ conversation. It is used in §7.2.
 
 - **Request:** `{keys:[…]}`, at most 32 keys.
 - **Reply:** `{items:[{key, firstPrompt, prompts, lastTs, state:"ok"|"missing"}]}`.
-- **`firstPrompt`:** the first `user{prompt}`, redacted and cut to 160 characters.
+- **`firstPrompt`:** the first `user{prompt}`, cut to 160 characters.
 - **`prompts`:** the number of `user{prompt}` events; a file over 64 MiB gives `-1`.
 - **Path rules:** keys resolve through the containment rules of `transcript.open{key}`
   (`te §3.6`).
@@ -1419,13 +1420,13 @@ The Finished push (§4.3) uses the same frame.
 | Package | Side | Contents |
 |---|---|---|
 | `cmd/noclip` | hub | `serve` and the admin clients `pair`, `devices list\|revoke`, `secrets rotate-vapid`, `doctor`. The admin clients require a running `serve` process. |
-| `cmd/coord` | coord | v2 handlers delegate to the packages below |
-| `internal/proto` | both | framing and `Version = 2` |
-| `internal/coordapi` | both | typed v2 params and results (`CAgent`, `CFrame`, `SendParams`, `SendResult`, …), `Normalize`, JSON goldens |
+| `cmd/coord` | coord | handlers delegate to the packages below |
+| `internal/proto` | both | framing and `Version = 3` |
+| `internal/coordapi` | both | typed params and results (`CAgent`, `CFrame`, `SendParams`, `SendResult`, …), `Normalize`, JSON goldens |
 | `internal/transport` | hub | arm64 bootstrap, the `local` prefix (`sh -c`) with graceful close, and a capped stderr writer |
 | `internal/herdrsock` | coord | herdr socket client with typed `AgentList`, `PaneGet`, `PaneRead`, `SendText`, `SendKeys`, `ProcessInfo`. It is the only package that knows herdr's wire. |
-| `internal/redact`, `internal/transcript/...` | coord | `te §4.3`, `te §6`, plus `PromptShas` |
-| `internal/screen`, `internal/screen/profile` | coord | the live-screen read, ANSI → runs, widths, row hashes, run redaction; profiles and fixtures |
+| `internal/transcript/...` | coord | `te §4.3`, `te §6`, plus `PromptShas` |
+| `internal/screen`, `internal/screen/profile` | coord | the live-screen read, ANSI → runs, widths, row hashes; profiles and fixtures |
 | `internal/input` | coord | `input.send`, `input.verify`, flock-based terminal locks; herdr calls injected |
 | `internal/agentswatch` | coord | `agents.watch` |
 | `internal/hub/store` | hub | migrations, pragmas, typed queries, retention |

@@ -12,7 +12,7 @@ Before opening a file or uploading an attachment, the CLI asks the hub whether t
 
 For a new owner message, the command and coordinator each open the resolved path for nonblocking reading, check that it is a regular file, compare its device and inode, and close it. A refusal identifies the destination, working directory, attempted path, and reason. The command exits with code 2 so the agent can correct the link, name the path as text, or attach the file.
 
-The message and its records commit together. Each record carries the machine, absolute path, and position. A digest binds it to the displayed source range and destination. Destinations, resolved paths, and headings that change under masking stay inert. Unchecked links appear as text with their destinations. Deleting the message clears the records.
+The message and its records commit together. Each record carries the machine, absolute path, and position. A digest binds it to the displayed source range and destination. Unchecked links appear as text with their destinations. Deleting the message clears the records.
 
 ## Opening and downloading
 

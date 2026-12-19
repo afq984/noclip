@@ -104,7 +104,6 @@ files own conversations. The coordinator stores nothing.
 - **"Ask" protocol.** Each answerable dialog gets an id tied to a hash of its content and the
   screen it was read from. The screen is re-read before any key is sent. For arrow-key menus: walk,
   read back, commit.
-- Redact secrets before text leaves the machine.
 - Composer with offline and held states, drafts, a key pad, connection-health
   indicators, push notification text.
 
@@ -157,8 +156,8 @@ See `docs/design/api.md`.
 - The shipped hub binary embeds the coordinator binaries. It serves the separately built Lit
   assets from the `--assets` directory and uses external herdr and OpenSSH installations.
 - Unix socket paths are limited to 108 bytes, so test sockets live under a short `/tmp` dir.
-- Collie (MIT) is credited where code or fixtures were ported in `internal/redact/`,
-  `internal/transcript/`, `web/lit/markdown.ts`, and `testdata/collie/`.
+- Collie (MIT) is credited where code or fixtures were ported in `internal/transcript/`,
+  `web/lit/markdown.ts`, and `testdata/collie/`.
 
 ## Ask confirmation
 
@@ -183,7 +182,7 @@ Transcript byte limits take precedence over turn boundaries: pages may begin mid
 Count the full marshalled page plus the hub's measured routing envelope, with 64 KiB
 for pages/watches and 20 KiB for fetched text. Always consume at least one row. Keep
 oversized body previews fetchable with `More`; if row structure alone is too large,
-use one notice with a handle for the entire redacted JSON row. Scope agent metadata
+use one notice with a handle for the entire JSON row. Scope agent metadata
 to each page's calls and merge it in the client. Large diff fetches use paginated JSON
 text. Read failures use shared recovery sentences and a connected app offers Dismiss.
 

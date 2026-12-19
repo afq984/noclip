@@ -23,9 +23,40 @@ func TestCodecs(t *testing.T) {
 	if q, e := ParseHandle(h.String()); e != nil || q != h {
 		t.Fatal(q, e)
 	}
-	c := Cursor{p.KeyH, p.Gen, "claude1", "identity1", 42, 123}
+	c := Cursor{KeyH: p.KeyH, Gen: p.Gen, PV: "claude1", Off: 42, Anchor: 123}
 	if q, e := ParseCursor(c.String()); e != nil || q != c {
 		t.Fatal(q, e)
+	}
+	// A well-formed c2 cursor decodes as legacy, so a read can reset it.
+	var legacy Cursor
+	if e := json.Unmarshal([]byte(`"c2:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a"`), &legacy); e != nil {
+		t.Fatal(e)
+	}
+	if want := (Cursor{0xffebe1cd, "0123456789abcdef", "claude7", 4498, 0x6987f16a, true}); legacy != want {
+		t.Fatal(legacy)
+	}
+	if legacy.String() != "c3:ffebe1cd:0123456789abcdef:claude7:4498:6987f16a" {
+		t.Fatal(legacy.String())
+	}
+	for _, bad := range []string{
+		"c2:ffebe1cd:0123456789abcdef:claude7::4498:6987f16a",
+		"c2:ffebe1cd:0123456789abcdef::identity1:4498:6987f16a",
+		"c2:ffebe1c:0123456789abcdef:claude7:identity1:4498:6987f16a",
+		"c2:ffebe1cd:xyz:claude7:identity1:4498:6987f16a",
+		"c2:ffebe1cd:0123456789abcdef:claude7:identity1:-1:6987f16a",
+		"c2:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16",
+		"c2:ffebe1cd:0123456789abcdef:claude7:4498:6987f16a",
+		"c3:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a",
+		"c1:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a",
+		"c2:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a:x",
+	} {
+		if q, e := ParseCursor(bad); e == nil {
+			t.Fatal("malformed cursor accepted:", bad, q)
+		}
+		var q Cursor
+		if e := json.Unmarshal([]byte(`"`+bad+`"`), &q); e == nil {
+			t.Fatal("malformed cursor decoded:", bad)
+		}
 	}
 	for _, s := range []string{"-1:0", "0:-1", "a:1", "0:1:2"} {
 		if _, e := ParseID(s); e == nil {

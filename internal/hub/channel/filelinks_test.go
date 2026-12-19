@@ -34,7 +34,7 @@ func TestOwnerFileLinksPersistAndReplayByCID(t *testing.T) {
 		t.Fatalf("reply route: %+v, %v", prepared, err)
 	}
 	links := []filelink.Record{{Digest: filelink.Find(req.Body)[0].Digest(), Path: "/fixtures/a.txt", Position: filelink.Position{Line: 2}}}
-	sent, err := c.sendWithLinks(ctx, sender, agents, req, &key, nil, nil, links, process)
+	sent, err := c.sendWithLinks(ctx, sender, agents, req, &key, nil, links, process)
 	if err != nil {
 		t.Fatal(err)
 	}

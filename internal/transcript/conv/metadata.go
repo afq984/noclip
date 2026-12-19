@@ -9,8 +9,7 @@ import (
 	"sync"
 )
 
-// Scan visits a bounded file snapshot without clipping text. Redaction follows
-// the Service policy; prompt hashing uses a separate unredacted Service copy.
+// Scan visits a bounded file snapshot without clipping text.
 func (s Service) Scan(ctx context.Context, fn func(transcript.Event) bool) error {
 	r, e := s.open()
 	if e != nil {
@@ -44,8 +43,8 @@ func (s Service) Scan(ctx context.Context, fn func(transcript.Event) bool) error
 type Summary = coordapi.Summary
 
 type summaryKey struct {
-	path, key, pv, rv string
-	subagent          bool
+	path, key, pv string
+	subagent      bool
 }
 type summaryEntry struct {
 	follow    Follower
@@ -63,8 +62,7 @@ type SummaryCache struct {
 func (c *SummaryCache) Summary(ctx context.Context, s Service) (Summary, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	pv, rv := s.versions()
-	k := summaryKey{s.Path, s.Key, pv, rv, s.Subagent}
+	k := summaryKey{s.Path, s.Key, s.version(), s.Subagent}
 	if c.entries == nil {
 		c.entries = map[summaryKey]*summaryEntry{}
 	}

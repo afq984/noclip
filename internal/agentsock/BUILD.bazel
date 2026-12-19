@@ -16,7 +16,6 @@ go_library(
         "//internal/coordapi",
         "//internal/filelink",
         "//internal/herdrsock",
-        "//internal/redact",
         "//internal/transcript",
         "@org_golang_x_sys//unix",
     ],
@@ -29,12 +28,13 @@ go_test(
         "attribution_test.go",
         "chat_test.go",
         "filelinks_test.go",
+        "socket_test.go",
     ],
     embed = [":agentsock"],
     deps = [
         "//internal/agentwire",
         "//internal/filelink",
         "//internal/herdrsock",
-        "//internal/redact",
+        "@org_golang_x_sys//unix",
     ],
 )

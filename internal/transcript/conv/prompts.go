@@ -12,7 +12,6 @@ import (
 var ErrPromptAnchor = errors.New("prompt anchor unavailable")
 
 func (s Service) previousPrompt(r *jsonl.Reader, before int64) (string, error) {
-	s.Redactor = transcript.Identity{}
 	s.promptHash = true
 	for before > 0 {
 		row, ok, err := r.Prev(before)
@@ -30,7 +29,7 @@ func (s Service) previousPrompt(r *jsonl.Reader, before int64) (string, error) {
 	return "", nil
 }
 
-// PromptShas reads complete, unredacted parser events, before display clipping.
+// PromptShas reads complete parser events, before display clipping.
 // after is an event ID, not a byte cursor; a missing anchor fails closed.
 func (s Service) PromptShas(ctx context.Context, after *string) ([]coordapi.PromptSha, error) {
 	var anchor transcript.EventID
@@ -49,8 +48,6 @@ func (s Service) PromptShas(ctx context.Context, after *string) ([]coordapi.Prom
 	if after != nil && (!r.IsBoundary(anchor.Off) || anchor.Off >= r.End) {
 		return nil, ErrPromptAnchor
 	}
-	// Hashes need the raw text: transcript.Redact treats a nil redactor as the real rules.
-	s.Redactor = transcript.Identity{}
 	s.promptHash = true
 	out := []coordapi.PromptSha{}
 	found := after == nil

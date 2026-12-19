@@ -32,14 +32,14 @@ Terms: a **row** is one JSONL line, a **stream** is one log file served as one t
   So any byte range parses to exactly the full parse's events for that range. This is tested (§5.2).
 - **D4. Collapsed content travels as a preview plus a handle.** That covers thinking, long tool
   output, subagent prompts and compaction summaries. The handle re-reads that one row.
-- **D5. Redact first.** Every string leaf of a decoded row is redacted once, before anything
-  classifies, titles, diffs or clips it (§4.3).
+- **D5. Text passes through unchanged.** String leaves of a decoded row reach the mapping, titles,
+  diffs and clips exactly as the agent wrote them (§4.3).
 - **D6. Unknown is shown and counted, never spoken.** An unknown row type becomes an `unknown{type}`
   event: ux.md §7.1 says "Unsupported record (type x)", shown, never hidden. It is counted for the
   drift test, and is never drawn as anyone's words (`reduce.ts:37-59`). Known bookkeeping is dropped
   silently.
-- **D7. Versioned output.** The stream header and the cursor carry the parser version `pv` and the
-  redactor version `rv`. A change in either resets the client cache (§3.3).
+- **D7. Versioned output.** The stream header and the cursor carry the parser version `pv`. A
+  change resets the client cache (§3.3).
 - **D8. Standard library only.** `encoding/json`, `hash/crc32`, `crypto/sha256`, `bufio`, `os`,
   `syscall`. No SQLite and no diff library.
 
@@ -54,7 +54,7 @@ type Agent string // "claude" | "codex"
 
 // EventID: Off is the byte offset of the source row's first byte; N is the event's index among the
 // events that row produced. Order: (Off, N). Wire form "off:n", e.g. "18734:1". Unique within a
-// stream at one (Gen, pv, rv).
+// stream at one (Gen, pv).
 type EventID struct { Off int64; N int }
 
 type Kind string // one per body type:
@@ -89,7 +89,7 @@ JSON tags are the lowerCamel field names unless shown. Optional fields use `omit
 // A body's main text is an EMBEDDED Clip, so on the wire it is top-level "text" plus "more".
 type Clip struct { Text string; More *More }
 type More struct {
-	Bytes  int    // full size, UTF-8 bytes, after redaction
+	Bytes  int    // full size, UTF-8 bytes
 	Lines  int    // full line count
 	Tail   string // last lines, for head+tail clips of tool output
 	Handle string `json:"h"` // "<keyh>:<gen>:<off>:<n>/<field>" (§3.1); resolved by fetch
@@ -186,7 +186,7 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
    with `source:"prompt"`, together with the stream key. The same event classification drives
    Jump to prompt, prompt hashes, echo matching, send attribution and prompt summaries.
 5. **Cache.** IndexedDB records are keyed `(machine, stream key, event id)`. Next to them sit the
-   stream header `{gen, pv, rv}` and the cursor. Any `reset` deletes every record of that stream.
+   stream header `{gen, pv}` and the cursor. Any `reset` deletes every record of that stream.
 
 ### 1.4 What we drop silently
 
@@ -406,8 +406,8 @@ counts its values.
 - **Gen.** Fingerprints this incarnation of the file: `hex(sha256(inode as decimal + "\n" +
   firstLine)[:8])`, where `firstLine` is the bytes up to and including the first `\n`, capped at
   64 KiB. A file with no complete row yet has `Gen = ""`.
-- **Header.** Every reply carries `stream{key, gen, pv, rv}`. `pv` is the agent parser's version
-  constant, bumped on any change in output. `rv` is `Redactor.Version()`.
+- **Header.** Every reply carries `stream{key, gen, pv}`. `pv` is the agent parser's version
+  constant, bumped on any change in output.
 - **Pos** (for `before`) is `"<keyh>:<gen>:<off>"`.
 - **Handle** is `"<keyh>:<gen>:<off>:<n>/<field>"`, with field one of `text`, `command`, `prompt`,
   `diff` and `summary`.
@@ -427,7 +427,7 @@ Neither a Pos nor a handle is valid for another file or incarnation.
    Rows near 1 MB (images) are normal (`files.ts:229-238`). The largest rows in sampled logs were 136 KB for
    Claude and 42 KB for Codex. Use `bufio.Reader`, never `bufio.Scanner`.
 5. **Decoding.** Each row is decoded once into an order-preserving tree, using `json.Decoder.Token`
-   with objects as ordered key lists. Then it is redacted (§4.3), then mapped. Document order keeps
+   with objects as ordered key lists. Then it is mapped. Document order keeps
    `answers` and `changes` deterministic.
 
 ### 3.3 Cursor and resets
@@ -436,11 +436,13 @@ Neither a Pos nor a handle is valid for another file or incarnation.
 type Cursor struct {
 	KeyH   uint32
 	Gen    string
-	PV, RV string
+	PV     string
 	Off    int64  // next unread byte; always the start of a row
 	Anchor uint32 // CRC-32 (IEEE) of bytes [max(0, Off-64), Off)
 }
-// Wire: "c2:<keyh>:<gen>:<pv>:<rv>:<off>:<anchor>". Opaque to the hub and the client.
+// Wire: "c3:<keyh>:<gen>:<pv>:<off>:<anchor>". Opaque to the hub; the client reads only <off>.
+// The older "c2:<keyh>:<gen>:<pv>:<rv>:<off>:<anchor>" form is accepted only when well formed,
+// and always resets (check 2). Any other string is refused.
 ```
 
 `since` checks, in order:
@@ -448,15 +450,22 @@ type Cursor struct {
 | # | Check | Reset reason on failure |
 |---|---|---|
 | 1 | `KeyH` matches the open stream | `foreign` |
-| 2 | `pv` and `rv` are current | `version` |
+| 2 | `pv` is current and the cursor is not in the older `c2` form | `version` |
 | 3 | `Gen` is unchanged; `Gen` going from `""` to a value with `Off == 0` is **not** a change | `rewritten` |
 | 4 | `size >= Off` | `truncated` |
 | 5 | the anchor bytes match | `rewritten` |
 
 The first failure returns `reset{reason}` and a fresh `tail`; the client deletes the stream's cache
-(ux.md §7.3: "Transcript was rewritten, reloading").
+(ux.md §7.3: "Transcript was rewritten, reloading"). An initial `transcript.watch` from a `c2` cursor
+also starts with that reset, and with no file it returns an empty page at offset 0.
 
-A file missing at stat time returns nothing and keeps the cursor (`files.ts:283-286`). There is no
+The web client caches the last page per conversation. On start it drops a cached page whose cursor is
+in the `c2` form, because its range cannot be compared with current pages, so the next tail replaces
+it rather than merging with it.
+
+A file missing at stat time returns nothing and keeps the cursor (`files.ts:283-286`), unless the
+cursor needs a reset: a cursor for another key returns `reset{foreign}` and a legacy `c2` cursor
+`reset{version}`, each with an empty page and a fresh cursor for the requested stream at offset 0. There is no
 catch-up limit: `since` pages under a budget and sets `more`.
 
 ### 3.4 Codex rewind
@@ -537,7 +546,7 @@ Either way the stream is `exited`.
 `watch` reruns the primary path every 2 s. If the live process now names another key (`/clear`,
 resume, a Codex rewind), it pushes `moved{key}`, and the hub opens that key as a new conversation.
 
-## 4. Wire size, trimming, redaction, calls
+## 4. Wire size, trimming, text, calls
 
 ### 4.1 Measured size
 
@@ -563,7 +572,7 @@ link uses WebSocket `permessage-deflate`. A 64 KiB first screen is about 20 KiB 
 
 ### 4.2 Trimming (ux.md §7.2–7.3)
 
-All limits apply after redaction. Cuts land on UTF-8 boundaries, and on line boundaries where a
+Cuts land on UTF-8 boundaries, and on line boundaries where a
 limit counts lines.
 
 | Field | Inline | Beyond |
@@ -579,28 +588,17 @@ limit counts lines.
 | Images | never | `{media, bytes}` |
 | Questions, plans | collie's guards (`tool-call.ts:194-208`) | — |
 
-### 4.3 Redaction
+### 4.3 Text
 
-- **What is redacted.** After decoding (§3.2), every string leaf of the row is passed through
-  `Redactor.Redact` once, before any mapping. That includes multi-line values such as
-  `aggregated_output`, `unified_diff`, tool inputs and JSON-string `arguments`: a key split across
-  diff lines, or one cut by a 200-char title, is masked before it can be split.
-- **Exempt keys.** These are identifiers or enums: `type`, `subtype`, `role`, `id`, `uuid`,
-  `parentUuid`, `tool_use_id`, `call_id`, `sessionId`, `agentId`, `timestamp`, `name`, `status`,
-  `phase`, `media_type`. Image `source.data` is exempt too; it is never sent.
-- **Parsing after redaction.** If a redacted JSON string no longer parses, the title falls back to
-  its raw line (`codex.ts:156-183`).
-- **Fetch.** Clips and `More.Bytes` measure the redacted value. `fetch` re-derives the same
-  redacted field and slices it, with offsets in redacted bytes.
-- **Images** are placeholders only. Serving them goes behind a setting (Later).
-- **Default rules.** `internal/redact` ports collie `bridge/redact.ts` at `9eeedd89` (MIT):
-  vendor-prefixed keys, JWTs, bearer tokens, named credentials and PEM private-key bodies.
-  `redact.Rules` supplies `rv`; changing rules must bump its version. Masks preserve rune and
-  line counts, while byte offsets and sizes refer to the larger redacted UTF-8 text.
-  Unshaped passwords, unsupported vendor prefixes and secrets split across separate string
-  leaves remain outside these rules. The default also masks across ANSI style boundaries before
-  mapping strips escapes. `Segments` and `ANSI` adapters support future screen use; only screen
-  callers infer terminal wraps, while transcript newlines remain literal.
+- **Unchanged.** After decoding (§3.2), string leaves are mapped as they are, including multi-line
+  values such as `aggregated_output`, `unified_diff`, tool inputs and JSON-string `arguments`. A
+  secret-shaped string is shown like any other text.
+- **Parsing.** If a JSON string does not parse, the title falls back to its raw line
+  (`codex.ts:156-183`).
+- **Fetch.** Clips and `More.Bytes` measure the original value. `fetch` re-derives the same field
+  and slices it, with offsets in UTF-8 bytes.
+- **Images** are placeholders only. Image data is never sent. Serving images goes behind a setting
+  (Later).
 
 ### 4.4 Coordinator calls
 
@@ -675,13 +673,14 @@ transcript text.
 - **P3 backward.** `before` pages concatenate to the full parse.
 - **P4 torn writes.** Append in random chunks; no mode ever parses a partial row.
 - **P5 resets.** Each gives its reason: truncate, rename-replace, same-length rewrite, a different
-  first row, a `pv`/`rv` change. `Gen` going from `""` to a value at `Off == 0` is not a reset.
-- **Redaction.** A secret split across `unified_diff` lines is masked. A secret past char 200 of a
-  command never shows in the title. A `fetch` slice that starts mid-secret shows only mask.
+  first row, a `pv` change. `Gen` going from `""` to a value at `Off == 0` is not a reset.
+- **Pass-through.** Token-shaped text in every clipped field, in `unified_diff` lines, in JSON-string
+  arguments and across ANSI escapes comes back unchanged, and a `fetch` slice at any offset is a slice
+  of the original.
 - **Discovery** (fake `HOME`, `/proc` and `process_info` seams): Claude `procStart` match and
   mismatch; Codex fds with 0, 1 and 2 rollouts; a symlink out of the root; agent mismatch;
   fallback by `agent_session` and by key.
-- **Trimming.** Every §4.2 limit, and a `fetch` round-trip to the full redacted text.
+- **Trimming.** Every §4.2 limit, and a `fetch` round-trip to the full text.
 
 ### 5.3 Drift test (the early guard for format changes)
 
@@ -713,7 +712,7 @@ new name becomes a mapping row only after the test has seen it in real data.
 
 | Package | Contents |
 |---|---|
-| `internal/transcript` | model, wire JSON, id/Pos/handle/cursor codecs, ordered decode, redaction walk, clipping, classifier, titles, ANSI, unknown counter |
+| `internal/transcript` | model, wire JSON, id/Pos/handle/cursor codecs, ordered decode, clipping, classifier, titles, ANSI, unknown counter |
 | `internal/transcript/jsonl` | byte-exact reader (forward, backward, tail), Gen, anchor, `MaxRow`, containment |
 | `internal/transcript/claude` | parser, envelopes, pastes, sessions/pid reader, project scan, subagent meta map |
 | `internal/transcript/codex` | parser (code-mode items, `unified_diff` hunks), fd scan, date-walk fallback |
@@ -737,7 +736,7 @@ new name becomes a mapping row only after the test has seen it in real data.
   - Claude: `message.usage`.
   - Codex: `token_usage_record` (it has `turn_id` and per-request `usage`) plus
     `task_started.model_context_window`. Never `token_count`, which names no turn.
-- **Images.** Fetching them, behind a setting. Image data stays exempt from redaction.
+- **Images.** Fetching them, behind a setting. Image data is never sent.
 - **AskUserQuestion answer splitting** (`claude.ts:266-270`).
 - **Unverified rows**, each added once the drift test sees it:
   - Claude: `[Request interrupted by user]` (giving an `interrupt` kind), `<bash-input>`/`<bash-stdout>`,

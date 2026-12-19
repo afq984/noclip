@@ -14,7 +14,6 @@ go_library(
         "//internal/hub",
         "//internal/hub/store",
         "//internal/proto",
-        "//internal/redact",
     ],
 )
 

@@ -171,7 +171,6 @@ func auditDrift(test *testing.T, roots []string, logf func(string, ...any)) bool
 					bad++
 					continue
 				}
-				t.Redact(v, nil)
 				typ := v.Get("type").String()
 				agent := "claude"
 				parse := claude.Parse

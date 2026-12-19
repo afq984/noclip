@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/redact"
 	"io"
 	"strconv"
 	"sync"
@@ -161,43 +160,6 @@ func (v *Value) MarshalJSON() ([]byte, error) {
 		return json.Marshal(v.Array)
 	}
 	return json.Marshal(v.Scalar)
-}
-
-type Redactor interface {
-	Redact(string) string
-	Version() string
-}
-type Identity struct{}
-
-func (Identity) Redact(s string) string { return s }
-func (Identity) Version() string        { return "identity1" }
-
-var exempt = map[string]bool{"type": true, "subtype": true, "role": true, "id": true, "uuid": true, "parentUuid": true, "tool_use_id": true, "call_id": true, "sessionId": true, "agentId": true, "timestamp": true, "name": true, "status": true, "phase": true, "media_type": true}
-
-func Redact(v *Value, r Redactor) {
-	if r == nil {
-		r = redact.Rules{}
-	}
-	walkRedact(v, r, "", false)
-}
-func walkRedact(v *Value, r Redactor, key string, source bool) {
-	if v == nil {
-		return
-	}
-	if s, ok := v.Scalar.(string); ok && !exempt[key] && !(source && key == "data") {
-		v.Scalar = r.Redact(s)
-	}
-	for i := range v.Object {
-		p := &v.Object[i]
-		image := v.Get("type").String() == "image" || v.Get("type").String() == "input_image"
-		walkRedact(p.Value, r, p.Key, (p.Key == "source" && image) || (key == "source" && source))
-		if key == "answers" || key == "changes" {
-			p.Key = r.Redact(p.Key)
-		}
-	}
-	for _, x := range v.Array {
-		walkRedact(x, r, "", false)
-	}
 }
 
 // Counts accepts only schema names. Snapshot returns an independent copy.

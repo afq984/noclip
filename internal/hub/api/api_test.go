@@ -562,7 +562,7 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 		case "transcript.read":
 			return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "cursor", "more": false})
 		case "transcript.fetch":
-			return hubtest.Put(out, map[string]any{"text": "redacted content"})
+			return hubtest.Put(out, map[string]any{"text": "fixture content"})
 		default:
 			return hubtest.Put(out, coordapi.SendResult{Outcome: "delivered"})
 		}
@@ -583,7 +583,7 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 	c := connect(t, f, websocket.CompressionContextTakeover)
 	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
 	until(t, c, "conv.page")
-	conv.Push(map[string]any{"events": []any{map[string]string{"text": "redacted event"}}, "cursor": "next"})
+	conv.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
 	until(t, c, "conv.events")
 	conv.Push(map[string]string{"type": "moved", "key": "claude/new"})
 	moved := until(t, c, "conv.moved")

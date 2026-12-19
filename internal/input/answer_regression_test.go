@@ -15,18 +15,8 @@ func typedParams(b *backend) coordapi.SendParams {
 	return p
 }
 
-func TestAnswerRedactedDeskValueNeverCleared(t *testing.T) {
-	s, b, _ := setup(t)
-	b.agent.Status = "blocked"
-	b.ansi = answerScreen("ghp_"+strings.Repeat("a", 36), 1, false)
-	r, e := s.Send(context.Background(), typedParams(b))
-	if e != nil || r.Outcome != "refused" || r.Reason != "answer_field_busy" || len(b.calls) != 0 {
-		t.Fatal(r, e, b.calls)
-	}
-}
-
 func TestAnswerWalksFromBelowAndMarkedEmpty(t *testing.T) {
-	for _, held := range []string{"old desk value", "✔"} {
+	for _, held := range []string{"old desk value", "ghp_" + strings.Repeat("a", 36), "✔"} {
 		t.Run(held, func(t *testing.T) {
 			s, b, _ := setup(t)
 			b.agent.Status = "blocked"

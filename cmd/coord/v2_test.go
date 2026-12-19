@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testherdr"
@@ -85,10 +86,23 @@ func (v *session) until(t *testing.T, match func(proto.Frame) bool) proto.Frame 
 func TestV2HelloAndDebugGating(t *testing.T) {
 	s := &server{build: "test"}
 	v := startServer(t, s)
-	v.request(t, "hello", "hello", map[string]any{"protocols": []int{1, 2}})
+	// A hub from before protocol 3 offers only 2 and is refused.
+	for i, params := range []map[string]any{{"protocols": []int{1, 2}}, {"protocols": []int{2}}, {"protocol": 2}} {
+		id := fmt.Sprint("older", i)
+		v.request(t, id, "hello", params)
+		select {
+		case f := <-v.frames:
+			if f.ID != id || f.Error == nil || f.Error.Code != "incompatible_protocol" || f.Error.Message != "requires protocol 3" {
+				t.Fatal(params, f)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("hello timeout")
+		}
+	}
+	v.request(t, "hello", "hello", map[string]any{"protocols": []int{2, proto.Version}})
 	f := v.until(t, func(f proto.Frame) bool { return f.ID == "hello" })
 	var hello coordapi.Hello
-	if e := json.Unmarshal(f.Result, &hello); e != nil || hello.Protocol != 2 || hello.Profiles == "" || len(hello.Parsers) != 2 || hello.RV == "" || hello.Arch == "" {
+	if e := json.Unmarshal(f.Result, &hello); e != nil || hello.Protocol != 3 || hello.Profiles == "" || len(hello.Parsers) != 2 || hello.Arch == "" {
 		t.Fatal(hello, e)
 	}
 	for _, method := range []string{"herdr.call", "herdr.watch", "file.tail"} {

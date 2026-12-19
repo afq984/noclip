@@ -59,9 +59,21 @@ func (r Resolver) Lookup(ctx context.Context, key string) (Located, *Pane) {
 	}
 	return base, nil
 }
+// Empty answers a read when the transcript has no file. A cursor for another
+// key resets as foreign, and a legacy cursor for this key resets as version;
+// both get a fresh cursor for this stream at offset 0, as Since would.
 func (s Service) Empty(c transcript.Cursor) Reply {
-	pv, rv := s.versions()
-	out := Reply{Stream: Stream{s.Key, c.Gen, pv, rv}, Liveness: s.Liveness, Events: []transcript.Event{}, Cursor: c, Start: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: c.Gen, Off: c.Off}}
+	var reset *Reset
+	switch {
+	case c.KeyH != transcript.KeyHash(s.Key):
+		reset = &Reset{"foreign"}
+	case c.Legacy:
+		reset = &Reset{"version"}
+	}
+	if reset != nil {
+		c = transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: s.version()}
+	}
+	out := Reply{Reset: reset, Stream: Stream{s.Key, c.Gen, s.version()}, Liveness: s.Liveness, Events: []transcript.Event{}, Cursor: c, Start: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: c.Gen, Off: c.Off}}
 	out.FromStart = c.Off == 0
 	return out
 }

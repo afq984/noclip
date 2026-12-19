@@ -158,7 +158,10 @@ func TestAttributionRefreshCoalescesAndFailuresAreNotCached(t *testing.T) {
 	}
 }
 
-func TestAnchorLabelRedaction(t *testing.T) {
+// claudeProcess starts a process named claude that herdr would anchor, and
+// returns its PID.
+func claudeProcess(t *testing.T) int {
+	t.Helper()
 	if _, err := os.Stat("/bin/bash"); err != nil {
 		t.Skip(err)
 	}
@@ -175,18 +178,22 @@ func TestAnchorLabelRedaction(t *testing.T) {
 	for {
 		p, e := readProcess(cmd.Process.Pid)
 		if e == nil && p.name == "claude" {
-			break
+			return cmd.Process.Pid
 		}
 		if time.Now().After(end) {
 			t.Fatal(p, e)
 		}
 		time.Sleep(time.Millisecond)
 	}
-	source := &fakeAnchors{processes: []herdrsock.Process{{PID: cmd.Process.Pid, Argv0: "claude", Name: "claude"}}}
+}
+
+func TestAnchorLabelIsUnchanged(t *testing.T) {
+	pid := claudeProcess(t)
+	source := &fakeAnchors{processes: []herdrsock.Process{{PID: pid, Argv0: "claude", Name: "claude"}}}
 	a := attribution{client: source}
 	anchors, ok := a.list(t.Context(), time.Time{})
-	label := anchors[cmd.Process.Pid].label
-	if !ok || !strings.Contains(label, "•") || strings.Contains(label, "xxxxx") {
+	label := anchors[pid].label
+	if !ok || label != "sk-"+strings.Repeat("x", 30) {
 		t.Fatal(label, ok)
 	}
 }

@@ -8,21 +8,21 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/filelink"
-	"github.com/afq984/noclip/internal/redact"
 )
 
-func TestFileLinkRecordsFollowTheMaskedBody(t *testing.T) {
+// Links whose target looks like a token are recorded like any other link.
+func TestFileLinkRecordsFollowTheBody(t *testing.T) {
 	dir := t.TempDir()
-	const masked = "ghp_012345678901234567890123456789012345"
-	for _, name := range []string{masked, "example.txt"} {
+	const token = "ghp_012345678901234567890123456789012345"
+	for _, name := range []string{token, "example.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	send := agentwire.Send{CID: "synthetic-id-0000", To: "owner",
-		Body: "界 [secret](" + masked + ")\r\n[text](example.txt#L3)"}
+		Body: "界 [secret](" + token + ")\r\n[text](example.txt#L3)"}
 	check := agentwire.LinkChecks{Send: send, Key: agentwire.SendKey(send), CWD: dir}
-	for _, name := range []string{masked, "example.txt"} {
+	for _, name := range []string{token, "example.txt"} {
 		id, err := filelink.Identify(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -31,9 +31,11 @@ func TestFileLinkRecordsFollowTheMaskedBody(t *testing.T) {
 	}
 	raw, _ := json.Marshal(check)
 	result, refusal := checkFileLinks(raw)
-	if refusal != nil || len(result.links) != 1 || result.links[0].Occurrence != 1 ||
-		result.links[0].Digest != filelink.Find(agentwire.Separators.Replace(redact.Text(send.Body)))[1].Digest() ||
-		result.links[0].Line != 3 || result.links[0].Path != filepath.Join(dir, "example.txt") {
+	display := filelink.Find(agentwire.AskDisplay(agentwire.Separators.Replace(send.Body)))
+	if refusal != nil || len(result.links) != 2 ||
+		result.links[0].Occurrence != 0 || result.links[0].Digest != display[0].Digest() || result.links[0].Path != filepath.Join(dir, token) ||
+		result.links[1].Occurrence != 1 || result.links[1].Digest != display[1].Digest() ||
+		result.links[1].Line != 3 || result.links[1].Path != filepath.Join(dir, "example.txt") {
 		t.Fatalf("result %+v, refusal %v", result, refusal)
 	}
 	check.Files[0], check.Files[1] = check.Files[1], check.Files[0]
@@ -43,15 +45,16 @@ func TestFileLinkRecordsFollowTheMaskedBody(t *testing.T) {
 	}
 }
 
-func TestResolvedFileLinkFieldsCannotDiscloseCredentials(t *testing.T) {
-	const credential = "ghp_012345678901234567890123456789012345"
+// Token-shaped working directories, decoded paths and headings reach the record unchanged.
+func TestResolvedFileLinkFieldsAreRecordedAsResolved(t *testing.T) {
+	const token = "ghp_012345678901234567890123456789012345"
 	base := t.TempDir()
 	for _, sample := range []struct {
-		name, cwd, filename, destination string
+		name, cwd, filename, destination, heading string
 	}{
-		{"working directory", filepath.Join(base, credential), "note.txt", "note.txt"},
-		{"decoded path", filepath.Join(base, "encoded"), credential, "%67" + credential[1:]},
-		{"decoded heading", base, "note.txt", "note.txt#%67" + credential[1:]},
+		{"working directory", filepath.Join(base, token), "note.txt", "note.txt", ""},
+		{"decoded path", filepath.Join(base, "encoded"), token, "%67" + token[1:], ""},
+		{"decoded heading", base, "note.txt", "note.txt#%67" + token[1:], token},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			path := filepath.Join(sample.cwd, sample.filename)
@@ -69,8 +72,8 @@ func TestResolvedFileLinkFieldsCannotDiscloseCredentials(t *testing.T) {
 			check := agentwire.LinkChecks{Send: send, Key: agentwire.SendKey(send), CWD: sample.cwd, Files: []filelink.Identity{id}}
 			raw, _ := json.Marshal(check)
 			result, refusal := checkFileLinks(raw)
-			if refusal != nil || len(result.links) != 0 {
-				t.Fatalf("resolved credential got a record or refusal, count/refusal: %v, %v", result != nil && len(result.links) > 0, refusal)
+			if refusal != nil || len(result.links) != 1 || result.links[0].Path != path || result.links[0].Heading != sample.heading {
+				t.Fatalf("record %+v, refusal %v", result, refusal)
 			}
 		})
 	}

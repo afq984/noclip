@@ -98,7 +98,7 @@ test("peer overflow preserves the transcript cursor in the page cache", async ({
           }),
       ),
     )
-    .toBe("cursor:fixture:gen:pv:rv:181:anchor");
+    .toBe("cursor:fixture:gen:pv:181:anchor");
 });
 
 test("All keeps an expired unread message at the end with Send again", async ({

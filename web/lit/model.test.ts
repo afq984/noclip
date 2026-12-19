@@ -6,7 +6,13 @@ import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
-import { HubStore, echoCovered, lastPrompt, mergeEvents } from "./model.ts";
+import {
+  HubStore,
+  echoCovered,
+  lastPrompt,
+  mergeEvents,
+  transcriptRange,
+} from "./model.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
 
 const read = (name: string): unknown =>
@@ -21,6 +27,23 @@ const fixtures = Object.fromEntries(
     (name) => [name, read(name)],
   ),
 ) as unknown as Fixtures;
+test("transcriptRange reads the six-field cursor and ignores older ones", () => {
+  const start = "ffebe1cd:0123456789abcdef:10";
+  assert.deepEqual(
+    transcriptRange({
+      start,
+      cursor: "c3:ffebe1cd:0123456789abcdef:claude7:4498:6987f16a",
+    }),
+    { start: 10, end: 4498 },
+  );
+  assert.equal(
+    transcriptRange({
+      start,
+      cursor: "c2:ffebe1cd:0123456789abcdef:claude7:identity1:4498:6987f16a",
+    }),
+    undefined,
+  );
+});
 const settle = async () => {
   for (let i = 0; i < 8; i++) await setImmediate();
 };
@@ -37,6 +60,71 @@ async function setup(
   await settle();
   return { model, hub, transport };
 }
+
+test("a page cached under the older cursor is replaced by the fresh tail", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  const storage = new Map<string, unknown>();
+  const cacheKey = "page:local/claude/builder";
+  const cached = () => storage.get(cacheKey) as Page | undefined;
+  const sent: string[] = [];
+  async function start() {
+    const model = new HubStore();
+    const transport = hub.transport();
+    const send = transport.send.bind(transport);
+    model.route = "/a/local/builder";
+    model.storage.set = async (key, data) => {
+      storage.set(key, structuredClone(data));
+    };
+    model.storage.get = async <T>(key: string) => storage.get(key) as T;
+    transport.send = (q) => {
+      sent.push(q.t);
+      send(q);
+    };
+    t.after(() => model.dispose());
+    await model.start(new Session(transport, mockAuth, model.resume));
+    await settle();
+    return model;
+  }
+  hub.replayChatTranscript(
+    [
+      { id: "10:0", kind: "text", text: "Cached event" },
+      { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
+    ],
+    [],
+    { start: 0 },
+  );
+  (await start()).dispose();
+  const old = cached()!;
+  assert.equal(old.fromStart, true);
+  // A page of the same generation, stored under the older seven-field cursor.
+  storage.set(cacheKey, {
+    ...old,
+    cursor: "c2:fixture:gen:pv:identity1:100:anchor",
+  });
+
+  hub.replayChatTranscript(
+    [{ id: "300:0", kind: "text", text: "Fresh tail" }],
+    [],
+    { start: 300 },
+  );
+  const model = await start();
+  const page = model.page!;
+  assert.deepEqual(
+    page.events.map((e) => e.id),
+    ["300:0"],
+  );
+  assert.equal(page.start, "fixture:gen:300");
+  assert.equal(page.fromStart, false);
+  assert.equal(page.previousPrompt, undefined);
+  assert.deepEqual(transcriptRange(page), { start: 300, end: 301 });
+  assert.deepEqual(cached(), page);
+
+  sent.length = 0;
+  model.earlier();
+  await settle();
+  assert.ok(sent.includes("conv.before"), "earlier rows can be loaded");
+});
 
 test("earlier page saves pending peer facts across a failed batch, disconnect and cache restore", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -59,7 +147,7 @@ test("earlier page saves pending peer facts across a failed batch, disconnect an
     transport.send = (q) => {
       if (q.t === "conv.before") {
         const tail = model.page!;
-        const cursor = "cursor:fixture:gen:pv:rv:80:anchor";
+        const cursor = "cursor:fixture:gen:pv:80:anchor";
         transport.emit({
           t: "chat.peerRefs",
           m: q.m,

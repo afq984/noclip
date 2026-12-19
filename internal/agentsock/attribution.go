@@ -18,7 +18,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/herdrsock"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 type image struct {
@@ -382,7 +381,7 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 	}
 	labels := make(map[string]string, len(panes))
 	for _, p := range panes {
-		labels[p.ID] = redact.Text(p.Label)
+		labels[p.ID] = p.Label
 	}
 	anchors := make(map[int]anchor)
 	for _, agent := range agents {
@@ -398,7 +397,7 @@ func (a *attribution) load(ctx context.Context) (map[int]anchor, error) {
 			return nil, err
 		}
 		if oldest.pid != 0 {
-			anchors[oldest.pid] = anchor{process: oldest, term: agent.Terminal, label: labels[agent.Pane], name: redact.Text(agent.Name), kind: agent.Agent}
+			anchors[oldest.pid] = anchor{process: oldest, term: agent.Terminal, label: labels[agent.Pane], name: agent.Name, kind: agent.Agent}
 		}
 	}
 	return anchors, nil

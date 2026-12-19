@@ -99,7 +99,7 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 }
 
 // Arbitrarily many events or huge non-body metadata cannot be represented by
-// byte-only row cursors in one frame. Preserve the whole redacted row behind a
+// byte-only row cursors in one frame. Preserve the whole row behind a
 // fetchable notice, just as the reader already represents over-limit raw rows.
 func (s Service) smallRow(row jsonl.Row, gen string) []transcript.Event {
 	h := (transcript.Handle{Pos: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: gen, Off: row.Off}, Field: "row"}).String()

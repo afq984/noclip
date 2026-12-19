@@ -369,8 +369,6 @@ finds no reason to keep.
 - **History:** a list of past sessions.
 - **Harness sandboxes:** agents running inside the sandboxes built into their harnesses. noclip doesn't rely on these
   for isolation (B5-Machines).
-- **Secret redaction:** known secret formats, such as API keys and tokens, are masked before text leaves the agent's
-  machine.
 
 ## Not building (yet)
 

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testherdr"
 	"net"
 	"net/http"
@@ -206,7 +208,7 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		t.Fatal(paired, e)
 	}
 	doctor := run("doctor")
-	if !strings.Contains(doctor, "v2 negotiated") || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
+	if !strings.Contains(doctor, fmt.Sprintf("requires coordinator protocol %d", proto.Version)) || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
 		t.Fatal("doctor missing integration status")
 	}
 	if strings.TrimSpace(run("devices", "list")) != "[]" {

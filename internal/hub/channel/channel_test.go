@@ -19,7 +19,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
-	"github.com/afq984/noclip/internal/redact"
 )
 
 func fixture(t *testing.T) (*Channel, *time.Time, hub.Agent, hub.Agent, []hub.Agent) {
@@ -514,23 +513,20 @@ func TestWaitersWithLargeArchive(t *testing.T) {
 	t.Logf("100k historical rows and 30 waiters: send %s, pull %s", sendTime, pullTime)
 }
 
-func TestExpandedRedactionUsesOriginalBodySize(t *testing.T) {
+func TestTokenShapedBodyIsDeliveredUnchanged(t *testing.T) {
 	c, _, sender, recipient, agents := fixture(t)
 	body := strings.Repeat("z", 15000) + " sk-" + strings.Repeat("a", 800)
-	redacted := redact.Text(body)
-	size := len(body)
-	if len(redacted) <= MaxBody {
-		t.Fatal("fixture did not expand")
-	}
-	req := Send{CID: hub.ID("", 16), To: "builder", Body: redacted}
-	msg, err := c.send(t.Context(), sender, agents, req, nil, &size, nil)
+	req := Send{CID: hub.ID("", 16), To: "builder", Body: body}
+	msg, err := c.Send(t.Context(), sender, agents, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, err := c.Pull(t.Context(), ref(recipient), Filter{One: true})
-	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != msg.Msg || out.Msgs[0].Body != redacted {
+	if err != nil || len(out.Msgs) != 1 || out.Msgs[0].Msg != msg.Msg || out.Msgs[0].Body != body {
 		t.Fatal(err)
 	}
+	_, err = c.Send(t.Context(), sender, agents, Send{CID: hub.ID("", 16), To: "builder", Body: strings.Repeat("z", MaxBody+1)})
+	checkCode(t, err, "too_large")
 }
 
 func TestShowWaitsForExistingClaim(t *testing.T) {
