@@ -3,6 +3,7 @@ package main
 
 import (
 	"crypto/rand"
+	"errors"
 	"flag"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"syscall"
@@ -59,16 +61,19 @@ func main() {
 }
 
 type box struct {
-	instance string
-	budget   *journal.Budget
-	mu       sync.Mutex
-	next     int
-	children map[int]*child
+	instance   string
+	budget     *journal.Budget
+	mu         sync.Mutex
+	next       int
+	children   map[int]*child
+	startID    uint64
+	startReply wire.Reply
 }
 
 type child struct {
 	process     *os.Process
 	group       int
+	groupErr    error
 	input       input
 	streams     map[string]*journal.Stream
 	exit        *int
@@ -99,7 +104,11 @@ func (b *box) serve(c net.Conn) {
 			wire.Write(c, wire.Reply{})
 			os.Exit(0) // Exiting ends the box's PID namespace.
 		}
-		if wire.Write(c, b.handle(q)) != nil {
+		reply := b.handle(q)
+		if len(q.Data) >= 1<<20 {
+			debug.FreeOSMemory() // Release the JSON frame and decoded input before going idle.
+		}
+		if wire.Write(c, reply) != nil {
 			return
 		}
 	}
@@ -107,7 +116,7 @@ func (b *box) serve(c net.Conn) {
 
 func (b *box) handle(q wire.Request) wire.Reply {
 	switch q.Op {
-	case "start":
+	case "start", "queryStart":
 		return b.start(q)
 	case "list":
 		return b.list(q)
@@ -131,7 +140,9 @@ func (b *box) handle(q wire.Request) wire.Reply {
 			return wire.Reply{Error: "process running"}
 		}
 		delete(b.children, q.Process)
-		unix.Close(p.group)
+		if p.groupErr == nil {
+			unix.Close(p.group)
+		}
 		for _, s := range p.streams {
 			s.Forget()
 		}
@@ -152,6 +163,9 @@ func (b *box) handle(q wire.Request) wire.Reply {
 func (p *child) signal(sig unix.Signal, group bool) error {
 	if !group {
 		return p.process.Signal(sig)
+	}
+	if p.groupErr != nil {
+		return os.NewSyscallError("pidfd_open", p.groupErr)
 	}
 	// Our pidfd still names the original group after Wait reaps its leader.
 	const pidfdSignalProcessGroup = 1 << 2 // linux/pidfd.h
@@ -189,8 +203,50 @@ func (b *box) list(q wire.Request) wire.Reply {
 }
 
 func (b *box) start(q wire.Request) wire.Reply {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case q.ID == 0:
+		return wire.Reply{Error: "missing start ID"}
+	case q.ID <= b.startID:
+		if q.Op == "start" {
+			return wire.Reply{Error: "start ID reused"}
+		}
+		if q.ID < b.startID {
+			return wire.Reply{Outcome: "unknown"}
+		}
+		return b.startReply
+	case b.startReply.Outcome == "pending":
+		return wire.Reply{Error: "start busy"}
+	}
+	b.startID = q.ID
+	if q.Op == "queryStart" {
+		b.startReply = wire.Reply{Outcome: "notStarted"}
+		return b.startReply
+	}
+	b.startReply = wire.Reply{Outcome: "pending"}
+	b.mu.Unlock()
+	p, cmd, err := b.spawn(q)
+	b.mu.Lock()
+	if err != nil {
+		msg := err.Error()
+		if len(msg) > 4096 { // Even six JSON bytes per byte fit easily in MaxFrame.
+			msg = msg[:2048] + "..." + msg[len(msg)-2048:]
+		}
+		b.startReply = wire.Reply{Outcome: "notStarted", Error: msg}
+		return b.startReply
+	}
+	b.next++
+	b.children[b.next] = p
+	b.startReply = wire.Reply{Outcome: "started", Process: b.next}
+	b.budget.Changed()
+	go b.wait(p, cmd)
+	return b.startReply
+}
+
+func (b *box) spawn(q wire.Request) (*child, *exec.Cmd, error) {
 	if len(q.Args) == 0 {
-		return wire.Reply{Error: "missing command"}
+		return nil, nil, errors.New("missing command")
 	}
 	cmd := exec.Command(q.Args[0], q.Args[1:]...)
 	cmd.Dir, cmd.Env = q.Dir, q.Env
@@ -200,27 +256,21 @@ func (b *box) start(q wire.Request) wire.Reply {
 	for name, dst := range map[string]*io.Writer{"stdout": &cmd.Stdout, "stderr": &cmd.Stderr} {
 		s, w, err := b.budget.Pipe()
 		if err != nil {
-			return wire.Reply{Error: err.Error()}
+			return nil, nil, err
 		}
 		defer w.Close()
 		p.streams[name], *dst = s, w
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return wire.Reply{Error: err.Error()}
+		return nil, nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return wire.Reply{Error: err.Error()}
+		return nil, nil, err
 	}
-	p.group, _ = unix.PidfdOpen(cmd.Process.Pid, 0)
+	p.group, p.groupErr = unix.PidfdOpen(cmd.Process.Pid, 0)
 	p.process, p.input.pipe, p.input.changed = cmd.Process, stdin, b.budget.Changed
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.next++
-	b.children[b.next] = p
-	b.budget.Changed()
-	go b.wait(p, cmd)
-	return wire.Reply{Process: b.next}
+	return p, cmd, nil
 }
 
 func (b *box) wait(p *child, cmd *exec.Cmd) {

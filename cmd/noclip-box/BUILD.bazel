@@ -36,6 +36,7 @@ go_test(
         "input_test.go",
         "lifecycle_test.go",
         "main_test.go",
+        "start_test.go",
     ],
     data = [
         ":box_sources",

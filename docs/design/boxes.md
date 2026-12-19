@@ -235,14 +235,14 @@ Terminals, resizing and `/run/noclip/agent.sock` belong to a later protocol vers
 The box speaks first. It sends its protocol version and the instance identifier it generated at startup. The hub
 answers with the version it will use and, on reconnect, the instance it expects. A mismatch gets an error and
 ends that connection. Children keep running. If the hub cannot speak the box's version, it tells the user the
-box needs a restart. A change of instance invalidates all process numbers, input outcomes and output offsets.
+box needs a restart. A change of instance invalidates all process numbers, request outcomes and output offsets.
 
 Version 1 uses length-prefixed JSON frames. The encoded limits are 20 MiB for a request and 1 MiB for a greeting
 or reply. The receiver checks the length before allocating the body. The
 [field definitions](../../internal/box/wire/wire.go) cover these operations.
 
-- Start a child with an argument list, environment and working folder. The hub checks that these are valid UTF-8.
-  Bare commands use the box process's search path.
+- Start a child with an argument list, environment and working folder, or query a start by ID.
+  The hub checks that the strings are valid UTF-8. Bare commands use the box process's search path.
 - Write one complete message to a child's input, query the outcome by request ID, or close that input.
 - Read stdout or stderr from a byte offset and optionally confirm how much the hub has consumed.
 - Signal a child or its process group. The box keeps a pidfd until it forgets the child, so group signals
@@ -254,6 +254,23 @@ or reply. The receiver checks the length before allocating the body. The
 
 Each connection handles requests in order. The hub uses one write connection per child, a separate connection
 to watch the box and another for reads and control while a write or watch is waiting.
+
+### Starts
+
+One issuer in the hub serialises all starts for a box, including login copies. It assigns nonzero, strictly
+increasing `ID` values per instance, independently of input IDs. It durably saves the instance, ID and intended
+job before sending `start` and saves the result before advancing to a higher ID. After a hub restart it resolves
+any outstanding start first. Login bytes and box diagnostics stay out of these records.
+
+The box reserves the ID as `pending` before setting up pipes or running the command. It publishes the child and
+`started` with its process number together, or records `notStarted` with a bounded error, before replying.
+The box rejects duplicate and older starts. While pending it refuses higher IDs on both operations.
+
+After a lost reply the hub reconnects to the same instance and sends `queryStart` with the saved ID. It can
+repeat the query after another disconnect or while the answer is `pending`. A query that arrives first for a
+fresh ID records `notStarted` before replying and prevents a delayed start with that ID from running. The
+latest result survives exit and `forget`. A higher ID retires it. A query for an older ID returns `unknown`.
+If the instance changed, the old outcome is unknown too. The hub never retries a start automatically.
 
 ### Input
 

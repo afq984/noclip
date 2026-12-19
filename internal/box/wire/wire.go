@@ -22,13 +22,21 @@ type Hello struct {
 	Instance string `json:"instance,omitempty"`
 }
 
-// Process numbers, input IDs and byte offsets are local to one instance.
+// Process numbers, request IDs and byte offsets are local to one instance.
 // close ends stdin only and can be repeated. forget discards an exited child's
 // record and output, closing the pipes even for descendants (SIGPIPE).
 // stop ends the box.
 type Request struct {
 	Op      string `json:"op"`
 	Process int    `json:"process,omitempty"`
+
+	// ID is nonzero for start, queryStart, write and query.
+	// One issuer serializes all starts, including helpers. Increase ID per
+	// instance, independently of input. Save the instance, job and ID before
+	// start, then the outcome before advancing. Recover with queryStart.
+	// A fresh queryStart bars that start. Higher IDs get "start busy" while
+	// pending. Only the latest result survives, even through forget.
+	ID uint64 `json:"id,omitempty"`
 
 	// start. The hub rejects invalid UTF-8 in Args, Env and Dir before encoding.
 	// Bare commands use the box's PATH. Use an absolute path to select a binary.
@@ -40,7 +48,6 @@ type Request struct {
 	// Query after a disconnect. A query above LastID reserves that ID and
 	// rules out any later write under it. While input is pending, a higher
 	// ID gets "input busy". Never resend unknown input.
-	ID   uint64 `json:"id,omitempty"`
 	Data []byte `json:"data,omitempty"`
 
 	// read. Acknowledge both streams even after exit. Consumed explicitly
@@ -79,16 +86,19 @@ type Process struct {
 	Stderr      Stream `json:"stderr"`
 }
 
+// For start and queryStart, Outcome is started (with Process), notStarted
+// (with Error on failure), pending or unknown. Rejected IDs get only Error.
+// Input uses written, notWritten, pending or unknown.
 type Reply struct {
 	Error     string    `json:"error,omitempty"`
 	Process   int       `json:"process,omitempty"`
 	Processes []Process `json:"processes,omitempty"`
 	More      bool      `json:"more,omitempty"`
 	Counter   uint64    `json:"counter,omitempty"`
-	Outcome   string    `json:"outcome,omitempty"` // written, notWritten, pending or unknown
-	Data      []byte    `json:"data,omitempty"`    // up to 64 KiB per read
-	First     int64     `json:"first,omitempty"`   // earliest available offset
-	Full      bool      `json:"full,omitempty"`    // same as Stream.Full
+	Outcome   string    `json:"outcome,omitempty"`
+	Data      []byte    `json:"data,omitempty"`  // up to 64 KiB per read
+	First     int64     `json:"first,omitempty"` // earliest available offset
+	Full      bool      `json:"full,omitempty"`  // same as Stream.Full
 	EOF       bool      `json:"eof,omitempty"`
 }
 

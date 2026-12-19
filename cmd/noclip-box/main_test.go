@@ -50,8 +50,8 @@ func TestMain(m *testing.M) {
 }
 
 type server struct {
-	path string
-	cmd  *exec.Cmd
+	path, state string
+	cmd         *exec.Cmd
 }
 
 func launch(t *testing.T, limit int) server {
@@ -77,7 +77,8 @@ func launch(t *testing.T, limit int) server {
 	if file := os.Getenv("NOCLIP_BOX_BIN"); file != "" {
 		bin = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), file)
 	}
-	cmd := exec.Command(bin, "--state", t.TempDir(), "--journal-bytes", strconv.Itoa(limit))
+	state := t.TempDir()
+	cmd := exec.Command(bin, "--state", state, "--journal-bytes", strconv.Itoa(limit))
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "GORACE=atexit_sleep_ms=0"}
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = []*os.File{f, os.Stdin}
@@ -91,7 +92,7 @@ func launch(t *testing.T, limit int) server {
 			cmd.Wait()
 		}
 	})
-	return server{path, cmd}
+	return server{path, state, cmd}
 }
 
 type client struct {
@@ -193,7 +194,7 @@ func TestBinaryReplay(t *testing.T) {
 	s := launch(t, 1<<20)
 	c := s.connect(t, "")
 	dir := t.TempDir()
-	start := wire.Request{Op: "start", Env: []string{"MARK=ok"}, Dir: dir,
+	start := wire.Request{Op: "start", ID: 1, Env: []string{"MARK=ok"}, Dir: dir,
 		Args: []string{"/bin/sh", "-c", `printf '%s:%s\000\377' "$MARK" "$PWD" >&2; exec /usr/bin/head -c 200002`}}
 	p := c.ok(start).Process
 	data := bytes.Repeat([]byte{0xff, 0, 0x80, 10, 0, 1, 2}, 28572)[:200002]
@@ -229,7 +230,7 @@ func TestBinaryReplay(t *testing.T) {
 func TestDisconnectAndDuplicate(t *testing.T) {
 	s := launch(t, 1<<20)
 	c := s.connect(t, "")
-	p := c.ok(wire.Request{Op: "start", Args: []string{"/bin/cat"}}).Process
+	p := c.ok(wire.Request{Op: "start", ID: 1, Args: []string{"/bin/cat"}}).Process
 	f, err := c.File()
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +281,7 @@ func TestJournalBackpressure(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := c.ok(wire.Request{Op: "start", Args: []string{"/usr/bin/head", "-c", strconv.Itoa(len(data)), path}}).Process
+	p := c.ok(wire.Request{Op: "start", ID: 1, Args: []string{"/usr/bin/head", "-c", strconv.Itoa(len(data)), path}}).Process
 	q := wire.Request{Op: "read", Process: p, Stream: "stdout"}
 	r := c.until(q, func(r wire.Reply) bool { return r.Full })
 	if len(r.Data) != limit {
@@ -305,7 +306,7 @@ func TestJournalBackpressure(t *testing.T) {
 func TestHandshakeAndLifetime(t *testing.T) {
 	s := launch(t, 1<<20)
 	c := s.connect(t, "")
-	p := c.ok(wire.Request{Op: "start", Args: []string{"/bin/cat"}}).Process
+	p := c.ok(wire.Request{Op: "start", ID: 1, Args: []string{"/bin/cat"}}).Process
 	c.Close()
 	bad, h := s.hello(t, wire.Hello{Version: wire.Version + 1})
 	var rejection wire.Reply
@@ -322,11 +323,19 @@ func TestHandshakeAndLifetime(t *testing.T) {
 	}
 	c.ok(wire.Request{Op: "signal", Process: p, Signal: int(unix.SIGKILL)})
 	c.exit(-int(unix.SIGKILL))
+	// Lose a successful reply just before replacement. Even if the new
+	// box reuses the ID, its process cannot answer for the old instance.
+	s.connect(t, c.instance).drop(echo(42, "old"))
+	c.until(wire.Request{Op: "list"}, func(r wire.Reply) bool {
+		return len(r.Processes) == 2 && r.Processes[1].Exit != nil
+	})
 	c.ok(wire.Request{Op: "stop"})
 	if err := s.cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
 	next := launch(t, 1<<20)
+	fresh := next.connect(t, "")
+	fresh.expect(echo(42, "replacement"), wire.Reply{Outcome: "started", Process: 1})
 	bad, h = next.hello(t, wire.Hello{Version: wire.Version, Instance: c.instance})
 	if err := wire.Read(bad, &rejection); err != nil || rejection.Error != "instance changed" || h.Instance == c.instance {
 		t.Fatal(h, rejection, err)
@@ -334,12 +343,14 @@ func TestHandshakeAndLifetime(t *testing.T) {
 	if err := wire.Read(bad, new(wire.Reply)); err != io.EOF {
 		t.Fatalf("instance mismatch: %v", err)
 	}
+	fresh.expect(queryStart(42), wire.Reply{Outcome: "started", Process: 1})
+	fresh.children("replacement")
 }
 
 func TestChildDescriptorsAndDeathSignal(t *testing.T) {
 	c := launch(t, 1<<20).connect(t, "")
 	script := `for f in /proc/self/fd/*; do if [ -L "$f" ]; then echo "${f##*/}"; fi; done; exit 7`
-	p := c.ok(wire.Request{Op: "start", Args: []string{"/bin/sh", "-c", script}}).Process
+	p := c.ok(wire.Request{Op: "start", ID: 1, Args: []string{"/bin/sh", "-c", script}}).Process
 	c.exit(7)
 	q := wire.Request{Op: "read", Process: p, Stream: "stdout"}
 	if got := string(c.read(q, 6)); got != "0\n1\n2\n" {
@@ -351,7 +362,7 @@ func TestChildDescriptorsAndDeathSignal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q.Process = c.ok(wire.Request{Op: "start", Args: []string{self, "death-signal"}}).Process
+	q.Process = c.ok(wire.Request{Op: "start", ID: 2, Args: []string{self, "death-signal"}}).Process
 	q.Offset = 0
 	if got := string(c.read(q, 1)); got != "0" {
 		t.Fatalf("parent death signal: %s", got)

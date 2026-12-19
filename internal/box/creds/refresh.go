@@ -16,9 +16,14 @@ import (
 // defaultRefreshTimeout bounds Refresh when the context has no deadline.
 var defaultRefreshTimeout = 30 * time.Second
 
-// Refresh copies available logins on request. ctx must be non-nil. It sets
-// the connection deadline to the earlier of the context's deadline and
-// defaultRefreshTimeout, for the whole exchange, and leaves that deadline
+// StartFunc starts a copy through the box's single issuer. It must verify
+// the instance, allocate and recover IDs like any other start, and respect
+// ctx. It returns the process number. Refresh discards its diagnostics.
+type StartFunc func(ctx context.Context, instance string, args []string) (int, error)
+
+// Refresh copies available logins on request. ctx and start must be non-nil. It sets
+// the deadline for start and conn to the earlier of the context's deadline
+// and defaultRefreshTimeout for the whole exchange, and leaves that deadline
 // set on conn when it returns (net.Conn offers no way to read back a
 // caller's previous deadline, so a caller that reuses conn must set its
 // own deadline again). Cancelling ctx also expires the connection
@@ -26,17 +31,15 @@ var defaultRefreshTimeout = 30 * time.Second
 // close it afterwards. A box can stall a write (for example, with a FIFO).
 //
 // A copy that fails before its rename leaves the previous login
-// untouched: the child writes a temporary file and renames it onto the
-// target only after checking its size. But an error after the login was
-// sent means the outcome is unknown: a lost reply, or the deadline
-// expiring after the rename, leaves it unclear whether the target was
-// replaced, and files copied earlier in the same call may already have
-// been replaced. Refresh never retries automatically.
-func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harness) ([]string, error) {
-	deadline := time.Now().Add(defaultRefreshTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
+// untouched. The child writes a temporary file and renames it onto the
+// target only after checking its size. An error after sending the login
+// leaves the outcome unknown. The rename may have happened before the
+// deadline expired or a reply was lost. Earlier copies in the same call
+// may also have succeeded. Refresh never retries automatically.
+func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harness, start StartFunc) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultRefreshTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, errors.New("box connection failed")
 	}
@@ -59,7 +62,7 @@ func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harn
 		if len(data) > limit {
 			return wire.ErrSize
 		}
-		return refresh(conn, path, data)
+		return refresh(ctx, conn, start, h.Instance, path, data)
 	})
 }
 
@@ -73,7 +76,7 @@ func request(conn net.Conn, q wire.Request) (wire.Reply, error) {
 	return r, nil
 }
 
-func refresh(conn net.Conn, path string, data []byte) error {
+func refresh(ctx context.Context, conn net.Conn, start StartFunc, instance, path string, data []byte) error {
 	// Only fixed relative paths from logins appear in the command. The
 	// login bytes go only through the child's input, never in arguments;
 	// the expected byte count is passed as $1.
@@ -93,14 +96,10 @@ func refresh(conn net.Conn, path string, data []byte) error {
 		"chmod 0600 \"$tmp\" || exit 1; " +
 		"mv -fT -- \"$tmp\" " + path + " || exit 1; " +
 		"trap - EXIT; exit 0"
-	r, err := request(conn, wire.Request{Op: "start", Args: []string{"/bin/sh", "-c", script, "sh", strconv.Itoa(len(data))}})
-	if err != nil {
-		return err
-	}
-	if r.Error != "" || r.Process <= 0 {
+	p, err := start(ctx, instance, []string{"/bin/sh", "-c", script, "sh", strconv.Itoa(len(data))})
+	if err != nil || p <= 0 {
 		return errors.New("box could not start copy")
 	}
-	p := r.Process
 	w, err := request(conn, wire.Request{Op: "write", Process: p, ID: 1, Data: data})
 	if err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -39,6 +40,7 @@ func launch(t *testing.T, host, box string, extra ...string) net.Conn {
 	path := filepath.Join(dir, "box.sock")
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	must(t, err)
+	l.SetUnlinkOnClose(false)
 	defer l.Close()
 	f, err := l.File()
 	must(t, err)
@@ -65,6 +67,104 @@ func launch(t *testing.T, host, box string, extra ...string) net.Conn {
 	return c
 }
 
+// Stand in for the shared issuer on a single test instance. Return raw
+// diagnostics so the tests can detect leaks through Refresh.
+func startOn(conn net.Conn) StartFunc {
+	id := uint64(40)
+	return func(ctx context.Context, instance string, args []string) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		id++
+		r, err := request(conn, wire.Request{Op: "start", ID: id, Args: args})
+		if err != nil {
+			return 0, err
+		}
+		if r.Error != "" || r.Outcome != "started" {
+			return 0, errors.New(r.Error)
+		}
+		return r.Process, nil
+	}
+}
+
+func TestRefreshSharedStarts(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, firstPath), secret)
+	put(t, filepath.Join(host, secondPath), secret)
+	c := launch(t, host, box)
+	control, err := net.Dial("unix", c.RemoteAddr().String())
+	must(t, err)
+	defer control.Close()
+	must(t, control.SetDeadline(time.Now().Add(10*time.Second)))
+	var h wire.Hello
+	must(t, wire.Read(control, &h))
+	must(t, wire.Write(control, h))
+	start := startOn(control)
+	check := func(id uint64, process int) {
+		t.Helper()
+		q := wire.Request{Op: "queryStart", ID: id}
+		r, err := request(control, q)
+		must(t, err)
+		if r.Error != "" || r.Outcome != "started" || r.Process != process {
+			t.Fatalf("start %d: outcome %q, process %d, want %d", id, r.Outcome, r.Process, process)
+		}
+		dup, err := request(control, wire.Request{Op: "start", ID: id, Args: []string{"/bin/true"}})
+		must(t, err)
+		if dup.Error == "" || dup.Process != 0 {
+			t.Fatal("duplicate start accepted", id)
+		}
+	}
+	ordinary := func(id uint64, process int, name string) {
+		t.Helper()
+		p, err := start(t.Context(), h.Instance, []string{"/bin/echo", name})
+		must(t, err)
+		check(id, process)
+		if p != process {
+			t.Fatal("wrong command process", p)
+		}
+		for {
+			r, err := request(control, wire.Request{Op: "read", Process: p, Stream: "stdout"})
+			must(t, err)
+			if r.Error != "" || r.EOF || len(r.Data) != 0 {
+				if r.Error != "" || string(r.Data) != name+"\n" {
+					t.Fatal("wrong command output", name)
+				}
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	ordinary(41, 1, "before")
+	copies := 0
+	_, err = Refresh(t.Context(), host, c, allHarnesses, func(ctx context.Context, instance string, args []string) (int, error) {
+		if instance != h.Instance || instance == "" {
+			t.Fatal("start on a different instance")
+		}
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > defaultRefreshTimeout {
+			t.Fatal("unbounded start")
+		}
+		if copies == 1 {
+			check(42, 2) // The previous copy was already forgotten.
+			ordinary(43, 3, "between")
+		}
+		copies++
+		return start(ctx, instance, args)
+	})
+	must(t, err)
+	if copies != 2 {
+		t.Fatal("wrong number of copies", copies)
+	}
+	check(44, 4)
+	ordinary(45, 5, "after")
+	checkFile(t, filepath.Join(box, firstPath), secret)
+	checkFile(t, filepath.Join(box, secondPath), secret)
+	r, err := request(control, wire.Request{Op: "list"})
+	must(t, err)
+	if len(r.Processes) != 3 || r.Processes[0].Number != 1 || r.Processes[1].Number != 3 || r.Processes[2].Number != 5 {
+		t.Fatal("unexpected children after refresh")
+	}
+}
+
 func TestRefresh(t *testing.T) {
 	host, box := homes(t)
 	link := filepath.Join(box, firstPath)
@@ -80,7 +180,7 @@ func TestRefresh(t *testing.T) {
 	put(t, filepath.Join(host, deepPath), large)
 	check := guard(t, target)
 	c := launch(t, host, box)
-	missing, err := Refresh(context.Background(), host, c, allHarnesses)
+	missing, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
 	must(t, err)
 	if len(missing) != 0 {
 		t.Fatal("reported missing files")
@@ -109,7 +209,7 @@ func TestRefresh(t *testing.T) {
 		// namespace, or the link would dangle there (its /tmp is a
 		// fresh tmpfs) and plain mv would replace it anyway.
 		c := launch(t, host, box, "--bind", linked, linked)
-		missing, err := Refresh(context.Background(), host, c, []Harness{HarnessClaudeCode})
+		missing, err := Refresh(context.Background(), host, c, []Harness{HarnessClaudeCode}, startOn(c))
 		must(t, err)
 		if len(missing) != 0 {
 			t.Fatal("reported missing files for link to directory")
@@ -152,7 +252,7 @@ func TestRefreshFailure(t *testing.T) {
 	put(t, filepath.Join(host, firstPath), secret)
 	must(t, os.MkdirAll(filepath.Join(box, firstPath), 0700))
 	c := launch(t, host, box)
-	_, err := Refresh(context.Background(), host, c, allHarnesses)
+	_, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
 	refused(t, err)
 	assertNoTemp(t, filepath.Join(box, ".claude"))
 	checkForgotten(t, c)
@@ -165,7 +265,7 @@ func TestRefreshEnabledHarnesses(t *testing.T) {
 	put(t, filepath.Join(host, deepPath), secret)
 	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, deepPath))
 	c := launch(t, host, box)
-	missing, err := Refresh(context.Background(), host, c, []Harness{HarnessCodex})
+	missing, err := Refresh(context.Background(), host, c, []Harness{HarnessCodex}, startOn(c))
 	must(t, err)
 	check()
 	if len(missing) != 0 {
@@ -187,7 +287,7 @@ func TestRefreshEmptyHarnesses(t *testing.T) {
 	put(t, filepath.Join(host, deepPath), secret)
 	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, secondPath), filepath.Join(host, deepPath))
 	c := script(t, 0, "none")
-	missing, err := Refresh(context.Background(), host, c, nil)
+	missing, err := Refresh(context.Background(), host, c, nil, startOn(c))
 	must(t, err)
 	check()
 	if len(missing) != 0 {
@@ -230,7 +330,7 @@ func script(t *testing.T, copies int, fail string) *scriptedConn {
 			var r wire.Reply
 			switch op {
 			case "start":
-				r.Process = process
+				r.Outcome, r.Process = "started", process
 			case "write":
 				r.Outcome = outcome
 			case "list":
@@ -251,7 +351,7 @@ func TestRefreshProtocol(t *testing.T) {
 			host, _ := homes(t)
 			put(t, filepath.Join(host, deepPath), secret)
 			c := script(t, 1, fail)
-			missing, err := Refresh(context.Background(), host, c, allHarnesses)
+			missing, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
 			if fail != "none" {
 				refused(t, err)
 				return
@@ -269,7 +369,7 @@ func TestRefreshProtocol(t *testing.T) {
 					t.Fatal("unexpected operation or secret in command")
 				}
 				if op == "start" {
-					if len(q.Args) != 5 || q.Args[0] != "/bin/sh" || q.Args[1] != "-c" || q.Args[3] != "sh" || q.Args[4] != strconv.Itoa(len(secret)) {
+					if q.ID != 41 || len(q.Args) != 5 || q.Args[0] != "/bin/sh" || q.Args[1] != "-c" || q.Args[3] != "sh" || q.Args[4] != strconv.Itoa(len(secret)) {
 						t.Fatal("wrong start arguments or expected byte count")
 					}
 					for _, want := range []string{"umask 077", "mkdir -p", "mktemp", ".noclip.XXXXXX", "cat > \"$tmp\"", "wc -c", "\"$1\"", "mv -fT", "trap", "rm -f"} {
@@ -303,7 +403,7 @@ func TestHomeOpens(t *testing.T) {
 		put(t, home+"/begin", "")
 		_, err := First(home, home+"/box", allHarnesses)
 		must(t, err)
-		_, err = Refresh(context.Background(), home, c, allHarnesses)
+		_, err = Refresh(context.Background(), home, c, allHarnesses, startOn(c))
 		must(t, err)
 		put(t, home+"/end", "")
 		return
@@ -355,7 +455,7 @@ func TestRefreshFIFO(t *testing.T) {
 			defer cancel()
 			c := launch(t, host, box)
 			start := time.Now()
-			_, err := Refresh(ctx, host, c, allHarnesses)
+			_, err := Refresh(ctx, host, c, allHarnesses, startOn(c))
 			if elapsed := time.Since(start); elapsed >= 3*time.Second {
 				t.Fatal("Refresh did not return before its deadline")
 			}
@@ -416,7 +516,7 @@ func TestRefreshShortInput(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c := launch(t, host, box)
-	_, err := Refresh(ctx, host, &shortInputConn{Conn: c}, allHarnesses)
+	_, err := Refresh(ctx, host, &shortInputConn{Conn: c}, allHarnesses, startOn(c))
 	refused(t, err)
 	checkFile(t, filepath.Join(box, firstPath), "old-login")
 	assertNoTemp(t, filepath.Join(box, ".claude"))
@@ -438,7 +538,7 @@ func TestRefreshRenameFailure(t *testing.T) {
 	// before the bind overlays them inside the namespace.
 	put(t, filepath.Join(box, firstPath), "placeholder")
 	c := launch(t, host, box, "--bind", old, filepath.Join(host, firstPath))
-	_, err := Refresh(context.Background(), host, c, allHarnesses)
+	_, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
 	refused(t, err)
 	st, err := os.Lstat(old)
 	must(t, err)
@@ -483,7 +583,8 @@ func TestRefreshStallingPeer(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		start := time.Now()
-		_, err := Refresh(ctx, host, stallingConn(t), allHarnesses)
+		c := stallingConn(t)
+		_, err := Refresh(ctx, host, c, allHarnesses, startOn(c))
 		elapsed := time.Since(start)
 		refused(t, err)
 		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
@@ -497,7 +598,8 @@ func TestRefreshStallingPeer(t *testing.T) {
 		defaultRefreshTimeout = 200 * time.Millisecond
 		t.Cleanup(func() { defaultRefreshTimeout = old })
 		start := time.Now()
-		_, err := Refresh(context.Background(), host, stallingConn(t), allHarnesses)
+		c := stallingConn(t)
+		_, err := Refresh(context.Background(), host, c, allHarnesses, startOn(c))
 		elapsed := time.Since(start)
 		refused(t, err)
 		if elapsed < 100*time.Millisecond || elapsed >= 2*time.Second {
