@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,7 +28,6 @@ const ghostSuggestion = "inspect the imaginary moon cheese"
 const composerPrompt = "realagent composer delivery sentinel"
 
 var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-var tracedIP = regexp.MustCompile(`(?:inet_addr\(|inet_pton\(AF_INET6, )"([^"]+)"`)
 
 const realClaudeVersion = "2.1.332"
 
@@ -176,12 +174,8 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 		}
 		if name == "network.log" {
 			traceFound = len(b) > 0
-			for _, line := range strings.Split(string(b), "\n") {
-				for _, match := range tracedIP.FindAllStringSubmatch(line, -1) {
-					if !net.ParseIP(match[1]).IsLoopback() {
-						t.Log("non-loopback network:", line)
-					}
-				}
+			if bad := nonLoopbackTraces(string(b)); len(bad) > 0 {
+				t.Errorf("non-loopback network in network.log:\n%s", strings.Join(bad, "\n"))
 			}
 		}
 	}

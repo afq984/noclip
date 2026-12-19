@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -342,5 +343,47 @@ func TestTailscaleSettings(t *testing.T) {
 		if tc.errorText == "" && e != nil || tc.errorText != "" && (e == nil || e.Error() != tc.errorText) {
 			t.Fatalf("config %q: %v", tc.config, e)
 		}
+	}
+}
+
+func TestNonLoopbackTraces(t *testing.T) {
+	ipv4 := func(ip string) string {
+		return `connect(5, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("` + ip + `")}, 16) = 0`
+	}
+	ipv6 := func(ip string) string {
+		return `connect(5, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "` + ip + `", &sin6_addr), sin6_scope_id=0}, 28) = 0`
+	}
+	loopbackV4 := ipv4("127.0.0.1")
+	loopbackV6 := ipv6("::1")
+	badV4 := ipv4("10.0.0.1")
+	badV6 := ipv6("2001:db8::1")
+	noAddress := `read(3, "hello", 5) = 5`
+	mixed := strings.Join([]string{loopbackV4, badV4, noAddress, loopbackV6, badV6}, "\n")
+	loopbackAndBad := `connect(5, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("127.0.0.1")}, 16) = 0; connect(6, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("10.0.0.1")}, 16) = 0`
+	twoBad := `connect(5, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("10.0.0.1")}, 16) = 0; connect(6, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.1")}, 16) = 0`
+	for _, tc := range []struct {
+		name string
+		log  string
+		want []string
+	}{
+		{name: "ipv4 loopback", log: loopbackV4},
+		{name: "ipv4 loopback range", log: ipv4("127.0.0.2")},
+		{name: "ipv6 loopback", log: loopbackV6},
+		{name: "ipv4-mapped loopback", log: ipv6("::ffff:127.0.0.1")},
+		{name: "no address", log: noAddress},
+		{name: "empty log", log: ""},
+		{name: "private ipv4", log: badV4, want: []string{badV4}},
+		{name: "global ipv6", log: badV6, want: []string{badV6}},
+		{name: "ipv4-mapped private", log: ipv6("::ffff:10.0.0.1"), want: []string{ipv6("::ffff:10.0.0.1")}},
+		{name: "unparseable address", log: ipv4("not-an-ip"), want: []string{ipv4("not-an-ip")}},
+		{name: "loopback and non-loopback on one line", log: loopbackAndBad, want: []string{loopbackAndBad}},
+		{name: "two non-loopback on one line", log: twoBad, want: []string{twoBad}},
+		{name: "mixed multi-line", log: mixed, want: []string{badV4, badV6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nonLoopbackTraces(tc.log); !slices.Equal(got, tc.want) {
+				t.Fatalf("nonLoopbackTraces(%q) = %q, want %q", tc.log, got, tc.want)
+			}
+		})
 	}
 }

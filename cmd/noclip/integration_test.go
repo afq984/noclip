@@ -14,10 +14,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -33,6 +35,21 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/coder/websocket"
 )
+
+var tracedIP = regexp.MustCompile(`(?:inet_addr\(|inet_pton\(AF_INET6, )"([^"]+)"`)
+
+func nonLoopbackTraces(log string) []string {
+	var bad []string
+	for _, line := range strings.Split(log, "\n") {
+		for _, match := range tracedIP.FindAllStringSubmatch(line, -1) {
+			if ip := net.ParseIP(match[1]); ip == nil || !ip.IsLoopback() {
+				bad = append(bad, line)
+				break
+			}
+		}
+	}
+	return bad
+}
 
 func TestEmbeddedArchitectures(t *testing.T) {
 	files := embeddedCoordinators()
