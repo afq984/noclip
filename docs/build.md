@@ -9,6 +9,8 @@ The pinned Node binary also needs the host's `libstdc++.so.6` and `libgcc_s.so.1
 Browser tests additionally need Chromium's host shared libraries listed below.
 The default test suite also needs `/usr/bin/bwrap` (bubblewrap), `/usr/bin/strace`,
 and unprivileged user, mount, PID and network namespaces for the real-agent test.
+The box escape tests (`//internal/box/escape`) also start bubblewrap, and the box
+unit's test runs `systemd-analyze`.
 The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 
 - `bazel run //:gazelle` regenerates every Go package's BUILD file.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/agentcli"
 	"github.com/afq984/noclip/internal/agentcli/codexinstall"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
@@ -353,6 +354,16 @@ func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
 }
 
 func main() {
+	// `noclip box start` replaces this process with the box, before any of
+	// the hub's setup runs.
+	if len(os.Args) > 1 && os.Args[1] == "box" {
+		c, err := boxConfig(os.Args[2:], os.Getenv)
+		if err == nil {
+			err = launch.Exec(c)
+		}
+		fmt.Fprintln(os.Stderr, "noclip box:", err)
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{

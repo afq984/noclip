@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+exports_files(["noclip-box@.service"])
+
+go_library(
+    name = "launch",
+    srcs = [
+        "exec.go",
+        "guard.go",
+        "launch.go",
+        "settings.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/box/launch",
+    visibility = ["//:__subpackages__"],
+    deps = ["@org_golang_x_sys//unix"],
+)
+
+go_test(
+    name = "launch_test",
+    srcs = ["launch_test.go"],
+    data = ["noclip-box@.service"],  # keep
+    embed = [":launch"],
+    deps = ["@org_golang_x_sys//unix"],
+)

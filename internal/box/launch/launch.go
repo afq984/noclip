@@ -1,0 +1,736 @@
+// Package launch starts a box. It checks every object the box will mount,
+// creates the box's runtime folder and listening socket, and replaces itself
+// with bubblewrap, which mounts those same objects by descriptor and runs the
+// box process in new user, mount, PID, IPC and UTS namespaces.
+//
+// A box runs as the user's own Unix ID, so the mounts and descriptors chosen
+// here are the whole boundary: anything reachable inside is reachable as the
+// user.
+package launch
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// Paths inside every box.
+const (
+	ProgramsDir = "/run/noclip/bin"   // box-side programs, read-only
+	StateDir    = "/run/noclip/state" // the box process's journals, read-write
+)
+
+// Config describes one box. Every host path is a parameter, so tests can run
+// against stand-in folders.
+type Config struct {
+	ID string
+	// Bwrap is the absolute path of the bubblewrap binary.
+	Bwrap string
+	// Home is the user's home folder. The box's own home appears at this path.
+	Home string
+	// Runtime is the user's runtime folder ($XDG_RUNTIME_DIR). The box's socket
+	// is Runtime/noclip/boxes/ID/box.sock. No part of Runtime is mounted.
+	Runtime string
+	// Data is noclip's data folder ($XDG_DATA_HOME/noclip). The box's home
+	// is Data/boxes/ID/home on the host.
+	Data string
+	// State is the hub's state folder. The box's journals are State/boxes/ID
+	// on the host.
+	State string
+	// Programs is a folder holding only box-side programs. Program is the file
+	// in it that runs as the box process, with Args.
+	Programs, Program string
+	Args              []string
+	// Harnesses names the harnesses the box gets, from the launcher's table
+	// of installations; the launcher derives their mounts.
+	Harnesses []string
+	// Protected lists more host paths that no mount may reach, such as the
+	// hub's configuration, sockets and binary. Runtime, State, Data/boxes, the
+	// unit's hub binary (Home/.local/bin/noclip) and the running executable
+	// are always protected.
+	Protected []string
+}
+
+// Folders the launcher mounts itself. Harnesses may not cover them, and the
+// box's home may not sit in one, except in /tmp.
+var boxPaths = []string{"/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/dev", "/tmp", "/run/noclip", "/run/systemd/resolve"}
+
+// ValidID reports whether id can name a box: 1 to 48 lowercase letters, digits
+// and hyphens, starting with a letter or digit. It is also the box's host name.
+func ValidID(id string) bool {
+	if len(id) == 0 || len(id) > 48 || id[0] == '-' {
+		return false
+	}
+	for _, c := range []byte(id) {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// within reports whether p is dir or inside it. Both paths are clean.
+func within(p, dir string) bool {
+	return p == dir || dir == "/" || strings.HasPrefix(p, dir+"/")
+}
+
+func cleanAbs(what, p string) error {
+	// Clean removes every ".." from an absolute path, so a path that is already
+	// clean has none.
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return fmt.Errorf("%s %q must be an absolute path without . or .. parts", what, p)
+	}
+	return nil
+}
+
+// object is an open object to mount.
+type object struct {
+	fd   int
+	path string // where the descriptor's object is, from /proc/self/fd
+	info os.FileInfo
+	fs   fsName
+}
+
+// mount is one bwrap mount option.
+type mount struct {
+	kind string // bwrap option
+	src  string // the source's host path, or a link's target
+	fs   fsName // the source by its filesystem, as checked
+	dest string
+	obj  object     // the open source; fd -1 for none
+	root *protected // for the box's own folders: their one enclosing protected root
+}
+
+// setup owns the descriptors Prepare opens: it closes all of them if Prepare
+// fails, and hands them over if it succeeds.
+type setup struct {
+	g      *guard
+	opened []int
+}
+
+// open opens the object at p, following links, and finds where it is.
+func (s *setup) open(p string, flags int) (object, error) {
+	fd, err := unix.Open(p, unix.O_PATH|unix.O_CLOEXEC|flags, 0)
+	if err != nil {
+		return object{fd: -1}, fmt.Errorf("%s: %w", p, err)
+	}
+	return s.pin(fd, p)
+}
+
+// pin takes ownership of fd, finds where its object is, and checks that the
+// path names it.
+func (s *setup) pin(fd int, name string) (object, error) {
+	s.opened = append(s.opened, fd)
+	return s.name(fd, name)
+}
+
+// name finds where fd's object is, checks that the path names it, and names
+// it by its filesystem.
+func (s *setup) name(fd int, name string) (object, error) {
+	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err == nil {
+		err = cleanAbs("mount", path)
+	}
+	var st unix.Stat_t
+	if err == nil {
+		err = unix.Fstat(fd, &st)
+	}
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Stat(path)
+	}
+	if err == nil {
+		if at := info.Sys().(*syscall.Stat_t); at.Dev != st.Dev || at.Ino != st.Ino {
+			err = errors.New("changed while it was checked")
+		}
+	}
+	var fsn fsName
+	if err == nil {
+		fsn, err = identify(s.g.table, fd, path)
+	}
+	if err != nil {
+		return object{fd: -1}, fmt.Errorf("%s: %w", name, err)
+	}
+	return object{fd, path, info, fsn}, nil
+}
+
+// Prepare checks c, opens every object the box mounts, and returns
+// bubblewrap's argument list with the descriptors it names, which the caller
+// keeps open until exec. In order: it checks the config and gathers the
+// protected paths; opens and checks every read-only source; checks the box's
+// own folders, creating nothing; creates and opens them; checks the open
+// folders again; and builds the arguments.
+func Prepare(c Config) (args []string, fds []int, err error) { return prepareWith(c, nil) }
+
+// prepareWith is Prepare, with a hook between creating the box's folders and
+// the final checks, for tests.
+func prepareWith(c Config, created func()) (args []string, fds []int, err error) {
+	s := &setup{}
+	defer func() {
+		if err != nil {
+			for _, fd := range s.opened {
+				unix.Close(fd)
+			}
+		}
+	}()
+	if err := validate(c); err != nil {
+		return nil, nil, err
+	}
+	if s.g, err = protect(c); err != nil {
+		return nil, nil, err
+	}
+	system, harnesses, err := s.sources(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	own, err := s.ownFolders(c, slices.Concat(system, harnesses))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.create(c, own); err != nil {
+		return nil, nil, err
+	}
+	if created != nil {
+		created()
+	}
+	if err := s.recheck(own, slices.Concat(system, harnesses)); err != nil {
+		return nil, nil, err
+	}
+	// The harnesses live in the home, so they come after it.
+	args, fds = arguments(c, slices.Concat(system, own, harnesses))
+	return args, fds, nil
+}
+
+// validate checks the config's shape.
+func validate(c Config) error {
+	if !ValidID(c.ID) {
+		return fmt.Errorf("invalid box ID %q", c.ID)
+	}
+	if c.Program == "" || c.Program == "." || c.Program == ".." || strings.ContainsAny(c.Program, "/\x00") {
+		return fmt.Errorf("invalid box program name %q", c.Program)
+	}
+	for what, p := range map[string]string{"bwrap": c.Bwrap, "home": c.Home, "runtime folder": c.Runtime,
+		"data folder": c.Data, "state folder": c.State, "programs folder": c.Programs} {
+		if err := cleanAbs(what, p); err != nil {
+			return err
+		}
+	}
+	for _, r := range boxPaths {
+		if within(r, c.Home) || within(c.Home, r) && r != "/tmp" {
+			return fmt.Errorf("home %s overlaps %s", c.Home, r)
+		}
+	}
+	for i, h := range c.Harnesses {
+		if _, ok := installs[h]; !ok {
+			return fmt.Errorf("unknown harness %q: the launcher knows %s", h, strings.Join(slices.Sorted(maps.Keys(installs)), ", "))
+		}
+		if slices.Contains(c.Harnesses[:i], h) {
+			return fmt.Errorf("harness %s is listed twice", h)
+		}
+	}
+	return nil
+}
+
+// protect gathers the protected paths, and refuses a protected file with a
+// second name.
+func protect(c Config) (*guard, error) {
+	table, err := mountTable()
+	if err != nil {
+		return nil, err
+	}
+	g := &guard{table: table}
+	if g.runtime, err = g.add(c.Runtime); err != nil {
+		return nil, err
+	}
+	if g.homes, err = g.add(filepath.Join(c.Data, "boxes")); err != nil {
+		return nil, err
+	}
+	if g.states, err = g.add(c.State); err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range append([]string{filepath.Join(c.Home, ".local/bin/noclip"), exe}, c.Protected...) {
+		if _, err := g.add(p); err != nil {
+			return nil, err
+		}
+	}
+	if err := g.links([]string{g.homes.names[1], filepath.Join(g.states.names[1], "boxes")}, g.runtime); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// sources opens and checks the read-only mounts: the system and the
+// box-programs folder, then the harnesses, parents before children.
+func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
+	var ms []mount
+	// Merged /usr layouts link /bin and the like into it.
+	for _, p := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/run/systemd/resolve"} {
+		info, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, nil, err
+		case info.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return nil, nil, err
+			}
+			ms = append(ms, mount{kind: "--symlink", src: target, dest: p, obj: object{fd: -1}})
+		default:
+			obj, err := s.open(p, unix.O_DIRECTORY)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := s.check(obj, []string{p}, nil); err != nil {
+				return nil, nil, err
+			}
+			// bubblewrap binds recursively, so a mount below would come along.
+			if under := beneath(s.g.table, obj.path); len(under) > 0 {
+				return nil, nil, fmt.Errorf("system folder %s has a mount beneath it at %s", p, under[0].point)
+			}
+			ms = append(ms, mount{kind: "--ro-bind-fd", src: obj.path, fs: obj.fs, dest: p, obj: obj})
+		}
+	}
+	for _, kind := range []string{"--proc", "--dev", "--tmpfs", "--tmpfs"} {
+		ms = append(ms, mount{kind: kind, obj: object{fd: -1}})
+	}
+	ms[len(ms)-4].dest, ms[len(ms)-3].dest, ms[len(ms)-2].dest, ms[len(ms)-1].dest = "/proc", "/dev", "/dev/shm", "/tmp"
+
+	programs, err := s.open(c.Programs, unix.O_DIRECTORY)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.exported(programs, c.Programs, c.Home); err != nil {
+		return nil, nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(programs.fd, c.Program, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return nil, nil, fmt.Errorf("box program %s: %w", c.Program, err)
+	}
+	ms = append(ms, mount{kind: "--ro-bind-fd", src: programs.path, fs: programs.fs, dest: ProgramsDir, obj: programs})
+
+	home, err := resolve(c.Home)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range slices.Sorted(slices.Values(c.Harnesses)) {
+		in := installs[name]
+		command := in.command
+		if !filepath.IsAbs(command) {
+			command = filepath.Join(c.Home, command)
+		}
+		obj, err := s.open(command, 0)
+		if err != nil {
+			return nil, nil, fmt.Errorf("harness %s: %w", name, err)
+		}
+		if err := in.check(name, home, command, obj); err != nil {
+			return nil, nil, err
+		}
+		if in.under != "" {
+			continue // already in a system folder
+		}
+		if err := s.exported(obj, command, c.Home); err != nil {
+			return nil, nil, err
+		}
+		harnesses = append(harnesses, mount{kind: "--ro-bind-fd", src: obj.path, fs: obj.fs, dest: command, obj: obj})
+		if in.versions != "" {
+			versions := filepath.Join(c.Home, in.versions)
+			dir, err := s.open(versions, unix.O_DIRECTORY)
+			if err != nil {
+				return nil, nil, fmt.Errorf("harness %s: %w", name, err)
+			}
+			if dir.path != filepath.Join(home, in.versions) {
+				return nil, nil, fmt.Errorf("harness %s: %s must be a folder, not a link to one", name, versions)
+			}
+			if err := s.exported(dir, versions, c.Home); err != nil {
+				return nil, nil, err
+			}
+			harnesses = append(harnesses, mount{kind: "--ro-bind-fd", src: dir.path, fs: dir.fs, dest: versions, obj: dir})
+		}
+	}
+	slices.SortFunc(harnesses, func(a, b mount) int { return strings.Compare(a.dest, b.dest) })
+	return ms, harnesses, nil
+}
+
+// check refuses a source on a kernel interface filesystem, or that would
+// reach a protected path.
+func (s *setup) check(obj object, names []string, root *protected) error {
+	if err := pseudo(obj.fd, obj.path); err != nil {
+		return err
+	}
+	return s.g.check(append(names, obj.path), obj.fs, obj.info, root)
+}
+
+// exported checks a read-only folder or file of the user's that a box gets:
+// both its names meet the path rules and the protected paths, and no mount
+// sits below it.
+func (s *setup) exported(obj object, given, home string) error {
+	if err := pseudo(obj.fd, given); err != nil {
+		return err
+	}
+	for _, name := range []string{given, obj.path} {
+		for _, r := range append(slices.Clone(boxPaths), home) {
+			if within(r, name) {
+				return fmt.Errorf("read-only mount %s would cover %s", name, r)
+			}
+		}
+		for _, r := range []string{"/proc", "/sys", "/dev", "/run/noclip"} {
+			if within(name, r) {
+				return fmt.Errorf("read-only mount %s is inside %s", name, r)
+			}
+		}
+	}
+	if under := beneath(s.g.table, obj.path); len(under) > 0 {
+		return fmt.Errorf("read-only mount %s has a mount beneath it at %s", given, under[0].point)
+	}
+	if !obj.info.IsDir() {
+		if !obj.info.Mode().IsRegular() || obj.info.Mode()&0111 == 0 {
+			return fmt.Errorf("read-only mount %s must be a folder or an executable file", given)
+		}
+	} else if err := executablesOnly(obj, given); err != nil {
+		return err
+	}
+	return s.check(obj, []string{given}, nil)
+}
+
+// executablesOnly refuses a folder holding anything but executable files:
+// no folders, links, sockets or other files.
+func executablesOnly(obj object, given string) error {
+	dir, err := unix.Openat(obj.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	var names []string
+	buf := make([]byte, 8192)
+	for {
+		n, err := unix.Getdents(dir, buf)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		_, _, names = unix.ParseDirent(buf[:n], -1, names)
+	}
+	for _, name := range names {
+		var st unix.Stat_t
+		if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0111 == 0 {
+			return fmt.Errorf("%s may hold only executable files, not %s", given, name)
+		}
+	}
+	return nil
+}
+
+// install is how a harness is installed, as checked on the hub's computer:
+// its command, and where the command may lead.
+type install struct {
+	command  string // the command; a relative path is below the home
+	versions string // a folder below the home its target sits directly in, mounted read-only with it
+	under    string // a system folder its target sits below; nothing more is mounted
+	// With neither, the command is itself a regular file, mounted at its path.
+}
+
+// installs is every harness installation the launcher knows. A harness
+// installed elsewhere waits for its own entry.
+var installs = map[string]install{
+	"claude": {command: ".local/bin/claude", versions: ".local/share/claude/versions"},
+	"codex":  {command: "/usr/bin/codex", under: "/usr/lib/openai-codex"},
+	"agy":    {command: ".local/bin/agy"},
+}
+
+// check refuses a command that is not an executable file where the table
+// says it leads. home is the user's home, resolved; obj is the command,
+// opened, and its path is where it leads.
+func (in install) check(name, home, command string, obj object) error {
+	if !obj.info.Mode().IsRegular() || obj.info.Mode()&0111 == 0 {
+		return fmt.Errorf("harness %s: %s must lead to an executable file", name, command)
+	}
+	var ok bool
+	switch {
+	case in.versions != "":
+		ok = filepath.Dir(obj.path) == filepath.Join(home, in.versions)
+	case in.under != "":
+		ok = obj.path != in.under && within(obj.path, in.under)
+	default:
+		ok = obj.path == filepath.Join(home, in.command)
+	}
+	if !ok {
+		return fmt.Errorf("harness %s: %s leads to %s, not where its installation does", name, command, obj.path)
+	}
+	return nil
+}
+
+// ownFolder is one of the box's own folders: under root, a trusted folder
+// that holds every box's folders of this kind.
+type ownFolder struct {
+	root  string
+	parts []string
+	dest  string
+	guard *protected
+}
+
+func ownFolderList(c Config, g *guard) []ownFolder {
+	return []ownFolder{{c.Data, []string{"boxes", c.ID, "home"}, c.Home, g.homes},
+		{c.State, []string{"boxes", c.ID}, StateDir, g.states}}
+}
+
+// ownFolders checks the box's home and journal folders without creating
+// anything: the parts that exist are real folders on their root's mount,
+// with nothing mounted below them, and none would reach a protected path or
+// overlap another mount.
+func (s *setup) ownFolders(c Config, sources []mount) ([]mount, error) {
+	var own []mount
+	for _, f := range ownFolderList(c, s.g) {
+		obj, err := s.boxDir(f, false)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.g.check([]string{obj.path}, obj.fs, nil, f.guard); err != nil {
+			return nil, err
+		}
+		if under := beneath(s.g.table, obj.path); len(under) > 0 {
+			return nil, fmt.Errorf("box folder %s has a mount beneath it at %s", obj.path, under[0].point)
+		}
+		own = append(own, mount{kind: "--bind-fd", src: obj.path, fs: obj.fs, dest: f.dest, obj: object{fd: -1}, root: f.guard})
+	}
+	// A writable mount shares nothing with any other mount.
+	binds := slices.Concat(own, sources)
+	for i, m := range own {
+		for j, n := range binds {
+			if i != j && n.kind != "--symlink" && n.src != "" && (within(n.src, m.src) || within(m.src, n.src) || n.fs.within(m.fs) || m.fs.within(n.fs)) {
+				return nil, fmt.Errorf("writable mount %s overlaps mount %s", m.src, n.src)
+			}
+		}
+	}
+	var dests []string
+	for _, m := range sources {
+		if m.obj.fd >= 0 && within(m.dest, c.Home) {
+			dests = append(dests, m.dest)
+		}
+	}
+	for _, d := range dests {
+		if err := homeLinks(own[0].src, c.Home, d, dests); err != nil {
+			return nil, err
+		}
+	}
+	return own, nil
+}
+
+// create makes the box's folders and holds them open.
+func (s *setup) create(c Config, own []mount) error {
+	for i, f := range ownFolderList(c, s.g) {
+		obj, err := s.boxDir(f, true)
+		if err != nil {
+			return err
+		}
+		own[i].obj = obj
+	}
+	return nil
+}
+
+// recheck reads the mount table again and checks the open objects against
+// it: every source still shows the same filesystem with the same mounts below
+// it, and the box's folders are where they were checked, with nothing mounted
+// below them and reaching nothing protected.
+func (s *setup) recheck(own, sources []mount) error {
+	fresh, err := mountTable()
+	if err != nil {
+		return err
+	}
+	ids := func(ms []mountPoint) (out []uint64) {
+		for _, m := range ms {
+			out = append(out, m.id)
+		}
+		return out
+	}
+	for _, m := range slices.Concat(sources, own) {
+		if m.obj.fd < 0 {
+			continue
+		}
+		// Every source is bound recursively, so nothing may be mounted below it.
+		if under := beneath(fresh, m.obj.path); len(under) > 0 {
+			return fmt.Errorf("mount %s has a mount beneath it at %s", m.obj.path, under[0].point)
+		}
+		name, err := identify(fresh, m.obj.fd, m.obj.path)
+		if err != nil || name != m.fs || !slices.Equal(ids(beneath(fresh, m.obj.path)), ids(beneath(s.g.table, m.obj.path))) {
+			return fmt.Errorf("the mounts at %s changed while the box was set up: %v", m.obj.path, err)
+		}
+	}
+	for _, m := range own {
+		if m.obj.path != m.src {
+			return fmt.Errorf("box folder %s came out as %s", m.src, m.obj.path)
+		}
+		if under := beneath(fresh, m.obj.path); len(under) > 0 {
+			return fmt.Errorf("box folder %s has a mount beneath it at %s", m.obj.path, under[0].point)
+		}
+		if err := s.check(m.obj, nil, m.root); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// boxDir walks root/parts one component at a time, never following a link
+// and never crossing onto another mount, bind mounts of the same filesystem
+// included. With create it makes what is missing and returns the folder open;
+// without, a missing component ends the walk, which creates nothing, and the
+// result holds only the folder's path and filesystem name.
+func (s *setup) boxDir(f ownFolder, create bool) (object, error) {
+	if create {
+		if err := os.MkdirAll(f.root, 0700); err != nil {
+			return object{fd: -1}, err
+		}
+	}
+	path, err := resolve(f.root)
+	if err != nil {
+		return object{fd: -1}, err
+	}
+	dir, err := unix.Open(path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT && !create {
+		// The root itself is missing: name the folder by the root's nearest
+		// existing parent.
+		return s.missing(path, f.parts)
+	}
+	if err != nil {
+		return object{fd: -1}, fmt.Errorf("%s: %w", path, err)
+	}
+	root, err := mountID(dir)
+	if err == nil {
+		err = pseudo(dir, path)
+	}
+	if err != nil {
+		unix.Close(dir)
+		return object{fd: -1}, err
+	}
+	for i, part := range f.parts {
+		if create {
+			if err := unix.Mkdirat(dir, part, 0700); err != nil && err != unix.EEXIST {
+				unix.Close(dir)
+				return object{fd: -1}, fmt.Errorf("%s/%s: %w", path, part, err)
+			}
+		}
+		next, err := unix.Openat(dir, part, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT && !create {
+			obj, err := s.name(dir, path)
+			unix.Close(dir)
+			if err != nil {
+				return object{fd: -1}, err
+			}
+			rest := filepath.Join(f.parts[i:]...)
+			return object{fd: -1, path: filepath.Join(obj.path, rest), fs: fsName{obj.fs.dev, filepath.Join(obj.fs.path, rest)}}, nil
+		}
+		unix.Close(dir)
+		switch {
+		case err == unix.ELOOP || err == unix.ENOTDIR || err == unix.ENOENT:
+			return object{fd: -1}, fmt.Errorf("%s/%s must be a folder, not a link or a file", path, part)
+		case err != nil:
+			return object{fd: -1}, fmt.Errorf("%s/%s: %w", path, part, err)
+		}
+		dir, path = next, filepath.Join(path, part)
+		if id, err := mountID(dir); err != nil || id != root {
+			unix.Close(dir)
+			return object{fd: -1}, fmt.Errorf("%s is on another mount than %s: %v", path, f.root, err)
+		}
+	}
+	if create {
+		return s.pin(dir, path)
+	}
+	obj, err := s.name(dir, path)
+	unix.Close(dir)
+	return object{fd: -1, path: obj.path, fs: obj.fs}, err
+}
+
+// missing names the folder root/parts when root doesn't exist yet: below the
+// nearest existing parent, by that parent's filesystem.
+func (s *setup) missing(path string, parts []string) (object, error) {
+	existing := path
+	for {
+		existing = filepath.Dir(existing)
+		fd, err := unix.Open(existing, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT {
+			continue
+		}
+		if err != nil {
+			return object{fd: -1}, err
+		}
+		obj, err := s.name(fd, existing)
+		if err == nil {
+			err = pseudo(fd, existing)
+		}
+		unix.Close(fd)
+		if err != nil {
+			return object{fd: -1}, err
+		}
+		rest := filepath.Join(append([]string{strings.TrimPrefix(path, existing)}, parts...)...)
+		return object{fd: -1, path: filepath.Join(existing, rest), fs: fsName{obj.fs.dev, filepath.Join(obj.fs.path, rest)}}, nil
+	}
+}
+
+// homeLinks refuses a harness whose path inside the box's home passes through
+// a symbolic link the box left there: bubblewrap would follow it when it makes
+// the mount point. Below another harness, the path is the user's own folder,
+// not the box's.
+func homeLinks(home, homePath, dest string, others []string) error {
+	if !within(dest, homePath) {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(dest, homePath+"/"), "/")
+	host, inside := home, homePath
+	for _, part := range parts {
+		host, inside = filepath.Join(host, part), filepath.Join(inside, part)
+		if inside != dest && slices.Contains(others, inside) {
+			return nil
+		}
+		info, err := os.Lstat(host)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("the box's home has a symbolic link at %s; remove it to start the box", inside)
+		}
+	}
+	return nil
+}
+
+// arguments builds bubblewrap's argument list, and lists the descriptors it
+// names.
+func arguments(c Config, ms []mount) (args []string, fds []int) {
+	args = []string{c.Bwrap,
+		"--die-with-parent", "--new-session",
+		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+		"--hostname", c.ID,
+		"--clearenv", "--setenv", "HOME", c.Home, "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"}
+	for _, m := range ms {
+		switch {
+		case m.obj.fd >= 0:
+			args = append(args, m.kind, strconv.Itoa(m.obj.fd), m.dest)
+			fds = append(fds, m.obj.fd)
+		case m.kind == "--symlink":
+			args = append(args, m.kind, m.src, m.dest)
+		default:
+			args = append(args, m.kind, m.dest)
+		}
+	}
+	args = append(args, "--chdir", c.Home, "--", ProgramsDir+"/"+c.Program)
+	return append(args, c.Args...), fds
+}

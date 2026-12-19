@@ -1,0 +1,33 @@
+# One running box, as a systemd user unit. Install it in ~/.config/systemd/user/.
+# The hub starts and stops a box with `systemctl --user start|stop noclip-box@<id>`.
+#
+# The command is fixed. The launcher reads the box's settings (its program
+# version, harnesses, picked folders and the hub's effective paths) from
+# $XDG_CONFIG_HOME/noclip/boxes/<id>.json, which the hub writes. No path goes
+# through systemd or a shell.
+
+[Unit]
+Description=noclip box %i
+# No dependency on the hub's unit: restarting the hub leaves every box running.
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/noclip box start %i
+# The launcher keeps standard output and error only if they are this journal
+# stream ($JOURNAL_STREAM), and gives the box /dev/null otherwise.
+StandardOutput=journal
+StandardError=journal
+# Stopping the unit ends every process in the box. Its home and journals stay.
+KillMode=control-group
+# When the box process exits, the box ends; the hub starts it again when it is
+# next used.
+Restart=no
+# Boxes run as the user's own ID and share the user's process limit and
+# memory, so one box must not starve the hub.
+TasksMax=4096
+MemoryMax=50%
+# A process the kernel kills for lack of memory, such as a large build, does not
+# end the box and every agent in it.
+OOMPolicy=continue
+# Under memory pressure, the kernel kills box processes before the hub.
+OOMScoreAdjust=200

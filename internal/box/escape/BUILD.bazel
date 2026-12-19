@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "escape_test",
+    srcs = [
+        "escape_test.go",
+        "probes_test.go",
+    ],
+    deps = [
+        "//internal/box/launch",
+        "@org_golang_x_sys//unix",
+    ],
+)

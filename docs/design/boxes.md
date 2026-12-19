@@ -62,18 +62,42 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
   A box started as a child of the hub's unit would die on every hub deploy (systemd's default
   `KillMode=control-group`).
 - **What the hub runs:** `systemctl --user start noclip-box@<id>` to start a box, and `stop` to stop it.
-- **Per-box limits.** The unit carries the box's resource limits, such as `TasksMax=`. Under the user's own ID this
-  matters: a fork bomb in a box counts against the user's own process limit and could starve the hub. **Measured:** the
-  pids controller is delegated to user units here (`user@<uid>.service/cgroup.subtree_control` lists `cpu memory
-  pids`).
+- **The command is fixed:** `ExecStart=%h/.local/bin/noclip box start %i`. The box's settings come from a file (The
+  launcher), so no path goes through systemd or a shell. The template is `internal/box/launch/noclip-box@.service`.
+- **Limits.** The template carries every box's limits: `TasksMax=4096` and `MemoryMax=50%`, since boxes share the user's
+  process limit and memory and a fork bomb in one could starve the hub. **Measured:** the pids controller is delegated
+  to user units here (`user@<uid>.service/cgroup.subtree_control` lists `cpu memory pids`). Per-box limits wait for
+  per-box settings.
+- **Memory pressure.** `OOMPolicy=continue`, so a process the kernel kills for memory, such as a large build, doesn't
+  end the box and every agent in it; `OOMScoreAdjust=200`, so box processes go before the hub.
+- **Output.** `StandardOutput=journal` and `StandardError=journal`.
 
 ### The launcher
 
-The unit runs `noclip box start <id>` outside the box. It:
+The unit runs `noclip box start <id>` outside the box (`internal/box/launch`). It:
 
-1. Creates `$XDG_RUNTIME_DIR/noclip/boxes/<id>/` (mode 0700) and a listening socket `box.sock` in it (mode 0600).
-2. Execs `bwrap` with the listening socket as an inherited descriptor, so the path never appears inside the box.
-3. bwrap execs `/run/noclip/bin/noclip-box` inside the new namespaces.
+1. Reads the box's settings from `$XDG_CONFIG_HOME/noclip/boxes/<id>.json`: the program's versioned name, the
+   harnesses by name, the picked folders (not yet implemented, so the list must be empty), and the hub's effective state
+   folder and other protected paths, including non-default ones. The hub writes the file atomically (folder 0700,
+   file 0600). The launcher follows no link below `$XDG_CONFIG_HOME`, and refuses a file or folder others can read,
+   a file over 1 MiB, and fields that are missing, null, repeated or unknown.
+2. Opens each object it will mount and checks the open object, not just its path (Mounts). It checks the box's own
+   folders without creating anything: the parts that exist are real folders on their root's mount.
+3. Creates the box's home and journal folders if they are missing, only once every check has passed, one component
+   at a time, following no link and crossing onto no other mount, bind mounts of the same filesystem included (by
+   the open folder's mount ID). It checks the open folders again.
+4. Creates `$XDG_RUNTIME_DIR/noclip/boxes/<id>/` (mode 0700) and a listening socket `box.sock` in it (mode 0600).
+   A lock in that folder serializes launchers for one box; a socket that answers, or whose state can't be told, means
+   the box is running.
+5. Execs `bwrap`. The listener is descriptor 3, so its path never appears inside the box. The checked objects pass as
+   descriptors above it, named by `--bind-fd` and `--ro-bind-fd`, so what was checked is what gets mounted; bwrap
+   closes each once it has mounted it. Standard input is `/dev/null`. Standard output and error stay, each on its
+   own, only if it is the journal stream: its device and inode match `$JOURNAL_STREAM`, it is a Unix stream socket,
+   and its peer is journald's `/run/systemd/journal/stdout`. Otherwise it becomes `/dev/null`, since every box
+   process can reopen bwrap's descriptors through `/proc`; a socket to another service, such as ssh-agent, would let
+   a box log in to this computer. Every other descriptor closes on exec. If anything fails after the outputs are
+   replaced, the launcher puts the caller's back to report it.
+6. bwrap execs `/run/noclip/bin/<versioned name>` inside the new namespaces.
 
 **Measured:** bwrap passes an inherited descriptor through, maps the user's ID to itself, and leaves the child with no
 capabilities.
@@ -110,9 +134,9 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | `/etc` | the host's | read-only (**guess:** harnesses need its certificates, `passwd`, `resolv.conf`, `hosts`; the test rig's empty `/etc` is too strict for real use) |
 | `/run/systemd/resolve` | the host's | read-only. `/etc/resolv.conf` links into it on this computer, so without it a box has no DNS (measured). It holds systemd-resolved's socket. |
 | `$HOME` (the same path as the user's) | `$XDG_DATA_HOME/noclip/boxes/<id>/home` | read-write |
-| each installed harness, such as `~/.local/bin/claude` and the version folder it points into, `~/.local/bin/agy` | the user's install | read-only |
+| each harness the settings name, as the launcher's table derives it (below) | the user's install | read-only |
 | `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box`, `noclip-msg`), each under a versioned name | read-only |
-| folders the user picked | the user's folders | read-only |
+| folders the user picked | **not yet implemented** | |
 | `/run/noclip/state` | `$XDG_STATE_HOME/noclip/boxes/<id>/` | read-write (journals) |
 
 - **The harnesses must be mounted.** A box with only `/usr` can run Codex (`/usr/bin/codex`), but not Claude Code or
@@ -125,7 +149,46 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 - **The hub's binary is never mounted.** The box-side programs live in a folder of their own, so the isolation promise
   ("never reaches … the hub's … binary") holds. Each file has a versioned name, and the hub names the exact one to run.
 - **Keep the hub's state out of every mount.** Box state sits beside the hub's (`$XDG_STATE_HOME/noclip/`), so only
-  the box's own subfolder is mounted, never a parent.
+  the box's own subfolder is mounted, never a parent. Each of the box's own folders may sit inside its one root
+  (`$XDG_DATA_HOME/noclip/boxes`, the hub's state folder) and no other protected path.
+- **Only the table's harness installations and the programs folder are read-only sources.** The settings name
+  harnesses; the launcher derives their mounts from a table compiled into it, and checks both the command and the
+  target it opens. Installs as checked on the hub's computer:
+
+  | Harness | Command | May resolve to | Read-only mounts |
+  |---|---|---|---|
+  | Claude Code (`claude`) | `~/.local/bin/claude` | a file directly inside `~/.local/share/claude/versions/` | the command's target at the command's path, and that versions folder |
+  | Codex (`codex`) | `/usr/bin/codex` | a file below `/usr/lib/openai-codex/` | none: `/usr` is already mounted |
+  | Antigravity (`agy`) | `~/.local/bin/agy` | itself, a regular file | that file |
+
+  Anything else is refused before any box folder is created; a harness installed elsewhere waits for its own entry.
+  A versions folder, and the programs folder, may hold only executable files: no folders, links or sockets. Picked
+  folders are not yet implemented.
+- **The hub's binary is reserved:** `~/.local/bin/noclip` (the unit's path, whether or not it exists), the
+  launcher's own running executable, and every path in the settings' `protect`.
+- **The launcher refuses, at every start,** a read-only source or one of the box's own folders that:
+  - **by path,** is, holds or sits inside a protected path, by each name as given and resolved (dangling links
+    followed to their target), even if the protected path doesn't exist yet. Protected: the user's runtime folder;
+    the hub's state, configuration folder, admin and HTTP sockets, web assets and binary; every box's homes and
+    journals; herdr's folder; `$SSH_AUTH_SOCK` and gpg-agent's folder (`$GNUPGHOME`, or `~/.gnupg`). A box that
+    reached ssh-agent could log in to this computer through sshd. A box's own folder may sit inside its one root
+    only;
+  - **by filesystem,** shows a protected path, or a mount below one, under another name through a bind mount. Each
+    object is named by its filesystem and its path inside it, from the `/proc/self/mountinfo` line with the open
+    descriptor's mount ID;
+  - **has a mount beneath it,** which bwrap's recursive bind would bring along. This holds for every recursively
+    bound source, the system folders (`/usr`, `/etc`, `/run/systemd/resolve`) included; the error names the mount.
+    **Measured:** this computer has none. Exceptions are added, checked one by one, only when a real computer needs
+    one;
+  - **is on a kernel interface filesystem,** such as procfs or sysfs, or is a device or on the host's `/dev`, by
+    identity whatever its path; or lies in `/proc`, `/sys`, `/dev` or `/run/noclip`.
+
+  It also refuses any protected file, or file in a protected folder, with a link count above 1, since its second
+  name could sit in a mounted folder; every box's own folders are left out, and in the user's runtime folder so are
+  FUSE mounts and folders the user can't read (systemd keeps one, `systemd/inaccessible/dir`). Anywhere else, a
+  folder that can't be checked refuses the box. Just before the final checks, the launcher reads the mount table
+  again and refuses the box if any source now has a mount beneath it, or its mounts changed. Whether host mounts made after a box
+  starts propagate into it is untested.
 
 ## The box process
 
@@ -367,8 +430,9 @@ These are the points that came out of working the design through. Each needs an 
 11. **Box homes seen from the host.** A box's home is ordinary files owned by the user. Running `git` there from a host
     shell runs whatever hooks an agent planted, as the user. Recovery shouldn't do that. The app runs repository
     commands inside the box.
-12. **Folders mounted read-only.** The box can read anything the user can read in them, including secrets the user
-    keeps there. The user picks the folders; the box can't write to them.
+12. **Folders mounted read-only.** Only the table's harness installations and the programs folder, which may hold
+    only executable files. A read-only mount still lets a box connect to sockets in it (**measured**: `connect` succeeded
+    where `open(…, 'w')` gave `EROFS`), which is why picked folders, not yet implemented, need their own design.
 13. **The messaging command's identity** holds only within the box, by design.
 14. **Agent HTML.** The frame's sandbox gives it an opaque origin. Its content policy blocks remote loads, but a
     sandboxed frame can still navigate itself, so "no network" isn't promised.
@@ -376,17 +440,23 @@ These are the points that came out of working the design through. Each needs an 
 
 ## Escape tests
 
-A hostile script runs inside a real box, started the way the app starts one, not inside the test rig's stricter
-sandbox. Each test asserts failure:
+A hostile program runs inside a real box, started through the launcher, not inside the test rig's stricter sandbox
+(`internal/box/escape`). Each probe must meet a named denial at its intended operation; a probe that breaks before
+it proves nothing and fails the test. Each probe also runs once outside the box, where it must succeed, and the test
+keeps its own list of required probes. The box must first show the mounts it was given. The probes:
 
 - **The hub's files and sockets:** open the state directory, `hub.db` and `secrets.json`; connect to the admin socket
   and the HTTP socket; open the user's runtime directory, the service manager's socket and the session bus.
 - **Other boxes:** open their homes, journals and sockets.
-- **Processes:** list, signal or ptrace processes outside the box. Reach the box process's descriptors.
+- **Processes:** list, signal or ptrace processes outside the box. Reach the box process's descriptors, or any
+  folder, file or terminal descriptor held by a process the box can see.
 - **The hub's binary:** find or run it from inside the box.
 - **SysV IPC:** attach to a host segment that the test creates.
 - **The hub's front end:** request the hub's HTTPS name and expect 403.
-- **The writable mounts:** write to the read-only mounts, and through them.
+- **The writable mounts:** write to the read-only mounts, and through them: by reopening a read-only file through
+  `/proc`, and by a read-write remount in a nested user namespace, in place or of a new bind.
+- **Capabilities and terminals:** all five capability sets are zero; no controlling terminal and no terminal
+  descriptor.
 - **Once the network namespace lands:** connect to a host loopback listener, through `127.0.0.1` and the gateway; to
   another box's listener; to a host abstract socket; to each of the host's own addresses that pasta doesn't copy,
   such as its tailnet address. Once LAN blocking lands, to a LAN address.

@@ -21,6 +21,7 @@ load("//tools:real_agent_test.bzl", "real_agent_test")
 go_library(
     name = "noclip_lib",
     srcs = [
+        "box.go",
         "coordinators.go",
         "coordinators_bazel.go",
         "coordinators_plain.go",
@@ -35,6 +36,7 @@ go_library(
     deps = [
         "//internal/agentcli",
         "//internal/agentcli/codexinstall",
+        "//internal/box/launch",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/api",
@@ -128,21 +130,25 @@ real_agent_test(
 go_test(
     name = "noclip_test",
     srcs = [
+        "box_test.go",
         "integration_test.go",
         "listen_test.go",
         "main_test.go",
     ],
     data = [
         ":noclip",
+        "//internal/box/launch:noclip-box@.service",
         "//testdata/collie:screens",
         "@herdr_linux_amd64//file",
     ],  # keep
     embed = [":noclip_lib"],
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
+        "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [
+        "//internal/box/launch",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/auth",
@@ -150,6 +156,7 @@ go_test(
         "//internal/testherdr",
         "//internal/transcript",
         "@com_github_coder_websocket//:websocket",
+        "@org_golang_x_sys//unix",
     ],
 )
 
