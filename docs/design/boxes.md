@@ -14,8 +14,10 @@ What the box decisions ask of it:
 - **Keep agents running while the hub restarts,** and let the hub catch up on their output.
 - **Run Files, Changes and the terminal inside the box.**
 - **Create, start, stop and delete boxes from the app,** with no root.
-- **Box processes run as the user's own Unix ID.** The box shares the computer's network; a network namespace
-  per box is next in line.
+- **Box processes run as the user's own Unix ID.** Until a box has a network of its own, it shares the computer's
+  network; its own network, reaching only the public internet, is next in line.
+- **Give a new box its harnesses' logins, for now by copying each enabled harness's login file** and nothing else
+  (`internal/box/creds`).
 - **Pass the escape tests.**
 
 ## The pieces
@@ -360,7 +362,7 @@ Within a box, an agent can fake another agent's messages. A box is one trust dom
 | The hub restarts or is redeployed | Box units are untouched. The hub reconnects to each `box.sock` and catches up from its journals. |
 | The user stops a box | The unit stops, the box process ends, the kernel ends every process in the box, and the home stays. |
 | The box process crashes | The box ends the same way. Turns in flight show as unknown, with resume offered. |
-| The user logs out | Without linger, the user's service manager stops the hub and every box. With linger, they keep running. |
+| The user logs out | Setup turns on linger, so the hub and every box keep running. Where the computer refuses linger, setup says so, and logging out stops them. |
 | The computer reboots | Every box stops. A box starts again when it is next used. |
 | A new `noclip-box` is installed | Nothing happens to a running box: it keeps its version, and the hub speaks it or says the box needs a restart. The user restarts a box when it suits them; turns in flight are lost then (a Claude Code turn killed mid-reply lost its prompt and partial reply on resume, in a probe of its structured interface). |
 
@@ -401,7 +403,11 @@ What this design does about it:
   requests from its own machine, so the hub answers 403 (`docs/build.md`, "Deploy behind tailscale serve"). Pairing
   still holds.
 
-### A network namespace per box (next in line)
+### A network of its own per box, reaching only the public internet (next in line)
+
+**The policy:** by default a box reaches the public internet and nothing else: not the host's services, the LAN, the
+tailnet or other boxes. If the network can't be set up, the box doesn't start. A per-box choice (offline, extra
+destinations) comes later.
 
 Each box gets its own loopback, ports and abstract sockets, so other boxes' servers and the host's loopback services
 are out of reach without relying on what harnesses or host services do. Outbound access goes through pasta, which
@@ -432,19 +438,19 @@ none -u none` for inbound) are required, and an escape test must assert it.
   folder mounted read-only, `getent hosts` resolved a remote name and `dig` got "connection refused" from
   `127.0.0.53`. A box with its own network also needs a resolver address it can reach, such as pasta's DNS
   forwarding (**guess**).
-- **Blocking the LAN** can be done inside the box's network namespace, with no admin. **Measured:** as root in an
-  unprivileged user and network namespace, `nft` added a table, an output chain and a reject rule for
-  `192.168.0.0/16`.
-  - The rules need every private range (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local), IPv6's
-    `fc00::/7` and `fe80::/10`, and the host's own addresses. This computer's LAN is `10.20.30.0/24`, so a
-    `192.168.0.0/16` rule alone would miss it. `fc00::/7` also contains the tailnet's `fd7a:115c:a1e0::/48`, so a
-    rule for the LAN alone must leave that out.
-  - The rules must be set before agents start, by a step that holds capabilities in the namespace that owns the
-    network.
-  - Agents, in a nested user namespace without capabilities, then can't change them. The nesting is pasta's namespace
-    outside and bwrap's inside (**guess**; prototype).
-- **The tailnet.** The same rules can cover `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. Whether they should is open.
-  Blocking them would also keep a box off the host's own services on its tailnet address.
+- **Rules inside the box's network namespace** can be set with no admin. **Measured:** as root in an unprivileged
+  user and network namespace, `nft` added a table, an output chain and a reject rule for `192.168.0.0/16`.
+  - **IPv4:** reject every special-purpose range in IANA's registry, including `0.0.0.0/8`, `10.0.0.0/8`,
+    `100.64.0.0/10` (the tailnet), `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`,
+    `198.18.0.0/15`, the documentation ranges, `224.0.0.0/4` and `240.0.0.0/4`. This computer's LAN is
+    `10.20.30.0/24`, so a `192.168.0.0/16` rule alone would miss it.
+  - **IPv6:** allow only `2000::/3`, which leaves out ULA (this LAN's and the tailnet's `fd7a:115c:a1e0::/48`),
+    link-local, multicast and mapped IPv4.
+  - **Both families:** reject every address on the host's own interfaces, which also keeps a box off the host's
+    services on its tailnet address.
+  - The rules are set before agents start, by a step that holds capabilities in the namespace that owns the network.
+    Agents, in a nested user namespace without capabilities, then can't change them. The namespace step that keeps
+    mounts private is where the network namespace joins (`internal/box/launch/private.go`).
 
 ## Security walk-through
 
@@ -620,7 +626,7 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
-- **May setup turn on linger?** The measurements are above.
-- **Should LAN blocking also cover the tailnet**, once boxes have their own network?
-- **How a new box gets harness logins and git credentials.** The Terminal approach needs each
-  harness to log in without a browser on the hub's computer, which is unchecked per harness.
+- **A resolver for a box with its own network:** pasta's DNS forwarding, or another address a box can reach, with
+  port 53 allowed only to it. Untested.
+- **Per-box settings** (credentials, network, CPU, memory, GPU access) come later. Until then every box gets the same
+  defaults.
