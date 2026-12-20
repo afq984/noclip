@@ -324,8 +324,8 @@ continue." and keeps the deep link. Laptop: the same card, centred.
 
 Display settings are per device in IndexedDB and work offline. Notification switches, snooze and
 the device list are per device but **stored on the hub** (notification rules live in hub SQLite,
-[working decisions](../working-decisions.md#data-model)): while loading they show their last known value, disabled, and offline they stay disabled
-with "Needs the hub". Hub-wide settings (notification delays) live in the hub's TOML
+[working decisions](../working-decisions.md#data-model)): while loading they show their last known value,
+disabled, and offline they stay disabled with "Needs the hub". Hub-wide settings (notification delays) live in the hub's TOML
 and appear read-only as "Set on the hub".
 
 ```
