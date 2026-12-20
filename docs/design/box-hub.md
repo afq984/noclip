@@ -9,6 +9,11 @@ Each box has a permanent ID, settings revisions and a record of each instance. T
 installs the versioned box program before atomically publishing the settings that name
 it. Those settings include the hub's effective state folder and other paths to protect.
 
+Before requesting a start, the hub freezes the desired settings revision for that
+launch. Later edits apply to the next launch. A replacement found on the same unit
+keeps the frozen revision until the unit stops. The hub retains past revisions and
+retired instance IDs until the user deletes the box.
+
 Within an instance the hub records the ID, intended job and outcome of each start. For
 each child it keeps input IDs and outcomes, separate stdout and stderr positions, and
 the harness events needed for delivery or recovery. These include pending approvals and

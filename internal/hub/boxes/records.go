@@ -1,0 +1,291 @@
+// Package boxes owns the hub's records for boxes.
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/store"
+)
+
+type records struct{ db *store.Store }
+
+type roots struct {
+	Home, ConfigHome, DataHome, RuntimeDir, StateDir string
+}
+
+// A snapshot of one box and its active instance. Zero revisions and the
+// empty instance mean absent. An instance is opaque, never a host path.
+type box struct {
+	ID, Label string
+	CreatedAt int64
+	roots
+	Phase           string
+	Desired, Launch int64
+	Instance        string
+	Protocol        int
+	FirstSeenAt     int64
+	// Distinguish two starts with identical settings across a retirement.
+	retired int64
+}
+
+var errStale = errors.New("box state changed or operation out of order")
+
+const selectBox = `SELECT b.id,b.label,b.created_at,b.home,b.config_home,b.data_home,b.runtime_dir,b.state_dir,
+	b.phase,coalesce(b.desired_revision,0),coalesce(b.launch_revision,0),
+	coalesce(i.instance,''),coalesce(i.protocol,0),coalesce(i.first_seen_at,0),coalesce(i.revision,0),
+	(SELECT count(*) FROM box_instances WHERE box=b.id AND retired_at IS NOT NULL)
+	FROM boxes b LEFT JOIN box_instances i ON i.box=b.id AND i.retired_at IS NULL`
+
+func scanBox(row interface{ Scan(...any) error }) (box, error) {
+	var b box
+	var revision int64
+	err := row.Scan(&b.ID, &b.Label, &b.CreatedAt, &b.Home, &b.ConfigHome, &b.DataHome, &b.RuntimeDir, &b.StateDir,
+		&b.Phase, &b.Desired, &b.Launch, &b.Instance, &b.Protocol, &b.FirstSeenAt, &revision, &b.retired)
+	if err != nil {
+		return box{}, err
+	}
+	active := b.Instance != ""
+	if active && (revision != b.Launch || b.Phase != "running" && b.Phase != "stopping" && b.Phase != "deleting") ||
+		!active && b.Phase == "running" {
+		return box{}, errors.New("inconsistent box instance")
+	}
+	return b, nil
+}
+
+// Include interrupted creation, launch, stop and deletion in recovery.
+func (r records) list(ctx context.Context) ([]box, error) {
+	rows, err := r.db.DB.QueryContext(ctx, selectBox+" ORDER BY b.id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []box
+	for rows.Next() {
+		b, err := scanBox(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, b)
+	}
+	return all, rows.Err()
+}
+
+func (r records) load(ctx context.Context, id string) (box, error) {
+	return scanBox(r.db.DB.QueryRowContext(ctx, selectBox+" WHERE b.id=?", id))
+}
+
+func validPath(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && utf8.ValidString(p) && !strings.ContainsRune(p, 0)
+}
+
+func (r records) create(ctx context.Context, label string, paths roots) (box, error) {
+	b := box{ID: hub.ID("b-", 16), Label: label, CreatedAt: time.Now().UnixMilli(), roots: paths, Phase: "creating"}
+	if !launch.ValidID(b.ID) {
+		return box{}, errors.New("invalid box ID")
+	}
+	for _, p := range []string{b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir} {
+		if !validPath(p) {
+			return box{}, errors.New("invalid box root")
+		}
+	}
+	err := r.db.Tx(ctx, func(c *sql.Conn) error {
+		return c.QueryRowContext(ctx, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase)
+			VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, b.ID, b.Label, b.CreatedAt, b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir, b.Phase).Scan(&b.ID)
+	})
+	if err != nil {
+		return box{}, err
+	}
+	return b, nil
+}
+
+// Compare under BEGIN IMMEDIATE. The lifecycle owner still serialises
+// external operations and joins old calls before reusing a launch attempt.
+func (r records) change(ctx context.Context, expected box, f func(*sql.Conn, *box) error) error {
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		b, err := scanBox(c.QueryRowContext(ctx, selectBox+" WHERE b.id=?", expected.ID))
+		if err != nil {
+			return err
+		}
+		if b != expected {
+			return errStale
+		}
+		if err := f(c, &b); err != nil {
+			return err
+		}
+		return c.QueryRowContext(ctx, `UPDATE boxes SET label=?,phase=?,desired_revision=nullif(?,0),
+			launch_revision=nullif(?,0) WHERE id=? RETURNING id`, b.Label, b.Phase, b.Desired, b.Launch, b.ID).Scan(&b.ID)
+	})
+}
+
+func (r records) rename(ctx context.Context, b box, label string) error {
+	if b.Phase == "deleting" {
+		return errStale
+	}
+	return r.change(ctx, b, func(_ *sql.Conn, next *box) error {
+		next.Label = label
+		return nil
+	})
+}
+
+// The first revision completes creation after the home is ready. Later
+// edits only select the desired revision, even while a launch is in flight.
+func (r records) configure(ctx context.Context, b box, s launch.Settings) error {
+	if b.Phase == "deleting" || b.Desired == math.MaxInt64 {
+		return errStale
+	}
+	if s.Program == "" || s.Program == "." || s.Program == ".." || strings.ContainsAny(s.Program, "/\x00") ||
+		!utf8.ValidString(s.Program) || len(s.Picks) != 0 || !validPath(s.State) {
+		return errors.New("invalid box settings")
+	}
+	for i, h := range s.Harnesses {
+		if h != "claude" && h != "codex" && h != "agy" || slices.Contains(s.Harnesses[:i], h) {
+			return errors.New("invalid box harness selection")
+		}
+	}
+	for _, p := range s.Protect {
+		if !validPath(p) {
+			return errors.New("invalid protected path")
+		}
+	}
+	array := func(list []string) string {
+		if list == nil {
+			return "[]"
+		}
+		data, _ := json.Marshal(list)
+		return string(data)
+	}
+	return r.change(ctx, b, func(c *sql.Conn, next *box) error {
+		next.Desired++
+		if next.Phase == "creating" {
+			next.Phase = "stopped"
+		}
+		_, err := c.ExecContext(ctx, `INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+			VALUES(?,?,?,?,'[]',?,?)`, b.ID, next.Desired, s.Program, array(s.Harnesses), s.State, array(s.Protect))
+		return err
+	})
+}
+
+// History stays in the store. Only a desired or frozen revision can be
+// selected for publication or recovery.
+func (r records) settings(ctx context.Context, id string, revision int64) (launch.Settings, error) {
+	s := launch.Settings{Picks: []string{}}
+	var harnesses, protect string
+	err := r.db.DB.QueryRowContext(ctx, `SELECT s.program,s.harnesses,s.state_dir,s.protect
+		FROM box_settings s JOIN boxes b ON b.id=s.box
+		WHERE s.box=? AND s.revision=? AND s.revision IN (b.desired_revision,b.launch_revision)
+		AND b.phase<>'deleting'`, id, revision).Scan(&s.Program, &harnesses, &s.State, &protect)
+	if err == nil {
+		err = json.Unmarshal([]byte(harnesses), &s.Harnesses)
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(protect), &s.Protect)
+	}
+	return s, err
+}
+
+func (r records) starting(ctx context.Context, b box) error {
+	if b.Phase != "stopped" {
+		return errStale
+	}
+	return r.change(ctx, b, func(_ *sql.Conn, next *box) error {
+		next.Phase, next.Launch = "starting", b.Desired
+		return nil
+	})
+}
+
+// Bind only after a verified handshake. The primary key rules out reuse
+// of an instance even after retirement.
+func (r records) running(ctx context.Context, b box, instance string, protocol int) error {
+	if b.Phase != "starting" {
+		return errStale
+	}
+	return r.change(ctx, b, func(c *sql.Conn, next *box) error {
+		next.Phase = "running"
+		return c.QueryRowContext(ctx, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at)
+			VALUES(?,?,?,?,?) RETURNING instance`, b.ID, instance, b.Launch, protocol, time.Now().UnixMilli()).Scan(&next.Instance)
+	})
+}
+
+func (r records) stopping(ctx context.Context, b box) error {
+	if b.Phase != "running" && b.Phase != "starting" {
+		return errStale
+	}
+	return r.change(ctx, b, func(_ *sql.Conn, next *box) error {
+		next.Phase = "stopping"
+		return nil
+	})
+}
+
+// ended requires confirmed unit exit or replacement. A replacement still
+// runs under the frozen settings and needs its own handshake.
+func (r records) ended(ctx context.Context, b box, reason string, replaced bool) error {
+	if b.Launch == 0 || reason == "" || replaced && b.Phase != "running" {
+		return errStale
+	}
+	return r.change(ctx, b, func(c *sql.Conn, next *box) error {
+		if replaced {
+			next.Phase = "starting"
+		} else {
+			next.Launch = 0
+			if b.Phase != "deleting" {
+				next.Phase = "stopped"
+			}
+		}
+		if b.Instance == "" {
+			return nil
+		}
+		var retired string
+		if err := c.QueryRowContext(ctx, `UPDATE box_instances SET retired_at=?,retired_reason=?
+			WHERE box=? AND instance=? AND retired_at IS NULL RETURNING instance`,
+			time.Now().UnixMilli(), reason, b.ID, b.Instance).Scan(&retired); err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`UPDATE box_starts SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,
+			`UPDATE box_inputs SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,
+			`UPDATE box_processes SET exit_unknown=1 WHERE box=?1 AND instance=?2 AND exit_code IS NULL AND exit_unknown=0`,
+			`UPDATE box_drivers SET disposition=CASE WHEN disposition='live' AND turn IS NULL THEN 'ended' ELSE 'unknown' END
+				WHERE box=?1 AND disposition IN ('starting','live') AND job IN
+				(SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
+		} {
+			if _, err := c.ExecContext(ctx, q, b.ID, b.Instance); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Record confirmation before host cleanup. A live launch must still end.
+func (r records) deleting(ctx context.Context, b box) error {
+	if b.Phase == "deleting" {
+		return errStale
+	}
+	return r.change(ctx, b, func(_ *sql.Conn, next *box) error {
+		next.Phase = "deleting"
+		return nil
+	})
+}
+
+// Remove the whole tree of records only after host cleanup.
+func (r records) remove(ctx context.Context, b box) error {
+	if b.Phase != "deleting" || b.Launch != 0 || b.Instance != "" {
+		return errStale
+	}
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		return c.QueryRowContext(ctx, `DELETE FROM boxes WHERE id=? AND phase='deleting' AND launch_revision IS NULL
+			AND NOT EXISTS (SELECT 1 FROM box_instances WHERE box=? AND retired_at IS NULL) RETURNING id`,
+			b.ID, b.ID).Scan(&b.ID)
+	})
+}

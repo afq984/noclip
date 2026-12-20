@@ -282,6 +282,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		{"unstarted process", `INSERT INTO box_processes(box,instance,process) VALUES('a','i',8)`, fk},
 		{"missing instance", `UPDATE box_starts SET instance='absent' WHERE job='next'`, fk},
 		{"desired revision", `UPDATE boxes SET desired_revision=2`, fk},
+		{"missing desired revision", `UPDATE boxes SET phase='stopped',desired_revision=NULL`, check + "desired_revision IS NOT NULL"},
 		{"phase", `UPDATE boxes SET phase='unknown'`, check + "phase IN"},
 		{"starting revision", `UPDATE boxes SET phase='starting',launch_revision=NULL`, check + "launch_revision IS NOT NULL"},
 		{"running revision", `UPDATE boxes SET launch_revision=NULL`, check + "launch_revision IS NOT NULL"},
