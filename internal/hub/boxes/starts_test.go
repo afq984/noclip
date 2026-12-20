@@ -4,15 +4,160 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
 func agentIntent(key, agent, session string) startIntent {
-	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "codex", Session: session}
+	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "codex", RequestedSession: session}
 }
 
 func helperIntent(key string) startIntent {
 	return startIntent{Source: "device", Key: key, Kind: "login", Harness: "codex"}
+}
+
+func TestClaudeStartChoices(t *testing.T) {
+	for _, tc := range []struct {
+		op, policy string
+	}{{"create", "default"}, {"attach", "off"}, {"resume", "default"}, {"resume", "off"}} {
+		t.Run(tc.op+"/"+tc.policy, func(t *testing.T) {
+			f, ctx := newFixture(t), t.Context()
+			b := f.live(t, "instance")
+			i := startIntent{Source: "device", Key: "key", Kind: "agent", Harness: "claude",
+				Agent: "a", Operation: tc.op}
+			if tc.op != "create" {
+				i.RequestedSession = "external"
+				i.Requested = startChoices{Folder: "work", Mode: "default", Model: "preferred"}
+				i.AcceptIncompleteScan = true
+			}
+			s := f.plan(t, b, i, 1)
+			if s.Session != i.RequestedSession || s.Resolved != (startChoices{}) {
+				t.Fatalf("unexpected resolution before launch: %+v", s)
+			}
+			if tc.op == "create" {
+				s.Session = "generated"
+			}
+			s.Resolved = startChoices{Folder: "/home/work", Mode: "auto", Model: "default"}
+			s.Starter, s.StockVersion, s.SnapshotPolicy = "owner", 3, tc.policy
+			check(t, f.saveStart(ctx, s, s.Pending))
+			f.reopen(t)
+			f.saved(t, b, s, "pending", 0)
+			f.wantDriver(t, s, "starting", s.Session, 0)
+			if tc.op == "create" {
+				var omitted bool
+				check(t, f.db.DB.QueryRow(`SELECT requested_folder IS NULL AND requested_mode IS NULL
+					AND requested_model IS NULL AND accept_incomplete_scan=0 FROM box_starts`).Scan(&omitted))
+				if !omitted {
+					t.Fatal("saved resolved choices as user input")
+				}
+			}
+			check(t, f.settleStart(ctx, s.startKey, "notStarted", 0))
+			f.reopen(t)
+			f.saved(t, b, s, "notStarted", 0)
+
+			// Compare with the slot free so a pending start cannot mask a
+			// changed request. Even an explicit choice of the default differs.
+			changed := func(name string, q startIntent) {
+				t.Helper()
+				_, err := f.planStart(ctx, b, q)
+				refused(t, "changed "+name, err)
+			}
+			q := i
+			q.Requested.Folder = s.Resolved.Folder
+			changed("folder", q)
+			q = i
+			q.Requested.Mode = s.Resolved.Mode
+			changed("mode", q)
+			q = i
+			q.Requested.Model = s.Resolved.Model
+			changed("model", q)
+			if tc.op == "attach" {
+				q = i
+				q.AcceptIncompleteScan = false
+				changed("scan", q)
+				q = i
+				q.RequestedSession = "other"
+				changed("session", q)
+				q = i
+				q.Operation = "resume"
+				changed("operation", q)
+			}
+			check(t, f.ended(ctx, b, "exit", false))
+			f.saved(t, f.want(t, b.ID, "stopped", 1, 0, ""), s, "notStarted", 0)
+		})
+	}
+}
+
+func TestClaudeStartGuards(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "instance")
+	i := startIntent{Source: "device", Key: "key", Kind: "agent", Agent: "a", Harness: "claude"}
+	for _, bad := range []struct{ op, session string }{
+		{"", ""}, {"unknown", "s"}, {"create", "given"}, {"attach", ""}, {"resume", ""},
+	} {
+		q := i
+		q.Operation, q.RequestedSession = bad.op, bad.session
+		_, err := f.planStart(ctx, b, q)
+		refused(t, "invalid "+bad.op+" intent", err)
+	}
+	i.Operation, i.RequestedSession = "attach", "given"
+	s := f.plan(t, b, i, 1)
+	s.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
+	s.Starter, s.StockVersion, s.SnapshotPolicy = "owner", 1, "off"
+	for name, edit := range map[string]func(*start){
+		"redirected session":  func(p *start) { p.Session = "other" },
+		"missing folder":      func(p *start) { p.Resolved.Folder = "" },
+		"missing mode":        func(p *start) { p.Resolved.Mode = "" },
+		"missing model":       func(p *start) { p.Resolved.Model = "" },
+		"missing starter":     func(p *start) { p.Starter = "" },
+		"missing version":     func(p *start) { p.StockVersion = 0 },
+		"negative version":    func(p *start) { p.StockVersion = -1 },
+		"wrong attach policy": func(p *start) { p.SnapshotPolicy = "default" },
+		"wrong create policy": func(p *start) { p.Operation, p.RequestedSession = "create", "" },
+		"no generated ID": func(p *start) {
+			p.Operation, p.RequestedSession, p.Session, p.SnapshotPolicy = "create", "", "", "default"
+		},
+	} {
+		bad := s
+		edit(&bad)
+		refused(t, name, f.saveStart(ctx, bad, bad.Pending))
+	}
+	// Failed saves spent neither the key nor the ID.
+	check(t, f.saveStart(ctx, s, s.Pending))
+	for _, edit := range []string{"agent=NULL", "operation=NULL", "operation='bad'", "snapshot_policy=NULL",
+		"operation='resume',snapshot_policy='bad'", "accept_incomplete_scan=NULL", "accept_incomplete_scan=2",
+		"requested_folder=''", "requested_mode=''", "requested_model=''", "kind='login'", "harness='codex'"} {
+		_, err := f.db.DB.Exec("UPDATE box_starts SET " + edit)
+		refused(t, edit, err)
+		if !strings.Contains(err.Error(), "CHECK constraint failed") {
+			t.Fatalf("%s: expected CHECK failure, got %v", edit, err)
+		}
+	}
+	f.saved(t, b, s, "pending", 0)
+}
+
+func TestClaudeHelperHasNoAgentChoices(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "instance")
+	i := helperIntent("copy")
+	i.Harness = "claude"
+	for _, edit := range []func(*startIntent){
+		func(q *startIntent) { q.Operation = "create" },
+		func(q *startIntent) { q.Requested.Mode = "default" },
+		func(q *startIntent) { q.AcceptIncompleteScan = true },
+	} {
+		bad := i
+		edit(&bad)
+		_, err := f.planStart(ctx, b, bad)
+		refused(t, "helper with choices", err)
+	}
+	s := f.plan(t, b, i, 1)
+	bad := s
+	bad.Starter = "owner"
+	refused(t, "helper with provenance", f.saveStart(ctx, bad, bad.Pending))
+	check(t, f.saveStart(ctx, s, s.Pending))
+	f.reopen(t)
+	f.saved(t, b, s, "pending", 0)
 }
 
 func refused(t *testing.T, op string, err error) {
@@ -107,8 +252,8 @@ func TestStartAllocation(t *testing.T) {
 	}
 	for _, edit := range []func(*startIntent){
 		func(i *startIntent) { i.Agent = "other" },
-		func(i *startIntent) { i.Session = "other" },
-		func(i *startIntent) { i.Harness = "claude" },
+		func(i *startIntent) { i.RequestedSession = "other" },
+		func(i *startIntent) { i.Harness = "agy" },
 		func(i *startIntent) { i.TaskRef = "other" },
 		func(i *startIntent) { *i = helperIntent(i.Key) },
 	} {
@@ -168,7 +313,7 @@ func TestStartLimits(t *testing.T) {
 		func(i *startIntent) { i.Harness = "" },
 		func(i *startIntent) { i.Kind = "login" },
 		func(i *startIntent) { *i = helperIntent("k"); i.Harness = "" },
-		func(i *startIntent) { *i = helperIntent("k"); i.Session = "s" },
+		func(i *startIntent) { *i = helperIntent("k"); i.RequestedSession = "s" },
 	} {
 		i := agentIntent("k", "a", "")
 		edit(&i)
@@ -256,16 +401,18 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	// Make the stored harness distinguishable from the argument to save.
 	// Both first reservation and reuse must read the stored job.
 	f.exec(t, `CREATE TRIGGER distinguish AFTER INSERT ON box_starts BEGIN
-		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'claude' ELSE 'agy' END
+		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'agy' ELSE 'codex' END
 		WHERE box=NEW.box AND job=NEW.job; END`)
 	s := f.save(t, b, agentIntent("first", "one", "s"), 1)
-	s.Harness = "claude"
+	s.Harness = "agy"
 	f.saved(t, b, s, "pending", 0)
 	f.wantDriver(t, s, "starting", "s", 0)
 	check(t, f.settleStart(ctx, s.startKey, "notStarted", 0))
 	f.wantDriver(t, s, "ended", "s", 0)
-	next := f.save(t, b, agentIntent("next", "one", "s"), 2)
-	next.Harness = "agy"
+	i := agentIntent("next", "one", "s")
+	i.Harness = "agy"
+	next := f.save(t, b, i, 2)
+	next.Harness = "codex"
 	f.saved(t, b, next, "pending", 0)
 	f.wantDriver(t, next, "starting", "s", 0)
 	// The foreign key alone cannot prevent a corrupt reservation from
@@ -293,7 +440,7 @@ func TestDriverReservation(t *testing.T) {
 		f.wantDriver(t, s, "live", "s", 1)
 	}
 	i := agentIntent("different", "two", "s")
-	i.Harness = "claude"
+	i.Harness = "agy"
 	h := f.save(t, b, i, 2)
 	check(t, f.settleStart(ctx, h.startKey, "notStarted", 0))
 	f.wantDriver(t, h, "ended", "s", 0)

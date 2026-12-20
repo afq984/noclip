@@ -34,4 +34,5 @@ go_test(
         "store_test.go",
     ],
     embed = [":store"],
+    deps = ["//internal/hub/store/storetest"],
 )

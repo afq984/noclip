@@ -1,0 +1,8 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "storetest",
+    srcs = ["boxes.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/store/storetest",
+    visibility = ["//:__subpackages__"],
+)

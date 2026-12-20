@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/afq984/noclip/internal/hub/store/storetest"
 )
 
 const boxTables = `('boxes','box_settings','box_instances','box_starts','box_processes',
@@ -44,7 +46,7 @@ func baseWithBoxes(t *testing.T, dir string) *Store {
 		t.Fatal(err)
 	}
 	checkBoxSchema(t, first.DB)
-	execSQL(t, first.DB, createBox, "b-saved")
+	check := storetest.PopulateBoxes(t, first.DB)
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,12 +55,18 @@ func baseWithBoxes(t *testing.T, dir string) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		defer s.Close()
 		checkBoxSchema(t, s.DB)
-		var label string
-		if err := s.DB.QueryRow("SELECT label FROM boxes WHERE id='b-saved'").Scan(&label); err != nil || label != "saved" {
-			t.Errorf("saved box %q: %v", label, err)
+		check(s.DB)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
 		}
+		last, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer last.Close()
+		checkBoxSchema(t, last.DB)
+		check(last.DB)
 	})
 	checkBoxSchema(t, s.DB)
 	return s

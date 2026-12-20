@@ -11,5 +11,6 @@ go_library(
         "//internal/hub/auth",
         "//internal/hub/secrets",
         "//internal/hub/store",
+        "//internal/hub/store/storetest",
     ],
 )

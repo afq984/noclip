@@ -58,6 +58,17 @@ CREATE TABLE box_starts (
   revision INTEGER NOT NULL,
   session TEXT,
   task_ref TEXT,
+  operation TEXT,
+  requested_folder TEXT CHECK (requested_folder <> ''),
+  requested_mode TEXT CHECK (requested_mode <> ''),
+  requested_model TEXT CHECK (requested_model <> ''),
+  folder TEXT,
+  mode TEXT,
+  model TEXT,
+  starter TEXT,
+  stock_version INTEGER,
+  snapshot_policy TEXT,
+  accept_incomplete_scan INTEGER,
   outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
   process INTEGER CHECK (process > 0),
   PRIMARY KEY (box, instance, start_id),
@@ -65,6 +76,18 @@ CREATE TABLE box_starts (
   UNIQUE (box, source, request_key),
   UNIQUE (box, instance, process),
   CHECK ((outcome = 'started') = (process IS NOT NULL)),
+  -- IS TRUE rejects a missing required choice even when the expression is NULL.
+  CHECK (CASE WHEN kind='agent' AND harness='claude' THEN
+    agent <> '' AND session <> '' AND folder <> '' AND mode <> '' AND model <> ''
+    AND starter <> '' AND stock_version > 0 AND accept_incomplete_scan IN (0,1)
+    AND ((operation='create' AND snapshot_policy='default')
+      OR (operation='attach' AND snapshot_policy='off')
+      OR (operation='resume' AND snapshot_policy IN ('default','off')))
+  ELSE
+    operation IS NULL AND requested_folder IS NULL AND requested_mode IS NULL AND requested_model IS NULL
+    AND folder IS NULL AND mode IS NULL AND model IS NULL AND starter IS NULL
+    AND stock_version IS NULL AND snapshot_policy IS NULL AND accept_incomplete_scan IS NULL
+  END IS TRUE),
   FOREIGN KEY (box, instance) REFERENCES box_instances(box, instance) ON DELETE CASCADE,
   FOREIGN KEY (box, revision) REFERENCES box_settings(box, revision)
 ) STRICT, WITHOUT ROWID;

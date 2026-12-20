@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/secrets"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/store/storetest"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -34,14 +35,19 @@ func StoreWithBoxes(t testing.TB) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = first.DB.Exec(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
-		VALUES('b-test','saved',1,'creating','/home','/config','/data','/run','/state')`)
-	if closeErr := first.Close(); closeErr != nil {
-		t.Fatal(closeErr)
-	}
-	if err != nil {
+	unchanged := storetest.PopulateBoxes(t, first.DB)
+	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Register first so openStore's cleanup releases the writer lock before this.
+	t.Cleanup(func() {
+		last, err := store.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer last.Close()
+		unchanged(last.DB)
+	})
 	s := openStore(t, dir)
 	// Open verified the box objects. Any later DDL changes schema_version.
 	var generation int
@@ -50,14 +56,14 @@ func StoreWithBoxes(t testing.TB) *store.Store {
 	}
 	check := func() {
 		t.Helper()
-		var label string
-		err := s.DB.QueryRow(`SELECT label FROM boxes WHERE id='b-test'
-			AND (SELECT v FROM meta WHERE k='box_schema')='1'
+		var ok bool
+		err := s.DB.QueryRow(`SELECT (SELECT v FROM meta WHERE k='box_schema')='1'
 			AND (SELECT user_version FROM pragma_user_version)=12
-			AND (SELECT schema_version FROM pragma_schema_version)=?`, generation).Scan(&label)
-		if err != nil || label != "saved" {
-			t.Errorf("saved box %q: %v", label, err)
+			AND (SELECT schema_version FROM pragma_schema_version)=?`, generation).Scan(&ok)
+		if err != nil || !ok {
+			t.Errorf("box schema changed: %v", err)
 		}
+		unchanged(s.DB)
 	}
 	check()
 	t.Cleanup(check)

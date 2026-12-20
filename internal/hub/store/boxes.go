@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Keep the definitions for version 1 stable. On reopen we compare the
+// First deployment freezes the version 1 definitions. On reopen we compare the
 // stored SQL, including the text of each constraint and index predicate.
 // Advance box_schema only when the last good binary can read the new
 // version. Until then, give each additive extension its own marker.

@@ -1,0 +1,87 @@
+// Package storetest shares rollback fixtures between store and machine tests.
+package storetest
+
+import (
+	"database/sql"
+	"reflect"
+	"testing"
+)
+
+// PopulateBoxes leaves a pending start and a pending write to a running
+// child. Check the returned snapshot after fallback and after reopening.
+func PopulateBoxes(t testing.TB, db *sql.DB) func(*sql.DB) {
+	t.Helper()
+	_, err := db.Exec(`
+		INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
+			VALUES('b','saved',1,'creating','/home','/config','/data','/run','/state');
+		INSERT INTO box_settings VALUES('b',1,'program','["claude"]','[]','/state','[]');
+		UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='b';
+		INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id)
+			VALUES('b','i',1,1,5,2);
+		INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+			operation,requested_folder,requested_mode,requested_model,folder,mode,model,
+			starter,stock_version,snapshot_policy,accept_incomplete_scan,outcome,process)
+		VALUES('b','i',1,'run','agent','device','first','a','claude',1,'own',
+			'create',NULL,NULL,NULL,'/home','auto','default','owner',1,'default',0,'started',7),
+			('b','i',2,'next','agent','device','second','z','claude',1,'external',
+			'attach','work','auto','default','/home/work','auto','default','owner',2,'off',1,'pending',NULL);
+		INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition)
+		VALUES('b','a','run','claude','own','t','live'),('b','z','next','claude','external',NULL,'starting');
+		INSERT INTO box_processes(box,instance,process,last_input_id,stdout_consumed,stderr_consumed,adapter_version,adapter_state)
+			VALUES('b','i',7,1,42,8,1,x'0405');
+		INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,version,payload)
+			VALUES('b','i',7,'stdout',42,0,'turn','t',1,x'01');
+		INSERT INTO box_requests(box,source,request_key,job,kind,state,body,body_sha)
+			VALUES('b','device','send','run','message','dispatched',x'610a',zeroblob(32));
+		INSERT INTO box_inputs(box,instance,process,input_id,source,request_key)
+			VALUES('b','i',7,1,'device','send');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := snapshot(t, db)
+	for table, rows := range want {
+		if len(rows) == 0 {
+			t.Fatalf("rollback fixture left %s empty", table)
+		}
+	}
+	return func(db *sql.DB) {
+		t.Helper()
+		for table, got := range snapshot(t, db) {
+			if !reflect.DeepEqual(got, want[table]) {
+				t.Errorf("%s changed across rollback: got %v, want %v", table, got, want[table])
+			}
+		}
+	}
+}
+
+func snapshot(t testing.TB, db *sql.DB) map[string][][]any {
+	t.Helper()
+	result := make(map[string][][]any)
+	for _, table := range []string{"boxes", "box_settings", "box_instances", "box_starts ORDER BY start_id",
+		"box_drivers ORDER BY agent", "box_processes", "box_events", "box_requests", "box_inputs"} {
+		rows, err := db.Query("SELECT * FROM " + table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all [][]any
+		for rows.Next() {
+			row, dest := make([]any, len(columns)), make([]any, len(columns))
+			for i := range row {
+				dest[i] = &row[i]
+			}
+			if err := rows.Scan(dest...); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, row)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		result[table] = all
+	}
+	return result
+}

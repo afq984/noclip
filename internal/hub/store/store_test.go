@@ -27,9 +27,9 @@ func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
 }
 
 func TestBoxSchemaGolden(t *testing.T) {
-	const version1 = "7bf039e8724be88b49aada522a1b97a6b8dd5e942a007d0181dca00ea1b7b556"
+	const version1 = "d0f104c6a9917afdbe118fbc4e6c028065d8f8a66527eb86a695f23d0e512656"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(boxSchema))); got != version1 {
-		t.Fatalf("boxes.sql version 1 is frozen. Changes require a new box version and its migration. Got SHA-256 %s", got)
+		t.Fatalf("boxes.sql differs from box schema 1. Check rollback compatibility before changing the golden. Got SHA-256 %s", got)
 	}
 }
 

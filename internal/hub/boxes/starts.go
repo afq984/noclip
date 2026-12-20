@@ -10,22 +10,43 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 )
 
-// Source comes from the authenticated requester. Keep only references here,
-// never the command, environment, prompt or login contents.
+// An empty request field means omitted. An explicit default has a name.
+type startChoices struct {
+	Folder, Mode, Model string
+}
+
+// Compare only the original request on retry. Source comes from the
+// authenticated requester. Never save commands, prompts or login contents.
 type startIntent struct {
-	Source, Key, Kind string
-	Agent, Harness    string
-	Session, TaskRef  string
+	Source, Key, Kind         string
+	Agent, Harness            string
+	RequestedSession, TaskRef string
+	Operation                 string
+	Requested                 startChoices
+	AcceptIncompleteScan      bool
 }
 
 func (i startIntent) valid() bool {
 	if i.Source == "" || i.Key == "" || i.Kind == "" {
 		return false
 	}
+	if i.Kind == "agent" && i.Harness == "claude" {
+		switch i.Operation {
+		case "create":
+			return i.Agent != "" && i.RequestedSession == ""
+		case "attach", "resume":
+			return i.Agent != "" && i.RequestedSession != ""
+		default:
+			return false
+		}
+	}
+	if i.Operation != "" || i.Requested != (startChoices{}) || i.AcceptIncompleteScan {
+		return false
+	}
 	if i.Kind == "agent" {
 		return i.Agent != "" && i.Harness != ""
 	}
-	return i.Agent == "" && i.Session == "" && (i.Kind != "login" || i.Harness != "")
+	return i.Agent == "" && i.RequestedSession == "" && (i.Kind != "login" || i.Harness != "")
 }
 
 type startKey struct {
@@ -36,18 +57,32 @@ type startKey struct {
 type start struct {
 	startKey
 	startIntent
-	Revision int64
-	Outcome  string // empty only for an unsaved proposal
-	Process  int
+	// Only a fresh proposal needs resolution. Create gets its session
+	// here after the key lookup. Attach and Resume name it in the request.
+	Session, Starter, SnapshotPolicy string
+	Resolved                         startChoices
+	StockVersion                     int64
+	Revision                         int64
+	Outcome                          string // empty only for an unsaved proposal
+	Process                          int
 }
 
 const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,coalesce(agent,''),harness,
-	coalesce(session,''),coalesce(task_ref,''),revision,outcome,coalesce(process,0) FROM box_starts`
+	coalesce(session,''),coalesce(task_ref,''),revision,outcome,coalesce(process,0),
+	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
+	coalesce(folder,''),coalesce(mode,''),coalesce(model,''),coalesce(starter,''),
+	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0) FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
 	err := row.Scan(&s.Box, &s.Job, &s.Instance, &s.ID, &s.Source, &s.Key, &s.Kind, &s.Agent,
-		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process)
+		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process,
+		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
+		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
+		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan)
+	if s.Operation != "create" {
+		s.RequestedSession = s.Session
+	}
 	return s, err
 }
 
@@ -80,7 +115,7 @@ func (r records) planStart(ctx context.Context, b box, intent startIntent) (star
 	}
 	return start{
 		startKey:    startKey{b.ID, hub.ID("j-", 16), client.Pending{Instance: b.Instance, ID: uint64(last + 1)}},
-		startIntent: intent, Revision: revision,
+		startIntent: intent, Session: intent.RequestedSession, Revision: revision,
 	}, nil
 }
 
@@ -109,15 +144,24 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 	if s.Outcome != "" || s.Job == "" || !s.startIntent.valid() || p != s.Pending || p.ID == 0 || p.ID > math.MaxInt64 {
 		return errStale
 	}
+	if s.Operation != "create" && s.Session != s.RequestedSession {
+		return errStale
+	}
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := changeOne(ctx, c, `UPDATE box_instances SET last_start_id=?3 WHERE `+runningInstance+`
 			AND last_start_id=?3-1 AND revision=?4`, s.Box, s.Instance, s.ID, s.Revision); err != nil {
 			return err
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_starts
-			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref)
-			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''))`,
-			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef); err != nil {
+			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref,
+			 operation,requested_folder,requested_mode,requested_model,folder,mode,model,
+			 starter,stock_version,snapshot_policy,accept_incomplete_scan)
+			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''),
+			 nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),
+			 nullif(?,''),nullif(?,0),nullif(?,''),?)`,
+			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef,
+			s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model, s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model,
+			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""}); err != nil {
 			return err
 		}
 		if s.Kind != "agent" {
