@@ -287,6 +287,18 @@ func (r records) remove(ctx context.Context, b box) error {
 		return errStale
 	}
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		// Without statistics SQLite scans the box for each deleted parent.
+		// Limit sampling across boxes and restore the connection setting even on rollback.
+		var limit string
+		if err := c.QueryRowContext(ctx, "PRAGMA analysis_limit").Scan(&limit); err != nil {
+			return err
+		}
+		defer c.ExecContext(context.Background(), "PRAGMA analysis_limit="+limit)
+		if _, err := c.ExecContext(ctx, `PRAGMA analysis_limit=1000;
+			ANALYZE box_expected_job; ANALYZE box_origin_job; ANALYZE box_resume_job;
+			ANALYZE box_request_job; ANALYZE box_event_match`); err != nil {
+			return err
+		}
 		return c.QueryRowContext(ctx, `DELETE FROM boxes WHERE id=? AND phase='deleting' AND launch_revision IS NULL
 			AND NOT EXISTS (SELECT 1 FROM box_instances WHERE box=? AND retired_at IS NULL) RETURNING id`,
 			b.ID, b.ID).Scan(&b.ID)

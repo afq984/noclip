@@ -43,7 +43,7 @@ func (i startIntent) valid() bool {
 		case "attach":
 			return i.Agent != "" && i.RequestedSession != ""
 		case "resume":
-			return i.Agent != "" && i.RequestedSession != "" && i.ExpectedJob != "" && i.OriginJob != ""
+			return i.Agent != "" && i.RequestedSession != "" && i.ExpectedJob != "" && i.OriginJob != "" && i.Requested == (startChoices{})
 		default:
 			return false
 		}
@@ -244,8 +244,9 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 			return err
 		}
 		if process != 0 {
-			if err := changeOne(ctx, c, `INSERT INTO box_processes(box,instance,process) VALUES(?,?,?)`,
-				k.Box, k.Instance, process); err != nil {
+			if err := changeOne(ctx, c, `INSERT INTO box_processes(box,instance,process,startup)
+				VALUES(?,?,?,CASE WHEN ? THEN 'waiting' END)`,
+				k.Box, k.Instance, process, agent != "" && harness == "claude"); err != nil {
 				return err
 			}
 		}

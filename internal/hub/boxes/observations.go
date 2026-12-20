@@ -42,7 +42,27 @@ func position(ctx context.Context, db interface {
 	return p, err
 }
 
-func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder) error {
+type streamRange struct {
+	Stream, Code, Reason string
+	Start                int64
+	End                  *int64 // exclusive, nil for an unknown extent
+}
+
+const noFault = `NOT EXISTS (SELECT 1 FROM box_stream_ranges
+	WHERE box=?1 AND instance=?2 AND process=?3 AND kind='fault')`
+
+// Keep the first fault even if a later read finds a different problem.
+// Discard records loss separately in the forget transaction.
+func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span streamRange) error {
+	return changeOne(ctx, c, `INSERT INTO box_stream_ranges
+		(box,instance,process,stream,kind,start_offset,end_offset,code,reason)
+		SELECT box,instance,process,?,?,?,?,?,? FROM box_starts
+		WHERE box=? AND instance=? AND process=? AND job=? AND start_id=?
+		ON CONFLICT DO UPDATE SET code=code WHERE kind='fault'`,
+		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
+}
+
+func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults ...streamRange) error {
 	for _, d := range []*decoder{&old.decoder, &next} {
 		if len(d.State) == 0 {
 			d.State = nil
@@ -51,8 +71,9 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 			return errStale
 		}
 	}
+	progress := len(out.Bytes) != 0 || len(stderr.Bytes) != 0
 	if old.Stdout < 0 || old.Stderr < 0 || old.Stdout > math.MaxInt64-int64(len(out.Bytes)) || old.Stderr > math.MaxInt64-int64(len(stderr.Bytes)) ||
-		len(out.Bytes) == 0 && len(stderr.Bytes) == 0 {
+		!progress && (len(faults) == 0 || !reflect.DeepEqual(old.decoder, next)) {
 		return errStale
 	}
 	to := checkpoint{old.Stdout + int64(len(out.Bytes)), old.Stderr + int64(len(stderr.Bytes)), next}
@@ -61,14 +82,40 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 		if err != nil {
 			return err
 		}
-		replay := reflect.DeepEqual(current, to)
+		replay := progress && reflect.DeepEqual(current, to)
 		if !replay && !reflect.DeepEqual(current, old) {
 			return errStale
 		}
-		if err := recordPrefix(ctx, c, k, "stdout", old.Stdout, to.Stdout, out.Events, replay); err != nil {
+		var safe bool
+		if err := c.QueryRowContext(ctx, `SELECT `+noFault, k.Box, k.Instance, k.Process).Scan(&safe); err != nil {
 			return err
 		}
-		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, stderr.Events, replay); err != nil || replay {
+		from := map[string]int64{"stdout": old.Stdout, "stderr": old.Stderr}
+		limits := map[string]int64{"stdout": to.Stdout, "stderr": to.Stderr}
+		for _, fault := range faults {
+			if replay {
+				break
+			}
+			end, ok := limits[fault.Stream]
+			if !ok || fault.Start < from[fault.Stream] || fault.Start > end ||
+				fault.Start < end && (fault.End == nil || *fault.End != end) {
+				return errStale
+			}
+			limits[fault.Stream] = fault.Start
+			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
+				return err
+			}
+		}
+		if !safe {
+			limits["stdout"], limits["stderr"] = -1, -1
+		}
+		if err := recordPrefix(ctx, c, k, "stdout", old.Stdout, to.Stdout, limits["stdout"], out.Events, replay); err != nil {
+			return err
+		}
+		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, limits["stderr"], stderr.Events, replay); err != nil || replay || !progress {
+			return err
+		}
+		if err := checkStartup(ctx, c, k); err != nil {
 			return err
 		}
 		return changeOne(ctx, c, `UPDATE box_processes SET stdout_consumed=?,stderr_consumed=?,adapter_version=nullif(?,0),adapter_state=?
@@ -79,7 +126,7 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 
 // Derive the ordinal within a frame. An exact retry after an uncertain
 // commit must match the entire interval and never apply its effects again.
-func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from, to int64, events []event, replay bool) error {
+func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from, to, limit int64, events []event, replay bool) error {
 	if replay {
 		var count int
 		if err := c.QueryRowContext(ctx, `SELECT count(*) FROM box_events WHERE box=? AND instance=? AND process=?
@@ -92,7 +139,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 	}
 	last, ordinal := from, 0
 	for _, e := range events {
-		if e.End <= from || e.End < last || e.End > to || e.Kind == "" {
+		if e.End <= from || e.End < last || e.End > to || e.Kind == "" || !replay && limit >= 0 && e.End > limit && e.End != to {
 			return errStale
 		}
 		if last != e.End {
@@ -109,9 +156,33 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 			continue
 		}
-		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,correlation,version,payload)
-			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''))`, args...); err != nil {
+		decision := "recorded"
+		var match sql.NullInt64
+		switch e.Kind {
+		case "receipt", "listed", "control_ok", "control_error":
+			err := c.QueryRowContext(ctx, `SELECT (SELECT r.hub_id FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
+				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','interrupt','stop') END)`,
+				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match)
+			if err != nil {
+				return err
+			}
+			if match.Valid {
+				decision = "applied"
+			}
+		case "turn", "session", "question", "answer", "result":
+			decision = "applied"
+		}
+		if e.End > limit && (limit >= 0 || decision == "applied") {
+			decision = "refused"
+		}
+		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,
+			correlation,version,payload,decision,matched_hub_id)
+			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''),?,?)`, append(args, decision, match)...); err != nil {
 			return err
+		}
+		if decision != "applied" {
+			continue
 		}
 		if err := projectEvent(ctx, c, k, e); err != nil {
 			return err
@@ -134,7 +205,7 @@ func projectEvent(ctx context.Context, c *sql.Conn, k child, e event) error {
 			return nil
 		}
 		return changeOne(ctx, c, `UPDATE box_drivers SET turn=CASE WHEN NOT EXISTS
-			(SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3 AND kind='result' AND turn=?4)
+			(SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3 AND kind='result' AND turn=?4 AND decision='applied')
 			THEN ?4 END WHERE box=?1 AND job=?5 AND disposition='live' AND (turn IS NULL OR turn=?4)`,
 			k.Box, k.Instance, k.Process, e.Turn, k.Job)
 	}

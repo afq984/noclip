@@ -94,6 +94,7 @@ CREATE TABLE box_starts (
   END IS TRUE),
   CHECK (CASE WHEN operation='resume' THEN
     expected_job <> '' AND expected_job <> job AND origin_job <> '' AND origin_job <> job
+    AND requested_folder IS NULL AND requested_mode IS NULL AND requested_model IS NULL
   ELSE
     expected_job IS NULL AND origin_job IS NULL AND origin_turn IS NULL
   END IS TRUE),
@@ -103,9 +104,11 @@ CREATE TABLE box_starts (
   FOREIGN KEY (box, revision) REFERENCES box_settings(box, revision)
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX box_pending_start ON box_starts(box, instance) WHERE outcome = 'pending';
+CREATE INDEX box_expected_job ON box_starts(box, expected_job) WHERE expected_job IS NOT NULL;
+CREATE INDEX box_origin_job ON box_starts(box, origin_job) WHERE origin_job IS NOT NULL;
 
--- Both positions are consumed byte counts. Adapter state and event payloads
--- are versioned and bounded to 20 MiB apiece, the size of a wire request.
+-- Both positions are consumed byte counts. Startup tracks initialization
+-- alone. The decoder's versioned state holds the process's turn history.
 CREATE TABLE box_processes (
   box TEXT NOT NULL,
   instance TEXT NOT NULL,
@@ -119,12 +122,14 @@ CREATE TABLE box_processes (
   stderr_gap INTEGER NOT NULL DEFAULT 0 CHECK (stderr_gap IN (0,1)),
   adapter_version INTEGER CHECK (adapter_version > 0),
   adapter_state BLOB CHECK (length(adapter_state) <= 20971520),
+  startup TEXT CHECK (startup IN ('waiting','ready','failed')),
   input_state TEXT NOT NULL DEFAULT 'open' CHECK (input_state IN ('open','closing','closed')),
   exit_code INTEGER,
   exit_unknown INTEGER NOT NULL DEFAULT 0 CHECK (exit_unknown IN (0,1)),
   forget_state TEXT NOT NULL DEFAULT 'kept' CHECK (forget_state IN ('kept','pending','forgotten')),
   PRIMARY KEY (box, instance, process),
   CHECK ((adapter_version IS NULL) = (adapter_state IS NULL)),
+  CHECK (startup IS NULL OR length(adapter_state) BETWEEN 1 AND 65536),
   CHECK (exit_unknown = 0 OR exit_code IS NULL),
   FOREIGN KEY (box, instance, process) REFERENCES box_starts(box, instance, process) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -170,6 +175,7 @@ CREATE TABLE box_requests (
   CHECK (claimed = 0 OR (turn IS NOT NULL AND question IS NOT NULL)),
   FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX box_request_job ON box_requests(box, job);
 CREATE UNIQUE INDEX box_question_claim ON box_requests(box, job, turn, question) WHERE claimed = 1;
 CREATE UNIQUE INDEX box_request_line ON box_requests(box, job, line_id) WHERE line_id IS NOT NULL;
 CREATE UNIQUE INDEX box_final_interrupt ON box_requests(box, job) WHERE kind='stop' AND state='dispatched';
@@ -202,7 +208,28 @@ CREATE TABLE box_events (
   correlation TEXT,
   version INTEGER NOT NULL CHECK (version > 0),
   payload BLOB NOT NULL CHECK (length(payload) <= 20971520),
+  decision TEXT NOT NULL CHECK (decision IN ('applied','refused','recorded')),
+  matched_hub_id INTEGER,
   PRIMARY KEY (box, instance, process, stream, end_offset, ordinal),
+  FOREIGN KEY (box, matched_hub_id) REFERENCES box_requests(box, hub_id),
+  FOREIGN KEY (box, instance, process) REFERENCES box_processes(box, instance, process) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX box_event_match ON box_events(box, matched_hub_id) WHERE matched_hub_id IS NOT NULL;
+
+-- A fault bars sends even at zero progress. Explicit discard records loss
+-- separately so the first fault survives. A NULL end means unknown extent.
+CREATE TABLE box_stream_ranges (
+  box TEXT NOT NULL,
+  instance TEXT NOT NULL,
+  process INTEGER NOT NULL,
+  stream TEXT NOT NULL CHECK (stream IN ('stdout','stderr')),
+  kind TEXT NOT NULL CHECK (kind IN ('fault','loss')),
+  start_offset INTEGER NOT NULL CHECK (start_offset >= 0),
+  end_offset INTEGER CHECK (end_offset >= start_offset),
+  code TEXT NOT NULL CHECK (length(CAST(code AS BLOB)) BETWEEN 1 AND 64),
+  reason TEXT NOT NULL CHECK (length(CAST(reason AS BLOB)) <= 4096),
+  PRIMARY KEY (box, instance, process, stream, kind),
   FOREIGN KEY (box, instance, process) REFERENCES box_processes(box, instance, process) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
@@ -224,3 +251,4 @@ CREATE TABLE box_drivers (
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX box_session_driver ON box_drivers(box, harness, session)
   WHERE session IS NOT NULL AND disposition <> 'ended';
+CREATE INDEX box_resume_job ON box_drivers(box, resume_job) WHERE resume_job IS NOT NULL;

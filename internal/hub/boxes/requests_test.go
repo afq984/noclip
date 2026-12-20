@@ -97,6 +97,7 @@ func TestPromptRetry(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")
 	k := f.claude(t, b, "one", 1)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
 	held := f.hold(t, k, "z", firstLine)
 	if hex.EncodeToString(held.digest) != "9659ecc426c2d1e89f0dcb07cbbf722452cb21ff38bcecf338f824bf768ae97c" {
 		t.Fatalf("payload digest %x", held.digest)
@@ -254,6 +255,7 @@ func TestLineChecks(t *testing.T) {
 	f.reopen(t)
 	f.open(t, b, w)
 	check(t, f.settleInput(ctx, w, client.Written))
+	f.control(t, k, "control_ok", firstLine)
 	f.event(t, k, "turn", "t", "")
 	q := request{Source: "device", Key: "interrupt", Kind: "interrupt", Turn: "t"}
 	w, send, err = f.saveLine(ctx, k, q, nil, func() (inputLine, error) { return encoded(secondLine) })
@@ -272,6 +274,7 @@ func TestLocalClose(t *testing.T) {
 			f, ctx := newFixture(t), t.Context()
 			b := f.live(t, "i")
 			k := f.claude(t, b, "one", 1)
+			f.exec(t, "UPDATE box_processes SET startup='ready'")
 			h := f.hold(t, k, "z", firstLine)
 			w, _, err := f.dispatchHeld(ctx, h)
 			check(t, err)
@@ -307,6 +310,7 @@ func TestFinalInterrupt(t *testing.T) {
 		f, ctx := newFixture(t), t.Context()
 		b := f.live(t, "i")
 		k := f.claude(t, b, "one", 1)
+		f.exec(t, "UPDATE box_processes SET startup='ready'")
 		h := f.hold(t, k, "held", firstLine)
 		f.event(t, k, "turn", "t", "")
 		q := request{Source: "device", Key: "close", Kind: "stop"}
@@ -355,6 +359,7 @@ func TestRequestConstraints(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")
 	k := f.claude(t, b, "one", 1)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
 	h := f.hold(t, k, "first", firstLine)
 	f.hold(t, k, "second", secondLine)
 	fail := func(query, reason string) {

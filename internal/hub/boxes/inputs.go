@@ -121,9 +121,9 @@ func (r records) openInputs(ctx context.Context, b box) ([]input, error) {
 func questionOpen(ctx context.Context, c *sql.Conn, k child, q request) (bool, error) {
 	var open bool
 	err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_events
-		WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4 AND question=?5 AND kind='question')
+		WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4 AND question=?5 AND kind='question' AND decision='applied')
 		AND NOT EXISTS (SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4
-		AND (kind='result' OR (kind='answer' AND question=?5)))
+		AND decision='applied' AND (kind='result' OR (kind='answer' AND question=?5)))
 		AND EXISTS (SELECT 1 FROM box_drivers WHERE box=?1 AND job=?6 AND turn=?4 AND disposition='live')`,
 		k.Box, k.Instance, k.Process, q.Turn, q.Question, k.Job).Scan(&open)
 	return open, err
@@ -241,16 +241,16 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 
 		// Neither foreign key on box_inputs proves the job owns this process.
 		var last int64
-		var turn string
+		var turn, startup string
 		var cli bool
-		if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness='claude'
+		if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness='claude',coalesce(p.startup,'')
 			FROM box_processes p JOIN box_starts s USING(box,instance,process)
 			LEFT JOIN box_drivers d USING(box,job)
 			WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 			AND (s.kind='login')=?6 AND (s.agent IS NULL OR d.disposition='live')
 			AND p.input_state='open' AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
-			AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
-			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login").Scan(&last, &turn, &cli); err != nil {
+			AND (?7 OR `+noFault+`) AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
+			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login", local).Scan(&last, &turn, &cli, &startup); err != nil {
 			return err
 		}
 		if cli != (local || w.LineID != "") {
@@ -261,6 +261,13 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 				return err
 			}
 			return markClosing(ctx, c, k)
+		}
+		if cli && q.Kind == "initialize" {
+			if startup != "waiting" || last != 0 {
+				return errStale
+			}
+		} else if cli && startup != "ready" && !(hold && startup == "waiting") {
+			return errStale
 		}
 		if last == math.MaxInt64 || !hold && !closing && turn != q.Turn {
 			return errStale
@@ -320,8 +327,44 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 }
 
 func markClosing(ctx context.Context, c *sql.Conn, k child) error {
-	return changeOne(ctx, c, `UPDATE box_processes SET input_state='closing'
-		WHERE box=? AND instance=? AND process=? AND input_state='open'`, k.Box, k.Instance, k.Process)
+	return changeOne(ctx, c, `UPDATE box_processes SET input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END,
+		startup=CASE WHEN startup='waiting' THEN 'failed' ELSE startup END
+		WHERE box=? AND instance=? AND process=?`, k.Box, k.Instance, k.Process)
+}
+
+// Either the pipe outcome or the matched control response may arrive last.
+// A matched error ends the wait even if the write is still pending.
+func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
+	var failed bool
+	err := c.QueryRowContext(ctx, `SELECT p.input_state<>'open' OR p.exit_code IS NOT NULL OR p.exit_unknown
+		OR e.kind='control_error' AS failed
+		FROM box_processes p JOIN box_starts s USING(box,instance,process)
+		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process,i.input_id)=(p.box,p.instance,p.process,1)
+		LEFT JOIN box_requests r ON r.box=s.box AND r.job=s.job AND r.kind='initialize'
+			AND r.source=i.source AND r.request_key=i.request_key
+		LEFT JOIN box_events e ON (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
+			AND e.matched_hub_id=r.hub_id AND e.decision='applied'
+		WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
+		AND p.startup='waiting' AND (failed OR (p.forget_state='kept' AND `+noFault+`
+			AND e.kind='control_ok' AND i.outcome='written'))
+		ORDER BY failed DESC LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, k.ID).Scan(&failed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if failed {
+		return markClosing(ctx, c, k)
+	}
+	if err := changeOne(ctx, c, `UPDATE box_drivers AS d SET resume_job=NULL,resume_turn=NULL
+		FROM box_starts AS s WHERE s.box=? AND s.job=? AND d.box=s.box AND d.job=s.job AND d.disposition='live'
+		AND d.agent=s.agent AND d.harness=s.harness AND d.session=s.session
+		AND d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn`, k.Box, k.Job); err != nil {
+		return err
+	}
+	return changeOne(ctx, c, `UPDATE box_processes SET startup='ready' WHERE box=? AND instance=? AND process=? AND startup='waiting'`,
+		k.Box, k.Instance, k.Process)
 }
 
 func (r records) discardHeld(ctx context.Context, w input) error {
@@ -360,9 +403,12 @@ func (r records) settleInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		if outcome == client.Unknown {
-			if err := changeOne(ctx, c, `UPDATE box_processes SET input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END
-				WHERE box=? AND instance=? AND process=?`, w.Box, w.Instance, w.Process); err != nil {
+		if outcome == client.Unknown || w.Kind == "initialize" && outcome == client.NotWritten {
+			if err := markClosing(ctx, c, w.child); err != nil {
+				return err
+			}
+		} else if w.Kind == "initialize" {
+			if err := checkStartup(ctx, c, w.child); err != nil {
 				return err
 			}
 		}

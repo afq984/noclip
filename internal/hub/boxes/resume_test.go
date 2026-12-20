@@ -81,6 +81,9 @@ func TestResumeIntent(t *testing.T) {
 		"session":      func(q *startIntent) { q.RequestedSession = "" },
 		"latest":       func(q *startIntent) { q.ExpectedJob = "" },
 		"origin":       func(q *startIntent) { q.OriginJob = "" },
+		"folder":       func(q *startIntent) { q.Requested.Folder = "/work" },
+		"mode":         func(q *startIntent) { q.Requested.Mode = "auto" },
+		"model":        func(q *startIntent) { q.Requested.Model = "default" },
 		"extra latest": func(q *startIntent) { q.Operation, q.OriginJob = "attach", "" },
 		"extra origin": func(q *startIntent) { q.Operation, q.ExpectedJob = "attach", "" },
 		"extra turn":   func(q *startIntent) { q.Operation, q.ExpectedJob, q.OriginJob, q.OriginTurn = "attach", "", "", "t" },
@@ -267,6 +270,9 @@ func TestResumeConstraints(t *testing.T) {
 		{"box_starts", s.Job, "origin_job=job"},
 		{"box_starts", s.Job, "origin_turn=''"},
 		{"box_starts", s.Job, "snapshot_policy='bad'"},
+		{"box_starts", s.Job, "requested_folder=folder"},
+		{"box_starts", s.Job, "requested_mode=mode"},
+		{"box_starts", s.Job, "requested_model=model"},
 		{"box_starts", a.Job, "expected_job='" + s.Job + "'"},
 		{"box_starts", a.Job, "origin_job='" + s.Job + "'"},
 		{"box_starts", a.Job, "origin_turn='x'"},
@@ -298,4 +304,50 @@ func TestResumeConstraints(t *testing.T) {
 		t.Fatalf("%d rows left after box deletion", count)
 	}
 	f.saved(t, other, z, "started", 7)
+}
+
+func TestBoxDeletionIndexes(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "i")
+	a := f.released(t, b, "create", "")
+	f.hold(t, f.claude(t, b, "other", 2), "prompt", firstLine)
+	f.save(t, b, resumeIntent(a, "resume", ""), 3)
+	check(t, f.deleting(ctx, b))
+	check(t, f.ended(ctx, f.want(t, b.ID, "deleting", 1, 1, "i"), "deleted", false))
+	f.exec(t, "PRAGMA analysis_limit=5000")
+	f.exec(t, `CREATE TEMP TRIGGER check_limit BEFORE DELETE ON boxes
+		WHEN (SELECT analysis_limit FROM pragma_analysis_limit) NOT BETWEEN 1 AND 1000
+		BEGIN SELECT RAISE(ABORT,'missing analysis limit'); END`)
+	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, "")))
+	var limit int
+	check(t, f.db.DB.QueryRow("PRAGMA analysis_limit").Scan(&limit))
+	if limit != 5000 {
+		t.Fatalf("analysis_limit after box removal = %d, want 5000", limit)
+	}
+	for table, indexes := range map[string][]string{
+		"box_starts":   {"box_expected_job", "box_origin_job", "box_resume_job", "box_request_job"},
+		"box_requests": {"box_event_match"},
+	} {
+		rows, err := f.db.DB.Query("EXPLAIN QUERY PLAN DELETE FROM " + table + " WHERE box='b'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		for rows.Next() {
+			var a, b, c int
+			var detail string
+			if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan += detail + "\n"
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, idx := range indexes {
+			if !strings.Contains(plan, "INDEX "+idx+" (box=? AND ") {
+				t.Errorf("missing %s in %s", idx, plan)
+			}
+		}
+	}
 }

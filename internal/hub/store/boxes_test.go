@@ -10,7 +10,7 @@ import (
 )
 
 const boxTables = `('boxes','box_settings','box_instances','box_starts','box_processes',
-	'box_requests','box_inputs','box_events','box_drivers')`
+	'box_requests','box_inputs','box_events','box_drivers','box_stream_ranges')`
 
 const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
 	VALUES(?, 'saved', 1, 'creating', '/home', '/config', '/data', '/run', '/state')`
@@ -24,8 +24,9 @@ func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 
 func checkBoxSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
-	const want = "box_active_instance,box_final_interrupt,box_pending_input,box_pending_start,box_question_claim,box_request_line,box_session_driver," +
-		"box_drivers,box_events,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,boxes"
+	const want = "box_active_instance,box_event_match,box_expected_job,box_final_interrupt,box_origin_job,box_pending_input," +
+		"box_pending_start,box_question_claim,box_request_job,box_request_line,box_resume_job,box_session_driver," +
+		"box_drivers,box_events,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,box_stream_ranges,boxes"
 	var base int
 	var marker, names string
 	err := db.QueryRow(`SELECT user_version, (SELECT quote(v) FROM meta WHERE k='box_schema'),
@@ -253,8 +254,8 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 			VALUES(?,1,'user','reply','job','answer','turn','q',1,'dispatched')`, box)
 		execSQL(t, db, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key)
 			VALUES(?,'i',7,1,'user','reply')`, box)
-		execSQL(t, db, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload)
-			VALUES(?,'i',7,'stdout',10,0,'ask',1,x'01')`, box)
+		execSQL(t, db, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
+			VALUES(?,'i',7,'stdout',10,0,'ask',1,x'01','recorded')`, box)
 	}
 
 	execSQL(t, db, `INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)

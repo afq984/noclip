@@ -279,8 +279,8 @@ func (f *fixture) busy(t *testing.T) box {
 			VALUES(?1,1,'user','first','work','message','dispatched',zeroblob(32)),
 			      (?1,2,'user','second','work','message','dispatched',zeroblob(32))`,
 		`INSERT INTO box_inputs VALUES(?1,'same',1,1,'user','first','written'),(?1,'same',1,2,'user','second','pending')`,
-		`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload)
-			VALUES(?,'same',1,'stdout',42,0,'question',1,x'42')`,
+		`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
+			VALUES(?,'same',1,'stdout',42,0,'question',1,x'42','applied')`,
 	} {
 		f.exec(t, q, b.ID)
 	}
@@ -406,7 +406,7 @@ func TestInterruptedDeletion(t *testing.T) {
 	if _, err := f.load(ctx, a.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box survived: %v", err)
 	}
-	for _, table := range []string{"box_settings", "box_instances", "box_starts", "box_processes", "box_requests", "box_inputs", "box_events", "box_drivers"} {
+	for _, table := range []string{"box_settings", "box_instances", "box_starts", "box_processes", "box_requests", "box_inputs", "box_events", "box_stream_ranges", "box_drivers"} {
 		var count int
 		check(t, f.db.DB.QueryRow("SELECT count(*) FROM "+table+" WHERE box=?", a.ID).Scan(&count))
 		if count != 0 {
