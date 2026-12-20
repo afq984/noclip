@@ -58,6 +58,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private inputSha: string | undefined;
   private resize?: ResizeObserver;
   private clips: Element[] = [];
+  /** The card is too short to pin its head and actions around an option. */
+  @state() private accessor tight = false;
+  private fit?: ResizeObserver;
+  private card: HTMLElement | null = null;
   @state() accessor selected = "";
   @state() accessor inertUntil = 0;
   private feedbackRID = "";
@@ -78,6 +82,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
     clearTimeout(this.inertTimer);
     this.resize?.disconnect();
+    this.fit?.disconnect();
+    this.card = null;
     this.clips = [];
   }
   protected willUpdate() {
@@ -200,6 +206,16 @@ export class HubAsk extends SignalWatcher(LitElement) {
       for (const node of clips) this.resize.observe(node);
     }
     this.measure();
+    const card = this.querySelector<HTMLElement>(".ask");
+    if (card !== this.card) {
+      this.fit?.disconnect();
+      this.card = card;
+      if (card) {
+        this.fit ??= new ResizeObserver(() => this.fitCard());
+        this.fit.observe(card);
+      }
+    }
+    this.fitCard();
     const ask = this.model.agent?.ask;
     if (
       !this.collapsed &&
@@ -210,6 +226,16 @@ export class HubAsk extends SignalWatcher(LitElement) {
     ) {
       void this.fetch(ask);
     }
+  }
+  private fitCard() {
+    const card = this.card;
+    if (!card) return;
+    const head =
+      card.querySelector<HTMLElement>(".ask-head")?.offsetHeight ?? 0;
+    const actions =
+      card.querySelector<HTMLElement>(".ask-actions")?.offsetHeight ?? 0;
+    const tight = !this.collapsed && card.clientHeight < head + actions + 44;
+    if (tight !== this.tight) this.tight = tight;
   }
   private measure() {
     if (!this.collapsed && !this.expanded) {
@@ -656,6 +682,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
               data-dialog=${ask.id}
               data-source=${ask.source ?? "screen"}
               data-collapsed=${this.collapsed}
+              data-tight=${this.tight}
               data-state=${state}
               role="group"
               aria-label=${(exact && !exactPreview ? exactTitle(ask) : ask.title) || kind}

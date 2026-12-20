@@ -246,7 +246,7 @@ kbd {
   gap: var(--space-1);
   height: var(--header-h);
   flex: none;
-  padding: 0 var(--space-1) 0 var(--space-4);
+  padding: 0 var(--space-2) 0 var(--space-4);
   padding-top: env(safe-area-inset-top);
 }
 .pane-header h1 {
@@ -270,6 +270,7 @@ kbd {
 }
 .health::before {
   content: "";
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
@@ -292,16 +293,17 @@ kbd {
   padding: 0 var(--space-2) var(--space-5);
   overscroll-behavior: contain;
 }
+/* Section labels follow T3 Code's sidebar: 12 px, medium, muted. */
 .group-h {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--target);
-  margin-top: var(--space-2);
-  padding: 0 var(--space-2);
+  margin-top: var(--space-3);
+  padding: 0 calc(var(--space-2) + var(--space-0));
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   color: var(--text-muted);
   width: 100%;
   border: 0;
@@ -313,41 +315,63 @@ kbd {
   white-space: pre;
 }
 .group-h .note {
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: var(--weight-normal);
+}
+.group-h {
+  white-space: nowrap;
 }
 .group-h--attention {
   color: var(--attention-text);
 }
+/* Agent rows follow T3 Code's sidebar rows: 10 px inset, 8 px radius, a white
+   selected card, and the name giving way before the state. */
 .row {
   display: grid;
-  grid-template-columns: 12px minmax(96px, 1fr) minmax(0, max-content);
+  grid-template-columns: 12px minmax(0, 1fr) auto;
   grid-template-rows: var(--leading-ui) auto;
-  column-gap: var(--space-3);
+  column-gap: var(--space-2);
   row-gap: var(--space-0);
   align-items: center;
   align-content: center;
-  padding: var(--space-2) var(--space-2);
-  min-height: 56px;
+  padding: calc(var(--space-1) + var(--space-0))
+    calc(var(--space-2) + var(--space-0));
+  min-height: var(--target);
   border-radius: var(--radius-md);
   color: inherit;
   text-decoration: none;
 }
 .row:hover {
-  background: var(--bg-hover);
+  background: var(--bg-row-hover);
 }
 .row:not(:has(.row-line2)) {
   min-height: var(--target);
   grid-template-rows: var(--leading-ui);
 }
 .row[aria-current="page"] {
-  background: var(--bg-selected);
+  background: var(--bg-row-selected);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+@media (pointer: fine) {
+  .row:not(:has(.row-line2)),
+  .group-h {
+    min-height: var(--row-fine);
+  }
+}
+@media (min-width: 900px) {
+  .pane-header h1 {
+    font-size: var(--text-md);
+    line-height: var(--leading-ui);
+  }
 }
 .row .mark {
   grid-row: 1;
 }
 .row-name {
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -396,7 +420,7 @@ kbd {
 }
 .box-notice {
   margin: 0 var(--space-2) var(--space-2)
-    calc(var(--space-2) + 12px + var(--space-3));
+    calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
@@ -450,8 +474,7 @@ kbd {
   gap: var(--space-1);
   height: var(--header-h);
   flex: none;
-  padding: 0 var(--space-1);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 var(--space-2);
   background: var(--bg-content);
 }
 .conv-title {
@@ -463,7 +486,7 @@ kbd {
   display: block;
   font-size: var(--text-lg);
   line-height: var(--leading-lg);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -615,10 +638,13 @@ kbd {
   border-radius: var(--radius-xs);
   background: var(--bg-subtle);
 }
+/* The user's turn is T3 Code's bubble: right-aligned, at most 80 %, 16 px radius. */
 .msg-user {
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
+  width: fit-content;
+  max-width: 80%;
+  margin: var(--space-2) 0 0 auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-2xl);
   background: var(--bg-subtle);
   font-size: var(--text-md);
   line-height: var(--leading-prose);
@@ -627,6 +653,9 @@ kbd {
 }
 .msg-user:first-child {
   margin-top: 0;
+}
+.msg-user + .msg-meta {
+  justify-content: flex-end;
 }
 .msg-meta {
   display: flex;
@@ -663,11 +692,9 @@ kbd {
 }
 
 /* tool steps: one bordered group, one row per step, folded by default */
+/* Tool steps are T3 Code's work log: quiet muted rows, no box around them. */
 .steps {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--bg-content);
 }
 .step {
   display: flex;
@@ -679,15 +706,14 @@ kbd {
   border: 0;
   background: transparent;
   text-align: left;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-.step + .step,
-.step-body + .step {
-  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
+  color: var(--text-muted);
+  border-radius: var(--radius-md);
 }
 .step:hover {
   background: var(--bg-hover);
+  color: var(--text);
 }
 @media (pointer: fine) {
   .step {
@@ -905,20 +931,67 @@ kbd {
 .dock {
   position: relative;
   flex: none;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-app);
-  padding: 0 var(--space-3) max(var(--space-2), env(safe-area-inset-bottom));
+  background: var(--bg-content);
+  padding: 0 var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
 }
 .dock-inner {
-  max-width: calc(var(--measure-conversation) + 2 * var(--space-4));
+  max-width: var(--measure-conversation);
   margin: 0 auto;
 }
 /* The Ask card is collapsible. Its head row is the toggle in both states: 44 px, full width, chevron on the right.
-   Expanded: capped at 55dvh with inner scroll; the head stays pinned. Collapsed: only the head, as a tinted 44 px bar. */
+   Expanded: capped at 55dvh with inner scroll; the head and actions stay pinned unless the card is too
+   short for them and an option, when all of it scrolls. Collapsed: only the head, as a tinted 44 px bar. */
 .ask {
   max-height: 55dvh;
   overflow: auto;
   padding: 0 var(--space-1) var(--space-1);
+}
+/* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
+   left after the Screen's footer and one terminal line and the composer at its actual height,
+   and the card scrolls inside that. */
+.conversation-dock,
+.dock-inner,
+.dock-inner > hub-ask {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.conversation-dock {
+  flex: 0 1 auto;
+}
+/* When even the key pad and the composer at their full height don't fit beside the Screen's
+   minimum, the dock scrolls, so Type, Send and every key stay reachable. */
+.conversation-dock {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dock-inner {
+  width: 100%;
+}
+.dock-inner > *,
+hub-ask > * {
+  flex: none;
+}
+.dock-inner > hub-ask,
+hub-ask > .ask {
+  flex: 0 1 auto;
+}
+.dock-inner > hub-ask:has(> .ask),
+hub-ask > .ask {
+  min-height: calc(var(--target) + var(--space-1));
+}
+.conversation:has(hub-screen) .conversation-body {
+  min-height: min-content;
+}
+/* The terminal claims one line at least, not its whole frame, so the Ask card can have the rest. */
+.screen-view .terminal-scroll {
+  contain: size;
+  min-height: calc(16px + 2 * var(--space-3) + 2px);
+}
+/* Too short for the pinned head, one option and the pinned actions: all of it scrolls. */
+.ask[data-tight="true"] .ask-head,
+.ask[data-collapsed="false"][data-tight="true"] .ask-actions {
+  position: static;
 }
 .ask-head {
   position: sticky;
@@ -1015,54 +1088,103 @@ kbd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Options are T3 Code's question rows: no box, a 16 px radio (18 px on touch), the label at
+   14 px medium, the description at 11 px muted, the keycap at the right edge. Select, then Send:
+   the chosen row keeps a light fill and a filled radio. */
 .options {
   display: grid;
-  gap: var(--space-1);
-  margin-top: var(--space-3);
+  gap: var(--space-0);
+  margin: var(--space-2) calc(-1 * var(--space-1)) 0;
 }
 .opt {
+  --radio: 16px;
   position: relative;
   display: grid;
-  grid-template-columns: 20px 20px minmax(0, 1fr) auto;
+  grid-template-columns: var(--radio) minmax(0, 1fr) auto auto;
   align-items: center;
-  column-gap: var(--space-3);
-  min-height: var(--target-lg);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-content);
+  column-gap: calc(var(--space-2) + var(--space-0));
+  row-gap: var(--space-0);
+  min-height: var(--row-fine);
+  padding: calc(var(--space-1) + var(--space-0)) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 75%, transparent);
   cursor: pointer;
 }
+@media (pointer: coarse) {
+  .opt {
+    --radio: 18px;
+    min-height: var(--target);
+  }
+}
 .opt:hover {
-  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--bg-hover) 60%, transparent);
 }
-.opt input {
+.opt > input,
+.opt > .radio,
+.opt-pick > input {
+  grid-column: 1;
+  grid-row: 1;
+}
+.opt > .label,
+.opt-reason-pick > .label {
+  grid-column: 2;
+  grid-row: 1;
+}
+.opt > .tag {
+  grid-column: 3;
+  grid-row: 1;
+}
+.opt > kbd,
+.opt-reason-pick > kbd {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: end;
+}
+.opt-reason-pick > .radio {
+  grid-column: 1;
+  grid-row: 1;
+}
+.opt > span:empty:not(.radio) {
+  display: none;
+}
+.opt input,
+.radio {
   appearance: none;
+  box-sizing: border-box;
+  flex: none;
+  width: var(--radio);
+  height: var(--radio);
+  min-width: 0;
+  min-height: 0;
   margin: 0;
-  width: 20px;
-  height: 20px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 55%, transparent);
   border-radius: var(--radius-full);
-  border: 2px solid var(--border-strong);
-  background: var(--bg-content);
+  background: var(--bg-card);
 }
-.opt input:checked {
-  border: 6px solid var(--accent);
+.opt input:checked,
+[aria-checked="true"] > .radio {
+  border-color: var(--accent);
+  background: radial-gradient(
+    circle,
+    var(--on-accent) 0 3px,
+    var(--accent) 3.5px
+  );
 }
 .opt input:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .opt:has(input:checked) {
-  border-color: var(--accent-border);
   background: var(--bg-selected);
-  box-shadow: inset 0 0 0 1px var(--accent-border);
-}
-.opt kbd {
-  justify-self: center;
+  color: var(--text);
 }
 .opt .label {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
+  font-weight: var(--weight-medium);
 }
 .opt .tag {
   font-size: var(--text-xs);
@@ -1070,7 +1192,7 @@ kbd {
   color: var(--text-muted);
 }
 .opt .why {
-  grid-column: 3 / 5;
+  grid-column: 2 / 5;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
@@ -1078,20 +1200,46 @@ kbd {
 .opt .why--widen {
   color: var(--attention-text);
 }
-/* typed-answer row: radio + keycap, then a real bordered field whose placeholder is the option label.
-   The field is a 44 px target; one line makes a 54 px row (1 + 4 + 44 + 4 + 1). It grows to --answer-max-lines (4), then scrolls. */
+/* typed-answer row: radio (+ keycap), then a real bordered field whose placeholder is the option label.
+   The field is a 44 px target; one line makes a 52 px row (4 + 44 + 4). It grows to --answer-max-lines (4), then scrolls. */
 .opt--text {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  column-gap: 0;
-  padding: 0;
+  padding-block: 0;
 }
+/* The typed answer's radio also takes the row's padding and the gap beside its field, so the
+   whole row selects it. */
+.opt--text > .opt-pick {
+  position: relative;
+}
+.opt--text > .opt-pick::after {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * (var(--space-2) + var(--space-0))) 0
+    calc(-1 * var(--space-2));
+}
+/* Forced colours drop the filled disc: the chosen radio becomes a thick Highlight ring, as T3
+   Code uses Highlight there. */
+@media (forced-colors: active) {
+  .opt input,
+  .radio {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .opt input:checked,
+  [aria-checked="true"] > .radio {
+    border: 5px solid Highlight;
+    background: HighlightText;
+  }
+}
+/* The radio sits level with the middle of the field's first 44 px line. */
 .opt-pick {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  align-self: stretch;
-  padding: var(--space-4) var(--space-3) 0;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(var(--target) + 2 * var(--space-1));
+  padding: 0;
   cursor: pointer;
 }
 .opt-pick kbd {
@@ -1100,7 +1248,7 @@ kbd {
 .opt .answer {
   display: block;
   width: auto;
-  margin: var(--space-1) var(--space-3) var(--space-1) 0;
+  margin: var(--space-1) 0;
   min-height: var(--target);
   max-height: calc(var(--answer-max-lines) * var(--leading-input) + 20px);
   padding: calc((var(--target) - var(--leading-input) - 2px) / 2)
@@ -1120,8 +1268,9 @@ kbd {
   outline-offset: -1px;
 }
 .opt--text .why {
-  grid-column: 1 / 3;
-  padding: 0 var(--space-3) var(--space-2) calc(var(--target) + var(--space-6));
+  grid-column: 2;
+  grid-row: 2;
+  padding: 0 0 var(--space-2);
 }
 .ask-actions {
   display: flex;
@@ -1151,6 +1300,15 @@ kbd {
 }
 .ask-actions .btn-primary {
   min-width: 120px;
+}
+/* With a mouse the card's buttons are T3 Code's 36 px controls. */
+@media (pointer: fine) {
+  .ask-actions .btn {
+    min-height: 36px;
+  }
+  .ask[data-collapsed="false"] .ask-actions {
+    min-height: 0;
+  }
 }
 .ask-note {
   display: flex;
@@ -1215,21 +1373,37 @@ kbd {
   background: var(--bg-content);
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
+/* The composer is T3 Code's card: the field on top, attach and a round Send below. */
 .composer {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "field field field" "attach hint send";
+  align-items: center;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+}
+/* The field's focus ring is drawn on the card that frames it: 2 px, the focus colour. */
+.composer:has(.field:focus-visible),
+.composer:has(.field:focus) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.composer .attach {
+  grid-area: attach;
 }
 .composer .field {
-  flex: 1;
+  grid-area: field;
   min-width: 0;
   min-height: var(--target);
   max-height: calc(6 * var(--leading-input) + 2 * 10px);
-  padding: calc((var(--target) - var(--leading-input) - 2px) / 2) var(--space-3);
-  border: 1px solid var(--border);
+  padding: calc((var(--target) - var(--leading-input) - 2px) / 2) var(--space-2);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--bg-content);
+  background: transparent;
   font-size: var(--text-input);
   line-height: var(--leading-input);
   resize: none;
@@ -1243,34 +1417,51 @@ kbd {
   opacity: 1;
 }
 .composer .field:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: 0;
 }
 /* Send is a 44 x 44 icon button; its word (Send / Queue / Hold / Type) is visually hidden text inside it,
    and the hint line under the row spells the state out whenever the word is not Send. */
 .composer .send {
-  flex: none;
+  grid-area: send;
   width: var(--target);
   min-width: var(--target);
   height: var(--target);
   padding: 0;
+  border-radius: var(--radius-full);
 }
 .composer .send svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
+/* With a mouse, Send and attach are T3 Code's 32 px controls. */
+@media (pointer: fine) {
+  .composer .send,
+  .composer .attach {
+    width: var(--row-fine);
+    min-width: var(--row-fine);
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
+/* The state line sits in the card's bottom row, between attach and Send, as T3 Code's quiet
+   composer footer: 12 px, muted, one line. */
 .composer-hint {
-  padding: var(--space-1) var(--space-1) 0;
+  grid-area: hint;
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--space-2);
   font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  line-height: var(--leading-xs);
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.composer-hint::first-letter {
+  text-transform: uppercase;
+}
 .composer-hint b {
-  color: var(--text);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
 
 /* ---------- screen view: replaces the transcript in the conversation pane, at every width ---------- */
@@ -1585,9 +1776,6 @@ hub-transcript {
   overflow-anchor: none;
   padding: var(--space-4) var(--space-4) var(--space-5);
 }
-.conversation-dock {
-  flex: none;
-}
 hub-screen {
   display: flex;
   flex: 1;
@@ -1704,12 +1892,12 @@ hub-screen {
     display: flex;
     width: var(--list-w);
     flex: none;
-    border-right: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border);
   }
   .app-content > hub-agents {
     width: var(--list-w);
     flex: none;
-    border-right: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border);
   }
   .desktop-empty {
     display: flex;
@@ -1744,12 +1932,6 @@ hub-screen {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
 }
-.row:hover {
-  background: var(--bg-hover);
-}
-.row[aria-current="page"] {
-  background: var(--bg-selected);
-}
 hub-event {
   min-width: 0;
 }
@@ -1758,9 +1940,6 @@ hub-event {
 }
 [data-kind="text"] {
   line-height: var(--leading-prose);
-}
-.steps hub-event + hub-event {
-  border-top: 1px solid var(--border-subtle);
 }
 .step-body [data-kind="result"] {
   margin-top: var(--space-2);
@@ -1890,21 +2069,10 @@ summary {
 .opt {
   text-align: left;
 }
-.radio {
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--border-strong);
-  border-radius: var(--radius-full);
-  background: var(--bg-content);
-}
-[aria-checked="true"] > .radio {
-  border: 6px solid var(--accent);
-}
 .opt[aria-checked="true"],
 .opt[data-selected="true"] {
-  border-color: var(--accent-border);
   background: var(--bg-selected);
-  box-shadow: inset 0 0 0 1px var(--accent-border);
+  color: var(--text);
 }
 .opt-pick {
   border: 0;
@@ -3135,7 +3303,7 @@ hub-chat-message {
 
 /* deny with an optional reason: the field appears inside the selected deny row */
 .opt .reason {
-  grid-column: 3 / 5;
+  grid-column: 2 / 5;
   display: block;
   width: 100%;
   min-height: var(--target);
@@ -3182,9 +3350,9 @@ hub-chat-message {
   color: var(--text-muted);
 }
 .opt .desc {
-  grid-column: 3 / 5;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  grid-column: 2 / 5;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-xs);
   color: var(--text-muted);
 }
 .opt input[type="checkbox"] {

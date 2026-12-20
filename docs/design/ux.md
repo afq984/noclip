@@ -495,20 +495,23 @@ agents, and box tools come later.
 
 ### 5.1 Layout, Send and keys
 
-The field grows from 1 to 6 lines and then scrolls; 16 px text so iOS doesn't zoom. With
+The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. With
 `enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends; on a
-hardware keyboard Ctrl/⌘+Enter sends. The composer is one row: field and a 44 × 44 icon Send.
-The arrow, clock, tray and terminal icons mean Send, Queue, Hold and Type; the word is visually
-hidden and the title includes Ctrl+Enter. Every state except Send has a 13/20 hint underneath:
-Queue · sends when the turn ends; Queue · answer the prompt first; sends when done;
-Hold · offline; sends when you reconnect; Type · types straight into the terminal.
+hardware keyboard Ctrl/⌘+Enter sends. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
+below it (44 px on touch, 32 px with a mouse).
+The arrow means Send and Queue (Queue still sends; the hub holds it), the tray Hold and the
+terminal Type; the word is visually hidden and the title includes Ctrl+Enter. Every state except
+Send has a quiet 12 px line in the composer card's bottom row, between attach and Send: "Sends when
+the turn ends", "Sends after you answer the prompt", "Offline; sends when you reconnect", "Types
+straight into the terminal".
 An unknown session disables Send with “Can't send yet: waiting for the agent's session”.
 
 | Situation | Label | Effect |
 |---|---|---|
 | connected, agent idle, done or error | Send | delivered now |
-| connected, agent working | Queue | the hub queues it until the turn ends |
-| a dialog is open | Queue | queued behind the dialog until the turn ends; hint "Answer the prompt first; this sends when the agent is done" |
+| connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
+| a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Held by noclip" or "Taken by the agent" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
@@ -650,7 +653,10 @@ the dock, between transcript and composer:
   *(collie)*.
 - The subject (command, file and diff, or plan) sits above the question in monospace, capped at 30%
   of screen height with "Show all".
-- Buttons are full-width, ≥ 48 px. The card is capped at 55 dvh and scrolls within itself; the composer row stays visible.
+- Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
+  and scrolls within itself; on a short screen only the card gives way, and a card too short to pin
+  its head, an option and its actions scrolls as a whole. If even the key pad and the composer can't
+  fit, the dock itself scrolls, so every control stays reachable.
   The Esc link appears only when the footer says Esc cancels.
 
 The sticky 44 px head row toggles the card to a 44 px amber bar (plus 8 px top gap).
@@ -798,7 +804,7 @@ One multiplexed socket per client; compact JSON with permessage-deflate.
 
 | Stream | When | Size |
 |---|---|---|
-| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 120,453 B gzip, the gate's cap (`TestColdAppLoadBudget`, [api.md](api.md)); the self-hosted font files, already compressed, have their own cap of 762,423 B |
+| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 143,862 B gzip, the gate's cap (`TestColdAppLoadBudget`, [api.md](api.md)); the self-hosted font files, already compressed, have their own cap of 762,423 B |
 | Agents snapshot | on connect | ~150 B per agent |
 | Agent deltas | status or `msg` change, ≤ 1/s per agent | ~60 B |
 | Dialogs | with the snapshot for each blocked agent, and on change | ≤ 3 KB |
@@ -904,7 +910,7 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
   and keep the cached UI usable.
 
 **Accessibility, dark mode, large text.**
-- Tap targets ≥ 44 px; Ask options ≥ 48 px (typed row 54 px). Status is shape + word; text contrast
+- Tap targets ≥ 44 px on touch; Ask options ≥ 44 px (typed row 52 px). Status is shape + word; text contrast
   ≥ 4.5:1.
 - Type follows the system (`font: -apple-system-body` at the root on iOS, `rem` throughout). At 200%
   text rows wrap rather than truncate the status word; the screen view keeps its grid and offers
@@ -979,7 +985,7 @@ Files and Changes are in scope: an agent presents its changes for review (`docs/
 | Output search, find-in-history | metadata search plus Jump to prompt is enough at first |
 | Pinned panes, Activity / Cache sorting | *Needs you* is our only reordering |
 | Cache countdown and cache-cold alerts; machine load charts | not about answering agents; noisy |
-| Steer (send mid-turn) | queue-until-turn-ends is the safe default |
+| Steer (send mid-turn) on terminal agents | queue-until-turn-ends is the safe default for the terminal path; box agents take a message as soon as the harness allows without interrupting (Messages, C52) |
 | "Really send?" for destructive commands | agents guard commands with permission prompts, which become our buttons |
 | Multi-select / preview-select buttons, Codex notes typing | fragile and rare; fall back to screen and key pad |
 | "Draft in terminal / Take over" | needs per-agent input-box parsing |

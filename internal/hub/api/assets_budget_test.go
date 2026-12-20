@@ -110,8 +110,9 @@ func shellResponse(t *testing.T, server *Server, route, encoding string) *httpte
 	return response
 }
 
-// Measured 100,378 served gzip bytes on 2026-11-28 for the production Lit shell.
-const coldAppGzipCap = 120_453
+// Measured 119,885 served gzip bytes on 2026-12-20 for the approved T3 build of the Lit shell
+// (UI-2 review 2), plus the load budgets' 20%.
+const coldAppGzipCap = 143_862
 
 // The self-hosted Inter font files are a one-time, already-compressed download the service worker
 // caches with the shell. A one-time download matters less than live traffic (owner, review comment

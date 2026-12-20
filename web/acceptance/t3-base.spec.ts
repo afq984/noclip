@@ -1,0 +1,492 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// T3 Code's base (docs/decisions.md, Look and feel): its tokens and the measurements of its
+// sidebar, header, user message and composer, at both sizes and in both themes.
+const boxes = "?mock=1&scenario=boxes";
+/** What a CSS value resolves to on this page, for comparing with an element's style. */
+const resolve = (page: Page, property: string, value: string) =>
+  page.evaluate(
+    ([property, value]) => {
+      const probe = document.createElement("span");
+      probe.style.setProperty(property!, value!);
+      document.body.append(probe);
+      const computed = getComputedStyle(probe).getPropertyValue(property!);
+      probe.remove();
+      return computed;
+    },
+    [property, value],
+  );
+/** Opaque sRGB of an element's background painted over the given base colour. */
+const pixel = (page: Page, selector: string, base: string) =>
+  page
+    .locator(selector)
+    .first()
+    .evaluate((el, base) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      for (const fill of [base, getComputedStyle(el).backgroundColor]) {
+        context.fillStyle = fill;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    }, base);
+const near = (actual: number[], expected: number[]) =>
+  expect(
+    Math.max(...actual.map((v, i) => Math.abs(v - expected[i]!))),
+  ).toBeLessThanOrEqual(1);
+// T3 Code's sidebar, worked out by hand: zinc-50, white and zinc-25 in light; black with
+// 7 % and 8 % of #f1f3f7 in dark.
+const sidebar = {
+  light: {
+    list: [250, 250, 250],
+    selected: [255, 255, 255],
+    hover: [252, 252, 252],
+  },
+  dark: { list: [0, 0, 0], selected: [17, 17, 17], hover: [19, 19, 20] },
+};
+const box = (page: Page, selector: string) =>
+  page
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, height: r.height };
+    });
+
+for (const colorScheme of ["light", "dark"] as const)
+  for (const { width, height, touch } of [
+    { width: 390, height: 844, touch: true },
+    { width: 1440, height: 900, touch: false },
+  ])
+    test(`T3 Code's base at ${width}px, ${colorScheme}`, async ({
+      newPage,
+    }) => {
+      const page = await newPage({
+        viewport: { width, height },
+        colorScheme,
+        hasTouch: touch,
+      });
+      await page.goto(`/${boxes}`);
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      // The canvas is zinc-25 in light and true black in dark.
+      await expect(page.locator("body")).toHaveCSS(
+        "background-color",
+        colorScheme === "dark"
+          ? "rgb(0, 0, 0)"
+          : await resolve(page, "color", "oklch(99.2% 0 0)"),
+      );
+      const expected = sidebar[colorScheme];
+      const base = colorScheme === "dark" ? "#000" : "#fff";
+      near(await pixel(page, "[data-testid=agents-list]", base), expected.list);
+      const row = page
+        .getByTestId("box-group")
+        .locator('[data-agent="local/web-claude"]');
+      await expect(row).toHaveCSS("border-radius", "8px");
+      // A one-line row is T3 Code's 32 px with a mouse: 20 px of text and 6 px of padding.
+      const oneLine = page
+        .getByTestId("box-group")
+        .locator('[data-agent="local/api-claude"]');
+      expect(
+        (
+          await box(
+            page,
+            '[data-testid=box-group] [data-agent="local/api-claude"]',
+          )
+        ).height,
+      ).toBe(touch ? 44 : 32);
+      await oneLine.hover();
+      near(
+        await pixel(
+          page,
+          '[data-testid=box-group] [data-agent="local/api-claude"]',
+          `rgb(${expected.list})`,
+        ),
+        expected.hover,
+      );
+      await row.click();
+      if (!touch) {
+        expect((await box(page, ".desktop-agents")).width).toBe(256);
+        await page.mouse.move(width - 8, height / 2);
+        near(
+          await pixel(
+            page,
+            '[data-testid=box-group] [data-agent="local/web-claude"]',
+            `rgb(${expected.list})`,
+          ),
+          expected.selected,
+        );
+      }
+      expect((await box(page, ".conv-header")).height).toBe(52);
+      // The user's turn is a right-aligned bubble with a 16 px radius.
+      const bubble = page.locator(".msg-user").first();
+      await expect(bubble).toHaveCSS("border-radius", "16px");
+      const column = await box(page, ".col");
+      const turn = await box(page, ".msg-user");
+      expect(Math.round(turn.right)).toBe(Math.round(column.right));
+      expect(turn.left).toBeGreaterThan(column.left);
+      if (!touch) {
+        expect(column.width).toBe(736);
+        // The composer and the Ask card share the transcript's 46rem column.
+        const dock = await box(page, ".dock-inner");
+        expect([dock.left, dock.right]).toEqual([column.left, column.right]);
+      }
+      // The composer is a 16 px card around the field, with a round Send.
+      const composer = page.locator(".composer");
+      await expect(composer).toHaveCSS("border-radius", "16px");
+      await expect(composer).toHaveCSS(
+        "background-color",
+        await resolve(page, "background-color", "var(--bg-card)"),
+      );
+      await expect(page.getByTestId("composer-input")).toHaveCSS(
+        "border-top-color",
+        "rgba(0, 0, 0, 0)",
+      );
+      const send = await box(page, "[data-testid=composer-send]");
+      expect(send.width).toBe(touch ? 44 : 32);
+      await expect(page.getByTestId("composer-send")).toHaveCSS(
+        "border-radius",
+        "999px",
+      );
+      // A focused field draws a 2 px ring in the focus colour on its card.
+      await page.getByTestId("composer-input").focus();
+      await expect(composer).toHaveCSS("outline-style", "solid");
+      await expect(composer).toHaveCSS("outline-width", "2px");
+      expect(
+        await composer.evaluate((el) => getComputedStyle(el).outlineColor),
+      ).toBe(
+        await resolve(
+          page,
+          "color",
+          colorScheme === "dark"
+            ? "oklch(0.571 0.21 264)"
+            : "oklch(0.488 0.217 264)",
+        ),
+      );
+    });
+
+for (const lines of [0, 3, 4, 6])
+  test(`on a short touch screen Screen's Keys stay whole with the Ask card open and a ${lines}-line draft`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: { width: 390, height: 568 },
+      hasTouch: true,
+    });
+    await page.goto("/a/devbox/permission?mock=1&view=screen");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const card = page.getByTestId("ask-card");
+    if (lines) {
+      await page
+        .getByTestId("composer-input")
+        .fill(
+          Array.from({ length: lines }, (_, n) => `line ${n + 1}`).join("\n"),
+        );
+      // Focusing the composer on touch folds the card; reopen it as the owner would.
+      if ((await card.getAttribute("data-collapsed")) === "true")
+        await page.getByTestId("ask-toggle").tap();
+    }
+    await expect(card).toHaveAttribute("data-collapsed", "false");
+    const keys = page.getByTestId("screen-keys");
+    await expect(keys).toBeVisible();
+    const hit = await keys.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const body = el.closest(".conversation-body")!.getBoundingClientRect();
+      const centre = document.elementFromPoint(
+        r.x + r.width / 2,
+        r.y + r.height / 2,
+      );
+      return {
+        height: r.height,
+        inside: r.top >= body.top && r.bottom <= body.bottom,
+        centre: !!centre && el.contains(centre),
+        x: r.x + r.width / 2,
+        y: r.y + r.height / 2,
+      };
+    });
+    expect([hit.height, hit.inside, hit.centre]).toEqual([44, true, true]);
+    // The composer stays whole below: the Ask card is what gave way.
+    const send = await page.getByTestId("composer-send").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const centre = document.elementFromPoint(
+        r.x + r.width / 2,
+        r.y + r.height / 2,
+      );
+      return r.bottom <= innerHeight && !!centre && el.contains(centre);
+    });
+    expect(send).toBe(true);
+    // A tap at the physical centre opens the key pad.
+    await page.touchscreen.tap(hit.x, hit.y);
+    await expect(page.locator("#keypad")).toBeVisible();
+  });
+
+for (const viewport of [
+  { width: 844, height: 390 },
+  { width: 667, height: 375 },
+])
+  test(`in landscape at ${viewport.width}x${viewport.height} Screen's Ask card scrolls to a choice; Select, then Send`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ viewport, hasTouch: true });
+    await page.goto("/a/devbox/permission?mock=1&view=screen");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const card = page.getByTestId("ask-card");
+    await expect(card).toHaveAttribute("data-collapsed", "false");
+    const option = card.getByTestId("ask-option").nth(1);
+    await option.scrollIntoViewIfNeeded();
+    // The whole option row shows: neither the head nor the actions cover it.
+    const shown = await option.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + 12, r.y + 4);
+      const bottom = document.elementFromPoint(r.x + 12, r.bottom - 4);
+      return !!top && el.contains(top) && !!bottom && el.contains(bottom);
+    });
+    expect(shown).toBe(true);
+    await option.tap();
+    await expect(option).toHaveAttribute("aria-checked", "true");
+    expect(
+      await page.evaluate(() => window.__mockHub!.inspect().sends.length),
+    ).toBe(0);
+    const send = card.getByTestId("ask-send");
+    await send.scrollIntoViewIfNeeded();
+    await send.tap();
+    await expect
+      .poll(() => page.evaluate(() => window.__mockHub!.inspect().sends.length))
+      .toBe(1);
+  });
+
+for (const touch of [false, true])
+  test(`question cards use T3 Code's rows and the composer keeps one Send arrow, ${touch ? "touch" : "mouse"}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: touch
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+      hasTouch: touch,
+    });
+    await page.goto(`/a/local/api-claude${boxes}`);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const card = page.getByTestId("ask-card");
+    await card.getByRole("radio", { name: /Astro/ }).check();
+    const size = touch ? 18 : 16;
+    // Every radio is a true circle at T3 Code's size, the chosen one included.
+    for (const radio of await card.locator('input[type="radio"]').all()) {
+      const r = (await radio.boundingBox())!;
+      expect([r.width, r.height]).toEqual([size, size]);
+      await expect(radio).toHaveCSS("border-radius", "999px");
+    }
+    // Rows sit flush: the label starts 10 px after the radio, with no gutter column.
+    const row = card.locator(".opt").first();
+    const radio = (await row.locator("input").boundingBox())!;
+    const label = (await row.locator(".label").boundingBox())!;
+    expect(Math.round(label.x - (radio.x + radio.width))).toBe(10);
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(
+      touch ? 44 : 32,
+    );
+    // The typed-answer radio is level with the middle of its field's first line.
+    const typed = card.locator(".opt--text");
+    const pick = (await typed.locator('input[type="radio"]').boundingBox())!;
+    const field = (await typed.getByTestId("ask-text").boundingBox())!;
+    expect(
+      Math.abs(pick.y + pick.height / 2 - (field.y + 22)),
+    ).toBeLessThanOrEqual(1);
+    // The chosen row keeps its rounded ends inside the card: nothing scrolls sideways.
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    const chosen = (await card
+      .locator(".opt:has(input:checked)")
+      .boundingBox())!;
+    const cardBox = (await card.boundingBox())!;
+    expect(chosen.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(chosen.x + chosen.width).toBeLessThanOrEqual(
+      cardBox.x + cardBox.width,
+    );
+    // Everything beside the typed answer's field selects it: the row's padding, the radio and the gap.
+    const rowBox = (await typed.boundingBox())!;
+    const misses = await typed.evaluate(
+      (el, { from, to, y }) => {
+        const pick = el.querySelector(".opt-pick")!;
+        const out: number[] = [];
+        for (let x = Math.ceil(from); x < to; x += 2) {
+          const hit = document.elementFromPoint(x, y);
+          if (
+            !hit ||
+            !(pick.contains(hit) || hit.matches("[data-testid=ask-text]"))
+          )
+            out.push(x);
+        }
+        return out;
+      },
+      { from: rowBox.x + 1, to: field.x, y: field.y + 22 },
+    );
+    expect(misses).toEqual([]);
+    await page.mouse.click(rowBox.x + 3, field.y + 22);
+    await expect(typed.locator('input[type="radio"]')).toBeChecked();
+    // Queue keeps the Send arrow; its state line sits inside the composer card.
+    await expect(
+      page.locator(".composer .send svg path").first(),
+    ).toHaveAttribute("d", "M10 16V4.5M5 9.5l5-5 5 5");
+    await expect(page.locator(".composer #composer-hint")).toHaveText(
+      /Goes in once the question is answered/i,
+    );
+  });
+
+test("a box agent's message shows whether noclip held it or the agent took it", async ({
+  page,
+}) => {
+  await page.goto(`/a/local/web-claude${boxes}`);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  await field.fill("First");
+  await page.getByTestId("composer-send").click();
+  await expect(page.locator(".conv-header .meta")).toContainText("Working");
+  await expect(page.locator("#composer-hint")).toHaveText(
+    /Goes in at a safe point, without interrupting/i,
+  );
+  await field.fill("Second");
+  await page.getByTestId("composer-send").click();
+  const second = page
+    .getByTestId("pending-message")
+    .filter({ hasText: "Second" });
+  await expect(second).toContainText("Held by noclip");
+  // Once the agent takes it, the agent's own record replaces the pending message.
+  await expect(second).toHaveCount(0, { timeout: 10_000 });
+  await expect(
+    page.getByTestId("transcript").locator(".msg-user", { hasText: "Second" }),
+  ).toHaveCount(1);
+});
+
+test("in forced colours the chosen radio keeps a distinct shape after focus moves on", async ({
+  newPage,
+}) => {
+  const page = await newPage({ viewport: { width: 1440, height: 900 } });
+  await page.emulateMedia({ forcedColors: "active" });
+  for (const [path, chosen, other] of [
+    [
+      `/a/local/api-claude${boxes}`,
+      'input[type="radio"]:checked',
+      'input[type="radio"]:not(:checked)',
+    ],
+    [
+      "/a/devbox/permission?mock=1",
+      '[aria-checked="true"] > .radio',
+      '[aria-checked="false"] > .radio',
+    ],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const card = page.getByTestId("ask-card");
+    await card.getByTestId("ask-option").first().click();
+    await card.getByTestId("ask-send").focus();
+    const width = (selector: string) =>
+      card
+        .locator(selector)
+        .first()
+        .evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth));
+    expect(await width(chosen)).toBeGreaterThanOrEqual(4);
+    expect(await width(other)).toBe(1);
+  }
+});
+
+test("the busy box agent's state line fits a phone", async ({ newPage }) => {
+  const page = await newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  await page.goto(`/a/local/web-claude${boxes}`);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByTestId("composer-input").fill("First");
+  await page.getByTestId("composer-send").tap();
+  await expect(page.locator(".conv-header .meta")).toContainText("Working");
+  const hint = page.locator("#composer-hint");
+  await expect(hint).toHaveText(/without interrupting/i);
+  expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+});
+
+/** Scrolls the dock to its end, as a user can, then checks the control is whole on screen and on
+ * top. Only the dock scrolls; nothing scrolls an ancestor the user can't. */
+const reachable = (page: Page, testId: string) =>
+  page.getByTestId(testId).evaluate((el) => {
+    const dock = el.closest(".conversation-dock");
+    if (dock) dock.scrollTop = dock.scrollHeight;
+    const r = el.getBoundingClientRect();
+    const centre = document.elementFromPoint(
+      r.x + r.width / 2,
+      r.y + r.height / 2,
+    );
+    return {
+      whole: r.top >= 0 && r.bottom <= innerHeight,
+      onTop: !!centre && el.contains(centre),
+      x: r.x + r.width / 2,
+      y: r.y + r.height / 2,
+    };
+  });
+
+for (const viewport of [
+  { width: 667, height: 375 },
+  { width: 844, height: 390 },
+])
+  test(`in landscape at ${viewport.width}x${viewport.height} with Keys open and a two-line draft, Type stays reachable`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ viewport, hasTouch: true });
+    await page.goto("/a/local/claude?mock=1&view=screen");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.getByTestId("screen-keys").tap();
+    await expect(page.locator("#keypad")).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    // Line breaks, as the review typed them: Type must still be reachable.
+    await field.fill("echo 1\necho 2");
+    await field.evaluate((el) => el.blur());
+    let type = await reachable(page, "composer-send");
+    expect([type.whole, type.onTop]).toEqual([true, true]);
+    // A long command that wraps to two lines: the mock takes raw input only without line breaks.
+    await field.fill(`echo ${"x".repeat(140)}`);
+    await field.evaluate((el) => el.blur());
+    expect(
+      await field.evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThan(60);
+    type = await reachable(page, "composer-send");
+    expect([type.whole, type.onTop]).toEqual([true, true]);
+    await page.touchscreen.tap(type.x, type.y);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.__mockHub!.inspect().sends.map((s) => ({
+            kind: s.request.kind,
+            submit:
+              "submit" in s.request.payload
+                ? s.request.payload.submit
+                : undefined,
+          })),
+        ),
+      )
+      .toEqual([{ kind: "raw", submit: false }]);
+  });
+
+test("at 667x375 Screen, an open approval and a six-line draft keep the composer's action reachable", async ({
+  newPage,
+}) => {
+  const page = await newPage({
+    viewport: { width: 667, height: 375 },
+    hasTouch: true,
+  });
+  await page.goto("/a/devbox/permission?mock=1&view=screen");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page
+    .getByTestId("composer-input")
+    .fill(Array.from({ length: 6 }, (_, n) => `line ${n + 1}`).join("\n"));
+  const card = page.getByTestId("ask-card");
+  if ((await card.getAttribute("data-collapsed")) === "true")
+    await page.getByTestId("ask-toggle").tap();
+  await expect(card).toHaveAttribute("data-collapsed", "false");
+  const action = await reachable(page, "composer-send");
+  expect([action.whole, action.onTop]).toEqual([true, true]);
+  const keys = await reachable(page, "screen-keys");
+  expect([keys.whole, keys.onTop]).toEqual([true, true]);
+});

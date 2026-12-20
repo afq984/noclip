@@ -84,6 +84,7 @@
   --bg-row-selected: var(
     --white
   ); /* selected sidebar row [sidebar-row-selected] */
+  --bg-row-hover: var(--zinc-25); /* sidebar row hover [sidebar-row-hover] */
   --bg-selected: color-mix(
     in srgb,
     var(--accent) 10%,
@@ -236,6 +237,10 @@
     --bg-row-selected: light-dark(
       var(--white),
       color-mix(in srgb, var(--sidebar-text-dark) 7%, transparent)
+    );
+    --bg-row-hover: light-dark(
+      var(--zinc-25),
+      color-mix(in srgb, var(--sidebar-text-dark) 8%, transparent)
     );
     --border: light-dark(
       var(--zinc-200),

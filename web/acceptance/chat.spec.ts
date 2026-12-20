@@ -1587,14 +1587,16 @@ for (const multiSelect of [false, true]) {
 
     await first.press("1");
     await expect(first).toBeChecked();
-    expect(await first.boundingBox()).toMatchObject({ width: 20, height: 20 });
+    // T3 Code's control: 18 px on touch.
+    expect(await first.boundingBox()).toMatchObject({ width: 18, height: 18 });
     if (multiSelect) {
       await expect(first).toHaveCSS("background-image", /^url\(/);
       await expect(card.locator(".opt .desc")).toHaveText(
         "Keep the current draft",
       );
     } else {
-      await expect(first).toHaveCSS("border-top-width", "6px");
+      // Checked is a filled accent disc with a white centre.
+      await expect(first).toHaveCSS("background-image", /^radial-gradient\(/);
     }
     const second = card.getByRole(role, { name: /^Wait/ });
     await second.click();
@@ -1635,8 +1637,9 @@ test("chat chrome follows the touch and desktop measurements", async ({
       const on = await chrome();
       expect(on.header).toBe(52);
       expect(on.filter).toBe(touch ? 45 : 37);
-      expect(on.attach).toBe(44);
-      if (touch) expect(on.field).toBe(262);
+      // T3 Code's composer: 32 px controls with a mouse, the field across the card.
+      expect(on.attach).toBe(touch ? 44 : 32);
+      if (touch) expect(on.field).toBe(348);
       const send = page.getByTestId("chat-send");
       await send.scrollIntoViewIfNeeded();
       const pin = await send.evaluate((button) => {
@@ -1668,7 +1671,8 @@ test("chat chrome follows the touch and desktop measurements", async ({
       await expect(page.locator("#composer-hint")).toHaveCount(0);
       const off = await chrome();
       console.log(JSON.stringify({ width, height, colorScheme, on, off }));
-      expect(on.dock - off.dock).toBe(24);
+      // The state line sits inside the composer card's bottom row, so it adds no height.
+      expect(on.dock - off.dock).toBe(0);
       await page.close();
     }
   }
@@ -1721,8 +1725,8 @@ test("attachment controls show the tray and the keyboard-accessible viewer", asy
     "Also check what users see when the refresh fails. Before and after the token expires:";
   await page.getByTestId("composer-input").fill(draft);
   for (const [width, height, expected] of [
-    [390, 844, 185],
-    [1440, 900, 137],
+    [390, 844, 186],
+    [1440, 900, 162],
   ] as const) {
     await page.setViewportSize({ width, height });
     await expect

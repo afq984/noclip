@@ -118,7 +118,7 @@ test("a hidden tab unsubscribes screen streaming and restores it on return", asy
   await expect(page.getByTestId("screen")).toBeVisible();
 });
 
-test("Ask is a named group with subject, question, live feedback and 48px options", async ({
+test("Ask is a named group with subject, question, live feedback and T3-sized options", async ({
   page,
 }) => {
   await page.goto("/a/devbox/permission?mock=1");
@@ -131,7 +131,8 @@ test("Ask is a named group with subject, question, live feedback and 48px option
     "Allow Bash: go test ./auth/...",
   );
   for (const button of await card.getByTestId("ask-option").all())
-    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    // T3 Code's 32 px rows with a mouse; touch gets 44 px (ask-collapse's target sweep).
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(32);
   await card.getByTestId("ask-option").first().click();
   await card.getByTestId("ask-send").click();
   await expect(page.getByTestId("ask-receipt")).toHaveAttribute(

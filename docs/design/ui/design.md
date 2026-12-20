@@ -52,7 +52,11 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   ends in an ellipsis.
 - **Transcript:** fills the rest.
 - **Dock:** the Ask card (Transcript or Screen view) *or* the key pad (Screen view only), then the
-  one-row composer, which is always there. The Ask card collapses to a 44 px bar (see Ask card).
+  composer card, which is always there. The Ask card collapses to a 44 px bar (see Ask card). When
+  the conversation runs short, only the Ask card gives way: the composer keeps its actual height,
+  and with Screen open the footer and one terminal line stay whole. A card too short to pin its
+  head, one option and its actions scrolls as a whole instead. If even the key pad and the composer
+  can't fit, the dock itself scrolls, so Type, Send and every key stay reachable.
 - **Screen** replaces the transcript; inverse video uses selected background, accent text and weight 600.
   Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest of Screen's own six sizes
   (11, 12, 13, 14, 16 and 18 px) that fits the widest line, or 11 px with sideways scroll; desktop opens at Fit and phones at 12 px. A footer holds "rev · age", −, +, Fit, refresh and **Keys**
@@ -75,19 +79,22 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 
 ## Components
 
-**Agent list row (`.row`).** A 56 px two-line grid, padding 8, radius 10. Line 1: a 12 px CSS-shape
-mark, the name (15/20, 600) and "Word · age" (13 px) on the right. Line 2: 13/16 muted with an
-ellipsis; in *Needs you* it starts with the machine and is full-contrast. Marks: ▲ blocked, ✕ error,
+**Agent list row (`.row`).** T3 Code's sidebar row: a two-line grid with 6/10 px padding and an 8 px
+radius; a one-line row is 32 px with a mouse and 44 px on touch. Hover is T3 Code's quiet row hover,
+and the selected row a white card (7 % white on black in dark) with a hairline ring. Line 1: a 12 px
+CSS-shape mark, the name (14/20, 500) and "Word · age" (12 px) on the right; the name gives way
+first. Line 2: 12 px muted with an ellipsis; in *Needs you* it starts with the box or machine and is
+full-contrast. Marks: ▲ blocked, ✕ error,
 ● done, half disc working, ring idle, dashed ring unknown, bar ended; flags ■ unseen, ✎ draft. A
-blocked agent keeps a 44 px one-line slot in its machine group, so the group never moves; only the
-*Needs you* row carries `aria-current`. Machine headers: 13 px semibold, sentence case, 44 px.
+blocked agent keeps a one-line slot in its group, so the group never moves. Group headers: T3 Code's
+section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch.
 
 **Transcript blocks.** Blocks sit 16 px apart, paragraphs 12, turns 24.
 
-- **User message:** a full-width `--bg-subtle` block, padding 8/12, radius 10, 15/24, no "YOU" label.
-  **Assistant markdown:** unboxed 15/24 prose.
-- **Tool steps:** consecutive steps share one bordered group with hairlines. Each row: chevron, tool
-  word (13 px muted), target (13 px mono, ellipsis), a chip on the right ("✕ exit 1" in danger,
+- **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
+  radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose.
+- **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
+  Each row: chevron, tool word, target (mono, ellipsis), a chip on the right ("✕ exit 1" in danger,
   "+4 −1", "212 lines", "waiting for you"); 44 px on touch, 32 px under `pointer: fine`. Three or
   more fold to "3 steps · 2 commands, 1 read · 1 failed". Expanded: a description, a 13/20 mono panel
   with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
@@ -110,20 +117,23 @@ blocked agent keeps a 44 px one-line slot in its machine group, so the group nev
   it to expanded. Expanded height is capped at 55 dvh.
 - **Layout, top to bottom:**
   - the head row;
-  - the question (15/24, weight 600);
+  - the question (14/23, weight 600);
   - the subject, in a mono panel capped at 30 dvh;
   - a **radiogroup** of options;
   - the actions.
-- **Options:** each is a 48 px `<label>` holding a radio, the TUI's own key as a keycap (1/2/3, or
-  y/p/n), the label, and "Enter" on the TUI default. All options look alike, and *No* is never red.
+- **Options:** T3 Code's question rows, with no box: a 16 px radio (18 px on touch), the label at
+  14 px medium, a description at 11 px muted, "Enter" on the TUI default, and the TUI's own key as
+  a keycap at the right edge (1/2/3, or y/p/n). Rows are 32 px with a mouse and 44 px on touch. All
+  options look alike, and *No* is never red.
 - **Selection:**
   - **Nothing is pre-selected.** Send stays disabled until a choice is made.
-  - The chosen row gets `--bg-selected` and an accent outline.
+  - The chosen row gets a light `--bg-selected` fill and a filled radio (an accent disc with a
+    white centre).
   - `approve_always` adds "Widens permissions: Claude stops asking for this command".
   - `deny_feedback` explains its two steps.
 - **Typed answer:** the `needsText` row holds the radio, the keycap and a real field: a 44 px
   bordered box (`--border-strong`, white, radius 6) whose placeholder is the option label, "Type an
-  answer…". The row is 54 px and grows by wrapping to 4 lines, then scrolls. Pointerdown or input selects the row; Tab/focus alone preserves selection; Send becomes **Send answer**, disabled until the field holds text. The answer is
+  answer…". The row is 52 px and grows by wrapping to 4 lines, then scrolls. Pointerdown or input selects the row; Tab/focus alone preserves selection; Send becomes **Send answer**, disabled until the field holds text. The answer is
   one line: Enter sends and pasted line breaks become spaces.
 - **Actions:** Screen (named "Show screen"; hidden in Screen view) and Esc (only when the footer
   allows it) on the left, **Send** on the right. Send's right edge never moves.
@@ -140,12 +150,15 @@ blocked agent keeps a 44 px one-line slot in its machine group, so the group nev
 
 **Composer.**
 
-- **One row, always shown:** a 16/24 field that grows from 44 px to six lines, and a 44 × 44 Send
-  button. Send shows one icon per state: arrow (Send), clock (Queue),
-  tray (Hold), terminal (Type); the word is hidden text inside it. For every state but Send, a
-  one-line hint names it: "**Queue** · sends when the turn ends".
-- **While an Ask card is up** the composer stays under it, as Queue, with "**Queue** · answer the
-  prompt first; sends when done". After "No, tell Claude why" it is focused with "Tell Claude what to
+- **A card, always shown:** T3 Code's composer, 16 px radius with a soft shadow. A borderless field
+  on top grows from 44 px to six lines (16/24 on touch, 14/24 with a mouse); attach and a round Send
+  sit below it, 32 px with a mouse and 44 px on touch. A focused field draws a 2 px focus-colour ring
+  on the card. The card shares the transcript's 736 px column. Send keeps the arrow for Send and Queue,
+  and shows a tray (Hold) or terminal (Type); the word is hidden text inside it. For every state
+  but Send, a quiet 12 px line in the card's bottom row, between attach and Send, says what will
+  happen: "Sends when the turn ends".
+- **While an Ask card is up** the composer stays under it, as Queue, with "Sends after you answer
+  the prompt". After "No, tell Claude why" it is focused with "Tell Claude what to
   do instead".
 - **Pending local echo:** the user block with a dashed border at full contrast.
   A 13 px caption sits under it: "◷ Queued · sends when the turn ends" with Cancel, "Sending…" or
@@ -176,11 +189,14 @@ Keycaps and ↵ hints appear only under `pointer: fine`.
 
 ## Accessibility
 
-- **Targets:** 44 px or more on touch (options 48, the typed row 54). Under `pointer: fine` only
-  tool rows and the segmented control drop to 32 px, above WCAG 2.2's 24. Measured: 0 targets under
+- **Targets:** 44 px or more on touch (options 44, the typed row 52). Under `pointer: fine`, tool
+  rows, one-line list rows, group headers, the segmented control, attach and Send drop to 32 px,
+  above WCAG 2.2's 24. Measured: 0 targets under
   44 px on every phone screen, keyboard-up included.
-- **Focus:** `:focus-visible` draws a 2 px primary ring at a 2 px offset; fields use an inset ring.
-- **Contrast:** nothing below 4.5:1; the lowest run is 4.6:1, the terminal frame.
+- **Focus:** `:focus-visible` draws a 2 px primary ring at a 2 px offset; fields use an inset ring,
+  and the composer's is drawn on its card.
+- **Contrast:** text keeps 4.5:1 on every surface, tinted ones included, in both themes
+  (`tokens.spec.ts`); light muted text is a step darker than T3 Code's zinc-500 for that.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;
   the Ask card is a `group` named by its question, holding a `radiogroup`; strips are
   `role="status"`, refusals and "prompt changed" `role="alert"`; ux.md's live regions stay.

@@ -339,9 +339,15 @@ export class HubApp extends SignalWatcher(LitElement) {
           : m.sendLabel === "Type"
             ? "types straight into the terminal"
             : m.sendLabel === "Queue"
-              ? a.ask
-                ? "answer the prompt first; sends when done"
-                : "sends when the turn ends"
+              ? a.box
+                ? // A box agent takes a message at the earliest point its harness
+                  // allows without interrupting; noclip holds it until then.
+                  a.ask
+                  ? "goes in once the question is answered"
+                  : "goes in at a safe point, without interrupting"
+                : a.ask
+                  ? "sends after you answer the prompt"
+                  : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
@@ -466,6 +472,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
+          ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${hint}</p>` : nothing}
           <button
             type="submit"
             class="btn btn-primary send"
@@ -474,13 +481,12 @@ export class HubApp extends SignalWatcher(LitElement) {
             title=${`${sendLabel} (Ctrl+Enter)`}
             aria-describedby=${hint || chat ? "composer-hint" : nothing}
           >
-            ${icon(sendLabel === "Type" ? "term" : sendLabel === "Queue" ? "queue" : sendLabel === "Hold" ? "hold" : "send")}<span
+            ${icon(sendLabel === "Type" ? "term" : sendLabel === "Hold" ? "hold" : "send")}<span
               class="sr-only"
               >${sendLabel}</span
             >
           </button>
         </form>
-        ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${!m.key || held ? hint : html`<b>${m.sendLabel}</b> · ${hint}`}</p>` : nothing}
       </div>
     </div>`;
   }

@@ -884,7 +884,7 @@ matters less than live traffic (owner, review comment C11).
 
 | Load | Raw bytes | Compressed bytes | Cap bytes | Gate test |
 |---|---:|---:|---:|---|
-| Cold Lit shell | 346,012 | 100,378 gzip, 91,968 Brotli | 120,453 gzip | `TestColdAppLoadBudget` |
+| Cold Lit shell (the approved T3 build, measured in UI-2 review 2) | — | 119,885 gzip | 143,862 gzip | `TestColdAppLoadBudget` |
 | Cold Lit shell fonts (Inter 4.1, two variable WOFF2 files) | 740,216 | already compressed | 762,423 | `TestColdAppLoadBudget` |
 | Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
 | Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |
