@@ -201,7 +201,10 @@ func run(c Config, o options) (err error) {
 	// Descriptor 0 becomes /dev/null, the null source for everything below.
 	// Descriptor 3 holds /dev/null too until the listener takes it, so no
 	// object opened below lands there; the descriptor opened above may itself
-	// be 3, the lowest free one.
+	// be 3, the lowest free one. Nothing the Go runtime opened before run may
+	// be on 3 either: Private keeps 3 taken as the inner stage starts, and
+	// Entered holds it once its checks close their descriptors, so the
+	// runtime's poller lands elsewhere.
 	for _, fd := range []int{0, 3} {
 		if err := place(null, fd); err != nil {
 			return err

@@ -371,7 +371,16 @@ func TestEntered(t *testing.T) {
 		}
 		for _, fd := range fds {
 			n, _ := strconv.Atoi(fd)
-			if _, err := unix.FcntlInt(uintptr(n), unix.F_GETFD, 0); err != unix.EBADF {
+			flags, err := unix.FcntlInt(uintptr(n), unix.F_GETFD, 0)
+			if n == 3 && c.want == "" {
+				// Entered's own hold on 3, once its descriptor there closed.
+				if target, _ := os.Readlink("/proc/self/fd/3"); err != nil || target != "/dev/null" || flags&unix.FD_CLOEXEC == 0 {
+					t.Errorf("%s: Entered left %q on descriptor 3, flags %#x, %v; want /dev/null, close-on-exec", c.name, target, flags, err)
+				}
+				unix.Close(n)
+				continue
+			}
+			if err != unix.EBADF {
 				t.Errorf("%s: Entered left descriptor %s open", c.name, fd)
 				unix.Close(n)
 			}

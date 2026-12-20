@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,8 +32,30 @@ func TestMain(m *testing.M) {
 }
 
 // boxStandIn accepts the hub's connection on descriptor 3, reads a path, and
-// answers with the box's host name and that file's contents.
+// answers with the box's host name, that file's contents, and the
+// descriptors it started with.
 func boxStandIn() {
+	// The listing reads through a descriptor of its own, held open, which it
+	// leaves out; the wrapper alone closes it. os.NewFile adds no descriptor
+	// of the runtime's poller.
+	dir, err := unix.Open("/proc/self/fd", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	d := os.NewFile(uintptr(dir), "fd")
+	names, err := d.Readdirnames(-1)
+	d.Close()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	var fds []string
+	for _, name := range names {
+		if name != strconv.Itoa(dir) {
+			fds = append(fds, name)
+		}
+	}
 	f := os.NewFile(3, "box.sock")
 	ln, err := net.FileListener(f)
 	if err != nil {
@@ -40,6 +63,12 @@ func boxStandIn() {
 		os.Exit(1)
 	}
 	f.Close()
+	// Collect what the program dropped before the listener serves, so a
+	// finalizer that closes a reused descriptor, such as the listener's,
+	// shows here rather than by chance.
+	runtime.GC()
+	runtime.GC()
+	time.Sleep(25 * time.Millisecond)
 	conn, err := ln.Accept()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -49,7 +78,8 @@ func boxStandIn() {
 	json.NewDecoder(conn).Decode(&path)
 	b, err := os.ReadFile(path)
 	host, _ := os.Hostname()
-	json.NewEncoder(conn).Encode(map[string]string{"host": host, "read": string(b), "error": fmt.Sprint(err)})
+	json.NewEncoder(conn).Encode(map[string]string{"host": host, "read": string(b), "error": fmt.Sprint(err),
+		"fds": strings.Join(fds, ",")})
 	conn.Close()
 	ln.Close()
 }
@@ -224,6 +254,115 @@ func (u *unitBox) start(t *testing.T, argv, env []string, answered func(pid int)
 func TestBoxStartUnit(t *testing.T) {
 	u := newUnitBox(t)
 	u.start(t, u.argv, nil, nil)
+}
+
+// A slow start through the real command, in a network of the test's own,
+// whatever holds descriptor 3 when the launcher's inner stage starts:
+// thousands of harness versions to check keep the launcher busy while the Go
+// runtime polls. Each time the box process's handshake completes on
+// descriptor 3, and it starts with descriptors 0 to 3 alone.
+//
+// Through pasta, under GODEBUG=containermaxprocs=0, which keeps the runtime's
+// cgroup file off 3, the inner stage starts with 3 holding the mount
+// namespace's descriptor from the private step, which it closes. With a
+// nonblocking input, the Go runtime makes its poller during its start, before
+// main, on the lowest free descriptor: in the inner stage, 3 holds the network
+// stage's poller instead, kept open across the exec. With the default
+// runtime, 3 holds a cgroup file, where the system has one. Run by hand after
+// a namespace step that passes its descriptors on 8 and 9, the stage starts
+// with 3 free, or held by an inherited file, with another on 7 that must not
+// reach the box. Where 3 comes free, the runtime's poller would take it when
+// the stage reads its settings, unless the stage holds it first.
+func TestBoxStartSlow(t *testing.T) {
+	pasta := func(u *unitBox) []string { return u.argv }
+	byHand := func(first string) func(*unitBox) []string {
+		return func(u *unitBox) []string {
+			return []string{"/bin/sh", "-c", first + `exec 8</proc/self/ns/mnt 9</proc/self/ns/net; ` +
+				`exec /usr/bin/unshare --user --map-current-user --mount --propagation private -- "$0" box-launch 8 9 start u1`,
+				u.argv[0]}
+		}
+	}
+	for _, c := range []struct {
+		name        string
+		godebug     string
+		argv        func(*unitBox) []string
+		nonblocking bool // the command's input
+	}{
+		{"through pasta", "GODEBUG=containermaxprocs=0", pasta, false},
+		{"through pasta, nonblocking input", "GODEBUG=containermaxprocs=0", pasta, true},
+		{"through pasta, default runtime", "", pasta, false},
+		{"by hand, 3 free", "GODEBUG=containermaxprocs=0", byHand(""), false},
+		{"by hand, 3 an inherited file", "GODEBUG=containermaxprocs=0", byHand("exec 3</etc/hostname 7</proc/uptime; "), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := newUnitBox(t)
+			for i := range 16000 {
+				if err := os.WriteFile(fmt.Sprintf("%s/0.%d", u.versions, i), nil, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The launcher's output, a file, so it holds no descriptor of
+			// the runtime's.
+			w, err := os.Create(u.root + "/out")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			var st unix.Stat_t
+			unix.Fstat(int(w.Fd()), &st)
+			argv := append([]string{"/usr/bin/unshare", "--user", "--map-current-user", "--net", "--"}, c.argv(u)...)
+			cmd := exec.Command(argv[0], argv[1:]...)
+			if c.nonblocking {
+				var p [2]int
+				if err := unix.Pipe2(p[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
+					t.Fatal(err)
+				}
+				in := os.NewFile(uintptr(p[0]), "nonblocking input")
+				defer in.Close()
+				defer unix.Close(p[1])
+				cmd.Stdin = in
+			}
+			cmd.Stdout, cmd.Stderr = w, w
+			cmd.Env = []string{"HOME=" + u.home, "XDG_RUNTIME_DIR=" + u.root + "/run", "PATH=/usr/bin:/bin",
+				fmt.Sprintf("JOURNAL_STREAM=%d:%d", st.Dev, st.Ino), c.godebug}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			output := func() string {
+				b, _ := os.ReadFile(u.root + "/out")
+				return string(b)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			defer func() { cmd.Process.Kill(); <-exited }()
+			var conn net.Conn
+		dial:
+			for deadline := time.Now().Add(time.Minute); conn == nil && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				conn, _ = net.Dial("unix", launch.SocketPath(u.root+"/run", "u1"))
+				select {
+				case err := <-exited:
+					exited <- err
+					break dial
+				default:
+				}
+			}
+			if conn == nil {
+				t.Fatalf("box.sock never answered: %s", output())
+			}
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(time.Minute))
+			json.NewEncoder(conn).Encode(u.versions + "/1.0")
+			var reply map[string]string
+			if err := json.NewDecoder(conn).Decode(&reply); err != nil {
+				t.Fatalf("handshake: %v", err)
+			}
+			err = <-exited
+			exited <- err
+			if err != nil || reply["host"] != "u1" || reply["read"] != "harness\n" || reply["fds"] != "0,1,2,3" {
+				t.Fatalf("box: %v %v\n%s", err, reply, output())
+			}
+		})
+	}
 }
 
 // `noclip box start` always takes the namespace step, whatever it inherits:

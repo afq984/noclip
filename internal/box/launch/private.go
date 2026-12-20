@@ -38,6 +38,15 @@ func private(uid, gid int, inner string, args []string, skip bool) error {
 	if err != nil {
 		return err
 	}
+	// Descriptor 3 stays taken into the inner stage. Its Go runtime, given a
+	// nonblocking standard descriptor, makes its poller during its start, on
+	// the lowest free descriptor, before Entered can hold 3, and the box's
+	// listener goes there later. Whatever this stage holds on 3, such as its
+	// own poller or cgroup file, stays open across the exec, inert there; if
+	// 3 is free, the mount namespace's descriptor takes it below.
+	if _, err := unix.FcntlInt(3, unix.F_SETFD, 0); err != nil && err != unix.EBADF {
+		return err
+	}
 	// Not close-on-exec: they pass through unshare.
 	var fds []string
 	for _, ns := range []string{"/proc/self/ns/mnt", "/proc/self/ns/net"} {
@@ -68,7 +77,41 @@ const nsGetNSType = 0xb703
 // host whose mounts are already private, Exec's check alone would let it
 // share the host's mounts. A caller who forges the descriptors controls the
 // launcher anyway.
+//
+// Once the two descriptors close, Entered puts /dev/null on descriptor 3 if 3
+// is free, before the stage opens anything; the checks open nothing. Exec puts
+// the box's listener on 3, and a descriptor the Go runtime opens later, such
+// as its poller's when the stage reads its settings, would otherwise land on 3
+// and be replaced with the runtime still using it. Descriptor 3 is free here
+// when the private step passed the mount namespace's descriptor on 3, or when
+// the stage runs by hand with 3 free. Private keeps 3 taken when the stage
+// starts, since the runtime's own start can open its poller: run by hand with
+// 3 free and a nonblocking standard descriptor, the stage fails as before.
 func Entered(args []string) ([]string, error) {
+	rest, err := entered(args)
+	if err != nil {
+		return nil, err
+	}
+	return rest, reserve()
+}
+
+// reserve puts /dev/null on descriptor 3 if 3 is free.
+func reserve() error {
+	if _, err := unix.FcntlInt(3, unix.F_GETFD, 0); err != unix.EBADF {
+		return nil
+	}
+	null, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil || null == 3 {
+		return err
+	}
+	// The open lands on 3 when 0 to 2 are open, as the Go runtime keeps
+	// them from its start; this covers anything else.
+	err = unix.Dup3(null, 3, unix.O_CLOEXEC)
+	unix.Close(null)
+	return err
+}
+
+func entered(args []string) ([]string, error) {
 	refused := errors.New("the launcher's inner stage runs only after its namespace step: use noclip box start")
 	if len(args) < 2 {
 		return nil, refused

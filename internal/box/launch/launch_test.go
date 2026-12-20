@@ -1244,25 +1244,25 @@ func TestReplacedAfterCheck(t *testing.T) {
 type runJob struct {
 	Config  Config
 	Journal string // journald's stand-in
-	Close   []int  // standard descriptors to close first
+	Close   []int  // descriptors to close before the launch
 }
 
-// runMain is a launcher's inner stage: it says whether descriptor 3 is free
-// on its output, then runs the whole launch, and prints its error on its
-// error output.
+// runMain is a launcher's inner stage, past Entered: it closes the job's
+// descriptors, says on its output what descriptor 3 holds, then runs the
+// whole launch, and prints its error on its error output.
 func runMain(arg string) {
 	var job runJob
 	if err := json.Unmarshal([]byte(arg), &job); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if _, err := unix.FcntlInt(3, unix.F_GETFD, 0); err != nil {
-		fmt.Println("fd3 free")
-	} else {
-		fmt.Println("fd3 open")
-	}
 	for _, fd := range job.Close {
 		unix.Close(fd)
+	}
+	if target, err := os.Readlink("/proc/self/fd/3"); err != nil {
+		fmt.Println("fd3 free")
+	} else {
+		fmt.Println("fd3", target)
 	}
 	err := run(job.Config, options{peer: job.Journal})
 	fmt.Fprintln(os.Stderr, "launch:", err)
@@ -1309,18 +1309,21 @@ func boxFDsMain() {
 	os.Exit(0)
 }
 
-// The whole handoff, with descriptor 3 free when the launcher starts (the Go
-// runtime closes its cgroup file under containermaxprocs=0), with it taken by
-// an inherited file, and with standard descriptors closed: the box process
-// holds null on 0 and 2, the journal on 1, and the box's listening socket,
-// nothing else, on 3.
+// The whole handoff, with descriptor 3 free when the launch starts, holding
+// the /dev/null Entered puts there once the namespace step's descriptor on 3
+// closes (the Go runtime closes its cgroup file under containermaxprocs=0, so
+// the step passes the mount namespace's descriptor on 3), taken by an
+// inherited file, and with standard descriptors closed: the box process holds
+// null on 0 and 2, the journal on 1, and the box's listening socket, nothing
+// else, on 3.
 func TestHandoff(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		open3 bool  // descriptor 3 is an inherited file
-		close []int // standard descriptors the launcher closes first
+		close []int // descriptors the launcher closes before the launch
 	}{
-		{"fd3 free", false, nil},
+		{"fd3 free", false, []int{3}},
+		{"fd3 reserved", false, nil},
 		{"fd3 open", true, nil},
 		{"input closed", false, []int{0}},
 		{"input and error closed", true, []int{0, 2}},
@@ -1364,7 +1367,13 @@ func TestHandoff(t *testing.T) {
 			}
 			cmd.Wait()
 			errText, _ := os.ReadFile(root + "/err.txt")
-			want := []string{map[bool]string{false: "fd3 free", true: "fd3 open"}[tc.open3], "/dev/null", fmt.Sprintf("socket:[%d]", ino), "/dev/null"}
+			at3 := "fd3 /dev/null"
+			if tc.open3 {
+				at3 = "fd3 " + file.Name()
+			} else if slices.Contains(tc.close, 3) {
+				at3 = "fd3 free"
+			}
+			want := []string{at3, "/dev/null", fmt.Sprintf("socket:[%d]", ino), "/dev/null"}
 			if len(lines) != 6 || !slices.Equal(lines[:4], want) || !strings.HasPrefix(lines[4], "socket:[") || lines[4] == want[2] ||
 				lines[5] != "listening 1 <nil> "+SocketPath(c.Runtime, c.ID)+" <nil>" {
 				t.Fatalf("box process descriptors %q, want %q, then the box's listener on 3\n%s", lines, want, errText)
