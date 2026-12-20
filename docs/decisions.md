@@ -417,3 +417,7 @@ None open.
   point. A standard or principle says what, never how: one that names a technology is a decision in disguise.
 - **Examples illustrate; they don't limit.** A list that follows "such as" or "for example" is never complete.
 - **Anything can be challenged,** a standard included. Raise it with the owner.
+- **Proposed:** **Only the owner's words are a basis.** This file's confirmed text and the owner's dated instructions
+  are the only grounds for limiting what noclip does, or for declining what the owner asks. Anything else, such as an
+  agent's own reasoning, another agent's choice, a design note, the code as it stands or a tool's default, is never a
+  basis. An agent reports it as a fact with its cost, and the owner decides.
