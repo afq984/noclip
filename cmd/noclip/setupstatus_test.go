@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -16,12 +17,13 @@ func TestReadSetupStatus(t *testing.T) {
 		if err := os.MkdirAll(tools, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(tools+"/loginctl", []byte("#!/bin/sh\n[ -z \"$HANG\" ] || while :; do :; done\necho \"$REPLY\"\nexit \"$CODE\"\n"), 0700); err != nil {
+		if err := os.WriteFile(tools+"/loginctl", []byte("#!/bin/sh\n[ \"$#\" -eq 4 ] && [ \"$1\" = show-user ] && [ \"$2\" = \"$WANT_UID\" ] && [ \"$3\" = -p ] && [ \"$4\" = Linger ] || { echo \"unexpected arguments: $*\" >&2; exit 97; }\n[ -z \"$HANG\" ] || while :; do :; done\necho \"$REPLY\"\nexit \"$CODE\"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", tools)
 		t.Setenv("REPLY", reply)
 		t.Setenv("CODE", code)
+		t.Setenv("WANT_UID", strconv.Itoa(os.Getuid()))
 	}
 	install := func(t *testing.T, home, config string, bin, hub, box []byte) {
 		t.Helper()
@@ -119,6 +121,16 @@ func TestReadSetupStatus(t *testing.T) {
 		}
 		if got := readSetupStatus(context.Background(), home, config, []byte("running hub")).HubUnit; got != "unknown" {
 			t.Errorf("HubUnit got %q, want %q", got, "unknown")
+		}
+	})
+	t.Run("installed binary is a folder", func(t *testing.T) {
+		home, config := t.TempDir(), t.TempDir()
+		fakeLoginctl(t, "Linger=yes", "0")
+		if err := os.MkdirAll(home+"/.local/bin/noclip", 0755); err != nil {
+			t.Fatal(err)
+		}
+		if got := readSetupStatus(context.Background(), home, config, []byte("running hub")).Binary; got != "unknown" {
+			t.Errorf("Binary got %q, want %q", got, "unknown")
 		}
 	})
 }
