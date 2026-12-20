@@ -1039,8 +1039,9 @@ meet a named denial at its intended operation; a probe that breaks before it pro
 probe also runs once outside the box, where it must succeed, and the test keeps its own list of required probes. The
 box must first show the mounts it was given. The probes:
 
-- **The hub's files and sockets:** open the state directory, `hub.db` and `secrets.json`; connect to the admin socket
-  and the HTTP socket; open the user's runtime directory, the service manager's socket and the session bus.
+- **The hub's files and sockets:** open the state directory, `hub.db` and `secrets.json`, the configuration file, a web
+  asset and the hub's binary; run the hub's binary, and find its process; connect to the admin socket and the HTTP
+  socket; open the runtime directory of the hub's account, the service manager's socket and the session bus.
 - **Other boxes:** open their homes, journals and sockets.
 - **Processes:** list, signal or ptrace processes outside the box. Reach the box process's descriptors, or any
   folder, file or terminal descriptor held by a process the box can see.
