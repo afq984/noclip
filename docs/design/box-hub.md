@@ -27,9 +27,12 @@ with their box.
 
 ## Invariants
 
-- **One router per box.** The manager holds one exclusive lock per trusted runtime root
-  for its lifetime. The hub chooses the socket by box ID. Everything on that socket is
-  box data. The router can address, watch and start agents only in its own box.
+- **One router per box.** The manager takes one exclusive lock per trusted runtime
+  root before startup checks. Hold it until all clients have closed and workers have
+  joined. The hub pins each private socket by box ID. Everything on it is box data.
+  A router can address, watch and start agents only in its own box. Resolve the sender
+  by process and the target by local agent ID in the same running instance. Recheck
+  both jobs and the router before dispatching delayed work.
 - **Save before sending.** One issuer serialises all starts in a box, helpers included.
   Save the instance, job and increasing start ID before sending. Serialise writes per
   child and save each request and input ID first. Keep login bytes out of hub records.

@@ -6,6 +6,7 @@ go_library(
         "inputs.go",
         "observations.go",
         "records.go",
+        "router.go",
         "starts.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes",
@@ -16,6 +17,7 @@ go_library(
         "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/store",
+        "@org_golang_x_sys//unix",
     ],
 )
 
@@ -25,6 +27,7 @@ go_test(
         "inputs_test.go",
         "observations_test.go",
         "records_test.go",
+        "router_test.go",
         "starts_test.go",
     ],
     embed = [":boxes"],
@@ -33,5 +36,6 @@ go_test(
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/hub/store",
+        "@org_golang_x_sys//unix",
     ],
 )
