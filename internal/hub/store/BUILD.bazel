@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "store",
-    srcs = ["store.go"],
+    srcs = [
+        "boxes.go",
+        "store.go",
+    ],
     embedsrcs = [
         "migrations/0001_init.sql",
         "migrations/0002_managed.sql",
@@ -17,6 +20,7 @@ go_library(
         "migrations/0011_file_links.sql",
         "migrations/0012_managed_managers.sql",
         "schema.sql",
+        "boxes.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],
@@ -25,6 +29,9 @@ go_library(
 
 go_test(
     name = "store_test",
-    srcs = ["store_test.go"],
+    srcs = [
+        "boxes_test.go",
+        "store_test.go",
+    ],
     embed = [":store"],
 )

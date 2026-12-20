@@ -48,7 +48,22 @@ func PrivateDir(dir string) error {
 	}
 	return nil
 }
+
 func Open(dir string) (*Store, error) {
+	s, err := openBase(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.migrateBoxes(); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("box schema: %w", err)
+	}
+	return s, nil
+}
+
+// Rollback tests rely on this path matching the last good hub's Open.
+// Keep extension migrations in Open above.
+func openBase(dir string) (*Store, error) {
 	if err := PrivateDir(dir); err != nil {
 		return nil, err
 	}
@@ -146,6 +161,10 @@ func (s *Store) Checkpoint() {
 	s.lastCheckpoint = time.Now()
 	s.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
 }
+
+// Additive extensions get their own markers in meta. Advance the base
+// user_version only once the last good binary can read the new version.
+// Rolling back the hub must never require restoring an older database.
 func (s *Store) migrate() error {
 	var v int
 	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil {

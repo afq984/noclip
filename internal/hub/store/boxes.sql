@@ -1,0 +1,164 @@
+-- Box schema 1. All identities below a box are local to it. Keep this
+-- extension independent of the base tables, including the terminal send log.
+CREATE TABLE boxes (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  phase TEXT NOT NULL CHECK (phase IN ('creating','stopped','starting','running','stopping','deleting')),
+  home TEXT NOT NULL,
+  config_home TEXT NOT NULL,
+  data_home TEXT NOT NULL,
+  runtime_dir TEXT NOT NULL,
+  state_dir TEXT NOT NULL,
+  desired_revision INTEGER,
+  launch_revision INTEGER,
+  CHECK (desired_revision IS NOT NULL OR phase IN ('creating','deleting')),
+  CHECK (launch_revision IS NOT NULL OR phase NOT IN ('starting','running','stopping')),
+  FOREIGN KEY (id, desired_revision) REFERENCES box_settings(box, revision),
+  FOREIGN KEY (id, launch_revision) REFERENCES box_settings(box, revision)
+) STRICT, WITHOUT ROWID;
+
+-- Keep the published choices even when a later revision is waiting for launch.
+CREATE TABLE box_settings (
+  box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  program TEXT NOT NULL,
+  harnesses TEXT NOT NULL CHECK (json_type(harnesses) = 'array'),
+  picks TEXT NOT NULL CHECK (picks = '[]'),
+  state_dir TEXT NOT NULL,
+  protect TEXT NOT NULL CHECK (json_type(protect) = 'array'),
+  PRIMARY KEY (box, revision)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE box_instances (
+  box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  instance TEXT NOT NULL CHECK (instance <> ''),
+  revision INTEGER NOT NULL,
+  protocol INTEGER NOT NULL CHECK (protocol > 0),
+  first_seen_at INTEGER NOT NULL,
+  retired_at INTEGER,
+  retired_reason TEXT,
+  last_start_id INTEGER NOT NULL DEFAULT 0 CHECK (last_start_id >= 0),
+  PRIMARY KEY (box, instance),
+  CHECK ((retired_at IS NULL) = (retired_reason IS NULL)),
+  FOREIGN KEY (box, revision) REFERENCES box_settings(box, revision)
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_active_instance ON box_instances(box) WHERE retired_at IS NULL;
+
+CREATE TABLE box_starts (
+  box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  instance TEXT NOT NULL,
+  start_id INTEGER NOT NULL CHECK (start_id > 0),
+  job TEXT NOT NULL,
+  kind TEXT NOT NULL,                  -- agent or the specific helper
+  source TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  agent TEXT,
+  harness TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  session TEXT,
+  task_ref TEXT,
+  outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
+  process INTEGER CHECK (process > 0),
+  PRIMARY KEY (box, instance, start_id),
+  UNIQUE (box, job),
+  UNIQUE (box, source, request_key),
+  UNIQUE (box, instance, process),
+  CHECK ((outcome = 'started') = (process IS NOT NULL)),
+  FOREIGN KEY (box, instance) REFERENCES box_instances(box, instance) ON DELETE CASCADE,
+  FOREIGN KEY (box, revision) REFERENCES box_settings(box, revision)
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_pending_start ON box_starts(box, instance) WHERE outcome = 'pending';
+
+-- Both positions are consumed byte counts. Adapter state and event payloads
+-- are versioned and bounded to 20 MiB apiece, the size of a wire request.
+CREATE TABLE box_processes (
+  box TEXT NOT NULL,
+  instance TEXT NOT NULL,
+  process INTEGER NOT NULL,
+  last_input_id INTEGER NOT NULL DEFAULT 0 CHECK (last_input_id >= 0),
+  stdout_consumed INTEGER NOT NULL DEFAULT 0 CHECK (stdout_consumed >= 0),
+  stderr_consumed INTEGER NOT NULL DEFAULT 0 CHECK (stderr_consumed >= 0),
+  stdout_eof INTEGER NOT NULL DEFAULT 0 CHECK (stdout_eof IN (0,1)),
+  stderr_eof INTEGER NOT NULL DEFAULT 0 CHECK (stderr_eof IN (0,1)),
+  stdout_gap INTEGER NOT NULL DEFAULT 0 CHECK (stdout_gap IN (0,1)),
+  stderr_gap INTEGER NOT NULL DEFAULT 0 CHECK (stderr_gap IN (0,1)),
+  adapter_version INTEGER CHECK (adapter_version > 0),
+  adapter_state BLOB CHECK (length(adapter_state) <= 20971520),
+  input_state TEXT NOT NULL DEFAULT 'open' CHECK (input_state IN ('open','closing','closed')),
+  exit_code INTEGER,
+  exit_unknown INTEGER NOT NULL DEFAULT 0 CHECK (exit_unknown IN (0,1)),
+  forget_state TEXT NOT NULL DEFAULT 'kept' CHECK (forget_state IN ('kept','pending','forgotten')),
+  PRIMARY KEY (box, instance, process),
+  CHECK ((adapter_version IS NULL) = (adapter_state IS NULL)),
+  CHECK (exit_unknown = 0 OR exit_code IS NULL),
+  FOREIGN KEY (box, instance, process) REFERENCES box_starts(box, instance, process) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- A held request has no input ID. A login copy records only intent, never
+-- credentials or their digest. Its job identifies the harness.
+CREATE TABLE box_requests (
+  box TEXT NOT NULL,
+  source TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  job TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  turn TEXT,
+  question TEXT,
+  claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0,1)),
+  state TEXT NOT NULL CHECK (state IN ('held','dispatched','discarded')),
+  body BLOB,
+  body_sha BLOB,
+  PRIMARY KEY (box, source, request_key),
+  CHECK (kind <> 'login' OR (body IS NULL AND body_sha IS NULL)),
+  CHECK (claimed = 0 OR (turn IS NOT NULL AND question IS NOT NULL)),
+  FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_question_claim ON box_requests(box, job, turn, question) WHERE claimed = 1;
+
+CREATE TABLE box_inputs (
+  box TEXT NOT NULL,
+  instance TEXT NOT NULL,
+  process INTEGER NOT NULL,
+  input_id INTEGER NOT NULL CHECK (input_id > 0),
+  source TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','written','notWritten','unknown')),
+  PRIMARY KEY (box, instance, process, input_id),
+  UNIQUE (box, source, request_key),
+  FOREIGN KEY (box, instance, process) REFERENCES box_processes(box, instance, process) ON DELETE CASCADE,
+  FOREIGN KEY (box, source, request_key) REFERENCES box_requests(box, source, request_key) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_pending_input ON box_inputs(box, instance, process) WHERE outcome = 'pending';
+
+CREATE TABLE box_events (
+  box TEXT NOT NULL,
+  instance TEXT NOT NULL,
+  process INTEGER NOT NULL,
+  stream TEXT NOT NULL CHECK (stream IN ('stdout','stderr')),
+  end_offset INTEGER NOT NULL CHECK (end_offset >= 0),
+  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+  kind TEXT NOT NULL,
+  turn TEXT,
+  question TEXT,
+  correlation TEXT,
+  version INTEGER NOT NULL CHECK (version > 0),
+  payload BLOB NOT NULL CHECK (length(payload) <= 20971520),
+  PRIMARY KEY (box, instance, process, stream, end_offset, ordinal),
+  FOREIGN KEY (box, instance, process) REFERENCES box_processes(box, instance, process) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE box_drivers (
+  box TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  job TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  session TEXT,
+  turn TEXT,
+  disposition TEXT NOT NULL CHECK (disposition IN ('starting','live','unknown','ended')),
+  PRIMARY KEY (box, agent),
+  UNIQUE (box, job),
+  FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_session_driver ON box_drivers(box, harness, session)
+  WHERE session IS NOT NULL AND disposition <> 'ended';

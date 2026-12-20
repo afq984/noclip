@@ -22,7 +22,51 @@ import (
 
 func Store(t testing.TB) *store.Store {
 	t.Helper()
-	s, e := store.Open(filepath.Join(t.TempDir(), "state"))
+	return openStore(t, filepath.Join(t.TempDir(), "state"))
+}
+
+// StoreWithBoxes runs machine tests on a reopened store and checks that
+// ordinary machine operations leave the box extension alone.
+func StoreWithBoxes(t testing.TB) *store.Store {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "state")
+	first, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = first.DB.Exec(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
+		VALUES('b-test','saved',1,'creating','/home','/config','/data','/run','/state')`)
+	if closeErr := first.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := openStore(t, dir)
+	// Open verified the box objects. Any later DDL changes schema_version.
+	var generation int
+	if err := s.DB.QueryRow("PRAGMA schema_version").Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		var label string
+		err := s.DB.QueryRow(`SELECT label FROM boxes WHERE id='b-test'
+			AND (SELECT v FROM meta WHERE k='box_schema')='1'
+			AND (SELECT user_version FROM pragma_user_version)=12
+			AND (SELECT schema_version FROM pragma_schema_version)=?`, generation).Scan(&label)
+		if err != nil || label != "saved" {
+			t.Errorf("saved box %q: %v", label, err)
+		}
+	}
+	check()
+	t.Cleanup(check)
+	return s
+}
+
+func openStore(t testing.TB, dir string) *store.Store {
+	t.Helper()
+	s, e := store.Open(dir)
 	if e != nil {
 		t.Fatal(e)
 	}

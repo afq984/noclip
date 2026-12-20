@@ -51,7 +51,7 @@ type fakeLink struct {
 
 func (f fakeLink) Close() error { f.stream.Close(); return nil }
 func TestDiscoveryReconnectAndFreshSnapshot(t *testing.T) {
-	db := hubtest.Store(t)
+	db := hubtest.StoreWithBoxes(t)
 	st := state.New(db)
 	var connects atomic.Int32
 	var mu sync.Mutex
@@ -77,7 +77,7 @@ func TestDiscoveryReconnectAndFreshSnapshot(t *testing.T) {
 	}
 	defer m.Close()
 	deadline := time.Now().Add(4 * time.Second)
-	for !st.Ready("remote-id") && time.Now().Before(deadline) {
+	for (!st.Ready("local") || !st.Ready("remote-id")) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !st.Ready("local") || !st.Ready("remote-id") {
@@ -116,7 +116,7 @@ func TestInvalidTerminalRejectsCoordinatorEvent(t *testing.T) {
 		{Type: "gone", Terminal: "pane/terminal"},
 	} {
 		t.Run(event.Type, func(t *testing.T) {
-			registry := state.New(hubtest.Store(t))
+			registry := state.New(hubtest.StoreWithBoxes(t))
 			stream := hubtest.NewStream()
 			stream.Push(event)
 			fake := &hubtest.Fake{
@@ -157,7 +157,7 @@ func TestConfiguredProfilesMergeWithDiscovery(t *testing.T) {
 			name = "discovery failed"
 		}
 		t.Run(name, func(t *testing.T) {
-			registry := state.New(hubtest.Store(t))
+			registry := state.New(hubtest.StoreWithBoxes(t))
 			configured := []Profile{
 				{ID: "shared", Name: "Configured name", Target: "configured-target"},
 				{ID: "configured", Name: "Configured only", Target: "configured-only"},
@@ -263,7 +263,7 @@ func TestAgentSocketRestartsOnSameLink(t *testing.T) {
 
 func TestAgentSocketStartsOnEveryCapableMachine(t *testing.T) {
 	ctx := t.Context()
-	registry := state.New(hubtest.Store(t))
+	registry := state.New(hubtest.StoreWithBoxes(t))
 	ready := make(chan struct {
 		machine string
 		hello   coordapi.Hello
@@ -343,7 +343,7 @@ func TestOlderCoordinatorIsIncompatibleBeforeUp(t *testing.T) {
 	}
 	for name, hello := range older {
 		t.Run(name, func(t *testing.T) {
-			registry := state.New(hubtest.Store(t))
+			registry := state.New(hubtest.StoreWithBoxes(t))
 			var watched atomic.Bool
 			// The manager calls hello on its own goroutine; the offers are
 			// checked here.

@@ -1,0 +1,360 @@
+package store
+
+import (
+	"database/sql"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const boxTables = `('boxes','box_settings','box_instances','box_starts','box_processes',
+	'box_requests','box_inputs','box_events','box_drivers')`
+
+const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
+	VALUES(?, 'saved', 1, 'creating', '/home', '/config', '/data', '/run', '/state')`
+
+func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func checkBoxSchema(t *testing.T, db *sql.DB) {
+	t.Helper()
+	const want = "box_active_instance,box_pending_input,box_pending_start,box_question_claim,box_session_driver," +
+		"box_drivers,box_events,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,boxes"
+	var base int
+	var marker, names string
+	err := db.QueryRow(`SELECT user_version, (SELECT quote(v) FROM meta WHERE k='box_schema'),
+		(SELECT group_concat(name ORDER BY type,name) FROM sqlite_schema
+		 WHERE tbl_name IN `+boxTables+` AND sql IS NOT NULL)
+		FROM pragma_user_version`).Scan(&base, &marker, &names)
+	if err != nil || base != 12 || marker != "'1'" || names != want {
+		t.Fatalf("want base 12 and box schema 1, got %d and %s, objects %q: %v", base, marker, names, err)
+	}
+}
+
+// Exercise the pre-box open path and the original store operations on a
+// database already migrated by Open, including upgrades from older fixtures.
+func baseWithBoxes(t *testing.T, dir string) *Store {
+	t.Helper()
+	first, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBoxSchema(t, first.DB)
+	execSQL(t, first.DB, createBox, "b-saved")
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openBase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		defer s.Close()
+		checkBoxSchema(t, s.DB)
+		var label string
+		if err := s.DB.QueryRow("SELECT label FROM boxes WHERE id='b-saved'").Scan(&label); err != nil || label != "saved" {
+			t.Errorf("saved box %q: %v", label, err)
+		}
+	})
+	checkBoxSchema(t, s.DB)
+	return s
+}
+
+func TestBoxMigrationInterrupted(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := openBase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A version-12 store with legacy data. Abort the last statement after
+	// all the DDL has run, leaving rollback to the migration transaction.
+	execSQL(t, s.DB, `INSERT INTO meta VALUES('legacy','kept');
+		CREATE TRIGGER interrupt BEFORE INSERT ON meta WHEN NEW.k='box_schema'
+		BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Open(dir); err == nil {
+		got.Close()
+		t.Fatal("migration ignored the interruption")
+	} else if !strings.Contains(err.Error(), "interrupted") {
+		t.Fatal(err)
+	}
+
+	s, err = openBase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var partial int
+	if err := s.DB.QueryRow(`SELECT (SELECT count(*) FROM meta WHERE k='box_schema') +
+		(SELECT count(*) FROM sqlite_schema WHERE tbl_name IN ` + boxTables + `)`).Scan(&partial); err != nil || partial != 0 {
+		t.Fatalf("partial box migration: %d, %v", partial, err)
+	}
+	execSQL(t, s.DB, "DROP TRIGGER interrupt")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retry, then reopen the committed store. No replay or replacement.
+	var generation int
+	for attempt := range 2 {
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkBoxSchema(t, s.DB)
+		var value string
+		if err := s.DB.QueryRow("SELECT v FROM meta WHERE k='legacy'").Scan(&value); err != nil || value != "kept" {
+			t.Fatalf("legacy data %q: %v", value, err)
+		}
+		var current int
+		if err := s.DB.QueryRow("PRAGMA schema_version").Scan(&current); err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 0 {
+			generation = current
+			execSQL(t, s.DB, createBox, "b-saved")
+		} else if current != generation {
+			t.Fatalf("schema rewritten on reopen: %d -> %d", generation, current)
+		} else if err := s.DB.QueryRow("SELECT label FROM boxes WHERE id='b-saved'").Scan(&value); err != nil || value != "saved" {
+			t.Fatalf("saved box %q: %v", value, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBoxSchemaRefusal(t *testing.T) {
+	for name, change := range map[string]string{
+		"future":        `UPDATE meta SET v='2' WHERE k='box_schema'`,
+		"empty":         `UPDATE meta SET v='' WHERE k='box_schema'`,
+		"noncanonical":  `UPDATE meta SET v='01' WHERE k='box_schema'`,
+		"blob":          `UPDATE meta SET v=x'31' WHERE k='box_schema'`,
+		"lost marker":   `DELETE FROM meta WHERE k='box_schema'`,
+		"lost table":    `DROP TABLE box_events`,
+		"lost index":    `DROP INDEX box_pending_start`,
+		"wrong index":   `DROP INDEX box_pending_start; CREATE INDEX box_pending_start ON box_starts(box)`,
+		"wrong table":   `ALTER TABLE box_events ADD COLUMN unexpected INTEGER`,
+		"extra object":  `CREATE VIEW box_unknown AS SELECT 1`,
+		"extra index":   `CREATE INDEX by_label ON boxes(label)`,
+		"extra trigger": `CREATE TRIGGER audit AFTER DELETE ON box_events BEGIN SELECT 1; END`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "state")
+			s, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			execSQL(t, s.DB, createBox, "b-saved")
+			execSQL(t, s.DB, change)
+			snapshot := func(s *Store) string {
+				t.Helper()
+				defer s.Close()
+				var got string
+				err := s.DB.QueryRow(`SELECT schema_version || '/' || user_version || '/' ||
+					quote((SELECT v FROM meta WHERE k='box_schema')) || '/' || label
+					FROM pragma_schema_version, pragma_user_version, boxes WHERE id='b-saved'`).Scan(&got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			before := snapshot(s)
+			if got, err := Open(dir); err == nil {
+				got.Close()
+				t.Fatal("accepted incompatible box schema")
+			} else if name == "future" && !strings.Contains(err.Error(), "version 2 is newer than this hub") {
+				t.Fatalf("missing version in diagnostic: %v", err)
+			} else if !strings.Contains(err.Error(), "box schema") {
+				t.Fatal(err)
+			}
+			// The base-only reader can still open the unchanged database.
+			s, err = openBase(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after := snapshot(s); after != before {
+				t.Fatalf("modified rejected store: %s -> %s", before, after)
+			}
+		})
+	}
+}
+
+func TestBoxMigrationNeedsEmptyNamespace(t *testing.T) {
+	for name, change := range map[string]string{
+		"unmarked object": `CREATE VIEW BOX_unrelated AS SELECT 1`,
+		"marker alone":    `INSERT INTO meta VALUES('box_schema','1')`,
+		"skipped marker":  `CREATE TRIGGER skip BEFORE INSERT ON meta WHEN NEW.k='box_schema' BEGIN SELECT RAISE(IGNORE); END`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "state")
+			s, err := openBase(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			execSQL(t, s.DB, change)
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := Open(dir); err == nil {
+				got.Close()
+				t.Fatal("accepted incomplete box schema")
+			} else if !strings.Contains(err.Error(), "box schema") {
+				t.Fatal(err)
+			}
+			s, err = openBase(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var count int
+			if err := s.DB.QueryRow("SELECT count(*) FROM sqlite_schema WHERE tbl_name IN " + boxTables).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("created %d box objects: %v", count, err)
+			}
+		})
+	}
+}
+
+func TestBoxRecordsStayLocal(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db := s.DB
+	// Both boxes use the same instance, process, jobs, IDs and session.
+	for _, box := range []string{"a", "b"} {
+		execSQL(t, db, createBox, box)
+		execSQL(t, db, `INSERT INTO box_settings VALUES(?,1,'program','[]','[]','/state','[]')`, box)
+		execSQL(t, db, `UPDATE boxes SET desired_revision=1, launch_revision=1, phase='running' WHERE id=?`, box)
+		execSQL(t, db, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id)
+			VALUES(?,'i',1,1,5,2)`, box)
+		execSQL(t, db, `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
+			VALUES(?,'i',1,'job','agent','user','start','test',1)`, box)
+		execSQL(t, db, `UPDATE box_starts SET outcome='started',process=7 WHERE box=? AND start_id=1`, box)
+		execSQL(t, db, `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
+			VALUES(?,'i',2,'next','agent','user','copy','test',1)`, box)
+		execSQL(t, db, `INSERT INTO box_processes(box,instance,process,last_input_id) VALUES(?,'i',7,1)`, box)
+		execSQL(t, db, `INSERT INTO box_drivers VALUES(?,'agent','job','test','session','turn','unknown')`, box)
+		execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,turn,question,claimed,state)
+			VALUES(?,'user','reply','job','answer','turn','q',1,'dispatched')`, box)
+		execSQL(t, db, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key)
+			VALUES(?,'i',7,1,'user','reply')`, box)
+		execSQL(t, db, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload)
+			VALUES(?,'i',7,'stdout',10,0,'ask',1,x'01')`, box)
+	}
+
+	execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,state)
+		VALUES('a','user','extra','job','message','held'),('b','user','b-only','job','message','held')`)
+	// Repeat each contested operation after its owner releases the slot.
+	const (
+		newInstance = `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('a','new',1,1,6)`
+		// A different source may use the same request key.
+		newStart = `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
+			VALUES('a','i',3,'other','agent','another','start','test',1)`
+		newInput = `INSERT INTO box_inputs VALUES('a','i',7,2,'user','extra','pending')`
+		newClaim = `UPDATE box_requests SET kind='answer',turn='turn',question='q',claimed=1,state='dispatched'
+			WHERE box='a' AND request_key='extra'`
+		newDriver = `INSERT INTO box_drivers VALUES('a','other','next','test','session',NULL,'starting')`
+		unique    = "UNIQUE constraint failed: "
+		check     = "CHECK constraint failed: "
+		fk        = "FOREIGN KEY constraint failed"
+	)
+	for _, tc := range []struct{ name, query, want string }{
+		{"active instance", newInstance, unique + "box_instances.box"},
+		{"pending start", newStart, unique + "box_starts.box, box_starts.instance"},
+		{"pending input", newInput, unique + "box_inputs.box, box_inputs.instance, box_inputs.process"},
+		{"second answer", newClaim, unique + "box_requests.box, box_requests.job, box_requests.turn, box_requests.question"},
+		{"driver in doubt", newDriver, unique + "box_drivers.box, box_drivers.harness, box_drivers.session"},
+		{"start key", `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision,outcome)
+			VALUES('a','i',3,'other','agent','user','start','test',1,'notStarted')`,
+			unique + "box_starts.box, box_starts.source, box_starts.request_key"},
+		{"driver job", `INSERT INTO box_drivers VALUES('a','another','job','test','another',NULL,'starting')`,
+			unique + "box_drivers.box, box_drivers.job"},
+		{"reused request", `INSERT INTO box_inputs VALUES('a','i',7,2,'user','reply','written')`,
+			unique + "box_inputs.box, box_inputs.source, box_inputs.request_key"},
+		{"foreign request", `INSERT INTO box_inputs VALUES('a','i',7,2,'user','b-only','written')`, fk},
+		{"unstarted process", `INSERT INTO box_processes(box,instance,process) VALUES('a','i',8)`, fk},
+		{"missing instance", `UPDATE box_starts SET instance='absent' WHERE job='next'`, fk},
+		{"desired revision", `UPDATE boxes SET desired_revision=2`, fk},
+		{"phase", `UPDATE boxes SET phase='unknown'`, check + "phase IN"},
+		{"starting revision", `UPDATE boxes SET phase='starting',launch_revision=NULL`, check + "launch_revision IS NOT NULL"},
+		{"running revision", `UPDATE boxes SET launch_revision=NULL`, check + "launch_revision IS NOT NULL"},
+		{"stopping revision", `UPDATE boxes SET phase='stopping',launch_revision=NULL`, check + "launch_revision IS NOT NULL"},
+		{"picks", `UPDATE box_settings SET picks='[1]'`, check + "picks = '[]'"},
+		{"retirement", `UPDATE box_instances SET retired_at=6`, check + "(retired_at IS NULL) = (retired_reason IS NULL)"},
+		{"no process", `UPDATE box_starts SET outcome='started' WHERE job='next'`, check + "(outcome = 'started')"},
+		{"unknown process", `UPDATE box_starts SET outcome='unknown', process=8 WHERE job='next'`, check + "(outcome = 'started')"},
+		{"zero process", `UPDATE box_starts SET outcome='started',process=0 WHERE job='next'`, check + "process > 0"},
+		{"negative offset", `UPDATE box_processes SET stderr_consumed=-1`, check + "stderr_consumed >= 0"},
+		{"adapter version", `UPDATE box_processes SET adapter_state=x'01'`, check + "(adapter_version IS NULL) = (adapter_state IS NULL)"},
+		{"adapter size", `UPDATE box_processes SET adapter_version=1,adapter_state=zeroblob(20971521)`, check + "length(adapter_state)"},
+		{"event size", `UPDATE box_events SET payload=zeroblob(20971521)`, check + "length(payload)"},
+		{"zero ID", `UPDATE box_inputs SET input_id=0`, check + "input_id > 0"},
+		{"login bytes", `UPDATE box_requests SET kind='login', body=x'01' WHERE request_key='extra'`, check + "kind <> 'login'"},
+		{"login digest", `UPDATE box_requests SET kind='login', body_sha=x'02' WHERE request_key='extra'`, check + "kind <> 'login'"},
+	} {
+		if _, err := db.Exec(tc.query); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want %q, got %v", tc.name, tc.want, err)
+		}
+	}
+	execSQL(t, db, `UPDATE box_inputs SET outcome='notWritten' WHERE box='a'`)
+	execSQL(t, db, `UPDATE box_requests SET claimed=0 WHERE box='a'`)
+	execSQL(t, db, newClaim)
+	execSQL(t, db, newInput)
+	execSQL(t, db, `UPDATE box_inputs SET outcome='written' WHERE box='a' AND input_id=2`)
+	execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,state)
+		VALUES('a','user','later','job','message','dispatched')`)
+	execSQL(t, db, `INSERT INTO box_inputs VALUES('a','i',7,3,'user','later','pending')`)
+	execSQL(t, db, `UPDATE box_drivers SET disposition='ended' WHERE box='a'`)
+	execSQL(t, db, newDriver)
+	execSQL(t, db, `UPDATE box_starts SET outcome='notStarted' WHERE box='a' AND job='next'`)
+	execSQL(t, db, newStart)
+	execSQL(t, db, `UPDATE box_instances SET retired_at=6,retired_reason='stopped' WHERE box='a'`)
+	execSQL(t, db, newInstance)
+	execSQL(t, db, `DELETE FROM boxes WHERE id='a'`)
+	for table, want := range map[string]int{
+		"boxes": 1, "box_settings": 1, "box_instances": 1, "box_starts": 2, "box_processes": 1,
+		"box_requests": 2, "box_inputs": 1, "box_events": 1, "box_drivers": 1,
+	} {
+		key := "box"
+		if table == "boxes" {
+			key = "id"
+		}
+		var total, survivors int
+		query := "SELECT count(*), count(*) FILTER (WHERE " + key + "='b') FROM " + table
+		if err := db.QueryRow(query).Scan(&total, &survivors); err != nil || total != want || survivors != want {
+			t.Errorf("%s: %d rows, %d in b: %v", table, total, survivors, err)
+		}
+	}
+}
+
+func TestBoxRevisionHistory(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db := s.DB
+	execSQL(t, db, createBox, "a")
+	for revision := 1; revision <= 4; revision++ {
+		execSQL(t, db, `INSERT INTO box_settings VALUES('a',?,'program','[]','[]','/state','[]')`, revision)
+	}
+	// Use distinct revisions so each foreign key has to protect its own history.
+	execSQL(t, db, `UPDATE boxes SET desired_revision=4,launch_revision=3,phase='running' WHERE id='a'`)
+	execSQL(t, db, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at)
+		VALUES('a','i',1,1,5)`)
+	execSQL(t, db, `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
+		VALUES('a','i',1,'job','agent','user','start','test',2)`)
+	for _, revision := range []int{1, 2, 3, 4} {
+		_, err := db.Exec(`DELETE FROM box_settings WHERE box='a' AND revision=?`, revision)
+		if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+			t.Fatalf("revision %d: want history to block deletion, got %v", revision, err)
+		}
+	}
+}

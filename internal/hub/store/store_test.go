@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,11 +14,7 @@ import (
 )
 
 func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
 	row := s.DB.QueryRow("EXPLAIN QUERY PLAN "+endSightings, 5, "remote", "term_1")
 	var id, parent, node int
 	var detail string
@@ -28,13 +26,16 @@ func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
 	}
 }
 
+func TestBoxSchemaGolden(t *testing.T) {
+	const version1 = "7bf039e8724be88b49aada522a1b97a6b8dd5e942a007d0181dca00ea1b7b556"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(boxSchema))); got != version1 {
+		t.Fatalf("boxes.sql version 1 is frozen. Changes require a new box version and its migration. Got SHA-256 %s", got)
+	}
+}
+
 func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
-	s, e := Open(dir)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, dir)
 	if other, e := Open(dir); e == nil {
 		other.Close()
 		t.Fatal("second writer acquired serve.lock")
@@ -53,12 +54,22 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer golden.Close()
-	b, _ := schema.ReadFile("schema.sql")
+	b, e := schema.ReadFile("schema.sql")
+	if e != nil {
+		t.Fatal(e)
+	}
+	const version12 = "a7375cf9e67923f0be34d2c498f299b675c6a3883363727fc40589593bb05812"
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != version12 {
+		t.Fatalf("schema.sql differs from version 12: %s", got)
+	}
 	if _, e = golden.Exec(string(b)); e != nil {
 		t.Fatal(e)
 	}
 	extract := func(db *sql.DB) []string {
-		rows, e := db.Query("SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master ORDER BY type,name")
+		// Exclude only objects owned by the nine extension tables. Even
+		// a box-prefixed index or trigger on a base table must fail here.
+		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
+			WHERE tbl_name NOT IN ` + boxTables + ` ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -66,8 +77,13 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		var all []string
 		for rows.Next() {
 			var s string
-			rows.Scan(&s)
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
 			all = append(all, s)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		return all
 	}
@@ -80,11 +96,19 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 			t.Fatalf("%s=%s (%v), want %s", pragma, got, e, want)
 		}
 	}
-	if e = s.Retain(context.Background(), time.Now().Add(25*time.Hour)); e != nil {
+	if e := s.Retain(context.Background(), time.Now().Add(25*time.Hour)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = os.Stat(filepath.Join(dir, "hub.db.pre-0")); !os.IsNotExist(e) {
+	if _, e := os.Stat(filepath.Join(dir, "hub.db.pre-0")); !os.IsNotExist(e) {
 		t.Fatal("old migration backup retained")
+	}
+}
+
+func TestNewerBaseRefused(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
 	}
 	if _, e = s.DB.Exec("PRAGMA user_version=99"); e != nil {
 		t.Fatal(e)
@@ -97,11 +121,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 }
 
 func TestRetainKeepsOldSightings(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
 	ctx := t.Context()
 	now := time.Now()
 	old := now.AddDate(-5, 0, 0).UnixMilli()
@@ -138,11 +158,7 @@ func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
 	if err := v1.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, dir)
 	var value string
 	if err = s.DB.QueryRow("SELECT v FROM meta WHERE k='upgrade-proof'").Scan(&value); err != nil || value != "kept" {
 		t.Fatal(value, err)
@@ -193,11 +209,7 @@ func TestUpgradeVersionFivePreservesApprovalAndManagementLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, dir)
 	var source, digest, value string
 	if err := s.DB.QueryRow("SELECT source,hex(input_sha) FROM asks WHERE id='dialog'").Scan(&source, &digest); err != nil || source != "hook" || digest != "0102" {
 		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
@@ -253,11 +265,7 @@ func TestUpgradeVersionNinePreservesApprovalDefault(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, dir)
 	var hold bool
 	if err := s.DB.QueryRow("SELECT hold FROM approval_defaults WHERE harness='codex'").Scan(&hold); err != nil || !hold {
 		t.Fatalf("existing Codex opt-in should remain on: %t, %v", hold, err)
@@ -325,11 +333,7 @@ func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := baseWithBoxes(t, dir)
 	var after int64
 	if err := db.DB.QueryRow("SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&after); err != nil || after != before {
 		t.Fatalf("backfill changed chat version from %d to %d: %v", before, after, err)
@@ -379,11 +383,7 @@ func TestUpgradeVersionTenKeepsMessagesAndWipesFileLinks(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := baseWithBoxes(t, dir)
 	var body string
 	if err := s.DB.QueryRow("SELECT body FROM messages WHERE id='msg'").Scan(&body); err != nil || body != "[sample](note.txt)" {
 		t.Fatal(body, err)
