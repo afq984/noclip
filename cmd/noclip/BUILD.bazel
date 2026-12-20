@@ -22,13 +22,18 @@ go_library(
     name = "noclip_lib",
     srcs = [
         "box.go",
+        "boxprogram.go",
+        "boxprogram_bazel.go",
+        "boxprogram_plain.go",
         "coordinators.go",
         "coordinators_bazel.go",
         "coordinators_plain.go",
         "listen.go",
         "main.go",
+        "trusted.go",
     ],
     embedsrcs = [
+        ":box_asset",
         ":coordinator_assets",
     ],  # keep
     importpath = "github.com/afq984/noclip/cmd/noclip",
@@ -52,6 +57,7 @@ go_library(
         "//internal/hub/webpush",
         "//internal/proto",
         "//internal/transport",
+        "@org_golang_x_sys//unix",
     ],
 )
 
@@ -131,12 +137,14 @@ go_test(
     name = "noclip_test",
     srcs = [
         "box_test.go",
+        "boxprogram_test.go",
         "integration_test.go",
         "listen_test.go",
         "main_test.go",
     ],
     data = [
         ":noclip",
+        "//cmd/noclip-box",
         "//internal/box/launch:noclip-box@.service",
         "//testdata/collie:screens",
         "@herdr_linux_amd64//file",
@@ -144,6 +152,7 @@ go_test(
     embed = [":noclip_lib"],
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
+        "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
@@ -173,4 +182,11 @@ case "$$src" in
   */linux_arm64) cp "$$src" "$(location :coordinators/coord-linux-arm64)" ;;
 esac
 done""",
+)
+
+genrule(
+    name = "box_asset",
+    srcs = ["//cmd/noclip-box"],
+    outs = ["box/noclip-box"],
+    cmd = "cp $(location //cmd/noclip-box) $@",
 )
