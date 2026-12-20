@@ -78,7 +78,104 @@ func setupCalls() (first, repeat string) {
 	return want, query
 }
 
+// resolverRoot runs the test with temporary /etc and /run so both spellings
+// of the stub link stay inside the fixture. Keep the caller's UID for setup
+// and drop capabilities so an unreadable file really is unreadable.
+func resolverRoot(t *testing.T) string {
+	t.Helper()
+	if root := os.Getenv("NOCLIP_TEST_RESOLVER_ROOT"); root != "" {
+		return root
+	}
+	root := t.TempDir()
+	write(t, root+"/etc/resolv.conf", []byte("nameserver 127.0.0.53\n"), 0600)
+	if err := os.Mkdir(root+"/run", 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/usr/bin/bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid",
+		"--bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+		"--ro-bind", root+"/etc", "/etc", "--ro-bind", root+"/run", "/run",
+		"--setenv", "NOCLIP_TEST_RESOLVER_ROOT", root, "--", os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=30s")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("with temporary resolver files: %v\n%s", err, out)
+	}
+	return ""
+}
+
+func TestSetupResolver(t *testing.T) {
+	root := resolverRoot(t)
+	if root == "" {
+		return
+	}
+	const stub = "/run/systemd/resolve/stub-resolv.conf"
+	const uplink = "/run/systemd/resolve/resolv.conf"
+	const networkManager = "/run/NetworkManager/resolv.conf"
+	for _, c := range []struct{ name, link, kind, problem string }{
+		{"regular", "", "file", ""},
+		{"relative stub", ".." + stub, "file", ""},
+		{"absolute stub", stub, "file", ""},
+		{"uplink", ".." + uplink, "file", "links to .." + uplink},
+		{"NetworkManager", networkManager, "file", "links to " + networkManager},
+		{"extra dot", "/." + stub, "file", "links to /." + stub},
+		{"fifo", "", "fifo", "isn't a regular file"},
+		{"missing", "", "missing", "no such file"},
+		{"unreadable", "", "unreadable", "permission denied"},
+		{"missing stub", stub, "missing", ""},
+		{"stub fifo", stub, "fifo", "leads to something other than a regular file"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := root + "/etc/resolv.conf"
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if c.link != "" {
+				if err := os.Symlink(c.link, path); err != nil {
+					t.Fatal(err)
+				}
+				path = root + strings.TrimPrefix(c.link, "..")
+				t.Cleanup(func() { os.Remove(path) })
+			}
+			switch c.kind {
+			case "file":
+				write(t, path, []byte("search lan\n"), 0600)
+			case "unreadable":
+				write(t, path, nil, 0000)
+			case "fifo":
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Mkfifo(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := newSetupTest(t)
+			out := s.run(t, "", false)
+			want, _ := setupCalls()
+			if got := string(setupRead(t, s.home+"/calls")); got != want {
+				t.Errorf("calls = %q, want %q", got, want)
+			}
+			t.Setenv("PATH", s.home+"/tools")
+			t.Setenv("HOME", s.home)
+			status := readSetupStatus(t.Context(), s.home, s.config, setupRead(t, s.exe))
+			if status.Binary != "same as the running hub" || status.HubUnit != "installed" || status.BoxUnit != "installed" || status.Linger != "yes" {
+				t.Errorf("incomplete setup: %+v", status)
+			}
+			if c.problem == "" {
+				if status.Resolver != "ok" || strings.Contains(out, "Warning:") {
+					t.Errorf("resolver = %q, setup output: %s", status.Resolver, out)
+				}
+			} else if !strings.HasPrefix(status.Resolver, "boxes can't start on this host: ") ||
+				!strings.Contains(status.Resolver, "/etc/resolv.conf") || !strings.Contains(status.Resolver, c.problem) ||
+				!strings.Contains(out, "Warning: "+status.Resolver+"\n") {
+				t.Errorf("want %q, resolver = %q, setup output: %s", c.problem, status.Resolver, out)
+			}
+		})
+	}
+}
+
 func TestSetup(t *testing.T) {
+	if resolverRoot(t) == "" {
+		return
+	}
 	s := newSetupTest(t)
 	// Replace a running executable. Writing it in place would fail with ETXTBSY.
 	write(t, s.bin, setupRead(t, "/usr/bin/sleep"), 0700)
@@ -176,6 +273,9 @@ func TestSetupLinger(t *testing.T) {
 // The fake command signals its parent and stays alive until CommandContext
 // kills it. No timing guess is needed to interrupt a particular step.
 func TestSetupInterrupt(t *testing.T) {
+	if resolverRoot(t) == "" {
+		return
+	}
 	for i, step := range []string{"reload", "show-user", "enable-linger", "verify"} {
 		t.Run(step, func(t *testing.T) {
 			s := newSetupTest(t)

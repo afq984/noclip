@@ -78,6 +78,22 @@ herdr discovery fails.
 Normal coordinator methods run without `--debug`. A non-default herdr session can be set
 with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
 
+### Host resolver for boxes
+
+Boxes support a readable regular file at `/etc/resolv.conf` or a symbolic link
+there to systemd-resolved's stub file. The link must read exactly
+`../run/systemd/resolve/stub-resolv.conf` or `/run/systemd/resolve/stub-resolv.conf`.
+If the stub file exists, it must be a readable regular file. Links to
+NetworkManager's `/run/NetworkManager/resolv.conf` and systemd-resolved's
+uplink file `/run/systemd/resolve/resolv.conf` aren't supported yet.
+
+`noclip setup` warns if the launcher would refuse the layout. It still installs
+the binary and user units and requests linger. `noclip doctor` reports the same
+check in `setup.resolver` and on the setup line of `noclip doctor -- --text`.
+The value `ok` means the layout allows a box to start. DNS may still be
+unavailable if the stub file is missing or the host has no IPv4 nameserver
+(`internal/box/launch/network.go`, `CheckResolver` and `hostResolver`).
+
 ### Deploy behind tailscale serve
 
 Use a private Unix socket and the owner's Tailscale login in noclip.toml:

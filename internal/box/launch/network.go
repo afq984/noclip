@@ -74,13 +74,7 @@ func start(netStage string, resolver netip.Addr, inner []string, o netOptions) e
 	if err != nil {
 		return err
 	}
-	// The host's resolver file, before anything reads it and before pasta
-	// does: its layout, which Prepare checks again when it mounts the box's
-	// file, then its nameservers.
-	if _, err := resolverLayout(); err != nil {
-		return err
-	}
-	missing, err := hostResolver(resolvConf)
+	missing, err := CheckResolver()
 	if err != nil {
 		return err
 	}
@@ -124,6 +118,16 @@ func start(netStage string, resolver netip.Addr, inner []string, o netOptions) e
 	return fmt.Errorf("the network step: %s: %w", argv[0], err)
 }
 
+// CheckResolver returns an error if the host's /etc/resolv.conf prevents
+// a box from starting. Otherwise missing says why the file may give pasta
+// no IPv4 nameserver. Prepare checks the layout again at mount time.
+func CheckResolver() (missing string, err error) {
+	if _, err := resolverLayout(); err != nil {
+		return "", err
+	}
+	return hostResolver(resolvConf)
+}
+
 // maxResolvConf bounds what the outer stage reads of the host's resolver
 // file.
 const maxResolvConf = 64 << 10
@@ -153,7 +157,7 @@ func hostResolver(path string) (missing string, err error) {
 	defer unix.Close(fd)
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return "", err
+		return "", &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return "", fmt.Errorf("%s leads to something other than a regular file, which pasta and the box's DNS need", path)
@@ -166,7 +170,7 @@ func hostResolver(path string) (missing string, err error) {
 			continue
 		}
 		if err != nil {
-			return "", err
+			return "", &fs.PathError{Op: "read", Path: path, Err: err}
 		}
 		if m == 0 {
 			break

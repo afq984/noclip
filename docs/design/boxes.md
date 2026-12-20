@@ -906,8 +906,8 @@ table inet noclip {
       box, whose folder holds only its file (`path_resolution(7)`). A cleaned path would also accept targets that
       put the file elsewhere in the box, such as `/tmp`, which the box can write.
     - The outer stage checks the layout before anything reads the file and before pasta starts, and Prepare checks
-      it again when it mounts the box's file. A host on another layout learns of it from the first box's refusal;
-      `noclip setup` checking it and `docs/build.md` listing the layouts are a later task (session 019).
+      it again when it mounts the box's file. `noclip setup` warns if the launcher would refuse the layout and
+      `noclip doctor` reports the same check. See [Host resolver for boxes](../build.md#host-resolver-for-boxes).
   - `/run` is read-only (Namespaces and flags), so a box can't move its resolved folder and make another.
 - **`/run/systemd/resolve` from the host is no longer mounted,** so resolved's socket isn't in the box.
   - NSS's `resolve` module finds no socket, and glibc goes on to `files`, `myhostname` and `dns`, which reads the

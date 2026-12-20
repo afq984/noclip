@@ -32,6 +32,9 @@ func setup(ctx context.Context) error {
 	if err := checkSetupUser(os.Getuid(), os.Geteuid()); err != nil {
 		return err
 	}
+	if status := resolverStatus(); status != "ok" {
+		fmt.Fprintln(os.Stderr, "Warning:", status)
+	}
 	err := installForUser(ctx)
 	// A shell without a user bus may still reach logind on the system bus.
 	if ctx.Err() == nil {

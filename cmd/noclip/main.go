@@ -491,8 +491,8 @@ func run() error {
 			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
 				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
 				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
-			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s\n",
-				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit)
+			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; resolver: %s\n",
+				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.Resolver)
 		} else {
 			fmt.Println(string(out))
 		}

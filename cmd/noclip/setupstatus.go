@@ -16,12 +16,22 @@ import (
 // lingerTimeout bounds loginctl, so a stuck logind can't hold up the rest of doctor.
 var lingerTimeout = 2 * time.Second
 
-// setupStatus says, for noclip doctor, what setup has installed for the hub's account.
+// setupStatus reports the hub's installation and host checks to noclip doctor.
 type setupStatus struct {
-	Linger  string `json:"linger"`  // "yes", "no" or "unknown"
-	Binary  string `json:"binary"`  // "same as the running hub", "differs from the running hub", "missing" or "unknown"
-	HubUnit string `json:"hubUnit"` // "installed", "differs", "missing" or "unknown"
-	BoxUnit string `json:"boxUnit"` // "installed", "differs", "missing" or "unknown"
+	Linger   string `json:"linger"`   // "yes", "no" or "unknown"
+	Binary   string `json:"binary"`   // "same as the running hub", "differs from the running hub", "missing" or "unknown"
+	HubUnit  string `json:"hubUnit"`  // "installed", "differs", "missing" or "unknown"
+	BoxUnit  string `json:"boxUnit"`  // "installed", "differs", "missing" or "unknown"
+	Resolver string `json:"resolver"` // "ok" or why boxes can't start
+}
+
+// Only a launch refusal matters here. A missing IPv4 nameserver can
+// leave the box without DNS, but the box still starts.
+func resolverStatus() string {
+	if _, err := launch.CheckResolver(); err != nil {
+		return "boxes can't start on this host: " + err.Error()
+	}
+	return "ok"
 }
 
 // readSetupStatus reads what setup installed under home and config, comparing the binary with exe,
@@ -53,10 +63,11 @@ func readSetupStatus(ctx context.Context, home, config string, exe []byte) setup
 		}
 	}
 	return setupStatus{
-		Linger:  linger,
-		Binary:  binary,
-		HubUnit: unitStatus(config+"/systemd/user/noclip.service", hubUnit),
-		BoxUnit: unitStatus(config+"/systemd/user/noclip-box@.service", []byte(launch.UnitTemplate)),
+		Linger:   linger,
+		Binary:   binary,
+		HubUnit:  unitStatus(config+"/systemd/user/noclip.service", hubUnit),
+		BoxUnit:  unitStatus(config+"/systemd/user/noclip-box@.service", []byte(launch.UnitTemplate)),
+		Resolver: resolverStatus(),
 	}
 }
 
