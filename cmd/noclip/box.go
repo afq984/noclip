@@ -7,11 +7,16 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 )
 
-// boxStage is the launcher's inner stage: `noclip box`'s namespace step
-// (launch.Private) runs `noclip box-launch N start ID`, N a descriptor for
-// the namespace it left. It is internal: run by hand, it refuses
-// (launch.Entered).
-const boxStage = "box-launch"
+// The launcher's internal stages. `noclip box start` execs pasta, which runs
+// the network stage, `noclip box-net PID UID GID NETNS PREFIXES box-launch
+// start ID` (launch.Network); its private step runs the inner stage,
+// `noclip box-launch M N start ID`, M and N descriptors for the mount
+// namespace the step left and the network namespace it kept. Run by hand,
+// each refuses (launch.Network, launch.Entered).
+const (
+	netStage = "box-net"
+	boxStage = "box-launch"
+)
 
 // boxConfig reads `noclip box start ID`. It uses only the environment's home
 // and XDG folders and the box's settings file, never the hub's state.

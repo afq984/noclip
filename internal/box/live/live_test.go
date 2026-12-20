@@ -31,8 +31,10 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -406,8 +408,26 @@ func TestUnit(t *testing.T) {
 	if got := readFile(t, cgroup+"/memory.max"); got != props["MemoryMax"] {
 		t.Errorf("memory.max = %s, want %s", got, props["MemoryMax"])
 	}
-	if exe, _ := os.Readlink("/proc/" + props["MainPID"] + "/exe"); exe != "/usr/bin/bwrap" {
-		t.Errorf("the unit's main process runs %s, want bubblewrap", exe)
+	// The main process is pasta, whose /proc entry the user may not read;
+	// its one child is bubblewrap. The control group holds pasta,
+	// bubblewrap's two processes, the box process and the agent.
+	procs := strings.Fields(readFile(t, cgroup+"/cgroup.procs"))
+	if len(procs) != 5 || !slices.Contains(procs, props["MainPID"]) {
+		t.Errorf("the control group holds %v, want five with the main process %s", procs, props["MainPID"])
+	}
+	var children []string
+	for _, pid := range procs {
+		if stat, err := os.ReadFile("/proc/" + pid + "/stat"); err == nil {
+			f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+			if len(f) > 1 && f[1] == props["MainPID"] {
+				children = append(children, pid)
+			}
+		}
+	}
+	if len(children) != 1 {
+		t.Errorf("the main process's children: %v, want bubblewrap alone", children)
+	} else if exe, _ := os.Readlink("/proc/" + children[0] + "/exe"); exe != "/usr/bin/bwrap" {
+		t.Errorf("the main process's child runs %s, want bubblewrap", exe)
 	}
 	agents := processes(os.Getuid(), "sleep\x00"+marker)
 	if len(agents) != 1 {
@@ -422,6 +442,8 @@ func TestUnit(t *testing.T) {
 	}
 	t.Logf("cgroup %s: pids.max %s, memory.max %s; agent %s oom_score_adj %s", props["ControlGroup"],
 		readFile(t, cgroup+"/pids.max"), readFile(t, cgroup+"/memory.max"), agent, readFile(t, "/proc/"+agent+"/oom_score_adj"))
+
+	checkNetwork(t, ctx, b)
 
 	// A box the launcher refuses: its message reaches the unit's journal.
 	badUnit := "noclip-box@" + bad + ".service"
@@ -461,6 +483,102 @@ func TestUnit(t *testing.T) {
 		t.Errorf("the home after the stop holds %q", got)
 	}
 	t.Logf("journal of %s:\n%s", unit, journal(unit, "Stopped noclip box "+id+"."))
+}
+
+// checkNetwork has a second agent try, from inside the box, each of this
+// computer's addresses on port 9, where nothing listens. The rules refuse
+// each (EHOSTUNREACH for IPv4, EACCES for IPv6), except the address pasta
+// copied into the box, which is the box's own and refuses the connection
+// itself; and an IPv6 address the box has no route to, which the kernel
+// refuses before the rules (ENETUNREACH). A loopback listener of the test's is the box's own loopback, and
+// sees nothing. A public address and the DNS forwarder, which leads to the
+// host's resolver, connect: this needs the internet.
+func checkNetwork(t *testing.T, ctx context.Context, b *client.Box) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var accepted atomic.Int64
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			c.Close()
+		}
+	}()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type target struct{ host, port string }
+	targets := []target{{"127.0.0.1", strconv.Itoa(l.Addr().(*net.TCPAddr).Port)}, {"1.1.1.1", "443"}, {"169.254.1.1", "53"}}
+	for _, a := range addrs {
+		if ip := a.(*net.IPNet).IP; !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+			targets = append(targets, target{ip.String(), "9"})
+		}
+	}
+	script := `ip -o addr show | while read -r _ _ _ a _; do echo "own ${a%/*}"; done
+while [ $# -gt 0 ]; do
+  if out=$( (exec 3<>"/dev/tcp/$1/$2") 2>&1 ); then echo "$1 $2 connected"; else echo "$1 $2 ${out##*: }"; fi
+  shift 2
+done`
+	args := []string{"/bin/bash", "-c", script, "bash"}
+	for _, tg := range targets {
+		args = append(args, tg.host, tg.port)
+	}
+	p, err := b.Start(ctx, 2, client.Command{Args: args}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []byte
+	for {
+		o, err := b.Read(ctx, p, "stdout", int64(len(out)), 0)
+		if err != nil {
+			t.Fatalf("the network agent's output: %q %v", out, err)
+		}
+		if out = append(out, o.Data...); o.EOF {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Logf("from inside the box:\n%s", out)
+	own := map[string]bool{}
+	got := map[string]string{}
+	for l := range strings.Lines(string(out)) {
+		f := strings.SplitN(strings.TrimSpace(l), " ", 3)
+		switch {
+		case len(f) == 2 && f[0] == "own":
+			own[f[1]] = true
+		case len(f) == 3:
+			got[f[0]+" "+f[1]] = f[2]
+		}
+	}
+	for _, tg := range targets {
+		want := "No route to host"
+		switch {
+		case tg.host == "127.0.0.1" || own[tg.host]:
+			want = "Connection refused"
+		case tg.port != "9":
+			want = "connected"
+		case strings.Contains(tg.host, ":"):
+			want = "Permission denied"
+		}
+		g := got[tg.host+" "+tg.port]
+		if want == "Permission denied" && g == "Network is unreachable" {
+			continue
+		}
+		if g != want {
+			t.Errorf("from inside the box, %s port %s: %q, want %q", tg.host, tg.port, g, want)
+		}
+	}
+	if n := accepted.Load(); n != 0 {
+		t.Errorf("the test's loopback listener accepted %d connections from the box", n)
+	}
 }
 
 // ssh runs script with bash in account's login session on this computer,
@@ -729,8 +847,9 @@ func logout(t *testing.T, account string, linger bool) {
 		}
 	}
 	// bubblewrap, its first process, the box process and the agent.
-	if got := members(); cgroup == "" || len(got) != 4 {
-		t.Fatalf("the box's control group %s holds %v, want four processes", cgroup, got)
+	// pasta, bubblewrap's two processes, the box process and the agent.
+	if got := members(); cgroup == "" || len(got) != 5 {
+		t.Fatalf("the box's control group %s holds %v, want five processes", cgroup, got)
 	}
 
 	// The session ends, and the account has no other login: with linger its
@@ -767,7 +886,7 @@ func logout(t *testing.T, account string, linger bool) {
 	if len(others) > 0 || linger && (err != nil || state != "State=lingering") || !linger && (err == nil || !strings.Contains(state, "not logged in")) {
 		t.Fatalf("%s is not logged out as the test needs", account)
 	}
-	if want := map[bool]int{true: 4, false: 0}[linger]; len(got) != want {
+	if want := map[bool]int{true: 5, false: 0}[linger]; len(got) != want {
 		t.Errorf("want %d processes in the box after logout", want)
 	}
 

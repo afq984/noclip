@@ -52,8 +52,9 @@ func (rb *realBox) client(t *testing.T, instance string) *client.Box {
 	return b
 }
 
-// stop stops the box as its unit's stop does: SIGTERM ends bubblewrap, and
-// with it every process in the box.
+// stop stops the box as its unit's stop would, signalling only the main
+// process: SIGTERM ends pasta, bubblewrap's parent, and with it bubblewrap
+// and every process in the box.
 func (rb *realBox) stop(t *testing.T) {
 	t.Helper()
 	rb.process.Signal(syscall.SIGTERM)
@@ -65,7 +66,8 @@ func (rb *realBox) stop(t *testing.T) {
 }
 
 // boxProcess finds the box process on the host: the process running the
-// box program below bubblewrap, which the launcher's process became.
+// box program below bubblewrap and pasta, which the launcher's process
+// became.
 func (rb *realBox) boxProcess(t *testing.T) int {
 	t.Helper()
 	var found []int

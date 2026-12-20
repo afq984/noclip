@@ -324,28 +324,63 @@ func privateCheckMain() {
 	os.Exit(0)
 }
 
-// Entered refuses an inner stage run without the namespace step: with no
-// descriptor, with one that isn't a mount namespace, and with the namespace
-// it is in now. It closes the descriptor.
+// Entered refuses an inner stage run without the private step. It needs two
+// descriptors: a mount namespace other than its own, and the network
+// namespace it is in. It closes both, whatever it decides.
 func TestEntered(t *testing.T) {
-	if _, err := Entered(nil); err == nil || !strings.Contains(err.Error(), "use noclip box start") {
-		t.Errorf("Entered with no arguments = %v", err)
+	// Namespaces other than the test's own, held by a process of the test's.
+	other := exec.Command(unshare, "--user", "--map-current-user", "--mount", "--net", "--", "/bin/sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := Entered([]string{"start", "b1"}); err == nil || !strings.Contains(err.Error(), "use noclip box start") {
-		t.Errorf("Entered without a descriptor = %v", err)
+	defer func() { other.Process.Kill(); other.Wait() }()
+	pid := strconv.Itoa(other.Process.Pid)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		a, _ := os.Readlink("/proc/" + pid + "/ns/net")
+		b, _ := os.Readlink("/proc/self/ns/net")
+		if a != b || time.Now().After(deadline) {
+			break
+		}
 	}
-	for path, want := range map[string]string{"/proc/self/ns/net": "is not a mount namespace", os.Args[0]: "is not a mount namespace",
-		"/proc/self/ns/mnt": "the mount namespace didn't change"} {
+	open := func(path string) string {
 		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Entered([]string{strconv.Itoa(fd), "start", "b1"}); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Entered with %s = %v, want %q", path, err, want)
+		return strconv.Itoa(fd)
+	}
+	for _, c := range []struct {
+		name     string
+		mnt, net string // what to open
+		want     string // in the error; "" for none
+	}{
+		{"both right", "/proc/" + pid + "/ns/mnt", "/proc/self/ns/net", ""},
+		{"the mount namespace unchanged", "/proc/self/ns/mnt", "/proc/self/ns/net", "/proc/self/ns/mnt isn't the namespace the step left it in"},
+		{"another network namespace", "/proc/" + pid + "/ns/mnt", "/proc/" + pid + "/ns/net", "/proc/self/ns/net isn't the namespace the step left it in"},
+		{"a network namespace first", "/proc/self/ns/net", "/proc/self/ns/net", "is not the namespace /proc/self/ns/mnt"},
+		{"a mount namespace second", "/proc/" + pid + "/ns/mnt", "/proc/self/ns/mnt", "is not the namespace /proc/self/ns/net"},
+		{"a file second", "/proc/" + pid + "/ns/mnt", os.Args[0], "is not the namespace /proc/self/ns/net"},
+	} {
+		fds := []string{open(c.mnt), open(c.net)}
+		rest, err := Entered(append(slices.Clone(fds), "start", "b1"))
+		switch {
+		case c.want == "" && (err != nil || !slices.Equal(rest, []string{"start", "b1"})):
+			t.Errorf("%s: Entered = %v, %v", c.name, rest, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "use noclip box start")):
+			t.Errorf("%s: Entered = %v, want %q", c.name, err, c.want)
 		}
-		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != unix.EBADF {
-			t.Errorf("Entered left %s open", path)
-			unix.Close(fd)
+		for _, fd := range fds {
+			n, _ := strconv.Atoi(fd)
+			if _, err := unix.FcntlInt(uintptr(n), unix.F_GETFD, 0); err != unix.EBADF {
+				t.Errorf("%s: Entered left descriptor %s open", c.name, fd)
+				unix.Close(n)
+			}
+		}
+	}
+	fd := open("/proc/self/ns/net")
+	for _, args := range [][]string{nil, {"start", "b1"}, {fd}, {fd, fd, "start", "b1"}} {
+		if _, err := Entered(args); err == nil || !strings.Contains(err.Error(), "use noclip box start") {
+			t.Errorf("Entered%q = %v", args, err)
 		}
 	}
 }
@@ -374,7 +409,7 @@ func TestPrivateMounts(t *testing.T) {
 			t.Errorf("in a namespace with %s mounts: %v %q, want %q", name, err, out, c.want)
 		}
 	}
-	if got := strings.Join(stage(), " "); got != "/usr/bin/unshare --user --map-current-user --mount --propagation private --" {
+	if got := strings.Join(stage(1035, 1036), " "); got != "/usr/bin/unshare --user --map-user=1035 --map-group=1036 --mount --propagation private --" {
 		t.Errorf("stage = %s", got)
 	}
 }

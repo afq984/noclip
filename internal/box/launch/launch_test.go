@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 		case "launch-step":
 			// As `noclip box`: the namespace step, then the inner stage
 			// os.Args[2] with its job.
-			fmt.Fprintln(os.Stderr, "launch:", Private(os.Args[2], os.Args[3:]...))
+			fmt.Fprintln(os.Stderr, "launch:", Private(os.Getuid(), os.Getgid(), os.Args[2], os.Args[3:]...))
 			os.Exit(1)
 		case "launch-mounts":
 			mountsMain(os.Args[2])
@@ -62,6 +62,14 @@ func TestMain(m *testing.M) {
 			retryMain(inner())
 		case "launch-boxfds":
 			boxFDsMain()
+		case "launch-start":
+			startMain(os.Args[2], os.Args[3:])
+		case "launch-net":
+			netMain(os.Args[2:])
+		case "launch-netinner":
+			netInnerMain(os.Args[2:])
+		case "launch-nethooked":
+			netHookedMain(os.Args[2:])
 		}
 	}
 	os.Exit(m.Run())

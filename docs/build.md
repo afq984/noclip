@@ -11,7 +11,10 @@ The default test suite also needs `/usr/bin/bwrap` (bubblewrap), `/usr/bin/strac
 and unprivileged user, mount, PID and network namespaces for the real-agent test.
 The box escape tests (`//internal/box/escape`) also start bubblewrap, and the box
 unit's test runs `systemd-analyze`. The box launcher runs util-linux `/usr/bin/unshare`,
-and the box tests also run `/usr/bin/setpriv`.
+`/usr/bin/pasta` (passt) and `/usr/bin/nft` (nftables), which need `/dev/net/tun` and
+nftables in the kernel. The box tests also run `/usr/bin/setpriv`, `/usr/bin/ip` and
+`/usr/bin/nsenter`, and start boxes in unprivileged network namespaces of their own,
+where they create dummy and veth interfaces.
 The box network rules' test (`//internal/box/netrules`) runs iproute2's `/usr/bin/ip`,
 `/usr/bin/nft` (nftables) and `/usr/bin/nsenter` in unprivileged user and network
 namespaces, where it creates dummy and veth interfaces.

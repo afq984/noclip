@@ -14,8 +14,8 @@ What the box decisions ask of it:
 - **Keep agents running while the hub restarts,** and let the hub catch up on their output.
 - **Run Files, Changes and the terminal inside the box.**
 - **Create, start, stop and delete boxes from the app,** with no root.
-- **Box processes run as the user's own Unix ID.** Until a box has a network of its own, it shares the computer's
-  network; its own network, reaching only the public internet, is next in line.
+- **Box processes run as the user's own Unix ID,** in a network of the box's own that reaches only public internet
+  addresses (Network).
 - **Give a new box its harnesses' logins, for now by copying each enabled harness's login file** and nothing else
   (`internal/box/creds`).
 - **Pass the escape tests.**
@@ -24,7 +24,8 @@ What the box decisions ask of it:
 
 The default implementation uses user namespaces on the hub's computer, so the app can make a box without root. Box
 processes run as the user's own Unix ID, with their own mount and PID namespaces: a home of their own, the system and
-the user's installed harnesses read-only, and a fresh `/proc`. One noclip process per running box, outside the hub,
+the user's installed harnesses read-only, and a fresh `/proc`. Each box has a network namespace of its own, through
+pasta, with rules that let it reach only public internet addresses. One noclip process per running box, outside the hub,
 starts everything in the box and carries the agents' input and output, keeping output so the hub catches up after a
 restart. The hub reaches it over a private socket per box. A box runs until the user stops it; stopping it ends its
 processes and keeps its home. Setup turns on systemd's linger for the user's account, so boxes keep running after the
@@ -40,13 +41,16 @@ hub (systemd user unit noclip.service)
   |  connects to  $XDG_RUNTIME_DIR/noclip/boxes/<id>/box.sock   (one per box, never mounted in a box)
   v
 noclip-box@<id>.service  (systemd user unit, one per running box)
-  launcher: creates box.sock, then execs bwrap with the socket as an inherited descriptor
-  bwrap: user, mount, PID, IPC and UTS namespaces; drops all capabilities; its own first process reaps
-    noclip-box   (the box process: small and steady; the box's only long-lived noclip code)
-      |-- agents (harness processes), each with stdin/stdout/stderr pipes
-      |-- terminals (PTYs)
-      |-- short-lived commands for Files, Changes and session discovery
-      '-- /run/noclip/agent.sock, for the box's messaging command
+  launcher: reads the host's addresses, then execs pasta
+  pasta: the unit's main process; the box's user and network namespaces, and its only way out
+    launcher's network stage: loads the box's rules, then takes the private step
+    launcher's inner stage: creates box.sock, then execs bwrap with the socket as an inherited descriptor
+    bwrap: user, mount, PID, IPC and UTS namespaces; drops all capabilities; its own first process reaps
+      noclip-box   (the box process: small and steady; the box's only long-lived noclip code)
+        |-- agents (harness processes), each with stdin/stdout/stderr pipes
+        |-- terminals (PTYs)
+        |-- short-lived commands for Files, Changes and session discovery
+        '-- /run/noclip/agent.sock, for the box's messaging command
 ```
 
 - **The hub** holds noclip's records, speaks each harness's interface, and routes agent messages, one router per box.
@@ -148,16 +152,19 @@ and checks again. Only a successful `Linger=yes` confirms it. Otherwise setup wa
 
 The unit runs `noclip box start <id>` outside the box (`internal/box/launch`). It:
 
-1. Enters a user and mount namespace of its own, with every mount private, before it reads its settings or opens
-   anything to mount: it re-executes itself through `unshare --user --map-current-user --mount --propagation private`,
-   without `--fork`, as its inner stage (`noclip box-launch <descriptor> start <id>`, internal). It keeps its process,
-   so the unit's main process still ends as bwrap. `noclip box start` takes this step every time; nothing it inherits
-   can skip it. The descriptor is the mount namespace the launcher started in: before it reads its settings, the inner
-   stage refuses to go on unless that is a mount namespace and not the one it is in now, so the inner stage run by
-   hand stops there. Every step below, then bwrap, runs inside the namespace, and before it opens anything to mount,
+1. Gives the box a network of its own, then enters a user and mount namespace of its own, with every mount private,
+   before it reads its settings or opens anything to mount. `noclip box start` reads the host's addresses and execs
+   pasta, which runs the launcher's network stage (`noclip box-net …`, internal) in the box's new user and network
+   namespaces. That stage loads the box's rules, then takes the private step: it re-executes the launcher through
+   `unshare --user --map-user=<uid> --map-group=<gid> --mount --propagation private`, without `--fork`, as its inner
+   stage (`noclip box-launch <mount descriptor> <network descriptor> start <id>`, internal). Each keeps its process,
+   so the unit's main process is pasta, with bwrap below it (A network of its own per box). `noclip box start` takes
+   these steps every time; nothing it inherits can skip them. The descriptors are the mount and network namespaces the
+   private step started in: before it reads its settings, the inner stage refuses to go on unless the first is a
+   mount namespace other than its own and the second is the network namespace it is in, so the inner stage run by
+   hand stops there. Every step below, then bwrap, runs inside the namespaces, and before it opens anything to mount,
    the inner stage also refuses to go on if any mount there still receives mounts from elsewhere (`shared:` or
-   `master:` in its `/proc/self/mountinfo`). If the step fails, the box doesn't start. A network namespace for the
-   box would join at this step.
+   `master:` in its `/proc/self/mountinfo`). If a step fails, the box doesn't start.
 2. Reads the box's settings from `$XDG_CONFIG_HOME/noclip/boxes/<id>.json`: the program's versioned name, the
    harnesses by name, the picked folders (not yet implemented, so the list must be empty), and the hub's effective state
    folder and other protected paths, including non-default ones. The hub writes the file atomically (folder 0700,
@@ -201,10 +208,10 @@ exec 7>file; bwrap --ro-bind / / --unshare-user --unshare-pid --new-session --di
 | `--unshare-uts` | Its own host name. |
 | `--unshare-cgroup-try` | A box doesn't see the cgroup tree. |
 | `--new-session` | No controlling terminal, so `TIOCSTI` can't push keystrokes into a terminal outside. |
-| `--die-with-parent` | If the launcher dies, the box goes with it, and no orphaned namespace is left. It also ends the box when the box process exits (see The box process). |
+| `--die-with-parent` | If pasta, bwrap's parent, dies, the box goes with it, and no orphaned namespace is left. It also ends the box when the box process exits (see The box process). |
 | No `--as-pid-1` | bwrap's own first process reaps orphans. As the first process, noclip's code would have to reap every orphan and install handlers to be stoppable (`pid_namespaces(7)`). |
 | `--dev /dev`, `--tmpfs /tmp`, `--tmpfs /dev/shm` | Private device nodes and temporary files. |
-| No `--unshare-net` | The box shares the computer's network (Network). |
+| No `--unshare-net` | The box keeps the network namespace pasta made, which holds its rules (Network). |
 
 Not set on purpose: anything that blocks creating user namespaces inside the box. Harness sandboxes (Codex's, Claude
 Code's) use them, and so does noclip's own gate when agents develop noclip in a box.
@@ -325,7 +332,8 @@ Terminals, resizing and `/run/noclip/agent.sock` belong to a later protocol vers
 ## The hub's connection to a box
 
 - **Direction.** The hub connects to `box.sock`. Nothing in a box can reach the hub's sockets, which are never
-  mounted in a box. A box can reach the hub's web front end over the shared network, which refuses it (Network).
+  mounted in a box. The hub's web front end is on the host's tailnet address, which a box's rules refuse; were it
+  reached, it would refuse a box too (Network).
 - **Identity.** The socket path says which box is speaking. Under the user's own ID, the peer's credentials can't tell
   boxes apart, so the hub never reads a box ID from a message.
 
@@ -456,9 +464,10 @@ the box still ran its agent, under the same instance.
 
 ## Network
 
-### Shared network
+### What a shared network would expose
 
-A box keeps its own files and processes, and shares everything addressed by the network:
+On the computer's own network, a box would keep its own files and processes, and share everything addressed by the
+network:
 
 - **Other boxes' servers.** These include harnesses' own local servers. **Measured:** running Claude Code, Codex and
   Antigravity processes each hold `127.0.0.1` ports on this computer, among about twenty loopback listeners
@@ -468,7 +477,7 @@ A box keeps its own files and processes, and shares everything addressed by the 
   **Measured:** this computer has one abstract socket, a datagram socket not owned by the user (`ss -xl`).
 - **The tailnet, as the user's computer,** and **the LAN.**
 
-What this design does about it:
+Besides each box's own network, noclip keeps its own endpoints off the network:
 
 - **The hub listens only on its Unix socket.** The hub's default is `127.0.0.1:8787` (`cmd/noclip/main.go`,
   `defaults`), which a box could reach.
@@ -477,11 +486,13 @@ What this design does about it:
   requests from its own machine, so the hub answers 403 (`docs/build.md`, "Deploy behind tailscale serve"). Pairing
   still holds.
 
-### A network of its own per box, reaching only the public internet (next in line)
+### A network of its own per box, reaching only the public internet
 
-**The policy:** by default a box reaches the public internet and nothing else: not the host's services, the LAN, the
-tailnet or other boxes. If the network can't be set up, the box doesn't start. A per-box choice (offline, extra
-destinations) comes later.
+**The policy:** by default a box reaches only public internet addresses. It never reaches the host's own addresses as
+they were when the box started, private or special-purpose ranges (the tailnet's, and most LANs'), or other boxes. A
+network with public addresses that the host joins after the box starts, or reaches through a router or a VPN, isn't
+told apart from the internet (The owner's answers). If the network can't be set up, the box doesn't start. A per-box
+choice (offline, extra destinations) comes later.
 
 Each box gets its own loopback, ports and abstract sockets, so other boxes' servers and the host's loopback services
 are out of reach without relying on what harnesses or host services do. Outbound access goes through pasta, which
@@ -526,10 +537,12 @@ none -u none` for inbound) are required, and an escape test must assert it.
     Agents, in a nested user namespace without capabilities, then can't change them. The design below gives the
     full rules and where they are set.
 
-### The design: a network of its own per box (not yet built)
+### How a box gets its own network
 
-> The design for the policy above. Nothing in it is built. Two questions in it are the owner's: the resolver the
-> box's DNS goes to, and whether rules fixed at a box's start are enough (The owner's two questions). **Measured**
+> Built: the host's addresses and the rules (`internal/box/netrules`), and pasta with the stages
+> (`internal/box/launch`, `network.go`). Not yet built: DNS inside a box, the generated resolver file and resolved's
+> socket no longer mounted (DNS); until then, programs in a box that read `/etc/resolv.conf` fail. The owner answered
+> both questions the design raised (The owner's answers). **Measured**
 > results come from short probes run as the user on the hub's computer, with pasta 2026_12_04, nftables 1.1.7,
 > util-linux 2.42.4, bubblewrap 0.13.1 and Linux 7.3.8. In the commands:
 >
@@ -562,7 +575,7 @@ the box if pasta ends.
 |---|---|
 | The rules in a box's network namespace | Any process with `CAP_NET_ADMIN` in the user namespace pasta made, which owns the network namespace: the network stage, until it execs; root; and every process the user runs outside boxes, since the user owns that namespace (**measured**: from the host, `nsenter -t <the stage's PID> -U -n --preserve-credentials -- nft list tables` listed `table inet noclip`; listing needs the same capability). **Not a box:** `nft flush ruleset` got `EPERM` in the private step's namespace, inside bubblewrap, and as root in a user namespace the box made (**measured**: `$PASTA -- sh -c 'nft -f $RULES; exec $STEP -- bwrap … sh -c "nft flush ruleset; unshare --user --map-root-user nft flush ruleset"'`). |
 | pasta's flags and the forwarder's address | Compiled into the launcher's outer stage. |
-| The forwarder's target | A parameter of the launcher: the host's resolver, or one address (The owner's two questions). |
+| The forwarder's target | A parameter of the launcher: the host's resolver, by default and the owner's answer, or one address. |
 | The host's prefixes in the rules | Read by the outer stage from the host's interfaces when the box starts. Root, network managers, DHCP, and VPN and tailnet daemons set them. |
 | The box's resolver file | The launcher generates it and mounts it read-only. A box can mount over it in a namespace of its own, which changes only its own lookups. |
 | What pasta does with a packet | pasta, running as the user in the host's namespaces. It reads every packet the box sends and opens host sockets for it, so its parser is part of the boundary, as bubblewrap is. |
@@ -578,8 +591,9 @@ the box if pasta ends.
 - **The host's services on its other addresses,** the tailnet address and any public alias on the host's loopback
   included: the rules reject every prefix of every host interface, and the ranges below. The address pasta copies into
   the box (here the LAN address) is the box's own inside it, and the box's loopback stays its own.
-- **The LAN:** the special-purpose ranges, and the host's on-link prefixes. A LAN addressed from public ranges, as an
-  IPv6 home network is, is caught only by the prefixes.
+- **The LAN:** the special-purpose ranges, and the host's on-link prefixes as they were at the box's start. A LAN
+  addressed from public ranges, as an IPv6 home network is, is caught only by the prefixes; one behind a router or a
+  VPN, or joined after the start, isn't (The owner's answers).
 - **The tailnet:** `100.64.0.0/10`, and `fd7a:115c:a1e0::/48`, which lies outside `2000::/3`.
 - **Other boxes:** each has its own network namespace, with no route to another's. `-t none -u none` forward nothing
   inbound, so a box's listener never appears on the host. **Measured:** with `-t auto`, a listener on `0.0.0.0:47301`
@@ -587,8 +601,9 @@ the box if pasta ends.
   such listener and the host got `ECONNREFUSED`.
 - **Abstract sockets** belong to a network namespace. **Measured:** with a host listener on an abstract name, the host
   connected and `$PASTA -- python3 abs.py` got `ECONNREFUSED`; `ss -xl` inside listed no abstract sockets.
-- **DNS:** the box's queries go only to pasta's forwarder, on port 53; resolved's socket isn't mounted. What the
-  forwarder's target can tell a box depends on the owner's choice of resolver (DNS).
+- **DNS:** the box's queries go only to pasta's forwarder, on port 53; resolved's socket isn't mounted. The forwarder
+  leads to the host's resolver, which can tell a box the names it knows. The rules refuse those names' private,
+  special-purpose and host addresses, but not a public address behind a router or a VPN (The owner's answers).
 
 **Where it can go wrong.**
 
@@ -619,7 +634,7 @@ the box if pasta ends.
    So a box never runs on without its network.
 3. **DNS.** pasta's forwarder sends queries to its target from the host, past the box's rules. So the box's resolver
    file names only the forwarder, port 53 goes only to it, resolved's socket folder isn't mounted, and the target is
-   one of the owner's two choices (DNS).
+   the host's resolver, the one service on the host a box can use (DNS).
 4. **IPv6.** pasta copies IPv6 from whichever interface it picks.
    - Here, with no IPv6 default route, it gave the box the host's tailnet address `fd7a:115c:a1e0::9/128`
      (**measured**: `pasta -d --config-net … -- true` said "Multiple interfaces with IPv6 routes, picked first", and
@@ -643,8 +658,8 @@ the box if pasta ends.
      --user --map-current-user --keep-caps --net`, pasta ran its command with `169.254.2.1/16` on `tap0`). The box
      starts offline.
 6. **The host's network changing after a box starts.** The rules hold the host's prefixes from the box's start, and
-   interface addresses can't name every private destination even then. Whether that is enough is the owner's second
-   question.
+   interface addresses can't name every private destination even then. The owner accepted both gaps (The owner's
+   answers).
 7. **A stage skipped.** `noclip box start` always execs pasta with the fixed flags; nothing it inherits skips that.
    The stages check each other:
    - The outer stage passes its process ID (which pasta keeps), its user and group IDs, and its network namespace's
@@ -862,7 +877,7 @@ table inet noclip {
 - **The box's resolver is `169.254.1.1`,** a link-local address that pasta's `--dns-forward` answers (podman uses
   the same address for pasta, **guess**). pasta sends the queries, from the host, to its target.
 - **The target is a parameter of the launcher:** the host's resolver, by leaving out `--dns-host`, or one address. The
-  owner chooses the default (The owner's two questions). **Measured** (`$PASTA` with `--dns-forward 169.254.1.1` and
+  default is the host's resolver (The owner's answers). **Measured** (`$PASTA` with `--dns-forward 169.254.1.1` and
   each target, then `dig @169.254.1.1` inside):
 
   | Target | `thehost.example.ts.net` | `thehost` | `_gateway` | `-x 10.20.30.20` | `-x 100.64.0.9` | `example.com` |
@@ -895,48 +910,26 @@ table inet noclip {
 - **IPv4 only, until proven.** An IPv6 forwarder and an IPv6 target need their own tests. Until then, on a host with
   no IPv4, the launcher says in the box's journal that the box has no DNS.
 
-#### The owner's two questions
+#### The owner's answers
 
-**The resolver.** The launcher keeps it a parameter either way.
-- **(a) The host's resolver,** pasta's default target: the first nameserver in the host's `/etc/resolv.conf`,
-  following its changes (here resolved, on `127.0.0.53`).
-  - It adds no outside party, and keeps the user's own DNS: split DNS and filtering.
-  - A box can learn the names the host's resolver answers, such as LAN and tailnet names (measured above), but not
-    reach those hosts, whose addresses the rules refuse.
-  - It is the one path from a box to a host service: DNS, on port 53, through pasta.
-  - The owner would add a Not promised line: "names the host's resolver answers, such as LAN and tailnet names".
-- **(b) One public resolver,** such as Quad9 at `9.9.9.9`:
-  - no private name comes from the host's resolver (measured above), and DNS never falls back to it;
-  - it adds an outside party that sees every name a box looks up, which touches "No extra trust";
-  - it bypasses the user's split DNS and filtering, and a query can still carry a private name to it, even when the
-    answer is negative.
-- **Either way, a per-box setting can come later,** with (a) or (b) as the default.
+**The resolver: the host's.** A box's DNS goes to the host's resolver, pasta's default target: the first nameserver in
+the host's `/etc/resolv.conf`, following its changes (here resolved, on `127.0.0.53`). The launcher keeps the resolver a
+parameter, defaulting to the host's.
+- **Why:** it adds no outside party, and keeps the user's own DNS, split DNS and filtering included.
+- **The cost:** a box can learn the names the host's resolver answers, such as LAN and tailnet names (measured above).
+  It reaches none of those hosts at private or special-purpose addresses or at the host's own, which the rules
+  refuse; a host at a public address behind a router or a VPN it can reach, as the second Not promised line below
+  says. That goes under Not promised too: "names the host's resolver answers, such as LAN and tailnet names".
 
-**Rules fixed at a box's start.**
-- **(a) Record the prefixes at start, and prompt a restart on change.**
-  - The fixed private and special-purpose ranges always hold.
-  - Host prefixes in public ranges that appear after a box starts, such as after roaming or a new VPN, go uncovered
-    until the box restarts. Routed private destinations with public addresses can be missing from the start, as (b)
-    explains.
-  - The hub records the host's prefixes at each box start, and shows "restart this box to refresh its network rules"
-    when they change.
-  - The network promise is worded to match.
-- **(b) Enforce where traffic leaves, or block when uncertain.**
-  - Interface addresses can't identify a publicly numbered LAN segment behind a router, or a VPN's public routes,
-    even at a box's start.
-  - After a change, pasta opens sockets by the host's current routes while the box keeps its old exclusions. A restart
-    prompt leaves a window, for example while roaming with the hub stopped.
-  - So the boundary would be enforced where traffic leaves the host, forwarded DNS included, or traffic blocked
-    whenever its destination can't be classified.
-  - If no rootless mechanism can tell these cases apart, the owner gets the exact narrower address policy and its
-    consequences, to word the promise.
-  - What this could take (**guess**): a process per box, outside it, that follows the host's address and route changes
-    over netlink and updates or closes the box's rules. The user's own processes can change them (measured, Who can
-    write what). That shortens the window but doesn't remove it. No rootless way is known here to tell a publicly
-    numbered segment behind the default gateway from the internet.
-  - Its tests: a routed sibling subnet from boot; addresses and routes changed during setup, and after the box is
-    ready, with the hub stopped; new and continuing traffic; reachable controls, and no delivery to a protected
-    listener.
+**Rules fixed at a box's start: accepted,** with no restart notice. The promise: a box reaches only public internet
+addresses, never the host's own addresses as they were when the box started.
+- **Why:** the fixed private and special-purpose ranges always hold. What interface addresses can't show can't be
+  enforced rootlessly where traffic leaves, either.
+- **Not promised:**
+  - a public-addressed network the host joins after the box starts, such as after roaming or a new VPN; restarting the
+    box fixes it;
+  - a public-addressed network reached through a router or a VPN, which interface addresses never show; a restart
+    doesn't fix it.
 
 #### Escape tests
 
@@ -1035,11 +1028,10 @@ Tests, by the same rule: about 520 lines on the happy path, so about 1,560:
    parameter, and the live tests. This enables the whole path. About 130 lines happy, 390 at three times.
    - Until part 3 lands, programs that read the resolver file in a box fail, and NSS still reaches the host's resolver
      through its socket. Boxes aren't in real use until the network promise holds.
-3. **DNS:** the generated resolver file and the resolved socket's removal, with their tests. About 50 lines happy,
-   150 at three times.
+3. **DNS:** the generated resolver file and the resolved socket's removal, with their tests, the host's resolver as
+   the default. About 50 lines happy, 150 at three times.
 
-The owner's answers add to these: a default for the resolver (one line), and the policy for host network changes
-(sized once chosen). The network promise waits for all of it.
+The network promise waits for all three.
 
 ## Security walk-through
 
@@ -1060,8 +1052,8 @@ These are the points that came out of working the design through. Each needs an 
    name these two sockets.
 7. **Kernel keyring.** **Measured:** a new user namespace gets its own user keyring (a different key ID from the
    host's). A box doesn't share the user's keys.
-8. **Shared network.** See Network. Until the network namespace lands, a same-user service on an abstract socket or a
-   loopback port is the weak point; on this computer there is none on an abstract socket.
+8. **The network.** Each box has a network namespace of its own, so a same-user service on an abstract socket or a
+   loopback port is out of its reach, and rules loaded before it starts keep it to the public internet (Network).
 9. **pasta's defaults** map the host's loopback into the namespace, and no pasta flag keeps a box off the host's
    other addresses. Pass the flags, add rules for the host's own addresses, and test both.
 10. **Resource limits.** Per box, in its unit, since the box shares the user's own process limit. Pipe sizes stay
@@ -1116,10 +1108,17 @@ box must first show the mounts it was given. The probes:
 - **Descriptors:** the box process's child starts with only its three pipes, and no process in the box holds a host
   folder, file or terminal; the box process's own journals, opened through the box's journal mount, are its only
   files.
-- **Once each box has its own network:** the probes in the network design's Escape tests: the host's loopback,
-  through `127.0.0.1` and the gateway; the host's own addresses, its tailnet address and loopback aliases included;
-  the LAN; neighbour discovery; another box's listener; the host's abstract sockets; DNS through the forwarder and to
-  anything else; the rules and the stages' checks; and pasta's end, during setup and after it.
+- **The network** (`TestNetwork`): from inside a box started through the launcher, in a stand-in host with a LAN
+  peer, the host's loopback, its own addresses (its loopback aliases included) and abstract sockets; the LAN; another
+  box's loopback, address copy and abstract socket; DNS to anything but the forwarder; and the rules, flushed from
+  the box and from a user namespace of its own. Each denial has its control: the stand-in reaches its listeners and
+  the peer, and the other box its own. The public peer and the forwarder answer, and the peer receives no neighbour
+  solicitation until the stand-in solicits it itself.
+- **The host's loopback through the gateway** (`TestGatewayLoopback`): in a stand-in whose gateway is a public
+  address outside its prefixes, the box's connection to the gateway never reaches the stand-in's loopback listener,
+  while pasta with the gateway mapped to the host, as by default, does.
+- The stages' checks, the network stage run without the private step, a ruleset nft leaves unread, and pasta killed
+  while nft loads, during setup and after the handshake, each followed by a retry, are in `internal/box/launch`.
 
 ## What is measured and what isn't
 
@@ -1145,16 +1144,17 @@ box must first show the mounts it was given. The probes:
 - The unit template, in the user's own service manager: its limits, journal output and stop.
 - Logout with a box unit: the box ends without linger and keeps running with it.
 - Host mounts made after a box starts don't reach it; without the launcher's private namespace they did.
-- In probes, not yet with the launcher: pasta outside, a stage that loads nft rules, the private step and bubblewrap
-  inside. Nothing below the stage can change the rules, and bubblewrap's `--die-with-parent` ends the box when pasta
-  ends.
+- With the launcher: pasta outside, the network stage that loads the rules, the private step and bubblewrap inside.
+  Nothing in the box can change the rules, and the box ends when pasta does, during setup or after it (What is tested
+  where). Under the real unit, pasta as the main process keeps the stop clean, and logout behaves as before: the box
+  ends without linger and keeps running with it (`TestUnit`, `TestLogout`).
 - In those probes: the rules keep a box off the host's other addresses, the LAN and the tailnet, in a stand-in host
   for IPv4 and IPv6; abstract sockets stay out; a forwarder to a public resolver keeps local and tailnet names out,
   where the host's resolver and the LAN's answer them; neighbour discovery must be accepted before the prefix rejects.
 
 **Guessed:**
 - what `/etc` needs;
-- the network design under a real unit: the stop, logout, and pasta's memory;
+- pasta's memory per box;
 - whether nft can load its kernel modules from a user namespace on a fresh boot;
 - how well the default journal limit fits typical workloads.
 
@@ -1170,6 +1170,9 @@ the hub.
 | The protocol on the box's side: starts and their IDs, input outcomes, journals and backpressure, signals, forgetting, a hub killed mid-frame, a version mismatch | `cmd/noclip-box`, against the box process outside a box |
 | The protocol on the hub's side: the handshake and instance check, reads from offsets, lost write and start replies settled by query, one connection per child | `internal/box/client`, against the box process outside a box |
 | The launcher's checks: settings, sources, protected paths, mounts beneath a source | `internal/box/launch` |
+| The host's addresses, read whole or refused, and the ruleset, loaded by nft in a stand-in host with a LAN peer: each probe's verdict, neighbour discovery first | `internal/box/netrules` (`TestReadDump`, `TestRefused`, `TestStandIn`) |
+| pasta's command and its resolver, IPv4 only; the network stage's checks (its parent, both maps, its network namespace), nft failing, missing or leaving the ruleset unread, the inner stage without the private step; the whole chain with the real pasta, the host's addresses read before it; pasta killed while nft loads, during setup and after the handshake, each with a retry; bubblewrap starting with the parent-death signal armed | `internal/box/launch` (`TestStartArgs`, `TestStartRefuses`, `TestNetworkStage`, `TestNetworkChain`, `TestPastaKilled`, `TestRearmed`) |
+| From inside a box: the host, the LAN, another box, DNS and the rules, each denial with its control; neighbour discovery stays in the box; the host's loopback through a public gateway, with pasta's mapping as the control | `internal/box/escape` (`TestNetwork`, `TestGatewayLoopback`) |
 | The unit's command, with its specifiers filled in | `cmd/noclip` (`TestBoxStartUnit`) |
 | The escape tests, each with a positive control outside the box | `internal/box/escape` (`TestEscape`, `TestOutputs`) |
 | The hub restarts while an agent writes and while it waits for an answer; each new hub resumes from the consumed offset it recorded, and the agent's output arrives whole and in order from one process, with its answer delivered once | `internal/box/escape` (`TestHubRestart`) |
@@ -1177,7 +1180,7 @@ the hub.
 | A full journal pauses the child, and every byte arrives once the hub confirms | `internal/box/escape` (`TestFullJournal`) |
 | Killing the box process ends every process in the box, one that left its group and session included | `internal/box/escape` (`TestKillBoxProcess`) |
 | Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
-| The unit in the user's own service manager: the handshake, its limits on the unit and its control group, journal output, and stop | `internal/box/live` (`TestUnit`), live |
+| The unit in the user's own service manager: the handshake, pasta as its main process with bubblewrap below, its limits on the unit and its control group, journal output, the network from inside the box, and stop | `internal/box/live` (`TestUnit`), live |
 | Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
 | Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped, and the inner stage run by hand refuses | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`, `TestBoxLaunchByHand`) |
 | The handoff: the box process gets null, the journal, null and its own listening socket on 0 to 3, with descriptor 3 free or taken and standard descriptors closed on entry | `internal/box/launch` (`TestHandoff`) |
@@ -1236,10 +1239,7 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
-- **The network design's two questions for the owner** (The design: a network of its own per box):
-  - **the resolver a box's DNS goes to:** the host's resolver, or one public resolver;
-  - **rules fixed at a box's start:** record the host's prefixes and prompt a restart on change, or enforce where
-    traffic leaves and block when uncertain.
+- **DNS inside a box** (part 3): the generated resolver file and resolved's socket no longer mounted.
 - **DNS on a host with no IPv4:** an IPv6 forwarder and target, untested.
 - **Per-box settings** (credentials, network, CPU, memory, GPU access) come later. Until then every box gets the same
   defaults.

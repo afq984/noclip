@@ -14,32 +14,45 @@ import (
 // unshare is util-linux's unshare(1).
 const unshare = "/usr/bin/unshare"
 
-// Private takes the namespace step: it re-executes the launcher's own
-// program through unshare(1) as `inner N args...`, in a user and mount
-// namespace of its own with every mount private, and returns only on
-// failure. N is a descriptor for the mount namespace the launcher started
-// in, which the inner stage hands to Entered before it reads its settings.
-// The inner stage ends in Exec, which checks that every mount is private.
-// The step comes before the launcher reads its settings or opens anything to
-// mount, so mounts the host makes later never reach the box.
+// Private takes the private step: it re-executes the launcher's own program
+// through unshare(1) as `inner M N args...`, in a user and mount namespace of
+// its own with every mount private, mapping the user's IDs, uid and gid, to
+// themselves, and returns only on failure. M and N are descriptors for the
+// mount and network namespaces the step started in, which the inner stage
+// hands to Entered before it reads its settings. The inner stage ends in
+// Exec, which checks that every mount is private. The step comes before the
+// launcher reads its settings or opens anything to mount, so mounts the host
+// makes later never reach the box.
 //
 // Private takes the step every time it is called: nothing inherited, such
 // as an environment variable, can skip it. unshare runs without --fork, so
-// the launcher keeps its process: under the box's unit, the main process
-// still ends as bubblewrap.
-func Private(inner string, args ...string) error {
+// the launcher keeps its process.
+func Private(uid, gid int, inner string, args ...string) error {
+	return private(uid, gid, inner, args, false)
+}
+
+// private is Private; for a test, skip execs the inner stage without the
+// step, as a launcher that left the step out would.
+func private(uid, gid int, inner string, args []string, skip bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	// Not close-on-exec: it passes through unshare.
-	ns, err := unix.Open("/proc/self/ns/mnt", unix.O_RDONLY, 0)
-	if err != nil {
-		return err
+	// Not close-on-exec: they pass through unshare.
+	var fds []string
+	for _, ns := range []string{"/proc/self/ns/mnt", "/proc/self/ns/net"} {
+		fd, err := unix.Open(ns, unix.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		fds = append(fds, strconv.Itoa(fd))
 	}
-	argv := slices.Concat(stage(), []string{exe, inner, strconv.Itoa(ns)}, args)
+	argv := slices.Concat(stage(uid, gid), []string{exe, inner}, fds, args)
+	if skip {
+		argv = argv[len(stage(uid, gid)):]
+	}
 	err = unix.Exec(argv[0], argv, os.Environ())
-	unix.Close(ns)
 	return fmt.Errorf("the namespace step: %s: %w", argv[0], err)
 }
 
@@ -47,44 +60,57 @@ func Private(inner string, args ...string) error {
 const nsGetNSType = 0xb703
 
 // Entered is the inner stage's first step, given the stage's arguments. It
-// refuses to go on unless the first names a descriptor, as Private passes
-// it, for a mount namespace other than the one the launcher is in now; it
-// closes the descriptor and returns the other arguments. The inner stage run
-// by hand, without the step, stops here: on a host whose mounts are already
-// private, Exec's check alone would let it share the host's mounts. A caller
-// who forges the descriptor controls the launcher anyway.
+// refuses to go on unless the first two name descriptors, as Private passes
+// them: one for a mount namespace other than the one the launcher is in now,
+// and one for the very network namespace it is in, which under the network
+// stage holds the box's rules. It closes both and returns the other
+// arguments. The inner stage run by hand, without the step, stops here: on a
+// host whose mounts are already private, Exec's check alone would let it
+// share the host's mounts. A caller who forges the descriptors controls the
+// launcher anyway.
 func Entered(args []string) ([]string, error) {
 	refused := errors.New("the launcher's inner stage runs only after its namespace step: use noclip box start")
-	if len(args) == 0 {
+	if len(args) < 2 {
 		return nil, refused
 	}
-	fd, err := strconv.Atoi(args[0])
-	if err != nil || fd <= 2 {
-		return nil, refused
+	var fds [2]int
+	for i := range fds {
+		fd, err := strconv.Atoi(args[i])
+		if err != nil || fd <= 2 || slices.Contains(fds[:i], fd) {
+			return nil, refused
+		}
+		fds[i] = fd
+		defer unix.Close(fd)
 	}
-	defer unix.Close(fd)
-	if kind, err := unix.IoctlRetInt(fd, nsGetNSType); err != nil || kind != unix.CLONE_NEWNS {
-		return nil, fmt.Errorf("descriptor %d is not a mount namespace: %w", fd, refused)
+	for i, ns := range []struct {
+		kind int
+		path string
+		same bool // the namespace must be the descriptor's, rather than another
+	}{{unix.CLONE_NEWNS, "/proc/self/ns/mnt", false}, {unix.CLONE_NEWNET, "/proc/self/ns/net", true}} {
+		if kind, err := unix.IoctlRetInt(fds[i], nsGetNSType); err != nil || kind != ns.kind {
+			return nil, fmt.Errorf("descriptor %d is not the namespace %s: %w", fds[i], ns.path, refused)
+		}
+		var given, now unix.Stat_t
+		if err := unix.Fstat(fds[i], &given); err != nil {
+			return nil, err
+		}
+		if err := unix.Stat(ns.path, &now); err != nil {
+			return nil, err
+		}
+		if same := given.Dev == now.Dev && given.Ino == now.Ino; same != ns.same {
+			return nil, fmt.Errorf("%s isn't the namespace the step left it in: %w", ns.path, refused)
+		}
 	}
-	var before, now unix.Stat_t
-	if err := unix.Fstat(fd, &before); err != nil {
-		return nil, err
-	}
-	if err := unix.Stat("/proc/self/ns/mnt", &now); err != nil {
-		return nil, err
-	}
-	if before.Dev == now.Dev && before.Ino == now.Ino {
-		return nil, fmt.Errorf("the mount namespace didn't change: %w", refused)
-	}
-	return args[1:], nil
+	return args[2:], nil
 }
 
-// stage is the namespace step's command, which ends where the launcher's own
-// command follows: a new user namespace mapping the user to itself, and a new
-// mount namespace with / made recursively private. A network namespace for
-// the box joins here.
-func stage() []string {
-	return []string{unshare, "--user", "--map-current-user", "--mount", "--propagation", "private", "--"}
+// stage is the private step's command, which ends where the launcher's own
+// command follows: a new user namespace mapping the user's IDs to
+// themselves, whatever the caller's IDs are in its own (under pasta, 0), and
+// a new mount namespace with / made recursively private.
+func stage(uid, gid int) []string {
+	return []string{unshare, "--user", "--map-user=" + strconv.Itoa(uid), "--map-group=" + strconv.Itoa(gid),
+		"--mount", "--propagation", "private", "--"}
 }
 
 // privateMounts refuses a mount namespace where any mount still receives

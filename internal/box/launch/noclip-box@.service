@@ -5,6 +5,11 @@
 # version, harnesses, picked folders and the hub's effective paths) from
 # $XDG_CONFIG_HOME/noclip/boxes/<id>.json, which the hub writes. No path goes
 # through systemd or a shell.
+#
+# The launcher execs pasta, which gives the box a network of its own and stays
+# in the foreground: the unit's main process is pasta, with bubblewrap and the
+# box below it. pasta passes on the journal stream and the box's exit status,
+# and when pasta ends, bubblewrap and every process in the box end with it.
 
 [Unit]
 Description=noclip box %i
@@ -17,7 +22,8 @@ ExecStart=%h/.local/bin/noclip box start %i
 # stream ($JOURNAL_STREAM), and gives the box /dev/null otherwise.
 StandardOutput=journal
 StandardError=journal
-# Stopping the unit ends every process in the box. Its home and journals stay.
+# Stopping the unit ends every process in the box, pasta included. Its home
+# and journals stay.
 KillMode=control-group
 # When the box process exits, the box ends; the hub starts it again when it is
 # next used.

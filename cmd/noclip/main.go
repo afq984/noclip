@@ -28,6 +28,7 @@ import (
 	"github.com/afq984/noclip/internal/transport"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -355,12 +356,19 @@ func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
 
 func main() {
 	// `noclip box start` replaces this process with the box, before any of
-	// the hub's setup runs. It always takes the namespace step first, which
-	// runs the launcher's inner stage, boxStage, in a mount namespace of its
-	// own: no settings are read and nothing is checked outside it.
+	// the hub's setup runs. It always reads the host's addresses and execs
+	// pasta, which runs the network stage, netStage, in the box's own user
+	// and network namespaces. That stage loads the box's rules and takes the
+	// private step, which runs the launcher's inner stage, boxStage, in a
+	// mount namespace of its own: no settings are read and nothing is
+	// checked outside it. The box's DNS goes to the host's resolver.
 	if len(os.Args) > 1 && os.Args[1] == "box" {
-		err := launch.Private(boxStage, os.Args[2:]...)
+		err := launch.Start(netStage, netip.Addr{}, append([]string{boxStage}, os.Args[2:]...)...)
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == netStage {
+		fmt.Fprintln(os.Stderr, "noclip box:", launch.Network(os.Args[2:]))
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == boxStage {

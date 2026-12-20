@@ -260,23 +260,56 @@ func TestBoxStartNamespace(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer unix.Kill(other, unix.SIGKILL)
-				hostNS, launcherNS := ns(fmt.Sprint(other)), ns(fmt.Sprint(pid))
-				if hostNS == ns("self") || launcherNS == hostNS {
-					t.Errorf("mount namespaces: the test's %s, the stand-in host's %s, the launcher's %s", ns("self"), hostNS, launcherNS)
+				// The launcher's process is pasta, which has a mount namespace
+				// of its own whatever the launcher does, and whose /proc entry
+				// the user may not read: the box's namespace is its child's,
+				// bubblewrap's.
+				bwrap := child(t, pid)
+				if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", bwrap)); exe != "/usr/bin/bwrap" {
+					t.Errorf("the launcher's child runs %s, want bubblewrap", exe)
+				}
+				hostNS, boxNS := ns(fmt.Sprint(other)), ns(fmt.Sprint(bwrap))
+				if hostNS == ns("self") || boxNS == hostNS {
+					t.Errorf("mount namespaces: the test's %s, the stand-in host's %s, bubblewrap's %s", ns("self"), hostNS, boxNS)
 				}
 			})
 		})
 	}
 }
 
+// child is a process's only child.
+func child(t *testing.T, parent int) int {
+	t.Helper()
+	var found []int
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, p := range stats {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		// The command, in parentheses, may hold spaces; the parent follows
+		// the state after it.
+		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+		if len(f) > 1 && f[1] == strconv.Itoa(parent) {
+			n, _ := strconv.Atoi(strings.Split(p, "/")[2])
+			found = append(found, n)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("process %d's children: %v, want one", parent, found)
+	}
+	return found[0]
+}
+
 // The launcher's inner stage run by hand, without the namespace step, on a
 // host whose mounts are already private, refuses before it reads the box's
-// settings (here missing) or creates anything: with no descriptor, and with
-// one for the namespace it runs in.
+// settings (here missing) or creates anything: with no descriptors, and with
+// two for the namespaces it runs in. So does the network stage run by hand.
 func TestBoxLaunchByHand(t *testing.T) {
 	for name, cmd := range map[string][]string{
-		"no descriptor":     {"/bin/sh", "-c", `exec "$@"`, "sh"},
-		"its own namespace": {"/bin/sh", "-c", `exec 3</proc/self/ns/mnt; exec "$@"`, "sh"},
+		"no descriptor":      {"/bin/sh", "-c", `exec "$@"`, "sh"},
+		"its own namespaces": {"/bin/sh", "-c", `exec 3</proc/self/ns/mnt 4</proc/self/ns/net; exec "$@"`, "sh"},
+		"the network stage":  {"/bin/sh", "-c", `exec "$@"`, "sh"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUnitBox(t)
@@ -284,15 +317,20 @@ func TestBoxLaunchByHand(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := []string{"box-launch", "start", "u1"}
-			if name == "its own namespace" {
-				args = []string{"box-launch", "3", "start", "u1"}
+			want := "runs only after its namespace step: use noclip box start"
+			switch name {
+			case "its own namespaces":
+				args = []string{"box-launch", "3", "4", "start", "u1"}
+			case "the network stage":
+				args = []string{"box-net", "1", strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid()), "0:0", "", "box-launch", "start", "u1"}
+				want = "the network stage runs only under pasta: use noclip box start"
 			}
 			argv := slices.Concat([]string{"/usr/bin/unshare", "--user", "--map-current-user", "--mount", "--propagation", "private", "--"},
 				cmd, []string{u.argv[0]}, args)
 			c := exec.Command(argv[0], argv[1:]...)
 			c.Env = []string{"HOME=" + u.home, "XDG_RUNTIME_DIR=" + u.root + "/run", "PATH=/usr/bin:/bin"}
 			out, err := c.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), "runs only after its namespace step: use noclip box start") {
+			if err == nil || !strings.Contains(string(out), want) {
 				t.Errorf("%q: %v %q", argv, err, out)
 			}
 			for _, p := range []string{u.root + "/run/noclip", u.home + "/.local/share/noclip/boxes", u.home + "/.local/state/noclip"} {

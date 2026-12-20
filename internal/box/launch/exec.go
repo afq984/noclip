@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -249,6 +250,13 @@ func run(c Config, o options) (err error) {
 		if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, 0); err != nil {
 			return err
 		}
+	}
+	// The parent-death signal the network stage armed lives on the thread
+	// that exec'd this stage; an exec keeps only its own thread's. So it is
+	// armed again on the thread that execs bubblewrap, which arms its own.
+	runtime.LockOSThread()
+	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+		return err
 	}
 	return unix.Exec(c.Bwrap, args, []string{})
 }

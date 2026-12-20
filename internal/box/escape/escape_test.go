@@ -18,6 +18,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,8 +45,13 @@ func TestMain(m *testing.M) {
 	var err error
 	switch mode {
 	case "escape-launch":
-		// As `noclip box`: the namespace step, then the inner stage below.
-		err = launch.Private("escape-launch-inner", os.Args[2])
+		// As `noclip box`: pasta, the network stage, the private step, then
+		// the inner stage below. The box's DNS goes to the host's resolver,
+		// or to $NOCLIP_ESCAPE_RESOLVER.
+		resolver, _ := netip.ParseAddr(os.Getenv("NOCLIP_ESCAPE_RESOLVER"))
+		err = launch.Start("escape-net", resolver, "escape-launch-inner", os.Args[2])
+	case "escape-net":
+		err = launch.Network(os.Args[2:])
 	case "escape-launch-inner":
 		var args []string
 		var c launch.Config
@@ -77,6 +83,16 @@ func TestMain(m *testing.M) {
 		noopMain()
 	case "escape-agent":
 		agentMain(len(os.Args) > 2 && os.Args[2] == "quiet")
+	case "escape-netstandin":
+		netStandInMain()
+	case "escape-netpeer":
+		netPeerMain()
+	case "escape-netbox":
+		netBoxMain()
+	case "escape-gwstandin":
+		gatewayStandInMain()
+	case "escape-netdial":
+		netDialMain(os.Args[2], os.Args[3])
 	default:
 		// Helpers built with the race detector otherwise sleep a second on exit.
 		os.Setenv("GORACE", "atexit_sleep_ms=0")
@@ -322,9 +338,9 @@ func (h *host) outside(t *testing.T, s spec, setup func(*exec.Cmd)) report {
 }
 
 // box is a running box, started through the launcher as its own process,
-// which becomes bubblewrap.
+// which becomes pasta, with bubblewrap below it.
 type box struct {
-	process *os.Process // the launcher, then bubblewrap
+	process *os.Process // the launcher, then pasta
 	exited  <-chan error
 	log     func() string // what the launcher wrote before exec
 	conn    net.Conn
@@ -361,10 +377,13 @@ func journal(t *testing.T) (*os.File, string, func() string) {
 	}
 }
 
+// startBox starts a box through the launcher, as `noclip box start` does, in
+// a network namespace of the test's: a stand-in host with no network, so
+// pasta, under the box's rules, reaches nothing.
 func startBox(t *testing.T, c launch.Config, setup func(*exec.Cmd)) *box {
 	t.Helper()
 	b, _ := json.Marshal(c)
-	cmd := exec.Command(self(), "escape-launch", string(b))
+	cmd := exec.Command("/usr/bin/unshare", "--user", "--map-current-user", "--net", "--", self(), "escape-launch", string(b))
 	w, stream, log := journal(t)
 	cmd.Stdout, cmd.Stderr = w, w
 	cmd.Env = append(os.Environ(), stream)
