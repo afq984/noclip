@@ -761,8 +761,16 @@ func probeMain() {
 		for _, fd := range []string{"1", "2"} {
 			r.Info["parent-fd"+fd], _ = os.Readlink("/proc/" + ppid + "/fd/" + fd)
 		}
-		for _, p := range []string{"/usr", "/etc", "/run/systemd/resolve", "/run/noclip/bin", "/run/noclip/state", home} {
+		for _, p := range []string{"/", "/usr", "/etc", "/run", "/run/noclip/bin", "/run/noclip/state", home} {
 			r.Info["mount "+p] = mountMode(p)
+		}
+		r.Info["resolved-folder"] = "ENOENT"
+		if entries, err := os.ReadDir("/run/systemd/resolve"); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			r.Info["resolved-folder"] = strings.Join(names, " ") + map[bool]string{true: "", false: fmt.Sprint(err)}[err == nil]
 		}
 		r.Info["home-write"] = fmt.Sprint(os.WriteFile(filepath.Join(home, "box-home-ok"), nil, 0600))
 		r.Info["state-write"] = fmt.Sprint(os.WriteFile("/run/noclip/state/box-state-ok", nil, 0600))

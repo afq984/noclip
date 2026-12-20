@@ -25,6 +25,133 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// The host's resolver file confirms an IPv4 target for pasta's forwarder only
+// with a line pasta surely takes: "nameserver", one space and an IPv4
+// address, even after an IPv6 one; not a tab, the spacings pasta refuses, or
+// a line past the read's limit. A FIFO with no writer is refused at once.
+func TestHostResolver(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "resolv.conf")
+	for text, ok := range map[string]bool{
+		"nameserver 127.0.0.53\n":                                       true,
+		"nameserver 2a00:9::53\nnameserver 127.0.0.53\n":                true,
+		"nameserver 2a00:9::53\nnameserver\t127.0.0.53\n":               false,
+		"nameserver 127.0.0.53 \n":                                      false,
+		"  nameserver 127.0.0.53\n":                                     false,
+		"nameserver 127.0.0.53 # resolved\n":                            false,
+		"options edns0\nnameserver 2a00:1::1\n":                         false,
+		"# nameserver 10.0.0.1\nnameserver fe80::1%eth0\n":              false,
+		"nameserver\nsearch lan\n":                                      false,
+		"":                                                              false,
+		strings.Repeat("# padding\n", 7000) + "nameserver 127.0.0.53\n": false,
+	} {
+		os.WriteFile(path, []byte(text), 0600)
+		if missing, err := hostResolver(path); err != nil || (missing == "") != ok {
+			t.Errorf("hostResolver(%.40q) = %q, %v", text, missing, err)
+		}
+	}
+	if missing, err := hostResolver(path + ".missing"); err != nil || missing == "" {
+		t.Errorf("hostResolver with no file = %q, %v", missing, err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := hostResolver(fifo)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "regular file") {
+			t.Errorf("hostResolver on a FIFO = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hostResolver waited on a FIFO with no writer")
+	}
+}
+
+// resolvMain stands in for the host's resolver files, as launch-resolv
+// LAYOUT ARGV..., in a mount namespace of its own: tmpfs over /etc and /run,
+// resolved's folder holding its stub file, its uplink file resolv.conf, and
+// another folder; and /etc/resolv.conf a link, as LAYOUT names. In the fifo
+// and socket layouts, the stub file is a FIFO no one may open, or a bound
+// socket. Then it runs ARGV.
+func resolvMain(layout string, argv []string) {
+	dir := "/run/systemd/resolve"
+	err := unix.Mount("etc", "/etc", "tmpfs", 0, "mode=0755")
+	if err == nil {
+		err = unix.Mount("run", "/run", "tmpfs", 0, "mode=0755")
+	}
+	if err == nil {
+		err = os.MkdirAll(dir+"/extra", 0755)
+	}
+	if err == nil {
+		err = os.WriteFile(dir+"/resolv.conf", []byte("nameserver 127.0.0.53\n"), 0644)
+	}
+	if err == nil {
+		switch layout {
+		case "fifo":
+			err = unix.Mkfifo(dir+"/stub-resolv.conf", 0)
+		case "socket":
+			var fd int
+			if fd, err = unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0); err == nil {
+				err = unix.Bind(fd, &unix.SockaddrUnix{Name: dir + "/stub-resolv.conf"})
+			}
+		default:
+			err = os.WriteFile(dir+"/stub-resolv.conf", []byte("nameserver 127.0.0.53\n"), 0644)
+		}
+	}
+	if err == nil {
+		err = os.Symlink(map[string]string{
+			"stub": "../run/systemd/resolve/stub-resolv.conf", "stub-absolute": dir + "/stub-resolv.conf",
+			"uplink": "../run/systemd/resolve/resolv.conf", "uplink-absolute": dir + "/resolv.conf",
+			"extra": "../run/systemd/resolve/extra/../stub-resolv.conf",
+			"fifo":  "../run/systemd/resolve/stub-resolv.conf", "socket": "../run/systemd/resolve/stub-resolv.conf",
+		}[layout], "/etc/resolv.conf")
+	}
+	if err == nil {
+		err = unix.Exec(argv[0], argv, os.Environ())
+	}
+	fmt.Fprintln(os.Stderr, "launch-resolv:", err)
+	os.Exit(1)
+}
+
+// The outer stage execs pasta only on a host resolver layout the box's DNS
+// supports, with either resolver: resolved's stub link, in both its
+// spellings, to its stub file. It refuses, before pasta runs, resolved's
+// uplink link in both spellings, a stub link through another folder that
+// works on the host, and the exact stub link to a FIFO no one may open or to
+// a socket. The outer stage runs with no capabilities, as the unit's does.
+func TestStartResolverLayouts(t *testing.T) {
+	for _, c := range []struct{ layout, want string }{
+		{"stub", ""},
+		{"stub-absolute", ""},
+		{"uplink", "/etc/resolv.conf links to ../run/systemd/resolve/resolv.conf: "},
+		{"uplink-absolute", "/etc/resolv.conf links to /run/systemd/resolve/resolv.conf: "},
+		{"extra", "/etc/resolv.conf links to ../run/systemd/resolve/extra/../stub-resolv.conf: "},
+		{"fifo", "open /etc/resolv.conf: permission denied: "},
+		{"socket", "open /etc/resolv.conf: no such device or address: "},
+	} {
+		for _, resolver := range []string{"", "93.184.215.14"} {
+			out := t.TempDir() + "/argv"
+			cmd := exec.Command("/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--mount", "--",
+				os.Args[0], "launch-resolv", c.layout, "/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--",
+				os.Args[0], "launch-start", resolver, "launch-netinner", "start", "b1")
+			cmd.Env = append(os.Environ(), "NOCLIP_TEST_START=pasta="+fakePasta(t, out))
+			b, err := cmd.CombinedOutput()
+			_, ran := os.Stat(out)
+			switch {
+			case c.want == "" && (err != nil || ran != nil):
+				t.Errorf("%s, resolver %q: %v, pasta ran: %v: %s", c.layout, resolver, err, ran == nil, b)
+			case c.want != "" && (err == nil || !strings.Contains(string(b), c.want) || ran == nil):
+				t.Errorf("%s, resolver %q: %v, pasta ran: %v: %q, want %q", c.layout, resolver, err, ran == nil, b, c.want)
+			}
+		}
+	}
+}
+
 // The network stages' test modes, run by TestMain:
 //   - launch-start RESOLVER INNER...: the outer stage, with options from
 //     $NOCLIP_TEST_START, running launch-net as the network stage;

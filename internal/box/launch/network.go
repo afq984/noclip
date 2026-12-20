@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -54,7 +55,11 @@ func (o netOptions) withDefaults() netOptions {
 // the box's DNS at netrules.Forwarder and sends it to resolver: the host's
 // resolver if resolver is zero, else that address, which must be IPv4, as
 // the forwarder is (an IPv4-mapped address counts), and one the box's own
-// rules don't refuse. Start returns only on failure.
+// rules don't refuse. Start refuses a host resolver file that the box's DNS
+// doesn't support (resolverLayout), or that isn't a regular file. With the
+// host's resolver, if that file confirms no IPv4 nameserver, Start says on
+// its error output that the box's DNS may be unavailable, and goes on. Start returns only
+// on failure.
 //
 // Start takes the step every time it is called: nothing inherited skips it.
 // pasta stays in the foreground as this process, so under the box's unit the
@@ -66,6 +71,16 @@ func Start(netStage string, resolver netip.Addr, inner ...string) error {
 func start(netStage string, resolver netip.Addr, inner []string, o netOptions) error {
 	o = o.withDefaults()
 	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// The host's resolver file, before anything reads it and before pasta
+	// does: its layout, which Prepare checks again when it mounts the box's
+	// file, then its nameservers.
+	if _, err := resolverLayout(); err != nil {
+		return err
+	}
+	missing, err := hostResolver(resolvConf)
 	if err != nil {
 		return err
 	}
@@ -84,6 +99,9 @@ func start(netStage string, resolver netip.Addr, inner []string, o netOptions) e
 		if netrules.Refused(resolver, host) {
 			return fmt.Errorf("the resolver %v is an address the box's rules refuse", resolver)
 		}
+	} else if missing != "" {
+		// The box starts, and its journal says why it may not resolve names.
+		fmt.Fprintln(os.Stderr, "noclip box: could not confirm an IPv4 nameserver for the box's forwarder; DNS may be unavailable:", missing)
 	}
 	ns, err := nsID("/proc/self/ns/net")
 	if err != nil {
@@ -104,6 +122,70 @@ func start(netStage string, resolver netip.Addr, inner []string, o netOptions) e
 			ns, strings.Join(ps, ",")}, inner)
 	err = unix.Exec(argv[0], argv, os.Environ())
 	return fmt.Errorf("the network step: %s: %w", argv[0], err)
+}
+
+// maxResolvConf bounds what the outer stage reads of the host's resolver
+// file.
+const maxResolvConf = 64 << 10
+
+// hostResolver says why pasta may have no IPv4 target for the box's
+// forwarder in the host's resolver file at path, or "" if the file confirms
+// one: a line that is "nameserver", one space and an IPv4 address alone.
+// pasta sends the forwarder's queries to the first IPv4 nameserver it takes,
+// even after IPv6 ones, and with none it answers nothing, warning only when
+// it takes no nameserver at all. pasta takes no line with a tab, leading or
+// trailing space, or a comment; it does take more spaces before the
+// address, which this check doesn't confirm, and so warns needlessly.
+//
+// The file is opened without waiting and must be a regular file, or the
+// read, here or in pasta, could wait forever, as on a FIFO with no writer.
+// A file that isn't there, such as resolved's stub file while resolved is
+// stopped, gives pasta no nameserver either, and only warns; any other
+// failure to open it, such as a FIFO no one may open or a socket, refuses.
+func hostResolver(path string) (missing string, err error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return (&fs.PathError{Op: "open", Path: path, Err: err}).Error(), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: pasta and the box's DNS need a regular file they can read", &fs.PathError{Op: "open", Path: path, Err: err})
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return "", err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return "", fmt.Errorf("%s leads to something other than a regular file, which pasta and the box's DNS need", path)
+	}
+	b := make([]byte, maxResolvConf)
+	n := 0
+	for n < len(b) {
+		m, err := unix.Read(fd, b[n:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if m == 0 {
+			break
+		}
+		n += m
+	}
+	lines := strings.Split(string(b[:n]), "\n")
+	if n == len(b) {
+		// The last line may be cut short.
+		lines = lines[:len(lines)-1]
+	}
+	for _, line := range lines {
+		if addr, ok := strings.CutPrefix(line, "nameserver "); ok {
+			if a, err := netip.ParseAddr(addr); err == nil && a.Is4() {
+				return "", nil
+			}
+		}
+	}
+	return fmt.Sprintf(`%s has no line of "nameserver", one space and an IPv4 address`, path), nil
 }
 
 // nsID names a namespace by its device and inode.

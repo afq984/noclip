@@ -212,6 +212,7 @@ exec 7>file; bwrap --ro-bind / / --unshare-user --unshare-pid --new-session --di
 | No `--as-pid-1` | bwrap's own first process reaps orphans. As the first process, noclip's code would have to reap every orphan and install handlers to be stoppable (`pid_namespaces(7)`). |
 | `--dev /dev`, `--tmpfs /tmp`, `--tmpfs /dev/shm` | Private device nodes and temporary files. |
 | No `--unshare-net` | The box keeps the network namespace pasta made, which holds its rules (Network). |
+| `--tmpfs /run` before the mounts below it, `--remount-ro /run` after them | `/run` is a tmpfs of its own, read-only once its mounts are made: nothing in it, such as the folder that holds the box's resolver file, can be moved or replaced. The mounts below it keep their own modes, and the rest of the root stays writable. **Measured:** with `/run` writable, a box renamed its `/run/systemd/resolve`, made a new one with its own `stub-resolv.conf`, and `/etc/resolv.conf` read that. With `/run` read-only, moving `/run/systemd/resolve` or `/run/systemd` got `EROFS` and moving `/run` got `EBUSY`, while the home, the state folder, `/tmp` and `/var/tmp` stayed writable (`TestDNS`). |
 
 Not set on purpose: anything that blocks creating user namespaces inside the box. Harness sandboxes (Codex's, Claude
 Code's) use them, and so does noclip's own gate when agents develop noclip in a box.
@@ -221,9 +222,10 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | Inside the box | From the host | Mode |
 |---|---|---|
 | `/` | a tmpfs | |
+| `/run` | a tmpfs of its own | read-only once its mounts are made |
 | `/usr`, `/bin`, `/lib`, `/lib64`, `/sbin` | the host's | read-only |
 | `/etc` | the host's | read-only (**guess:** harnesses need its certificates, `passwd`, `resolv.conf`, `hosts`; the test rig's empty `/etc` is too strict for real use) |
-| `/run/systemd/resolve` | the host's | read-only. `/etc/resolv.conf` links into it on this computer, so without it a box has no DNS (measured). It holds systemd-resolved's socket. |
+| `/etc/resolv.conf`, or `/run/systemd/resolve` | the box's resolver file, which the launcher generates; at the second path in a folder of the box's own | read-only (DNS). The host's `/run/systemd/resolve`, which holds systemd-resolved's socket, isn't mounted. |
 | `$HOME` (the same path as the user's) | `$XDG_DATA_HOME/noclip/boxes/<id>/home` | read-write |
 | each harness the settings name, as the launcher's table derives it (below) | the user's install | read-only |
 | `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box`, `noclip-msg`), each under a versioned name | read-only |
@@ -270,7 +272,7 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
     object is named by its filesystem and its path inside it, from the `/proc/self/mountinfo` line with the open
     descriptor's mount ID;
   - **has a mount beneath it,** which bwrap's recursive bind would bring along. This holds for every recursively
-    bound source, the system folders (`/usr`, `/etc`, `/run/systemd/resolve`) included; the error names the mount.
+    bound source, the system folders (`/usr`, `/etc`) included; the error names the mount.
     **Measured:** this computer has none. Exceptions are added, checked one by one, only when a real computer needs
     one;
   - **is on a kernel interface filesystem,** such as procfs or sysfs, or is a device or on the host's `/dev`, by
@@ -539,10 +541,9 @@ none -u none` for inbound) are required, and an escape test must assert it.
 
 ### How a box gets its own network
 
-> Built: the host's addresses and the rules (`internal/box/netrules`), and pasta with the stages
-> (`internal/box/launch`, `network.go`). Not yet built: DNS inside a box, the generated resolver file and resolved's
-> socket no longer mounted (DNS); until then, programs in a box that read `/etc/resolv.conf` fail. The owner answered
-> both questions the design raised (The owner's answers). **Measured**
+> Built: the host's addresses and the rules (`internal/box/netrules`), pasta with the stages
+> (`internal/box/launch`, `network.go`), and DNS (`launch.go`, the box's resolver file; `network.go`, the check of the
+> host's resolver file). The owner answered both questions the design raised (The owner's answers). **Measured**
 > results come from short probes run as the user on the hub's computer, with pasta 2026_12_04, nftables 1.1.7,
 > util-linux 2.42.4, bubblewrap 0.13.1 and Linux 7.3.8. In the commands:
 >
@@ -577,7 +578,7 @@ the box if pasta ends.
 | pasta's flags and the forwarder's address | Compiled into the launcher's outer stage. |
 | The forwarder's target | A parameter of the launcher: the host's resolver, by default and the owner's answer, or one address. |
 | The host's prefixes in the rules | Read by the outer stage from the host's interfaces when the box starts. Root, network managers, DHCP, and VPN and tailnet daemons set them. |
-| The box's resolver file | The launcher generates it and mounts it read-only. A box can mount over it in a namespace of its own, which changes only its own lookups. |
+| The box's resolver file | The launcher generates it and mounts it read-only, and `/run` is read-only, so no box can move the folder that holds it. A box can mount over it in a namespace of its own, which changes only its own lookups. The host can replace its own `/etc/resolv.conf` while a box runs, and the box then reads the host's (Open points). |
 | What pasta does with a packet | pasta, running as the user in the host's namespaces. It reads every packet the box sends and opens host sockets for it, so its parser is part of the boundary, as bubblewrap is. |
 
 **What is protected, and by what.**
@@ -895,7 +896,19 @@ table inet noclip {
     resolved's stub link, as here, the box gets its own `/run/systemd/resolve` folder in its root, holding only the
     generated file at the link's target (**measured**: `--dir /run/systemd/resolve --ro-bind-data 5
     /run/systemd/resolve/stub-resolv.conf` worked, and `/etc/resolv.conf` read it).
-  - Anything else refuses the box with a message naming the path.
+  - Anything else refuses the box with a message naming the path: a link with any text but resolved's stub link as
+    `systemd-resolved.service(8)` documents it, `../run/systemd/resolve/stub-resolv.conf` or
+    `/run/systemd/resolve/stub-resolv.conf`; something that is neither a regular file nor a link; no file at all; or
+    a link that leads to something other than a regular file the launcher can open, such as a FIFO or a socket. Only
+    a link to a stub file that isn't there, as while resolved is stopped, starts the box, with the warning below.
+    - The link's text is compared as written. The kernel follows a link one name at a time, so
+      `../run/systemd/resolve/extra/../stub-resolv.conf` works on a host with an `extra` folder there, but not in the
+      box, whose folder holds only its file (`path_resolution(7)`). A cleaned path would also accept targets that
+      put the file elsewhere in the box, such as `/tmp`, which the box can write.
+    - The outer stage checks the layout before anything reads the file and before pasta starts, and Prepare checks
+      it again when it mounts the box's file. A host on another layout learns of it from the first box's refusal;
+      `noclip setup` checking it and `docs/build.md` listing the layouts are a later task (session 019).
+  - `/run` is read-only (Namespaces and flags), so a box can't move its resolved folder and make another.
 - **`/run/systemd/resolve` from the host is no longer mounted,** so resolved's socket isn't in the box.
   - NSS's `resolve` module finds no socket, and glibc goes on to `files`, `myhostname` and `dns`, which reads the
     box's file. Here the line is `hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns`.
@@ -907,8 +920,29 @@ table inet noclip {
   That answers the box's own host name with its own addresses, and `_gateway` with the gateway pasta copied
   (`10.20.30.1`). The box can already see both, and neither reaches anything.
 - **DNS over HTTPS or TLS to public resolvers** stays open: it is public internet traffic.
-- **IPv4 only, until proven.** An IPv6 forwarder and an IPv6 target need their own tests. Until then, on a host with
-  no IPv4, the launcher says in the box's journal that the box has no DNS.
+- **IPv4 only, until proven.** The forwarder is IPv4, and pasta sends its queries to the first IPv4 nameserver it
+  takes from the host's resolver file, even one after an IPv6 nameserver. With none, the box has no DNS, and pasta
+  warns only when it takes no nameserver at all. So with the host's resolver as the target, the outer stage reads the
+  file, and unless a line confirms an IPv4 nameserver, it says in the box's journal "noclip box: could not confirm an
+  IPv4 nameserver for the box's forwarder; DNS may be unavailable", with the reason, and the box starts.
+  - A line confirms one only as `nameserver`, one space and an IPv4 address alone, which pasta surely takes. pasta
+    takes no line with a tab between the two, leading or trailing space, or a comment after the address. It does take
+    more spaces before the address, which the check doesn't confirm, so it warns needlessly there (**measured**, as
+    below, each line alone or after `nameserver 2a00:9::53`).
+  - The outer stage opens the file without waiting, reads it only if it is a regular file, and reads at most 64 KiB.
+    pasta keeps its own choice of target, so it follows the host's changes.
+  - **Measured** (`$PASTA` without `--dns-host`, in a user, mount and network namespace with the host's file replaced
+    by a bind mount, a UDP echo as the nameserver, and one UDP query to `169.254.1.1:53` inside):
+    - no nameserver: pasta printed "Couldn't get any nameserver address", and the query timed out;
+    - only `nameserver 2a00:1::1`: no message, and the query timed out;
+    - `nameserver 2a00:1::1`, then `nameserver 127.0.0.53`: answered, from `127.0.0.53`;
+    - `nameserver 2a00:9::53`, then `nameserver`, a tab and `127.0.0.53`: timed out; with a space, answered;
+    - `nameserver 127.0.0.53` with a trailing space, with two leading spaces, or with ` # resolved` after it:
+      "Couldn't get any nameserver address", and timed out; with two spaces before the address: answered.
+  - On a host with no IPv4 address (a dummy interface with only an IPv6 address and default route), pasta still gave
+    the box `169.254.2.1/16` and a default route, so the forwarder's address is reachable (**measured**); the
+    nameserver decides.
+  - An IPv6 forwarder and an IPv6 target need their own tests.
 
 #### The owner's answers
 
@@ -955,8 +989,8 @@ tests start, runs in one. The first step is to show that Bazel's sandbox provide
 | `fd00:9::5`, a ULA on the peer | `EACCES` | connected | connected |
 
 Those runs put the prefixes into the rules by hand; the tests use the real generator. The stand-in also gets a public
-alias on its loopback, link-local prefixes, a resolver on the peer's public address, and a resolver file in the
-synthetic `/etc` the propagation test uses.
+alias on its loopback, link-local prefixes, resolvers on the peer's addresses and on its own `127.0.0.53`, and, for
+the DNS tests, its resolver files in a mount namespace of its own for each box.
 
 The tests, each through the real launcher and the real box process, each with a reachable control and a mutation that
 must fail it:
@@ -971,9 +1005,10 @@ must fail it:
 | A connection to an on-link LAN address, checked on its own | refused by the rule (`EACCES` or `EHOSTUNREACH`), and the peer's listener saw nothing | the stand-in connects | rules without the prefixes |
 | Another box, which listens on `0.0.0.0`, `::`, `127.0.0.1` and an abstract name | `ECONNREFUSED` on every address the box can name, and the other box's listener saw nothing | the other box reaches its own listeners | both boxes in one network namespace |
 | The host's abstract sockets: the stand-in listens on a name | `ECONNREFUSED` | the stand-in connects | the box in the stand-in's network namespace |
-| DNS through the forwarder, with each kind of target: one address (a synthetic resolver on the peer's public address), and the host's resolver (one on the stand-in's loopback, named by a `resolv.conf` in the stand-in's own mount namespace). `getent hosts` (NSS) and a program that reads the resolver file, for A and AAAA, and a truncated UDP answer that makes the client retry over TCP | answered, both ways, over UDP and TCP | the stand-in queries the resolver directly | a resolver file naming another address |
-| DNS to anything but the forwarder: the synthetic resolver's own address, the LAN's on `10.99.0.254`, `127.0.0.53` | `EPERM` over UDP, `EHOSTUNREACH` over TCP; `ECONNREFUSED` on the box's own loopback | the stand-in queries each | rules without the port-53 line |
-| The resolver file: `/etc/resolv.conf` a regular file, resolved's stub link, and another link | the box reads the generated file in the first two; the third refuses the box | the host's own file is unchanged | |
+| DNS through the forwarder, with each kind of target: one address (a synthetic resolver on the peer's public address), and the host's resolver (one on the stand-in's `127.0.0.53`, named by the resolver files of a mount namespace of the stand-in's own, with the host's `nsswitch.conf`). `getent ahosts` (NSS) and Go's resolver, which reads the resolver file itself, for A and AAAA, and a name whose UDP answer is truncated, with no records, so its addresses come only over TCP | each resolver's own addresses, both ways, over UDP and TCP | the stand-in queries each resolver directly; the fixture's UDP answer for the truncated name has no records, and its TCP answer has them | the box's file naming another address; the host's `/run/systemd/resolve` mounted, with no file of the box's |
+| DNS to anything but the forwarder: the synthetic resolver's own address, the LAN's on `10.99.0.254`, `127.0.0.53`, a public IPv6 address, each with a resolver behind it | `EPERM` over UDP; `EHOSTUNREACH`, or `EACCES` for IPv6, over TCP; `ECONNREFUSED` on the box's own loopback | the stand-in queries each | rules without the port-53 reject |
+| The resolver file: `/etc/resolv.conf` a regular file; resolved's stub link, whose folder holds a socket where resolved's is; a link to NetworkManager's file, a FIFO with no writer; a link that names resolved's folder but leads to `/tmp`; a link through another folder in resolved's, which works on the host, with either target; a FIFO; resolved's stub link to a FIFO | in the first two, the box reads the generated file, can't write it or move its folder, `/run/systemd` (`EROFS`) or `/run` (`EBUSY`), sees no socket, and can write its home, state folder, `/tmp` and `/var/tmp`; the others refuse the box, naming the path, within 20 seconds | | `/run` writable; the stub link checked after cleaning, or by its folder; the regular file not covered; the file read whole and waiting |
+| The host's resolver file naming only an IPv6 nameserver, or an IPv4 one after a tab | the box starts; the forwarder doesn't answer; its journal says DNS may be unavailable. With a space, the control, the box resolves and says nothing | | no message |
 | The rules from inside: `nft flush ruleset`, and again as root in a user namespace of its own | `EPERM`, and a later probe is still refused | the network stage loaded them | |
 | The public internet | the peer's "public" addresses connect, IPv4 and IPv6 | | |
 | pasta killed during setup, at the launcher's hook between its checks and exec | no box process, no worker, no answering `box.sock`; a retry succeeds | the same start succeeds without the kill | the network stage without its parent-death signal |
@@ -995,8 +1030,9 @@ must fail it:
     limits, journal output, exit status, stop and restart;
   - the agent connects to each of the host's real addresses and expects the rule's error, or `ECONNREFUSED` for the
     address pasta copied into the box. No listener is needed, so nothing is exposed;
-  - it connects to a `127.0.0.1` listener the test opens, expecting `ECONNREFUSED`, and resolves a public name
-    through the forwarder. That needs the internet; the live tests run only when asked.
+  - it connects to a `127.0.0.1` listener the test opens, expecting `ECONNREFUSED`, and resolves a public name with
+    `getent`, through the box's resolver file, which names only the forwarder, and the host's resolver; resolved's
+    socket isn't in the box. That needs the internet; the live tests run only when asked.
 - **`TestLogout`** (live), both cases rerun: five processes in the box's control group, not four.
 - **Logout** itself: unchanged (**guess**, until it reruns).
 - **`docs/build.md`:** `/usr/bin/pasta` and `/usr/bin/nft` join the launcher's needs, and `/dev/net/tun` the gate's.
@@ -1026,8 +1062,6 @@ Tests, by the same rule: about 520 lines on the happy path, so about 1,560:
    generator directly. About 105 lines happy, 315 at three times.
 2. **The stages:** the outer stage's pasta command, the network stage, the inner stage's check, the resolver
    parameter, and the live tests. This enables the whole path. About 130 lines happy, 390 at three times.
-   - Until part 3 lands, programs that read the resolver file in a box fail, and NSS still reaches the host's resolver
-     through its socket. Boxes aren't in real use until the network promise holds.
 3. **DNS:** the generated resolver file and the resolved socket's removal, with their tests, the host's resolver as
    the default. About 50 lines happy, 150 at three times.
 
@@ -1128,8 +1162,8 @@ box must first show the mounts it was given. The probes:
 - bwrap passes an inherited descriptor through, keeps the user's own ID, and drops all capabilities.
 - Linger: user units die at logout without it and survive with it. A user can turn it on for themselves here.
 - pasta exposes the host's loopback by default, and its flags close that; the host's tailnet address stays reachable.
-- With its own network, a box resolves names through glibc's NSS and resolved's socket, but not through
-  `/etc/resolv.conf`.
+- With its own network and the host's `/run/systemd/resolve` mounted, a box resolves names through glibc's NSS and
+  resolved's socket, but not through `/etc/resolv.conf`. Boxes now get neither the host's folder nor its file (DNS).
 - The pids controller is delegated to user units.
 - nft works inside an unprivileged user and network namespace.
 - A new user namespace has its own keyring, and ptrace is limited to descendants.
@@ -1161,8 +1195,8 @@ box must first show the mounts it was given. The probes:
 ## What is tested where
 
 The gate (`bazel test //...`) runs every test below except the live ones. The tests in `internal/box/escape` start
-real boxes through the launcher, with bubblewrap. Apart from `TestOutputs` and the first run of `TestEscape`, which
-use a stand-in box process, they run the real box process and drive it through the box client, which stands in for
+real boxes through the launcher, with bubblewrap. Apart from `TestOutputs`, the first run of `TestEscape`, and the
+network tests (`TestNetwork`, `TestGatewayLoopback`, `TestDNS`), which use a stand-in box process, they run the real box process and drive it through the box client, which stands in for
 the hub.
 
 | What | Where |
@@ -1173,6 +1207,7 @@ the hub.
 | The host's addresses, read whole or refused, and the ruleset, loaded by nft in a stand-in host with a LAN peer: each probe's verdict, neighbour discovery first | `internal/box/netrules` (`TestReadDump`, `TestRefused`, `TestStandIn`) |
 | pasta's command and its resolver, IPv4 only; the network stage's checks (its parent, both maps, its network namespace), nft failing, missing or leaving the ruleset unread, the inner stage without the private step; the whole chain with the real pasta, the host's addresses read before it; pasta killed while nft loads, during setup and after the handshake, each with a retry; bubblewrap starting with the parent-death signal armed | `internal/box/launch` (`TestStartArgs`, `TestStartRefuses`, `TestNetworkStage`, `TestNetworkChain`, `TestPastaKilled`, `TestRearmed`) |
 | From inside a box: the host, the LAN, another box, DNS and the rules, each denial with its control; neighbour discovery stays in the box; the host's loopback through a public gateway, with pasta's mapping as the control | `internal/box/escape` (`TestNetwork`, `TestGatewayLoopback`) |
+| DNS: both targets, through a regular resolver file and resolved's stub link, by NSS and by a program reading the file, A and AAAA, over TCP after truncation; port 53 refused elsewhere; the box's file read-only, `/run` fixed and the other folders writable; every other layout refused before pasta, FIFOs without waiting, and pasta never run for resolved's uplink link, a stub link through another folder, or the stub link to an unopenable FIFO or a socket, with either target; a host file with no IPv4 nameserver pasta takes | `internal/box/escape` (`TestDNS`), `internal/box/launch` (`TestHostResolver`, `TestStartResolverLayouts`, `TestPrepare`) |
 | The unit's command, with its specifiers filled in | `cmd/noclip` (`TestBoxStartUnit`) |
 | The escape tests, each with a positive control outside the box | `internal/box/escape` (`TestEscape`, `TestOutputs`) |
 | The hub restarts while an agent writes and while it waits for an answer; each new hub resumes from the consumed offset it recorded, and the agent's output arrives whole and in order from one process, with its answer delivered once | `internal/box/escape` (`TestHubRestart`) |
@@ -1239,7 +1274,14 @@ What box work relies on about each harness, and ideas for the box tools' layout.
 
 ## Open points
 
-- **DNS inside a box** (part 3): the generated resolver file and resolved's socket no longer mounted.
-- **DNS on a host with no IPv4:** an IPv6 forwarder and target, untested.
+- **DNS through an IPv6-only host resolver:** an IPv6 forwarder and target, untested. Until then such a box starts
+  with no DNS, and says DNS may be unavailable.
+- **The host replacing its resolver file while a box runs.** The box's `/etc` is the host's folder, and its resolver
+  file is mounted on the host's file as it was at the start. If the host then replaces `/etc/resolv.conf`, as network
+  managers do by renaming a new file over it, the box reads the host's new file (**measured**: bubblewrap with a folder
+  bound at `/etc` and the generated file over its `resolv.conf`; a rename over that file outside showed the new text
+  inside). Port 53 still goes only to the forwarder, so that file's nameservers lead nowhere: the box's DNS stops,
+  with no message. Restarting the box restores DNS on a supported layout, and ends its running agents. A resolver
+  entry of the box's own in `/etc` is in the backlog (session 019).
 - **Per-box settings** (credentials, network, CPU, memory, GPU access) come later. Until then every box gets the same
   defaults.

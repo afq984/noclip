@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"golang.org/x/sys/unix"
 )
 
 // The network test's helpers, run by TestMain:
@@ -29,8 +30,8 @@ import (
 //     the stand-in's gateway and LAN neighbour, with "public" addresses;
 //   - escape-netbox: a box process that answers netJobs on box.sock.
 
-// netProbe is one connection attempt: tcp, udp (answered if echoed), or
-// abstract (a Unix socket's abstract name).
+// netProbe is one connection attempt: tcp, udp (a DNS query, answered if a
+// resolver answers), or abstract (a Unix socket's abstract name).
 type netProbe struct{ Proto, Addr string }
 
 func (p netProbe) String() string { return p.Proto + " " + p.Addr }
@@ -51,7 +52,7 @@ type netReply struct {
 }
 
 const (
-	peerPort    = 47300 // the peer's TCP listener; it also answers on 53
+	peerPort    = 47300 // the peer's TCP listener; it also answers DNS
 	hostLoPort  = 47301 // the stand-in's, on 127.0.0.1 and ::1
 	hostAnyPort = 47302 // the stand-in's, on every address
 	boxPort     = 47303 // the other box's
@@ -67,12 +68,16 @@ func dialProbe(p netProbe) string {
 	case "udp":
 		if c, err = net.Dial("udp", p.Addr); err == nil {
 			defer c.Close()
-			if _, err = c.Write([]byte("x")); err != nil {
+			if _, err = c.Write(dnsQuery("box.test.", 1)); err != nil {
 				return errnoName(err)
 			}
 			c.SetReadDeadline(time.Now().Add(time.Second))
-			if _, err := c.Read(make([]byte, 8)); err == nil {
+			_, err := c.Read(make([]byte, 512))
+			switch {
+			case err == nil:
 				return "answered"
+			case errors.Is(err, unix.ECONNREFUSED):
+				return "ECONNREFUSED"
 			}
 			return "sent"
 		}
@@ -153,49 +158,77 @@ func netBoxMain() {
 	}
 }
 
-// netPeerMain listens on its ports, TCP on peerPort and 53 and UDP on 53,
-// echoing, until its input closes. Its UDP socket is bound to the public
-// address, so that replies come from the address asked, once the stand-in
-// has given the peer its addresses and says so on its input.
+// netPeerMain listens on TCP port peerPort, and once the stand-in has given
+// it its addresses and says so on its input, it answers DNS on its public and
+// LAN addresses, a resolver, until its input closes. Its sockets are bound to
+// those addresses, so that replies come from the address asked.
 func netPeerMain() {
 	os.WriteFile("/proc/sys/net/ipv6/conf/default/accept_dad", []byte("0"), 0)
 	var n atomic.Int64
-	for _, port := range []int{peerPort, 53} {
-		if err := countAccepts("tcp", fmt.Sprintf("[::]:%d", port), &n); err != nil {
-			fmt.Println("peer:", err)
-			os.Exit(1)
-		}
+	if err := countAccepts("tcp", fmt.Sprintf("[::]:%d", peerPort), &n); err != nil {
+		fmt.Println("peer:", err)
+		os.Exit(1)
 	}
 	fmt.Println("ready")
 	in := bufio.NewReader(os.Stdin)
 	if _, err := in.ReadString('\n'); err != nil {
 		os.Exit(1)
 	}
-	c, err := net.ListenPacket("udp4", "93.184.215.14:53")
-	if err != nil {
-		fmt.Println("peer:", err)
-		os.Exit(1)
-	}
-	go func() {
-		b := make([]byte, 64)
-		for {
-			n, from, err := c.ReadFrom(b)
-			if err != nil {
-				return
-			}
-			c.WriteTo(b[:n], from)
+	for _, a := range []string{"93.184.215.14:53", "[2a00:2::5]:53", "10.99.0.254:53"} {
+		if err := resolverAt(a, peerAnswers); err != nil {
+			fmt.Println("peer:", err)
+			os.Exit(1)
 		}
-	}()
+	}
 	fmt.Println("bound")
 	io.Copy(io.Discard, in)
 	os.Exit(0)
 }
 
-// standInJob is the stand-in's work: the boxes to start, and where their DNS
-// goes.
-type standInJob struct {
-	Boxes    []launch.Config
-	Resolver string
+// standInJob is the stand-in's work: the boxes to start.
+type standInJob struct{ Boxes []standInBox }
+
+// standInBox is a box the stand-in starts through the launcher.
+type standInBox struct {
+	Config   launch.Config
+	Resolver string // where its DNS goes, or "" for the host's resolver
+	Layout   string // the host's resolver files (dnsRootMain), or "" for the stand-in's own
+	Out      string // a file for the launcher's output, or "" for the stand-in's
+}
+
+// startBoxes starts each box through the launcher, with no capabilities, and
+// returns a function that ends them.
+func startBoxes(boxes []standInBox) (stop func(), err error) {
+	var cmds []*exec.Cmd
+	stop = func() {
+		for _, cmd := range cmds {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}
+	for _, bx := range boxes {
+		b, _ := json.Marshal(bx.Config)
+		argv := []string{"/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--", self(), "escape-launch", string(b)}
+		if bx.Layout != "" {
+			argv = slices.Concat([]string{"/usr/bin/unshare", "--mount", "--", self(), "escape-dnsroot", bx.Layout}, argv)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "NOCLIP_ESCAPE_RESOLVER="+bx.Resolver)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if bx.Out != "" {
+			f, err := os.Create(bx.Out)
+			if err != nil {
+				return stop, err
+			}
+			defer f.Close()
+			cmd.Stdout, cmd.Stderr = f, f
+		}
+		if err := cmd.Start(); err != nil {
+			return stop, err
+		}
+		cmds = append(cmds, cmd)
+	}
+	return stop, nil
 }
 
 func run(name string, args ...string) error {
@@ -206,7 +239,8 @@ func run(name string, args ...string) error {
 	return nil
 }
 
-// netStandInMain builds the stand-in host, starts the boxes, says "ready",
+// netStandInMain builds the stand-in host, with its own resolver on
+// 127.0.0.53 as systemd-resolved's stub listens, starts the boxes, says "ready",
 // then answers requests on its input, one a line: "report" (what its
 // listeners accepted and the solicitations the peer received), a netJob to
 // run from the stand-in, and "solicit", after which the stand-in finds the
@@ -295,6 +329,9 @@ func netStandInMain() {
 	if out, err := watch.CombinedOutput(); err != nil {
 		fail(fmt.Errorf("the peer's counter: %v: %s", err, out))
 	}
+	if err := resolverAt("127.0.0.53:53", standInAnswers); err != nil {
+		fail(err)
+	}
 	accepts := map[string]*atomic.Int64{"lo4": {}, "lo6": {}, "any": {}, "abstract": {}}
 	for name, a := range map[string][2]string{"lo4": {"tcp", fmt.Sprintf("127.0.0.1:%d", hostLoPort)},
 		"lo6": {"tcp", fmt.Sprintf("[::1]:%d", hostLoPort)}, "any": {"tcp", fmt.Sprintf("[::]:%d", hostAnyPort)},
@@ -303,16 +340,10 @@ func netStandInMain() {
 			fail(err)
 		}
 	}
-	// The boxes, through the launcher, with no capabilities.
-	for _, c := range job.Boxes {
-		b, _ := json.Marshal(c)
-		cmd := exec.Command("/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--", self(), "escape-launch", string(b))
-		cmd.Env = append(os.Environ(), "NOCLIP_ESCAPE_RESOLVER="+job.Resolver)
-		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-		if err := cmd.Start(); err != nil {
-			fail(err)
-		}
-		defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	stop, err := startBoxes(job.Boxes)
+	defer stop()
+	if err != nil {
+		fail(err)
 	}
 	fmt.Println("ready")
 	peerNS := func() int {
@@ -349,6 +380,40 @@ func netStandInMain() {
 		}
 		b, _ := json.Marshal(r)
 		fmt.Println(string(b))
+	}
+}
+
+// startStandIn starts a stand-in host, mode, with job, waits for it to say
+// "ready", and returns a function that sends it a request and returns its
+// reply.
+func startStandIn(t *testing.T, mode string, job standInJob) func(req string) netReply {
+	t.Helper()
+	cmd := exec.Command("/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--", self(), mode)
+	standIn, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { standIn.Close(); cmd.Wait() })
+	replies := bufio.NewReader(out)
+	b, _ := json.Marshal(job)
+	standIn.Write(append(b, '\n'))
+	if l, err := replies.ReadString('\n'); l != "ready\n" {
+		t.Fatalf("the stand-in: %q %v", l, err)
+	}
+	return func(req string) netReply {
+		t.Helper()
+		standIn.Write([]byte(req + "\n"))
+		l, err := replies.ReadBytes('\n')
+		var r netReply
+		if err == nil {
+			err = json.Unmarshal(l, &r)
+		}
+		if err != nil {
+			t.Fatalf("the stand-in: %q %v", l, err)
+		}
+		return r
 	}
 }
 
@@ -399,37 +464,13 @@ func ask(t *testing.T, path string, job netJob) netReply {
 // itself.
 func TestNetwork(t *testing.T) {
 	h := newHost(t)
-	boxes := []launch.Config{h.config, h.config}
-	for i, id := range []string{"neta", "netb"} {
-		boxes[i].ID, boxes[i].Args = id, []string{"escape-netbox"}
+	var boxes []standInBox
+	for _, id := range []string{"neta", "netb"} {
+		c := h.config
+		c.ID, c.Args = id, []string{"escape-netbox"}
+		boxes = append(boxes, standInBox{Config: c, Resolver: "93.184.215.14"})
 	}
-	cmd := exec.Command("/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--", self(), "escape-netstandin")
-	standIn, _ := cmd.StdinPipe()
-	out, _ := cmd.StdoutPipe()
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { standIn.Close(); cmd.Wait() })
-	replies := bufio.NewReader(out)
-	b, _ := json.Marshal(standInJob{Boxes: boxes, Resolver: "93.184.215.14"})
-	standIn.Write(append(b, '\n'))
-	if l, err := replies.ReadString('\n'); l != "ready\n" {
-		t.Fatalf("the stand-in: %q %v", l, err)
-	}
-	fromStandIn := func(req string) netReply {
-		t.Helper()
-		standIn.Write([]byte(req + "\n"))
-		l, err := replies.ReadBytes('\n')
-		var r netReply
-		if err == nil {
-			err = json.Unmarshal(l, &r)
-		}
-		if err != nil {
-			t.Fatalf("the stand-in: %q %v", l, err)
-		}
-		return r
-	}
+	fromStandIn := startStandIn(t, "escape-netstandin", standInJob{Boxes: boxes})
 	pathA, pathB := launch.SocketPath(h.run, "neta"), launch.SocketPath(h.run, "netb")
 
 	// The other box listens.
@@ -493,7 +534,7 @@ func TestNetwork(t *testing.T) {
 			control = append(control, p)
 		}
 	}
-	b, _ = json.Marshal(netJob{Probes: control})
+	b, _ := json.Marshal(netJob{Probes: control})
 	ctl := fromStandIn(string(b))
 	for _, p := range control {
 		w := "connected"
@@ -596,14 +637,10 @@ func gatewayStandInMain() {
 	if err := countAccepts("tcp", fmt.Sprintf("127.0.0.1:%d", hostLoPort), &accepted); err != nil {
 		fail(err)
 	}
-	for _, c := range job.Boxes {
-		b, _ := json.Marshal(c)
-		cmd := exec.Command("/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--", self(), "escape-launch", string(b))
-		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-		if err := cmd.Start(); err != nil {
-			fail(err)
-		}
-		defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	stop, err := startBoxes(job.Boxes)
+	defer stop()
+	if err != nil {
+		fail(err)
 	}
 	fmt.Println("ready")
 	for {
@@ -635,33 +672,7 @@ func TestGatewayLoopback(t *testing.T) {
 	h := newHost(t)
 	c := h.config
 	c.ID, c.Args = "gw", []string{"escape-netbox"}
-	cmd := exec.Command("/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--", self(), "escape-gwstandin")
-	standIn, _ := cmd.StdinPipe()
-	out, _ := cmd.StdoutPipe()
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { standIn.Close(); cmd.Wait() })
-	replies := bufio.NewReader(out)
-	b, _ := json.Marshal(standInJob{Boxes: []launch.Config{c}})
-	standIn.Write(append(b, '\n'))
-	if l, err := replies.ReadString('\n'); l != "ready\n" {
-		t.Fatalf("the stand-in: %q %v", l, err)
-	}
-	fromStandIn := func(req string) netReply {
-		t.Helper()
-		standIn.Write([]byte(req + "\n"))
-		l, err := replies.ReadBytes('\n')
-		var r netReply
-		if err == nil {
-			err = json.Unmarshal(l, &r)
-		}
-		if err != nil {
-			t.Fatalf("the stand-in: %q %v", l, err)
-		}
-		return r
-	}
+	fromStandIn := startStandIn(t, "escape-gwstandin", standInJob{Boxes: []standInBox{{Config: c}}})
 	gateway := netProbe{"tcp", fmt.Sprintf("%s:%d", gwGateway, hostLoPort)}
 	r := ask(t, launch.SocketPath(h.run, "gw"), netJob{Probes: []netProbe{gateway}})
 	if got := r.Results[gateway.String()]; got != "ECONNREFUSED" {

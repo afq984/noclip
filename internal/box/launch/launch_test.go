@@ -70,6 +70,8 @@ func TestMain(m *testing.M) {
 			netInnerMain(os.Args[2:])
 		case "launch-nethooked":
 			netHookedMain(os.Args[2:])
+		case "launch-resolv":
+			resolvMain(os.Args[2], os.Args[3:])
 		}
 	}
 	os.Exit(m.Run())
@@ -174,21 +176,36 @@ func TestPrepare(t *testing.T) {
 			target, _ := os.Readlink("/proc/self/fd/" + args[i+1])
 			shown = append(shown, args[i]+" "+target+" "+args[i+2])
 			i += 2
+		case "--ro-bind-data":
+			// The file's text, which bubblewrap reads from the pipe.
+			fd, _ := strconv.Atoi(args[i+1])
+			b := make([]byte, 100)
+			n, _ := unix.Read(fd, b)
+			if !slices.Contains(fds, fd) {
+				t.Errorf("%s %s names a descriptor Prepare didn't return", args[i], args[i+1])
+			}
+			shown = append(shown, fmt.Sprintf("%s %q %s", args[i], b[:n], args[i+2]))
+			i += 2
 		case "--symlink":
 			shown = append(shown, strings.Join(args[i:i+3], " "))
 			i += 2
-		case "--proc", "--dev", "--tmpfs", "--chdir", "--hostname":
+		case "--proc", "--dev", "--tmpfs", "--dir", "--remount-ro", "--chdir", "--hostname":
 			shown = append(shown, strings.Join(args[i:i+2], " "))
 			i++
 		}
 	}
-	if len(fds) != strings.Count(strings.Join(shown, " "), "-bind-fd ") {
+	if len(fds) != strings.Count(strings.Join(shown, " "), "-bind-fd ")+strings.Count(strings.Join(shown, " "), "--ro-bind-data ") {
 		t.Errorf("Prepare returned %d descriptors for %v", len(fds), shown)
 	}
 	line := strings.Join(shown, " | ")
+	// The box's resolver file, as this computer's /etc/resolv.conf allows.
+	resolver := `--ro-bind-data "nameserver 169.254.1.1\n" /etc/resolv.conf`
+	if _, err := os.Readlink("/etc/resolv.conf"); err == nil {
+		resolver = `--dir /run/systemd/resolve | --ro-bind-data "nameserver 169.254.1.1\n" /run/systemd/resolve/stub-resolv.conf`
+	}
 	for _, want := range []string{
 		"--ro-bind-fd /usr /usr | ",
-		"--ro-bind-fd /etc /etc | ",
+		"--ro-bind-fd /etc /etc | --tmpfs /run | " + resolver + " | --proc /proc",
 		"--proc /proc | --dev /dev | --tmpfs /dev/shm | --tmpfs /tmp | --ro-bind-fd " + c.Programs + " /run/noclip/bin" +
 			" | --bind-fd " + c.Data + "/boxes/b1/home " + c.Home +
 			" | --bind-fd " + c.State + "/boxes/b1 /run/noclip/state" +
@@ -196,7 +213,7 @@ func TestPrepare(t *testing.T) {
 			// The command is mounted from its target, at its own path.
 			" | --ro-bind-fd " + c.Home + "/.local/share/claude/versions/2.0 " + c.Home + "/.local/bin/claude" +
 			" | --ro-bind-fd " + c.Home + "/.local/share/claude/versions " + c.Home + "/.local/share/claude/versions" +
-			" | --chdir " + c.Home,
+			" | --remount-ro /run | --chdir " + c.Home,
 	} {
 		if !strings.Contains(line, want) {
 			t.Errorf("mounts lack %q:\n%s", want, line)

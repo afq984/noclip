@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/afq984/noclip/internal/box/netrules"
 	"golang.org/x/sys/unix"
 )
 
@@ -277,12 +278,13 @@ func protect(c Config) (*guard, error) {
 	return g, nil
 }
 
-// sources opens and checks the read-only mounts: the system and the
-// box-programs folder, then the harnesses, parents before children.
+// sources opens and checks the read-only mounts: the system, the box's
+// resolver file and the box-programs folder, then the harnesses, parents
+// before children.
 func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 	var ms []mount
 	// Merged /usr layouts link /bin and the like into it.
-	for _, p := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/run/systemd/resolve"} {
+	for _, p := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"} {
 		info, err := os.Lstat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -309,6 +311,15 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 			ms = append(ms, mount{kind: "--ro-bind-fd", src: obj.path, fs: obj.fs, dest: p, obj: obj})
 		}
 	}
+	// /run is a tmpfs of its own, under every mount there, and read-only once
+	// they are made (arguments): nothing in it, such as the folder that holds
+	// the box's resolver file, can be moved or replaced.
+	ms = append(ms, mount{kind: "--tmpfs", dest: "/run", obj: object{fd: -1}})
+	resolver, err := s.resolverFile()
+	if err != nil {
+		return nil, nil, err
+	}
+	ms = append(ms, resolver...)
 	for _, kind := range []string{"--proc", "--dev", "--tmpfs", "--tmpfs"} {
 		ms = append(ms, mount{kind: kind, obj: object{fd: -1}})
 	}
@@ -638,6 +649,68 @@ func (s *setup) boxDir(f ownFolder, create bool) (object, error) {
 	return object{fd: -1, path: obj.path, fs: obj.fs}, err
 }
 
+// The host's resolver file, and systemd-resolved's stub file.
+const (
+	resolvConf   = "/etc/resolv.conf"
+	resolvedStub = "/run/systemd/resolve/stub-resolv.conf"
+)
+
+// resolverLayout says where the box's resolver file goes, by the host's
+// /etc/resolv.conf: over it, if it is a regular file; or at resolved's stub
+// file, in a folder of the box's own, if it is resolved's stub link, spelled
+// as systemd-resolved documents it, absolute or from /etc. It reads only the
+// link, never the file. Anything else is an error naming the path. Both the
+// outer stage and Prepare check it.
+func resolverLayout() (dest string, err error) {
+	need := fmt.Sprintf("the box's DNS needs a regular file there, or systemd-resolved's stub link to %s", resolvedStub)
+	info, err := os.Lstat(resolvConf)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%w: %s", err, need)
+	case info.Mode().IsRegular():
+		return resolvConf, nil
+	case info.Mode()&fs.ModeSymlink == 0:
+		return "", fmt.Errorf("%s isn't a regular file or a link: %s", resolvConf, need)
+	}
+	target, err := os.Readlink(resolvConf)
+	if err != nil {
+		return "", err
+	}
+	// The link's text as written: the kernel follows it one name at a time,
+	// so a cleaned path can lead elsewhere than the link.
+	if target != resolvedStub && target != ".."+resolvedStub {
+		return "", fmt.Errorf("%s links to %s: %s", resolvConf, target, need)
+	}
+	return resolvedStub, nil
+}
+
+// resolverFile makes the box's resolver file, read-only, naming only pasta's
+// forwarder, where resolverLayout says. At resolved's stub file, it sits in a
+// folder of the box's own: the host's folder, which holds resolved's socket,
+// stays out.
+func (s *setup) resolverFile() ([]mount, error) {
+	dest, err := resolverLayout()
+	if err != nil {
+		return nil, err
+	}
+	var ms []mount
+	if dest == resolvedStub {
+		ms = append(ms, mount{kind: "--dir", dest: filepath.Dir(resolvedStub), obj: object{fd: -1}})
+	}
+	// bubblewrap reads the file's text from the pipe.
+	var p [2]int
+	if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+		return nil, err
+	}
+	s.opened = append(s.opened, p[0])
+	_, err = unix.Write(p[1], []byte("nameserver "+netrules.Forwarder.String()+"\n"))
+	unix.Close(p[1])
+	if err != nil {
+		return nil, err
+	}
+	return append(ms, mount{kind: "--ro-bind-data", dest: dest, obj: object{fd: p[0]}}), nil
+}
+
 // missing names the folder root/parts when root doesn't exist yet: below the
 // nearest existing parent, by that parent's filesystem.
 func (s *setup) missing(path string, parts []string) (object, error) {
@@ -712,6 +785,8 @@ func arguments(c Config, ms []mount) (args []string, fds []int) {
 			args = append(args, m.kind, m.dest)
 		}
 	}
-	args = append(args, "--chdir", c.Home, "--", ProgramsDir+"/"+c.Program)
+	// /run stays as its mounts left it; the mounts below it keep their own
+	// modes, and the rest of the root stays writable.
+	args = append(args, "--remount-ro", "/run", "--chdir", c.Home, "--", ProgramsDir+"/"+c.Program)
 	return append(args, c.Args...), fds
 }

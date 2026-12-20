@@ -93,6 +93,10 @@ func TestMain(m *testing.M) {
 		gatewayStandInMain()
 	case "escape-netdial":
 		netDialMain(os.Args[2], os.Args[3])
+	case "escape-dnsroot":
+		dnsRootMain(os.Args[2], os.Args[3:])
+	case "escape-lookup":
+		lookupMain(os.Args[2:])
 	default:
 		// Helpers built with the race detector otherwise sleep a second on exit.
 		os.Setenv("GORACE", "atexit_sleep_ms=0")
@@ -500,13 +504,17 @@ func (h *host) checkInside(t *testing.T, s spec, inside report) {
 	if len(inside.Present) != len(s.Present) {
 		t.Errorf("the box checked %d of its mounts, want %d", len(inside.Present), len(s.Present))
 	}
-	_, resolver := os.Lstat("/run/systemd/resolve")
+	// The box's own resolved folder, if the host's resolver file is resolved's
+	// link, holds the box's resolver file alone.
+	folder := "ENOENT"
+	if target, err := os.Readlink("/etc/resolv.conf"); err == nil {
+		folder = filepath.Base(target)
+	}
 	for key, want := range map[string]string{"hostname": boxID, "cwd": h.home,
 		"uid": strconv.Itoa(os.Getuid()), "gid": strconv.Itoa(os.Getgid()),
 		"env": "HOME=" + h.home + " PATH=/usr/local/bin:/usr/bin:/bin PWD=" + h.home, "home-write": "<nil>", "state-write": "<nil>",
-		"mount /usr": "ro", "mount /etc": "ro", "mount /run/noclip/bin": "ro", "mount /run/noclip/state": "rw", "mount " + h.home: "rw",
-		"mount /run/systemd/resolve": map[bool]string{true: "ro", false: "no such file or directory"}[resolver == nil],
-		"orphan":                     "<nil>", "fds-error": "<nil>"} {
+		"mount /": "rw", "mount /run": "ro", "mount /usr": "ro", "mount /etc": "ro", "mount /run/noclip/bin": "ro", "mount /run/noclip/state": "rw",
+		"mount " + h.home: "rw", "resolved-folder": folder, "orphan": "<nil>", "fds-error": "<nil>"} {
 		if inside.Info[key] != want {
 			t.Errorf("inside the box, %s = %q, want %q", key, inside.Info[key], want)
 		}

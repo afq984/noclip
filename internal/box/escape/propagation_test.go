@@ -90,6 +90,10 @@ func hostnsMain(launcher, config, boxHome string, premount bool) {
 	}
 	err := unix.Mount("fixture", "/etc", "tmpfs", 0, "")
 	if err == nil {
+		// The launcher needs a resolver file.
+		err = os.WriteFile("/etc/resolv.conf", nil, 0644)
+	}
+	if err == nil {
 		err = os.Mkdir(fixtureDir, 0700)
 	}
 	if err == nil {

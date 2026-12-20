@@ -492,7 +492,9 @@ func TestUnit(t *testing.T) {
 // itself; and an IPv6 address the box has no route to, which the kernel
 // refuses before the rules (ENETUNREACH). A loopback listener of the test's is the box's own loopback, and
 // sees nothing. A public address and the DNS forwarder, which leads to the
-// host's resolver, connect: this needs the internet.
+// host's resolver, connect, and a public name resolves through NSS, by the
+// box's resolver file, which names only the forwarder; resolved's socket
+// isn't in the box. This needs the internet.
 func checkNetwork(t *testing.T, ctx context.Context, b *client.Box) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -526,7 +528,10 @@ func checkNetwork(t *testing.T, ctx context.Context, b *client.Box) {
 while [ $# -gt 0 ]; do
   if out=$( (exec 3<>"/dev/tcp/$1/$2") 2>&1 ); then echo "$1 $2 connected"; else echo "$1 $2 ${out##*: }"; fi
   shift 2
-done`
+done
+echo "resolver $(cat /etc/resolv.conf)"
+if getent ahostsv4 example.com >/dev/null; then echo "lookup ok"; else echo "lookup failed: $?"; fi
+if [ -e /run/systemd/resolve/io.systemd.Resolve ]; then echo "resolved socket present"; fi`
 	args := []string{"/bin/bash", "-c", script, "bash"}
 	for _, tg := range targets {
 		args = append(args, tg.host, tg.port)
@@ -578,6 +583,11 @@ done`
 	}
 	if n := accepted.Load(); n != 0 {
 		t.Errorf("the test's loopback listener accepted %d connections from the box", n)
+	}
+	for l, want := range map[string]bool{"resolver nameserver 169.254.1.1\n": true, "lookup ok\n": true, "resolved socket present\n": false} {
+		if strings.Contains(string(out), "\n"+l) != want {
+			t.Errorf("from inside the box, %q: %v, want %v", strings.TrimSpace(l), !want, want)
+		}
 	}
 }
 
