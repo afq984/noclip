@@ -348,6 +348,7 @@ func TestInstallBoxProgramSyncsParents(t *testing.T) {
 	// and the error is still returned. Either way a retry on the same root
 	// succeeds and leaves the one program.
 	b := []byte("p")
+	before, after := 0, 0
 	for i := range 8 {
 		data = t.TempDir()
 		calls, real := 0, syncDir
@@ -358,7 +359,10 @@ func TestInstallBoxProgramSyncsParents(t *testing.T) {
 			return real(fd)
 		}
 		fds := openFDs(t)
+		renamed := false
+		beforeRename = func() error { renamed = true; return nil }
 		_, err := installBoxProgram(data, b)
+		beforeRename = func() error { return nil }
 		syncDir = real
 		if (calls > i) != (err != nil) {
 			t.Errorf("sync %d of %d failed: err = %v", i+1, calls, err)
@@ -366,10 +370,53 @@ func TestInstallBoxProgramSyncsParents(t *testing.T) {
 		if after := openFDs(t); after != fds {
 			t.Errorf("sync %d: %d descriptors open, were %d", i+1, after, fds)
 		}
+		// A failure before the rename publishes nothing; after it, the
+		// complete program is visible.
+		var published os.FileInfo
+		if err != nil {
+			if !renamed {
+				before++
+				entries, rerr := os.ReadDir(data + "/noclip/box-programs")
+				if rerr != nil && !os.IsNotExist(rerr) {
+					t.Errorf("sync %d: box-programs: %v", i+1, rerr)
+				} else if len(entries) != 0 {
+					t.Errorf("sync %d: box-programs holds %d entries, want none", i+1, len(entries))
+				}
+			} else {
+				after++
+				entries, rerr := os.ReadDir(data + "/noclip/box-programs")
+				if rerr != nil {
+					t.Errorf("sync %d: box-programs: %v", i+1, rerr)
+				} else if len(entries) != 1 {
+					t.Errorf("sync %d: box-programs holds %d entries, want one file", i+1, len(entries))
+				} else {
+					path := data + "/noclip/box-programs/" + entries[0].Name()
+					if got, rerr := os.ReadFile(path); rerr != nil || !bytes.Equal(got, b) {
+						t.Errorf("sync %d: published program = %q, %v", i+1, got, rerr)
+					}
+					if info, serr := os.Stat(path); serr != nil {
+						t.Errorf("sync %d: published program: %v", i+1, serr)
+					} else {
+						published = info
+					}
+				}
+			}
+		}
 		name, err := installBoxProgram(data, b)
 		if got := names(t, data+"/noclip/box-programs"); err != nil || !slices.Equal(got, []string{name}) || len(names(t, data+"/noclip/box-staging")) != 0 {
 			t.Errorf("sync %d: retry = %v; programs %v", i+1, err, got)
 		}
+		// A retry after a published failure reuses the published program.
+		if published != nil && err == nil {
+			if info, serr := os.Stat(data + "/noclip/box-programs/" + name); serr != nil {
+				t.Errorf("sync %d: retried program: %v", i+1, serr)
+			} else if !os.SameFile(published, info) {
+				t.Errorf("sync %d: retry installed a new program", i+1)
+			}
+		}
+	}
+	if before == 0 || after == 0 {
+		t.Fatalf("sync loop never failed before or after the rename: before = %d, after = %d", before, after)
 	}
 }
 

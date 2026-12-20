@@ -463,6 +463,7 @@ func TestPublishBoxSettingsSyncs(t *testing.T) {
 	// After it the complete file is visible, and a retry on the same root
 	// succeeds, syncing the chain again, and leaves only that file.
 	s := launch.Settings{Program: "p", Harnesses: []string{}, Picks: []string{}, State: "/s", Protect: []string{}}
+	before, after := 0, 0
 	for i := range 6 {
 		config := t.TempDir()
 		calls, real := 0, syncDir
@@ -473,13 +474,33 @@ func TestPublishBoxSettingsSyncs(t *testing.T) {
 			return real(fd)
 		}
 		fds := openFDs(t)
+		renamed := false
+		beforeRename = func() error { renamed = true; return nil }
 		err := publishBoxSettings(config, "b1", s)
+		beforeRename = func() error { return nil }
 		syncDir = real
 		if (calls > i) != (err != nil) {
 			t.Errorf("sync %d of %d failed: err = %v", i+1, calls, err)
 		}
 		if after := openFDs(t); after != fds {
 			t.Errorf("sync %d: %d descriptors open, were %d", i+1, after, fds)
+		}
+		// A failure before the rename publishes nothing; after it, the
+		// complete settings are visible.
+		if err != nil {
+			if !renamed {
+				before++
+				if _, lerr := os.Lstat(config + "/noclip/boxes/b1.json"); lerr == nil {
+					t.Errorf("sync %d: b1.json is visible before the rename", i+1)
+				} else if !os.IsNotExist(lerr) {
+					t.Errorf("sync %d: b1.json: %v", i+1, lerr)
+				}
+			} else {
+				after++
+				if got, rerr := launch.ReadSettings(config, "b1"); rerr != nil || !reflect.DeepEqual(got, s) {
+					t.Errorf("sync %d: published settings = %+v, %v", i+1, got, rerr)
+				}
+			}
 		}
 		*synced = nil
 		if err := publishBoxSettings(config, "b1", s); err != nil || !slices.Contains(*synced, config) || !slices.Contains(*synced, config+"/noclip") {
@@ -488,6 +509,9 @@ func TestPublishBoxSettingsSyncs(t *testing.T) {
 		if got := names(t, config+"/noclip/boxes"); !slices.Equal(got, []string{"b1.json"}) {
 			t.Errorf("sync %d: the folder holds %v", i+1, got)
 		}
+	}
+	if before == 0 || after == 0 {
+		t.Fatalf("sync loop never failed before or after the rename: before = %d, after = %d", before, after)
 	}
 
 	// A folder visible at the first open is synced into too.
