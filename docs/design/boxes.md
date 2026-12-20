@@ -32,8 +32,6 @@ user logs out; where the computer refuses, setup says so.
 
 - **Why:** the hub's account controls pairing, so the hub's admin interfaces stay outside every box. The user's own ID
   is the most straightforward mapping: no setup step, and ordinary ownership of box homes and read-only folders.
-- **Repositories:** a box's home is ordinary files on the host, so running git there from the host would run the box's
-  hooks and configuration as the user. The hub runs repository commands inside the box.
 
 ## The pieces
 
