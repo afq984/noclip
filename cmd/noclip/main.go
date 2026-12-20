@@ -424,10 +424,16 @@ func run() error {
 		args = append([]string{commandFirst}, args...)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: noclip [flags] serve|pair|approvals release|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
+		return errors.New("usage: noclip [flags] setup|serve|pair|approvals release|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+	if args[0] == "setup" {
+		if len(args) != 1 || fs.NFlag() != 0 {
+			return errors.New("usage: noclip setup")
+		}
+		return setup(ctx)
+	}
 	if args[0] != "serve" {
 		if *headless {
 			return errors.New("--headless requires serve")

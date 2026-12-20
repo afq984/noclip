@@ -68,6 +68,55 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
 - **No promise needs it.** The box decisions promise that agents survive hub restarts, and a turn whose box process
   died shows as unknown with resume offered.
 
+## Setup
+
+Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip` and both
+`noclip.service` and `noclip-box@.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`).
+It leaves starting and enabling the hub to the owner, who may still need to configure the listener and web assets
+or arrange a handover from a running hub. Once ready, run `systemctl --user enable --now noclip.service` for
+automatic starts, or `systemctl --user start noclip.service` for this run alone.
+
+**On upgrade, restart the running hub immediately after setup** with `systemctl --user restart noclip.service`.
+The running hub keeps its old executable, while each new box start uses the new launcher immediately.
+The old hub might write settings the new launcher refuses (`internal/box/launch/settings.go`, `ReadSettings`).
+Already running boxes stay up.
+
+The hub unit in `cmd/noclip/noclip.service` uses these settings (`systemd.unit(5)`, `systemd.exec(5)`,
+`systemd.service(5)`).
+
+- `Description=noclip hub` distinguishes it from the boxes in status output. `Type=exec` makes start fail if
+  systemd cannot execute the binary. The hub opens its sockets later.
+- `ExecStart=%h/.local/bin/noclip serve` selects the installed copy independently of PATH. With no flags, `serve`
+  reads `$XDG_CONFIG_HOME/noclip/noclip.toml` and uses the same defaults as a manual start (`cmd/noclip/main.go`,
+  `run`). Use the same HOME and XDG paths as the user manager. `WorkingDirectory=%h` gives relative paths such
+  as `assets` a stable base across deploys.
+- `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` finds the user's herdr for machine discovery
+  and the system tools including ssh, even when the manager starts before a login shell
+  (`internal/hub/machines/machines.go:80`, `internal/transport/transport.go:63`).
+  This replaces the manager's PATH, so to add folders use `systemctl --user edit noclip.service` and set the
+  full `Environment=PATH=…` under `[Service]` (`Environment=` leaves `$PATH` literal).
+- `Restart=on-failure` recovers from a crash and respects a clean exit. `RestartSec=5s` spaces out retries.
+  `StartLimitBurst=5` and `StartLimitIntervalSec=60s` stop a rapid failure loop after five starts in a minute,
+  for example on invalid settings. `WantedBy=default.target` lets the owner enable the hub for user manager startup.
+
+The hub inherits the user manager's `SSH_AUTH_SOCK` so ssh uses the owner's chosen agent. For agent authentication,
+enable the agent's socket. On this computer `systemctl --user enable --now gcr-ssh-agent.socket` also sets the
+variable (`/usr/lib/systemd/user/gcr-ssh-agent.socket:7–8`). For a socket that leaves it unset, such as OpenSSH's
+here, run `systemctl --user enable --now ssh-agent.socket` and put `SSH_AUTH_SOCK=${XDG_RUNTIME_DIR}/ssh-agent.socket`
+in `~/.config/environment.d/60-ssh-agent.conf` (match the path in `/usr/lib/systemd/user/ssh-agent.socket:7`).
+Run `systemctl --user daemon-reload` after editing the file, then restart a running hub to pick up the new
+environment (`environment.d(5)`, `systemd.environment-generator(7)`).
+
+### What can go wrong
+
+Setup refuses root and destinations another user owns. It follows links to HOME and XDG_CONFIG_HOME, checks
+ownership and write permissions there, and refuses links below them. The hub keeps box mounts away from the
+binary and the user manager's configuration, units and environment files (`cmd/noclip/boxsettings.go`, `boxPaths`).
+Setup syncs private files (binary 0700, units 0600) and renames each into place. An error can leave a mix of
+complete versions. Rerun setup to finish.
+A marker records a pending `systemctl --user daemon-reload` across interruptions and reload failures. A clean
+repeat leaves matching files alone and skips the reload (`cmd/noclip/setup.go`, `installSetupFiles`).
+
 ## Starting a box
 
 ### The unit
@@ -197,7 +246,9 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 - **The launcher refuses, at every start,** a read-only source or one of the box's own folders that:
   - **by path,** is, holds or sits inside a protected path, by each name as given and resolved (dangling links
     followed to their target), even if the protected path doesn't exist yet. Protected: the user's runtime folder;
-    the hub's state, configuration folder, admin and HTTP sockets, web assets and binary; every box's homes and
+    the hub's state, configuration folder, admin and HTTP sockets, web assets and binary;
+    `$XDG_CONFIG_HOME/systemd`, `$XDG_DATA_HOME/systemd` and `$XDG_CONFIG_HOME/environment.d`
+    (user units, drop-ins and manager settings, per `systemd.unit(5)` and `environment.d(5)`); every box's homes and
     journals; herdr's folder; `$SSH_AUTH_SOCK` and gpg-agent's folder (`$GNUPGHOME`, or `~/.gnupg`). A box that
     reached ssh-agent could log in to this computer through sshd. A box's own folder may sit inside its one root
     only;

@@ -46,6 +46,12 @@ func openPrivate(root string, names ...string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	return openOwned(fd, root, true, names...)
+}
+
+// openOwned takes ownership of fd. Shared installation folders such as
+// ~/.local/bin may be readable by others. Only a private leaf needs 0700.
+func openOwned(fd int, root string, private bool, names ...string) (int, error) {
 	mount, err := mountOf(fd)
 	path := root
 	for i := 0; err == nil && i < len(names); i++ {
@@ -80,7 +86,7 @@ func openPrivate(root string, names ...string) (int, error) {
 			switch {
 			case merr != nil:
 				err = merr
-			case st.Uid != uint32(os.Getuid()) || st.Mode&0022 != 0 || i == len(names)-1 && st.Mode&0777 != 0700:
+			case st.Uid != uint32(os.Getuid()) || st.Mode&0022 != 0 || private && i == len(names)-1 && st.Mode&0777 != 0700:
 				err = fmt.Errorf("%s must be the user's own and private", path)
 			case m != mount:
 				err = fmt.Errorf("%s is on another mount than %s", path, root)

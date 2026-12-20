@@ -31,11 +31,13 @@ go_library(
         "coordinators_plain.go",
         "listen.go",
         "main.go",
+        "setup.go",
         "trusted.go",
     ],
     embedsrcs = [
         ":box_asset",
         ":coordinator_assets",
+        "noclip.service",
     ],  # keep
     importpath = "github.com/afq984/noclip/cmd/noclip",
     visibility = ["//visibility:private"],
@@ -145,6 +147,7 @@ go_test(
         "integration_test.go",
         "listen_test.go",
         "main_test.go",
+        "setup_test.go",
     ],
     data = [
         ":noclip",

@@ -80,6 +80,9 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 	configHome, dataHome := xdg("XDG_CONFIG_HOME", ".config"), xdg("XDG_DATA_HOME", ".local/share")
 	state = anchor("state folder", h.State)
 	need("configuration folder", configHome+"/noclip")
+	need("user manager configuration", configHome+"/systemd")
+	need("user units", dataHome+"/systemd")
+	need("user manager environment", configHome+"/environment.d")
 	need("configuration file", h.Config)
 	socket("admin socket", h.Admin)
 	if !h.Headless {

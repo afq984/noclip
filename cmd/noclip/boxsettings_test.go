@@ -39,7 +39,8 @@ func defaultServing() hubServing {
 }
 
 func TestBoxPaths(t *testing.T) {
-	defaultList := []string{"/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/run/u/noclip/admin.sock", "/run/u/noclip/web.sock",
+	defaultList := []string{"/h/.config/systemd", "/h/.local/share/systemd", "/h/.config/environment.d",
+		"/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/run/u/noclip/admin.sock", "/run/u/noclip/web.sock",
 		"/srv/web", "/opt/noclip/noclip", "/h/.local/bin/noclip", "/h/.config/herdr", "/h/.config/herdr/herdr.sock",
 		"/run/u/noclip/agent.sock", "/h/.local/state/noclip/run/agent.sock", "/h/.gnupg", "/h/.cache/noclip", "/h/.local/share/noclip/box-staging"}
 	run := map[string]string{"XDG_RUNTIME_DIR": "/run/u"}
@@ -53,7 +54,8 @@ func TestBoxPaths(t *testing.T) {
 	}{
 		{name: "default folders", env: run, want: defaultList},
 		{name: "a hub with no runtime folder", change: func(h *hubServing) { h.Admin = "/h/.local/state/noclip/admin.sock" },
-			want: []string{"/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/h/.local/state/noclip/admin.sock", "/run/u/noclip/web.sock",
+			want: []string{"/h/.config/systemd", "/h/.local/share/systemd", "/h/.config/environment.d",
+				"/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/h/.local/state/noclip/admin.sock", "/run/u/noclip/web.sock",
 				"/srv/web", "/opt/noclip/noclip", "/h/.local/bin/noclip", "/h/.config/herdr", "/h/.config/herdr/herdr.sock",
 				"/h/.local/state/noclip/run/agent.sock", "/h/.gnupg", "/h/.cache/noclip", "/h/.local/share/noclip/box-staging"}},
 		{name: "every folder moved", state: "/data/hub-state",
@@ -62,11 +64,13 @@ func TestBoxPaths(t *testing.T) {
 			change: func(h *hubServing) {
 				h.State, h.Admin, h.Config, h.Cfg.Coordinator = "/data/hub-state", "/r/a", "/etc/hub.toml", "/opt/coord"
 			},
-			want: []string{"/c/noclip", "/etc/hub.toml", "/r/a", "/run/u/noclip/web.sock", "/srv/web", "/opt/noclip/noclip", "/h/.local/bin/noclip",
+			want: []string{"/c/systemd", "/d/systemd", "/c/environment.d",
+				"/c/noclip", "/etc/hub.toml", "/r/a", "/run/u/noclip/web.sock", "/srv/web", "/opt/noclip/noclip", "/h/.local/bin/noclip",
 				"/opt/coord", "/c/herdr", "/hs/herdr.sock", "/r/noclip/agent.sock", "/st/noclip/run/agent.sock", "/ssh/agent", "/gpg", "/h/.cache/noclip", "/d/noclip/box-staging"}},
 		{name: "paths with spaces and newlines", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u v", "SSH_AUTH_SOCK": "/s s/a\nb"},
 			change: func(h *hubServing) { h.Cfg.Assets = "/srv/my web" },
-			want: sorted("/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/run/u/noclip/admin.sock", "/run/u/noclip/web.sock", "/srv/my web",
+			want: sorted("/h/.config/systemd", "/h/.local/share/systemd", "/h/.config/environment.d",
+				"/h/.config/noclip", "/h/.config/noclip/noclip.toml", "/run/u/noclip/admin.sock", "/run/u/noclip/web.sock", "/srv/my web",
 				"/opt/noclip/noclip", "/h/.local/bin/noclip", "/h/.config/herdr", "/h/.config/herdr/herdr.sock", "/run/u v/noclip/agent.sock",
 				"/h/.local/state/noclip/run/agent.sock", "/s s/a\nb", "/h/.gnupg", "/h/.cache/noclip", "/h/.local/share/noclip/box-staging")},
 		{name: "agent socket override", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "NOCLIP_AGENT_SOCK": "/x/agent.sock"},
