@@ -20,6 +20,21 @@ What the box decisions ask of it:
   (`internal/box/creds`).
 - **Pass the escape tests.**
 
+## In short
+
+The default implementation uses user namespaces on the hub's computer, so the app can make a box without root. Box
+processes run as the user's own Unix ID, with their own mount and PID namespaces: a home of their own, the system and
+the user's installed harnesses read-only, and a fresh `/proc`. One noclip process per running box, outside the hub,
+starts everything in the box and carries the agents' input and output, keeping output so the hub catches up after a
+restart. The hub reaches it over a private socket per box. A box runs until the user stops it; stopping it ends its
+processes and keeps its home. Setup turns on systemd's linger for the user's account, so boxes keep running after the
+user logs out; where the computer refuses, setup says so.
+
+- **Why:** the hub's account controls pairing, so the hub's admin interfaces stay outside every box. The user's own ID
+  is the most straightforward mapping: no setup step, and ordinary ownership of box homes and read-only folders.
+- **Repositories:** a box's home is ordinary files on the host, so running git there from the host would run the box's
+  hooks and configuration as the user. The hub runs repository commands inside the box.
+
 ## The pieces
 
 ```
