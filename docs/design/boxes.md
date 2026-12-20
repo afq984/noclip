@@ -8,9 +8,9 @@
 
 What the box decisions ask of it:
 
-- **Run agents of any harness together, with their own files and processes.** The box can't reach the hub's state,
-  sockets, configuration, binary or web assets, the user's runtime directory, processes outside it, or other boxes'
-  files and processes.
+- **Run agents of any harness together, with their own files and processes.** The box can't use a file outside it
+  that wasn't given to it, such as the hub's state, configuration, binary or web assets, the Unix sockets the hub
+  listens on, the runtime directory of the hub's account, or other boxes' files. It can't see processes outside it.
 - **Keep agents running while the hub restarts,** and let the hub catch up on their output.
 - **Run Files, Changes and the terminal inside the box.**
 - **Create, start, stop and delete boxes from the app,** with no root.
@@ -659,8 +659,8 @@ the box if pasta ends.
      --user --map-current-user --keep-caps --net`, pasta ran its command with `169.254.2.1/16` on `tap0`). The box
      starts offline.
 6. **The host's network changing after a box starts.** The rules hold the host's prefixes from the box's start, and
-   interface addresses can't name every private destination even then. The owner accepted both gaps (The owner's
-   answers).
+   interface addresses can't name every private destination even then. The owner accepted rules fixed at a box's start
+   (The owner's answers); the second gap is in Not promised, as the council worded it.
 7. **A stage skipped.** `noclip box start` always execs pasta with the fixed flags; nothing it inherits skips that.
    The stages check each other:
    - The outer stage passes its process ID (which pasta keeps), its user and group IDs, and its network namespace's
@@ -955,7 +955,8 @@ parameter, defaulting to the host's.
   refuse; a host at a public address behind a router or a VPN it can reach, as the second Not promised line below
   says. That goes under Not promised too: "names the host's resolver answers, such as LAN and tailnet names".
 
-**Rules fixed at a box's start: accepted,** with no restart notice. The promise: a box reaches only public internet
+**Rules fixed at a box's start: accepted** by the owner. No restart notice is the council's choice (session 014), not
+the owner's. The promise: a box reaches only public internet
 addresses, never the host's own addresses as they were when the box started.
 - **Why:** the fixed private and special-purpose ranges always hold. What interface addresses can't show can't be
   enforced rootlessly where traffic leaves, either.

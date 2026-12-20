@@ -961,13 +961,14 @@ components hold view state only. Agent text goes in via `textContent` or a text 
 
 ## 12. Features outside the current scope
 
+Files and Changes are in scope: an agent presents its changes for review (`docs/decisions.md`, Features).
+
 | Collie feature | Why it is out |
 |---|---|
 | Voice input (Whistle STT) | system dictation already works in a plain text field |
 | Attachments, image editor, paste chips | need upload and storage paths; text covers the core loop |
 | Walky talky; durable agents and `/conversations` | separate products; we drive TUI agents under herdr only |
 | Crews, packs, failover | our hub is multi-machine by design |
-| Files and Changes views | transcript edit diffs cover "what changed"; heavy on a slow link |
 | New page, launchers, worktrees, resume | agent launch and resume are handled in herdr |
 | Pane, tab and space management (rename, close, pin) | herdr's job; mistakes there are destructive |
 | Key-board editor, chords, presets, layout codes | one fixed key pad covers Claude Code and Codex |

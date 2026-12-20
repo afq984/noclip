@@ -37,7 +37,7 @@ Every feature meets these.
 - **Desktop.** Good desktop support. That covers normal text operations such as double- and triple-click selection,
   efficient use of space, a self-explanatory interface and intuitive navigation.
 - **Slow connections.** Usable over a slow connection between the hub and the client. **Proposed:** That means the hub's
-  live traffic to the client. The app's one-time download, its fonts and first setup matter much less.
+  live traffic to the client. The app's one-time download, its fonts and first setup matter less.
 
 ### Features
 
@@ -156,7 +156,7 @@ rights on the host.
 |---|---|---|
 | Only paired clients act as the user over the network. | Every connection proves a paired device's key, and pairing needs a one-time code from the host (the access design note). | `internal/hub/auth/auth_test.go` |
 | Nothing in a box can use a file outside the box that wasn't given to that box. That includes the hub's state, configuration, binary and web assets, the Unix sockets the hub listens on, the runtime directory of the hub's account, and other boxes' files. Nothing in a box can see, signal or trace a process outside the box. | Each box has its own mount and PID namespaces, and only what is given to a box is mounted in it (Boxes). | Escape tests (One gate) |
-| **Proposed:** A box reaches outside services only at public internet addresses, IPv4 or IPv6. It never reaches a private or special-purpose address range, or another box. It never reaches the host's own addresses, its loopback included, or the networks the host is directly on, as they were when the box started. Its DNS traffic on port 53 goes only to the host's resolver. | Each box has its own network namespace. pasta carries its traffic out, and rules the box can't change, loaded before anything in it runs, refuse every other destination (Boxes). | `internal/box/escape` (`TestNetwork`, `TestGatewayLoopback`, `TestDNS`), `internal/box/netrules` (`TestStandIn`), `internal/box/launch` (`TestNetworkChain`) |
+| A box reaches outside services only at public internet addresses, IPv4 or IPv6. It never reaches a private or special-purpose address range, or another box. It never reaches the host's own addresses, its loopback included, or the networks the host is directly on, as they were when the box started. Its DNS traffic on port 53 goes only to the host's resolver. | Each box has its own network namespace. pasta carries its traffic out, and rules the box can't change, loaded before anything in it runs, refuse every other destination (Boxes). | `internal/box/escape` (`TestNetwork`, `TestGatewayLoopback`, `TestDNS`), `internal/box/netrules` (`TestStandIn`), `internal/box/launch` (`TestNetworkChain`) |
 | An agent can't use noclip to message, watch or start an agent in another box. | A box's messaging command reaches only its own box, and noclip routes each box's messages on their own (Messages). | `internal/hub/channel/channel_test.go`, adapted to boxes |
 | Nothing a box produces runs as code on the hub's origin. | Files from a box are served in an opaque origin, and its HTML runs in a sandboxed frame (Agent content). | `internal/hub/api/chat_test.go` for attachments; file links and HTML need tests |
 | Push payloads are encrypted end to end. | Each payload is encrypted to the browser's own key. | `internal/hub/webpush/webpush_test.go` |
@@ -165,10 +165,10 @@ rights on the host.
 - isolation between agents in one box: any of them can act for the others;
 - protection for what a box is given, such as copied logins or a picked folder: anything in the box can read it, use it
   and send it anywhere the box can reach;
-- **Proposed:** network isolation from public addresses the host gains after a box starts, such as on a network it
+- network isolation from public addresses the host gains after a box starts, such as on a network it
   joins, until the box restarts;
-- **Proposed:** network isolation from public-addressed networks the host reaches through a router or VPN;
-- **Proposed:** secrecy of the host's private names: through the host's resolver and `/etc/hosts`, a box can learn LAN
+- network isolation from public-addressed networks the host reaches through a router or VPN;
+- secrecy of the host's private names: through the host's resolver and `/etc/hosts`, a box can learn LAN
   and tailnet names and their addresses;
 - protection from a stolen client until it is revoked;
 - protection from Tailscale's coordination server without Tailnet Lock;
@@ -417,7 +417,3 @@ None open.
   point. A standard or principle says what, never how: one that names a technology is a decision in disguise.
 - **Examples illustrate; they don't limit.** A list that follows "such as" or "for example" is never complete.
 - **Anything can be challenged,** a standard included. Raise it with the owner.
-- **Proposed:** **Only the owner's words are a basis.** This file's confirmed text and the owner's dated instructions
-  are the only grounds for limiting what noclip does, or for declining what the owner asks. Anything else, such as an
-  agent's own reasoning, another agent's choice, a design note, the code as it stands or a tool's default, is never a
-  basis. An agent reports it as a fact with its cost, and the owner decides.
