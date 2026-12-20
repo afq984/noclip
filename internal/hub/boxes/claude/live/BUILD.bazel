@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "live_test",
+    srcs = ["live_test.go"],
+    data = [
+        "//cmd/noclip",
+        "//cmd/noclip-box",
+        "//internal/box/launch:noclip-box@.service",
+        "@claude_code_linux_amd64//:claude",
+    ],  # keep
+    env = {
+        "NOCLIP_BIN": "$(rootpath //cmd/noclip)",
+        "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
+        "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
+        "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
+    },  # keep
+    # It starts a unit in the user's own service manager, so it runs only when
+    # asked, outside the sandbox.
+    tags = [
+        "local",
+        "manual",
+    ],
+    deps = [
+        "//internal/box/client",
+        "//internal/box/launch",
+        "//internal/hub/boxes/claude",
+    ],
+)
