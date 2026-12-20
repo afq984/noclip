@@ -270,7 +270,7 @@ func (f *fixture) busy(t *testing.T) box {
 			      (?1,'same',2,'done','agent','user','b','test',1,'started',2),
 			      (?1,'same',3,'idle','agent','user','c','test',1,'started',3),
 			      (?1,'same',4,'helper','login','user','d','test',1,'pending',NULL)`,
-		`INSERT INTO box_drivers VALUES(?1,'a','work','test','active','turn','live'),
+		`INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition) VALUES(?1,'a','work','test','active','turn','live'),
 			(?1,'b','done','test','finished','turn','ended'),(?1,'c','idle','test','idle',NULL,'live'),
 			(?1,'d','helper','test',NULL,NULL,'starting')`,
 		`INSERT INTO box_processes(box,instance,process,last_input_id,stdout_consumed,stderr_consumed,exit_code)

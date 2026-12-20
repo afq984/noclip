@@ -19,7 +19,7 @@ func helperIntent(key string) startIntent {
 func TestClaudeStartChoices(t *testing.T) {
 	for _, tc := range []struct {
 		op, policy string
-	}{{"create", "default"}, {"attach", "off"}, {"resume", "default"}, {"resume", "off"}} {
+	}{{"create", "default"}, {"attach", "off"}} {
 		t.Run(tc.op+"/"+tc.policy, func(t *testing.T) {
 			f, ctx := newFixture(t), t.Context()
 			b := f.live(t, "instance")
@@ -80,6 +80,7 @@ func TestClaudeStartChoices(t *testing.T) {
 				changed("session", q)
 				q = i
 				q.Operation = "resume"
+				q.ExpectedJob, q.OriginJob = s.Job, s.Job
 				changed("operation", q)
 			}
 			check(t, f.ended(ctx, b, "exit", false))
@@ -125,7 +126,7 @@ func TestClaudeStartGuards(t *testing.T) {
 	// Failed saves spent neither the key nor the ID.
 	check(t, f.saveStart(ctx, s, s.Pending))
 	for _, edit := range []string{"agent=NULL", "operation=NULL", "operation='bad'", "snapshot_policy=NULL",
-		"operation='resume',snapshot_policy='bad'", "accept_incomplete_scan=NULL", "accept_incomplete_scan=2",
+		"accept_incomplete_scan=NULL", "accept_incomplete_scan=2",
 		"requested_folder=''", "requested_mode=''", "requested_model=''", "kind='login'", "harness='codex'"} {
 		_, err := f.db.DB.Exec("UPDATE box_starts SET " + edit)
 		refused(t, edit, err)
@@ -229,7 +230,7 @@ func (f *fixture) wantDriver(t *testing.T, s start, disposition, session string,
 		t.Fatalf("driver for %q on harness %q: %v", s.Agent, s.Harness, err)
 	}
 	want := driver{startKey: s.startKey, Agent: s.Agent, Harness: s.Harness, Session: session,
-		Disposition: disposition, Process: process}
+		Disposition: disposition, Process: process, ResumeJob: s.OriginJob, ResumeTurn: s.OriginTurn}
 	if got != want {
 		t.Fatalf("driver got %+v, want %+v", got, want)
 	}
@@ -419,7 +420,6 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")
 	// Make the stored harness distinguishable from the argument to save.
-	// Both first reservation and reuse must read the stored job.
 	f.exec(t, `CREATE TRIGGER distinguish AFTER INSERT ON box_starts BEGIN
 		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'agy' ELSE 'codex' END
 		WHERE box=NEW.box AND job=NEW.job; END`)
@@ -429,7 +429,7 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	f.wantDriver(t, s, "starting", "s", 0)
 	check(t, f.settleStart(ctx, s.startKey, "notStarted", 0))
 	f.wantDriver(t, s, "ended", "s", 0)
-	i := agentIntent("next", "one", "s")
+	i := agentIntent("next", "two", "s")
 	i.Harness = "agy"
 	next := f.save(t, b, i, 2)
 	next.Harness = "codex"
@@ -437,12 +437,12 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	f.wantDriver(t, next, "starting", "s", 0)
 	// The foreign key alone cannot prevent a corrupt reservation from
 	// being promoted to live with the wrong harness.
-	f.exec(t, "UPDATE box_drivers SET harness='wrong'")
+	f.exec(t, "UPDATE box_drivers SET harness='wrong' WHERE agent='two'")
 	refused(t, "wrong driver harness", f.settleStart(ctx, next.startKey, "started", 1))
 	f.saved(t, b, next, "pending", 0)
-	f.exec(t, "UPDATE box_drivers SET harness=?,disposition='ended'", next.Harness)
+	f.exec(t, "UPDATE box_drivers SET harness=?,disposition='ended' WHERE agent='two'", next.Harness)
 	refused(t, "ended driver", f.settleStart(ctx, next.startKey, "started", 1))
-	f.exec(t, "UPDATE box_drivers SET disposition='starting'")
+	f.exec(t, "UPDATE box_drivers SET disposition='starting' WHERE agent='two'")
 	check(t, f.settleStart(ctx, next.startKey, "started", 1))
 	f.wantDriver(t, next, "live", "s", 1)
 }
@@ -482,13 +482,15 @@ func TestDriverReservation(t *testing.T) {
 	f.exec(t, `UPDATE box_drivers SET turn='old' WHERE agent='one'`)
 	check(t, f.end(t, s.startKey))
 	refused(t, "duplicate release", f.end(t, s.startKey))
-	other := f.save(t, b, agentIntent("take", "two", "s"), 4)
+	for _, spent := range []string{"one", "two"} {
+		attempt := f.plan(t, b, agentIntent("take", spent, "s"), 4)
+		refused(t, "reuse of "+spent, f.saveStart(ctx, attempt, attempt.Pending))
+	}
+	other := f.save(t, b, agentIntent("take", "five", "s"), 4)
 	check(t, f.settleStart(ctx, other.startKey, "started", 2))
 	f.wantDriver(t, other, "live", "s", 2)
-	reused := f.save(t, b, agentIntent("reuse", "one", ""), 5)
-	check(t, f.settleStart(ctx, reused.startKey, "started", 3))
 	refused(t, "late release", f.end(t, s.startKey))
-	f.wantDriver(t, reused, "live", "", 3)
+	f.wantDriver(t, other, "live", "s", 2)
 }
 
 func TestDriverLearnedSession(t *testing.T) {

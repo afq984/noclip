@@ -248,7 +248,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		execSQL(t, db, `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
 			VALUES(?,'i',2,'next','agent','user','copy','test',1)`, box)
 		execSQL(t, db, `INSERT INTO box_processes(box,instance,process,last_input_id) VALUES(?,'i',7,1)`, box)
-		execSQL(t, db, `INSERT INTO box_drivers VALUES(?,'agent','job','test','session','turn','unknown')`, box)
+		execSQL(t, db, `INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition) VALUES(?,'agent','job','test','session','turn','unknown')`, box)
 		execSQL(t, db, `INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,turn,question,claimed,state)
 			VALUES(?,1,'user','reply','job','answer','turn','q',1,'dispatched')`, box)
 		execSQL(t, db, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key)
@@ -268,7 +268,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		newInput = `INSERT INTO box_inputs VALUES('a','i',7,2,'user','extra','pending')`
 		newClaim = `UPDATE box_requests SET kind='answer',turn='turn',question='q',claimed=1,state='dispatched'
 			WHERE box='a' AND request_key='extra'`
-		newDriver = `INSERT INTO box_drivers VALUES('a','other','next','test','session',NULL,'starting')`
+		newDriver = `INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition) VALUES('a','other','next','test','session',NULL,'starting')`
 		unique    = "UNIQUE constraint failed: "
 		check     = "CHECK constraint failed: "
 		fk        = "FOREIGN KEY constraint failed"
@@ -282,7 +282,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		{"start key", `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision,outcome)
 			VALUES('a','i',3,'other','agent','user','start','test',1,'notStarted')`,
 			unique + "box_starts.box, box_starts.source, box_starts.request_key"},
-		{"driver job", `INSERT INTO box_drivers VALUES('a','another','job','test','another',NULL,'starting')`,
+		{"driver job", `INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition) VALUES('a','another','job','test','another',NULL,'starting')`,
 			unique + "box_drivers.box, box_drivers.job"},
 		{"reused request", `INSERT INTO box_inputs VALUES('a','i',7,2,'user','reply','written')`,
 			unique + "box_inputs.box, box_inputs.source, box_inputs.request_key"},

@@ -24,18 +24,26 @@ type startIntent struct {
 	Operation                 string
 	Requested                 startChoices
 	AcceptIncompleteScan      bool
+	// On Resume the latest attempt may have failed before readiness.
+	ExpectedJob           string
+	OriginJob, OriginTurn string
 }
 
 func (i startIntent) valid() bool {
 	if i.Source == "" || i.Key == "" || i.Kind == "" {
 		return false
 	}
+	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
+		return false
+	}
 	if i.Kind == "agent" && i.Harness == "claude" {
 		switch i.Operation {
 		case "create":
 			return i.Agent != "" && i.RequestedSession == ""
-		case "attach", "resume":
+		case "attach":
 			return i.Agent != "" && i.RequestedSession != ""
+		case "resume":
+			return i.Agent != "" && i.RequestedSession != "" && i.ExpectedJob != "" && i.OriginJob != ""
 		default:
 			return false
 		}
@@ -71,7 +79,8 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(session,''),coalesce(task_ref,''),revision,outcome,coalesce(process,0),
 	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
 	coalesce(folder,''),coalesce(mode,''),coalesce(model,''),coalesce(starter,''),
-	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0) FROM box_starts`
+	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
+	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,'') FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -79,7 +88,7 @@ func scanStart(row *sql.Row) (start, error) {
 		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process,
 		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
 		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
-		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan)
+		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn)
 	if s.Operation != "create" {
 		s.RequestedSession = s.Session
 	}
@@ -113,10 +122,23 @@ func (r records) planStart(ctx context.Context, b box, intent startIntent) (star
 	if last == math.MaxInt64 {
 		return start{}, errors.New("box start IDs exhausted")
 	}
-	return start{
+	s = start{
 		startKey:    startKey{b.ID, hub.ID("j-", 16), client.Pending{Instance: b.Instance, ID: uint64(last + 1)}},
 		startIntent: intent, Session: intent.RequestedSession, Revision: revision,
-	}, nil
+	}
+	if s.Operation == "resume" {
+		// Prepare the launch from the original job. Only the driver check
+		// at save can authorize using this target.
+		origin, err := scanStart(r.db.DB.QueryRowContext(ctx, selectStart+`
+			WHERE box=? AND job=? AND agent=? AND harness=? AND session=? AND outcome='started'`,
+			s.Box, s.OriginJob, s.Agent, s.Harness, s.Session))
+		if err != nil {
+			return start{}, err
+		}
+		s.Starter, s.StockVersion, s.SnapshotPolicy = origin.Starter, origin.StockVersion, origin.SnapshotPolicy
+		s.Resolved = origin.Resolved
+	}
+	return s, nil
 }
 
 func (r records) pendingStart(ctx context.Context, b box) (start, error) {
@@ -155,26 +177,44 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		if err := changeOne(ctx, c, `INSERT INTO box_starts
 			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref,
 			 operation,requested_folder,requested_mode,requested_model,folder,mode,model,
-			 starter,stock_version,snapshot_policy,accept_incomplete_scan)
+			 starter,stock_version,snapshot_policy,accept_incomplete_scan,expected_job,origin_job,origin_turn)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''),
 			 nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),
-			 nullif(?,''),nullif(?,0),nullif(?,''),?)`,
+			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''))`,
 			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef,
 			s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model, s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model,
-			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""}); err != nil {
+			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""},
+			s.ExpectedJob, s.OriginJob, s.OriginTurn); err != nil {
 			return err
 		}
 		if s.Kind != "agent" {
 			return nil
 		}
-		// Derive the reservation from the saved job. Only an ended driver
-		// can be replaced, even when the new job wants a different session.
+		if s.Operation == "resume" {
+			return replaceDriver(ctx, c, s.startKey)
+		}
+		// An agent ID is spent at reservation, even if the start fails.
 		return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,session,disposition)
-			SELECT box,agent,job,harness,session,'starting' FROM box_starts WHERE box=? AND job=?
-			ON CONFLICT(box,agent) DO UPDATE SET job=excluded.job,harness=excluded.harness,
-			session=excluded.session,turn=NULL,disposition='starting' WHERE box_drivers.disposition='ended'`,
+			SELECT box,agent,job,harness,session,'starting' FROM box_starts
+			WHERE box=? AND job=? AND operation IS NOT 'resume'`,
 			s.Box, s.Job)
 	})
+}
+
+// A failed attempt changes the latest job but leaves the target intact.
+// Compare both against the saved request. A NULL origin turn means idle.
+func replaceDriver(ctx context.Context, c *sql.Conn, k startKey) error {
+	return changeOne(ctx, c, `UPDATE box_drivers AS d SET job=n.job,turn=NULL,disposition='starting'
+		FROM box_starts AS n
+		JOIN box_starts AS prev USING(box,agent,harness,session)
+		JOIN box_starts AS origin USING(box,agent,harness,session)
+		WHERE n.box=? AND n.job=? AND n.operation='resume'
+		AND prev.job=n.expected_job AND origin.job=n.origin_job AND origin.outcome='started'
+		AND (origin.starter,origin.stock_version,origin.snapshot_policy,origin.folder,origin.mode,origin.model)
+		  = (n.starter,n.stock_version,n.snapshot_policy,n.folder,n.mode,n.model)
+		AND d.box=n.box AND d.agent=n.agent AND d.harness=n.harness AND d.session=n.session
+		AND d.disposition='ended' AND d.job=n.expected_job
+		AND d.resume_job=n.origin_job AND d.resume_turn IS n.origin_turn`, k.Box, k.Job)
 }
 
 // Only a definitive start or query result settles the slot. An unknown
@@ -221,6 +261,7 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 type driver struct {
 	startKey
 	Agent, Harness, Session, Turn, Disposition string
+	ResumeJob, ResumeTurn                      string
 	Process                                    int
 }
 
@@ -228,10 +269,11 @@ type driver struct {
 func (r records) loadDriver(ctx context.Context, boxID, agent string) (driver, error) {
 	var d driver
 	err := r.db.DB.QueryRowContext(ctx, `SELECT d.box,d.job,s.instance,s.start_id,d.agent,d.harness,
-		coalesce(d.session,''),coalesce(d.turn,''),d.disposition,coalesce(s.process,0)
+		coalesce(d.session,''),coalesce(d.turn,''),d.disposition,coalesce(s.process,0),
+		coalesce(d.resume_job,''),coalesce(d.resume_turn,'')
 		FROM box_drivers d JOIN box_starts s USING(box,job,agent,harness)
 		WHERE d.box=? AND d.agent=?`, boxID, agent).Scan(&d.Box, &d.Job, &d.Instance, &d.ID, &d.Agent,
-		&d.Harness, &d.Session, &d.Turn, &d.Disposition, &d.Process)
+		&d.Harness, &d.Session, &d.Turn, &d.Disposition, &d.Process, &d.ResumeJob, &d.ResumeTurn)
 	return d, err
 }
 

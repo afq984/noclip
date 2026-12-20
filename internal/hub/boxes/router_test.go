@@ -510,8 +510,8 @@ func TestRouterRetirement(t *testing.T) {
 	m, f := manager(t)
 	ctx := t.Context()
 	b, _ := f.peer(t, m)
-	f.worker(t, b, "alice", 1, 7)
-	f.worker(t, b, "bob", 2, 8)
+	alice := f.original(t, b, "alice", "create", 1, 7)
+	bob := f.original(t, b, "bob", "create", 2, 8)
 	r := getRouter(t, m, b)
 	admit(r)
 	old := lookup(t, r, 7, "bob")
@@ -546,8 +546,10 @@ func TestRouterRetirement(t *testing.T) {
 	refused(t, "retired callback", r.recheck(ctx, old))
 	check(t, f.running(ctx, f.want(t, b.ID, "starting", 1, 1, ""), "next", 1))
 	next := f.want(t, b.ID, "running", 1, 1, "next")
-	for i, name := range []string{"alice", "bob"} {
-		s := f.save(t, next, agentIntent("new-"+name, name, ""), uint64(1+i))
+	// Both ready drivers retired idle. Reuse their names and process numbers.
+	f.exec(t, "UPDATE box_drivers SET resume_job=job WHERE box=?", b.ID)
+	for i, oldStart := range []start{alice, bob} {
+		s := f.save(t, next, resumeIntent(oldStart, "new-"+oldStart.Agent, ""), uint64(1+i))
 		check(t, f.settleStart(ctx, s.startKey, "started", 7+i))
 	}
 	noRoute(t, r, 7, "bob")

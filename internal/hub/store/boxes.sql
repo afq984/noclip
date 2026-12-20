@@ -70,6 +70,9 @@ CREATE TABLE box_starts (
   stock_version INTEGER,
   snapshot_policy TEXT,
   accept_incomplete_scan INTEGER,
+  expected_job TEXT,
+  origin_job TEXT,
+  origin_turn TEXT CHECK (origin_turn <> ''),
   outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
   process INTEGER CHECK (process > 0),
   PRIMARY KEY (box, instance, start_id),
@@ -89,6 +92,13 @@ CREATE TABLE box_starts (
     AND folder IS NULL AND mode IS NULL AND model IS NULL AND starter IS NULL
     AND stock_version IS NULL AND snapshot_policy IS NULL AND accept_incomplete_scan IS NULL
   END IS TRUE),
+  CHECK (CASE WHEN operation='resume' THEN
+    expected_job <> '' AND expected_job <> job AND origin_job <> '' AND origin_job <> job
+  ELSE
+    expected_job IS NULL AND origin_job IS NULL AND origin_turn IS NULL
+  END IS TRUE),
+  FOREIGN KEY (box, expected_job) REFERENCES box_starts(box, job),
+  FOREIGN KEY (box, origin_job) REFERENCES box_starts(box, job),
   FOREIGN KEY (box, instance) REFERENCES box_instances(box, instance) ON DELETE CASCADE,
   FOREIGN KEY (box, revision) REFERENCES box_settings(box, revision)
 ) STRICT, WITHOUT ROWID;
@@ -203,9 +213,13 @@ CREATE TABLE box_drivers (
   harness TEXT NOT NULL,
   session TEXT,
   turn TEXT,
+  resume_job TEXT,
+  resume_turn TEXT CHECK (resume_turn <> ''),
   disposition TEXT NOT NULL CHECK (disposition IN ('starting','live','unknown','ended')),
   PRIMARY KEY (box, agent),
   UNIQUE (box, job),
+  CHECK ((resume_job IS NULL AND resume_turn IS NULL) OR (resume_job <> '' AND session <> '') IS TRUE),
+  FOREIGN KEY (box, resume_job) REFERENCES box_starts(box, job),
   FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX box_session_driver ON box_drivers(box, harness, session)
