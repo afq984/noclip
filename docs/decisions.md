@@ -36,7 +36,8 @@ Every feature meets these.
 - **Phone.** Good phone support.
 - **Desktop.** Good desktop support. That covers normal text operations such as double- and triple-click selection,
   efficient use of space, a self-explanatory interface and intuitive navigation.
-- **Slow connections.** Usable over a slow connection between the hub and the client.
+- **Slow connections.** Usable over a slow connection between the hub and the client. **Proposed:** That means the hub's
+  live traffic to the client. The app's one-time download, its fonts and first setup matter much less.
 
 ### Features
 
