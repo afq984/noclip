@@ -3,6 +3,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "boxes",
     srcs = [
+        "inputs.go",
+        "observations.go",
         "records.go",
         "starts.go",
     ],
@@ -11,6 +13,7 @@ go_library(
     deps = [
         "//internal/box/client",
         "//internal/box/launch",
+        "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/store",
     ],
@@ -19,12 +22,16 @@ go_library(
 go_test(
     name = "boxes_test",
     srcs = [
+        "inputs_test.go",
+        "observations_test.go",
         "records_test.go",
         "starts_test.go",
     ],
     embed = [":boxes"],
     deps = [
+        "//internal/box/client",
         "//internal/box/launch",
+        "//internal/box/wire",
         "//internal/hub/store",
     ],
 )

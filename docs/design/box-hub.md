@@ -38,6 +38,9 @@ with their box.
   its saved job. Reject changed intent under that key. Reserve a known session within
   its box and harness as soon as the start is saved or the session becomes known.
   Keep the claim through uncertainty until the hub confirms the driver ended or never ran.
+- **One answer per question.** A held message has no input ID. Dispatch assigns one
+  and, for an answer, claims the open question in the same transaction. Release the
+  claim only if no bytes were written and the question is still open.
 - **Query, never resend.** Resolve a lost reply by its saved ID. A completed pipe write
   establishes that bytes were sent. Only a harness acknowledgement establishes delivery,
   and only a turn result establishes completion.

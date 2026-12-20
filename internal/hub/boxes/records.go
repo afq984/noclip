@@ -254,6 +254,8 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 		for _, q := range []string{
 			`UPDATE box_starts SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,
 			`UPDATE box_inputs SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,
+			`UPDATE box_requests SET body=NULL WHERE box=?1 AND state='dispatched' AND body IS NOT NULL
+				AND job IN (SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
 			`UPDATE box_processes SET exit_unknown=1 WHERE box=?1 AND instance=?2 AND exit_code IS NULL AND exit_unknown=0`,
 			`UPDATE box_drivers SET disposition=CASE WHEN disposition='live' AND turn IS NULL THEN 'ended' ELSE 'unknown' END
 				WHERE box=?1 AND disposition IN ('starting','live') AND job IN
