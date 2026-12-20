@@ -473,13 +473,18 @@ func run() error {
 			return e
 		}
 		if method == "doctor" && len(args) == 2 {
-			var v struct{ Chat channel.Stats }
+			var v struct {
+				Chat  channel.Stats
+				Setup setupStatus
+			}
 			if err := json.Unmarshal(out, &v); err != nil {
 				return err
 			}
 			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
 				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
 				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
+			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s\n",
+				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit)
 		} else {
 			fmt.Println(string(out))
 		}
@@ -595,6 +600,9 @@ func run() error {
 				"chat": stats, "headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
 				"coordinatorIntegration": fmt.Sprintf("requires coordinator protocol %d; amd64/arm64 selected on target", proto.Version),
 			}
+			home, _ := os.UserHomeDir()
+			exe, _ := os.ReadFile("/proc/self/exe")
+			info["setup"] = readSetupStatus(ctx, home, xdg("XDG_CONFIG_HOME", ".config"), exe)
 			if web != nil {
 				info["hubId"] = web.auth.Info().HubID
 				info["listen"] = web.address

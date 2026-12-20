@@ -211,6 +211,12 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	if !strings.Contains(doctor, fmt.Sprintf("requires coordinator protocol %d", proto.Version)) || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
 		t.Fatal("doctor missing integration status")
 	}
+	if !strings.Contains(doctor, `"setup":{"linger":"`) || !strings.Contains(doctor, `"binary":"missing","hubUnit":"missing","boxUnit":"missing"}`) {
+		t.Fatal("doctor missing setup status:", doctor)
+	}
+	if text := run("doctor", "--", "--text"); !strings.Contains(text, "\nsetup: linger ") || !strings.HasSuffix(text, "; ~/.local/bin/noclip missing; noclip.service missing; noclip-box@.service missing\n") {
+		t.Fatal("doctor --text missing setup line:", text)
+	}
 	if strings.TrimSpace(run("devices", "list")) != "[]" {
 		t.Fatal("unexpected device")
 	}
