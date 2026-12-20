@@ -74,6 +74,7 @@ var ErrInput = errors.New("claude: invalid decoder input")
 type state struct {
 	Session string `json:"session"`
 	turnState
+	controlState
 	Unrecognized int64  `json:"unrecognized,omitempty"`
 	StderrBytes  int64  `json:"stderrBytes,omitempty"`
 	StderrTail   []byte `json:"stderrTail,omitempty"`
@@ -82,7 +83,7 @@ type state struct {
 // valid checks what a saved state must hold before it is used.
 func (s state) valid(stdout int64) bool {
 	return validUUID(s.Session) && s.Unrecognized >= 0 && s.StderrBytes >= 0 && len(s.StderrTail) <= stderrTail &&
-		s.turnState.valid(stdout)
+		s.turnState.valid(stdout) && s.controlState.valid(s.Turn)
 }
 
 type decoder struct {
@@ -181,7 +182,9 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	switch typ {
 	case "stream_event", "assistant", "user", "system", "result":
 		d.out.Live = append(d.out.Live, Live{End: end, Type: typ, Frame: raw})
-	case "command_lifecycle", "conversation_reset", "control_response", "control_request", "control_cancel_request":
+	case "control_response", "control_request", "control_cancel_request":
+		d.controlFrame(end, typ, f)
+	case "command_lifecycle", "conversation_reset":
 	default:
 		d.Unrecognized++
 		d.out.Live = append(d.out.Live, Live{End: end, Type: clip(typ, 64), Frame: raw, Unrecognized: true})
@@ -196,16 +199,24 @@ func (d *decoder) fault(start, end int64, code string) {
 
 // observe appends a fact, with its ordinal among this frame's facts.
 func (d *decoder) observe(end int64, kind, turn, question, correlation string, payload map[string]any) {
+	if !d.observeWithin(maxPayload, end, kind, turn, question, correlation, payload) {
+		d.observeWithin(maxPayload, end, kind, turn, question, correlation, map[string]any{"bounded": true})
+	}
+}
+
+// observeWithin appends a fact if its whole encoding, IDs included, fits limit.
+func (d *decoder) observeWithin(limit int, end int64, kind, turn, question, correlation string, payload map[string]any) bool {
 	ordinal := 0
 	if n := len(d.out.Observations); n > 0 && d.out.Observations[n-1].End == end {
 		ordinal = d.out.Observations[n-1].Ordinal + 1
 	}
 	o := Observation{end, ordinal, kind, turn, question, correlation, nil}
 	o.Payload, _ = json.Marshal(payload)
-	if all, err := json.Marshal(o); err != nil || len(all) > maxPayload { // the whole observation, IDs included
-		o.Payload = json.RawMessage(`{"bounded":true}`)
+	if all, err := json.Marshal(o); err != nil || len(all) > limit {
+		return false
 	}
 	d.out.Observations = append(d.out.Observations, o)
+	return true
 }
 
 // clip bounds a string from the box, keeping valid UTF-8.

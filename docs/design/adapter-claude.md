@@ -180,15 +180,15 @@ an offending frame.
 
 | Frame | Observations | Forwarded live only |
 |---|---|---|
-| `control_response` | `control`: request ID, success or error, and a small summary: for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists. Never the whole body, which grows with the box's skills and plugins | |
+| `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
-| `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, tool, bounded input, whether it needs the user | |
-| `control_request` of another subtype, or outside a turn | `request`: shown, unanswerable | |
-| `control_cancel_request` | `withdrawn`, naming the request ID | |
+| `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
+| `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
+| `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
 | `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
 | `result` before any turn opened in this process | `startup` | |
 | `result` with no open turn after one has opened | `orphan`: shown, no turn changes | |
@@ -197,6 +197,19 @@ an offending frame.
 | Anything unrecognised | Counted in the state | Shown as unrecognised (Capabilities) |
 | Standard error, as bytes | Byte count; the last 4 KiB in the state as display text, a final line without a newline included | |
 
+- **Summaries.** A `control` payload holds `subtype` and `error` from the reply, `session_state`, and:
+  - `models`: each entry's `value`, and `commands`: each entry's `name`, in order, as long as their encoding fits the
+    room the rest of the observation leaves. `modelsOmitted` and `commandsOmitted` count the entries not named: damaged
+    entries, names over 256 bytes, and every name after the first that doesn't fit;
+  - `account`: its kind only, `apiProvider`, `apiKeySource`, `tokenSource` and `subscriptionType` (the last
+    unmeasured, from a live login); never who it is;
+  - `cancelled` and `still_queued`: list lengths, an empty list counted as 0; a withdrawal's `cancelled` as a boolean.
+
+  For the fields a `control` summarizes, and a `receipt`'s `command_uuid`, `state` and `session_id`, a field the
+  frame doesn't have is left out, and one present with an unexpected type is named in `invalid`, so absent, empty and
+  unreadable values stay apart. A `receipt` carries its `state`, and its `session` when that is a UUID. Other
+  observations keep their own rules: a `question` whose `requires_user_interaction` isn't a boolean becomes a
+  `request`, and a `result` keeps the defaults its row gives.
 - **Bounds.** Every observation is bounded on its fully encoded form, IDs and escaped strings included: 64 KiB, or
   1 MiB for a `question`, which over that bound becomes a small `request`. Long lists become one `listed` per entry,
   never one large observation. **Measured** in review 3: 1,800 queued prompts gave a reply naming all 1,800 (70 KB of
@@ -294,8 +307,10 @@ display at its commit, even before the turn's `result`; an Interrupt request alo
 
 **The state,** version 1, at most 64 KiB encoded, in `box_processes.adapter_version` and `adapter_state`: the job's
 session; whether a turn has opened; the open turn's key, opening position and whether it has had its `init`; the
-latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the open questions' request and
-tool use IDs (at most 64); counts of unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
+latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the open questions (at most 64, one
+per request ID, all of the open turn, which isn't saved with them), each its request ID and its tool use ID's bytes,
+which JSON writes in base64 so that they can't grow under escaping and must be valid UTF-8 when read back; counts of
+unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
 unknown version is never read as empty: it suspends the child.
 
 ### For the records side

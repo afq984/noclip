@@ -149,6 +149,8 @@ type cli struct {
 	in     io.WriteCloser
 	frames chan frame // closed once the child has exited and its output is copied
 	stderr strings.Builder
+	stdout []byte   // every line the child wrote, read only after frames closes
+	wrote  []string // the line IDs of every input written
 }
 
 // startCLI runs a start's command as the box process would, adding only the
@@ -176,6 +178,7 @@ func startCLI(t *testing.T, command client.Command, api string) *cli {
 		r := bufio.NewReaderSize(out, 1<<20)
 		for {
 			b, err := r.ReadBytes('\n')
+			c.stdout = append(c.stdout, b...)
 			var f frame
 			if len(b) > 0 && json.Unmarshal(b, &f) == nil {
 				c.frames <- f
@@ -196,6 +199,7 @@ func (c *cli) write(l Line) {
 	if _, err := c.in.Write(l.Bytes); err != nil {
 		c.t.Fatal(err)
 	}
+	c.wrote = append(c.wrote, l.ID)
 }
 
 func (c *cli) await(match func(frame) bool) {
@@ -224,11 +228,39 @@ func (c *cli) close() {
 		select {
 		case _, ok := <-c.frames:
 			if !ok {
+				c.decoded()
 				return
 			}
 		case <-deadline:
 			c.cmd.Process.Kill()
 			c.t.Fatal("the CLI didn't exit after its input closed")
+		}
+	}
+}
+
+// decoded checks the decoder against everything the live CLI wrote: every
+// input written has a receipt or a control reply naming it, no turn is left
+// open, and nothing is a fault.
+func (c *cli) decoded() {
+	c.t.Helper()
+	session := c.cmd.Args[slices.IndexFunc(c.cmd.Args, func(a string) bool { return a == "--session-id" || a == "--resume" })+1]
+	o, err := Decode(Input{Session: session, Stdout: c.stdout, StdoutEOF: true})
+	var st state
+	if err != nil || o.Stdout != int64(len(c.stdout)) || len(o.Faults) > 0 || json.Unmarshal(o.State, &st) != nil || st.Turn != nil {
+		c.t.Fatalf("decoding the CLI's output: %d of %d, %v %v %+v", o.Stdout, len(c.stdout), o.Faults, err, st.Turn)
+	}
+	named := map[string]bool{}
+	for _, x := range o.Observations {
+		if _, ok := Suspends(x); ok {
+			c.t.Errorf("refused %+v", x)
+		}
+		if x.Kind == "receipt" || x.Kind == "control" {
+			named[x.Correlation] = true
+		}
+	}
+	for _, id := range c.wrote {
+		if !named[id] {
+			c.t.Errorf("no receipt or reply for input %s", id)
 		}
 	}
 }

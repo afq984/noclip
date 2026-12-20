@@ -63,6 +63,18 @@ func obs(end int64, ordinal int, kind, turn, correlation, payload string) Observ
 
 const success = `{"error":false,"stop":"end_turn","subtype":"success","terminal":"completed"}`
 
+// turnFacts keeps the observations about turns, sessions and their listed prompts.
+func turnFacts(obs []Observation) []Observation {
+	var out []Observation
+	for _, o := range obs {
+		if o.Kind == "turn" || o.Kind == "session" || o.Kind == "result" || o.Kind == "startup" || o.Kind == "orphan" ||
+			o.Kind == "listed" && string(o.Payload) == `{"list":"user_message_uuids"}` {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // TestTurns checks every fact, derived from the traces' own frames: each turn
 // opens at the first started prompt, takes its session and listed prompts
 // from its init, and closes at its result.
@@ -95,12 +107,13 @@ func TestTurns(t *testing.T) {
 			}
 		}
 		got, st := decodeAs(t, out)
-		if !reflect.DeepEqual(got, want) || st.Turn != nil || !st.Opened {
+		if got := turnFacts(got); !reflect.DeepEqual(got, want) || st.Turn != nil || !st.Opened {
 			t.Errorf("%s:\n got %v\nwant %v", c.name, got, want)
 		}
 	}
 	// A lone error result before any turn is a startup failure, never a turn.
 	got, st := decodeAs(t, trace(t, "missing-session"))
+	got = turnFacts(got)
 	if want := []Observation{obs(801, 0, "startup", "", "", `{"error":true,"stop":"","subtype":"error_during_execution","terminal":""}`)}; !reflect.DeepEqual(got, want) || st.Opened {
 		t.Errorf("missing session: %v", got)
 	}
@@ -319,7 +332,7 @@ func TestAdvertisement(t *testing.T) {
 		}
 		last := m.Observations[len(m.Observations)-1]
 		all, _ := json.Marshal(last)
-		if len(m.Observations) != 2 || !reflect.DeepEqual(last, want) || advertOf(m) != nil || len(all) > maxPayload || (len(m.Live) == 1) != fits {
+		if len(m.Observations) != 3 || !reflect.DeepEqual(last, want) || advertOf(m) != nil || len(all) > maxPayload || (len(m.Live) == 1) != fits {
 			t.Errorf("a %d-byte mode before init: %+v, %d live", len(mode), last, len(m.Live))
 		}
 	}

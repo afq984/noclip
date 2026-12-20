@@ -118,6 +118,7 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		if f.str("state") == "started" && d.Turn == nil {
 			d.open(start, end, key(f.str("command_uuid")), "started")
 		}
+		d.receipt(end, f)
 	case typ == "conversation_reset":
 		prompt := f.str("user_message_uuid")
 		if !validUUID(prompt) {
@@ -138,7 +139,7 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		switch {
 		case d.Turn != nil:
 			d.observe(end, "result", d.Turn.Key, "", "", fields)
-			d.Turn = nil
+			d.Turn, d.Questions = nil, nil // a turn's result closes its questions
 		case !d.Opened:
 			d.observe(end, "startup", "", "", "", fields)
 		default:
