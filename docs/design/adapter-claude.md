@@ -1,0 +1,415 @@
+# The Claude Code adapter
+
+> **Draft, not approved.** How the hub drives Claude Code inside a [box](boxes.md) through its stream-json interface,
+> over the box client (`internal/box/client`) and the box process. This note covers the **first slice**. Its durable
+> half is [Records for the first Claude Code driver](box-hub.md#records-for-the-first-claude-code-driver), whose step
+> names (Reserve, Bind, Initialize, Hold, Dispatch, Settle, Stop, Observe, Suspend, Release, Retire, Resume, History,
+> Reconnect) and failure tests this note uses as they are. It follows the decisions in [decisions.md](../decisions.md)
+> (Harness interfaces, Launching and hosting, Messages, Data, Capabilities). **Measured** marks what was run against
+> the pinned Claude Code (2.1.332, `MODULE.bazel`) in a bubblewrap sandbox with a fresh home, an API key, no network but
+> loopback, and a Messages stub on loopback; **both** means the installed 2.1.351 gave the same result. **Guess** marks
+> what nothing has tested. Nothing here was run with a real login.
+
+## In short
+
+The hub runs one `claude -p` process per agent, with stream-json in and out. The router owns every durable step; the
+adapter is a pure package that builds the command and each input line, judges whether a prompt may go, and decodes
+the CLI's output into small observations and live items. A process takes prompts only once Initialize has made it
+ready. A busy agent's prompt goes into the CLI's own queue, under the records side's eligibility rules. The session
+file in the box stays the conversation record. The box process stays a byte relay.
+
+Words: **Stop** is the records step; **Drain** and **Stop now** are the user's two ways of taking it; **Interrupt**
+is the ordinary control that ends a turn.
+
+## The first slice
+
+It covers:
+
+- starting a Claude Code agent in a box (Create);
+- sending a prompt and streaming its turn;
+- Interrupt, Drain and Stop now;
+- recovering across a hub restart;
+- Resume, for an agent whose driver ended.
+
+Each item below comes back in a second slice with its own records change. Until then the first slice behaves as
+follows when one occurs; nothing is recorded as something it isn't. Router tests pin each refusal.
+
+| Deferred | What the first slice does when it occurs |
+|---|---|
+| A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
+| Answers and their attribution | A question is shown and can't be answered: the agent shows Needs you with Interrupt and Stop now. An answer request gets no input ID and no write. Interrupt withdraws the question (**measured**), and the matching `withdrawn` closes only that question's display, across restarts |
+| A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
+| Attach | Unavailable until the session picker. Part 1 still builds and tests its command, since the records keep its provenance |
+| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. A mode the model enters by itself is shown from the CLI's reports; a plan question it raises is a question like any other |
+
+### After a refused session move
+
+- **What still runs.** Suspension stops the hub's writes, not the CLI. Prompts already in the CLI's queue can run in the
+  new session (**measured** in review 3: a prompt queued behind `/clear` ran there after input closed). The agent says
+  so.
+- **Stopping.** Stop now on a suspended child sends no line: it closes the input, and signals stay the user's choice.
+  Abandoning output still in the journal takes the records side's explicit loss cleanup. Work already dispatched keeps
+  its own outcome, apart from unsent holds (History).
+- **Resume** tries the old session only after Release or Retire. It can fail: when `/clear` was the session's first
+  prompt, only the new session has a file, and `--resume` of the old one exits 1 with `No conversation found`
+  (**measured** in review 3). The failure shows and an explicit fresh Create is offered, with no transfer or replay.
+- **Other starts.** While the suspended driver isn't ended, the process may be working on a session no claim covers.
+  The records refuse every new Attach in the box then; this slice refuses every new Resume in the box too (For the
+  records side, below).
+
+## Failure first
+
+### Who can write what
+
+| Who | What they write | What the adapter may use it for |
+|---|---|---|
+| The user, from a paired client or the hub's account | Create, prompts, Interrupt, Drain, Stop now, Resume | Requests, each saved before it is written (the records side's Keys and transactions) |
+| The hub's account | The hub's store | Records |
+| Anything in the box | All of the CLI's output and its exit status; the session files and live-session registry under `~/.claude`; `~/.claude.json`, settings, hooks, plugins, `CLAUDE.md` and MCP servers; the CLI's input too, since a process with the user's ID can open `/proc/<pid>/fd/0` (**guess**: Yama's ptrace scope 1 limits attaching, not this) | Observations about that box's own agents, and display data. Never a host path, a credential, an action as the user, a choice for a start, or a fact about another box |
+
+### What is protected
+
+- **The user's authority.** Nothing a box writes sends a prompt, answers a question, picks a session or changes a
+  start's choices. The only line the hub writes without a user request is `initialize`. The adapter never replies to
+  a request from the CLI.
+- **The session.** At most one driver per session (Harness interfaces). Claude Code doesn't enforce that (row 12), so
+  the records' claim does, and an advisory scan in the box warns about holders outside noclip.
+- **Other boxes.** All keys include the router's box.
+
+### Where it can go wrong
+
+Each row names the records side's step, and the failure test there that catches it.
+
+| # | Point | What happens | What noclip does | Step · test |
+|---|---|---|---|---|
+| 1 | Start lost between save and send, or its reply lost | The CLI may or may not run | `QueryStart` settles it; nothing is issued again | Reserve, Bind · Startup cuts |
+| 2 | The CLI refuses at startup | **Measured:** `--resume` of a missing session writes one `result` (`error_during_execution`, no turns), no `started`, `init` or `initialize` reply, and exits 1 (`No conversation found …`). `--session-id` of a session that exists writes nothing to stdout and exits 1 (`Session ID … is already in use`) | The lone result is a `startup` observation, with no turn. Exit before readiness fails Initialize. A failed Resume keeps the Resume target | Initialize, Resume · Startup cuts, Resume twice |
+| 3 | A gap between start and readiness | The hub dies after Bind, before Initialize, or between its write and the reply. The CLI waits silently | Initialize allocates only if absent, queries if pending, and waits for the reply. Prompts stay held until ready | Initialize · Startup cuts |
+| 4 | Inherited resources | The child gets only standard input, output and error, and the environment the adapter passes. The box's own `~/.claude` settings, hooks, plugins and MCP servers apply: they are box data | The start request carries an explicit environment, never `nil` and never the hub's own | Part 1's golden test, and a test reading the started child's environment and descriptors |
+| 5 | Torn or unterminated input | **Measured:** half a JSON line at EOF makes the CLI exit 1 (`Error parsing streaming input line`); a whole object without its newline, then EOF, runs as a prompt | `unknown` marks close due; the streams drain. Receipts and results say whether it ran. Only a turn left without a result is unknown | Settle · Duplicate prompt |
+| 6 | A duplicate input after a lost reply | The box never writes an input ID twice | One request has one input ID and is only queried after that. The CLI's own UUID check is no protection: **measured**, a UUID whose turn was killed during text ran again after resume | Dispatch, Settle · Duplicate prompt |
+| 7 | The CLI exits mid-turn | Standard output ends with no `result` | After the drain, the open turn is unknown. **Measured:** SIGTERM ends the CLI within tens of milliseconds, status 143; after SIGKILL during a tool call the session file keeps the prompt and the call, and resume adds a record that the call's outcome is unknown | Release · Release evidence |
+| 8 | The CLI hangs, or an Interrupt goes unanswered | No frame tells a stall from slow work | After 10 s without a result the app offers Stop now, and only offers it | Stop · Stop race |
+| 9 | Damaged or oversized output | A line split across reads; a line cut off at exit; a line over 32 MiB; a complete line that isn't JSON | Only complete lines are decoded. A malformed line, or a cut one at true EOF, ends the batch with a fault; an oversized line records a fault without advancing. Sends and turn effects stop there | Observe, Suspend · Broken result |
+| 10 | Hub restart mid-turn | The CLI runs on; its output waits in the journal | Decoding resumes from the saved checkpoint and state; a replay gives the same observations. **Measured:** an unanswered question still waited after 40 s | Reconnect, Observe · Startup cuts, Broken result |
+| 11 | Box restart | Every process in the box ends | Retire ends every driver of the instance; open turns are unknown; Resume is offered | Retire · Release evidence |
+| 12 | A session claimed by a terminal the user started | **Measured:** a second CLI resumed a session another CLI held; both ran turns into one file. Each live CLI writes `~/.claude/sessions/<pid>.json` with `sessionId`, `pid`, `procStart`, `status` and `pidDomain`, and the entry follows `/clear` to the new session | Before Resume, the registry helper (part 5) reports holders: same PID domain, process alive, start time matching. A live holder refuses; an incomplete scan needs the user's acceptance. Advisory: a holder can appear after it | Resume · Resume twice |
+| 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | A refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
+| 14 | Queued prompts outlive a stop | **Measured:** closing input ran two queued prompts after the turn; `interrupt` then close aborted the turn and still ran both; `interrupt` with `cancel_queued` cancelled both | Stop now includes `cancel_queued` when the latest `system/init` advertised it; Stop bars every later allocation | Stop · Stop race |
+| 15 | The interface drifts | A CLI update renames or drops frames | Unrecognised frames are shown and counted. Without lifecycle frames the records' serial fallback applies, or a stall with Stop now | Dispatch · Queue after restart, and the drift test |
+| 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn; each turn's own result shows what ended | Dispatch · Stop race |
+
+## Driving the CLI
+
+### The process
+
+```
+$HOME/.local/bin/claude -p --input-format stream-json --output-format stream-json --verbose
+    --replay-user-messages --include-partial-messages --permission-prompt-tool stdio
+    --permission-mode bypassPermissions [--model <model>] --append-system-prompt <stock start-up text>
+    (--session-id <S> | --resume <S> [--system-prompt-snapshot off])
+```
+
+- **Program.** The launcher mounts the user's install at the same path in the box ([boxes.md](boxes.md), Mounts;
+  `internal/box/harness`).
+- **Environment,** exactly: `HOME`; `PATH` with `$HOME/.local/bin` first, then the box's default
+  (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`, since the install is
+  read-only in a box and noclip doesn't update harnesses.
+- **Folder, mode and model** come from the start record's saved choices. The mode is `bypassPermissions`, the one
+  that doesn't ask.
+- **By operation,** as the records side's Start intent and Resume defines them:
+  - **Create** passes the generated session ID with `--session-id` and default snapshotting.
+  - **Attach** passes `--resume` with `--system-prompt-snapshot off`.
+  - **Resume** passes `--resume` and inherits the original starter and snapshot policy.
+- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter.
+  **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,
+  whatever text the resume passes (until compaction, per `--help`). So a Create session keeps the text it recorded,
+  even when a later resume passes none. A session the hub didn't create shows the text only on a process started with
+  `--system-prompt-snapshot off`, which renders the prompt on every request; a later resume without that flag lacks it
+  again.
+- **No `~/.claude.json` is needed** (The `~/.claude.json` check, below).
+
+### Lines in
+
+Each input is one JSON line ending in a newline, written whole as one box input. The router checks the size after the
+wire's base64 and envelope (the records side's Dispatch, rule 2), so a prompt line is at most about 15 MiB.
+
+| Request | Line | ID in the line |
+|---|---|---|
+| Initialize | `control_request` `initialize` | `request_id`: the CLI line ID |
+| Prompt | `user` message with text and image blocks, `session_id` empty | `uuid`: the CLI line ID |
+| Interrupt, and Stop now's final interrupt | `control_request` `interrupt`. Stop now's carries `cancel_queued: true` only when the latest committed `system/init` of this process advertised `interrupt_cancel_queued_v1` | `request_id`: the CLI line ID |
+
+**The CLI line ID** is separate from the hub ID and the child input ID. It is a name-based UUID, version 5, in the
+namespace `6f7e1d2c-0b5a-4c3e-9d8f-1a2b3c4d5e6f`, of a name built from netstrings (each part as its byte length in
+decimal, `:`, the bytes, `,`) of `noclip-claude-line/1`, the box, the source and the key. That encoding has no
+ambiguity and no serializer choices. **Golden vectors:**
+
+| Box, source, key | Name | CLI line ID |
+|---|---|---|
+| `b-0123456789abcdef`, `device:d-1`, `k-1` | `20:noclip-claude-line/1,18:b-0123456789abcdef,10:device:d-1,3:k-1,` | `d2ae018c-2008-5e33-846d-34e9d6734ae1` |
+| `b-0123456789abcdef`, `hub`, `init:j-0123456789abcdef` | `20:noclip-claude-line/1,18:b-0123456789abcdef,3:hub,23:init:j-0123456789abcdef,` | `6ecd3fae-aa63-562b-8125-2e95cd4f28f3` |
+
+**Measured:** version 5 UUIDs work as a prompt's `uuid` and as `initialize`'s `request_id`. The adapter gives Hold
+the line, its encoding name (`noclip-claude-line/1`) and its exact length including the newline. An Interrupt's line
+is built at Dispatch, and Stop now's at Stop, since `cancel_queued` depends on the advertisement then.
+
+### Decoding
+
+`Decode` is a pure function of explicit inputs, so the same inputs always give the same result:
+
+- **The saved checkpoint:** both starting positions, and the decoder state, or version zero when there is none.
+- **For version zero,** the job's immutable session from its start record, which the state then carries.
+- **The bytes after each starting position,** and an EOF indication per stream.
+
+It returns:
+
+- for each stream, the length of the complete prefix it consumed;
+- the observations, each with the absolute exclusive end of its frame, in byte order, with the ordinal of each within
+  its frame;
+- separately, a **zero-progress fault** for a stream that can't advance: an oversized line starting at the checkpoint,
+  or an unusable state. It has no event end; the router records it in `box_stream_ranges` at the last safe position;
+- the live items, and the next state.
+
+It knows nothing of what the hub wrote; the router matches observations to assigned inputs (the records side's
+Startup and input order). Only complete lines are decoded, so the result doesn't depend on how the bytes were split.
+The router can decode a shorter prefix to get the state at any frame boundary, as Observe needs when it ends a batch at
+an offending frame.
+
+### Lines out
+
+| Frame | Observations | Forwarded live only |
+|---|---|---|
+| `control_response` | `control`: request ID, success or error, and a small summary: for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists. Never the whole body, which grows with the box's skills and plugins | |
+| The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
+| `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
+| `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
+| `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
+| `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
+| `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, tool, bounded input, whether it needs the user | |
+| `control_request` of another subtype, or outside a turn | `request`: shown, unanswerable | |
+| `control_cancel_request` | `withdrawn`, naming the request ID | |
+| `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
+| `result` before any turn opened in this process | `startup` | |
+| `result` with no open turn after one has opened | `orphan`: shown, no turn changes | |
+| A complete line that isn't JSON, or a cut line at true EOF | `fault`, with its range: the batch ends there | |
+| `stream_event`, `assistant` and `user` frames, the echo of a prompt, task and hook frames | | Yes |
+| Anything unrecognised | Counted in the state | Shown as unrecognised (Capabilities) |
+| Standard error, as bytes | Byte count; the last 4 KiB in the state as display text, a final line without a newline included | |
+
+- **Bounds.** Every observation is bounded on its fully encoded form, IDs and escaped strings included: 64 KiB, or
+  1 MiB for a `question`, which over that bound becomes a small `request`. Long lists become one `listed` per entry,
+  never one large observation. **Measured** in review 3: 1,800 queued prompts gave a reply naming all 1,800 (70 KB of
+  UUIDs alone), while the next turn's `init` and `result` each listed only 64, the first 63 and the last. A UUID
+  missing from a shortened list establishes nothing.
+- **What the router does with them.** The records project `session`, `turn`, `question` and `result`. A matched
+  successful `control` for the job's `initialize` is one of readiness's facts: Initialize also needs that input
+  `written` and the child still eligible, and either fact may come first. A `withdrawn` closes its question's display.
+  A matched `receipt` or `listed` feeds the queue accounting. The rest are recorded with no effect.
+- **Refused effects.** A `session` naming the job's own session confirms it. One naming another session is a refused
+  effect, like a `reset`; the router refuses every observation at that frame's end and Suspend records the fault
+  `session_change` or `reset`.
+- **Measured:** these frames, in the orders described here, on every probe; the installed CLI matched on the fresh-home
+  and busy-agent probes. The account kind comes from the `initialize` reply; the capability flags only from
+  `system/init`.
+
+### Turns
+
+Claude Code's stream has no turn ID. The adapter keys turns by these rules (**measured** on every probe):
+
+- A turn opens at the first `command_lifecycle` `started`, or `system`/`init`, while none is open, with one `turn`
+  observation. Its key is the started prompt's UUID, or the first of `init`'s `user_message_uuids`. With neither it is
+  `at:<offset>`, the absolute standard-output position where the opening frame starts: a background task that finishes
+  while the agent is idle starts a turn by itself. Turn keys are local to their job.
+- Every `started` while a turn is open joins it, and its `receipt` carries the turn key. A prompt sent while a tool runs
+  joins that turn; prompts sent during streamed text start together after its result, as one new turn.
+- Only a `result` closes a turn; the CLI's `num_turns` is not used. Interrupt ends the open turn with
+  `error_during_execution`, and queued prompts start next unless it cancelled them.
+- The state remembers whether any turn has opened in this process, so a lone `result` before that is a `startup` and
+  one after it is an `orphan`, whatever the records' startup status says.
+
+### Prompts
+
+A prompt's facts stay apart from its turn's: sent, when Settle records `written`; acknowledged, by a `queued`
+receipt from the same job; taken, by `started`, which binds it to the turn and session it actually joined; and its
+turn ended, by that turn's `result`. Cancellation before or after the start, refusal and discard are prompt facts of
+their own (**measured** both orders). With no receipt the app shows only "sent". No delivery, success or safe retry
+follows from silence, an echo, an isolated `completed`, or the session file (Principles: Observed facts).
+
+**Whether a prompt may go** is the adapter's judgement on rows the router reads inside Dispatch's transaction, by the
+records side's rules 1–4. The adapter's inputs come from the state and the matched observations:
+
+- the latest `system/init` advertisement of this process. `initialize`'s reply lists neither `msg_lifecycle_v1` nor
+  `interrupt_cancel_queued_v1` (**measured**), so before the first `init` a prompt goes only when idle with nothing
+  outstanding;
+- the open turn, if any, and whether it has had its own `init`;
+- `receipt`s, and for the serial fallback, the `listed` entries of an `init` with the matching turn's `result`. That
+  pair frees the prompt's queue space; it proves no delivery.
+
+**Measured:** three prompts sent back to back were A queued and started, then B and C queued, and only then A's `init`;
+three 11 MiB prompts queued during text produced echoes of 11.5, 11.5 and 34.6 MB, the last carrying all three. Those
+are why prompts go one at a time before the first `init`, and why the 16 MiB cap exists.
+
+### Questions in the first slice
+
+A question is a `question` observation with its request and tool use IDs, shown with its bounded input. It can't be
+answered here. In the mode that doesn't ask, AskUserQuestion still asks (**measured**), and a plan question appears only
+if the model enters plan mode itself. The agent shows Needs you with Interrupt and Stop now; Interrupt withdraws the
+question with `control_cancel_request` and ends the turn (**measured**). The matching `withdrawn` closes the question's
+display at its commit, even before the turn's `result`; an Interrupt request alone proves no withdrawal.
+
+### Interrupt, Drain and Stop now
+
+- **Interrupt** is an ordinary input. It takes the write slot ahead of held prompts and keeps the user's intended turn.
+  **Measured:** its receipt comes within milliseconds; when idle it is harmless.
+- **Drain** saves a local Stop and closes the input. **Measured:** the CLI finishes its turn and any prompts it already
+  queued, then exits; a waiting question is withdrawn and queued work still runs.
+- **Stop now** follows the records side's Stop step:
+  - **during initialization,** it saves a local Stop and closes, with no interrupt; Initialize never restarts on a
+    failed, closing or suspended job;
+  - **for a ready, admitted, writable child with a free slot,** it reserves one final interrupt: plain before the
+    process's first `system/init`, and with `cancel_queued` once the latest one advertised
+    `interrupt_cancel_queued_v1`. **Measured:** with it both queued prompts were `cancelled`, none ran, and the CLI
+    exited 1 because its last result was an error;
+  - **during recovery or suspension,** it closes and offers cleanup with no new write.
+
+  Signals to the process group are the user's to choose when it is stuck.
+
+## The contract with the records side
+
+| Step | What the adapter supplies |
+|---|---|
+| Reserve, Resume | The session ID for Create; the command for Create, Attach or Resume from the saved choices |
+| Bind | Nothing |
+| Initialize | The `initialize` line and its CLI line ID; Observe's `control` observation for its reply |
+| Hold | The prompt line, its encoding name, exact length and CLI line ID |
+| Dispatch | Whether the prompt may go, from the rows the router reads; Interrupt's line |
+| Settle | Nothing |
+| Stop | Stop now's final interrupt line, plain or with `cancel_queued` |
+| Observe | `Decode`, and the state at any frame boundary by decoding a shorter prefix |
+| Suspend | `fault` observations and zero-progress faults; `reset` or another session as refused effects in this slice |
+| Release, Retire | Whether a turn is open in the saved state |
+| History | Nothing |
+| Reconnect | Nothing: decoding resumes from the saved checkpoint and state |
+
+**The state,** version 1, at most 64 KiB encoded, in `box_processes.adapter_version` and `adapter_state`: the job's
+session; whether a turn has opened; the open turn's key, opening position and whether it has had its `init`; the
+latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the open questions' request and
+tool use IDs (at most 64); counts of unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
+unknown version is never read as empty: it suspends the child.
+
+### For the records side
+
+The approved section already settles round 3's five items: the decoder's state alone remembers whether a turn has
+opened; Dispatch and Stop read only the latest committed `system/init`; Reserve refuses Attach after a refused session
+move; Interrupt's saved turn is intent; and a matching `withdrawn` closes the display. One item remains.
+
+1. **Refuse a new Resume, not only Attach, while a session move is unreleased in the box.** Reserve's same-box guard
+   names Attach, and Resume uses Reserve's checks, so it passes. Case: agent X has ended with a valid Resume target on
+   S2. Another live job Y reserved S1, then reports S2 in an `init`; Observe refuses the change, Suspend keeps Y's claim
+   on S1, and Y's process may still be on S2. A Resume of X then passes the unique claim, both job checks, and an empty
+   or accepted registry scan, which may even have run before Observe committed. Two drivers would share S2. Proposal:
+   inside Reserve's save transaction, refuse every new Resume in the box while any driver with an unreleased `reset` or
+   `session_change` fault isn't ended, as for Attach. Identical-key retries still return their saved attempt; other
+   boxes proceed; Release or Retire lifts it. Extend **Reset before Attach** with an existing Resume target, a scan
+   before the fault, a restart, and a successful Resume after release. This belongs with part 6b's same-box reset
+   guard.
+
+## The session record
+
+- **The file is the conversation record.** A session's transcript is `~/.claude/projects/<folder>/<S>.jsonl` in the
+  box home. The hub stores no transcript, only the observations above, including results and stop reasons, which the
+  file doesn't hold (**measured**: it has no result rows).
+- **Reading it** happens inside the box, through short-lived helpers started by the box's issuer, so links in the box
+  home resolve inside the box. Each helper is a fixed command with checked arguments, reading a bounded byte range of
+  one file after the hub checks the ID is a UUID; its output is box data, parsed strictly, and never enters the event
+  table.
+- **The reader needs two more forms** (**measured**). A prompt that joined a turn during a tool call is an `attachment`
+  row of type `queued_command`, with the prompt as a block array, its own row UUID, and the prompt's UUID in
+  `source_uuid`; the existing reader (`internal/transcript/claude/parse.go`) misses it. Prompts that started together
+  after streamed text are one `user` row with the last prompt's UUID and the others in `mergedSendUuids`; the reader
+  takes the row but not the extra UUIDs. Review 3 measured a row with 1,799 such aliases.
+- **The turn in progress** comes from live items. Once the file has a turn's rows they replace the live ones, matched
+  many to one by row UUID, `source_uuid` or `mergedSendUuids`; a prompt echoed alone and then again in a merged row
+  shows once, before the file arrives too. The file is content only: it establishes no sender, delivery or outcome.
+
+## Recovery
+
+- **After a hub restart,** Reconnect settles every outstanding start and input and catches up from the committed
+  positions; decoding resumes from the saved checkpoint and state. A waiting question is still shown; receipts for
+  prompts written before the restart arrive from the journal. A child still waiting for Initialize gets it only if it
+  is eligible after reconciliation. Live items before the committed position are gone; earlier parts of the turn come
+  from the session file.
+- **After a box restart,** Retire ends every driver of the instance; open turns are unknown and Resume is offered.
+  Prompts still held for an ended job show as not sent (History); sending again is a new request.
+- **Outcome unknown, and Resume,** as UI preview 1 shows them ([ux.md](ux.md) §4.7): a turn whose driver ended without a
+  result shows **Outcome unknown** with the last facts observed. **Resume** is the records side's Resume step: it names
+  the latest attempt and the Resume target, runs the registry check first (row 12), and starts `--resume` with the
+  saved choices. Only the new job's readiness clears the card; the unknown turn stays unknown, and nothing is replayed.
+  If the session has no file (**measured:** a process closed before its first prompt leaves none, and `--resume`
+  then fails alone), the failure shows and an explicit fresh Create is offered, with no replay.
+
+## The `~/.claude.json` check
+
+Claude Code's per-user state file isn't copied into a box. **Measured** with the stub and an API key in the
+environment, no login token, in fresh homes:
+
+| Home | stream-json: `initialize`, a turn, Bash, a question | The terminal app, `--resume` in bypass mode |
+|---|---|---|
+| No `~/.claude.json` | Works (both). The CLI writes its own file: first-start time and version, machine and user IDs, migration markers, seen notifications, no projects | A welcome screen, then a failed connection check (the sandbox has no network) |
+| Only `{"hasCompletedOnboarding": true}` | Works (both) | Asks to trust the folder, then whether to use the API key, then to accept the bypass-mode warning |
+
+So the driver needs no file, and noclip writes none; onboarding and folder trust stay Claude Code's. Whether a
+terminal takeover in an unseeded home completes is not measured. **Still to measure, with a live login,** once the
+owner allows it, outside the gate: a box whose home holds only the copied `.credentials.json`, with the adapter's
+environment; check `initialize`'s account kind, one short turn, and what the CLI adds to `~/.claude.json`. Keep no
+account details.
+
+## Approvals and the default mode
+
+Agents start in the mode that doesn't ask (Approvals). **Measured:** in it Bash ran without a card and AskUserQuestion
+still asked; in the default mode a `touch` waited for an approval and a denial left no file. Not asking loses the
+chance to refuse an operation before it touches the box's files or uses its copied logins. Asking costs a round trip
+per gated operation and unattended waits, and until answers come, only Interrupt and Stop now for each request.
+Neither changes a security promise: processes in one box share its authority, and only a paired user or the hub's
+account acts through noclip.
+
+## Box process version 2
+
+The first slice needs none of it. Taking a session over in a terminal needs version 2's terminals, with the session
+reserved from the driver's stop through the terminal's whole life. Delivering agents' messages as prompts needs its
+messaging socket. A bounded file read would make transcript reads cheaper, but isn't required.
+
+## Parts
+
+Adapter code only, production lines without tests; the budget is three times the happy path. The records
+prerequisites are the records side's parts 4b.1–4d, and the router's duties its parts 6a–13b.
+
+| Part | Happy | Budget | Boundary to test | Can start |
+|---|---:|---:|---|---|
+| 1. Commands, lines and IDs | 90 | 270 | Golden arguments, environment, lines and ID vectors for Create, Attach, Resume, Initialize, prompts, Interrupt and both forms of Stop now's interrupt; each line accepted by the pinned CLI against the stub; the started child's actual environment | Now |
+| 2. Framing, faults and state | 80 | 240 | The same bytes split differently give the same observations and state; a restart at a nonzero offset; EOF flags; malformed and cut lines; an oversized first line as a zero-progress fault; standard error without a final newline; encoded bounds; version zero with the job's session; an unknown state version; decoding to a frame boundary | Now |
+| 3. Turns, startup and sessions | 90 | 270 | Recorded output: joined and merged prompts, a background turn's `at:<offset>` key across differently sized prefixes, Interrupt with queued prompts, the lone startup error, an orphan result, `/clear` refused for the whole frame, mode reports | Now, from recorded traces |
+| 4. Receipts, controls, questions and eligibility | 100 | 300 | Recorded output: receipts by `command_uuid`, `listed` entries with ordinals, cancellations before and after start, controls, questions withdrawn by Interrupt, unanswerable requests; the 1,800-prompt reply as bounded observations; the merged traces with lifecycle frames removed and a restart between `init` and `result`, each prompt's space freed once; the eligibility judgement on the records side's Queue after restart cases | Traces now; eligibility once hub part 7b fixes its rows |
+| 5. The registry helper | 70 | 210 | Fixed command, bounded output, entries outside the box's PID domain, dead and reused PIDs, an incomplete scan, a live holder | After hub part 6b |
+| 6. Transcript forms | 60 | 180 | `queued_command` rows and merged rows with many aliases, with images; existing goldens unchanged | Now |
+| 7. Transcript reads and the live view | 90 | 270 | Helper ranges match the file; live items replaced many to one, deduplicated before the file arrives; a lagging file; a partial last row; a replaced file; no helper output stored | After hub parts 8a.1 and 8a.2 |
+| 8. Gate traces, drift and the early milestone | tests | — | Fresh homes with and without the minimal file; the pinned CLI's frames, flags and capability names, asserted as observations, not exit codes. The early milestone drives the pinned CLI through the real box client and process, with the stub on the box's loopback and a fresh home: one prompt, streamed text, Interrupt and its observed result, with request counts; after hub part 9b, the hub worker killed and restarted mid-turn against the same store and running box, with one submission and the right outcome | Throughout |
+
+About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
+
+## Second slice
+
+Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
+claim races; answers, with the plan's subject from the `assistant` tool call (an `ExitPlanMode` request carries empty
+input, **measured**), the answer echo, withdrawal and tool results kept apart, and only the user's request as consent;
+a login refresh across harnesses, with stable per-file keys before reading; the session picker and Attach; mode and
+model changes during a session.
+
+## Open points
+
+- Claude Code's own messaging between its sessions: each live CLI's registry entry names a messaging socket. Whether
+  sessions in one box message each other through it, outside noclip's link rules, is not measured. Turns noclip didn't
+  start are labelled as such.
+- `--allow-account-switch`, listed by the installed CLI and not the pinned one, is never passed. That alone doesn't
+  guarantee account continuity.
