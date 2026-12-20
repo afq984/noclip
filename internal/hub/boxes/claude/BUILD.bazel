@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "claude",
+    srcs = [
+        "command.go",
+        "lines.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/hub/boxes/claude",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/box/client",
+        "//internal/box/harness",
+    ],
+)
+
+go_test(
+    name = "claude_test",
+    srcs = [
+        "cli_test.go",
+        "command_test.go",
+        "lines_test.go",
+    ],
+    # TestCLIAcceptsLines runs the pinned CLI in bubblewrap, against a local stub.
+    data = ["@claude_code_linux_amd64//:claude"],
+    embed = [":claude"],
+    env = {"NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)"},
+    deps = ["//internal/box/client"],
+)

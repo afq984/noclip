@@ -1,0 +1,379 @@
+package claude
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/client"
+)
+
+// TestCLIAcceptsLines runs the gate's pinned Claude Code against a local
+// Messages stub, inside bubblewrap with no network but loopback and a fresh
+// home. It checks each line this package builds, and each start's command.
+func TestCLIAcceptsLines(t *testing.T) {
+	if os.Getenv("NOCLIP_CLAUDE_INSIDE") != "1" {
+		sandbox(t)
+		return
+	}
+	loopbackOnly(t)
+	stub := &stub{}
+	api := httptest.NewServer(stub)
+	defer api.Close()
+	const home, box = "/home/probe", "b-0123456789abcdef"
+	folder := home + "/project"
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(op Operation, snap Snapshot, job string, steps func(*cli)) {
+		t.Helper()
+		start := Start{Operation: op, Session: session, Folder: folder, Mode: ModeNoAsk, StockText: "Stock text " + job + ".", Snapshot: snap}
+		cmd, err := Command(home, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := startCLI(t, cmd, api.URL)
+		init := must(t)(InitializeLine(LineID(box, "hub", "init:"+job)))
+		c.write(init)
+		c.await(func(f frame) bool {
+			return f.Type == "control_response" && f.Response.RequestID == init.ID && f.Response.Subtype == "success"
+		})
+		steps(c)
+		c.close()
+	}
+	png := []byte("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde" +
+		"\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
+	run(Create, SnapshotDefault, "j-1", func(c *cli) {
+		p := must(t)(PromptLine(LineID(box, "device:d-1", "k-1"), []Block{{Text: "hello"}, {MediaType: "image/png", Data: png}}))
+		c.write(p)
+		c.await(lifecycle(p.ID, "completed"))
+		if !stub.sawImage() {
+			t.Error("the image block didn't reach the model")
+		}
+		// The child's actual environment, seen by its Bash tool: nothing of this test's own.
+		env := must(t)(PromptLine(LineID(box, "device:d-1", "k-env"), []Block{{Text: "@env"}}))
+		c.write(env)
+		c.await(lifecycle(env.ID, "completed"))
+		seen := stub.toolOutput()
+		for _, v := range append(slices.Clone(c.cmd.Env[:4]), "ANTHROPIC_BASE_URL="+api.URL) {
+			if !strings.Contains(seen, v+"\n") {
+				t.Errorf("the child's environment lacks %q:\n%s", v, seen)
+			}
+		}
+		for _, v := range []string{"NOCLIP_CLAUDE_INSIDE", "TMPDIR=/tmp"} {
+			if strings.Contains(seen, v) {
+				t.Errorf("the child inherited %q", v)
+			}
+		}
+		// Stop now's interrupt cancels a queued prompt; the plain one only ends the turn.
+		slow := must(t)(PromptLine(LineID(box, "device:d-1", "k-2"), []Block{{Text: "@slow"}}))
+		c.write(slow)
+		c.await(func(f frame) bool { return f.Type == "stream_event" })
+		queued := must(t)(PromptLine(LineID(box, "device:d-1", "k-3"), []Block{{Text: "queued"}}))
+		c.write(queued)
+		c.await(lifecycle(queued.ID, "queued"))
+		stop := must(t)(InterruptLine(LineID(box, "device:d-1", "k-4"), true))
+		c.write(stop)
+		c.await(lifecycle(queued.ID, "cancelled"))
+		c.await(func(f frame) bool { return f.Type == "result" && f.Subtype == "error_during_execution" })
+		slow = must(t)(PromptLine(LineID(box, "device:d-1", "k-5"), []Block{{Text: "@slow"}}))
+		c.write(slow)
+		c.await(func(f frame) bool { return f.Type == "stream_event" })
+		plain := must(t)(InterruptLine(LineID(box, "device:d-1", "k-6"), false))
+		c.write(plain)
+		c.await(func(f frame) bool { return f.Type == "control_response" && f.Response.RequestID == plain.ID })
+		c.await(lifecycle(slow.ID, "cancelled"))
+	})
+	for _, r := range []struct {
+		op   Operation
+		snap Snapshot
+		job  string
+	}{{Resume, SnapshotDefault, "j-2"}, {Attach, SnapshotOff, "j-3"}} {
+		run(r.op, r.snap, r.job, func(c *cli) {
+			p := must(t)(PromptLine(LineID(box, "device:d-1", "k-"+r.job), []Block{{Text: "again"}}))
+			c.write(p)
+			c.await(func(f frame) bool { return f.Type == "system" && f.Subtype == "init" && f.SessionID == session })
+			c.await(lifecycle(p.ID, "completed"))
+		})
+	}
+	// The recorded system prompt keeps the first start's text; snapshots off renders this start's.
+	if got := stub.stockTexts(); !slices.Equal(got, []string{"j-1", "j-1", "j-1", "j-1", "j-1", "j-1", "j-3"}) {
+		t.Errorf("stock text per model request: %q", got)
+	}
+}
+
+func must(t *testing.T) func(Line, error) Line {
+	return func(l Line, err error) Line {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+}
+
+func lifecycle(id, state string) func(frame) bool {
+	return func(f frame) bool { return f.Type == "command_lifecycle" && f.CommandUUID == id && f.State == state }
+}
+
+type frame struct {
+	Type, Subtype, State string
+	SessionID            string `json:"session_id"`
+	CommandUUID          string `json:"command_uuid"`
+	Response             struct {
+		Subtype   string
+		RequestID string `json:"request_id"`
+	}
+}
+
+type cli struct {
+	t      *testing.T
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	frames chan frame // closed once the child has exited and its output is copied
+	stderr strings.Builder
+}
+
+// startCLI runs a start's command as the box process would, adding only the
+// stub's address and a dummy key, and checks the child's actual environment.
+func startCLI(t *testing.T, command client.Command, api string) *cli {
+	t.Helper()
+	env := append(slices.Clone(command.Env), "ANTHROPIC_BASE_URL="+api, "ANTHROPIC_API_KEY=noclip-test-dummy",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1",
+		"HTTP_PROXY="+api, "HTTPS_PROXY="+api, "NO_PROXY=127.0.0.1,localhost")
+	c := &cli{t: t, frames: make(chan frame, 1024)}
+	c.cmd = exec.Command(command.Args[0], command.Args[1:]...)
+	c.cmd.Env, c.cmd.Dir, c.cmd.Stderr = env, command.Dir, &c.stderr
+	var err error
+	if c.in, err = c.cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		r := bufio.NewReaderSize(out, 1<<20)
+		for {
+			b, err := r.ReadBytes('\n')
+			var f frame
+			if len(b) > 0 && json.Unmarshal(b, &f) == nil {
+				c.frames <- f
+			}
+			if err != nil {
+				break
+			}
+		}
+		// Wait joins the copy into stderr, which is read only after frames closes.
+		c.cmd.Wait()
+		close(c.frames)
+	}()
+	return c
+}
+
+func (c *cli) write(l Line) {
+	c.t.Helper()
+	if _, err := c.in.Write(l.Bytes); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *cli) await(match func(frame) bool) {
+	c.t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case f, ok := <-c.frames:
+			if !ok {
+				c.t.Fatalf("the CLI's output ended first; stderr: %s", c.stderr.String())
+			}
+			if match(f) {
+				return
+			}
+		case <-deadline:
+			c.t.Fatal("timed out waiting for a frame")
+		}
+	}
+}
+
+func (c *cli) close() {
+	c.t.Helper()
+	c.in.Close()
+	deadline := time.After(20 * time.Second)
+	for {
+		select {
+		case _, ok := <-c.frames:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			c.cmd.Process.Kill()
+			c.t.Fatal("the CLI didn't exit after its input closed")
+		}
+	}
+}
+
+// stub answers the Messages API: "ok", or for "@slow" a stream that runs
+// until the client goes away.
+type stub struct {
+	mu     sync.Mutex
+	image  bool
+	stocks []string
+	tool   string
+}
+
+func (s *stub) sawImage() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.image }
+
+func (s *stub) stockTexts() []string { s.mu.Lock(); defer s.mu.Unlock(); return slices.Clone(s.stocks) }
+
+func (s *stub) toolOutput() string { s.mu.Lock(); defer s.mu.Unlock(); return s.tool }
+
+func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Model    string
+		Stream   bool
+		System   json.RawMessage
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+	}
+	if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, "/v1/messages") || json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req) != nil {
+		http.Error(w, "unexpected request", http.StatusNotFound)
+		return
+	}
+	if r.URL.Path == "/v1/messages/count_tokens" {
+		fmt.Fprint(w, `{"input_tokens":1000}`)
+		return
+	}
+	last := ""
+	if n := len(req.Messages); n > 0 {
+		last = string(req.Messages[n-1].Content)
+	}
+	var result []struct {
+		Type    string
+		Content json.RawMessage
+	}
+	json.Unmarshal([]byte(last), &result)
+	s.mu.Lock()
+	for _, m := range req.Messages {
+		s.image = s.image || strings.Contains(string(m.Content), `"type":"image"`)
+	}
+	for _, b := range result {
+		if b.Type == "tool_result" {
+			var out string
+			if json.Unmarshal(b.Content, &out) != nil {
+				out = string(b.Content)
+			}
+			s.tool = out
+		}
+	}
+	job := "none"
+	if i := strings.Index(string(req.System), "Stock text j-"); i >= 0 {
+		job = strings.SplitN(string(req.System)[i+len("Stock text "):], ".", 2)[0]
+	}
+	s.stocks = append(s.stocks, job)
+	s.mu.Unlock()
+	if !req.Stream {
+		json.NewEncoder(w).Encode(map[string]any{"id": "msg_stub", "type": "message", "role": "assistant", "model": req.Model,
+			"content": []any{map[string]string{"type": "text", "text": "ok"}}, "stop_reason": "end_turn",
+			"usage": map[string]int{"input_tokens": 1, "output_tokens": 1}})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	event := func(typ string, data map[string]any) {
+		data["type"] = typ
+		b, _ := json.Marshal(data)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", typ, b)
+		w.(http.Flusher).Flush()
+	}
+	event("message_start", map[string]any{"message": map[string]any{"id": "msg_stub", "type": "message", "role": "assistant",
+		"model": req.Model, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 0}}})
+	if strings.Contains(last, "@env") && !strings.Contains(last, "tool_result") {
+		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_env", "name": "Bash", "input": map[string]any{}}})
+		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env","description":"environment"}`}})
+		event("content_block_stop", map[string]any{"index": 0})
+		event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]int{"output_tokens": 1}})
+		event("message_stop", map[string]any{})
+		return
+	}
+	event("content_block_start", map[string]any{"index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
+	event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": "ok"}})
+	if strings.Contains(last, "@slow") {
+		for i := 0; i < 300; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+				event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": " more"}})
+			}
+		}
+	}
+	event("content_block_stop", map[string]any{"index": 0})
+	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})
+	event("message_stop", map[string]any{})
+}
+
+// sandbox reruns this test inside bubblewrap: a fresh home with the pinned
+// CLI at the path the launcher mounts it, and no network but loopback.
+func sandbox(t *testing.T) {
+	if os.Getenv("TEST_SRCDIR") == "" {
+		t.Skip("needs the pinned CLI from Bazel runfiles")
+	}
+	bin := os.Getenv("NOCLIP_CLAUDE_BIN")
+	if !filepath.IsAbs(bin) {
+		bin = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), bin)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts",
+		"--new-session", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin",
+		"--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--dir", "/etc", "--dir", "/run", "--dir", "/home", "--tmpfs", "/home/probe",
+		"--ro-bind", bin, "/home/probe/.local/bin/claude", "--ro-bind", exe, "/opt/probe", "--chdir", "/tmp",
+		"/opt/probe", "-test.run=^TestCLIAcceptsLines$", "-test.v", "-test.timeout=150s"}
+	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_CLAUDE_INSIDE=1"}
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatalf("isolated run: %v", err)
+	}
+}
+
+// loopbackOnly fails unless the only network interface is loopback.
+func loopbackOnly(t *testing.T) {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range ifs {
+		if i.Flags&net.FlagLoopback == 0 {
+			t.Fatalf("network interface %s is reachable; refusing to run the CLI", i.Name)
+		}
+	}
+}
