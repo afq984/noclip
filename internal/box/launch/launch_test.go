@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"golang.org/x/sys/unix"
 )
 
@@ -141,6 +142,57 @@ func TestValidID(t *testing.T) {
 		if ValidID(id) {
 			t.Errorf("ValidID(%q) = true", id)
 		}
+	}
+}
+
+func TestHarnessTable(t *testing.T) {
+	c := layout(t)
+	codex, _ := harness.Lookup("codex")
+	if codex.Command != "/usr/bin/codex" || codex.Under != "/usr/lib/openai-codex" || codex.Versions != "" {
+		t.Fatalf("unexpected Codex installation: %+v", codex)
+	}
+	// Give the system installation a stand-in root. Its command is checked
+	// but needs no mount beyond the one for /usr.
+	root := filepath.Dir(c.Home)
+	codex.Command = root + codex.Command
+	codex.Under = root + codex.Under
+	target := codex.Under + "/bin/codex"
+	mkfile(t, target, 0700)
+	mustLink(t, target, codex.Command)
+	original := harness.Table
+	t.Cleanup(func() { harness.Table = original })
+	harness.Table = []harness.Entry{codex}
+	c.Harnesses = []string{"codex"}
+	args, err := prepare(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dest := range []string{codex.Command, codex.Under, target} {
+		if slices.Contains(args, dest) {
+			t.Errorf("extra system harness mount at %s", dest)
+		}
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(c); err == nil || !strings.Contains(err.Error(), codex.Command) {
+		t.Errorf("missing system command: %v", err)
+	}
+}
+
+func TestUnknownHarness(t *testing.T) {
+	c := layout(t)
+	c.Harnesses = nil
+	for _, h := range harness.Table {
+		c.Harnesses = append(c.Harnesses, h.Name)
+	}
+	if err := validate(c); err != nil {
+		t.Fatal(err)
+	}
+	c.Harnesses = append(c.Harnesses, "antigravity")
+	want := `unknown harness "antigravity": the launcher knows agy, claude, codex`
+	if err := validate(c); err == nil || err.Error() != want {
+		t.Errorf("validate = %v, want %q", err, want)
 	}
 }
 
@@ -481,8 +533,11 @@ func TestPrepareCloses(t *testing.T) {
 	root := filepath.Dir(c.Home)
 	mkfile(t, root+"/system/lib/tool/bin/tool", 0700)
 	mustLink(t, root+"/system/lib/tool/bin/tool", root+"/system/bin/tool")
-	installs["system-tool"] = install{command: root + "/system/bin/tool", under: root + "/system/lib/tool"}
-	t.Cleanup(func() { delete(installs, "system-tool") })
+	original := harness.Table
+	t.Cleanup(func() { harness.Table = original })
+	harness.Table = append(original, harness.Entry{
+		Name: "system-tool", Command: root + "/system/bin/tool", Under: root + "/system/lib/tool",
+	})
 	c.Harnesses = append(c.Harnesses, "system-tool")
 	open := func() []string {
 		entries, err := os.ReadDir("/proc/self/fd")
@@ -533,18 +588,19 @@ func TestReserved(t *testing.T) {
 // The table's rule for a harness whose command leads below a system folder,
 // as Codex's does; the hub's computer can't be given one in a test.
 func TestInstallCheck(t *testing.T) {
+	codex, _ := harness.Lookup("codex")
 	exe := filepath.Join(t.TempDir(), "codex")
 	mkfile(t, exe, 0700)
 	info, _ := os.Stat(exe)
 	for target, ok := range map[string]bool{"/usr/lib/openai-codex/bin/codex": true, "/usr/lib/openai-codex": false,
 		"/usr/lib/openai-codex-x/codex": false, "/usr/bin/codex": false} {
-		err := installs["codex"].check("codex", "/home/u", "/usr/bin/codex", object{path: target, info: info})
+		err := checkCommand(codex, "/home/u", "/usr/bin/codex", object{path: target, info: info})
 		if (err == nil) != ok {
 			t.Errorf("codex leading to %s: %v", target, err)
 		}
 	}
 	notExec, _ := os.Stat(t.TempDir())
-	if err := installs["codex"].check("codex", "/home/u", "/usr/bin/codex", object{path: "/usr/lib/openai-codex/bin/codex", info: notExec}); err == nil {
+	if err := checkCommand(codex, "/home/u", "/usr/bin/codex", object{path: "/usr/lib/openai-codex/bin/codex", info: notExec}); err == nil {
 		t.Error("codex leading to a folder passed")
 	}
 }

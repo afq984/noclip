@@ -20,8 +20,7 @@ type Settings struct {
 	// Program is the versioned file name of the box process in the
 	// box-programs folder.
 	Program string `json:"program"`
-	// Harnesses names the harnesses the box gets, from the launcher's table
-	// of installations: claude, codex or agy (Config.Harnesses).
+	// Harnesses names the harnesses the box gets (Config.Harnesses).
 	Harnesses []string `json:"harnesses"`
 	// Picks are folders the user picked. Not yet implemented: it must be
 	// empty.

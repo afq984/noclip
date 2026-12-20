@@ -81,9 +81,9 @@ func request(conn net.Conn, q wire.Request) (wire.Reply, error) {
 }
 
 func refresh(ctx context.Context, conn net.Conn, start StartFunc, instance, path string, data []byte) error {
-	// Only fixed relative paths from logins appear in the command. The
-	// login bytes go only through the child's input, never in arguments;
-	// the expected byte count is passed as $1.
+	// Only fixed relative paths from the harness table appear in the command.
+	// The login bytes go only through the child's input. The expected byte
+	// count is passed as $1.
 	dir := filepath.Dir(path)
 	script := "umask 077; cd \"${HOME:?}\" || exit 1; " +
 		"mkdir -p " + dir + " || exit 1; " +

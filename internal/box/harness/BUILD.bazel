@@ -1,0 +1,11 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "harness",
+    srcs = ["harness.go"],
+    importpath = "github.com/afq984/noclip/internal/box/harness",
+    visibility = [
+        "//internal/box/creds:__pkg__",
+        "//internal/box/launch:__pkg__",
+    ],
+)

@@ -10,46 +10,26 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"golang.org/x/sys/unix"
 )
 
 // Harness identifies a coding agent whose login file may be copied.
 type Harness string
 
-const (
-	HarnessClaudeCode  Harness = "claude"
-	HarnessCodex       Harness = "codex"
-	HarnessAntigravity Harness = "agy"
-)
-
-type login struct {
-	harness Harness
-	path    string
-}
-
 // getuid is a variable so tests can simulate a box home owned by
 // someone else without needing a uid map that allows chown.
 var getuid = unix.Getuid
 
-var logins = []login{
-	{HarnessClaudeCode, ".claude/.credentials.json"},
-	{HarnessCodex, ".codex/auth.json"},
-	{HarnessAntigravity, ".gemini/antigravity-cli/antigravity-oauth-token"},
-}
-
-// selectLogins returns the enabled harnesses in canonical order. An
+// selectLogins returns the enabled login paths in table order. An
 // empty list selects nothing. An unknown or duplicate name is an error.
-func selectLogins(enabled []Harness) ([]login, error) {
+func selectLogins(enabled []Harness) ([]string, error) {
 	if len(enabled) == 0 {
 		return nil, nil
 	}
-	known := make(map[Harness]bool, len(logins))
-	for _, l := range logins {
-		known[l.harness] = true
-	}
 	seen := make(map[Harness]bool, len(enabled))
 	for _, h := range enabled {
-		if !known[h] {
+		if _, ok := harness.Lookup(string(h)); !ok {
 			return nil, fmt.Errorf("unknown harness %q", string(h))
 		}
 		if seen[h] {
@@ -57,10 +37,10 @@ func selectLogins(enabled []Harness) ([]login, error) {
 		}
 		seen[h] = true
 	}
-	var out []login
-	for _, l := range logins {
-		if seen[l.harness] {
-			out = append(out, l)
+	var out []string
+	for _, h := range harness.Table {
+		if seen[Harness(h.Name)] {
+			out = append(out, h.LoginFiles...)
 		}
 	}
 	return out, nil
@@ -153,14 +133,13 @@ func create(dir int, path string, src *os.File) error {
 	return errors.Join(err, dst.Close())
 }
 
-func copyLogins(home string, selected []login, put func(string, *os.File) error) (missing []string, err error) {
+func copyLogins(home string, selected []string, put func(string, *os.File) error) (missing []string, err error) {
 	root, err := openRoot(home)
 	if err != nil {
 		return nil, fmt.Errorf("open host home: %w", err)
 	}
 	defer unix.Close(root)
-	for _, sel := range selected {
-		path := sel.path
+	for _, path := range selected {
 		src, err := source(root, path)
 		if err == nil {
 			if src == nil {

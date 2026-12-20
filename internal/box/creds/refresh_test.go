@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/wire"
 	"golang.org/x/sys/unix"
 )
@@ -209,7 +210,7 @@ func TestRefresh(t *testing.T) {
 		// namespace, or the link would dangle there (its /tmp is a
 		// fresh tmpfs) and plain mv would replace it anyway.
 		c := launch(t, host, box, "--bind", linked, linked)
-		missing, err := Refresh(context.Background(), host, c, []Harness{HarnessClaudeCode}, startOn(c))
+		missing, err := Refresh(context.Background(), host, c, []Harness{harness.ClaudeCode}, startOn(c))
 		must(t, err)
 		if len(missing) != 0 {
 			t.Fatal("reported missing files for link to directory")
@@ -265,7 +266,7 @@ func TestRefreshEnabledHarnesses(t *testing.T) {
 	put(t, filepath.Join(host, deepPath), secret)
 	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, deepPath))
 	c := launch(t, host, box)
-	missing, err := Refresh(context.Background(), host, c, []Harness{HarnessCodex}, startOn(c))
+	missing, err := Refresh(context.Background(), host, c, []Harness{harness.Codex}, startOn(c))
 	must(t, err)
 	check()
 	if len(missing) != 0 {
@@ -343,8 +344,8 @@ func TestRefreshInvalidSelection(t *testing.T) {
 		enabled []Harness
 		bad     string
 	}{
-		{"unknown old name", []Harness{HarnessClaudeCode, Harness("antigravity")}, "antigravity"},
-		{"unknown", []Harness{HarnessCodex, Harness("nope")}, "nope"},
+		{"unknown old name", []Harness{harness.ClaudeCode, Harness("antigravity")}, "antigravity"},
+		{"unknown", []Harness{harness.Codex, Harness("nope")}, "nope"},
 		{"duplicate", []Harness{Harness("claude"), Harness("agy"), Harness("claude")}, "claude"},
 	}
 	for _, tc := range cases {
@@ -397,9 +398,9 @@ func TestRefreshEmptySelection(t *testing.T) {
 
 func TestRefreshDisabledDanglingSymlink(t *testing.T) {
 	paths := map[Harness]string{
-		HarnessClaudeCode:  firstPath,
-		HarnessCodex:       secondPath,
-		HarnessAntigravity: deepPath,
+		harness.ClaudeCode:  firstPath,
+		harness.Codex:       secondPath,
+		harness.Antigravity: deepPath,
 	}
 	for _, disabled := range allHarnesses {
 		t.Run(string(disabled), func(t *testing.T) {

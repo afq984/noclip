@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/netrules"
 	"golang.org/x/sys/unix"
 )
@@ -51,8 +51,8 @@ type Config struct {
 	// in it that runs as the box process, with Args.
 	Programs, Program string
 	Args              []string
-	// Harnesses names the harnesses the box gets, from the launcher's table
-	// of installations; the launcher derives their mounts.
+	// Harnesses names the harnesses the box gets. The launcher derives
+	// their mounts from the harness table.
 	Harnesses []string
 	// Protected lists more host paths that no mount may reach, such as the
 	// hub's configuration, sockets and binary. Runtime, State, Data/boxes, the
@@ -236,8 +236,13 @@ func validate(c Config) error {
 		}
 	}
 	for i, h := range c.Harnesses {
-		if _, ok := installs[h]; !ok {
-			return fmt.Errorf("unknown harness %q: the launcher knows %s", h, strings.Join(slices.Sorted(maps.Keys(installs)), ", "))
+		if _, ok := harness.Lookup(h); !ok {
+			var names []string
+			for _, entry := range harness.Table {
+				names = append(names, entry.Name)
+			}
+			slices.Sort(names)
+			return fmt.Errorf("unknown harness %q: the launcher knows %s", h, strings.Join(names, ", "))
 		}
 		if slices.Contains(c.Harnesses[:i], h) {
 			return fmt.Errorf("harness %s is listed twice", h)
@@ -343,8 +348,8 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(slices.Values(c.Harnesses)) {
-		in := installs[name]
-		command := in.command
+		in, _ := harness.Lookup(name) // validate checked each name
+		command := in.Command
 		if !filepath.IsAbs(command) {
 			command = filepath.Join(c.Home, command)
 		}
@@ -352,23 +357,23 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("harness %s: %w", name, err)
 		}
-		if err := in.check(name, home, command, obj); err != nil {
+		if err := checkCommand(in, home, command, obj); err != nil {
 			return nil, nil, err
 		}
-		if in.under != "" {
+		if in.Under != "" {
 			continue // already in a system folder
 		}
 		if err := s.exported(obj, command, c.Home); err != nil {
 			return nil, nil, err
 		}
 		harnesses = append(harnesses, mount{kind: "--ro-bind-fd", src: obj.path, fs: obj.fs, dest: command, obj: obj})
-		if in.versions != "" {
-			versions := filepath.Join(c.Home, in.versions)
+		if in.Versions != "" {
+			versions := filepath.Join(c.Home, in.Versions)
 			dir, err := s.open(versions, unix.O_DIRECTORY)
 			if err != nil {
 				return nil, nil, fmt.Errorf("harness %s: %w", name, err)
 			}
-			if dir.path != filepath.Join(home, in.versions) {
+			if dir.path != filepath.Join(home, in.Versions) {
 				return nil, nil, fmt.Errorf("harness %s: %s must be a folder, not a link to one", name, versions)
 			}
 			if err := s.exported(dir, versions, c.Home); err != nil {
@@ -463,41 +468,23 @@ func executablesOnly(obj object, given string) error {
 	return nil
 }
 
-// install is how a harness is installed, as checked on the hub's computer:
-// its command, and where the command may lead.
-type install struct {
-	command  string // the command; a relative path is below the home
-	versions string // a folder below the home its target sits directly in, mounted read-only with it
-	under    string // a system folder its target sits below; nothing more is mounted
-	// With neither, the command is itself a regular file, mounted at its path.
-}
-
-// installs is every harness installation the launcher knows. A harness
-// installed elsewhere waits for its own entry.
-var installs = map[string]install{
-	"claude": {command: ".local/bin/claude", versions: ".local/share/claude/versions"},
-	"codex":  {command: "/usr/bin/codex", under: "/usr/lib/openai-codex"},
-	"agy":    {command: ".local/bin/agy"},
-}
-
-// check refuses a command that is not an executable file where the table
-// says it leads. home is the user's home, resolved; obj is the command,
-// opened, and its path is where it leads.
-func (in install) check(name, home, command string, obj object) error {
+// checkCommand requires an executable file where the table says the command
+// leads. home is the user's resolved home and obj is the opened command.
+func checkCommand(in harness.Entry, home, command string, obj object) error {
 	if !obj.info.Mode().IsRegular() || obj.info.Mode()&0111 == 0 {
-		return fmt.Errorf("harness %s: %s must lead to an executable file", name, command)
+		return fmt.Errorf("harness %s: %s must lead to an executable file", in.Name, command)
 	}
 	var ok bool
 	switch {
-	case in.versions != "":
-		ok = filepath.Dir(obj.path) == filepath.Join(home, in.versions)
-	case in.under != "":
-		ok = obj.path != in.under && within(obj.path, in.under)
+	case in.Versions != "":
+		ok = filepath.Dir(obj.path) == filepath.Join(home, in.Versions)
+	case in.Under != "":
+		ok = obj.path != in.Under && within(obj.path, in.Under)
 	default:
-		ok = obj.path == filepath.Join(home, in.command)
+		ok = obj.path == filepath.Join(home, in.Command)
 	}
 	if !ok {
-		return fmt.Errorf("harness %s: %s leads to %s, not where its installation does", name, command, obj.path)
+		return fmt.Errorf("harness %s: %s leads to %s, not where its installation does", in.Name, command, obj.path)
 	}
 	return nil
 }

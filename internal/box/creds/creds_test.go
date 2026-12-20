@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"golang.org/x/sys/unix"
 )
 
@@ -19,7 +20,35 @@ const (
 	secret     = "synthetic-only-5fc236"
 )
 
-var allHarnesses = []Harness{HarnessClaudeCode, HarnessCodex, HarnessAntigravity}
+var allHarnesses = func() []Harness {
+	var names []Harness
+	for _, h := range harness.Table {
+		names = append(names, Harness(h.Name))
+	}
+	return names
+}()
+
+func TestHarnessTable(t *testing.T) {
+	original := harness.Table
+	t.Cleanup(func() { harness.Table = original })
+	harness.Table = append(original, harness.Entry{
+		Name: "trial", Command: ".local/bin/trial", LoginFiles: []string{".trial/a", ".trial/b"},
+	})
+	host, box := homes(t)
+	enabled := []Harness{"trial", harness.Codex}
+	want := []string{secondPath, ".trial/a", ".trial/b"}
+	missing, err := First(host, box, enabled)
+	must(t, err)
+	if !slices.Equal(missing, want) {
+		t.Errorf("First missing %v, want %v", missing, want)
+	}
+	c := script(t, 0, "none")
+	missing, err = Refresh(t.Context(), host, c, enabled, startOn(c))
+	must(t, err)
+	if !slices.Equal(missing, want) {
+		t.Errorf("Refresh missing %v, want %v", missing, want)
+	}
+}
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -275,7 +304,7 @@ func TestFirstEnabledHarnesses(t *testing.T) {
 	put(t, filepath.Join(host, secondPath), secret)
 	put(t, filepath.Join(host, deepPath), secret)
 	check := guard(t, filepath.Join(host, firstPath), filepath.Join(host, deepPath))
-	missing, err := First(host, box, []Harness{HarnessCodex})
+	missing, err := First(host, box, []Harness{harness.Codex})
 	must(t, err)
 	check()
 	if len(missing) != 0 {
@@ -347,8 +376,8 @@ func TestFirstInvalidSelection(t *testing.T) {
 		enabled []Harness
 		bad     string
 	}{
-		{"unknown old name", []Harness{HarnessClaudeCode, Harness("antigravity")}, "antigravity"},
-		{"unknown", []Harness{HarnessCodex, Harness("nope")}, "nope"},
+		{"unknown old name", []Harness{harness.ClaudeCode, Harness("antigravity")}, "antigravity"},
+		{"unknown", []Harness{harness.Codex, Harness("nope")}, "nope"},
 		{"duplicate", []Harness{Harness("claude"), Harness("codex"), Harness("claude")}, "claude"},
 	}
 	for _, tc := range cases {
@@ -399,9 +428,9 @@ func TestFirstEmptySelection(t *testing.T) {
 
 func TestFirstDisabledDanglingSymlink(t *testing.T) {
 	paths := map[Harness]string{
-		HarnessClaudeCode:  firstPath,
-		HarnessCodex:       secondPath,
-		HarnessAntigravity: deepPath,
+		harness.ClaudeCode:  firstPath,
+		harness.Codex:       secondPath,
+		harness.Antigravity: deepPath,
 	}
 	for _, disabled := range allHarnesses {
 		t.Run(string(disabled), func(t *testing.T) {
