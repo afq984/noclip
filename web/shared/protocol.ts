@@ -210,6 +210,41 @@ export interface Machine {
   error?: string;
 }
 export type AgentRef = { m: string; term: string };
+/**
+ * Draft, unstable: a box as the app shows it. Only the mock hub sends boxes
+ * today; M2-2 part 13 settles the contract (docs/design/box-hub.md).
+ */
+export interface Box {
+  /**
+   * The box's permanent ID, as the launcher accepts it (lowercase letters,
+   * digits and hyphens). Not a machine ID: a box runs on the hub's host.
+   */
+  box: string;
+  label: string;
+  /** The lifecycle phase the hub records for the box. */
+  phase:
+    | "creating"
+    | "stopped"
+    | "starting"
+    | "running"
+    | "stopping"
+    | "deleting";
+  /**
+   * While running, why the hub can't take new work for the box: recovering
+   * means it is reconnecting or catching up, and restart means the box speaks
+   * an incompatible protocol, so the user has to restart it. It is kept apart
+   * from phase; part 13 may add a distinct value for a stalled recovery.
+   */
+  router?: "recovering" | "restart";
+}
+/**
+ * Draft, unstable: a box agent's identity, the box's permanent ID and the
+ * agent's stable ID within it. Labels can change. Part 13 carries this through
+ * routes, deltas, managers, sends and Resume, and scopes session keys by box
+ * and harness; until then the preview also gives box agents a machine and
+ * terminal, which real box agents must not share with terminal agents.
+ */
+export type BoxRef = { box: string; agent: string };
 export interface Agent extends ChatAgent {
   harnessName?: string;
   capabilities?: {
@@ -224,6 +259,15 @@ export interface Agent extends ChatAgent {
     processUnavailable?: boolean;
   };
   managed?: { by?: AgentRef; away?: boolean };
+  /** Draft, unstable: the box holding this agent; absent outside boxes. */
+  box?: BoxRef;
+  /**
+   * Draft, unstable: the agent's current turn has no result because its
+   * driver ended, so the app offers Resume (agent.resume). Part 13 records
+   * outcomes on turns, keeps earlier unknown turns after Resume, and projects
+   * only the current unresolved one onto the agent.
+   */
+  outcome?: "unknown";
   m: string;
   term: string;
   kind: AgentKind;
@@ -546,6 +590,13 @@ export type ClientMessage =
   | ChatRequest
   | ({ t: "agent.manage"; id: string } & AgentRef &
       ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
+  /**
+   * Draft, unstable: resume an agent's session through its harness. Part 13
+   * may make this a start of the existing session with a durable request key
+   * and expected target, once the old driver has ended; the mock just clears
+   * the outcome.
+   */
+  | { t: "agent.resume"; id: string; box: BoxRef }
   | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
   | {
       t: "resume";
@@ -652,6 +703,8 @@ export type HubMessage =
       epoch: string;
       v: number;
       machines: Machine[];
+      /** Draft, unstable: every box, in a stable order. */
+      boxes?: Box[];
       agents: Agent[];
       approvalDefaults?: ApprovalDefault[];
     }
@@ -662,6 +715,8 @@ export type HubMessage =
       upsert: Agent[];
       remove: { m: string; term: string; at: number }[];
       machines?: Machine[];
+      /** Draft, unstable: when present, replaces the whole box list. */
+      boxes?: Box[];
       approvalDefaults?: ApprovalDefault[];
     }
   | { t: "sends.more"; since: number }

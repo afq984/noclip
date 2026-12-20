@@ -10,6 +10,7 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
+import { boxNote, boxOf } from "./boxes.ts";
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -37,29 +38,50 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const key = a.conv && conversationID(a.m, a.conv.key);
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
     const stale = a.stale || !m.online;
-    const compact = (a.status === "blocked" || !!a.chatQuestion) && !needs;
+    const box = boxOf(m, a);
+    const unknown = a.outcome === "unknown";
+    // A box agent's group row is one line only while Needs you shows it.
+    const compact =
+      (a.status === "blocked" || !!a.chatQuestion || unknown) &&
+      !needs &&
+      (!a.box ||
+        this.displayedNeeds.some((b) => b.m === a.m && b.term === a.term));
+    const manager =
+      a.box && isQuiet(a)
+        ? m.agents.find(
+            (b) => b.m === a.managed?.by?.m && b.term === a.managed?.by?.term,
+          )
+        : undefined;
     const current = m.agent?.m === a.m && m.agent?.term === a.term && !compact;
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
-          : statusWords[a.status];
+          : unknown
+            ? "Outcome unknown"
+            : statusWords[a.status];
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
       data-agent=${`${a.m}/${a.term}`}
       aria-current=${ifDefined(current ? "page" : undefined)}
-      @click=${() => this.navigate(`/a/${a.m}/${a.term}`)}
+      @click=${() => {
+        m.listOrigin = { id: `${a.m}/${a.term}`, needs };
+        this.navigate(`/a/${a.m}/${a.term}`);
+      }}
     >
-      <span class=${`mark mark--${a.status}`} aria-hidden="true"></span>
+      <span
+        class=${`mark mark--${unknown ? "unknown" : a.status}`}
+        aria-hidden="true"
+      ></span>
       <span class="row-name"
         >${a.label || a.name}${badge(a.unreadChat ?? 0)}<span class="flags"
           >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
       <span
-        class=${`row-state ${a.status === "blocked" || a.chatQuestion ? "row-state--attention" : ""}`}
+        class=${`row-state ${a.status === "blocked" || a.chatQuestion || unknown ? "row-state--attention" : ""}`}
         >${word} ·
         ${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
       >
@@ -68,7 +90,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? nothing
           : html`<span
               class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
-              >${needs ? `${m.machines.find((machine) => machine.m === a.m)?.label ?? a.m} · ` : ""}${
+              >${needs ? `${box ? `Box ${box.label}` : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
                 a.chatQuestion
                   ? `Asks in chat: ${a.chatQuestion.text}`
                   : a.unreadChat && a.line2?.src === "chat"
@@ -95,7 +117,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       this.displayedNeeds = this.displayedNeeds
         .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
         .filter((a) => !isQuiet(a));
-    const managed = m.agents.filter(isQuiet);
+    const managed = m.agents.filter((a) => !a.box && isQuiet(a));
     const working = managed.filter((a) => a.status === "working").length;
     return html`<section
       data-testid="agents-list"
@@ -137,6 +159,46 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ${this.displayedNeeds.map((a) => this.row(a, true))}
         </section>
         <div class="machine-groups">
+          ${m.boxes.map((box) => {
+            const inBox = m.agents.filter((a) => a.box?.box === box.box);
+            const note = boxNote(box);
+            return html`<section
+              data-testid="box-group"
+              data-box=${box.box}
+              class="machine-group box-group"
+            >
+              <h2>
+                <button
+                  class="group-h"
+                  aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
+                  @click=${() => m.toggleMachine(`box:${box.box}`)}
+                >
+                  ${icon("box")}<span
+                    ><span class="sr-only">Box </span>${box.label}</span
+                  ><span class="chev" aria-hidden="true">›</span
+                  ><span class="note note--box">${note}</span>
+                </button>
+              </h2>
+              <div ?hidden=${!!m.folded[`box:${box.box}`]}>
+                ${[
+                  ...inBox.filter((a) => !isQuiet(a)),
+                  ...inBox.filter(isQuiet),
+                ].map((a) => this.row(a))}
+                ${
+                  box.router === "restart"
+                    ? html`<p class="box-notice">
+                        Still running, but this hub can't reach it until it
+                        restarts. Restarting can lose turns in progress.
+                      </p>`
+                    : !inBox.length
+                      ? html`<p class="box-notice">
+                          ${box.phase === "starting" ? "Starting the box. Its agents show here once it runs." : "No agents in this box."}
+                        </p>`
+                      : nothing
+                }
+              </div>
+            </section>`;
+          })}
           ${m.machines.map(
             (machine) =>
               html`<section
@@ -158,7 +220,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   </button>
                 </h2>
                 <div ?hidden=${!!m.folded[machine.m]}>
-                  ${m.agents.filter((a) => a.m === machine.m && !isQuiet(a)).map((a) => this.row(a))}
+                  ${m.agents.filter((a) => a.m === machine.m && !a.box && !isQuiet(a)).map((a) => this.row(a))}
                 </div>
               </section>`,
           )}

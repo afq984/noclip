@@ -132,7 +132,8 @@ try {
     case "acceptance": {
       // Keep the listener until Playwright exits; PORT can reserve a workspace port.
       const { serve } = await import(join(work, "scripts/server.mjs"));
-      const server = await serve(join(work, app, "dist"), Number(process.env.PORT ?? 0));
+      // The acceptance server opts in to the boxes preview, as its own server does.
+      const server = await serve(join(work, app, "dist"), Number(process.env.PORT ?? 0), { preview: true });
       process.env.NOCLIP_WEB_URL = server.url;
       process.env.APP_DIR = `${app}/dist`;
       try { await run("node_modules/@playwright/test/cli.js", ["test"]); }

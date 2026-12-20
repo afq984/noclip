@@ -1,15 +1,27 @@
 import "./style.css";
+import { boxPreviewRefused } from "../shared/preview.ts";
 
-if (window.isSecureContext) {
-  void import("./app.ts");
-} else {
+function notice(title: string, text: string) {
   const empty = document.createElement("div");
   empty.className = "empty";
   const heading = document.createElement("h2");
-  heading.textContent = "Open the hub over HTTPS";
+  heading.textContent = title;
   const message = document.createElement("p");
-  message.textContent =
-    "This page was loaded over plain HTTP. Pairing, sign-in and notifications only work over a secure connection.";
+  message.textContent = text;
   empty.append(heading, message);
   document.querySelector("hub-app")!.replaceWith(empty);
 }
+
+// A boxes preview asked for on any other server starts nothing: no app,
+// storage, push hand-off or transport.
+if (boxPreviewRefused)
+  notice(
+    "Open this preview on its preview server",
+    "This address asks for the boxes preview, which runs only on its own server (node web/scripts/server.mjs --preview). Nothing was started here.",
+  );
+else if (window.isSecureContext) void import("./app.ts");
+else
+  notice(
+    "Open the hub over HTTPS",
+    "This page was loaded over plain HTTP. Pairing, sign-in and notifications only work over a secure connection.",
+  );

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MockHub } from "./mockhub.ts";
+import { boxFixtures } from "./mock-boxes.ts";
 import type { Fixtures } from "./mockhub.ts";
 import type { AgentRef, ClientMessage, HubMessage, Send, SendState } from "./protocol.ts";
 const read = (name: string): unknown =>
@@ -541,4 +542,23 @@ test("welcome includes notification delays", async () => {
     delays: { needsYouS: 20 },
   });
   transport.close();
+});
+
+test("management in the boxes preview stays within one box", async () => {
+  const boxes = { ...fixtures, ...boxFixtures(fixtures) } as Fixtures;
+  const { transport, messages } = await setup("dev_phone", new MockHub(boxes));
+  const manage = async (term: string, by: string) => {
+    messages.length = 0;
+    transport.send({
+      t: "agent.manage", id: "manage", m: "local", term, managed: true, by: { m: "local", term: by },
+    });
+    await flush();
+    const reply = messages.find((message) => "re" in message && message.re === "manage");
+    return reply?.t === "err" ? reply.code : reply?.t;
+  };
+  assert.equal(await manage("api-review", "web-claude"), "other_machine");
+  assert.equal(await manage("claude", "api-claude"), "other_machine");
+  assert.equal(await manage("api-claude", "claude"), "other_machine");
+  assert.equal(await manage("web-claude", "web-docs"), "unknown_manager");
+  assert.equal(await manage("web-docs", "web-claude"), "ok");
 });

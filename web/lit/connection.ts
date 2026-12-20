@@ -12,6 +12,7 @@ import {
 } from "../client/index.ts";
 import type { Health } from "../client/index.ts";
 import { createMockTransport } from "../shared/mockhub.ts";
+import { boxPreview } from "../shared/preview.ts";
 import type { HubStore } from "./model.ts";
 
 export class Connection {
@@ -45,6 +46,7 @@ export class Connection {
     return this.reasonState.get();
   }
   get label() {
+    if (boxPreview) return "Simulated";
     const state = this.health?.state;
     return this.store.online
       ? this.store.slow
@@ -67,7 +69,8 @@ export class Connection {
     );
   }
   async start() {
-    const entry = await consumePushOpen();
+    // The preview never touches the app's push hand-off store.
+    const entry = boxPreview ? undefined : await consumePushOpen();
     if (entry) this.store.push.open(entry);
     if (this.mock) {
       await this.connect();

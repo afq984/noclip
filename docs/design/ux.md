@@ -385,6 +385,112 @@ hub. On tap:
 A Finished push opens scrolled to the start of the last reply, not the bottom. A summary push ("3
 agents need you") opens Agents.
 
+### 4.7 Boxes
+
+**Purpose:** show which box each agent works in, without changing how the user finds what needs
+them. Boxes are in the [decisions](../decisions.md) (Features → Boxes and Agents); what the hub
+records and recovers is in [Boxes in the hub](box-hub.md). This section covers what preview 1 shows
+(`/?mock=1&scenario=boxes`).
+
+**A box is not a machine.** A machine is a computer whose terminals the user watches, named by its
+label. A box is a place on the hub's host where noclip runs agents, with its own files and
+processes; one host holds many boxes. A box heading carries the box mark (▣ here, a cube in the
+app) and the box's label; a machine heading is its bare label. A box agent's attention row and
+conversation header name its box ("Box api"), never the host. Agents in different boxes may share a
+name; the box tells them apart. Box agents have no terminal screen: their conversation always
+shows the transcript, whatever the URL, a shortcut or history asks for, with no Screen toggle or
+key pad, and their Ask card has no Screen or Esc button. A manager and the agent it manages share
+a box, or are both outside boxes, and an agent without a running driver can't manage until it
+resumes. A box agent's group row shrinks to one line only while *Needs you* also shows it.
+
+**Agents.** One *Needs you* section above every group, across boxes and machines (§4.1). Besides
+questions and approvals it holds an agent whose last turn's outcome is unknown. Line 2 of each
+attention row starts with the box. Then come the box groups in the hub's order, then the machine
+groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
+user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
+heading says why the box can't take work; a running box says nothing.
+
+```
+┌──────────────────────────────────────┐
+│ Agents                      Live ⟲ ⚙ │
+├──────────────────────────────────────┤
+│ NEEDS YOU · 2                        │
+│ ◌ docs          Outcome unknown · 6m │
+│   Box web · Last seen: Edit docs/ge… │
+│ ▲ claude         Has a question · 3m │
+│   Box api · Which site generator…    │
+├──────────────────────────────────────┤
+│ ▣ api                                │
+│ ▲ claude         Has a question · 3m │
+│ ◐ review                Working · 3m │
+│   Managed by claude · Reading auth…  │
+│ ▣ web                                │
+│ ○ claude ✎                 Idle · 3m │
+│ ◌ docs          Outcome unknown · 6m │
+│ ▣ data                    Recovering │
+│ ◐ etl          Working · as of 09:56 │
+│ ▣ infra              Needs a restart │
+│ ○ plan            Idle · as of 09:40 │
+│   Still running, but this hub can't  │
+│   reach it until it restarts.        │
+│ ▣ sandbox                  Starting… │
+│   Starting the box.                  │
+├──────────────────────────────────────┤
+│ LOCAL                                │
+│ ○ notes                    Idle · 2m │
+└──────────────────────────────────────┘
+```
+
+| Box or agent state | Heading note | Rows | Composer |
+|---|---|---|---|
+| Starting | Starting… | none yet; "Starting the box" | — |
+| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
+| Running, needs a restart | Needs a restart | as of the last contact; the box keeps running, and restarting can lose turns in progress | disabled, as above |
+| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you* | disabled until Resume |
+
+**Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
+brackets while it can't take work. An agent whose driver ended without a turn result reads
+"Outcome unknown" in the header, the list and the screen reader's status alike. Its card says
+only what is known: no result was reported, the last thing seen, and that nothing was sent again.
+**Resume** starts the harness on the same session and clears the card; it doesn't settle that
+turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+
+```
+┌──────────────────────────────────────┐
+│ ‹ docs                               │
+│   ◌ Outcome unknown · Box web · cla… │
+├──────────────────────────────────────┤
+│ You · 09:54                          │
+│ ▌Write a getting-started page.       │
+│ Writing the page now.                │
+│ › Edit docs/getting-started.md       │
+├──────────────────────────────────────┤
+│ Outcome unknown. The agent stopped   │
+│ without reporting a result. Last     │
+│ seen: Edit docs/getting-started.md.  │
+│ Nothing was sent again.     [Resume] │
+├──────────────────────────────────────┤
+│ [Message docs…]                  [↑] │
+│ Resume the agent to send             │
+└──────────────────────────────────────┘
+```
+
+**Switching.** As in §4.1: tap a row to open it. Back, the app's or the browser's, returns to the
+list with focus on the row the agent was opened from, in *Needs you* or its group. If that row is
+gone or folded away, or a reload forgot it, focus goes to the agent's other visible row, else the
+group's heading. On desktop the list stays beside the conversation, and Alt+↑/↓ moves across
+boxes. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
+user answers a question in another, selecting an answer and then sending it.
+
+**Preview 1 only.** The preview runs only when its own server opts in (`web/scripts/server.mjs
+--preview`) and the URL asks for it. Asked for anywhere else, the page says "Open this preview on
+its preview server" and starts nothing: no app, storage, push hand-off or transport. A banner
+reads "Preview · simulated boxes" with **Reset**, which clears the preview's own device data, or
+says why it couldn't, and reloads the preview's other tabs first so none can save older state.
+The connection reads "Simulated" where the wireframe shows the app's "Live". The preview makes no hub connections, never opens the app's own storage or push
+hand-off, and its reply delays say nothing about real latency. Creating and deleting boxes, starting
+agents, and box tools come later.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys

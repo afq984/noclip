@@ -2,6 +2,7 @@ import { Signal } from "signal-polyfill";
 import type {
   Agent,
   ApprovalDefault,
+  Box,
   Device,
   Diff,
   Frame,
@@ -48,6 +49,13 @@ export class HubState {
   }
   set machines(value: Machine[]) {
     this._machines.set(value);
+  }
+  private _boxes = new Signal.State<Box[]>([]);
+  get boxes() {
+    return this._boxes.get();
+  }
+  set boxes(value: Box[]) {
+    this._boxes.set(value);
   }
   private _pages = new Signal.State(new Map<string, Page>());
   get pages() {

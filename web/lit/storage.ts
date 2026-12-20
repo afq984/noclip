@@ -1,13 +1,21 @@
-/** Durable, device-local data. Screen frames deliberately never enter this store. */
+import { boxPreview } from "../shared/preview.ts";
+
+/** Durable, device-local data. Screen frames deliberately never enter this store.
+ * The boxes preview keeps its own copy so Reset never touches anything else. */
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
+  private name = boxPreview ? "hub-lit-preview" : "hub-lit-v1";
+  private journal = `${this.name === "hub-lit-v1" ? "hub-lit" : this.name}-draft-recovery`;
   warning = "";
+  /** Set while erasing and after it succeeds: nothing is read or written. */
+  private erasing = false;
   private database() {
+    if (this.erasing) return Promise.resolve(undefined);
     return (this.db ??=
       typeof indexedDB === "undefined"
         ? Promise.resolve(undefined)
         : new Promise((resolve) => {
-            const request = indexedDB.open("hub-lit-v1", 1);
+            const request = indexedDB.open(this.name, 1);
             request.onupgradeneeded = () =>
               request.result.createObjectStore("data");
             request.onsuccess = () => {
@@ -24,9 +32,10 @@ export class LocalData {
           }));
   }
   draftJournal(): Record<string, string> | undefined {
+    if (this.erasing) return undefined;
     try {
       if (typeof localStorage === "undefined") return undefined;
-      const raw = localStorage.getItem("hub-lit-draft-recovery");
+      const raw = localStorage.getItem(this.journal);
       if (!raw) return undefined;
       const value: unknown = JSON.parse(raw);
       if (!value || typeof value !== "object" || Array.isArray(value))
@@ -42,12 +51,42 @@ export class LocalData {
   }
   journalDrafts(drafts: Record<string, string>) {
     try {
-      if (typeof localStorage !== "undefined")
-        localStorage.setItem("hub-lit-draft-recovery", JSON.stringify(drafts));
+      if (!this.erasing && typeof localStorage !== "undefined")
+        localStorage.setItem(this.journal, JSON.stringify(drafts));
     } catch {
       this.warning =
         "Draft recovery storage unavailable; allow the draft to save before closing.";
     }
+  }
+  /** Stops all reads and writes, for a tab that is about to reload. */
+  halt() {
+    this.erasing = true;
+  }
+  /** Deletes everything this store holds on the device. Returns false, and
+   * goes on storing, when the database may still be there. */
+  async erase() {
+    this.erasing = true;
+    try {
+      if (typeof localStorage !== "undefined")
+        localStorage.removeItem(this.journal);
+    } catch {
+      // Unavailable storage holds no journal.
+    }
+    (await this.db)?.close();
+    this.db = undefined;
+    const done =
+      typeof indexedDB === "undefined" ||
+      (await new Promise<boolean>((resolve) => {
+        try {
+          const request = indexedDB.deleteDatabase(this.name);
+          request.onsuccess = () => resolve(true);
+          request.onerror = request.onblocked = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      }));
+    this.erasing = done;
+    return done;
   }
   async get<T>(key: string): Promise<T | undefined> {
     const db = await this.database();

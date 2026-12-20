@@ -83,10 +83,13 @@ export function badge(count: number) {
 }
 
 export function agentHasNeed(
-  agent: Pick<Agent, "status" | "chatQuestion" | "managed">,
+  agent: Pick<Agent, "status" | "chatQuestion" | "managed" | "outcome">,
 ) {
   return (
-    (agent.status === "blocked" || !!agent.chatQuestion) && !isQuiet(agent)
+    (agent.status === "blocked" ||
+      !!agent.chatQuestion ||
+      agent.outcome === "unknown") &&
+    !isQuiet(agent)
   );
 }
 

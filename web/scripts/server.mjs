@@ -1,7 +1,10 @@
 import { createServer } from "node:http";
 import { readFile, stat, realpath } from "node:fs/promises";
 import { resolve, extname, relative, sep } from "node:path";
-export async function serve(directory, port = 0) {
+import { pathToFileURL } from "node:url";
+// The boxes preview's opt-in: only this server, asked for it, adds the tag.
+const previewTag = '<meta name="noclip-preview" content="boxes" />';
+export async function serve(directory, port = 0, { preview = false } = {}) {
   const root = await realpath(directory);
   const csp = (
     await readFile(
@@ -31,7 +34,9 @@ export async function serve(directory, port = 0) {
       const real = await realpath(file);
       if (relative(root, real).split(sep).includes(".."))
         throw Error("outside root");
-      const body = await readFile(real);
+      let body = await readFile(real);
+      if (preview && extname(real) === ".html")
+        body = body.toString().replace("</head>", `${previewTag}</head>`);
       res
         .writeHead(200, {
           "Content-Type":
@@ -58,4 +63,15 @@ export async function serve(directory, port = 0) {
     close: () =>
       new Promise((yes, no) => server.close((e) => (e ? no(e) : yes()))),
   };
+}
+// Serve the boxes preview by hand: node web/scripts/server.mjs --preview DIR [PORT]
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href &&
+  process.argv[2] === "--preview"
+) {
+  const { url } = await serve(process.argv[3], Number(process.argv[4] ?? 0), {
+    preview: true,
+  });
+  console.log(`${url}/?mock=1&scenario=boxes`);
 }

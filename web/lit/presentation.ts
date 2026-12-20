@@ -15,16 +15,33 @@ export const statusMarks: Record<Status, string> = {
   done: "●",
   unknown: "◌",
 };
-export function status(a: Agent, now = Date.now()) {
-  const word =
-    a.ask?.kind === "question"
-      ? "Has a question"
-      : a.ask?.kind === "permission"
-        ? "Needs approval"
+/** The one status word the header, list and live region use. */
+export function statusWord(a: Agent) {
+  return a.ask?.kind === "question"
+    ? "Has a question"
+    : a.ask?.kind === "permission"
+      ? "Needs approval"
+      : a.outcome === "unknown"
+        ? "Outcome unknown"
         : statusWords[a.status];
+}
+export function status(a: Agent, now = Date.now()) {
+  const mark = a.outcome === "unknown" ? "unknown" : a.status;
+  // A box agent out of contact keeps its last-known state, dated, not timed.
+  const age =
+    a.box && a.stale
+      ? ` · as of ${time(a.asOf)}`
+      : a.status === "working"
+        ? html` ·
+            <hub-age
+              .since=${a.turnStartedAt ?? a.since}
+              .now=${now}
+              precise
+            ></hub-age>`
+        : nothing;
   return html`<span class=${`status ${a.status}`}
-    ><span aria-hidden="true" class=${`mark mark--${a.status}`}></span
-    >${word}${a.status === "working" ? html` · <hub-age .since=${a.turnStartedAt ?? a.since} .now=${now} precise></hub-age>` : nothing}</span
+    ><span aria-hidden="true" class=${`mark mark--${mark}`}></span
+    >${statusWord(a)}${age}</span
   >`;
 }
 export function time(time: number) {

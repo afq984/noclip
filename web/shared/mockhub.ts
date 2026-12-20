@@ -1,4 +1,6 @@
 import { chatFixture } from "./mock-chat.ts";
+import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
+import { boxPreview } from "./preview.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
@@ -25,6 +27,8 @@ export interface Fixtures {
   claude: Page;
   codex: Page;
   long?: Page;
+  /** Conversations beyond the per-machine fixture pages. */
+  pages?: Page[];
   asks: { permission: Ask; question: Ask; codex: Ask };
   screens: Frame[];
   fetch: Record<
@@ -166,6 +170,10 @@ export class MockHub {
   }
 
   readonly fixtures: Fixtures;
+  /** Called after a send is delivered or an agent is resumed (no send). The
+   * mock's delivered outcome is simulated: only a harness acknowledgement
+   * establishes delivery. */
+  afterDelivery: ((a: Agent, q?: Send) => void) | undefined;
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
     this.agents = clone(fixtures.agents.agents);
@@ -187,6 +195,7 @@ export class MockHub {
         ),
       ),
     );
+    for (const p of fixtures.pages ?? []) this.pages.set(`${p.m}/${p.key}`, clone(p));
     for (const a of this.agents)
       if (a.status === "idle" || a.status === "done")
         this.settled.set(agentID(a), this.clock);
@@ -677,22 +686,31 @@ export class MockHub {
       source: "prompt",
       text,
     };
-    p.events.push(event);
-    p.cursor = `mock:${p.events.length}`;
-    this.cursors.get(identity)!.set(p.cursor, p.events.length);
     this.prompts
       .get(identity)!
       .push({ id: event.id, device, text: normalize(text) });
-    for (const c of this.clients)
-      if (publish && c.watches.has(`${m}/${key}`))
-        this.emit(c, {
-          t: "conv.events",
-          m,
-          key,
-          events: [event],
-          cursor: p.cursor,
-        });
+    this.pushEvents(m, key, [event], publish);
     return event.id;
+  }
+  /** Appends the agent's own reply text to a conversation. */
+  say(m: string, key: string, text: string) {
+    const p = this.pages.get(`${m}/${key}`)!;
+    const off = Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
+    this.pushEvents(m, key, [{ id: `${off}:0`, kind: "text", text }]);
+  }
+  private pushEvents(m: string, key: string, events: TranscriptEvent[], publish = true) {
+    const page = this.pages.get(`${m}/${key}`)!;
+    page.events.push(...events);
+    page.cursor = `mock:${page.events.length}`;
+    this.cursors.get(`${m}/${key}`)!.set(page.cursor, page.events.length);
+    for (const client of this.clients)
+      if (publish && client.watches.has(`${m}/${key}`))
+        this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor });
+  }
+  patchAgent(m: string, term: string, patch: Partial<Agent>) {
+    const a = this.agents.find((a) => a.m === m && a.term === term)!;
+    Object.assign(a, patch);
+    this.delta(a);
   }
   growTurn(m: string, key: string) {
     const page = this.pages.get(`${m}/${key}`)!;
@@ -716,18 +734,7 @@ export class MockHub {
         lines: 1,
       },
     ];
-    page.events.push(...events);
-    page.cursor = `mock:${page.events.length}`;
-    this.cursors.get(`${m}/${key}`)!.set(page.cursor, page.events.length);
-    for (const client of this.clients)
-      if (client.watches.has(`${m}/${key}`))
-        this.emit(client, {
-          t: "conv.events",
-          m,
-          key,
-          events,
-          cursor: page.cursor,
-        });
+    this.pushEvents(m, key, events);
   }
   resetPage(m: string, key: string) {
     const page = this.pages.get(`${m}/${key}`)!;
@@ -865,7 +872,10 @@ export class MockHub {
           if (by.m !== q.m) { err("other_machine"); break; }
           if (by.term === q.term) { err("self"); break; }
           const manager = agents.get(agentID(by));
-          if (!manager || manager.stale) { err("unknown_manager"); break; }
+          // A manager and its agent share a box, or are both outside boxes.
+          if (manager && manager.box?.box !== a?.box?.box) { err("other_machine"); break; }
+          // A manager whose driver ended can't watch anyone until it resumes.
+          if (!manager || manager.stale || manager.outcome) { err("unknown_manager"); break; }
           if (managerChainIncludes(agents, by, q)) { err("cycle"); break; }
           if (a) a.managed = { by: clone(by) };
         } else if (a) delete a.managed;
@@ -891,6 +901,7 @@ export class MockHub {
             epoch: this.epoch,
             v: this.version,
             machines: clone(this.fixtures.agents.machines),
+            ...(this.fixtures.agents.boxes ? { boxes: clone(this.fixtures.agents.boxes) } : {}),
             agents: this.agents,
             approvalDefaults: this.approvalDefaults,
           });
@@ -1238,6 +1249,14 @@ export class MockHub {
           ],
         });
         break;
+      case "agent.resume": {
+        const a = this.agents.find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
+        if (!a?.outcome) { err("not_found"); break; }
+        delete a.outcome;
+        this.emit(c, { t: "ok", re });
+        this.afterDelivery?.(a);
+        break;
+      }
       case "history.query":
         this.emit(c, { t: "history.page", re, rows: [] });
         break;
@@ -1604,6 +1623,7 @@ export class MockHub {
       r.state = { ...r.state, promptId };
       this.finish(r, "delivered");
     } else this.finish(r, "delivered");
+    this.afterDelivery?.(a, q);
   }
   private release() {
     for (const a of this.agents) {
@@ -1862,6 +1882,7 @@ export async function createMockTransport(): Promise<Transport> {
   const params = new URLSearchParams(location.search);
   const scenario = params.get("scenario");
   const fixtures = await loadFixtures(scenario === "long");
+  if (boxPreview) Object.assign(fixtures, boxFixtures(fixtures));
   const agents = fixtures.agents.agents;
   if (scenario === "long" && fixtures.long) {
     const agent = agents.find((a) => a.m === "local" && a.term === "claude");
@@ -1935,6 +1956,7 @@ export async function createMockTransport(): Promise<Transport> {
       ({ ...q, options: q.options.map(({ label, description }) => ({ label, ...(description ? { description } : {}) })) })),
       source: "hook", state: "pending", inputSha: "b".repeat(64), more: true, hold: { until: Date.now() + 3600000 } }, "devbox", "question");
   }
+  if (boxPreview) simulateBoxes(hub);
   if (scenario === "scroll-growing") hub.setStatus("local", "claude", "working");
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;

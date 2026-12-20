@@ -19,7 +19,7 @@ import {
 import "./screen.ts";
 import "./settings.ts";
 import "./agents.ts";
-import { status, statusWords, time } from "./presentation.ts";
+import { status, statusWord, statusWords, time } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -34,6 +34,8 @@ import type { HubTranscript } from "./transcript.ts";
 import "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
+import { boxHold, boxNote, boxOf } from "./boxes.ts";
+import { boxPreview } from "../shared/preview.ts";
 import "./age.ts";
 
 @customElement("hub-app")
@@ -66,8 +68,18 @@ export class HubApp extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  /** Preview tabs: one tab's Reset halts the others' storage, then reloads
+   * them, so none can save state from before the Reset. */
+  private resets = boxPreview
+    ? new BroadcastChannel("noclip-preview-reset")
+    : undefined;
   connectedCallback() {
     super.connectedCallback();
+    if (this.resets)
+      this.resets.onmessage = (event: MessageEvent) => {
+        if (event.data === "halt") this.hub.storage.halt();
+        if (event.data === "reload") location.reload();
+      };
     void this.connection.start().catch((e: unknown) => {
       this.hub.error = String(e);
     });
@@ -82,6 +94,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.composerResize.disconnect();
     this.hub.dispose();
     this.connection.dispose();
+    this.resets?.close();
     navigator.serviceWorker?.removeEventListener("message", this.pushOpen);
     clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
@@ -90,7 +103,11 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
   }
   private pushOpen = async (event: MessageEvent) => {
-    if (event.data?.t !== "push.open" || event.data.url !== location.href)
+    if (
+      boxPreview ||
+      event.data?.t !== "push.open" ||
+      event.data.url !== location.href
+    )
       return;
     const entry = await consumePushOpen();
     if (!entry) return;
@@ -167,6 +184,31 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.hub.navigate(path);
+  }
+  private shownRoute = "";
+  /** In the preview, returning to the list by app or browser Back focuses
+   * the visible row the agent was opened from, else its other visible row,
+   * else its group's heading. */
+  private async returnFocus() {
+    const from = this.shownRoute,
+      route = this.hub.route;
+    this.shownRoute = route;
+    if (!boxPreview || route !== "/" || !from.startsWith("/a/")) return;
+    const id = from.slice(3),
+      list = this.querySelector("hub-agents");
+    await list?.updateComplete;
+    const row = (where: string) =>
+      list?.querySelector<HTMLElement>(`${where} [data-agent="${id}"]`);
+    const group = row(".machine-groups"),
+      need = row("[data-testid=needs-you]");
+    // The origin is lost on reload; a visible need still beats the heading.
+    const fromNeeds =
+      this.hub.listOrigin?.id === id && this.hub.listOrigin.needs;
+    const target = [
+      ...(fromNeeds ? [need, group] : [group, need]),
+      group?.closest("section")?.querySelector<HTMLElement>("h2 button"),
+    ].find((el) => el?.checkVisibility());
+    target?.focus();
   }
   private toggleDock() {
     this.dock = this.dock === "keys" ? "" : "keys";
@@ -285,25 +327,28 @@ export class HubApp extends SignalWatcher(LitElement) {
           Open in History
         </button>
       </div>`;
-    const hint = !m.key
-      ? a.transcript === false
-        ? ""
-        : "Can't send yet: waiting for the agent's session"
-      : m.sendLabel === "Hold"
-        ? "offline; sends when you reconnect"
-        : m.sendLabel === "Type"
-          ? "types straight into the terminal"
-          : m.sendLabel === "Queue"
-            ? a.ask
-              ? "answer the prompt first; sends when done"
-              : "sends when the turn ends"
-            : "";
+    const held = boxHold(m, a);
+    const hint = held
+      ? held
+      : !m.key
+        ? a.transcript === false
+          ? ""
+          : "Can't send yet: waiting for the agent's session"
+        : m.sendLabel === "Hold"
+          ? "offline; sends when you reconnect"
+          : m.sendLabel === "Type"
+            ? "types straight into the terminal"
+            : m.sendLabel === "Queue"
+              ? a.ask
+                ? "answer the prompt first; sends when done"
+                : "sends when the turn ends"
+              : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
         m.chat.chips.some((x) => x.state !== "ready")
-      : !m.key || !m.draft.trim();
+      : !!held || !m.key || !m.draft.trim();
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
         <hub-ask
@@ -322,6 +367,23 @@ export class HubApp extends SignalWatcher(LitElement) {
             )?.focus();
           }}
         ></hub-ask>
+        ${
+          a.outcome === "unknown"
+            ? html`<div class="outcome-card" data-testid="outcome-unknown">
+                <p>
+                  <b>Outcome unknown.</b> The agent stopped without reporting a
+                  result. ${a.line2 ? `${a.line2.text}. ` : ""}Nothing was sent
+                  again.
+                </p>
+                <button
+                  class="btn btn-primary"
+                  @click=${() => m.resumeAgent(a)}
+                >
+                  Resume
+                </button>
+              </div>`
+            : nothing
+        }
         ${
           this.dock === "keys"
             ? html`${inputNotice(m, "keys")}
@@ -418,13 +480,14 @@ export class HubApp extends SignalWatcher(LitElement) {
             >
           </button>
         </form>
-        ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${!m.key ? hint : html`<b>${m.sendLabel}</b> · ${hint}`}</p>` : nothing}
+        ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${!m.key || held ? hint : html`<b>${m.sendLabel}</b> · ${hint}`}</p>` : nothing}
       </div>
     </div>`;
   }
   private conversation() {
     const m = this.hub,
-      a = m.agent;
+      a = m.agent,
+      box = boxOf(m, a);
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
@@ -454,12 +517,12 @@ export class HubApp extends SignalWatcher(LitElement) {
             >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}<span
               class="where"
               >·
-              ${m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine}
+              ${box ? `Box ${box.label}${boxNote(box) ? ` (${boxNote(box).replace("…", "")})` : ""}` : (m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine)}
               · ${a?.kind ?? "History"}${a?.cwd ? ` · ${a.cwd}` : ""}</span
             ></span
           >
         </div>
-        <div class="segmented" role="group" aria-label="View">
+        <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
           <button
             data-testid="view-transcript-desktop"
             aria-pressed=${m.view === "transcript"}
@@ -480,6 +543,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </div>
         <button
           class="btn view-toggle"
+          ?hidden=${!!box}
           data-testid="view-screen"
           aria-label="Screen"
           title="Screen"
@@ -583,6 +647,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private settingsFocused = false;
   protected updated() {
+    if (this.hub.route !== this.shownRoute) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
     );
@@ -722,7 +787,9 @@ export class HubApp extends SignalWatcher(LitElement) {
       .filter(
         (a) =>
           a.m === agent.m &&
+          a.box?.box === agent.box?.box &&
           !a.stale &&
+          !a.outcome &&
           !managerChainIncludes(lookup, a, agent),
       )
       .sort((a, b) =>
@@ -809,10 +876,17 @@ export class HubApp extends SignalWatcher(LitElement) {
         ${
           this.healthOpen
             ? html`<h2>Connection</h2>
-                <p>
-                  ${m.online ? "Connected to the hub" : this.connection.label + " · changes are held on this device"}
-                </p>
-                <p class="muted">
+                ${
+                  boxPreview
+                    ? html`<p data-testid="simulated-health">
+                        Simulated: this preview has no hub connection. Its
+                        delays say nothing about real latency.
+                      </p>`
+                    : html`<p>
+                        ${m.online ? "Connected to the hub" : this.connection.label + " · changes are held on this device"}
+                      </p>`
+                }
+                <p class="muted" ?hidden=${boxPreview}>
                   ${m.rtt ? `Round trip ${m.rtt} ms · median ${Math.round(this.connection.health?.median ?? m.rtt)} ms · p90 ${Math.round(this.connection.health?.p90 ?? m.rtt)} ms · ` : ""}${m.slow ? "Slow connection" : "Normal bandwidth"}
                 </p>
                 <button
@@ -906,8 +980,33 @@ export class HubApp extends SignalWatcher(LitElement) {
     return html`<main
         class=${`app-shell ${conversation ? "in-conversation" : ""}`}
       >
+        ${
+          boxPreview
+            ? html`<div class="preview-banner" data-testid="preview-banner">
+                <span><b>Preview</b> · simulated boxes</span>
+                <button
+                  class="btn btn-quiet"
+                  @click=${async () => {
+                    m.error = "";
+                    this.resets?.postMessage("halt");
+                    const erased = await m.storage.erase();
+                    this.resets?.postMessage("reload");
+                    if (!erased) {
+                      m.error =
+                        "Reset couldn't clear this preview's saved data. Close other preview tabs, then try Reset again.";
+                      return;
+                    }
+                    m.clearLocal();
+                    location.replace("/?mock=1&scenario=boxes");
+                  }}
+                >
+                  Reset
+                </button>
+              </div>`
+            : nothing
+        }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${statusWords[m.agent.status]}` : `${m.agents.filter(agentHasNeed).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord(m.agent) : statusWords[m.agent.status]}` : `${m.agents.filter(agentHasNeed).length} agents need you`}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

@@ -15,6 +15,7 @@ import { blocks } from "./blocks.ts";
 import { inputNotice } from "./input-notice.ts";
 import { time } from "./presentation.ts";
 import { icon } from "./icons.ts";
+import { boxHold } from "./boxes.ts";
 import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
@@ -753,14 +754,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"
             >Working ·
-            <hub-age
-              precise
-              .since=${m.agent.turnStartedAt ?? m.agent.since}
-              .now=${m.now}
-            ></hub-age>
+            ${
+              m.agent.box && m.agent.stale
+                ? `as of ${time(m.agent.asOf)}`
+                : html`<hub-age
+                    precise
+                    .since=${m.agent.turnStartedAt ?? m.agent.since}
+                    .now=${m.now}
+                  ></hub-age>`
+            }
             · ${m.agent.line2?.text ?? "Waiting for output"}</span
           >${
-            m.online
+            m.online && !boxHold(m, m.agent)
               ? html`<button
                   type="button"
                   class="btn btn-quiet stop"

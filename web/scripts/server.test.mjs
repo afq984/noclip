@@ -29,3 +29,28 @@ test("static server provides SPA fallback, correct JSON MIME and refuses escapin
     await rm(dir, { recursive: true, force: true });
   }
 });
+test("only a preview server adds the boxes preview opt-in", async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), "noclip-server-"));
+  let server;
+  try {
+    await writeFile(
+      resolve(dir, "index.html"),
+      "<html><head></head><body></body></html>",
+    );
+    const page = async (preview) => {
+      server = await serve(dir, 0, { preview });
+      const text = await (await fetch(server.url + "/a/local/claude")).text();
+      await server.close();
+      server = undefined;
+      return text;
+    };
+    assert.equal(await page(false), "<html><head></head><body></body></html>");
+    assert.match(
+      await page(true),
+      /<meta name="noclip-preview" content="boxes" \/><\/head>/,
+    );
+  } finally {
+    await server?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

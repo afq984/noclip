@@ -9,6 +9,7 @@ import { HubState } from "./state.ts";
 import type {
   Agent,
   ApprovalDefault,
+  Box,
   Ask,
   AskAnswer,
   ClientMessage,
@@ -350,6 +351,7 @@ export class HubStore extends HubState {
       this.storage.get<{
         agents: Agent[];
         machines: Machine[];
+        boxes?: Box[];
         approvalDefaults?: ApprovalDefault[];
       }>("agents"),
     ]);
@@ -365,6 +367,7 @@ export class HubStore extends HubState {
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
+      this.boxes = cached.boxes ?? [];
       this.approvalDefaults = cached.approvalDefaults ?? [];
     }
     if (this.machine && this.key) {
@@ -449,6 +452,7 @@ export class HubStore extends HubState {
         this.agents = m.agents;
         this.reconcileInputStatus();
         this.machines = m.machines;
+        this.boxes = m.boxes ?? [];
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -461,6 +465,7 @@ export class HubStore extends HubState {
           .set("agents", {
             agents: this.agents,
             machines: this.machines,
+            boxes: this.boxes,
             approvalDefaults: this.approvalDefaults,
           })
           .then(() => {
@@ -482,6 +487,7 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
+        if (m.boxes) this.boxes = m.boxes;
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (
           this.key !== previousKey ||
@@ -499,6 +505,7 @@ export class HubStore extends HubState {
           .set("agents", {
             agents: this.agents,
             machines: this.machines,
+            boxes: this.boxes,
             approvalDefaults: this.approvalDefaults,
           })
           .then(() => {
@@ -819,10 +826,13 @@ export class HubStore extends HubState {
     this.entryVersion++;
     this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
+    const params = new URLSearchParams(
+      typeof location === "undefined" ? "" : location.search,
+    );
+    const scenario = params.get("scenario");
     const query =
-      typeof location !== "undefined" &&
-      new URLSearchParams(location.search).get("mock") === "1"
-        ? "?mock=1"
+      params.get("mock") === "1"
+        ? `?mock=1${scenario ? `&scenario=${encodeURIComponent(scenario)}` : ""}`
         : "";
     history.pushState(null, "", `${path}${query}`);
     this.route = path;
@@ -831,10 +841,19 @@ export class HubStore extends HubState {
       this.chat.setFilter("all");
     else this.openRoute();
   }
+  /** The list row an agent was last opened from, for returning focus. */
+  listOrigin: { id: string; needs: boolean } | undefined;
+  resumeAgent(a: Agent) {
+    if (a.box) this.send({ t: "agent.resume", id: this.id(), box: a.box });
+  }
   setChatContext(key: string | undefined) {
     this.contextKey = key;
   }
   openRoute() {
+    if (this.agent?.box && super.view === "screen") {
+      this.setView("transcript");
+      return;
+    }
     this.chat.syncAgent();
     const m = this.machine;
     const chat = this.view === "transcript" && this.chat.filter === "chat";
@@ -864,7 +883,16 @@ export class HubStore extends HubState {
     }
     this.syncScreen();
   }
+  // A box agent has no terminal screen: its view is always the transcript,
+  // whatever the URL, a shortcut or history asked for.
+  override get view() {
+    return this.agent?.box ? "transcript" : super.view;
+  }
+  override set view(value: "transcript" | "screen") {
+    super.view = value;
+  }
   setView(view: "transcript" | "screen") {
+    if (view === "screen" && this.agent?.box) view = "transcript";
     this.view = view;
     const query = new URLSearchParams(location.search);
     if (view === "screen") query.set("view", "screen");
@@ -924,6 +952,7 @@ export class HubStore extends HubState {
     this.agents = [];
     this.approvalDefaults = [];
     this.machines = [];
+    this.boxes = [];
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
