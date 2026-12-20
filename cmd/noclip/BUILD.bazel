@@ -25,6 +25,7 @@ go_library(
         "boxprogram.go",
         "boxprogram_bazel.go",
         "boxprogram_plain.go",
+        "boxsettings.go",
         "coordinators.go",
         "coordinators_bazel.go",
         "coordinators_plain.go",
@@ -41,7 +42,9 @@ go_library(
     deps = [
         "//internal/agentcli",
         "//internal/agentcli/codexinstall",
+        "//internal/agentwire",
         "//internal/box/launch",
+        "//internal/herdrsock",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/api",
@@ -138,6 +141,7 @@ go_test(
     srcs = [
         "box_test.go",
         "boxprogram_test.go",
+        "boxsettings_test.go",
         "integration_test.go",
         "listen_test.go",
         "main_test.go",

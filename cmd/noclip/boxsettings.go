@@ -1,0 +1,206 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/herdrsock"
+)
+
+// hubServing is what the hub serves with once its defaults, settings file and
+// flags are applied. The hub serves with these values and protects them, so a
+// path it uses cannot be left out of a box's settings.
+type hubServing struct {
+	State, Admin, Config string // --state, --admin and --config
+	Exe, Cwd             string // the running hub's executable and working folder
+	Headless             bool
+	Cfg                  settings // with --assets and --coord applied
+}
+
+// boxPaths returns the folder holding the boxes' journals and the paths no
+// box's mount may reach, for launch.Settings. The paths come from the hub's
+// values and its environment, whether or not they exist yet, absolute, in
+// the spelling given: a relative path is anchored at the working folder, and a
+// path with a .. part (which could follow a link), one that isn't text, and a
+// socket in the abstract namespace (a leading @) are refused. The list is sorted and holds each path once. It leaves out the
+// state folder, which the launcher protects itself and exempts for the box's
+// own journals, and refuses a path that holds the state folder.
+func (h hubServing) boxPaths() (state string, protect []string, err error) {
+	var bad error
+	// anchor checks the whole path the hub will open, the working folder
+	// included, before cleaning it: a .. after a link, in either, would name
+	// another folder once cleaned.
+	anchor := func(what, p string) string {
+		if p != "" && !filepath.IsAbs(p) {
+			p = h.Cwd + "/" + p
+		}
+		switch {
+		case p == "" || !utf8.ValidString(p) || strings.ContainsRune(p, 0):
+			bad = cmp.Or(bad, fmt.Errorf("%s %q is not a usable path", what, p))
+		case slices.Contains(strings.Split(p, "/"), ".."):
+			bad = cmp.Or(bad, fmt.Errorf("%s %q has a .. part, which can follow a link", what, p))
+		}
+		return filepath.Clean(p)
+	}
+	need := func(what, p string) { protect = append(protect, anchor(what, p)) }
+	add := func(what, p string) {
+		if p != "" {
+			need(what, p)
+		}
+	}
+	// A socket named with a leading @ is an abstract address on Linux, which
+	// no file mount can protect, so it is refused rather than anchored.
+	socket := func(what, p string) {
+		if strings.HasPrefix(p, "@") {
+			bad = cmp.Or(bad, fmt.Errorf("%s %q is an abstract socket address, which a box could reach", what, p))
+		}
+		need(what, p)
+	}
+	if !filepath.IsAbs(h.Cwd) {
+		return "", nil, errors.New("the hub's working folder is unknown")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", nil, err
+	}
+	configHome, dataHome := xdg("XDG_CONFIG_HOME", ".config"), xdg("XDG_DATA_HOME", ".local/share")
+	state = anchor("state folder", h.State)
+	need("configuration folder", configHome+"/noclip")
+	need("configuration file", h.Config)
+	socket("admin socket", h.Admin)
+	if !h.Headless {
+		if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
+			return "", nil, fmt.Errorf("boxes need the hub to listen on a unix: socket, not %q", h.Cfg.Listen)
+		}
+		path, err := unixListenPath(h.Cfg.Listen)
+		if err != nil {
+			return "", nil, err
+		}
+		need("listen socket", path)
+		add("assets folder", h.Cfg.Assets)
+	}
+	need("hub executable", h.Exe)
+	need("installed hub", home+"/.local/bin/noclip")
+	// The local coordinator is run from this cache, whatever its source.
+	need("coordinator cache", home+"/.cache/noclip")
+	need("program staging folder", dataHome+"/noclip/box-staging")
+	add("coordinator", h.Cfg.Coordinator)
+	need("herdr folder", configHome+"/herdr")
+	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
+		socket("HERDR_SOCKET_PATH", p)
+	}
+	herdr, err := herdrSocket(h.Cfg.CoordinatorArgs)
+	if err != nil {
+		return "", nil, err
+	}
+	socket("herdr socket", herdr)
+	for _, p := range agentwire.SocketCandidates() {
+		socket("agent socket", p)
+	}
+	if p := os.Getenv("SSH_AUTH_SOCK"); p != "" {
+		socket("SSH_AUTH_SOCK", p)
+	}
+	if p := os.Getenv("GNUPGHOME"); p != "" {
+		need("GNUPGHOME", p)
+	} else {
+		need("GnuPG folder", home+"/.gnupg")
+	}
+	if bad != nil {
+		return "", nil, bad
+	}
+	slices.Sort(protect)
+	protect = slices.DeleteFunc(slices.Compact(protect), func(p string) bool { return p == state })
+	for _, p := range protect {
+		if strings.HasPrefix(state, p+"/") {
+			return "", nil, fmt.Errorf("the state folder %s is inside protected %s, so no box could keep its journals", state, p)
+		}
+	}
+	return state, protect, nil
+}
+
+// herdrSocket is the socket the local coordinator will use, which it chooses
+// from its own flags as cmd/coord does: --herdr-socket, else the named
+// --herdr-session, else the unnamed default.
+func herdrSocket(args []string) (string, error) {
+	fs := flag.NewFlagSet("coordinator", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Bool("debug", false, "")
+	fs.Bool("stdio", false, "")
+	session, socket := fs.String("herdr-session", "", ""), fs.String("herdr-socket", "", "")
+	if err := fs.Parse(append([]string{"--stdio"}, args...)); err != nil {
+		return "", fmt.Errorf("coordinator_args: %w", err)
+	}
+	if strings.ContainsAny(*session, "/\\") || *session == "." || *session == ".." {
+		return "", errors.New("coordinator_args: invalid herdr session name")
+	}
+	return cmp.Or(*socket, herdrsock.SocketPath(*session)), nil
+}
+
+// maxBoxSettings is the most the launcher reads of a settings file.
+const maxBoxSettings = 1 << 20
+
+// publishBoxSettings writes s as box id's settings,
+// configHome/noclip/boxes/<id>.json, atomically: a reader sees the old file
+// or the new one. The folder must be private and the user's, below configHome
+// without a link; the file is 0600, written and synced beside its name and
+// renamed over it. It then reads the file back with launch.ReadSettings and
+// refuses to succeed unless it holds s.
+func publishBoxSettings(configHome, id string, s launch.Settings) error {
+	if !launch.ValidID(id) {
+		return fmt.Errorf("invalid box ID %q", id)
+	}
+	for _, list := range []*[]string{&s.Harnesses, &s.Picks, &s.Protect} {
+		if *list == nil {
+			*list = []string{}
+		}
+	}
+	if len(s.Picks) > 0 {
+		return errors.New("picked folders are not yet implemented")
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if len(b) > maxBoxSettings {
+		return fmt.Errorf("box %s settings are larger than %d bytes", id, maxBoxSettings)
+	}
+	dir, err := openPrivate(configHome, "noclip", "boxes")
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	file := id + ".json"
+	var st unix.Stat_t
+	switch err := unix.Fstatat(dir, file, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case err == unix.ENOENT:
+	case err != nil:
+		return err
+	case st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Getuid()) || st.Mode&0777 != 0600:
+		return fmt.Errorf("%s/noclip/boxes/%s must be a regular file, the user's, mode 0600", configHome, file)
+	}
+	if err := publish(dir, dir, file, b, 0600, 0); err != nil {
+		return err
+	}
+	got, err := launch.ReadSettings(configHome, id)
+	if err == nil && !reflect.DeepEqual(got, s) {
+		err = errors.New("they differ from what was written")
+	}
+	if err != nil {
+		return fmt.Errorf("box %s settings as published: %w", id, err)
+	}
+	return nil
+}

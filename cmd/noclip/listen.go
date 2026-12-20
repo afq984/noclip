@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// unixListenPath is the filesystem path of a unix: listen address, which must
+// be absolute: a leading @ would be an abstract address, not a file.
+func unixListenPath(address string) (string, error) {
+	path := strings.TrimPrefix(address, "unix:")
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return "", errors.New("hub unix listen path must be absolute and contain no NUL bytes")
+	}
+	return path, nil
+}
+
 // listenHTTP runs before the server's workers start: umask is process-wide.
 func listenHTTP(address string) (net.Listener, error) {
 	if !strings.HasPrefix(address, "unix:") {
@@ -20,9 +30,9 @@ func listenHTTP(address string) (net.Listener, error) {
 		}
 		return net.ListenTCP("tcp", a)
 	}
-	path := strings.TrimPrefix(address, "unix:")
-	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
-		return nil, errors.New("hub unix listen path must be absolute and contain no NUL bytes")
+	path, e := unixListenPath(address)
+	if e != nil {
+		return nil, e
 	}
 	if len(path) > 107 {
 		return nil, errors.New("hub unix listen path exceeds sun_path limit of 107 bytes")
