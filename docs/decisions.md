@@ -106,9 +106,6 @@ Revisit any item when its reason stops holding, or when the owner becomes convin
   setting. Priority: low.
 - **Voice input.** The better of the platform's dictation and a harness's own voice input wins (Principles). Revisit
   when the owner uses voice input.
-- **A network of its own for each box, reaching only the public internet.** By default a box reaches the
-  public internet and nothing else: not the host's services, the LAN, the tailnet or other boxes. Next in line, before
-  boxes are used for real. Once its escape tests pass, it becomes a security promise.
 - **Per-box settings:** credentials, network (such as offline, or extra destinations), CPU, memory and GPU
   access. Until then every box gets the same defaults.
 - **Viewing a box's running web app.** Wanted, and a separate discussion. It needs an origin of its own, with
@@ -158,6 +155,7 @@ rights on the host.
 |---|---|---|
 | Only paired clients act as the user over the network. | Every connection proves a paired device's key, and pairing needs a one-time code from the host (the access design note). | `internal/hub/auth/auth_test.go` |
 | Nothing in a box can use a file outside the box that wasn't given to that box. That includes the hub's state, configuration, binary and web assets, the Unix sockets the hub listens on, the runtime directory of the hub's account, and other boxes' files. Nothing in a box can see, signal or trace a process outside the box. | Each box has its own mount and PID namespaces, and only what is given to a box is mounted in it (Boxes). | Escape tests (One gate) |
+| **Proposed:** A box reaches outside services only at public internet addresses, IPv4 or IPv6. It never reaches a private or special-purpose address range, or another box. It never reaches the host's own addresses, its loopback included, or the networks the host is directly on, as they were when the box started. Its DNS traffic on port 53 goes only to the host's resolver. | Each box has its own network namespace. pasta carries its traffic out, and rules the box can't change, loaded before anything in it runs, refuse every other destination (Boxes). | `internal/box/escape` (`TestNetwork`, `TestGatewayLoopback`, `TestDNS`), `internal/box/netrules` (`TestStandIn`), `internal/box/launch` (`TestNetworkChain`) |
 | An agent can't use noclip to message, watch or start an agent in another box. | A box's messaging command reaches only its own box, and noclip routes each box's messages on their own (Messages). | `internal/hub/channel/channel_test.go`, adapted to boxes |
 | Nothing a box produces runs as code on the hub's origin. | Files from a box are served in an opaque origin, and its HTML runs in a sandboxed frame (Agent content). | `internal/hub/api/chat_test.go` for attachments; file links and HTML need tests |
 | Push payloads are encrypted end to end. | Each payload is encrypted to the browser's own key. | `internal/hub/webpush/webpush_test.go` |
@@ -166,8 +164,11 @@ rights on the host.
 - isolation between agents in one box: any of them can act for the others;
 - protection for what a box is given, such as copied logins or a picked folder: anything in the box can read it, use it
   and send it anywhere the box can reach;
-- network isolation while a box shares the host's network: the box can reach the internet, the LAN, the tailnet with the
-  host's identity, services on the host's loopback, and other boxes' servers;
+- **Proposed:** network isolation from public addresses the host gains after a box starts, such as on a network it
+  joins, until the box restarts;
+- **Proposed:** network isolation from public-addressed networks the host reaches through a router or VPN;
+- **Proposed:** secrecy of the host's private names: through the host's resolver and `/etc/hosts`, a box can learn LAN
+  and tailnet names and their addresses;
 - protection from a stolen client until it is revoked;
 - protection from Tailscale's coordination server without Tailnet Lock;
 - protection from kernel bugs.
@@ -200,8 +201,8 @@ to one repository. Agents may use worktrees inside a box.
 
 A box is one trust domain. Anything in it can act for any agent in it, for example by editing a harness's settings or
 writing to another agent's input. So an approval inside a box is a convenience, not a boundary. Nothing in a box can act
-as the user in noclip (Authority). Until a box has a network of its own (Later), it shares the host's network, so it can
-reach servers that other boxes and the host run (Not promised).
+as the user in noclip (Authority). **Proposed:** Each box has a network of its own,
+which reaches only the public internet (Security promises).
 
 The hub treats everything in a box as untrusted. It takes input from a box only through the channels noclip supports. It
 never uses that input as code, configuration or authority outside the box.

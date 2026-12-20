@@ -484,9 +484,9 @@ Besides each box's own network, noclip keeps its own endpoints off the network:
 - **The hub listens only on its Unix socket.** The hub's default is `127.0.0.1:8787` (`cmd/noclip/main.go`,
   `defaults`), which a box could reach.
 - **`box.sock` and `agent.sock` are socket files.** No noclip endpoint is a TCP port or an abstract socket.
-- **The hub's own front end refuses a box.** A box can open the hub's HTTPS name, but Serve sends no login for
-  requests from its own machine, so the hub answers 403 (`docs/build.md`, "Deploy behind tailscale serve"). Pairing
-  still holds.
+- **The hub's own front end is out of a box's reach.** The hub's HTTPS name resolves to the host's tailnet address,
+  which a box's rules refuse. The earlier 403 measurement (`docs/build.md`, "Deploy behind tailscale serve") applies
+  only to requests that reach Serve, from the host itself. Pairing still holds.
 
 ### A network of its own per box, reaching only the public internet
 
@@ -1131,8 +1131,8 @@ box must first show the mounts it was given. The probes:
   folder, file or terminal descriptor held by a process the box can see.
 - **The hub's binary:** find or run it from inside the box.
 - **SysV IPC:** attach to a host segment that the test creates.
-- **The hub's front end:** request the hub's HTTPS name and expect 403. Not among the probes, since the test has no
-  HTTPS front end; it is measured by hand (Network).
+- **The hub's front end:** connect to the host's tailnet address and expect a refusal. The live tests check this
+  (`TestUnit`: "No route to host").
 - **The writable mounts:** write to the read-only mounts, and through them: by reopening a read-only file through
   `/proc`, and by a read-write remount in a nested user namespace, in place or of a new bind.
 - **Capabilities and terminals:** all five capability sets are zero; no controlling terminal and no terminal
