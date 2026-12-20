@@ -117,6 +117,13 @@ complete versions. Rerun setup to finish.
 A marker records a pending `systemctl --user daemon-reload` across interruptions and reload failures. A clean
 repeat leaves matching files alone and skips the reload (`cmd/noclip/setup.go`, `installSetupFiles`).
 
+Unless interrupted, setup asks for linger even if installation or reload fails. A shell without a user bus can fail to
+reach the user manager while logind on the system bus remains available. Setup returns the installation error.
+It checks `loginctl show-user UID -p Linger` and, unless already on, requests `loginctl enable-linger`
+and checks again. Only a successful `Linger=yes` confirms it. Otherwise setup warns and prints
+`sudo loginctl enable-linger USER` for an administrator. Without linger, logging out stops the hub and boxes
+(`loginctl(1)` and [Lifetime](#lifetime)).
+
 ## Starting a box
 
 ### The unit

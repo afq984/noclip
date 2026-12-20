@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,9 +25,25 @@ func newSetupTest(t *testing.T) setupTest {
 	home, config := t.TempDir(), t.TempDir()+"/config"
 	write(t, home+"/tools/systemctl", []byte(`#!/bin/sh
 echo "systemctl $*" >> "$HOME/calls"
+if test "$FAIL" = interrupt-reload; then kill -INT "$PPID"; exec /usr/bin/sleep 3; fi
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 test -s "$units/noclip.service" && test -s "$units/noclip-box@.service" || exit 2
 if test "$FAIL" = reload; then echo 'reload refused' >&2; exit 1; fi
+`), 0700)
+	write(t, home+"/tools/loginctl", []byte(`#!/bin/sh
+echo "loginctl $*" >> "$HOME/calls"
+step=$1
+if test -e "$HOME/linger"; then step=verify; fi
+if test "$FAIL" = "interrupt-$step"; then kill -INT "$PPID"; exec /usr/bin/sleep 3; fi
+case "$1" in
+show-user)
+  if test "$FAIL" = query; then echo Linger=yes; exit 1; fi
+  if test -e "$HOME/linger"; then echo Linger=yes; else echo Linger=no; fi ;;
+enable-linger)
+  if test "$FAIL" = refused || test "$FAIL" = reload; then echo 'access denied' >&2; exit 1; fi
+  if test "$FAIL" != ignored; then : > "$HOME/linger"; fi ;;
+*) exit 2 ;;
+esac
 `), 0700)
 	return setupTest{home, config, home + "/.local/bin/noclip", config + "/systemd/user", testherdr.RequireBinary(t, "NOCLIP_BIN")}
 }
@@ -53,6 +71,13 @@ func setupRead(t *testing.T, path string) []byte {
 	return b
 }
 
+func setupCalls() (first, repeat string) {
+	uid := os.Getuid()
+	query := fmt.Sprintf("loginctl show-user %d -p Linger\n", uid)
+	want := "systemctl --user daemon-reload\n" + query + fmt.Sprintf("loginctl enable-linger %d --no-ask-password\n", uid) + query
+	return want, query
+}
+
 func TestSetup(t *testing.T) {
 	s := newSetupTest(t)
 	// Replace a running executable. Writing it in place would fail with ETXTBSY.
@@ -73,7 +98,7 @@ func TestSetup(t *testing.T) {
 	if out := s.run(t, "", false); strings.Contains(out, "Warning") {
 		t.Fatal(out)
 	}
-	want := "systemctl --user daemon-reload\n"
+	want, query := setupCalls()
 	calls := s.home + "/calls"
 	if got := string(setupRead(t, calls)); got != want {
 		t.Fatalf("calls = %q", got)
@@ -121,15 +146,61 @@ func TestSetup(t *testing.T) {
 			t.Errorf("reinstalled %s", path)
 		}
 	}
-	if got := string(setupRead(t, calls)); got != want {
+	if got := string(setupRead(t, calls)); got != want+query {
 		t.Errorf("repeat calls = %q", got)
+	}
+}
+
+func TestSetupLinger(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fail := range []string{"refused", "ignored", "query"} {
+		t.Run(fail, func(t *testing.T) {
+			s := newSetupTest(t)
+			out := s.run(t, fail, false)
+			if !strings.Contains(out, "sudo loginctl enable-linger "+u.Username+"\n") ||
+				fail == "ignored" && !strings.Contains(out, "linger is off") ||
+				!strings.Contains(out, "logging out stops the hub and boxes") ||
+				fail == "refused" && !strings.Contains(out, "access denied") {
+				t.Fatalf("warning = %q", out)
+			}
+			if strings.Count(string(setupRead(t, s.home+"/calls")), "show-user") != 2 {
+				t.Error("missing linger check")
+			}
+		})
+	}
+}
+
+// The fake command signals its parent and stays alive until CommandContext
+// kills it. No timing guess is needed to interrupt a particular step.
+func TestSetupInterrupt(t *testing.T) {
+	for i, step := range []string{"reload", "show-user", "enable-linger", "verify"} {
+		t.Run(step, func(t *testing.T) {
+			s := newSetupTest(t)
+			out := s.run(t, "interrupt-"+step, true)
+			if strings.Contains(out, "Warning:") || strings.Contains(out, "sudo loginctl") {
+				t.Errorf("linger advice after interrupt: %s", out)
+			}
+			if calls := string(setupRead(t, s.home+"/calls")); strings.Count(calls, "\n") != i+1 {
+				t.Errorf("calls = %q", calls)
+			}
+		})
 	}
 }
 
 func TestSetupReloadRetry(t *testing.T) {
 	s := newSetupTest(t)
-	if out := s.run(t, "reload", true); !strings.Contains(out, "reload refused") {
-		t.Fatal(out)
+	out := s.run(t, "reload", true)
+	for _, message := range []string{"reload refused", "daemon-reload", "access denied", "sudo loginctl enable-linger "} {
+		if !strings.Contains(out, message) {
+			t.Fatalf("missing %q in %q", message, out)
+		}
+	}
+	want, _ := setupCalls()
+	if got := string(setupRead(t, s.home+"/calls")); got != want {
+		t.Fatalf("failed reload calls = %q", got)
 	}
 	s.run(t, "", false)
 	if calls := string(setupRead(t, s.home+"/calls")); strings.Count(calls, "daemon-reload") != 2 {
@@ -202,6 +273,9 @@ func TestSetupUnsafePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.run(t, "", true)
+	if calls := string(setupRead(t, s.home+"/calls")); !strings.Contains(calls, "loginctl enable-linger") {
+		t.Errorf("no linger attempt after folder error: %q", calls)
+	}
 	if _, err := setupDir("/"); err == nil {
 		t.Fatal("accepted someone else's folder")
 	}

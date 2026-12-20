@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -30,6 +32,22 @@ func setup(ctx context.Context) error {
 	if err := checkSetupUser(os.Getuid(), os.Geteuid()); err != nil {
 		return err
 	}
+	err := installForUser(ctx)
+	// A shell without a user bus may still reach logind on the system bus.
+	if ctx.Err() == nil {
+		setupLinger(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fmt.Println("Installed noclip and its user units. If the hub is running, restart it now with systemctl --user restart noclip.service")
+	return nil
+}
+
+func installForUser(ctx context.Context) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -53,8 +71,7 @@ func setup(ctx context.Context) error {
 	if err := installSetupFiles(ctx, bin, units, exe); err != nil {
 		return fmt.Errorf("noclip setup: %w", err)
 	}
-	fmt.Println("Installed noclip and its user units. If the hub is running, restart it now with systemctl --user restart noclip.service")
-	return ctx.Err()
+	return nil
 }
 
 // Like openPrivate, follow the root but no link beneath it. Create a
@@ -195,4 +212,46 @@ func setupCommand(ctx context.Context, name string, args ...string) (string, err
 		return "", fmt.Errorf("%s: %w", cmd.String(), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func setupLinger(ctx context.Context) {
+	uid := strconv.Itoa(os.Getuid())
+	check := func() string {
+		out, err := setupCommand(ctx, "loginctl", "show-user", uid, "-p", "Linger")
+		if ctx.Err() != nil {
+			return ""
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return ""
+		}
+		if out != "Linger=yes" && out != "Linger=no" {
+			fmt.Fprintf(os.Stderr, "unexpected loginctl reply %q\n", out)
+		}
+		return out
+	}
+	if check() == "Linger=yes" || ctx.Err() != nil {
+		return
+	}
+	_, err := setupCommand(ctx, "loginctl", "enable-linger", uid, "--no-ask-password")
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	status := check()
+	if status == "Linger=yes" || ctx.Err() != nil {
+		return
+	}
+	warning := "could not verify linger"
+	if status == "Linger=no" {
+		warning = "linger is off"
+	}
+	account := uid
+	if u, err := user.LookupId(uid); err == nil {
+		account = u.Username
+	}
+	fmt.Fprintf(os.Stderr, "Warning: %s. Without linger, logging out stops the hub and boxes.\n", warning)
+	fmt.Fprintf(os.Stderr, "Ask an administrator to run sudo loginctl enable-linger %s\n", account)
 }
