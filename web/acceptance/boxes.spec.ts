@@ -325,6 +325,47 @@ for (const size of sizes)
       await other.close();
     });
 
+    test("an edit in progress in another tab can't undo Reset", async ({
+      page,
+    }) => {
+      await boot(page, "/a/local/web-claude");
+      await page.getByTestId("composer-input").fill("Old draft");
+      await page.waitForTimeout(500);
+      // B is opened by A, so B can reach A's page through window.opener.
+      const [other] = await Promise.all([
+        page.waitForEvent("popup"),
+        page.evaluate(() => {
+          window.open("/a/local/api-claude?mock=1&scenario=boxes");
+        }),
+      ]);
+      await expect(other.getByTestId("composer-input")).toBeVisible();
+      // A's Reset starts inside B's input event, before B's own handler
+      // saves its old drafts: the two always overlap.
+      await other.evaluate(() => {
+        const input = document.querySelector('[data-testid="composer-input"]');
+        input?.addEventListener(
+          "input",
+          () => {
+            const opener = window.opener as Window;
+            const reset = Array.from(
+              opener.document.querySelectorAll<HTMLButtonElement>(
+                '[data-testid="preview-banner"] button',
+              ),
+            ).find((button) => button.textContent?.trim() === "Reset");
+            reset?.click();
+          },
+          { capture: true, once: true },
+        );
+      });
+      await other.getByTestId("composer-input").fill("x");
+      await expect(page).toHaveURL(/\/\?mock=1&scenario=boxes$/);
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      await page.reload();
+      await open(page, "web-claude");
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
+      await other.close();
+    });
+
     test("health is simulated; stale box work is dated", async ({ page }) => {
       await boot(page, "/a/local/data-etl");
       if (phone) await page.getByTestId("back-agents").click();

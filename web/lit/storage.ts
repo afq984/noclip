@@ -62,16 +62,12 @@ export class LocalData {
   halt() {
     this.erasing = true;
   }
-  /** Deletes everything this store holds on the device. Returns false, and
-   * goes on storing, when the database may still be there. */
+  /** Deletes everything this store holds on the device: the database first,
+   * then the draft journal, so a tab still finishing an edit can't write the
+   * journal back. Returns false, and goes on storing, when the database may
+   * still be there. */
   async erase() {
     this.erasing = true;
-    try {
-      if (typeof localStorage !== "undefined")
-        localStorage.removeItem(this.journal);
-    } catch {
-      // Unavailable storage holds no journal.
-    }
     (await this.db)?.close();
     this.db = undefined;
     const done =
@@ -85,6 +81,14 @@ export class LocalData {
           resolve(false);
         }
       }));
+    if (done) {
+      try {
+        if (typeof localStorage !== "undefined")
+          localStorage.removeItem(this.journal);
+      } catch {
+        // Unavailable storage holds no journal.
+      }
+    }
     this.erasing = done;
     return done;
   }
