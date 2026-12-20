@@ -12,6 +12,9 @@ and unprivileged user, mount, PID and network namespaces for the real-agent test
 The box escape tests (`//internal/box/escape`) also start bubblewrap, and the box
 unit's test runs `systemd-analyze`. The box launcher runs util-linux `/usr/bin/unshare`,
 and the box tests also run `/usr/bin/setpriv`.
+The box network rules' test (`//internal/box/netrules`) runs iproute2's `/usr/bin/ip`,
+`/usr/bin/nft` (nftables) and `/usr/bin/nsenter` in unprivileged user and network
+namespaces, where it creates dummy and veth interfaces.
 The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 
 - `bazel run //:gazelle` regenerates every Go package's BUILD file.

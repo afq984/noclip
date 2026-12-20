@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "netrules",
+    srcs = ["netrules.go"],
+    importpath = "github.com/afq984/noclip/internal/box/netrules",
+    visibility = ["//:__subpackages__"],
+    deps = ["@org_golang_x_sys//unix"],
+)
+
+go_test(
+    name = "netrules_test",
+    srcs = [
+        "netrules_test.go",
+        "standin_test.go",
+    ],
+    embed = [":netrules"],
+    deps = ["@org_golang_x_sys//unix"],
+)
