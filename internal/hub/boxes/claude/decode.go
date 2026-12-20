@@ -72,15 +72,17 @@ type Output struct {
 var ErrInput = errors.New("claude: invalid decoder input")
 
 type state struct {
-	Session      string `json:"session"`
+	Session string `json:"session"`
+	turnState
 	Unrecognized int64  `json:"unrecognized,omitempty"`
 	StderrBytes  int64  `json:"stderrBytes,omitempty"`
 	StderrTail   []byte `json:"stderrTail,omitempty"`
 }
 
 // valid checks what a saved state must hold before it is used.
-func (s state) valid() bool {
-	return validUUID(s.Session) && s.Unrecognized >= 0 && s.StderrBytes >= 0 && len(s.StderrTail) <= stderrTail
+func (s state) valid(stdout int64) bool {
+	return validUUID(s.Session) && s.Unrecognized >= 0 && s.StderrBytes >= 0 && len(s.StderrTail) <= stderrTail &&
+		s.turnState.valid(stdout)
 }
 
 type decoder struct {
@@ -128,7 +130,7 @@ func Decode(in Input) (Output, error) {
 		d.Session = in.Session
 	case c.Version == 0:
 		return Output{}, ErrInput
-	case c.Version != StateVersion || len(c.State) > MaxState || json.Unmarshal(c.State, &d.state) != nil || !d.valid():
+	case c.Version != StateVersion || len(c.State) > MaxState || json.Unmarshal(c.State, &d.state) != nil || !d.valid(c.Stdout):
 		return stall("state")
 	}
 	for pos := 0; pos < len(in.Stdout); {
@@ -153,7 +155,9 @@ func Decode(in Input) (Output, error) {
 			d.fault(start, start+int64(n), "malformed")
 			break
 		}
-		d.frame(start, start+int64(n), f, rest[:n])
+		if !d.frame(start, start+int64(n), f, rest[:n]) {
+			break
+		}
 	}
 	d.StderrBytes += int64(len(in.Stderr))
 	d.StderrTail = append(d.StderrTail, in.Stderr...)
@@ -168,15 +172,21 @@ func Decode(in Input) (Output, error) {
 }
 
 // frame decodes one complete line. Frames this slice doesn't keep go live.
-func (d *decoder) frame(start, end int64, f fields, raw []byte) {
-	switch typ := f.str("type"); typ {
-	case "stream_event", "assistant", "user", "system":
+// It reports false when a fault ended the call.
+func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
+	typ := f.str("type")
+	if took, ok := d.turnFrame(start, end, typ, f); !ok || took && typ != "result" {
+		return ok
+	}
+	switch typ {
+	case "stream_event", "assistant", "user", "system", "result":
 		d.out.Live = append(d.out.Live, Live{End: end, Type: typ, Frame: raw})
-	case "command_lifecycle", "conversation_reset", "result", "control_response", "control_request", "control_cancel_request":
+	case "command_lifecycle", "conversation_reset", "control_response", "control_request", "control_cancel_request":
 	default:
 		d.Unrecognized++
 		d.out.Live = append(d.out.Live, Live{End: end, Type: clip(typ, 64), Frame: raw, Unrecognized: true})
 	}
+	return true
 }
 
 // fault records a frame that can't be decoded, ending the call there.
