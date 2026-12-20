@@ -1,6 +1,7 @@
 # Phone UX design
 
-This design builds on [the working decisions](../working-decisions.md) and the [goals and blessed decisions](../decisions.md), which take precedence.
+This design builds on [the working decisions](../working-decisions.md) and the owner's
+[confirmed decisions](../decisions.md), which take precedence.
 *(Collie)* marks ideas from Collie (MIT). The app also credits Collie’s Markdown parser (§7.1).
 Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, and `sandbox-2`.
 
@@ -323,7 +324,7 @@ continue." and keeps the deep link. Laptop: the same card, centred.
 
 Display settings are per device in IndexedDB and work offline. Notification switches, snooze and
 the device list are per device but **stored on the hub** (notification rules live in hub SQLite,
-decisions): while loading they show their last known value, disabled, and offline they stay disabled
+[working decisions](../working-decisions.md#data-model)): while loading they show their last known value, disabled, and offline they stay disabled
 with "Needs the hub". Hub-wide settings (notification delays) live in the hub's TOML
 and appear read-only as "Set on the hub".
 
@@ -875,7 +876,7 @@ components hold view state only. Agent text goes in via `textContent` or a text 
 | Themes, theme editor, fonts, Zen, hand and wide modes | light and dark tokens only |
 | Twelve UI languages | English first; strings kept in one module |
 | Tour, hints, update ribbon, self-update | the operator updates the hub |
-| tmux, zellij and other multiplexers | herdr only (decisions) |
+| tmux, zellij and other multiplexers | herdr only ([working decisions](../working-decisions.md#topology)) |
 | Idle lock, haptics | iOS has no web vibration; the OS lock is enough |
 
 ## 13. Decisions

@@ -1,8 +1,8 @@
 # Boxes: the default implementation
 
 > **Draft, not approved.** This note describes how the default box implementation works. The box decisions it
-> implements are drafts the owner hasn't approved; [decisions.md](../decisions.md) stays in force. **Measured** marks
-> what was run on the hub's computer, with the command. **Guess** marks what nothing has tested yet.
+> implements are in [decisions.md](../decisions.md). **Measured** marks what was run on the hub's computer, with the
+> command. **Guess** marks what nothing has tested yet.
 
 ## What it has to do
 

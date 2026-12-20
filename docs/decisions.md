@@ -1,429 +1,417 @@
 # noclip decisions
 
-This file records what noclip is for and the decisions its owner has confirmed. The owner is the person noclip is
-built for, and the goals call the owner "you". noclip's server is called the hub. The order is:
-- the purpose and the goals;
-- the features;
-- the decisions, each after the ones it depends on;
-- UI details and scope.
+## Reading this file
 
-Each decision names the goals it serves, its basis (derived, evidence or arbitrary) and, unless it is derived, when
-to revisit it. The rules for all of this are in the last section.
+- Unmarked text is confirmed by the owner.
+- **Proposed** marks text an agent drafted that the owner hasn't confirmed. Agents don't build on it. The owner removes
+  the mark to confirm it.
+- "Priority: low" repeats a priority the owner gave.
+- Items are named, not numbered: "(Boxes)" means the decision called Boxes.
 
 ## Purpose
 
-noclip lets you work with your coding agents from your phone or your desktop. The operations you commonly use with a
-coding agent work through noclip, for several agents at once and across harnesses: the programs that run the agents,
-such as Claude Code, Codex and Antigravity. "Common" is judged against coding agents and AI chat apps in general, so
-sending an image counts.
+noclip is a web app (PWA), served by the hub, for working with coding agents from a phone or a desktop.
+Agents work in **boxes**: isolated places, each with its own files and processes. In a box, agents of any harness
+(the programs that run agents, such as Claude Code, Codex and Antigravity) work together on what the user gives them.
+After setting noclip up once, the user doesn't need a terminal, except to recover noclip itself (Recovery).
 
-## Goals
+The operations commonly used with a coding agent work through noclip, for several agents at once. "Common" is judged
+against coding agents and AI chat apps in general, so sending an image counts.
 
-- **G1-Phone.** Good phone support.
-- **G2-Desktop.** Good desktop support. That covers normal text operations such as double- and triple-click
-  selection, efficient use of space, a self-explanatory interface and intuitive navigation.
-- **G3-Slow connections.** Usable without a fast connection.
-- **G4-Several agents.** Working with several agents at the same time is practical: seeing which ones need
-  attention, switching between them, and finding a session.
-- **G5-Cross-harness.** Agents of different harnesses can work together.
-- **G6-Isolation.** You can run an agent isolated, so that it reaches only what you give it, and noclip still works
-  with it.
-- **G7-Security.** A reasonable security story and architecture.
-- **G8-No extra trust.** Using noclip means trusting its code and nothing new besides what you already run, such as
-  the OS, the network, the browser and the harnesses. Your data stays on computers you run, and you decide what is
-  kept and when it is deleted. For example, noclip works without the remote-control relay that comes with agent
-  subscriptions.
-- **G9-Cheap to maintain.** noclip costs little to keep working. Adding or updating one harness is cheap and doesn't
-  touch the others.
-- **G10-Correct by construction.** The engineering is correct by construction rather than by diligence, as far as
-  practical. That includes security.
-- **G11-Leverage the platform.** Use what the platforms noclip runs on and talks to already provide. Every feature has
-  a cost and must justify it, and one that replaces or shadows what a platform gives costs more. For example, noclip
-  is conservative with keyboard shortcuts.
+Terms:
+- **The user** runs noclip and works with it, and is the only one who acts with the user's authority (Authority).
+- **The owner** decides what noclip is, which is what this file says. The user and the owner are often the same
+  person.
+- **The hub** is noclip's server. It serves the web app and holds noclip's own records.
+- **The host** is the computer the hub runs on. **The hub's account** is the Linux account the hub runs as.
+- **A client** is the web app on a paired phone or computer.
+- **An agent** is a harness process noclip runs in a box. **A session** is a conversation as its harness
+  stores it. An agent works on one session at a time, and may move to a new one, as Claude Code does on `/clear`.
 
-## Features
+## What the user gets
 
-The owner asked for or accepted each of these. Where a decision below covers a feature, the feature points to it.
+### Standards
 
-- **Agent list.** Every agent on every machine (B5-Machines), showing which ones need you. Web Push (B3-Web Push) tells
-  you when one does. You can mark an agent as managed by another agent, and managed agents are told apart from the ones
-  you watch yourself. (G4-Several agents)
-- **Transcript.** Each agent's session, rendered for reading, with chat messages in place (B13-Chat in place). Not
-  yet for Antigravity. (G1-Phone, G2-Desktop)
-- **Chat.** You and an agent message each other through noclip's channel, with images. It is off by default (B9-Chat
-  opt-in), and not yet available for Antigravity. Agents use the same channel to message each other. (G1-Phone,
-  G2-Desktop, G5-Cross-harness)
-- **Approvals and questions.** Answer them from a card, including typed answers (B11-Approvals). Stop a turn.
-  (G1-Phone, G2-Desktop)
-- **Screen and keystrokes.** The TUI's screen and a key pad, for anything noclip hasn't built and for recovery
-  (B1-TUI). (G1-Phone, G2-Desktop)
-- **Per-harness capabilities.** The UI offers only what works for each agent's harness, going by flags the hub sends,
-  never by harness name. (G2-Desktop, G9-Cheap to maintain)
+Every feature meets these.
+- **Phone.** Good phone support.
+- **Desktop.** Good desktop support. That covers normal text operations such as double- and triple-click selection,
+  efficient use of space, a self-explanatory interface and intuitive navigation.
+- **Slow connections.** Usable over a slow connection between the hub and the client.
+
+### Features
+
+- **Boxes.** The user creates, sets up and deletes boxes from the app, choosing which harnesses each box runs and which
+  host folders it can read. The app asks before deleting a box's own data.
+  - **Logins, for now.** A new box gets a copy of each of its harnesses' login files from the hub's account, and the
+    user can copy them again. Anything in the box can use those accounts. A copy may log out another copy when its token
+    refreshes. Nothing else is copied: no SSH keys, git credentials or harness settings, and copies never go back.
+- **Agents.** Every agent in every box, showing which ones need the user, switching between them, and finding a
+  session. Managed agents are told apart from the ones the user watches directly. Agents of different harnesses work
+  together in one box. The user starts an agent in a box, choosing its harness, folder, mode and model.
+  Agents start agents in their own box, with the user's settings (Launching and hosting).
+- **Agent view.** Opening an agent shows its conversation: what it was asked, what it did and said, and what
+  it is doing now. The user writes to the agent, images included, answers it, and interrupts a turn there; the session
+  carries on after an interrupt. The view draws on the harness's own session record, and the live events from its
+  interface fill in the turn in progress (Harness interfaces).
+- **Questions.** The user answers an agent's questions from the agent's view, typed answers included. Plan
+  approvals count as questions. Answers are selected, then sent (Look and feel).
+- **Approvals.** Agents in a box start in their harness's mode that doesn't ask before acting, since an
+  approval inside a box is a convenience, not a boundary (Boxes). Answering approvals from the app: Priority: low.
+- **Notifications.** Web Push tells the user when an agent needs them. Its payload is end-to-end encrypted, so no plain
+  text reaches the browser's push service, and the browser is already trusted (No extra trust). Priority: low.
+- **Box tools.** A box has tools besides its agents. A tool opens by itself or beside a conversation.
+  - **Files.** Browse a box's files and view Markdown, text, images and PDF in the app. HTML shows in a sandboxed
+    frame (Agent content). Upload and download. File links in messages open here.
+  - **Terminal.** A terminal into the box, running inside it, for anything noclip hasn't built, including features
+    only a harness's own terminal app has. It isn't the way back when noclip breaks (Recovery).
+  - **Changes.** An agent presents changes to the user, such as the diff of two files, a raw diff, or how a
+    change evolved in jj. The user comments on lines and sends the comments to the agent as one review. A comment
+    stays attached to the revision it was made on and follows its line as the change evolves, as in Gerrit; where the
+    match is uncertain, it shows its original context instead. The agent chooses what to present. Never computed on
+    every turn.
+
+### Look and feel
+
+noclip takes T3 Code's design tokens and measurements as its base, re-implemented in noclip's own web
+components. noclip's flavor on top:
+- **Select, then Send.** An answer to a question or approval is selected, then sent, so a stray tap, or a card that
+  appears under the user's finger, doesn't answer it.
+
+Agents tune sizes and spacing. Changing the base or the flavor needs the owner.
+
+### Not building (yet)
+
+Two labels.
+- **Not wanted** means agents are likely to propose it and the owner doesn't want it. Each says why.
+- **Later** means the owner sees a use. Each says what would bring it forward.
+
+Revisit any item when its reason stops holding, or when the owner becomes convinced otherwise.
+
+**Not wanted**
+- **Per-turn diffs, PR flows and worktrees as the unit of work.** They favour one git repository per session, and work
+  against polyrepo workspaces and jj. Accommodating every workflow looks very expensive to maintain. A per-turn diff
+  also costs the server on every turn; Changes covers the need. Agents may still use worktrees inside a box.
+- **A read-only client.** It is probably cheap to maintain, but the owner doesn't expect to use it, and doesn't want to
+  build something that isn't exercised in the field.
+
+**Later**
+- **A way for agents to answer each other's approvals through noclip.** As a security check it would add nothing,
+  since agents in one box can already act for each other (Boxes). As a convenience for a managing agent, it waits for a
+  need.
+- **Boxes on other computers.** Another box implementation (Boxes), such as one that reaches another
+  computer over ssh. Revisit when one computer isn't enough, or when running several hubs gets annoying.
+- **Messaging between boxes.** Don't design it until a need shows, and don't make it hard to add:
+  addressing an agent stays separate from being allowed to message it.
+- **Credentials kept out of boxes.** Harness logins live in each box. Injecting them from outside may become a box
+  setting. Priority: low.
+- **Voice input.** The better of the platform's dictation and a harness's own voice input wins (Principles). Revisit
+  when the owner uses voice input.
+- **A network of its own for each box, reaching only the public internet.** By default a box reaches the
+  public internet and nothing else: not the host's services, the LAN, the tailnet or other boxes. Next in line, before
+  boxes are used for real. Once its escape tests pass, it becomes a security promise.
+- **Per-box settings:** credentials, network (such as offline, or extra destinations), CPU, memory and GPU
+  access. Until then every box gets the same defaults.
+- **Viewing a box's running web app.** Wanted, and a separate discussion. It needs an origin of its own, with
+  no hub credentials.
+- **Write access to existing host folders.** A box can read the host folders the user picks, and its agents fetch
+  anything else they need into the box. Writing to a host folder, or running an agent outside every box, waits for a
+  need.
+- **Agents the user trusts less,** such as a weaker model. Probably a box of their own with approvals on.
+  Decide when needed.
+- **A separate user ID per box.** Hardening (Boxes). Revisit when an escape test fails in a way a separate ID
+  would have stopped.
+- **A harness's own relay and automatic reviewer,** shown and perhaps turned off in the app. Priority: low.
+
+## Principles
+
+These hold for every change.
+
+- **Correct by construction.** The engineering is correct by construction rather than by diligence, as far as
+  practical. That includes security: Security promises lists what noclip promises, why each holds and the test that
+  checks it.
+- **Cheap to maintain.** noclip costs little to keep working. Adding or updating one harness is cheap and doesn't touch
+  the others.
+- **No extra trust.** Using noclip means trusting its code and nothing new besides what the user already runs, such as
+  the OS, the network, the browser and the harnesses. noclip's own records stay on computers the user runs, and the user
+  decides what is kept and when it is deleted. For example, noclip works without the remote-control relay that comes
+  with agent subscriptions.
+- **Every feature has a cost.** Every feature must justify its cost, and one that replaces or shadows what a
+  platform gives costs more. Prefer what the browser, the OS, the network and the harnesses already give, and where
+  two give the same, such as voice input, use the better one. For example, noclip is conservative with keyboard
+  shortcuts.
+- **One source of truth.** Each piece of data has one source of truth (Data).
+- **Observed facts.** noclip records what it observes. It doesn't take an agent's word for a fact, and it
+  doesn't guess one from a transcript. (Messages lists the facts.)
+
+## Security promises
+
+These are the promises noclip makes. Each holds by construction, and a test in the gate checks it.
+noclip promises only what it controls: a harness's own sandbox, settings and the servers it opens are the harness's,
+so noclip contains harnesses in boxes rather than relying on them. Hardening beyond these promises is a feature like
+any other, and must justify its cost.
+
+Isolation runs one way. It keeps a box from reaching out. It doesn't keep the host from reaching in: noclip itself
+reaches into boxes as the hub's account, and so can any other program that runs as that account or with administrator
+rights on the host.
+
+| Promise | Holds because | Checked by |
+|---|---|---|
+| Only paired clients act as the user over the network. | Every connection proves a paired device's key, and pairing needs a one-time code from the host (the access design note). | `internal/hub/auth/auth_test.go` |
+| Nothing in a box can use a file outside the box that wasn't given to that box. That includes the hub's state, configuration, binary and web assets, the Unix sockets the hub listens on, the runtime directory of the hub's account, and other boxes' files. Nothing in a box can see, signal or trace a process outside the box. | Each box has its own mount and PID namespaces, and only what is given to a box is mounted in it (Boxes). | Escape tests (One gate) |
+| An agent can't use noclip to message, watch or start an agent in another box. | A box's messaging command reaches only its own box, and noclip routes each box's messages on their own (Messages). | `internal/hub/channel/channel_test.go`, adapted to boxes |
+| Nothing a box produces runs as code on the hub's origin. | Files from a box are served in an opaque origin, and its HTML runs in a sandboxed frame (Agent content). | `internal/hub/api/chat_test.go` for attachments; file links and HTML need tests |
+| Push payloads are encrypted end to end. | Each payload is encrypted to the browser's own key. | `internal/hub/webpush/webpush_test.go` |
+
+**Not promised:**
+- isolation between agents in one box: any of them can act for the others;
+- protection for what a box is given, such as copied logins or a picked folder: anything in the box can read it, use it
+  and send it anywhere the box can reach;
+- network isolation while a box shares the host's network: the box can reach the internet, the LAN, the tailnet with the
+  host's identity, services on the host's loopback, and other boxes' servers;
+- protection from a stolen client until it is revoked;
+- protection from Tailscale's coordination server without Tailnet Lock;
+- protection from kernel bugs.
 
 ## Decisions
 
-### B1-TUI: agents run in their own TUI, which noclip tolerates
+Each decision closes off an option someone will reasonably propose again. It gives the choice, why, and when to revisit
+it.
 
-Each agent runs in its harness's terminal UI (TUI). That is tolerated, not a goal:
-- noclip can't start a session yet (see Not building (yet));
-- harnesses are likely to ship new features in their TUI first;
-- the TUI is the way back when noclip breaks or lacks a feature.
+### Trust
 
-noclip builds its own path for what is used often, and reaches the rest through the TUI's screen and keystrokes.
+#### Boxes: agents run in boxes, each one trust domain
 
-- **Serves:** G1-Phone, G2-Desktop, G9-Cheap to maintain.
-- **Basis:** derived from noclip not starting sessions, and from the observation (2026-11) that TUIs get features
-  first.
-- **Not decided:** whether noclip should read and drive agents through a harness's app-server or SDK instead of its
-  hooks and transcripts, as it does today. An app-server is an alternative if it proves cheap to maintain and gets
-  new features soon after the TUI does. Measured so far: Codex's TUI already runs on its app-server and shows a
-  session driven from outside live, while Antigravity's ACP sessions don't appear in its TUI.
-- **Revisit when:** noclip can start sessions, or TUIs stop getting features first.
+A box is a concept, not one mechanism. It is a place where agents run, with its own files and processes, that keeps
+every box promise (Security promises). noclip ships one implementation by default. Another, such as a virtual machine,
+a container or another computer reached over ssh, is acceptable when it keeps the same promises. An implementation
+counts as a box once it passes the escape tests (One gate).
 
-### B2-Web app: the client is a web app (PWA)
+Every implementation gives noclip the same few things:
+- it starts and stops an agent's process, with the agent's input and output reaching noclip, and keeps the agent
+  running while the hub restarts;
+- it runs noclip's box process inside the box, so every file and repository operation noclip runs for the user, such
+  as Files, Changes and the terminal, runs inside the box;
+- it keeps a home that survives restarts;
+- it is created and deleted from the app.
 
-One codebase publishes to phones and desktops on every platform, with no app store review or fees and no native
-toolchains.
+Whatever the implementation, a box holds one or more agents, of any harness, sharing its files. Its files can hold any
+number of repositories, so polyrepo work and jj need nothing special. noclip doesn't create worktrees or tie a session
+to one repository. Agents may use worktrees inside a box.
 
-- **Serves:** G1-Phone, G2-Desktop, G9-Cheap to maintain.
-- **Basis:** derived from G9-Cheap to maintain: it is the cheapest way to publish across platforms.
-- **Revisit when:** real phones hit PWA limits that break G1-Phone.
+A box is one trust domain. Anything in it can act for any agent in it, for example by editing a harness's settings or
+writing to another agent's input. So an approval inside a box is a convenience, not a boundary. Nothing in a box can act
+as the user in noclip (Authority). Until a box has a network of its own (Later), it shares the host's network, so it can
+reach servers that other boxes and the host run (Not promised).
 
-### B3-Web Push: notifications use Web Push
+The hub treats everything in a box as untrusted. It takes input from a box only through the channels noclip supports. It
+never uses that input as code, configuration or authority outside the box.
 
-Web Push is how a web app is notified while it is closed. Its payload is end-to-end encrypted, so no plain text
-reaches the browser's push service, and the browser is already trusted (G8-No extra trust).
+**The default implementation** creates and runs boxes on the host without administrator rights, so the app can create a
+box by itself. How it works, and why, is in the box design note.
 
-- **Serves:** G1-Phone, G4-Several agents.
-- **Basis:** derived from B2-Web app.
+- **Why:** agents run code that nobody has read, and a harness's own sandbox may be off or may fail, so the kernel keeps
+  each box in. The default implementation needs no administrator rights, so noclip can't become a way to gain them:
+  whoever takes over noclip gets only what the hub's account already has. A box is defined by its promises, so a virtual
+  machine or another computer can replace the default without changing the rest of noclip.
+- **Revisit when:** a box can't be expressed through the few things above. Only the owner relaxes a promise.
 
-### B4-Access: devices reach the hub over Tailscale, and only paired devices are accepted over the network
+#### Authority: only the user acts with the user's authority
 
-A paired device is a phone or computer that the owner has paired using a one-time code
-from `noclip pair` on the hub. It then proves itself with its own key on every connection. Attachment downloads and
-uploads, which the browser makes outside that connection, use short-lived links bound to the device and checked
-against revocation.
+Only the user can send as the user or grant authority, such as answering approvals, linking agents, changing a box
+or choosing an agent's settings. They do it from a paired client, or from the hub's account outside every
+box. No agent in a box can do either. An agent may message another agent in its box when the user has linked the two,
+when it started the other, or when it replies in a thread between them. Within a box, these rules prevent mistakes,
+not attacks (Boxes).
 
-- **Serves:** G7-Security, G8-No extra trust.
-- **Basis:** derived for paired devices. Tailscale is arbitrary: it is the network the owner already uses, so it adds
-  no new trust, and it supplies the HTTPS that a web app needs.
-- **Revisit when:** the owner moves to another network.
+#### Agent content: nothing a box produces runs on the hub's origin
 
-### B5-Machines: noclip reaches each machine over ssh, and each machine is one trust domain
+Files from a box are served in an opaque origin. Agent-written HTML shows in a sandboxed frame and may run scripts
+there, under a content policy that blocks remote loads. A box's own web server isn't shown on the hub's origin.
 
-In noclip, as in herdr, a machine is anything ssh logs in to: a computer, another Unix user on it, or a sandbox behind a
-ProxyCommand. Two accounts on one computer are two machines. The hub runs on one always-on machine. Over ssh, with the
-owner's ssh config, it starts a coordinator on each other machine: noclip's per-machine helper, which lives only as long
-as its connection. On the hub's own machine, the coordinator is started directly. herdr (B7-herdr) runs the agents on
-each machine. Machines need no noclip daemon, no open port beyond ssh's, and no enrolment.
+- **Why:** a script on the hub's origin acts as the user.
+- **Revisit when:** the owner wants to see a box's running web app (Later).
 
-Each machine is one trust domain. Agents on a machine aren't isolated from each other, or from noclip's processes
-there: the hub on its machine, and the coordinator on each machine.
-- An agent on the hub's machine can act as the owner.
-- An agent on another machine can speak for any agent on that machine, but no further: the hub trusts a coordinator
-  only for facts about its own machine.
+### Architecture
 
-So run agents you don't fully trust on a machine of their own. Isolation is what machines are for. Reaching other
-computers comes free with ssh, so it is a nice-to-have.
+#### Web app: the client is a web app (PWA)
 
-- **Serves:** G6-Isolation, G7-Security, G9-Cheap to maintain, G11-Leverage the platform.
-- **Basis:** mostly arbitrary. Among the reasonable ways to isolate, the owner finds it simpler and more secure than
-  the sandboxes built into harnesses. ssh follows from G11-Leverage the platform: it already logs in to every kind of
-  machine.
-- **Revisit when:** a better workflow for isolating agents appears.
-- **Open:** a sandbox on the same computer needs its own design for which workspace files it can see.
+It is the cheapest way to publish everywhere: one codebase reaches phones and desktops on every platform, with no app
+store review or fees and no per-client native toolchains.
 
-### B6-Machine boundary: across machines, noclip connects agents only to you
+- **Revisit when:** real phones hit PWA limits that break the Phone standard.
 
-noclip carries nothing from an agent on one machine to an agent on another. Across machines, an agent can message
-only the owner. So noclip's channel never becomes a path for code or prompts from one trust domain into another.
-noclip uses your ssh config as it is and makes no attempt to harden it: forwarding that the config enables, such as of
-an ssh agent, reaches the machine too.
+#### Harness interfaces: noclip drives agents through each harness's structured interface
 
-- **Serves:** G6-Isolation, G7-Security.
-- **Basis:** derived from B5-Machines.
-- **Revisit when:** the owner becomes convinced that agents on different machines need to work together, and a
-  design for it exists.
+noclip drives each agent through its harness's own structured interface. It doesn't use third-party adapters, read
+screens or type keys. The harness's own session record stays the record. A harness qualifies when its interface can
+start and resume sessions, send prompts, stream turn events, interrupt a turn, carry approvals and questions, and keep
+a session record its own terminal app can open. Which interface each harness uses, and what noclip accepts about each,
+is in the harness design note.
 
-### B7-herdr: herdr runs the agents' TUIs on each machine
+noclip never runs two drivers on one session, and stops its own before the user takes a session over in a terminal. A
+terminal the user starts by hand isn't noclip's to stop.
 
-herdr, a terminal multiplexer for agents, runs the agents' TUIs. The coordinator uses it through one package, for four
-things: which process belongs to which pane, agent status, screen reads and keystrokes. The channel uses herdr only to
-identify agents, so that channel messages don't depend on a TUI (B8-Channel), and a dependency test enforces that.
-noclip's list of machines can come from herdr's machine profiles or from noclip's own config.
-noclip doesn't run TUIs itself, because that would add a long-lived noclip process to install, update and trust
-on each machine, and would make recovery depend on noclip (B1-TUI). herdr itself isn't a goal.
+- **Why:** typing into a TUI breaks on drafts, dialogs and layout changes, keeping up with each TUI is costly, and
+  hooks can't wake an idle agent on every harness. The interfaces carry turn events, interrupts, approvals and
+  questions. Third-party adapters add a runtime, release churn and another party in the prompt path.
 
-B5-Machines and this decision were chosen together and lean on each other, so challenge them together.
+#### Launching and hosting: noclip starts every agent, and agents outlive the hub
 
-- **Serves:** G9-Cheap to maintain, G10-Correct by construction, G11-Leverage the platform.
-- **Basis:** derived from B1-TUI and G11-Leverage the platform: use an existing TUI host, behind one interface.
-  Choosing herdr is arbitrary: it was already in use.
-- **Revisit when:** herdr can't run on a machine that noclip must support, or drops or moves a method noclip uses, or
-  a second TUI host is actually needed.
+A structured session exists only while something keeps its process alive. So noclip starts agents, in a box, and hosts
+them outside the hub's own process: a hub deploy or crash doesn't stop them. A running box outlives the hub and any
+single agent.
 
-### B8-Channel: messages go through noclip's own channel, not typed into a TUI
+noclip runs the harnesses installed on the host, and a box's settings say which ones the box gets. noclip doesn't
+bundle, download, install or update harnesses.
+- **Why:** the user's install is already trusted and keeps itself up to date. Distributing harnesses would make noclip
+  a supplier of agent binaries.
 
-Messages between you and an agent, and between agents, go through noclip's channel: the `noclip msg` command, which
-agents run, plus the harnesses' hooks. Typing a message into a TUI breaks on drafts, suggestions, open dialogs and
-changes to the TUI's layout.
+An agent may start agents only in its own box. The new agent gets the box's settings, in its parent's mode or a
+stricter one; where "stricter" can't be established across two harnesses, noclip refuses. The parent chooses only the
+harness and the model from the box's list, then sends its task as a message. System prompts, harness settings,
+automatic reviewers and relays are never the parent's to set.
 
-Limitations accepted for now:
-- an idle Codex or Antigravity agent isn't woken by a new message, and reads it at its next turn;
-- Codex sessions on the shared app-server daemon, and Antigravity run with `--sandbox`, have no channel;
-- a Codex agent is refused until its mode is known, which is after its first prompt;
-- Antigravity has no owner chat (not yet).
+Every agent noclip starts, whoever starts it, gets noclip's stock start-up text. It says how to use the box's messaging
+command, who started the agent, if anyone, and that the user may talk to the agent directly. A parent's task then
+reaches the new agent as an ordinary message (Messages). So an agent-started agent is an ordinary session, and the user
+can take over its conversation. How each harness receives the text is in the design notes.
 
-- **Serves:** G5-Cross-harness, G10-Correct by construction.
-- **Basis:** evidence: typing failed in live use (2026-11), for example when the TUI's suggestion was sent instead
-  of the text.
-- **Revisit when:**
-  - a harness version can wake an idle agent. A probe in the gate (B14-Bazel) checks this whenever a pinned harness
-    version changes (not yet);
-  - the idle-wake limitation blocks real work;
-  - a harness drops hooks;
-  - herdr offers a way to type a message with better guarantees than keystrokes.
+- **Why:** the user may want to take over an agent-started agent's conversation. So the agent must know from the start
+  that someone besides its parent may write to it, and its session must be one the user can carry on.
 
-### B9-Chat opt-in: chat is off until you turn it on for an agent
+noclip drives the agents it starts. Other sessions in a box's harness stores show in the list, and can be resumed.
 
-Chat is new, and the TUI is the fallback (B1-TUI), so each agent starts with chat off. With chat on, the composer (the
-text box under an agent's view) sends through the channel, except in the Log and Screen views: Send follows the view,
-and those views show the TUI. With chat off, it types a prompt into the TUI, as you would at its terminal. The
-composer's safeguards, such as not typing while a dialog is open, stay proportionate: a safeguard gets lighter when it
-causes development pain.
+noclip never treats a turn as finished because a connection vanished, and never replays a prompt it isn't sure was
+delivered. A hub restart loses no turn, since the hub catches up from the box. A turn whose box process or harness died
+shows as unknown, with the harness's resume offered.
 
-- **Serves:** G1-Phone, G2-Desktop, G9-Cheap to maintain.
-- **Basis:** derived from B1-TUI.
-- **Revisit when:** chat proves reliable enough to be on by default.
+- **Why:** agents that died with the hub would lose their turn on every deploy, and a blind retry can do the same work
+  twice.
+- **Revisit when:** a harness's interface can reattach to a running session by itself.
 
-### B10-Channel facts: set by noclip or the owner, not declared or guessed
+#### Messages: the user talks to agents directly; the bus is for agents
 
-Who sent a message, where its text begins and ends, whether it was delivered and read, and which agents may message
-each other are all set by noclip or the owner.
-- **Not declared:** the sending agent doesn't state them, as a sender flag would. A declared fact goes wrong when an
-  honest agent reuses a command it read in another agent's transcript.
-- **Not guessed:** noclip doesn't work them out from what an agent appears to have done, for example deciding that a
-  message was read because a `noclip msg` call shows up in a transcript. A guessed fact goes wrong when a transcript
-  row is late or missing.
+The user's conversation with an agent is the agent's own session, through its harness's interface. There is no
+separate chat with the user. Agents reach the user through their output, their questions and approvals, and
+notifications.
 
-One rule infers a fact on purpose. An agent's final output in a turn becomes its reply to the messages it read in that
-turn: yours, and those from agents waiting for a reply. Agents often answer in their output instead of through the
-channel. The output comes from the harness's Stop hook, not from the transcript.
+Agents message other agents in their box with the box's messaging command: send, reply, a turn-end notice carrying the
+final output, and watches with a deadline, under a loop bound. The command is a small program of its own, separate
+from the hub, with no hub commands. A message reaches an agent as a prompt, framed so it can't pass as the user's.
 
-An agent may message the owner when its chat is on. It may message another agent only when the owner has linked
-the two, one managing the other, or when it replies in a thread between them. Links join agents on one machine
-(B6-Machine boundary).
+noclip records these facts as it observes them, never as an agent declares them or as a transcript suggests:
+- who sent a message: from the identity noclip gave the agent at launch;
+- that it was delivered: from the interface's own acknowledgement, such as a Codex turn ID. Where an interface gives
+  none, as with an ACP prompt call, noclip records only that it sent it;
+- that a turn ended: from the interface's turn result.
 
-Only the owner writes as the owner or grants authority, such as approvals: from a paired device (B4-Access), or from
-the hub's own machine. Because a machine is one trust domain (B5-Machines), agents on the hub's machine can do the
-same. Agents on other machines can't act as the owner, though they can answer the dialogs of agents on their own
-machine.
+Whether a message was read isn't observable, so noclip doesn't claim it.
 
-- **Serves:** G5-Cross-harness, G10-Correct by construction.
-- **Basis:** derived. Messages need a channel (B8-Channel). Setting these facts costs little, and declaring or
-  guessing them is wrong by construction. How noclip sets them is a working decision.
-- **Revisit when:** a feature needs the channel to be a security boundary, such as agent-to-agent messaging across
-  machines (B6-Machine boundary).
+A message that arrives while an agent is busy, from the user or from another agent, goes in at the earliest point the
+harness allows without interrupting the turn. Otherwise noclip holds it until the turn ends. The app shows which.
 
-### B11-Approvals: answered through the harness's hook where the terminal allows it, by keystrokes otherwise
+- **Why:** typing a message into a TUI breaks on drafts, suggestions, open dialogs and layout changes. A separate chat
+  channel would duplicate the conversation the harness already keeps.
+- **Revisit when:** a harness's interface can't deliver what its TUI can.
 
-When an agent needs permission to run a tool, or asks you a question, its TUI shows a dialog, and noclip shows the
-same request as a card. noclip answers it in one of two ways:
+#### Recovery: the way back when noclip breaks doesn't depend on noclip
 
-- **Hold, the structured path:** the harness's hook waits for noclip's answer and returns it directly. This is the
-  reliable path, and it allows answers that keystrokes can't give, such as a denial with a reason.
-- **Keystrokes:** noclip types the answer into the TUI's dialog, after checking that the screen still shows that
-  dialog. This depends on the dialog's layout, so it is less reliable. It is still the default for tool approvals.
+When noclip itself is broken, the user gets back in from a shell on the host, outside noclip: stop any live driver,
+resume in each harness's own app, and roll back to the last good hub binary. So the hub's protocol with boxes is
+versioned, and the hub's data stays readable by the last good binary.
 
-On some harnesses, a held tool approval hides its dialog from the terminal until the hold ends, and the terminal must
-keep working (B1-TUI). So tool approvals hold only when Hold is on: for a whole harness as its default, or for one
-agent, which overrides the default. A question's dialog stays live during a hold, so
-questions hold wherever the harness has a hook for them, which today is Claude Code only. Antigravity holds nothing yet.
-When a hold ends without an answer from noclip, for example on a timeout, the dialog goes back to the terminal and to
-its card.
+- **Why:** the owner develops noclip with agents that noclip hosts, so a bad deploy would otherwise cut off the agents
+  that would fix it. A terminal inside the app needs a working hub.
 
-- **Serves:** G1-Phone, G2-Desktop, G10-Correct by construction.
-- **Basis:** derived from G10-Correct by construction for preferring hooks, and from B1-TUI for keeping the terminal
-  working. Arbitrary for how the harness default and the agent switch combine. Which dialogs stay live during a hold is
-  evidence from Claude Code 2.1.330, Codex 0.167.0 and Antigravity 1.5.13.
-- **Revisit when:** every dialog of a harness stays live at the terminal during a hold. That harness then holds by
-  default.
+### Engineering
 
-### B12-Source of truth: each piece of data has one source of truth
+#### One gate: `bazel test //...`
 
-Transcripts and screens belong to their machines. Chat messages, their attachments, and the send and read positions the
-hub records (B13-Chat in place) belong to the hub. Where All places a message is derived from those. Anything the hub
-holds that comes from another source is a cache: it can be rebuilt, it may expire, and it is never authoritative. A
-cached copy becomes a record once its source is gone.
+`bazel test //...` is the only gate: a change is verified when it passes, so which tests gate a change isn't left to
+memory. It should always be fast and correct, and when it isn't, that is a bug in the Bazel build.
 
-- **Expiry:** caches and operational logs may expire. A record that is the only copy of something the owner keeps,
-  such as chat messages and their places, attachments, or History's session records, is not deleted automatically.
-- **Queued text:** text that the composer is waiting to type into a TUI may be lost on a restart, since you can send
-  it again. The hub's copy, kept for up to 24 hours, is a cache.
-
-- **Serves:** G8-No extra trust, G10-Correct by construction.
-- **Basis:** derived.
-
-### B13-Chat in place: the transcript with chat in place, in three views
-
-The transcript and the chat are two sequences. Each is in order as its own writer sees it: the harness writes the
-transcript, and the hub records the chat. Their clocks differ, so there is no single true order across them. The All
-view (below) merges the two, and the merge is best effort. Placement is presentation, not a channel fact (B10-Channel
-facts).
-
-- **All:** the agent's transcript, with every chat message of this conversation merged in. The merge guarantees:
-  - **Order:** the transcript keeps its order, and each sender's messages keep theirs.
-  - **Nothing dropped:** every message of this conversation appears in All. An owner message that the agent hasn't
-    read, or never will, stays at the end with its delivery state and controls. With no readable transcript, All
-    lists the messages as Chat does.
-  - **Known anchors hold:** when the hub knows where in the transcript a message was sent or read, the message sits
-    there. Where an anchor conflicts with order, for example when an agent reads your messages out of order, the
-    anchor wins.
-
-  Between anchors, a message may be placed by any reasonable rule, including by time. A reply that the agent gives
-  in its normal output instead of through the channel is picked up by a hook and marked in place.
-- **Chat:** your messages with this agent, from the hub's store, so it is always complete.
-- **Log:** the plain transcript.
-- **Switching:** moving between All and Chat keeps the reading position by message id, when both views hold the
-  message. Show in context jumps from Chat to the message's place in All.
-
-- **Serves:** G1-Phone, G2-Desktop, G10-Correct by construction.
-- **Basis:** arbitrary for showing chat in place: it is an experiment. Derived from G10-Correct by construction and
-  B12-Source of truth for the guarantees.
-- **Open:**
-  - how much misplacement between anchors is tolerable;
-  - which anchors the probes can establish about which came first, such as the turn a message was read in.
-
-  A placed message may move as more of the transcript loads, until that becomes a problem.
-- **Revisit when:**
-  - the owner reads mostly in Chat, or stops using Show in context;
-  - a desktop Chat column beside the transcript is wanted.
-
-### B14-Bazel: one way to build and test
-
-`bazel test //...` is the only gate: a change is verified when it passes. It should always be fast and correct, and
-when it isn't, that is a bug in the Bazel build.
-
-- **Pinned:** Bazel pins the toolchains (a C toolchain included), the harnesses, herdr and the browser. A new
-  development computer is easy to set up: it needs only what `docs/build.md` lists, and that list stays short.
+- **Pinned:** Bazel pins the toolchains (a C toolchain included), the harnesses and the browser. The
+  pinned harnesses are for tests only. A new development computer is easy to set up: it needs only what
+  `docs/build.md` lists, and that list stays short.
 - **Sandboxed and race-checked:** the gate runs with Bazel's sandbox on, and runs Go's race detector. A test that
   can't run sandboxed carries a tag that gives its reason. Turning the sandbox off for everything is a bug.
-- **Size budgets:** tests cap how much data a page sends. (G3-Slow connections)
-- **Host dependencies:** besides what Bazel pins, the host provides only basics that don't differ across computers in
-  ways that matter, such as glibc and OpenSSH. Tests may use them and stay in the gate.
+- **Size budgets:** tests cap how much data a page sends (Slow connections).
+- **Host dependencies:** besides what Bazel pins, the host provides only basics, listed in `docs/build.md`, that don't
+  differ across computers in ways that matter. Tests may use them and stay in the gate.
 - **Opt-in tests:** a test is left out of the gate only when it needs more than that, and it says why. A probe that
   only logs what it measures doesn't qualify: it asserts the recorded results and joins the gate.
 - **No second way:** nothing outside Bazel is documented as a way to build, test or regenerate files, plain
   `go test ./...` included. A second path needs evidence that the gate can't do the job, because an unchecked path
   isn't correct by construction.
 - **Contributors:** supporting a contributor's preferred tooling isn't worth its maintenance.
-
-- **Serves:** G3-Slow connections, G9-Cheap to maintain, G10-Correct by construction.
-- **Basis:** derived from G10-Correct by construction: with one gate, which tests gate a change isn't left to memory.
-  Choosing Bazel among the tools that can pin all of this, such as Nix, is arbitrary. It was picked (2026-11) for
-  one entry point across languages, pinned dependencies when moving computers, and parallel tests.
+- **Escape tests.** For each promise about what a box never reaches, a hostile script inside a real box tries
+  it, and the test asserts that it fails. Every box implementation passes the same tests, run against the box as users
+  get it.
+- **Why Bazel:** among the tools that can pin all of this, such as Nix, it was picked for one entry point across
+  languages, pinned dependencies when moving computers, and parallel tests.
 - **Revisit when:** Bazel's rules for a needed language fall behind.
 
-## UI decisions
+#### Data: who owns what
 
-Unless an item says otherwise, its basis is arbitrary: a judgment of taste, to be tuned once it is used. Tuning an
-item, such as a size or a spacing, is a working decision. Changing what an item says needs the owner. Most items come
-from the owner's design reviews of 2026-11-08 to 11-10 and of 2026-11-26.
+The hub's own records belong to the hub, such as paired devices, box settings and the events it
+observed. Anything the hub holds that comes from another source is a cache: it can be rebuilt, may expire, and is never
+authoritative. Where a cache and its source disagree, the source wins. A cached copy becomes a record once its source
+expires on its own, but not when the user deletes the source. Caches and operational logs may expire. A record that is
+the only copy of something the user keeps is not deleted automatically.
 
-**Layout**
+- Sessions belong to their box: they are the harness's own files there. noclip's list of sessions is a cache.
+- A box's home is the user's data, so deleting it is the user's call.
+- The hub keeps, as its own record, an event it observed on a harness's interface that the session
+  record doesn't keep and that delivery or recovery depends on, such as Antigravity's approvals and stop reasons. It
+  is deleted with its box.
 
-- **Transcript first.** An agent's view opens on its rendered transcript. The screen is secondary. (G1-Phone,
-  G2-Desktop)
-- **No side terminal column on the desktop.** The screen swaps with the transcript instead. (G2-Desktop)
-- **Reading column.** Desktop text keeps to a column of limited width, because long lines are hard to read. Basis:
-  evidence: the line lengths typography recommends. (G2-Desktop)
-- **Dense, not wordy.** Where a common UI pattern carries the meaning, the text goes. Density and a self-explanatory
-  interface often don't conflict. (G2-Desktop)
+#### Capabilities: the app follows what each session supports, never a harness's name
 
-**Look**
+The hub's adapter for each harness reports what a session supports, from what the running interface advertises, such
+as Claude Code's `initialize`, ACP's capabilities, and Codex's schema and request options. The app offers what the
+report says and never branches on a harness's name (`web/lit/harness-kind.test.ts` checks this). Unknown means not
+offered: where noclip can't tell whether a message would interrupt a turn, it holds the message until the turn ends.
+Events the adapter doesn't recognise are shown, not dropped, and an agent's details show its harness's version.
 
-- **Light theme first.** Colours come from theme tokens, so other themes stay possible. Dark mode isn't a focus.
-  (G2-Desktop)
+A harness's report comes from inside a box, so it is display data, never a security fact.
 
-**Answering**
+- **Why:** adding a harness shouldn't touch the app, and agents did hard-code harness names before the test existed.
 
-- **Select, then Send.** A dialog option is chosen first and then sent with Send. No option is answered by a double
-  tap, so a stray tap can't widen a permission. Basis: derived from G7-Security, so this isn't tuned away.
-  (G1-Phone, G2-Desktop, G7-Security)
-- **Typed answers.** Questions accept a typed answer, in a field that looks like a field. Not yet for questions read
-  from the screen with multi-select, previews or notes, such as Codex's. (G1-Phone, G2-Desktop)
-- **No quick replies.** Nothing needs them. (G9-Cheap to maintain)
-- **A request card collapses to a bar,** so you can scroll back and the composer stays visible while an approval or
-  question is open. (G1-Phone)
-- **Keystrokes live in the Screen view,** the view of the TUI's screen. Two keys appear elsewhere: a Stop button on
-  the row that shows the agent working, and an Esc button on a card read from the screen. (G1-Phone, G2-Desktop)
+## Open questions for the owner
 
-## Nice to have
+None open.
 
-Nice-to-have features are features that no goal needs. A nice-to-have stays while it is harmless, meaning cheap to
-maintain and not fighting another decision. When it stops being harmless, prefer removing it to fixing it. Raise the
-removal first, since the feature may rest on a decision nobody recorded. Any agent may propose removing something it
-finds no reason to keep.
+## How this file works
 
-- **Other computers:** agents on other computers, which come free with ssh (B5-Machines).
-- **History:** a list of past sessions.
-- **Harness sandboxes:** agents running inside the sandboxes built into their harnesses. noclip doesn't rely on these
-  for isolation (B5-Machines).
-
-## Not building (yet)
-
-These are features noclip doesn't build yet. Some are common operations that the Purpose would include. Each item says
-why not yet. Revisit when that reason stops holding, or when the owner becomes convinced otherwise.
-
-- **Launching agents.** Agents can start agents through herdr, but noclip can't start one for you. This is wanted.
-  What's missing is a design for starting an agent with a workspace.
-- **Per-turn diffs, PR flows and worktrees.** They favour one git repository per session, and work against polyrepo
-  workspaces and jj. Accommodating every workflow looks very expensive to maintain.
-- **A way for agents to answer each other's approvals through noclip.** As a security check it would add nothing,
-  since agents on one machine can already act for each other (B10-Channel facts). As a convenience for a managing
-  agent, it waits for a need.
-- **A read-only device scope.** It is probably cheap to maintain, but the owner doesn't expect to use it, and doesn't
-  want to build something that isn't exercised in the field.
-
-## How decisions are organised
-
-There are three tiers.
-
-1. **Goals:** what the owner wants noclip to achieve. They are confirmed by the owner and unlikely to change.
-2. **Blessed decisions:** how noclip meets the goals, confirmed by the owner. Everything in this file after the goals is
-   blessed, except what is marked Open or Not decided. These decisions may change when new evidence or technology
-   appears.
-3. **Working decisions:** like blessed decisions, but not confirmed with the owner. Most are made by the agents that
-   work on this repository. They live in `docs/working-decisions.md`, and are recorded only when the evidence or
-   technology at the time matters to the outcome.
-
-Anything can be challenged, including a goal, for example when two goals conflict or when the reasoning has a
-mistake. The lower the tier, the lower the bar. When a question has to go to the owner, the answer should land as a
-missing goal or blessed decision, so that no working decision records "the owner's call". A choice that nobody would
-challenge to make room for something else, such as using Go or TypeScript, isn't recorded.
-
-**Goals strive to be timeless.** A goal says what, never how. It names no technology or mechanism, and it would
-still hold if noclip were rebuilt on different technology. A goal that names one is a decision in disguise.
-
-**Decisions strive to be minimal,** both in number and in length:
-
-- **Few decisions.** Merge decisions that say the same thing. When several share a concept, state the concept once,
-  at the highest tier it fits.
-- **Short decisions.** A decision records the choice and why it was made, and nothing an agent wouldn't act on.
-  Details such as numbers, names and mechanisms belong to the tier below, unless the detail is the point.
-- **Justified exclusions.** A decision rules out an alternative only by naming the goal that the alternative fails.
-
-**Not yet.** A decision that the code doesn't follow yet says so with "not yet" and what is missing, so that an agent
-can tell a target from a description.
-
-**Examples illustrate; they don't limit.** A list that follows "such as" or "for example" is never complete, and no
-rule is narrowed to its examples.
-
-Every decision states its basis:
-
-- **Derived:** the only reasonable choice given the tiers above.
-- **Evidence:** chosen because of a measurement, probe or observation, named with its date or version.
-- **Arbitrary:** any reasonable choice works, and one was picked. Revisit if it gets in the way.
-
-"Revisit when" names what would change the answer. A decision that fits none of the three bases is a flag: it goes
-to the owner, or to a debate between agents arguing each side.
+- **What gets recorded.** A decision goes here when it closes off an option someone will reasonably propose again, or
+  when an agent would otherwise get it wrong. Everything else lives in the code, the tests and the design notes.
+- **What a decision says.** The choice, why in plain words, and, where useful, when to revisit it. Any honest reason
+  counts, including the owner's preference. A dated instruction from the owner counts; a remark that explores doesn't.
+  Where a test checks a decision, say so.
+- **Timeless.** The file says what noclip is, never what it was or what replaced what. Dates, versions, line
+  numbers and words like "currently" go stale, and stay out.
+- **What noclip doesn't do** is stated only where a capable reader would otherwise propose it.
+- **Where an item goes.** Ask who notices when it breaks. If the user notices on screen, it is a feature; if
+  any reasonable version would do and only the look differs, it is look and feel. If it holds for every change, it is a
+  principle. If it picks one of several options a capable agent might choose, and changing it later is costly or moves
+  a trust boundary, it is a decision. Anything else, such as a mechanism, a number or a measured version, goes to the
+  design notes. Split an item that mixes kinds.
+- **Moving an item doesn't change it.** Moving an item between sections keeps its text and its authority. A
+  change to the text is marked Proposed.
+- **The lists** (Features, Look and feel) say what is approved. Something unlisted isn't ruled out, but an agent asks
+  the owner before building it.
+- **Removal.** A feature whose upkeep means changing anything else in this file is a candidate for removal.
+  Raise it with the owner first, since it may rest on a decision nobody recorded.
+- **Who decides.** Agents decide what is reversible and within the confirmed items, and record choices worth keeping in
+  the design notes (`docs/design/`). These go to the owner:
+  - changing a confirmed item or one of the lists;
+  - trusting a new outside party, or moving a trust boundary;
+  - anything else that is hard to undo;
+  - two principles or standards pulling apart on something that matters.
+- **No clear winner.** First rule out any option that breaks a security promise or a standard. Where none of
+  the rest clearly wins, take the most straightforward one.
+- **A draft on a branch** is not confirmed because of where it sits.
+- **Short and few.** Merge items that say the same thing. Leave out numbers, names and mechanisms unless they are the
+  point. A standard or principle says what, never how: one that names a technology is a decision in disguise.
+- **Examples illustrate; they don't limit.** A list that follows "such as" or "for example" is never complete.
+- **Anything can be challenged,** a standard included. Raise it with the owner.

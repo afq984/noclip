@@ -1,8 +1,8 @@
 # Working decisions
 
-Decisions that the owner hasn't confirmed: tier 3 in [decisions.md](decisions.md#how-decisions-are-organised). Most
-of this file predates the goals and blessed decisions. Where it conflicts with [decisions.md](decisions.md),
-decisions.md wins, and the entry here should be updated or removed.
+Decisions that the owner hasn't confirmed. [decisions.md](decisions.md) holds the ones the owner has confirmed
+(see [how that file works](decisions.md#how-this-file-works)). Most of this file predates them. Where it conflicts with
+[decisions.md](decisions.md), decisions.md wins, and the entry here should be updated or removed.
 
 Key product and architecture decisions. The details live in `docs/design/`.
 

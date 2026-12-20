@@ -1,8 +1,8 @@
 # Harnesses: which interface noclip drives
 
 > **Draft, not approved.** This note says which structured interface noclip drives for each harness, and what noclip
-> accepts about each. The rule is in the box decisions (Harness interfaces): noclip drives each agent through its
-> harness's own structured interface, never by reading screens or typing keys.
+> accepts about each. The rule is in the box decisions in [decisions.md](../decisions.md) (Harness interfaces): noclip
+> drives each agent through its harness's own structured interface, never by reading screens or typing keys.
 
 ## Interfaces
 
