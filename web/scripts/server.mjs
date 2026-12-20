@@ -46,6 +46,7 @@ export async function serve(directory, port = 0, { preview = false } = {}) {
               ".css": "text/css",
               ".json": "application/json",
               ".svg": "image/svg+xml",
+              ".woff2": "font/woff2",
             }[extname(real)] ?? "application/octet-stream",
           "Cache-Control": "no-store",
         })

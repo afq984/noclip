@@ -25,7 +25,7 @@ const result = await build({
   target: "es2023",
   metafile: true,
   entryNames: "app-[hash]",
-  loader: { ".css": "css" },
+  loader: { ".css": "css", ".woff2": "file" },
 });
 const entries = Object.entries(result.metafile.outputs);
 const js = entries.find(([, v]) => v.entryPoint)?.[0];

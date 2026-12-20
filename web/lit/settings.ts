@@ -166,7 +166,12 @@ export class HubSettings extends SignalWatcher(LitElement) {
       <p class="license-note">
         Markdown parser © 2026 Altan Sarisin ·
         <a href="/COLLIE-LICENSE">MIT license</a><br />
-        Radix Colors © 2021 Radix · <a href="/RADIX-LICENSE">MIT license</a>
+        Design tokens after T3 Code © 2026 T3 Tools Inc. ·
+        <a href="/T3CODE-LICENSE">MIT license</a><br />
+        Palette from Tailwind CSS © Tailwind Labs, Inc. ·
+        <a href="/TAILWIND-LICENSE">MIT license</a><br />
+        Inter © 2016 The Inter Project Authors ·
+        <a href="/INTER-LICENSE">SIL Open Font License</a>
       </p>
     </section>`;
   }

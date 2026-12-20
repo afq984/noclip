@@ -113,6 +113,12 @@ func shellResponse(t *testing.T, server *Server, route, encoding string) *httpte
 // Measured 100,378 served gzip bytes on 2026-11-28 for the production Lit shell.
 const coldAppGzipCap = 120_453
 
+// The self-hosted Inter font files are a one-time, already-compressed download the service worker
+// caches with the shell. A one-time download matters less than live traffic (owner, review comment
+// C11), so they have their own cap rather than the gzip one. Measured 740,216 bytes for Inter 4.1's
+// two variable WOFF2 files.
+const coldFontCap = 762_423
+
 func TestColdAppLoadBudget(t *testing.T) {
 	dir := os.Getenv("NOCLIP_BUDGET_WEB_DIST")
 	if dir == "" {
@@ -133,12 +139,24 @@ func TestColdAppLoadBudget(t *testing.T) {
 		".webmanifest": "application/manifest+json",
 		".svg":         "image/svg+xml",
 	}
-	rawBytes, gzipBytes, brotliBytes := 0, 0, 0
+	rawBytes, gzipBytes, brotliBytes, fontBytes := 0, 0, 0, 0
 	for _, route := range coldShell(t, dist) {
 		name := assetFilename(route)
 		raw, err := fs.ReadFile(dist, name)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if filepath.Ext(name) == ".woff2" {
+			response := shellResponse(t, server, route, "gzip, br")
+			if got := response.Header().Get("Content-Type"); got != "font/woff2" {
+				t.Fatalf("%s content type = %q, want font/woff2", route, got)
+			}
+			if !bytes.Equal(response.Body.Bytes(), raw) {
+				t.Fatalf("%s body differs from the built font", route)
+			}
+			fontBytes += len(raw)
+			t.Logf("%s font=%d", route, len(raw))
+			continue
 		}
 		identity := shellResponse(t, server, route, "")
 		gzipResponse := shellResponse(t, server, route, "gzip")
@@ -186,8 +204,11 @@ func TestColdAppLoadBudget(t *testing.T) {
 		brotliBytes += brotliResponse.Body.Len()
 		t.Logf("%s identity=%d gzip=%d br=%d", route, identity.Body.Len(), gzipResponse.Body.Len(), brotliResponse.Body.Len())
 	}
-	t.Logf("cold shell: %d identity bytes, %d gzip bytes (cap %d), %d Brotli bytes", rawBytes, gzipBytes, coldAppGzipCap, brotliBytes)
+	t.Logf("cold shell: %d identity bytes, %d gzip bytes (cap %d), %d Brotli bytes, %d font bytes (cap %d)", rawBytes, gzipBytes, coldAppGzipCap, brotliBytes, fontBytes, coldFontCap)
 	if gzipBytes > coldAppGzipCap {
 		t.Fatalf("cold shell sent %d gzip bytes, cap %d", gzipBytes, coldAppGzipCap)
+	}
+	if fontBytes == 0 || fontBytes > coldFontCap {
+		t.Fatalf("cold shell sent %d font bytes, want 1 to %d", fontBytes, coldFontCap)
 	}
 }

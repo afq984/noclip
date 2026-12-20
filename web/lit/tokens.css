@@ -1,156 +1,173 @@
 /* noclip design tokens.
  *
- * Two layers. Primitives are 12-step colour scales; semantic tokens point at steps, never at hex.
- * Dark mode swaps only the primitive scales, so every semantic token gets its dark value for free.
+ * The base is T3 Code's design tokens and measurements (docs/decisions.md, Look and feel),
+ * re-implemented here: T3 Code, https://github.com/pingdotgg/t3code, apps/web/src/index.css at
+ * 0720113c, MIT License, Copyright (c) 2026 T3 Tools Inc. See public/T3CODE-LICENSE.
+ * T3 Code builds on Tailwind CSS v4's default palette, type scale and 4 px spacing scale; the
+ * palette steps below carry those values: Tailwind CSS v4.3.3, MIT License, Copyright (c)
+ * Tailwind Labs, Inc. See public/TAILWIND-LICENSE.
  *
- * Colour scales: Radix Colors 3.0.0 (slate, indigo, amber, red, green; light and dark),
- * https://github.com/radix-ui/colors, MIT License, Copyright (c) 2021 Radix.
- * See public/RADIX-LICENSE.
- * Spacing and type follow a 4 px grid; no third-party values.
+ * Inter 4.1 (InterVariable, upright and italic), https://github.com/rsms/inter, SIL Open Font
+ * License 1.1, Copyright (c) 2016 The Inter Project Authors. See public/INTER-LICENSE.
+ * Self-hosted: the build hashes the files into assets/, and the service worker caches them with
+ * the shell, so the app keeps its font offline.
+ *
+ * Two layers. Primitives are palette steps; semantic tokens point at them. The light values
+ * stand as plain defaults. Where the browser supports light-dark(), each semantic colour holds
+ * its light and dark value there, and the theme follows color-scheme: the system's by default,
+ * or data-theme on the root. Older browsers keep the light theme.
  */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter Variable";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable-Italic.woff2") format("woff2");
+}
 :root {
   color-scheme: light;
-  --cmd-lines: 4;
-  --code-lines: 8;
-  --preview-lines: 16;
-  --switch-w: 40px;
-  --switch-h: 24px;
-  --control-off: var(--slate-9);
-  /* --- primitives: Radix slate / indigo / amber / red / green, light --- */
-  --slate-1: #fcfcfd;
-  --slate-2: #f9f9fb;
-  --slate-3: #f0f0f3;
-  --slate-4: #e8e8ec;
-  --slate-5: #e0e1e6;
-  --slate-6: #d9d9e0;
-  --slate-7: #cdced6;
-  --slate-8: #b9bbc6;
-  --slate-9: #8b8d98;
-  --slate-10: #80838d;
-  --slate-11: #60646c;
-  --slate-12: #1c2024;
-  --indigo-1: #fdfdfe;
-  --indigo-2: #f7f9ff;
-  --indigo-3: #edf2fe;
-  --indigo-4: #e1e9ff;
-  --indigo-5: #d2deff;
-  --indigo-6: #c1d0ff;
-  --indigo-7: #abbdf9;
-  --indigo-8: #8da4ef;
-  --indigo-9: #3e63dd;
-  --indigo-10: #3358d4;
-  --indigo-11: #3a5bc7;
-  --indigo-12: #1f2d5c;
-  --amber-1: #fefdfb;
-  --amber-2: #fefbe9;
-  --amber-3: #fff7c2;
-  --amber-4: #ffee9c;
-  --amber-5: #fbe577;
-  --amber-6: #f3d673;
-  --amber-7: #e9c162;
-  --amber-8: #e2a336;
-  --amber-9: #ffc53d;
-  --amber-10: #ffba18;
-  --amber-11: #ab6400;
-  --amber-12: #4f3422;
-  --red-1: #fffcfc;
-  --red-2: #fff7f7;
-  --red-3: #feebec;
-  --red-4: #ffdbdc;
-  --red-5: #ffcdce;
-  --red-6: #fdbdbe;
-  --red-7: #f4a9aa;
-  --red-8: #eb8e90;
-  --red-9: #e5484d;
-  --red-10: #dc3e42;
-  --red-11: #ce2c31;
-  --red-12: #641723;
-  --green-1: #fbfefc;
-  --green-2: #f4fbf6;
-  --green-3: #e6f6eb;
-  --green-4: #d6f1df;
-  --green-5: #c4e8d1;
-  --green-6: #adddc0;
-  --green-7: #8eceaa;
-  --green-8: #5bb98b;
-  --green-9: #30a46c;
-  --green-10: #2b9a66;
-  --green-11: #218358;
-  --green-12: #193b2d;
-  --white: #ffffff;
-  --shadow-color: 220 3% 15%;
+  /* --- primitives: the palette steps T3 Code uses (Tailwind CSS v4 values) --- */
+  --white: #fff;
+  --black: #000;
+  --zinc-25: oklch(99.2% 0 0); /* T3 Code's own step, its light canvas */
+  --zinc-50: oklch(98.5% 0 0);
+  --zinc-100: oklch(96.7% 0.001 286.375);
+  --zinc-200: oklch(92% 0.004 286.32);
+  --zinc-300: oklch(87.1% 0.006 286.286);
+  --zinc-400: oklch(70.5% 0.015 286.067);
+  --zinc-500: oklch(55.2% 0.016 285.938);
+  --zinc-600: oklch(44.2% 0.017 285.786);
+  --zinc-800: oklch(27.4% 0.006 286.033);
+  --zinc-900: oklch(21% 0.006 285.885);
+  --neutral-100: oklch(97% 0 0);
+  --neutral-400: oklch(70.8% 0 0);
+  --neutral-500: oklch(55.6% 0 0);
+  --neutral-950: oklch(14.5% 0 0);
+  --red-400: oklch(70.4% 0.191 22.216);
+  --red-500: oklch(63.7% 0.237 25.331);
+  --red-700: oklch(50.5% 0.213 27.518);
+  --amber-400: oklch(82.8% 0.189 84.429);
+  --amber-500: oklch(76.9% 0.188 70.08);
+  --amber-700: oklch(55.5% 0.163 48.998);
+  --emerald-400: oklch(76.5% 0.177 163.223);
+  --emerald-500: oklch(69.6% 0.17 162.48);
+  --emerald-700: oklch(50.8% 0.118 165.612);
+  --blue-400: oklch(70.7% 0.165 254.624);
+  --primary-light: oklch(0.488 0.217 264);
+  --primary-dark: oklch(0.571 0.21 264);
+  /* T3 Code's dark raised surface: neutral-950 lifted 3% toward white. */
+  --raised-dark: color-mix(in srgb, var(--neutral-950) 97%, var(--white));
+  /* T3 Code's dark sidebar foreground; its hover and selection mix it in. */
+  --sidebar-text-dark: #f1f3f7;
 
-  /* --- semantic colour (same mapping in both themes) --- */
-  --bg-app: var(--slate-2); /* page, list pane, docks */
-  --bg-content: var(--white); /* transcript, cards */
-  --bg-subtle: var(--slate-3); /* user prompt, code, tool output */
-  --bg-hover: var(--slate-4);
-  --bg-active: var(--slate-5);
-  --bg-selected: var(--indigo-3); /* selected list row, selected Ask option */
-  --border: var(--slate-6);
-  --border-subtle: var(--slate-4);
-  --border-strong: var(--slate-8);
-  --text: var(--slate-12);
-  --text-muted: var(
-    --slate-11
-  ); /* secondary text; >= 4.5:1 on every surface above */
-  --text-faint: var(--slate-9); /* disabled only, never information (3.3:1) */
-  --accent: var(
-    --indigo-9
-  ); /* primary button fill, focus ring, selected radio */
-  --accent-hover: var(--indigo-10);
-  --accent-text: var(--indigo-11); /* links, text buttons, working mark */
-  --accent-border: var(--indigo-8); /* selected option outline */
-  --on-accent: var(--white);
-  --attention: var(
-    --amber-11
-  ); /* "needs you": the mark and borders (non-text, >= 3:1) */
-  --attention-text: var(
-    --amber-12
-  ); /* "needs you": the word; amber-11 is 4.4:1 on bg-app, too low for text */
-  --attention-bg: var(--amber-2);
-  --attention-border: var(--amber-7);
-  --danger: var(--red-11); /* harm and failure: exit != 0, refused, error */
-  --danger-bg: var(--red-3);
-  --danger-border: var(--red-7);
-  --ok: var(--green-11);
-  --diff-add-bg: var(--green-3);
-  --diff-add-sign: var(--green-11); /* +N counts on content white */
-  --diff-add-text: var(--green-12); /* the + gutter inside a tinted row */
-  --diff-del-bg: var(--red-3);
-  --diff-del-sign: var(--red-11);
-  --diff-del-text: var(--red-12);
-  --focus-ring: var(--indigo-9);
-  --scrim: hsl(var(--shadow-color) / 0.32);
+  /* --- semantic colour (T3 Code token in brackets) --- */
+  --bg-app: var(--zinc-25); /* page, docks [background] */
+  --bg-content: var(--zinc-25); /* transcript [background] */
+  --bg-card: var(--white); /* composer, cards, sheets [card] */
+  --bg-sidebar: var(
+    --zinc-50
+  ); /* agent list [sidebar; data-app-sidebar's dark card is #000] */
+  --bg-subtle: color-mix(
+    in srgb,
+    var(--zinc-200) 55%,
+    var(--zinc-100)
+  ); /* user prompt, code, tool output [message-surface] */
+  --bg-hover: var(--zinc-100); /* [accent] */
+  --bg-active: var(--zinc-200);
+  --bg-row-selected: var(
+    --white
+  ); /* selected sidebar row [sidebar-row-selected] */
+  --bg-selected: color-mix(
+    in srgb,
+    var(--accent) 10%,
+    var(--bg-card)
+  ); /* chosen Ask option */
+  --border: var(--zinc-200); /* [border] */
+  --border-subtle: color-mix(
+    in srgb,
+    var(--border) 60%,
+    transparent
+  ); /* [border/60] */
+  --border-strong: var(--zinc-300); /* fields [input] */
+  --text: var(--zinc-900); /* [foreground] */
+  --text-muted: color-mix(
+    in oklab,
+    var(--zinc-500) 75%,
+    var(--zinc-600)
+  ); /* [muted-foreground]; a step darker in light, for 4.5:1 on tinted surfaces */
+  --text-faint: var(--zinc-400); /* disabled only */
+  --accent: var(--primary-light); /* [primary] */
+  --accent-hover: color-mix(
+    in srgb,
+    var(--accent) 90%,
+    var(--bg-content)
+  ); /* [message-action-hover] */
+  --accent-text: var(--primary-light); /* links [update-foreground] */
+  --accent-border: color-mix(in srgb, var(--accent) 55%, transparent);
+  --on-accent: var(--white); /* [primary-foreground] */
+  --attention: var(--amber-700); /* mark, borders [warning-foreground] */
+  --attention-text: var(--amber-700); /* [warning-foreground] */
+  --attention-bg: color-mix(
+    in srgb,
+    var(--amber-500) 8%,
+    transparent
+  ); /* [warning-surface] */
+  --attention-border: color-mix(in srgb, var(--amber-500) 40%, transparent);
+  --danger: var(--red-700); /* [error-foreground] */
+  --danger-bg: color-mix(
+    in srgb,
+    var(--red-500) 8%,
+    transparent
+  ); /* [error-surface; dark error is red-500 lifted 10% toward white] */
+  --danger-border: color-mix(in srgb, var(--red-500) 40%, transparent);
+  --ok: var(--emerald-700); /* [success-foreground] */
+  --diff-add-bg: color-mix(in srgb, var(--emerald-500) 12%, transparent);
+  --diff-add-sign: var(--ok);
+  --diff-add-text: var(--ok);
+  --diff-del-bg: color-mix(in srgb, var(--red-500) 12%, transparent);
+  --diff-del-sign: var(--danger);
+  --diff-del-text: var(--danger);
+  --focus-ring: var(--accent); /* [ring] */
+  --scrim: rgb(0 0 0 / 32%);
+  --control-off: var(--text-faint);
+  --viewer-bg: rgb(0 0 0 / 94%);
+  --viewer-text: var(--white);
+  --viewer-muted: rgb(255 255 255 / 72%);
+  --viewer-hover: rgb(255 255 255 / 14%);
 
-  /* --- type: system fonts only (no web fonts on a slow link) --- */
+  /* --- type: T3 Code's stacks with Inter first, so every platform shows the shipped Inter
+     (T3 Code also ships Inter but lists -apple-system first); Tailwind's scale --- */
   --font-sans:
-    system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue",
-    Arial, sans-serif;
+    "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
+    sans-serif;
   --font-mono:
-    ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas,
-    "DejaVu Sans Mono", monospace;
-  --text-xs: 0.75rem; /* 12px: keycaps, counters, code captions */
-  --text-sm: 0.8125rem; /* 13px: meta, secondary lines, tool rows, code */
-  --text-md: 0.9375rem; /* 15px: transcript prose, UI labels, buttons */
-  --text-input: 1rem; /* 16px: every text field (iOS zooms below 16px) */
-  --text-lg: 1.0625rem; /* 17px: conversation title */
-  --text-xl: 1.375rem; /* 22px: page title */
-  --leading-xs: 1rem; /* 16px */
-  --leading-sm: 1.25rem; /* 20px */
-  --leading-ui: 1.25rem; /* 20px: single-line labels */
-  --leading-prose: 1.5rem; /* 24px: 15/24 = 1.6 */
-  --leading-lg: 1.5rem;
+    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas,
+    "Liberation Mono", monospace;
+  --text-2xs: 0.6875rem; /* 11px: badges, keycaps [text-2xs] */
+  --text-xs: 0.75rem; /* 12px: counters, code captions [text-xs] */
+  --text-sm: 0.75rem; /* 12px: meta, secondary lines, row state [text-xs] */
+  --text-md: 0.875rem; /* 14px: prose, UI labels, buttons [text-sm] */
+  --text-input: 1rem; /* 16px on touch: iOS zooms below 16px [font-size-prompt-touch] */
+  --text-lg: 0.875rem; /* 14px: conversation title in the header [text-sm] */
+  --text-xl: 1.125rem; /* 18px: page title [text-lg] */
+  --leading-xs: 1rem; /* 16px [text-xs line height] */
+  --leading-sm: 1.25rem; /* 20px: meta rows stay touch-aligned */
+  --leading-ui: 1.25rem; /* 20px [text-sm line height] */
+  --leading-prose: 1.4375rem; /* 23px: 14px leading-relaxed */
+  --leading-input: 1.5rem; /* 24px: composer lines; six fit its 164px cap */
+  --leading-lg: 1.25rem;
   --leading-xl: 1.75rem;
   --weight-normal: 400;
   --weight-medium: 500;
   --weight-strong: 600;
-  --measure: 68ch; /* prose column cap: about 80 characters of 15px text */
-  --control-off: var(--slate-9);
-  --viewer-bg: hsl(var(--shadow-color) / 0.94);
-  --viewer-text: var(--on-accent);
-  --viewer-muted: hsl(0 0% 100% / 0.72);
-  --viewer-hover: hsl(0 0% 100% / 0.14);
+  --measure: 68ch;
   --switch-w: 40px;
   --switch-h: 24px;
   --thumb-cell: 120px;
@@ -162,9 +179,9 @@
   --cmd-lines: 4;
   --code-lines: 8;
   --preview-lines: 16;
-  --measure-conversation: 768px; /* transcript, Ask card and composer column */
+  --measure-conversation: 46rem; /* 736px: transcript and composer [chat-content-max-width] */
 
-  /* --- space: 4 px grid --- */
+  /* --- space: Tailwind's 4 px scale --- */
   --space-0: 2px;
   --space-1: 4px;
   --space-2: 8px;
@@ -173,165 +190,104 @@
   --space-5: 24px;
   --space-6: 32px;
 
-  /* --- radii --- */
-  --radius-xs: 4px; /* inline code, keycaps */
-  --radius-sm: 6px; /* code panels, small controls */
-  --radius-md: 10px; /* buttons, fields, blocks, Ask options */
-  --radius-full: 999px; /* pills, marks */
+  /* --- radii: T3 Code's --radius 0.5rem and its steps --- */
+  --radius-xs: 4px; /* keycaps, inline code [radius-sm] */
+  --radius-sm: 6px; /* code panels, small controls [radius-md] */
+  --radius-md: 8px; /* buttons, fields, rows [radius-lg, control-radius] */
+  --radius-lg: 12px; /* cards, sheets [radius-xl] */
+  --radius-2xl: 16px; /* composer, user message [rounded-2xl] */
+  --radius-full: 999px;
 
   /* --- sizes --- */
-  --target: 44px; /* minimum touch target */
-  --target-lg: 48px; /* Ask options */
-  --row-fine: 32px; /* tool rows with a mouse (pointer: fine) */
-  --header-h: 52px;
-  --list-w: 320px;
-  --answer-max-lines: 4; /* typed Ask answer grows to 4 lines, then scrolls */
+  --target: 44px; /* minimum touch target (T3 Code's pointer-coarse min-h-11) */
+  --target-lg: 48px;
+  --row-fine: 32px; /* rows and controls with a mouse [h-8] */
+  --header-h: 52px; /* [workspace-topbar-height] */
+  --list-w: 16rem; /* 256px sidebar [SIDEBAR_WIDTH] */
+  --answer-max-lines: 4;
 
   /* --- elevation and motion --- */
-  --shadow-1: 0 1px 2px hsl(var(--shadow-color) / 0.08);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 5%); /* [shadow-composer] */
   --shadow-2:
-    0 4px 16px hsl(var(--shadow-color) / 0.12),
-    0 1px 3px hsl(var(--shadow-color) / 0.08);
+    0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%); /* popovers, sheets [shadow-lg] */
   --dur-fold: 200ms;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease: cubic-bezier(0.32, 0.72, 0, 1); /* [ease-drawer] */
 }
-
-/* Dark: swap the primitive scales (Radix *-dark), plus the two non-scale values. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+/* Browsers with light-dark() get both themes; others keep the light values above. */
+@supports (color: light-dark(black, white)) {
+  :root {
+    color-scheme: light dark;
+    --bg-app: light-dark(var(--zinc-25), var(--black));
+    --bg-content: light-dark(var(--zinc-25), var(--black));
+    --bg-card: light-dark(var(--white), var(--raised-dark));
+    --bg-sidebar: light-dark(var(--zinc-50), var(--black));
+    --bg-subtle: light-dark(
+      color-mix(in srgb, var(--zinc-200) 55%, var(--zinc-100)),
+      color-mix(in srgb, var(--neutral-950) 92%, var(--white))
+    );
+    --bg-hover: light-dark(
+      var(--zinc-100),
+      color-mix(in srgb, var(--white) 4%, transparent)
+    );
+    --bg-active: light-dark(
+      var(--zinc-200),
+      color-mix(in srgb, var(--white) 8%, transparent)
+    );
+    --bg-row-selected: light-dark(
+      var(--white),
+      color-mix(in srgb, var(--sidebar-text-dark) 7%, transparent)
+    );
+    --border: light-dark(
+      var(--zinc-200),
+      color-mix(in srgb, var(--white) 8%, transparent)
+    );
+    --border-strong: light-dark(
+      var(--zinc-300),
+      color-mix(in srgb, var(--white) 11%, transparent)
+    );
+    --text: light-dark(var(--zinc-900), var(--neutral-100));
+    --text-muted: light-dark(
+      color-mix(in oklab, var(--zinc-500) 75%, var(--zinc-600)),
+      var(--neutral-400)
+    );
+    --text-faint: light-dark(var(--zinc-400), var(--neutral-500));
+    --accent: light-dark(var(--primary-light), var(--primary-dark));
+    --accent-text: light-dark(var(--primary-light), var(--blue-400));
+    --attention: light-dark(var(--amber-700), var(--amber-400));
+    --attention-text: light-dark(var(--amber-700), var(--amber-400));
+    --attention-bg: light-dark(
+      color-mix(in srgb, var(--amber-500) 8%, transparent),
+      color-mix(in srgb, var(--amber-500) 16%, transparent)
+    );
+    --danger: light-dark(var(--red-700), var(--red-400));
+    --danger-bg: light-dark(
+      color-mix(in srgb, var(--red-500) 8%, transparent),
+      color-mix(
+        in srgb,
+        color-mix(in srgb, var(--red-500) 90%, var(--white)) 16%,
+        transparent
+      )
+    );
+    --ok: light-dark(var(--emerald-700), var(--emerald-400));
+    --scrim: light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 60%));
+    --shadow-2:
+      0 10px 15px -3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 50%)),
+      0 4px 6px -4px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 40%));
+  }
+  :root[data-theme="dark"] {
     color-scheme: dark;
-    --slate-1: #111113;
-    --slate-2: #18191b;
-    --slate-3: #212225;
-    --slate-4: #272a2d;
-    --slate-5: #2e3135;
-    --slate-6: #363a3f;
-    --slate-7: #43484e;
-    --slate-8: #5a6169;
-    --slate-9: #696e77;
-    --slate-10: #777b84;
-    --slate-11: #b0b4ba;
-    --slate-12: #edeef0;
-    --indigo-1: #11131f;
-    --indigo-2: #141726;
-    --indigo-3: #182449;
-    --indigo-4: #1d2e62;
-    --indigo-5: #253974;
-    --indigo-6: #304384;
-    --indigo-7: #3a4f97;
-    --indigo-8: #435db1;
-    --indigo-9: #3e63dd;
-    --indigo-10: #5472e4;
-    --indigo-11: #9eb1ff;
-    --indigo-12: #d6e1ff;
-    --amber-1: #16120c;
-    --amber-2: #1d180f;
-    --amber-3: #302008;
-    --amber-4: #3f2700;
-    --amber-5: #4d3000;
-    --amber-6: #5c3d05;
-    --amber-7: #714f19;
-    --amber-8: #8f6424;
-    --amber-9: #ffc53d;
-    --amber-10: #ffd60a;
-    --amber-11: #ffca16;
-    --amber-12: #ffe7b3;
-    --red-1: #191111;
-    --red-2: #201314;
-    --red-3: #3b1219;
-    --red-4: #500f1c;
-    --red-5: #611623;
-    --red-6: #72232d;
-    --red-7: #8c333a;
-    --red-8: #b54548;
-    --red-9: #e5484d;
-    --red-10: #ec5d5e;
-    --red-11: #ff9592;
-    --red-12: #ffd1d9;
-    --green-1: #0e1512;
-    --green-2: #121b17;
-    --green-3: #132d21;
-    --green-4: #113b29;
-    --green-5: #174933;
-    --green-6: #20573e;
-    --green-7: #28684a;
-    --green-8: #2f7c57;
-    --green-9: #30a46c;
-    --green-10: #33b074;
-    --green-11: #3dd68c;
-    --green-12: #b1f1cb;
-    --white: #111113; /* "content white" becomes slate-dark-1 */
-    --on-accent: #ffffff;
-    --shadow-color: 0 0% 0%;
   }
 }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --slate-1: #111113;
-  --slate-2: #18191b;
-  --slate-3: #212225;
-  --slate-4: #272a2d;
-  --slate-5: #2e3135;
-  --slate-6: #363a3f;
-  --slate-7: #43484e;
-  --slate-8: #5a6169;
-  --slate-9: #696e77;
-  --slate-10: #777b84;
-  --slate-11: #b0b4ba;
-  --slate-12: #edeef0;
-  --indigo-1: #11131f;
-  --indigo-2: #141726;
-  --indigo-3: #182449;
-  --indigo-4: #1d2e62;
-  --indigo-5: #253974;
-  --indigo-6: #304384;
-  --indigo-7: #3a4f97;
-  --indigo-8: #435db1;
-  --indigo-9: #3e63dd;
-  --indigo-10: #5472e4;
-  --indigo-11: #9eb1ff;
-  --indigo-12: #d6e1ff;
-  --amber-1: #16120c;
-  --amber-2: #1d180f;
-  --amber-3: #302008;
-  --amber-4: #3f2700;
-  --amber-5: #4d3000;
-  --amber-6: #5c3d05;
-  --amber-7: #714f19;
-  --amber-8: #8f6424;
-  --amber-9: #ffc53d;
-  --amber-10: #ffd60a;
-  --amber-11: #ffca16;
-  --amber-12: #ffe7b3;
-  --red-1: #191111;
-  --red-2: #201314;
-  --red-3: #3b1219;
-  --red-4: #500f1c;
-  --red-5: #611623;
-  --red-6: #72232d;
-  --red-7: #8c333a;
-  --red-8: #b54548;
-  --red-9: #e5484d;
-  --red-10: #ec5d5e;
-  --red-11: #ff9592;
-  --red-12: #ffd1d9;
-  --green-1: #0e1512;
-  --green-2: #121b17;
-  --green-3: #132d21;
-  --green-4: #113b29;
-  --green-5: #174933;
-  --green-6: #20573e;
-  --green-7: #28684a;
-  --green-8: #2f7c57;
-  --green-9: #30a46c;
-  --green-10: #33b074;
-  --green-11: #3dd68c;
-  --green-12: #b1f1cb;
-  --white: #111113;
-  --on-accent: #ffffff;
-  --shadow-color: 0 0% 0%;
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
+@media (pointer: fine) {
+  :root {
+    --text-input: 0.875rem; /* 14px with a mouse [text-sm] */
+  }
+}
 @media (min-width: 900px) {
   :root {
     --cmd-lines: 8;

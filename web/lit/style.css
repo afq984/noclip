@@ -237,7 +237,7 @@ kbd {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg-app);
+  background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
 }
 .pane-header {
@@ -1102,14 +1102,14 @@ kbd {
   width: auto;
   margin: var(--space-1) var(--space-3) var(--space-1) 0;
   min-height: var(--target);
-  max-height: calc(var(--answer-max-lines) * var(--leading-prose) + 20px);
-  padding: calc((var(--target) - var(--leading-prose) - 2px) / 2)
+  max-height: calc(var(--answer-max-lines) * var(--leading-input) + 20px);
+  padding: calc((var(--target) - var(--leading-input) - 2px) / 2)
     calc(var(--space-2) + var(--space-0));
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-content);
   font-size: var(--text-input);
-  line-height: var(--leading-prose);
+  line-height: var(--leading-input);
   resize: none;
   field-sizing: content;
   overflow-y: auto;
@@ -1225,13 +1225,13 @@ kbd {
   flex: 1;
   min-width: 0;
   min-height: var(--target);
-  max-height: calc(6 * var(--leading-prose) + 2 * 10px);
-  padding: calc((var(--target) - var(--leading-prose) - 2px) / 2) var(--space-3);
+  max-height: calc(6 * var(--leading-input) + 2 * 10px);
+  padding: calc((var(--target) - var(--leading-input) - 2px) / 2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-content);
   font-size: var(--text-input);
-  line-height: var(--leading-prose);
+  line-height: var(--leading-input);
   resize: none;
   display: block;
   width: 100%;
@@ -1612,35 +1612,35 @@ hub-screen {
   border-radius: var(--radius-md);
   background: var(--bg-content);
 }
+/* Screen has its own zoom scale, strictly increasing and independent of UI and input sizes. */
 .terminal {
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
+  font: 12px / 16px var(--font-mono);
   width: max-content;
   min-width: 100%;
 }
 .terminal--zoom-0 {
-  font-size: var(--text-xs);
+  font-size: 11px;
+  line-height: 16px;
 }
 .terminal--zoom-2 {
-  font-size: var(--text-md);
+  font-size: 13px;
+  line-height: 18px;
 }
 .terminal--zoom-3 {
-  font-size: var(--text-input);
+  font-size: 14px;
+  line-height: 20px;
 }
 .terminal--zoom-4 {
-  font-size: var(--text-lg);
-}
-.terminal--zoom-2,
-.terminal--zoom-3,
-.terminal--zoom-4 {
-  line-height: var(--leading-prose);
+  font-size: 16px;
+  line-height: 22px;
 }
 .terminal--zoom-5 {
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
+  font-size: 18px;
+  line-height: 24px;
 }
 .terminal-line {
   white-space: pre;
-  min-height: var(--leading-sm);
+  min-height: 1lh;
 }
 .screen-controls {
   display: flex;
@@ -2774,7 +2774,7 @@ details > summary.step + .step-body {
   align-items: center;
   gap: var(--space-2);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .chat-conversation-divider::before,
 .chat-conversation-divider::after {
@@ -2886,19 +2886,19 @@ hub-chat-message {
   transform: rotate(180deg);
 }
 .viewer-details b {
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
 }
 .viewer-details small {
-  font-size: 13px;
-  line-height: 16px;
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
 }
 .att-text {
   padding: 0;
   text-align: left;
 }
 .att-text b {
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 .att-text small {
   overflow: hidden;
@@ -2907,17 +2907,17 @@ hub-chat-message {
 .chat-sheet:has(.chat-sheet-head) {
   max-width: 560px;
   padding: 0 16px max(24px, env(safe-area-inset-bottom));
-  border-radius: 10px 10px 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   box-shadow: var(--shadow-2);
 }
 .chat-sheet-head {
   display: flex;
   align-items: center;
-  height: 52px;
-  margin-right: 44px;
-  font-size: 17px;
-  line-height: 24px;
-  font-weight: 600;
+  height: var(--header-h);
+  margin-right: var(--target);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-strong);
 }
 .chat-sheet-head > span {
   min-width: 0;
@@ -2945,10 +2945,10 @@ hub-chat-message {
 .chat-sheet:has(.chat-sheet-head) .sheet-prompts h2 {
   display: flex;
   align-items: center;
-  min-height: 32px;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 600;
+  min-height: var(--row-fine);
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  font-weight: var(--weight-strong);
   color: var(--text-muted);
 }
 .chat-sheet:has(.chat-sheet-head) .prompt-row {
@@ -2961,8 +2961,8 @@ hub-chat-message {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
 }
 .chat-sheet:has(.chat-sheet-head) .prompt-row:hover {
   background: var(--bg-hover);
@@ -2982,8 +2982,8 @@ hub-chat-message {
 }
 @media (min-width: 900px) {
   .chat-sheet:has(.chat-sheet-head) {
-    padding-bottom: 16px;
-    border-radius: 10px;
+    padding-bottom: var(--space-4);
+    border-radius: var(--radius-lg);
   }
 }
 
@@ -3139,14 +3139,14 @@ hub-chat-message {
   display: block;
   width: 100%;
   min-height: var(--target);
-  max-height: calc(var(--answer-max-lines) * var(--leading-prose) + 20px);
+  max-height: calc(var(--answer-max-lines) * var(--leading-input) + 20px);
   margin-top: var(--space-1);
   padding: 9px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-content);
   font-size: var(--text-input);
-  line-height: var(--leading-prose);
+  line-height: var(--leading-input);
   resize: none;
   field-sizing: content;
   overflow-y: auto;

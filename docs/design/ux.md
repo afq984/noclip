@@ -798,7 +798,7 @@ One multiplexed socket per client; compact JSON with permessage-deflate.
 
 | Stream | When | Size |
 |---|---|---|
-| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 150 KB gzip total |
+| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 120,453 B gzip, the gate's cap (`TestColdAppLoadBudget`, [api.md](api.md)); the self-hosted font files, already compressed, have their own cap of 762,423 B |
 | Agents snapshot | on connect | ~150 B per agent |
 | Agent deltas | status or `msg` change, ≤ 1/s per agent | ~60 B |
 | Dialogs | with the snapshot for each blocked agent, and on change | ≤ 3 KB |
@@ -819,7 +819,10 @@ ack return a fresh frame. A "Paused" toggle stops live frames.
 - Prefetch what a tap will want: dialogs of blocked agents ride with the list; the last turn of the
   top 3 *Needs you* agents loads once the list settles. Push payloads carry the dialog (§4.6).
 - Reconnect on `visibilitychange` at once; the mark shows ↻ only after a 1 s grace.
-- System fonts, no web fonts or images in the shell; relative times computed on the client.
+- The shell's one web font is Inter, self-hosted and cached by the service worker with the shell.
+  A one-time download such as the shell and its fonts matters less than the live traffic above
+  (owner, review comment C11), so the fonts have their own budget beside the shell's. No images in
+  the shell; relative times computed on the client.
 - **Slow mode** turns on when median RTT > 800 ms or throughput < 50 KB/s (forceable in the
   connection sheet): images not auto-loaded, screen ≤ 1 frame/3 s, first transcript load 1 turn,
   prefetch off.

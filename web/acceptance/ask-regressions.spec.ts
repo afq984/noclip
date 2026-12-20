@@ -545,6 +545,65 @@ test("an oversized record is a plain system note", async ({ page }) => {
   await expect(page.locator("summary.step, .step.tool-toggle")).toHaveCount(0);
 });
 
+for (const touch of [true, false])
+  test(`Screen zoom steps strictly and Fit picks the largest fitting size, ${touch ? "touch" : "mouse"}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: touch
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+      hasTouch: touch,
+    });
+    const frames = structuredClone(screens) as unknown as Frame[];
+    // Wide enough that some sizes fit and some don't, at both widths.
+    for (const f of frames) f.lines = [[["X".repeat(touch ? 34 : 110), 0]]];
+    await page.route("**/fixtures/screens.json", (r) =>
+      r.fulfill({ json: frames }),
+    );
+    await open(page);
+    await page
+      .getByTestId(touch ? "view-screen" : "view-screen-desktop")
+      .click();
+    const term = page.getByTestId("screen");
+    await expect(term).toBeVisible();
+    const smaller = page.getByRole("button", { name: "Smaller terminal text" });
+    const larger = page.getByRole("button", { name: "Larger terminal text" });
+    const state = () =>
+      term.evaluate((el) => {
+        const p = el.parentElement!,
+          s = getComputedStyle(p);
+        return {
+          size: parseFloat(getComputedStyle(el).fontSize),
+          fits:
+            el.getBoundingClientRect().width <=
+            p.clientWidth -
+              parseFloat(s.paddingLeft) -
+              parseFloat(s.paddingRight) +
+              0.5,
+        };
+      });
+    for (let i = 0; i < 6; i++) await smaller.click();
+    const up = [await state()];
+    for (let i = 0; i < 5; i++) {
+      await larger.click();
+      up.push(await state());
+    }
+    const sizes = up.map((s) => s.size);
+    expect(sizes).toEqual([11, 12, 13, 14, 16, 18]);
+    const down = [sizes.at(-1)!];
+    for (let i = 0; i < 5; i++) {
+      await smaller.click();
+      down.push((await state()).size);
+    }
+    expect(down).toEqual([...sizes].reverse());
+    const fitting = up.filter((s) => s.fits).map((s) => s.size);
+    expect(fitting.length).toBeGreaterThan(0);
+    expect(fitting.length).toBeLessThan(6);
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    expect((await state()).size).toBe(Math.max(...fitting));
+  });
+
 for (const width of [390, 900])
   test(`Screen fits token zoom and preserves inverse video at ${width}`, async ({
     page,
@@ -564,7 +623,8 @@ for (const width of [390, 900])
       .click();
     const term = page.getByTestId("screen");
     await expect(term).toBeVisible();
-    if (width === 390) await expect(term).toHaveCSS("font-size", "13px");
+    // Phones open at --text-sm, 12px on T3 Code's scale.
+    if (width === 390) await expect(term).toHaveCSS("font-size", "12px");
     await page.getByRole("button", { name: "Fit", exact: true }).click();
     const fits = () =>
       term.evaluate((el) => {
@@ -578,7 +638,7 @@ for (const width of [390, 900])
             0.5
         );
       });
-    if ((await term.evaluate((e) => getComputedStyle(e).fontSize)) !== "12px") {
+    if ((await term.evaluate((e) => getComputedStyle(e).fontSize)) !== "11px") {
       expect(await fits()).toBe(true);
       await page.getByRole("button", { name: "Larger terminal text" }).click();
       expect(await fits()).toBe(false);
@@ -586,10 +646,39 @@ for (const width of [390, 900])
     const inverse = page
       .getByTestId("screen-run")
       .filter({ hasText: "inverse" });
-    await expect(inverse).toHaveCSS("background-color", "rgb(237, 242, 254)");
-    await expect(inverse).toHaveCSS("color", "rgb(58, 91, 199)");
+    // Inverse video is the selected background with accent text, whatever the tokens' values.
+    const token = (property: string, value: string) =>
+      page.evaluate(
+        ([property, value]) => {
+          const probe = document.createElement("span");
+          probe.style.setProperty(property!, value!);
+          document.body.append(probe);
+          const computed = getComputedStyle(probe).getPropertyValue(property!);
+          probe.remove();
+          return computed;
+        },
+        [property, value],
+      );
+    await expect(inverse).toHaveCSS(
+      "background-color",
+      await token("background-color", "var(--bg-selected)"),
+    );
+    await expect(inverse).toHaveCSS(
+      "color",
+      await token("color", "var(--accent-text)"),
+    );
+    // And it stands apart: a real fill, and a colour other than ordinary text.
+    const look = await inverse.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { backgroundColor: style.backgroundColor, color: style.color };
+    });
+    expect(look.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(look.backgroundColor).not.toBe(
+      await token("background-color", "var(--bg-content)"),
+    );
+    expect(look.color).not.toBe(await token("color", "var(--text)"));
     await expect(inverse).toHaveCSS("font-weight", "600");
     await expect(
       page.getByTestId("screen-run").filter({ hasText: "custom" }),
-    ).toHaveCSS("color", "rgb(28, 32, 36)");
+    ).toHaveCSS("color", await token("color", "var(--text)"));
   });

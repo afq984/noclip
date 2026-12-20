@@ -2,63 +2,43 @@
 
 **Direction**
 
-1. **One type scale.** Six sizes from 12 to 22 px, nothing below 12. Seven spacing steps on a 4 px
-   grid. Four radii.
+1. **One type scale.** T3 Code's sizes from 11 to 18 px. Seven spacing steps on a 4 px
+   grid. Five radii.
 2. **Less chrome.** The phone conversation spends 13 % of its height on chrome. At 390 × 844, a waiting
    prompt leaves 373 px of transcript and 655 px once collapsed.
-3. **Neutral surfaces.** Radix slate with one indigo accent. Amber appears only where an agent needs
-   you, red only for harm.
+3. **Neutral surfaces.** T3 Code's zinc surfaces with one blue accent. Amber appears only where an
+   agent needs you, red only for harm.
 4. **The dialog is a form.** Choose an option, then press Send. Nothing is pre-selected. A typed
    answer is just another option.
 5. **Same components everywhere.** The phone shows one pane, the desktop list plus conversation.
    Screen replaces the transcript at every width.
 
-## Tokens (`mockups/tokens.css`)
+## Tokens
 
-**Type.** System fonts, sized in rem.
+The Lit app's tokens ([web/lit/tokens.css](../../../web/lit/tokens.css)) take T3 Code's design
+tokens and measurements as their base (`docs/decisions.md`, Look and feel), re-implemented in
+noclip's own CSS. T3 Code builds on Tailwind CSS v4's palette, type scale and 4 px spacing.
 
-| Token | px / line height | Use |
-|---|---|---|
-| `--text-xs` | 12/16 | keycaps, counters, chips |
-| `--text-sm` | 13/20 (16 in tight meta) | meta, tool rows, code, notices |
-| `--text-md` | 15/24 prose, 15/20 labels | transcript, names, buttons, options |
-| `--text-input` | 16/24 | every field (iOS zooms below 16) |
-| `--text-lg` | 17/24 | conversation title |
-| `--text-xl` | 22/28 | page title |
+- **Colour:** T3 Code's zinc light theme and true-black dark theme. The canvas is zinc-25 (black),
+  the sidebar zinc-50 (raised neutral-950), cards and the composer white (raised neutral-950), and
+  the user's messages sit on a zinc-200/100 mix. One blue primary marks Send, links and focus.
+  Amber still appears only where an agent needs you, red only for harm.
+- **Dark mode:** each semantic colour holds both values in `light-dark()`. It follows the system
+  unless `data-theme` is set on the root.
+- **Type:** T3 Code's stacks, led by Inter (Inter Variable), self-hosted in the app's assets and
+  cached by the service worker with the shell, so it works offline and needs no CDN. A one-time
+  download such as the shell and its fonts matters less than the hub's live traffic (owner, review
+  comment C11, 2026-12-18); the fonts have their own budget (ux.md §8.1). Inter matches T3 Code, but
+  the font is noclip's choice. Text is 14 px for
+  prose and labels and 12 px for meta, and 16 px in fields on touch screens, since iOS zooms below
+  16 px.
+- **Radius:** T3 Code's 0.5 rem base: 4, 6 and 8 px for controls, 12 px for cards and 16 px for the
+  composer and user messages.
+- **Measurements:** a 52 px header, a 256 px sidebar, a 736 px conversation column, 32 px rows with a
+  mouse and 44 px targets on touch.
 
-- Weights are 400, 500 and 600.
-- Prose is capped at `--measure: 68ch`, which is 80 characters per line at 1440 px. The
-  conversation column is wider: `--measure-conversation: 768px`.
-
-**Space** (`--space-0…6`): 2, 4, 8, 12, 16, 24, 32.
-
-**Radius:** `xs` 4 (inline code, keycaps), `sm` 6 (code panels), `md` 10 (buttons, fields, blocks,
-options), `full` (pills).
-
-**Size:** `--target` 44 (minimum target), `--target-lg` 48 (Ask options), `--row-fine` 32 (tool rows
-under `pointer: fine`), `--header-h` 52, `--list-w` 320 (desktop list column), `--answer-max-lines`
-4 (typed answer).
-
-**Colour.** The primitives are Radix Colors 3.0.0 (MIT): slate, indigo, amber, red and green, 12 steps
-each. Semantic tokens point at steps only:
-
-| Semantic | Step | Use |
-|---|---|---|
-| `--bg-app` / `--bg-content` / `--bg-subtle` | slate-2 / white / slate-3 | page and dock / transcript and cards / prompts and code |
-| `--bg-hover` / `--bg-active` / `--bg-selected` | slate-4 / 5 / indigo-3 | |
-| `--border-subtle` / `--border` / `--border-strong` | slate-4 / 6 / 8 | |
-| `--text` / `--text-muted` / `--text-faint` | slate-12 / 11 / 9 | faint is for disabled text only (3.3:1) |
-| `--accent` / `--accent-text` / `--accent-border` | indigo-9 / 11 / 8 | Send, links, the chosen outline |
-| `--attention` / `--attention-text` / `-bg` / `-border` | amber-11 / **12** / 2 / 7 | needs you; amber-11 text fails 4.5:1 |
-| `--danger` / `-bg` / `-border` | red-11 / 3 / 7 | exit ≠ 0, refused, error |
-| `--diff-add-bg` / `-sign` / `-text` | green-3 / 11 / 12 | |
-| `--diff-del-bg` / `-sign` / `-text` | red-3 / 11 / 12 | |
-| `--focus-ring` | indigo-9 | 2 px ring at a 2 px offset |
-
-**Dark mode.** The dark block swaps the five scales for Radix's `*-dark` twins and sets `--white` to
-slate-dark-1. No semantic token changes, so a component that uses only semantic tokens is dark-safe.
-It applies under `prefers-color-scheme: dark` unless `data-theme="light"`, and always under
-`data-theme="dark"`.
+The mockups ([tokens.css](mockups/tokens.css)) keep the earlier Radix-based tokens; they predate
+this base.
 
 ## Layouts
 
@@ -74,8 +54,8 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - **Dock:** the Ask card (Transcript or Screen view) *or* the key pad (Screen view only), then the
   one-row composer, which is always there. The Ask card collapses to a 44 px bar (see Ask card).
 - **Screen** replaces the transcript; inverse video uses selected background, accent text and weight 600.
-  Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest type token that fits the
-  widest line, or 12 px with sideways scroll; desktop opens at Fit and phones at 13 px. A footer holds "rev · age", −, +, Fit, refresh and **Keys**
+  Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest of Screen's own six sizes
+  (11, 12, 13, 14, 16 and 18 px) that fits the widest line, or 11 px with sideways scroll; desktop opens at Fit and phones at 12 px. A footer holds "rev · age", −, +, Fit, refresh and **Keys**
   (all 44 px). Keys opens the key pad in the dock; leaving Screen closes it.
 - **Settings** is a page reached from Agents.
 - **Connection** is a word on the Agents header. A standing condition floats as a 44 px strip under
@@ -83,10 +63,10 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 
 **Desktop (≥ 900 px).**
 
-- Two columns: list (320 px) and conversation.
+- Two columns: list (256 px) and conversation.
 - The header has a **Transcript | Screen** segmented control. Screen replaces the transcript in the
   conversation pane at every width, as on the phone (`desktop.html`); there is no third column.
-- Transcript, Ask card and composer share one centred `--measure-conversation` (768 px) column, so
+- Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the
   conversation column.
@@ -199,7 +179,7 @@ Keycaps and ↵ hints appear only under `pointer: fine`.
 - **Targets:** 44 px or more on touch (options 48, the typed row 54). Under `pointer: fine` only
   tool rows and the segmented control drop to 32 px, above WCAG 2.2's 24. Measured: 0 targets under
   44 px on every phone screen, keyboard-up included.
-- **Focus:** `:focus-visible` draws a 2 px indigo-9 ring at a 2 px offset; fields use an inset ring.
+- **Focus:** `:focus-visible` draws a 2 px primary ring at a 2 px offset; fields use an inset ring.
 - **Contrast:** nothing below 4.5:1; the lowest run is 4.6:1, the terminal frame.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;
   the Ask card is a `group` named by its question, holding a `radiogroup`; strips are

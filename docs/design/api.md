@@ -877,12 +877,15 @@ uncompressed JSON and the actual server data frames after permessage-deflate, in
 headers. The cold shell measures each first-paint resource body once, including the registered
 worker. The hub negotiates precompressed gzip and Brotli assets from the production build.
 The cold-shell cap applies to the served gzip bodies. The test also checks identity responses
-against the original files. Production startup does not fetch the mock JSON fixtures, and the
-shell uses system fonts.
+against the original files. Production startup does not fetch the mock JSON fixtures. The shell's
+self-hosted Inter font files are already compressed WOFF2. They are checked as served unchanged with
+`font/woff2` and counted against their own cap rather than the gzip one, since a one-time download
+matters less than live traffic (owner, review comment C11).
 
 | Load | Raw bytes | Compressed bytes | Cap bytes | Gate test |
 |---|---:|---:|---:|---|
 | Cold Lit shell | 346,012 | 100,378 gzip, 91,968 Brotli | 120,453 gzip | `TestColdAppLoadBudget` |
+| Cold Lit shell fonts (Inter 4.1, two variable WOFF2 files) | 740,216 | already compressed | 762,423 | `TestColdAppLoadBudget` |
 | Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
 | Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |
 | First Chat page of 500 messages with attachments | 30,583 | 3,717 | 4,460 | `TestChatHistoryLoadBudget` |

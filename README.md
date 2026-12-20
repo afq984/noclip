@@ -158,4 +158,5 @@ See [docs/build.md](docs/build.md) for build targets, pins, caches, and Chromium
 
 - **noclip** is licensed under the MIT License; see [LICENSE](LICENSE).
 - **[collie](https://github.com/AltanS/collie)** (MIT, Copyright (c) 2026 Altan Sarisin): Markdown parser (`web/lit/markdown.ts`), screen and transcript fixtures (`testdata/collie/`, `internal/transcript/testdata/collie/`), and design ideas (Ask protocol, composer/outbox, and UX patterns).
-- **[Radix Colors](https://github.com/radix-ui/colors)** 3.0.0 (MIT, Copyright (c) 2021-2022 Modulz): light and dark UI color scales (`web/lit/tokens.css`).
+- **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT, Copyright (c) 2026 T3 Tools Inc.): design tokens and measurements, re-implemented in `web/lit/tokens.css` and `web/lit/style.css`. Its license ships as `web/lit/public/T3CODE-LICENSE`. The palette steps are those of [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) v4 (MIT, Copyright (c) Tailwind Labs, Inc.), which T3 Code builds on; its license ships as `web/lit/public/TAILWIND-LICENSE`.
+- **[Inter](https://github.com/rsms/inter)** 4.1 (SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project Authors): the UI font, self-hosted as `web/lit/fonts/InterVariable*.woff2`. Its license ships as `web/lit/public/INTER-LICENSE`.
