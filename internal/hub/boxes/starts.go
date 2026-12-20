@@ -1,0 +1,216 @@
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+// Source comes from the authenticated requester. Keep only references here,
+// never the command, environment, prompt or login contents.
+type startIntent struct {
+	Source, Key, Kind string
+	Agent, Harness    string
+	Session, TaskRef  string
+}
+
+func (i startIntent) valid() bool {
+	if i.Source == "" || i.Key == "" || i.Kind == "" {
+		return false
+	}
+	if i.Kind == "agent" {
+		return i.Agent != "" && i.Harness != ""
+	}
+	return i.Agent == "" && i.Session == "" && (i.Kind != "login" || i.Harness != "")
+}
+
+type startKey struct {
+	Box, Job string
+	client.Pending
+}
+
+type start struct {
+	startKey
+	startIntent
+	Revision int64
+	Outcome  string // empty only for an unsaved proposal
+	Process  int
+}
+
+const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,coalesce(agent,''),harness,
+	coalesce(session,''),coalesce(task_ref,''),revision,outcome,coalesce(process,0) FROM box_starts`
+
+func scanStart(row *sql.Row) (start, error) {
+	var s start
+	err := row.Scan(&s.Box, &s.Job, &s.Instance, &s.ID, &s.Source, &s.Key, &s.Kind, &s.Agent,
+		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process)
+	return s, err
+}
+
+const runningInstance = `box=?1 AND instance=?2 AND retired_at IS NULL AND EXISTS
+	(SELECT 1 FROM boxes WHERE id=?1 AND phase='running' AND launch_revision=box_instances.revision)`
+
+// planStart returns the original operation on retry, even across replacement.
+// Only a new proposal goes to Start. Its ID is spent only when saveStart commits.
+func (r records) planStart(ctx context.Context, b box, intent startIntent) (start, error) {
+	if !intent.valid() {
+		return start{}, errors.New("invalid box start")
+	}
+	s, err := scanStart(r.db.DB.QueryRowContext(ctx, selectStart+`
+		WHERE box=? AND source=? AND request_key=?`, b.ID, intent.Source, intent.Key))
+	if err == nil && s.startIntent != intent {
+		return start{}, errors.New("box start request changed")
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return s, err
+	}
+	var last, revision int64
+	err = r.db.DB.QueryRowContext(ctx, `SELECT last_start_id,revision FROM box_instances WHERE `+runningInstance+`
+		AND NOT EXISTS (SELECT 1 FROM box_starts WHERE box=?1 AND instance=?2 AND outcome='pending')`,
+		b.ID, b.Instance).Scan(&last, &revision)
+	if err != nil {
+		return start{}, err
+	}
+	if last == math.MaxInt64 {
+		return start{}, errors.New("box start IDs exhausted")
+	}
+	return start{
+		startKey:    startKey{b.ID, hub.ID("j-", 16), client.Pending{Instance: b.Instance, ID: uint64(last + 1)}},
+		startIntent: intent, Revision: revision,
+	}, nil
+}
+
+func (r records) pendingStart(ctx context.Context, b box) (start, error) {
+	return scanStart(r.db.DB.QueryRowContext(ctx, selectStart+`
+		WHERE box=?1 AND instance=?2 AND outcome='pending' AND EXISTS
+		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)`, b.ID, b.Instance))
+}
+
+// A stale or ignored write must abort the whole transaction.
+func changeOne(ctx context.Context, c *sql.Conn, query string, args ...any) error {
+	result, err := c.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return errStale
+	}
+	return err
+}
+
+// Called in the client's save callback. Recheck both the handshake and the
+// allocation under the write lock. The pending index covers helpers too.
+func (r records) saveStart(ctx context.Context, s start, p client.Pending) error {
+	if s.Outcome != "" || s.Job == "" || !s.startIntent.valid() || p != s.Pending || p.ID == 0 || p.ID > math.MaxInt64 {
+		return errStale
+	}
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := changeOne(ctx, c, `UPDATE box_instances SET last_start_id=?3 WHERE `+runningInstance+`
+			AND last_start_id=?3-1 AND revision=?4`, s.Box, s.Instance, s.ID, s.Revision); err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, `INSERT INTO box_starts
+			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref)
+			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''))`,
+			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef); err != nil {
+			return err
+		}
+		if s.Kind != "agent" {
+			return nil
+		}
+		// Derive the reservation from the saved job. Only an ended driver
+		// can be replaced, even when the new job wants a different session.
+		return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,session,disposition)
+			SELECT box,agent,job,harness,session,'starting' FROM box_starts WHERE box=? AND job=?
+			ON CONFLICT(box,agent) DO UPDATE SET job=excluded.job,harness=excluded.harness,
+			session=excluded.session,turn=NULL,disposition='starting' WHERE box_drivers.disposition='ended'`,
+			s.Box, s.Job)
+	})
+}
+
+// Only a definitive start or query result settles the slot. An unknown
+// outcome still reserves the agent and any known session.
+func (r records) settleStart(ctx context.Context, k startKey, outcome string, process int) error {
+	var disposition string
+	switch outcome {
+	case "started":
+		disposition = "live"
+	case "notStarted":
+		disposition = "ended"
+	case "unknown":
+		disposition = "unknown"
+	default:
+		return errStale
+	}
+	if process < 0 || (process > 0) != (outcome == "started") {
+		return errStale
+	}
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		var agent, harness string
+		err := c.QueryRowContext(ctx, `UPDATE box_starts SET outcome=?5,process=nullif(?6,0)
+			WHERE box=?1 AND instance=?2 AND start_id=?3 AND job=?4 AND outcome='pending'
+			AND EXISTS (SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)
+			RETURNING coalesce(agent,''),harness`, k.Box, k.Instance, k.ID, k.Job, outcome, process).Scan(&agent, &harness)
+		if err != nil {
+			return err
+		}
+		if process != 0 {
+			if err := changeOne(ctx, c, `INSERT INTO box_processes(box,instance,process) VALUES(?,?,?)`,
+				k.Box, k.Instance, process); err != nil {
+				return err
+			}
+		}
+		if agent == "" {
+			return nil
+		}
+		return changeOne(ctx, c, `UPDATE box_drivers SET disposition=?
+			WHERE box=? AND agent=? AND job=? AND harness=? AND disposition='starting'`,
+			disposition, k.Box, agent, k.Job, harness)
+	})
+}
+
+type driver struct {
+	startKey
+	Agent, Harness, Session, Turn, Disposition string
+	Process                                    int
+}
+
+// The current driver can still hold a session after instance retirement.
+func (r records) loadDriver(ctx context.Context, boxID, agent string) (driver, error) {
+	var d driver
+	err := r.db.DB.QueryRowContext(ctx, `SELECT d.box,d.job,s.instance,s.start_id,d.agent,d.harness,
+		coalesce(d.session,''),coalesce(d.turn,''),d.disposition,coalesce(s.process,0)
+		FROM box_drivers d JOIN box_starts s USING(box,job,agent,harness)
+		WHERE d.box=? AND d.agent=?`, boxID, agent).Scan(&d.Box, &d.Job, &d.Instance, &d.ID, &d.Agent,
+		&d.Harness, &d.Session, &d.Turn, &d.Disposition, &d.Process)
+	return d, err
+}
+
+// Learn a new session in the same transaction as the observation that
+// identifies it. Replays may confirm the binding but cannot redirect it.
+func claimSession(ctx context.Context, c *sql.Conn, k startKey, session string) error {
+	if session == "" {
+		return errStale
+	}
+	return changeOne(ctx, c, `UPDATE box_drivers SET session=?5 WHERE box=?1 AND job=?4
+		AND disposition='live' AND (session IS NULL OR session=?5) AND EXISTS
+		(SELECT 1 FROM box_starts s JOIN box_instances i USING(box,instance)
+		 WHERE s.box=?1 AND s.instance=?2 AND s.start_id=?3 AND s.job=?4 AND i.retired_at IS NULL)`,
+		k.Box, k.Instance, k.ID, k.Job, session)
+}
+
+// Release after draining a confirmed exit, or after establishing that an
+// uncertain driver belonged to a retired instance. A lost socket is no proof.
+func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
+	return changeOne(ctx, c, `UPDATE box_drivers SET disposition='ended' WHERE box=?1 AND job=?4
+		AND disposition IN ('live','unknown') AND EXISTS
+		(SELECT 1 FROM box_starts s JOIN box_instances i USING(box,instance)
+		 LEFT JOIN box_processes p USING(box,instance,process)
+		 WHERE s.box=?1 AND s.instance=?2 AND s.start_id=?3 AND s.job=?4
+		 AND (i.retired_at IS NOT NULL OR p.exit_code IS NOT NULL))`, k.Box, k.Instance, k.ID, k.Job)
+}

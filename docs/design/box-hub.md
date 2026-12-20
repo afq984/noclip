@@ -34,6 +34,10 @@ with their box.
   Save the instance, job and increasing start ID before sending. Serialise writes per
   child and save each request and input ID first. Keep login bytes out of hub records.
   Commit each outcome before advancing its sequence.
+- **One driver per session.** A repeated start request from the same source returns
+  its saved job. Reject changed intent under that key. Reserve a known session within
+  its box and harness as soon as the start is saved or the session becomes known.
+  Keep the claim through uncertainty until the hub confirms the driver ended or never ran.
 - **Query, never resend.** Resolve a lost reply by its saved ID. A completed pipe write
   establishes that bytes were sent. Only a harness acknowledgement establishes delivery,
   and only a turn result establishes completion.

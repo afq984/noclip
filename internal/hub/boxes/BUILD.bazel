@@ -2,10 +2,14 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "boxes",
-    srcs = ["records.go"],
+    srcs = [
+        "records.go",
+        "starts.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/box/client",
         "//internal/box/launch",
         "//internal/hub",
         "//internal/hub/store",
@@ -14,7 +18,10 @@ go_library(
 
 go_test(
     name = "boxes_test",
-    srcs = ["records_test.go"],
+    srcs = [
+        "records_test.go",
+        "starts_test.go",
+    ],
     embed = [":boxes"],
     deps = [
         "//internal/box/launch",
