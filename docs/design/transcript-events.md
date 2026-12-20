@@ -237,8 +237,10 @@ Checked in table order; the first match wins. "Collie" marks behaviour that coll
 | 12 | Any type listed in §1.4 | none |
 | 13 | Any other type | `unknown{"claude:"+type}` |
 
-¹ The operator's when `origin.kind == "human"`, or when there is no `origin` and `humanTurn ==
-true`; and `commandMode` is absent or `"prompt"` (`claude.ts:538-549`). Collie de-duplicates by
+¹ The operator's when `origin.kind == "human"`, or when there is no `origin` and either `humanTurn ==
+true` or a well-formed `source_uuid` (a prompt queued through stream-json); and `commandMode` is absent or
+`"prompt"` (`claude.ts:538-549`). A `prompt` that is a list of blocks maps as row 10, and row 5 reads only a string;
+only a row without `prompt` falls back to `content`, then `text`, and a `prompt` of another type shows nothing. Collie de-duplicates by
 `delivery_id` (`claude.ts:851-860`); re-reading a row gives the same id, so we don't need to.
 
 A Claude `user` row can emit a prompt only if `origin.kind` is `"human"` or the `origin`

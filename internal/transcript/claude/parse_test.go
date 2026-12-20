@@ -1,10 +1,15 @@
 package claude
 
 import (
+	"encoding/json"
 	"flag"
+	"fmt"
 	t "github.com/afq984/noclip/internal/transcript"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var _ = flag.Bool("update", false, "reserved for golden regeneration")
@@ -157,5 +162,99 @@ func TestChannelNoticeRows(tst *testing.T) {
 		if got := parse(tst, row, false); len(got) != 0 {
 			tst.Fatal(got)
 		}
+	}
+}
+
+// The prompts a user message stands for, for matching a box's live echoes:
+// a queued prompt's source, a merged row's earlier sends and then its own ID.
+func TestPromptSends(tst *testing.T) {
+	const a, b, c = "11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555"
+	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}}`
+	queued := func(fields string) string {
+		return `{"type":"attachment","uuid":"` + c + `","attachment":{"type":"queued_command",` + fields + `,"timestamp":"2026-12-20T15:10:41.253Z"}}`
+	}
+	var many []string
+	for i := range 1799 {
+		many = append(many, fmt.Sprintf("%08x-2222-4333-8444-555555555555", i))
+	}
+	manyJSON, _ := json.Marshal(append(slices.Clone(many), "not-an-id", ""))
+	for _, tc := range []struct {
+		name, row, text string
+		images          int
+		sends           []string
+	}{
+		// As stream-json writes a prompt queued mid-turn: blocks, a source ID, no origin.
+		{"queued text", queued(`"prompt":[{"type":"text","text":"second prompt"}],"source_uuid":"` + a + `","commandMode":"prompt","rowSource":"local"`), "second prompt", 0, []string{a}},
+		{"queued image", queued(`"prompt":[{"type":"text","text":"look"},` + image + `],"source_uuid":"` + a + `","commandMode":"prompt"`), "look", 1, []string{a}},
+		{"queued image only", queued(`"prompt":[` + image + `],"source_uuid":"` + a + `"`), "", 1, []string{a}},
+		// Blocks keep their boundaries: two halves of a tag aren't a notification.
+		{"queued split tag", queued(`"prompt":[{"type":"text","text":"<task-"},{"type":"text","text":"notification> is this correct?"},` + image + `],"source_uuid":"` + a + `"`), "<task-\nnotification> is this correct?", 1, []string{a}},
+		{"queued human string", queued(`"prompt":"typed","origin":{"kind":"human"},"source_uuid":"` + a + `"`), "typed", 0, []string{a}},
+		{"queued human without ID", queued(`"prompt":"typed","origin":{"kind":"human"}`), "typed", 0, nil},
+		{"queued without ID", queued(`"prompt":[{"type":"text","text":"x"}],"commandMode":"prompt"`), "", 0, nil},
+		{"queued damaged ID", queued(`"prompt":[{"type":"text","text":"x"}],"source_uuid":"` + a + `x"`), "", 0, nil},
+		{"queued from an agent", queued(`"prompt":[{"type":"text","text":"x"}],"source_uuid":"` + a + `","origin":{"kind":"agent"}`), "", 0, nil},
+		{"queued shell", queued(`"prompt":[{"type":"text","text":"x"}],"source_uuid":"` + a + `","commandMode":"shell"`), "", 0, nil},
+		// The mode must be absent or exactly "prompt".
+		{"queued mode false", queued(`"prompt":"x","source_uuid":"` + a + `","commandMode":false`), "", 0, nil},
+		{"queued mode null", queued(`"prompt":"x","source_uuid":"` + a + `","commandMode":null`), "", 0, nil},
+		{"queued mode empty", queued(`"prompt":"x","source_uuid":"` + a + `","commandMode":""`), "", 0, nil},
+		{"queued string", queued(`"prompt":"x","source_uuid":"` + a + `"`), "x", 0, []string{a}},
+		// An empty or damaged prompt is never read from the older fields.
+		{"queued empty list", queued(`"prompt":[],"content":"older","source_uuid":"` + a + `"`), "", 0, nil},
+		{"queued empty list, text", queued(`"prompt":[],"text":"<task-notification><summary>s</summary></task-notification>","source_uuid":"` + a + `"`), "", 0, nil},
+		{"queued null", queued(`"prompt":null,"content":"older","source_uuid":"` + a + `"`), "", 0, nil},
+		{"queued number", queued(`"prompt":5,"content":"older","source_uuid":"` + a + `"`), "", 0, nil},
+		{"queued object", queued(`"prompt":{},"text":"older","source_uuid":"` + a + `"`), "", 0, nil},
+		// Without a prompt, the older fields: content, then text.
+		{"queued content", queued(`"content":"older","source_uuid":"` + a + `"`), "older", 0, []string{a}},
+		{"queued text field", queued(`"content":"","text":"oldest","source_uuid":"` + a + `"`), "oldest", 0, []string{a}},
+		// Prompts that started together are one row: the earlier sends, then its own ID.
+		{"merged", `{"type":"user","uuid":"` + c + `","mergedSendUuids":["` + a + `","` + b + `"],"message":{"role":"user","content":[{"type":"text","text":"B\n"},` + image + `,{"type":"text","text":"C"}]}}`, "B\n\nC", 1, []string{a, b, c}},
+		{"merged many", `{"type":"user","uuid":"` + c + `","mergedSendUuids":` + string(manyJSON) + `,"message":{"content":[{"type":"text","text":"many"}]}}`, "many", 0, append(slices.Clone(many), c)},
+		{"plain", `{"type":"user","uuid":"` + c + `","message":{"content":[{"type":"text","text":"one"}]}}`, "one", 0, []string{c}},
+		{"plain string", `{"type":"user","uuid":"` + c + `","message":{"content":"one"}}`, "one", 0, []string{c}},
+		{"no ID", `{"type":"user","message":{"content":"one"}}`, "one", 0, nil},
+		// An ID given twice counts once, at its last place: the row's own ID stays last.
+		{"own ID as alias", `{"type":"user","uuid":"` + c + `","mergedSendUuids":["` + c + `","` + c + `"],"message":{"content":"one"}}`, "one", 0, []string{c}},
+		{"repeated alias", `{"type":"user","uuid":"` + c + `","mergedSendUuids":["` + a + `","` + b + `","` + a + `"],"message":{"content":"one"}}`, "one", 0, []string{b, a, c}},
+		{"damaged ID", `{"type":"user","uuid":"` + c + `x","mergedSendUuids":[7,"` + a + `"],"message":{"content":"one"}}`, "one", 0, []string{a}},
+	} {
+		events := parse(tst, tc.row, false)
+		if tc.text == "" && tc.images == 0 {
+			if len(events) != 0 {
+				tst.Errorf("%s: %+v", tc.name, events)
+			}
+			continue
+		}
+		if len(events) != 1 || events[0].User == nil {
+			tst.Errorf("%s: %+v", tc.name, events)
+			continue
+		}
+		u := events[0].User
+		if u.Source != "prompt" || u.Text != tc.text || len(u.Images) != tc.images || !slices.Equal(u.Sends, tc.sends) {
+			tst.Errorf("%s: %q %d images, sends %d %q…", tc.name, u.Text, len(u.Images), len(u.Sends), u.Sends[:min(2, len(u.Sends))])
+		}
+		if strings.HasPrefix(tc.name, "queued") && events[0].TS.Format(time.RFC3339Nano) != "2026-12-20T15:10:41.253Z" {
+			tst.Errorf("%s: stamped %v", tc.name, events[0].TS)
+		}
+	}
+	// A long queued prompt is mapped in one pass over its blocks.
+	blocks := slices.Repeat([]string{`{"type":"text","text":"` + strings.Repeat("x", 64) + `"}`}, 2048)
+	row, err := t.Decode([]byte(queued(`"prompt":[` + strings.Join(blocks, ",") + `],"source_uuid":"` + a + `"`)))
+	if err != nil {
+		tst.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	events := Parse(row, t.Context{})
+	runtime.ReadMemStats(&after)
+	if len(events) != 1 || len(events[0].User.Text) != 2048*65-1 || after.TotalAlloc-before.TotalAlloc > 4<<20 {
+		tst.Errorf("2,048 blocks: %d events, %d bytes allocated", len(events), after.TotalAlloc-before.TotalAlloc)
+	}
+	// A tool result row stands for no prompt.
+	events = parse(tst, `{"type":"user","uuid":"`+c+`","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"A"}]}}`, false)
+	if len(events) != 1 || events[0].Result == nil {
+		tst.Errorf("tool result: %+v", events)
 	}
 }

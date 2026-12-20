@@ -45,6 +45,10 @@ type UserMsg struct {
 	Clip
 	Source string  `json:"source"`
 	Images []Image `json:"images,omitempty"`
+	// Sends are the IDs of the prompts this message stands for, in the order
+	// they were sent, for matching a box's live echoes in the hub. Not sent to
+	// clients.
+	Sends []string `json:"-"`
 }
 type Text struct{ Clip }
 type Thinking struct {

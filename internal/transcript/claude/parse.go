@@ -6,15 +6,37 @@ package claude
 import (
 	t "github.com/afq984/noclip/internal/transcript"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
-const Version = "claude7"
+const Version = "claude8"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
 var pasteOpen = regexp.MustCompile(`(?m)(^|\n)<pasted_content id="([0-9a-f]+)">\n?`)
+var promptID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// stamp records which prompts a row's user messages stand for: each well-formed
+// ID, in order. A merged row names the earlier sends; the row's own ID is the
+// last. An ID given twice counts once, at its last place.
+func stamp(events []t.Event, ids ...*t.Value) {
+	var sends []string
+	seen := map[string]bool{}
+	for i := len(ids) - 1; i >= 0; i-- {
+		if id := ids[i].String(); promptID.MatchString(id) && !seen[id] {
+			seen[id] = true
+			sends = append(sends, id)
+		}
+	}
+	slices.Reverse(sends)
+	for i := range events {
+		if events[i].User != nil && len(sends) > 0 {
+			events[i].User.Sends = sends
+		}
+	}
+}
 
 func UnwrapPastes(s string) string { return unwrapPastes(s, false) }
 func unwrapPastes(s string, exact bool) string {
@@ -144,25 +166,36 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		if a.Get("type").String() != "queued_command" {
 			break
 		}
-		text := a.Get("prompt").String()
-		if text == "" {
-			text = a.Get("content").String()
-		}
-		if text == "" {
-			text = a.Get("text").String()
+		// A prompt queued mid-turn through stream-json is a list of blocks,
+		// mapped as a user row's are. Older rows hold a string, or no prompt
+		// and the text in content or text. A prompt of another type is
+		// damaged: its text is empty, so it shows nothing.
+		prompt := a.Get("prompt")
+		blocks, text := prompt != nil && prompt.IsArray, prompt.String()
+		if prompt == nil {
+			if text = a.Get("content").String(); text == "" {
+				text = a.Get("text").String()
+			}
 		}
 		if envelope(text, "task-notification") {
 			out = userText(text, source, ctx.PromptHash)
 			break
 		}
-		mode := a.Get("commandMode").String()
-		human := a.Get("origin", "kind").String() == "human" || (!a.Has("origin") && a.Get("humanTurn").Bool())
-		if human && (mode == "" || mode == "prompt") {
-			out = userText(text, "prompt", ctx.PromptHash)
+		mode := !a.Has("commandMode") || a.Get("commandMode").String() == "prompt"
+		// The host's own prompts carry their ID, and no origin, as stream-json writes them.
+		sent := promptID.MatchString(a.Get("source_uuid").String())
+		human := a.Get("origin", "kind").String() == "human" || (!a.Has("origin") && (a.Get("humanTurn").Bool() || sent))
+		if human && mode {
+			if blocks {
+				out = userBlocks(v, prompt.List(), "prompt", ctx)
+			} else {
+				out = userText(text, "prompt", ctx.PromptHash)
+			}
 			ts, _ := time.Parse(time.RFC3339Nano, a.Get("timestamp").String())
 			for i := range out {
 				out[i].TS = ts
 			}
+			stamp(out, a.Get("source_uuid"))
 		}
 	case "system":
 		switch v.Get("subtype").String() {
@@ -185,43 +218,10 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		}
 		if _, ok := scalarString(content); ok {
 			out = userText(content.String(), source, ctx.PromptHash)
-			break
+		} else {
+			out = userBlocks(v, content.List(), source, ctx)
 		}
-		// Consecutive text and image blocks share a user; tool results end the group.
-		var pending *t.UserMsg
-		var texts []string
-		flush := func() {
-			if pending != nil {
-				pending.Text = unwrapPastes(t.StripANSI(strings.Join(texts, "\n")), ctx.PromptHash)
-				if notice := t.Doorbell(pending.Text); notice != nil && len(pending.Images) == 0 {
-					out = append(out, t.Event{Kind: "notice", Notice: notice})
-				} else {
-					out = append(out, t.Event{Kind: "user", User: pending})
-				}
-				pending = nil
-				texts = nil
-			}
-		}
-		for _, b := range content.List() {
-			switch b.Get("type").String() {
-			case "text":
-				if pending == nil {
-					pending = &t.UserMsg{Source: source}
-				}
-				texts = append(texts, b.Get("text").String())
-			case "image":
-				if pending == nil {
-					pending = &t.UserMsg{Source: source}
-				}
-				pending.Images = append(pending.Images, t.ImageBlock(b))
-			case "tool_result":
-				flush()
-				out = append(out, result(v, b))
-			default:
-				flush()
-			}
-		}
-		flush()
+		stamp(out, append(v.Get("mergedSendUuids").List(), v.Get("uuid"))...)
 	case "assistant":
 		for _, b := range content.List() {
 			switch b.Get("type").String() {
@@ -242,6 +242,47 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		}
 	}
 	return t.Stamp(out, v, ctx.Off)
+}
+
+// userBlocks maps a row's content blocks: consecutive text and image blocks
+// share a user message, and tool results end the group.
+func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) []t.Event {
+	var out []t.Event
+	var pending *t.UserMsg
+	var texts []string
+	flush := func() {
+		if pending != nil {
+			pending.Text = unwrapPastes(t.StripANSI(strings.Join(texts, "\n")), ctx.PromptHash)
+			if notice := t.Doorbell(pending.Text); notice != nil && len(pending.Images) == 0 {
+				out = append(out, t.Event{Kind: "notice", Notice: notice})
+			} else {
+				out = append(out, t.Event{Kind: "user", User: pending})
+			}
+			pending = nil
+			texts = nil
+		}
+	}
+	for _, b := range blocks {
+		switch b.Get("type").String() {
+		case "text":
+			if pending == nil {
+				pending = &t.UserMsg{Source: source}
+			}
+			texts = append(texts, b.Get("text").String())
+		case "image":
+			if pending == nil {
+				pending = &t.UserMsg{Source: source}
+			}
+			pending.Images = append(pending.Images, t.ImageBlock(b))
+		case "tool_result":
+			flush()
+			out = append(out, result(row, b))
+		default:
+			flush()
+		}
+	}
+	flush()
+	return out
 }
 
 func originNotice(kind string, content *t.Value) t.Event {

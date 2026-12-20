@@ -527,6 +527,8 @@ export class HubStore extends HubState {
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
+        // Another parser version maps the same rows differently (D7).
+        const versionChanged = !!previous && previous.stream.pv !== m.stream.pv;
         const oldRange = previous && transcriptRange(previous);
         const newRange = transcriptRange(m);
         const gap = !!(
@@ -534,8 +536,8 @@ export class HubStore extends HubState {
           newRange &&
           (oldRange.end < newRange.start || newRange.end < oldRange.start)
         );
-        if (earlier && (generationChanged || gap)) break;
-        const replace = !!m.reset || generationChanged || gap;
+        if (earlier && (generationChanged || versionChanged || gap)) break;
+        const replace = !!m.reset || generationChanged || versionChanged || gap;
         if (
           previous &&
           (m.reset?.reason === "truncated" || m.reset?.reason === "rewritten")

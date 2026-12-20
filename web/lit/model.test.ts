@@ -126,6 +126,97 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
   assert.ok(sent.includes("conv.before"), "earlier rows can be loaded");
 });
 
+test("a page cached under another parser version is replaced by the fresh tail", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  const storage = new Map<string, unknown>();
+  const cacheKey = "page:local/claude/builder";
+  const cached = () => storage.get(cacheKey) as Page | undefined;
+  async function start() {
+    const model = new HubStore();
+    model.route = "/a/local/builder";
+    model.storage.set = async (key, data) => {
+      storage.set(key, structuredClone(data));
+    };
+    model.storage.get = async <T>(key: string) => storage.get(key) as T;
+    t.after(() => model.dispose());
+    await model.start(new Session(hub.transport(), mockAuth, model.resume));
+    await settle();
+    return model;
+  }
+  hub.replayChatTranscript(
+    [
+      { id: "10:0", kind: "text", text: "Cached event" },
+      { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
+    ],
+    [],
+    { start: 0 },
+  );
+  (await start()).dispose();
+  const old = cached()!;
+  assert.equal(old.fromStart, true);
+  // The same generation, read by an earlier parser, up to the tail's end.
+  const pv = `${old.stream.pv}-earlier`;
+  storage.set(cacheKey, {
+    ...old,
+    stream: { ...old.stream, pv },
+    cursor: `c3:fixture:gen:${pv}:301:anchor`,
+  });
+
+  hub.replayChatTranscript(
+    [{ id: "300:0", kind: "text", text: "Fresh tail" }],
+    [],
+    { start: 300 },
+  );
+  const page = (await start()).page!;
+  assert.deepEqual(
+    page.events.map((e) => e.id),
+    ["300:0"],
+  );
+  assert.equal(page.stream.pv, old.stream.pv);
+  assert.equal(page.start, "fixture:gen:300");
+  assert.equal(page.fromStart, false);
+  assert.equal(page.previousPrompt, undefined);
+  assert.deepEqual(cached(), page);
+});
+
+test("an earlier page read by another parser version is dropped", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
+    start: 300,
+  });
+  const model = new HubStore();
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  model.route = "/a/local/builder";
+  transport.send = (q) => {
+    if (q.t !== "conv.before") return send(q);
+    const tail = model.page!;
+    const pv = `${tail.stream.pv}-earlier`;
+    transport.emit({
+      t: "conv.page",
+      ...tail,
+      re: q.id,
+      stream: { ...tail.stream, pv },
+      fromStart: true,
+      start: "fixture:gen:0",
+      cursor: `c3:fixture:gen:${pv}:300:anchor`,
+      events: [{ id: "20:0", kind: "text", text: "Older" }],
+    });
+  };
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  model.earlier();
+  await settle();
+  assert.deepEqual(
+    model.page!.events.map((e) => e.id),
+    ["300:0"],
+  );
+  assert.equal(model.page!.fromStart, false);
+});
+
 test("earlier page saves pending peer facts across a failed batch, disconnect and cache restore", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = new MockHub(fixtures);
