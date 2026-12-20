@@ -152,10 +152,30 @@ func TestClaudeHelperHasNoAgentChoices(t *testing.T) {
 		refused(t, "helper with choices", err)
 	}
 	s := f.plan(t, b, i, 1)
-	bad := s
-	bad.Starter = "owner"
-	refused(t, "helper with provenance", f.saveStart(ctx, bad, bad.Pending))
+	for field, set := range map[string]func(*start){
+		"folder":          func(p *start) { p.Resolved.Folder = "/work" },
+		"mode":            func(p *start) { p.Resolved.Mode = "auto" },
+		"model":           func(p *start) { p.Resolved.Model = "default" },
+		"starter":         func(p *start) { p.Starter = "owner" },
+		"stock version":   func(p *start) { p.StockVersion = 1 },
+		"snapshot policy": func(p *start) { p.SnapshotPolicy = "off" },
+	} {
+		bad := s
+		set(&bad)
+		err := f.saveStart(ctx, bad, bad.Pending)
+		if err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
+			t.Fatalf("helper with %s: expected CHECK failure, got %v", field, err)
+		}
+	}
 	check(t, f.saveStart(ctx, s, s.Pending))
+	// Exercise the same SQL rule for the fields rejected before planning.
+	for _, edit := range []string{"operation='create'", "requested_folder='work'", "requested_mode='auto'",
+		"requested_model='default'", "accept_incomplete_scan=0"} {
+		_, err := f.db.DB.Exec("UPDATE box_starts SET " + edit)
+		if err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
+			t.Fatalf("helper with %s: expected CHECK failure, got %v", edit, err)
+		}
+	}
 	f.reopen(t)
 	f.saved(t, b, s, "pending", 0)
 }

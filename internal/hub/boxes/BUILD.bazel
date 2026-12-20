@@ -27,6 +27,7 @@ go_test(
         "inputs_test.go",
         "observations_test.go",
         "records_test.go",
+        "requests_test.go",
         "router_test.go",
         "starts_test.go",
     ],

@@ -24,7 +24,7 @@ func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 
 func checkBoxSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
-	const want = "box_active_instance,box_pending_input,box_pending_start,box_question_claim,box_session_driver," +
+	const want = "box_active_instance,box_final_interrupt,box_pending_input,box_pending_start,box_question_claim,box_request_line,box_session_driver," +
 		"box_drivers,box_events,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,boxes"
 	var base int
 	var marker, names string
@@ -249,16 +249,16 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 			VALUES(?,'i',2,'next','agent','user','copy','test',1)`, box)
 		execSQL(t, db, `INSERT INTO box_processes(box,instance,process,last_input_id) VALUES(?,'i',7,1)`, box)
 		execSQL(t, db, `INSERT INTO box_drivers VALUES(?,'agent','job','test','session','turn','unknown')`, box)
-		execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,turn,question,claimed,state)
-			VALUES(?,'user','reply','job','answer','turn','q',1,'dispatched')`, box)
+		execSQL(t, db, `INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,turn,question,claimed,state)
+			VALUES(?,1,'user','reply','job','answer','turn','q',1,'dispatched')`, box)
 		execSQL(t, db, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key)
 			VALUES(?,'i',7,1,'user','reply')`, box)
 		execSQL(t, db, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload)
 			VALUES(?,'i',7,'stdout',10,0,'ask',1,x'01')`, box)
 	}
 
-	execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,state)
-		VALUES('a','user','extra','job','message','held'),('b','user','b-only','job','message','held')`)
+	execSQL(t, db, `INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
+		VALUES('a',2,'user','extra','job','message','held',zeroblob(32)),('b',2,'user','b-only','job','message','held',zeroblob(32))`)
 	// Repeat each contested operation after its owner releases the slot.
 	const (
 		newInstance = `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('a','new',1,1,6)`
@@ -305,7 +305,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		{"adapter size", `UPDATE box_processes SET adapter_version=1,adapter_state=zeroblob(20971521)`, check + "length(adapter_state)"},
 		{"event size", `UPDATE box_events SET payload=zeroblob(20971521)`, check + "length(payload)"},
 		{"zero ID", `UPDATE box_inputs SET input_id=0`, check + "input_id > 0"},
-		{"login bytes", `UPDATE box_requests SET kind='login', body=x'01' WHERE request_key='extra'`, check + "kind <> 'login'"},
+		{"login bytes", `UPDATE box_requests SET kind='login', body=x'01',body_sha=NULL WHERE request_key='extra'`, check + "kind <> 'login'"},
 		{"login digest", `UPDATE box_requests SET kind='login', body_sha=x'02' WHERE request_key='extra'`, check + "kind <> 'login'"},
 	} {
 		if _, err := db.Exec(tc.query); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -317,8 +317,8 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 	execSQL(t, db, newClaim)
 	execSQL(t, db, newInput)
 	execSQL(t, db, `UPDATE box_inputs SET outcome='written' WHERE box='a' AND input_id=2`)
-	execSQL(t, db, `INSERT INTO box_requests(box,source,request_key,job,kind,state)
-		VALUES('a','user','later','job','message','dispatched')`)
+	execSQL(t, db, `INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
+		VALUES('a',3,'user','later','job','message','dispatched',zeroblob(32))`)
 	execSQL(t, db, `INSERT INTO box_inputs VALUES('a','i',7,3,'user','later','pending')`)
 	execSQL(t, db, `UPDATE box_drivers SET disposition='ended' WHERE box='a'`)
 	execSQL(t, db, newDriver)

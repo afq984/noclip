@@ -12,6 +12,7 @@ CREATE TABLE boxes (
   state_dir TEXT NOT NULL,
   desired_revision INTEGER,
   launch_revision INTEGER,
+  last_request_id INTEGER NOT NULL DEFAULT 0 CHECK (last_request_id >= 0),
   CHECK (desired_revision IS NOT NULL OR phase IN ('creating','deleting')),
   CHECK (launch_revision IS NOT NULL OR phase NOT IN ('starting','running','stopping')),
   FOREIGN KEY (id, desired_revision) REFERENCES box_settings(box, revision),
@@ -122,6 +123,7 @@ CREATE TABLE box_processes (
 -- credentials or their digest. Its job identifies the harness.
 CREATE TABLE box_requests (
   box TEXT NOT NULL,
+  hub_id INTEGER NOT NULL CHECK (hub_id > 0),
   source TEXT NOT NULL,
   request_key TEXT NOT NULL,
   job TEXT NOT NULL,
@@ -129,15 +131,38 @@ CREATE TABLE box_requests (
   turn TEXT,
   question TEXT,
   claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0,1)),
-  state TEXT NOT NULL CHECK (state IN ('held','dispatched','discarded')),
+  state TEXT NOT NULL CHECK (state IN ('held','dispatched','discarded','local')),
   body BLOB,
   body_sha BLOB,
+  line_id TEXT,
+  line_version TEXT,
+  line_bytes INTEGER,
+  cancel_queued INTEGER,
   PRIMARY KEY (box, source, request_key),
-  CHECK (kind <> 'login' OR (body IS NULL AND body_sha IS NULL)),
+  UNIQUE (box, hub_id),
+  CHECK (kind <> 'login' OR (body IS NULL AND body_sha IS NULL AND line_id IS NULL)),
+  CHECK (kind <> 'message' OR (body_sha IS NOT NULL AND length(body_sha)=32)),
+  -- Keep one canonical spelling per UUID so the index catches all collisions.
+  CHECK ((line_id IS NULL AND line_version IS NULL AND line_bytes IS NULL) OR
+    (length(CAST(line_id AS BLOB))=36 AND line_id GLOB '????????-????-????-????-????????????'
+     AND length(replace(line_id,'-',''))=32 AND line_id NOT GLOB '*[^0-9a-f-]*'
+     AND line_version <> '' AND line_bytes > 0) IS TRUE),
+  CHECK (line_id IS NULL OR
+    (body IS NULL AND state <> 'held') OR
+    (body IS NOT NULL AND state <> 'discarded' AND length(body)=line_bytes AND substr(body,-1)=x'0a')),
+  CHECK (kind NOT IN ('initialize','interrupt') OR (line_id IS NOT NULL AND state='dispatched')),
+  CHECK (CASE
+    WHEN state='local' THEN kind IN ('stop','drain') AND line_id IS NULL AND cancel_queued IS NULL
+      AND body IS NULL AND body_sha IS NULL
+    WHEN kind='stop' THEN state='dispatched' AND line_id IS NOT NULL AND cancel_queued IN (0,1)
+    ELSE kind <> 'drain' AND cancel_queued IS NULL
+  END IS TRUE),
   CHECK (claimed = 0 OR (turn IS NOT NULL AND question IS NOT NULL)),
   FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX box_question_claim ON box_requests(box, job, turn, question) WHERE claimed = 1;
+CREATE UNIQUE INDEX box_request_line ON box_requests(box, job, line_id) WHERE line_id IS NOT NULL;
+CREATE UNIQUE INDEX box_final_interrupt ON box_requests(box, job) WHERE kind='stop' AND state='dispatched';
 
 CREATE TABLE box_inputs (
   box TEXT NOT NULL,

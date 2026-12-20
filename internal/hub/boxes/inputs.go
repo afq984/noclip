@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"math"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -23,33 +25,71 @@ type request struct {
 	Source, Key, Kind, Turn, Question string
 }
 
+type promptBlock struct {
+	Kind, MediaType string
+	Data            []byte
+}
+
+// The digest covers the user's ordered blocks, independent of the line
+// encoder. Frame each field by its byte count so boundaries are unambiguous.
+func promptDigest(blocks []promptBlock) []byte {
+	h := sha256.New()
+	for _, b := range blocks {
+		for _, field := range [][]byte{[]byte(b.Kind), []byte(b.MediaType), b.Data} {
+			h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+			h.Write(field)
+		}
+	}
+	return h.Sum(nil)
+}
+
+type inputLine struct {
+	LineID, LineVersion string
+	Body                []byte
+	CancelQueued        bool
+}
+
 type input struct {
 	child
 	request
-	InputID      uint64
-	State        string
-	Outcome      client.Outcome
-	Body, digest []byte
+	inputLine
+	HubID, InputID uint64
+	LineBytes      int
+	State          string
+	Outcome        client.Outcome
+	digest         []byte
 }
 
 // Recover the owner through the job, including for messages still on hold.
 const selectInput = `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source,r.request_key,r.kind,
 	coalesce(r.turn,''),coalesce(r.question,''),CASE WHEN i.instance=s.instance AND i.process=s.process THEN i.input_id ELSE 0 END,
-	r.state,coalesce(i.outcome,''),r.body,r.body_sha
+	r.state,coalesce(i.outcome,''),r.body,r.body_sha,r.hub_id,
+	coalesce(r.line_id,''),coalesce(r.line_version,''),coalesce(r.line_bytes,0),coalesce(r.cancel_queued,0),
+	s.kind='agent' AND s.harness='claude'
 	FROM box_requests r JOIN box_starts s USING(box,job)
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key`
 
 func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	var w input
+	var cli bool
 	err := row.Scan(&w.Box, &w.Job, &w.Instance, &w.ID, &w.Process, &w.Source, &w.Key, &w.Kind, &w.Turn, &w.Question,
-		&w.InputID, &w.State, &w.Outcome, &w.Body, &w.digest)
-	if err == nil && (w.State == "dispatched") != (w.InputID != 0) {
+		&w.InputID, &w.State, &w.Outcome, &w.Body, &w.digest, &w.HubID,
+		&w.LineID, &w.LineVersion, &w.LineBytes, &w.CancelQueued, &cli)
+	if err != nil {
+		return input{}, err
+	}
+	// A foreign child projects a zero ID but still has an outcome.
+	if (w.State == "dispatched") != (w.InputID != 0) || (w.InputID != 0) != (w.Outcome != "") ||
+		cli != (w.State == "local" || w.LineID != "") ||
+		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending") {
 		return input{}, errStale
 	}
-	return w, err
+	return w, nil
 }
 
-func loadInput(ctx context.Context, c *sql.Conn, k child, q request) (input, error) {
+func loadInput(ctx context.Context, c interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, k child, q request) (input, error) {
 	w, err := scanInput(c.QueryRowContext(ctx, selectInput+` WHERE r.box=? AND r.source=? AND r.request_key=?`, k.Box, q.Source, q.Key))
 	if err == nil && (w.child != k || w.request != q) {
 		return input{}, errStale
@@ -60,8 +100,9 @@ func loadInput(ctx context.Context, c *sql.Conn, k child, q request) (input, err
 // Query each pending ID. Only held messages still need a dispatch decision.
 func (r records) openInputs(ctx context.Context, b box) ([]input, error) {
 	rows, err := r.db.DB.QueryContext(ctx, selectInput+` WHERE r.box=?1 AND coalesce(i.instance,s.instance)=?2
-		AND (r.state='held' OR i.outcome='pending') AND EXISTS
-		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)`, b.ID, b.Instance)
+		AND (r.state='held' OR i.outcome='pending' OR (r.state='dispatched')<>(i.input_id IS NOT NULL)) AND EXISTS
+		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)
+		ORDER BY r.hub_id`, b.ID, b.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +129,13 @@ func questionOpen(ctx context.Context, c *sql.Conn, k child, q request) (bool, e
 	return open, err
 }
 
-// Only send=true authorises one Write. A retry sees the saved operation,
-// including after settlement. Login bytes never enter the records layer.
+// Non-CLI inputs compare the submitted bytes directly by digest.
+// Login bytes never enter the records layer.
 func (r records) saveInput(ctx context.Context, k child, q request, body []byte, hold bool) (input, bool, error) {
 	if q.Source == "" || q.Key == "" || q.Kind == "" || hold && q.Kind != "message" ||
 		(q.Kind == "answer") != (q.Question != "") || q.Question != "" && q.Turn == "" ||
-		q.Kind == "message" && q.Turn != "" || q.Kind == "login" && (body != nil || q.Turn != "") {
+		q.Kind == "message" && q.Turn != "" || q.Kind == "login" && (body != nil || q.Turn != "") ||
+		q.Kind == "drain" || q.Kind == "stop" {
 		return input{}, false, errStale
 	}
 	var digest []byte
@@ -101,55 +143,141 @@ func (r records) saveInput(ctx context.Context, k child, q request, body []byte,
 		sum := sha256.Sum256(body)
 		digest = sum[:]
 	}
-	var w input
+	return r.recordInput(ctx, input{child: k, request: q, inputLine: inputLine{Body: body}, digest: digest}, hold)
+}
+
+// Look up a CLI request before encoding. The transaction repeats the check
+// in case another caller saved the key while we were building the line.
+// A nil encoder selects a local Drain or Stop without an interrupt.
+func (r records) saveLine(ctx context.Context, k child, q request, blocks []promptBlock, encode func() (inputLine, error)) (input, bool, error) {
+	prompt := q.Kind == "message"
+	if q.Source == "" || q.Key == "" || q.Question != "" || prompt != (len(blocks) > 0) ||
+		(q.Kind == "interrupt") != (q.Turn != "") || (q.Source == "hub") != (q.Kind == "initialize") ||
+		q.Kind == "initialize" && q.Key != "init:"+k.Job {
+		return input{}, false, errStale
+	}
+	switch q.Kind {
+	case "message", "initialize", "interrupt", "stop", "drain":
+	default:
+		return input{}, false, errStale
+	}
+	w := input{child: k, request: q}
+	if prompt {
+		w.digest = promptDigest(blocks)
+	}
+	saved, err := loadInput(ctx, r.db.DB, k, q)
+	if !errors.Is(err, sql.ErrNoRows) {
+		if err == nil && !bytes.Equal(saved.digest, w.digest) {
+			return input{}, false, errStale
+		}
+		return saved, false, err
+	}
+	if encode == nil {
+		if q.Kind != "stop" && q.Kind != "drain" {
+			return input{}, false, errStale
+		}
+		w.State = "local"
+	} else {
+		if q.Kind == "drain" {
+			return input{}, false, errStale
+		}
+		w.inputLine, err = encode()
+		if err != nil {
+			return input{}, false, err
+		}
+		w.LineBytes = len(w.Body)
+		if w.LineID == "" || w.LineVersion == "" || w.CancelQueued && q.Kind != "stop" ||
+			!utf8.Valid(w.Body) || w.LineBytes < 2 || bytes.IndexByte(w.Body, '\n') != w.LineBytes-1 {
+			return input{}, false, errStale
+		}
+	}
+	return r.recordInput(ctx, w, prompt)
+}
+
+// The counter is independent of lifecycle revisions. A failed allocation
+// rolls back the increment along with the request and any child input.
+func insertRequest(ctx context.Context, c *sql.Conn, w *input) error {
+	if err := c.QueryRowContext(ctx, `UPDATE boxes SET last_request_id=last_request_id+1
+		WHERE id=? AND last_request_id<? RETURNING last_request_id`, w.Box, math.MaxInt64).Scan(&w.HubID); err != nil {
+		return err
+	}
+	return changeOne(ctx, c, `INSERT INTO box_requests
+		(box,hub_id,source,request_key,job,kind,turn,question,claimed,state,body,body_sha,line_id,line_version,line_bytes,cancel_queued)
+		VALUES(?,?,?,?,?,?,nullif(?,''),nullif(?,''),?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,0),?)`,
+		w.Box, w.HubID, w.Source, w.Key, w.Job, w.Kind, w.Turn, w.Question, w.Question != "", w.State, w.Body, w.digest,
+		w.LineID, w.LineVersion, w.LineBytes, sql.NullBool{Bool: w.CancelQueued, Valid: w.Kind == "stop" && w.State == "dispatched"})
+}
+
+// Only the dispatcher can promote an existing hold. Its copy may be stale.
+func (r records) dispatchHeld(ctx context.Context, w input) (input, bool, error) {
+	if w.HubID == 0 || w.State != "held" || w.Kind != "message" {
+		return input{}, false, errStale
+	}
+	return r.recordInput(ctx, w, false)
+}
+
+// Only send=true authorises one Write.
+func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bool, error) {
+	k, q := w.child, w.request
+	closing := q.Kind == "stop" || q.Kind == "drain"
+	local := w.State == "local"
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		saved, err := loadInput(ctx, c, k, q)
 		if err == nil {
-			if !bytes.Equal(saved.digest, digest) {
+			if !bytes.Equal(saved.digest, w.digest) || w.HubID != 0 && w.HubID != saved.HubID {
 				return errStale
 			}
-			if hold || saved.State != "held" {
-				w = saved
+			dispatch := w.HubID != 0 && saved.State == "held"
+			w = saved
+			if !dispatch {
 				return nil
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
+		} else if w.HubID != 0 {
+			return errStale
 		}
 
 		// Neither foreign key on box_inputs proves the job owns this process.
 		var last int64
 		var turn string
-		if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,'')
+		var cli bool
+		if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness='claude'
 			FROM box_processes p JOIN box_starts s USING(box,instance,process)
 			LEFT JOIN box_drivers d USING(box,job)
 			WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 			AND (s.kind='login')=?6 AND (s.agent IS NULL OR d.disposition='live')
 			AND p.input_state='open' AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
 			AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
-			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login").Scan(&last, &turn); err != nil {
+			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login").Scan(&last, &turn, &cli); err != nil {
 			return err
 		}
-		if last == math.MaxInt64 || !hold && turn != q.Turn {
+		if cli != (local || w.LineID != "") {
+			return errStale
+		}
+		if local {
+			if err := insertRequest(ctx, c, &w); err != nil {
+				return err
+			}
+			return markClosing(ctx, c, k)
+		}
+		if last == math.MaxInt64 || !hold && !closing && turn != q.Turn {
 			return errStale
 		}
 		// Count the wire envelope with one base64 quartet. Avoid encoding
 		// the message itself while holding the store's only connection.
-		frame, _ := json.Marshal(wire.Request{Op: "write", Process: k.Process, ID: uint64(last + 1), Data: []byte{0}})
-		if len(body) > wire.MaxRequest || len(frame)-4+base64.StdEncoding.EncodedLen(len(body)) > wire.MaxRequest {
+		id := uint64(last + 1)
+		if hold {
+			id = math.MaxInt64
+		}
+		frame, _ := json.Marshal(wire.Request{Op: "write", Process: k.Process, ID: id, Data: []byte{0}})
+		if len(w.Body) > wire.MaxRequest || len(frame)-4+base64.StdEncoding.EncodedLen(len(w.Body)) > wire.MaxRequest {
 			return wire.ErrSize
 		}
-		if saved.State == "" {
-			if err := changeOne(ctx, c, `INSERT INTO box_requests
-				(box,source,request_key,job,kind,turn,question,state,body,body_sha)
-				VALUES(?,?,?,?,?,nullif(?,''),nullif(?,''),'held',?,?)`,
-				k.Box, q.Source, q.Key, k.Job, q.Kind, q.Turn, q.Question, body, digest); err != nil {
-				return err
-			}
-		}
-		w = input{child: k, request: q, State: "held", Body: body, digest: digest}
 		if hold {
-			return nil
+			w.State = "held"
+			return insertRequest(ctx, c, &w)
 		}
 		if q.Question != "" {
 			open, err := questionOpen(ctx, c, k, q)
@@ -160,19 +288,30 @@ func (r records) saveInput(ctx context.Context, k child, q request, body []byte,
 				return errStale
 			}
 		}
-		w.InputID = uint64(last + 1)
-		if err := changeOne(ctx, c, `UPDATE box_requests SET state='dispatched',claimed=?
-			WHERE box=? AND source=? AND request_key=? AND job=? AND state='held'`,
-			q.Question != "", k.Box, q.Source, q.Key, k.Job); err != nil {
+		w.State = "dispatched"
+		if w.HubID == 0 {
+			if err := insertRequest(ctx, c, &w); err != nil {
+				return err
+			}
+		} else if err := changeOne(ctx, c, `UPDATE box_requests SET state='dispatched'
+			WHERE box=? AND hub_id=? AND state='held'`, k.Box, w.HubID); err != nil {
 			return err
 		}
+		w.InputID = id
 		if err := changeOne(ctx, c, `UPDATE box_processes SET last_input_id=? WHERE box=? AND instance=? AND process=? AND last_input_id=?`,
 			w.InputID, k.Box, k.Instance, k.Process, last); err != nil {
 			return err
 		}
-		w.State, w.Outcome, send = "dispatched", "pending", true
-		return changeOne(ctx, c, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key) VALUES(?,?,?,?,?,?)`,
-			k.Box, k.Instance, k.Process, w.InputID, q.Source, q.Key)
+		w.Outcome, send = "pending", true
+		if err := changeOne(ctx, c, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key) VALUES(?,?,?,?,?,?)`,
+			k.Box, k.Instance, k.Process, w.InputID, q.Source, q.Key); err != nil {
+			return err
+		}
+		// The final interrupt must be allocated while input is still open.
+		if closing {
+			return markClosing(ctx, c, k)
+		}
+		return nil
 	})
 	if err != nil {
 		return input{}, false, err
@@ -180,12 +319,18 @@ func (r records) saveInput(ctx context.Context, k child, q request, body []byte,
 	return w, send, nil
 }
 
+func markClosing(ctx context.Context, c *sql.Conn, k child) error {
+	return changeOne(ctx, c, `UPDATE box_processes SET input_state='closing'
+		WHERE box=? AND instance=? AND process=? AND input_state='open'`, k.Box, k.Instance, k.Process)
+}
+
 func (r records) discardHeld(ctx context.Context, w input) error {
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
 		return changeOne(ctx, c, `UPDATE box_requests SET state='discarded',body=NULL WHERE box=?1 AND job=?2
-			AND source=?3 AND request_key=?4 AND state='held' AND EXISTS (SELECT 1 FROM box_starts
+			AND source=?3 AND request_key=?4 AND hub_id=?8 AND state='held' AND NOT EXISTS
+			(SELECT 1 FROM box_inputs WHERE box=?1 AND source=?3 AND request_key=?4) AND EXISTS (SELECT 1 FROM box_starts
 			WHERE box=?1 AND job=?2 AND instance=?5 AND start_id=?6 AND process=?7)`,
-			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process)
+			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process, w.HubID)
 	})
 }
 
@@ -194,13 +339,17 @@ func (r records) settleInput(ctx context.Context, w input, outcome client.Outcom
 		return errStale
 	}
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		saved, err := loadInput(ctx, c, w.child, w.request)
+		if err != nil {
+			return err
+		}
+		if saved.HubID != w.HubID {
+			return errStale
+		}
 		if err := changeOne(ctx, c, `UPDATE box_inputs SET outcome=?7 WHERE box=?1 AND instance=?2 AND process=?3
 			AND input_id=?4 AND source=?5 AND request_key=?6 AND outcome='pending'
 			AND EXISTS (SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)`,
 			w.Box, w.Instance, w.Process, w.InputID, w.Source, w.Key, outcome); err != nil {
-			return err
-		}
-		if _, err := loadInput(ctx, c, w.child, w.request); err != nil {
 			return err
 		}
 		release := false

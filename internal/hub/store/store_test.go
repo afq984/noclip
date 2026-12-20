@@ -27,9 +27,9 @@ func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
 }
 
 func TestBoxSchemaGolden(t *testing.T) {
-	const version1 = "d0f104c6a9917afdbe118fbc4e6c028065d8f8a66527eb86a695f23d0e512656"
+	const version1 = "7b788631056f6effad0e972e34eff4aa4c90622257a7fb8a12919c6f07e109da"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(boxSchema))); got != version1 {
-		t.Fatalf("boxes.sql differs from box schema 1. Check rollback compatibility before changing the golden. Got SHA-256 %s", got)
+		t.Fatalf("boxes.sql differs from box schema 1. Edit only before the first box-aware deploy. After that, use a separately marked companion table. Got SHA-256 %s", got)
 	}
 }
 

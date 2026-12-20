@@ -26,6 +26,7 @@ type roots struct {
 
 // A snapshot of one box and its active instance. Zero revisions and the
 // empty instance mean absent. An instance is opaque, never a host path.
+// Leave last_request_id out so a prompt cannot invalidate a lifecycle step.
 type box struct {
 	ID, Label string
 	CreatedAt int64

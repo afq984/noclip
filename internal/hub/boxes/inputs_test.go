@@ -169,11 +169,21 @@ func TestHeldInput(t *testing.T) {
 		t.Fatalf("held input %+v send=%v", held, send)
 	}
 	f.reopen(t)
-	f.reject(t, "busy dispatch", k, q, data)
+	_, _, err = f.dispatchHeld(ctx, held)
+	refused(t, "busy dispatch", err)
 	f.open(t, b, held)
 	f.event(t, k, "result", "t", "")
 	f.reject(t, "changed held body", k, q, []byte("other"))
-	w := f.send(t, k, q, data, 1)
+	retry, send, err := f.saveInput(ctx, k, q, data, false)
+	check(t, err)
+	if send || !reflect.DeepEqual(retry, held) {
+		t.Fatal("retry promoted a hold")
+	}
+	w, send, err := f.dispatchHeld(ctx, held)
+	check(t, err)
+	if !send || w.InputID != 1 || w.HubID != held.HubID {
+		t.Fatalf("bad dispatch: %+v", w)
+	}
 	refused(t, "discard after dispatch", f.discardHeld(ctx, held))
 	got, send, err := f.saveInput(ctx, k, q, data, true)
 	check(t, err)
@@ -274,13 +284,14 @@ func TestInputInterruptions(t *testing.T) {
 	k := f.worker(t, b, "one", 1, 7)
 	f.event(t, k, "question", "t", "q")
 	q, data := answer("one"), []byte("yes")
-	for _, op := range []string{"INSERT ON box_requests", "UPDATE ON box_requests", "UPDATE ON box_processes", "INSERT ON box_inputs"} {
+	for _, op := range []string{"UPDATE ON boxes", "INSERT ON box_requests", "UPDATE ON box_processes", "INSERT ON box_inputs"} {
 		f.exec(t, "CREATE TRIGGER interrupt BEFORE "+op+" BEGIN SELECT RAISE(IGNORE); END")
 		f.reject(t, op, k, q, data)
 		f.exec(t, "DROP TRIGGER interrupt")
-		var requests, inputs, last int
-		check(t, f.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_requests),(SELECT count(*) FROM box_inputs),last_input_id FROM box_processes`).Scan(&requests, &inputs, &last))
-		if requests != 0 || inputs != 0 || last != 0 {
+		var requests, inputs, last, hub int
+		check(t, f.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_requests),(SELECT count(*) FROM box_inputs),
+			last_input_id,last_request_id FROM box_processes JOIN boxes ON boxes.id=box_processes.box`).Scan(&requests, &inputs, &last, &hub))
+		if requests != 0 || inputs != 0 || last != 0 || hub != 0 {
 			t.Fatalf("partial allocation at %s", op)
 		}
 	}

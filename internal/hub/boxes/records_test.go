@@ -275,8 +275,9 @@ func (f *fixture) busy(t *testing.T) box {
 			(?1,'d','helper','test',NULL,NULL,'starting')`,
 		`INSERT INTO box_processes(box,instance,process,last_input_id,stdout_consumed,stderr_consumed,exit_code)
 			VALUES(?1,'same',1,2,42,8,NULL),(?1,'same',2,0,0,0,0),(?1,'same',3,0,0,0,NULL)`,
-		`INSERT INTO box_requests(box,source,request_key,job,kind,state)
-			VALUES(?1,'user','first','work','message','dispatched'),(?1,'user','second','work','message','dispatched')`,
+		`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
+			VALUES(?1,1,'user','first','work','message','dispatched',zeroblob(32)),
+			      (?1,2,'user','second','work','message','dispatched',zeroblob(32))`,
 		`INSERT INTO box_inputs VALUES(?1,'same',1,1,'user','first','written'),(?1,'same',1,2,'user','second','pending')`,
 		`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload)
 			VALUES(?,'same',1,'stdout',42,0,'question',1,x'42')`,
