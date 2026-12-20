@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "harness",
@@ -8,4 +8,10 @@ go_library(
         "//internal/box/creds:__pkg__",
         "//internal/box/launch:__pkg__",
     ],
+)
+
+go_test(
+    name = "harness_test",
+    srcs = ["harness_test.go"],
+    embed = [":harness"],
 )
