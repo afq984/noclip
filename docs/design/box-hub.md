@@ -114,10 +114,11 @@ acceptance tests for the transactions below.
   Lose the commit reply. B cannot finish A. Repeat with split and truncated lines,
   a refused session change, sixteen 16 MiB partial lines and a full box journal.
   Another box must progress and the user must be able to stop the stalled child.
-- **Reset before Attach.** Commit a refused reset, restart, and try to attach a
-  different agent to the new session with an empty registry. Refuse even with a
-  scan override. Repeat after an unexpected session change. Allow another box
-  throughout and recheck normal eligibility after the suspended driver ends.
+- **Reset before Attach or Resume.** Scan an empty registry, commit a refused
+  reset and try both operations on another agent's session. Restart and repeat.
+  Refuse even with a scan override. Repeat after an unexpected session change.
+  Allow another box throughout and recheck normal eligibility after the
+  suspended driver ends.
 - **Release evidence.** Lose each final confirmation and the forget reply. Try
   pending input, an unknown exit and a descendant holding a pipe open. Retire a
   mixture of ended, starting, live and uncertain drivers. No early or double release.
@@ -154,7 +155,7 @@ calls and reload. Only the caller with a definite fresh allocation may send.
 | Step and key | Preconditions | Atomic writes | Observed reply | On restart |
 |---|---|---|---|---|
 | **Install** · store | Base 12, empty extension or exact known definitions | Create all box objects and marker together | Commit or reject the whole change | Retry an absent installation. Preserve and refuse partial or unfamiliar schemas. |
-| **Reserve** · start request | Check intent first. In the issuer slot check running instance, launch revision, next ID, free session and agent. For Attach exclude any unreleased session move in this box. | In `Start`'s save callback verify instance and ID. Save intent, job, pending start, counter and starting driver with its claim together. | Failed save sends nothing. A duplicate returns its saved operation. | Query the saved start. Never issue it again. |
+| **Reserve** · start request | Check intent first. In the issuer slot check running instance, launch revision, next ID, free session and agent. For Attach and Resume exclude any unreleased session move in this box. | In `Start`'s save callback verify instance and ID. Save intent, job, pending start, counter and starting driver with its claim together. | Failed save sends nothing. A duplicate returns its saved operation. | Query the saved start. Never issue it again. |
 | **Bind** · instance and start ID | Exact pending job | Save outcome. On success bind the child and zero its counters and positions. For this agent set startup to waiting and make the driver live. | `notStarted` releases the claim. `unknown` keeps it reserved. A lost reply leaves the start pending. | `QueryStart` until settled. No higher start while pending. |
 | **Initialize** · hub key `init:<job>` | Bound live child, waiting, input open, no suspension or prior allocation | Save the request and first pending input together. Whichever of Settle and Observe supplies the last readiness fact also marks ready and clears the matching Resume card. | Require both `written` and a committed successful control response for this job's assigned initialize ID while still eligible. | Allocate only if absent after reconciliation. Query if pending. If written, await the receipt. |
 | **Hold** · prompt request | Bound live job, open input, no stop or suspension. May still be initializing. | Save job, kind, user payload digest, encoded line, length, order and correlation ID. No input ID yet. | Return held or the existing disposition. | Recheck the oldest hold of each live job. |
@@ -255,18 +256,21 @@ Create and Attach insert a driver under a new agent ID. Committing Reserve
 spends the ID for the life of this box, even on `notStarted` or failed startup.
 A failed save spends nothing. For a saved failure, retrying the same key returns
 that attempt. A fresh Create needs a fresh ID. Only Resume can replace a driver.
+Agent IDs are single-use. Each harness needs conditional Resume or fresh IDs.
 
 For Attach and Resume scan inside the box before taking the start slot. Refuse a
 known live holder, disclose an incomplete scan and require explicit user acceptance.
-The scan is advisory. Enforce the unique claim on box, harness and session at save.
+The scan is advisory. A terminal can start later. If a later scan finds another
+holder, report the conflict without changing the saved outcome of the start.
+Enforce the unique claim on box, harness and session at save.
 
 A refused `conversation_reset` or a different reported session leaves the live
 process on a possibly unclaimed session. Observe saves a `reset` or `session_change`
 fault and keeps the old claim. Inside Reserve's save transaction, join such faults
 through their child and start to the driver still naming that job. **Refuse every
-new Attach in that box** while any such driver is not ended, even if the registry
-is empty or the user accepted an incomplete scan. Release or retirement removes
-the block without deleting the fault. Other boxes can proceed.
+new Attach or Resume in that box** until all such drivers end, even if the
+registry is empty or the user accepted an incomplete scan. Release or retirement
+removes the block without deleting the fault. Other boxes can proceed.
 
 Keep **two references** on `box_drivers`, the latest attempt and the outstanding
 Resume target. Only a ready job sets a new target at release or retirement.

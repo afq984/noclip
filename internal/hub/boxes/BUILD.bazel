@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "boxes",
     srcs = [
+        "claude.go",
         "inputs.go",
         "issuer.go",
         "observations.go",
@@ -17,6 +18,7 @@ go_library(
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/hub",
+        "//internal/hub/boxes/claude",
         "//internal/hub/store",
         "@org_golang_x_sys//unix",
     ],
@@ -25,6 +27,7 @@ go_library(
 go_test(
     name = "boxes_test",
     srcs = [
+        "claude_test.go",
         "inputs_test.go",
         "issuer_test.go",
         "observations_test.go",
@@ -41,6 +44,7 @@ go_test(
         "//internal/box/client",
         "//internal/box/launch",
         "//internal/box/wire",
+        "//internal/hub/boxes/claude",
         "//internal/hub/store",
         "@org_golang_x_sys//unix",
     ],

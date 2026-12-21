@@ -213,8 +213,24 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 }
 
 var errAgentSpent = errors.New("agent name already used in this box")
+var errSessionMove = errors.New("a driver in this box may have moved to another session")
 
 func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
+	// A suspended CLI may still run on a session its claim doesn't cover.
+	// A registry scan can predate the fault. Check again under the write lock.
+	if s.Operation == "attach" || s.Operation == "resume" {
+		var blocked bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
+			JOIN box_stream_ranges f USING(box,instance,process)
+			WHERE d.box=? AND d.disposition<>'ended' AND f.kind='fault'
+			AND f.code IN ('reset','session_change'))`, s.Box).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked {
+			return errSessionMove
+		}
+	}
 	if s.Operation == "resume" {
 		return replaceDriver(ctx, c, s.startKey)
 	}
