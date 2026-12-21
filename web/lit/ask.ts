@@ -209,8 +209,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
     const card = this.querySelector<HTMLElement>(".ask");
     if (card !== this.card) {
       this.fit?.disconnect();
+      this.card?.removeEventListener("scroll", this.fadeEdges);
       this.card = card;
       if (card) {
+        card.addEventListener("scroll", this.fadeEdges, { passive: true });
         this.fit ??= new ResizeObserver(() => this.fitCard());
         this.fit.observe(card);
       }
@@ -227,9 +229,19 @@ export class HubAsk extends SignalWatcher(LitElement) {
       void this.fetch(ask);
     }
   }
+  /** Marks the edges of the card that have more behind them, as T3 Code's scroll fade does
+   * (its ScrollArea `scrollFade`): the style fades a band at each marked edge. */
+  private fadeEdges = () => {
+    const card = this.card;
+    if (!card) return;
+    const room = card.scrollHeight - card.clientHeight;
+    card.dataset.fadeTop = String(room > 1 && card.scrollTop > 1);
+    card.dataset.fadeBottom = String(room > 1 && card.scrollTop < room - 1);
+  };
   private fitCard() {
     const card = this.card;
     if (!card) return;
+    this.fadeEdges();
     const head =
       card.querySelector<HTMLElement>(".ask-head")?.offsetHeight ?? 0;
     const actions =

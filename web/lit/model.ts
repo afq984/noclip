@@ -431,6 +431,10 @@ export class HubStore extends HubState {
     });
   }
   private receive(m: HubMessage) {
+    this.receiveMessage(m);
+    this.dropStaleNote();
+  }
+  private receiveMessage(m: HubMessage) {
     if (this.chat.receive(m)) return;
     if ("re" in m && m.re) {
       const finish = this.askReplies.get(m.re);
@@ -738,17 +742,34 @@ export class HubStore extends HubState {
             void this.persistPending();
           }
         }
-        const unplaced =
+        const restored =
           m.code !== "verification_pending" &&
-          m.code !== "verification_required" &&
-          this.restoreRejected(m.re) === "unplaced";
-        this.error =
-          m.code === "verification_pending" ||
-          m.code === "verification_required"
-            ? "Check the original message’s delivery before sending it again."
-            : unplaced
-              ? `${readRecoveryText(m.code)} Its conversation is gone, so the text couldn't go back to a draft; it stays in the send log.`
-              : readRecoveryText(m.code);
+          m.code !== "verification_required"
+            ? this.restoreRejected(m.re)
+            : undefined;
+        // A rejected send whose text is back in the draft you are looking at says so at the
+        // composer, until the next edit or switch. Anything else is the page's banner.
+        if (
+          restored &&
+          restored !== "unplaced" &&
+          restored === this.draftKey &&
+          this.composerShown
+        )
+          this.sendNoteState.set({
+            id: restored,
+            entry: this.entryVersion,
+            code: m.code,
+          });
+        else
+          this.error =
+            m.code === "verification_pending" ||
+            m.code === "verification_required"
+              ? "Check the original message’s delivery before sending it again."
+              : restored === "unplaced"
+                ? `${readRecoveryText(m.code)} Its conversation is gone, so the text couldn't go back to a draft; it stays in the send log.`
+                : restored
+                  ? `Not sent (${m.code}). Your text is back in its draft.`
+                  : readRecoveryText(m.code);
         break;
     }
   }
@@ -756,7 +777,43 @@ export class HubStore extends HubState {
   /** A send the hub rejected outright never happened: drop it, and give its text back to its
    * conversation's draft, below anything typed since (ux.md §5.3), so it is never lost. */
   private rejected = new Set<string>();
-  private restoreRejected(re: string | undefined): "unplaced" | undefined {
+  private sendNoteState = new Signal.State<
+    { id: string; entry: number; code: string } | undefined
+  >(undefined);
+  /** Whether the composer for the conversation on screen is there to edit its draft: an agent's
+   * page with a live transcript, or one with chat or a push in hand. Not a read-only conversation. */
+  get composerShown() {
+    const a = this.agent;
+    return (
+      !!a &&
+      (!!this.chat.route ||
+        this.push.pending ||
+        (a.conv?.liveness !== "exited" && a.conv?.liveness !== "missing"))
+    );
+  }
+  /** The note belongs to one draft: any change of the active conversation ends it. */
+  private dropStaleNote() {
+    const note = this.sendNoteState.get();
+    if (!note) return;
+    if (note.id !== this.draftKey) this.sendNoteState.set(undefined);
+    else if (!this.composerShown) {
+      // The same draft lost its composer after the rejection: the page says it instead.
+      this.sendNoteState.set(undefined);
+      this.error = `Not sent (${note.code}). Your text is back in its draft.`;
+    }
+  }
+  /** The composer's note about a rejected send, while it still applies. */
+  get sendNote() {
+    const note = this.sendNoteState.get();
+    return note &&
+      note.entry === this.entryVersion &&
+      note.id === this.draftKey &&
+      this.composerShown
+      ? `Not sent (${note.code}). Your text is back in the box.`
+      : "";
+  }
+  /** "unplaced" when the text had nowhere to go back to; else the draft it went back to. */
+  private restoreRejected(re: string | undefined): string | undefined {
     // Only the attempt in flight: a queued send was accepted, whatever an error now says.
     const p = this.pending.find(
       (p) =>
@@ -791,10 +848,11 @@ export class HubStore extends HubState {
     const id = conversationID(m, key);
     const draft = this.drafts[id] ?? "";
     const text = p.request.payload.text;
-    if (draft.includes(text)) return;
+    if (draft.includes(text)) return id;
     this.drafts = { ...this.drafts, [id]: draft ? `${draft}\n${text}` : text };
     this.storage.journalDrafts(this.drafts);
     void this.storage.set("drafts", this.drafts);
+    return id;
   }
   private takePeerRefs(
     m: { m: string; key: string },
@@ -1047,6 +1105,7 @@ export class HubStore extends HubState {
     this.push.clear();
   }
   setDraft(text: string) {
+    this.sendNoteState.set(undefined);
     this.drafts = { ...this.drafts, [this.draftKey]: text };
     this.storage.journalDrafts(this.drafts);
     clearTimeout(this.persistTimer);
@@ -1135,6 +1194,7 @@ export class HubStore extends HubState {
   }
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
+    this.sendNoteState.set(undefined);
     if (a && this.chat.route) {
       if (new TextEncoder().encode(text).length > 16384) {
         this.error = "Too long to send from here, max 16 KB";

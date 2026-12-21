@@ -562,8 +562,11 @@ Settings. A draft stays with its conversation: the Ended dock offers [Copy], and
 the same pane offers [Move draft here]. Refused text is never lost: Edit appends it below whatever
 is in the field, never over it; otherwise it stays in the send log until discarded. A send the hub
 rejects outright (an error, not a refusal) goes back to the draft of the conversation it was
-written in, below anything typed since; if that conversation is gone it stays in the send log,
-refused. The two verification refusals are the exception: the message may already have been
+written in, below anything typed since, and says so in the composer's hint line ("Not sent
+(bad_request). Your text is back in the box."; it wraps to a second line on a phone) until the next
+edit, the next send or any change of conversation, and only while that composer is on screen: if the
+composer goes while the note is up (the conversation ends), or was never there, the page's banner says it; if that conversation is
+gone it stays in the send log, refused, with the page's banner. The two verification refusals are the exception: the message may already have been
 delivered, so its text stays in the send log with Edit retained text rather than returning on its
 own.
 
@@ -665,7 +668,8 @@ the dock, between transcript and composer:
   of screen height with "Show all".
 - Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
   and scrolls within itself; on a short screen only the card gives way, and a card too short to pin
-  its head, an option and its actions scrolls as a whole. If even the key pad and the composer can't
+  its head, an option and its actions scrolls as a whole. While it scrolls, a 1.5 rem fade at each
+  edge with more behind it is the cue (T3 Code's `scrollFade`). If even the key pad and the composer can't
   fit, the dock itself scrolls, so every control stays reachable.
   The Esc link appears only when the footer says Esc cancels.
 

@@ -837,3 +837,324 @@ for (const size of [
         await expect.poll(fromEnd).toBeLessThanOrEqual(1);
       });
     });
+
+// A rejected send says so at the composer, in its hint line, and puts nothing above the header.
+test("a rejected send is reported in the composer's hint line, until the next edit or switch", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  const hint = page.locator("#composer-hint");
+  const notSent = page.locator("#composer-hint", { hasText: "Not sent" });
+  const reject = async () => {
+    await field.fill("bad\u0001text");
+    await page.getByTestId("composer-send").click();
+    await expect(hint).toHaveText(
+      "Not sent (bad_request). Your text is back in the box.",
+    );
+    await expect(field).toHaveValue("bad\u0001text");
+  };
+  await reject();
+  await expect(hint).toHaveAttribute("role", "alert");
+  // Nothing sits above the header or pushes the page.
+  await expect(page.locator(".app-error")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.querySelector("header")!.getBoundingClientRect().top,
+    ),
+  ).toBe(0);
+  // The next edit clears it.
+  await field.press("End");
+  await page.keyboard.type("x");
+  await expect(notSent).toHaveCount(0);
+  // A switch clears it: away to the next agent and back.
+  await field.fill("");
+  await reject();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(page.getByTestId("conversation")).not.toHaveAttribute(
+    "data-agent",
+    "local/claude",
+  );
+  await expect(notSent).toHaveCount(0);
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(page.getByTestId("conversation")).toHaveAttribute(
+    "data-agent",
+    "local/claude",
+  );
+  await expect(notSent).toHaveCount(0);
+  await expect(field).toHaveValue("bad\u0001text");
+});
+
+// The recovery sentence wraps rather than being cut, at the width a 44 px touch Send leaves.
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 375, height: 667 },
+])
+  test(`a rejected send's note is whole on a touch phone, ${viewport.width}x${viewport.height}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ viewport, hasTouch: true });
+    await page.goto("/a/local/claude?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByTestId("composer-input").fill("bad\u0001text");
+    await page.getByTestId("composer-send").tap();
+    const hint = page.locator("#composer-hint");
+    await expect(hint).toHaveText(
+      "Not sent (bad_request). Your text is back in the box.",
+    );
+    const send = (await page.getByTestId("composer-send").boundingBox())!;
+    expect(send.width).toBeGreaterThanOrEqual(44);
+    const fit = await hint.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      return {
+        across: el.scrollWidth - el.clientWidth,
+        down: el.scrollHeight - el.clientHeight,
+        lines: Math.round(box.height / line),
+        right: box.right,
+      };
+    });
+    // Nothing is cut: not sideways, not below, and at most two lines.
+    expect(fit.across).toBeLessThanOrEqual(1);
+    expect(fit.down).toBeLessThanOrEqual(1);
+    expect(fit.lines).toBeLessThanOrEqual(2);
+    expect(fit.right).toBeLessThanOrEqual(send.x);
+    await expect(page.locator(".app-error")).toHaveCount(0);
+  });
+
+// A rejection can only be said at the composer when the composer is on screen with that draft.
+for (const away of ["ended", "read-only"] as const)
+  test(`a rejection with the composer gone (${away}) keeps the banner`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/a/local/claude?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+    await page.getByTestId("composer-input").fill("bad\u0001text");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("pending-message")).toHaveCount(1);
+    if (away === "ended")
+      await page.evaluate(() =>
+        window.__mockHub!.setConversation(
+          "local",
+          "claude",
+          "claude/fixture",
+          "exited",
+        ),
+      );
+    else
+      await page.evaluate(() => {
+        history.pushState({}, "", "/c/local/claude/fixture?mock=1");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+    await expect(page.getByTestId("composer-input")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__mockHub!.rejectHeldSend("bad\u0001text")),
+      )
+      .toBe(true);
+    // Said on the page, since there is no composer to say it at; the text is in its draft.
+    await expect(page.locator(".app-error")).toContainText(
+      "Not sent (bad_request)",
+    );
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect.poll(() => draftOf(page)).toBe("bad\u0001text");
+  });
+
+const draftOf = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        JSON.parse(
+          localStorage.getItem("hub-lit-draft-recovery") ?? "{}",
+        ) as Record<string, string>
+      )["local/claude/fixture"] ?? "",
+  );
+
+// The other order: the hub refuses the send, and in the same moment the conversation ends. The
+// rejection is said whichever comes first, and a later return to live brings no stale note.
+for (const gone of ["exited", "missing"] as const)
+  test(`a rejection just before the composer goes (${gone}) is not silent`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/a/local/claude?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+    const field = page.getByTestId("composer-input");
+    await field.fill("bad\u0001text");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("pending-message")).toHaveCount(1);
+    await page.evaluate((gone) => {
+      const hub = window.__mockHub!;
+      hub.holdSendRequests(false);
+      hub.setConversation("local", "claude", "claude/fixture", gone);
+    }, gone);
+    await expect(page.getByTestId("composer-input")).toHaveCount(0);
+    await expect(page.locator(".app-error")).toContainText(
+      "Not sent (bad_request)",
+    );
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect.poll(() => draftOf(page)).toBe("bad\u0001text");
+    // Back to live: the draft is there and the old note is not.
+    await page.evaluate(() =>
+      window.__mockHub!.setConversation("local", "claude", "claude/fixture"),
+    );
+    await expect(field).toHaveValue("bad\u0001text");
+    await expect(
+      page.locator("#composer-hint", { hasText: "Not sent" }),
+    ).toHaveCount(0);
+  });
+
+// The note belongs to one draft: a same-pane change of conversation ends it for good.
+test("a rejection note does not come back after the pane's conversation changes and returns", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  await field.fill("bad\u0001text");
+  await page.getByTestId("composer-send").click();
+  const notSent = page.locator("#composer-hint", { hasText: "Not sent" });
+  await expect(notSent).toHaveCount(1);
+  await page.evaluate(() =>
+    window.__mockHub!.setConversation("local", "claude", "codex/fixture"),
+  );
+  await expect(notSent).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.setConversation("local", "claude", "claude/fixture"),
+  );
+  await expect(field).toHaveValue("bad\u0001text");
+  await expect(notSent).toHaveCount(0);
+});
+
+// Sending again takes the note down at once, before the hub's reply.
+test("sending again clears the note before the hub answers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  await field.fill("bad\u0001text");
+  await page.getByTestId("composer-send").click();
+  const notSent = page.locator("#composer-hint", { hasText: "Not sent" });
+  await expect(notSent).toHaveCount(1);
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("pending-message")).toHaveCount(1);
+  await expect(notSent).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  await expect(notSent).toHaveCount(1);
+});
+
+// A question card that scrolls fades the edge that has more behind it (T3 Code's scrollFade).
+test("a question card that scrolls marks and fades its edges", async ({
+  newPage,
+}) => {
+  const page = await newPage({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+  });
+  await page.goto("/a/devbox/question?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const card = page.getByTestId("ask-card");
+  await expect(card).toBeVisible();
+  const scrolls = await card.evaluate(
+    (el) => el.scrollHeight > el.clientHeight,
+  );
+  expect(scrolls).toBe(true);
+  await expect(card).toHaveAttribute("data-fade-bottom", "true");
+  await expect(card).toHaveAttribute("data-fade-top", "false");
+  const fades = (selector: string, pseudo: string) =>
+    card
+      .locator(selector)
+      .evaluate(
+        (el, pseudo) => getComputedStyle(el, pseudo).backgroundImage,
+        pseudo,
+      );
+  expect(await fades(".ask-actions", "::before")).toContain("linear-gradient");
+  expect(await fades(".ask-head", "::after")).toBe("none");
+  await card.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(card).toHaveAttribute("data-fade-bottom", "false");
+  await expect(card).toHaveAttribute("data-fade-top", "true");
+  expect(await fades(".ask-head", "::after")).toContain("linear-gradient");
+  expect(await fades(".ask-actions", "::before")).toBe("none");
+});
+test("a question card that fits shows no fade", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/a/devbox/question?mock=1");
+  const card = page.getByTestId("ask-card");
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute("data-fade-top", "false");
+  await expect(card).toHaveAttribute("data-fade-bottom", "false");
+});
+
+// A card that scrolls as a whole (too short to pin its head and actions) masks its edges instead.
+test("a short question card masks its edges as it scrolls: start, middle, end", async ({
+  newPage,
+}) => {
+  const page = await newPage({
+    viewport: { width: 667, height: 375 },
+    hasTouch: true,
+  });
+  await page.goto("/a/devbox/question?mock=1&view=screen");
+  const card = page.getByTestId("ask-card");
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute("data-tight", "true");
+  const mask = () =>
+    card.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return style.maskImage || style.webkitMaskImage || "none";
+    });
+  const scrollTo = (at: "start" | "middle" | "end") =>
+    card.evaluate((el, at) => {
+      const room = el.scrollHeight - el.clientHeight;
+      el.scrollTop = at === "start" ? 0 : at === "end" ? room : room / 2;
+    }, at);
+  await scrollTo("start");
+  await expect(card).toHaveAttribute("data-fade-top", "false");
+  await expect(card).toHaveAttribute("data-fade-bottom", "true");
+  const start = await mask();
+  await scrollTo("middle");
+  await expect(card).toHaveAttribute("data-fade-top", "true");
+  await expect(card).toHaveAttribute("data-fade-bottom", "true");
+  const middle = await mask();
+  await scrollTo("end");
+  await expect(card).toHaveAttribute("data-fade-top", "true");
+  await expect(card).toHaveAttribute("data-fade-bottom", "false");
+  const end = await mask();
+  for (const image of [start, middle, end])
+    expect(image).toContain("linear-gradient");
+  expect(new Set([start, middle, end]).size).toBe(3);
+});
+
+// The compact one-line row keeps its state word for assistive technology, online and offline.
+for (const online of [true, false])
+  test(`a one-line row's accessible name carries its state, ${online ? "online" : "offline"}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    if (!online) {
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await expect(page.getByTestId("agents-list")).toContainText("as of");
+    }
+    const row = page.locator(
+      '.machine-groups [data-agent="devbox/permission"]',
+    );
+    await expect(row.locator(".row-line2")).toHaveCount(0);
+    await expect(row).toHaveAccessibleName(
+      online
+        ? /^permission Needs approval · \d+m$/
+        : /^permission Needs approval · as of \d\d:\d\d$/,
+    );
+  });

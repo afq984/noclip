@@ -719,8 +719,8 @@ export class MockHub {
         this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor });
   }
   /** The terminal moves on to another conversation, as after /clear. */
-  setConversation(m: string, term: string, key: string) {
-    this.patchAgent(m, term, { conv: { key, liveness: "live" } });
+  setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
+    this.patchAgent(m, term, { conv: { key, liveness } });
   }
   removeAgent(m: string, term: string) {
     this.agents = this.agents.filter((a) => !(a.m === m && a.term === term));
@@ -1861,7 +1861,7 @@ export interface MockControl {
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
   setStatus(m: string, term: string, status: Status): void;
-  setConversation(m: string, term: string, key: string): void;
+  setConversation(m: string, term: string, key: string, liveness?: "live" | "exited" | "missing"): void;
   removeAgent(m: string, term: string): void;
   holdSendRequests(hold: boolean): void;
   rejectHeldSend(text: string): boolean;
@@ -2013,7 +2013,7 @@ export async function createMockTransport(): Promise<Transport> {
     inputFailure: reason => hub.inputFailure(reason),
     failNextManage: code => hub.failNextManage(code),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),
-    setConversation: (m, term, key) => hub.setConversation(m, term, key),
+    setConversation: (m, term, key, liveness) => hub.setConversation(m, term, key, liveness),
     removeAgent: (m, term) => hub.removeAgent(m, term),
     holdSendRequests: hold => hub.holdSendRequests(hold),
     rejectHeldSend: text => hub.rejectHeldSend(text),

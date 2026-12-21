@@ -325,11 +325,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent;
     if (!a) return nothing;
-    if (
-      !m.chat.route &&
-      !m.push.pending &&
-      (a.conv?.liveness === "exited" || a.conv?.liveness === "missing")
-    )
+    if (!m.composerShown)
       return html`<div class="ended">
         Transcript unavailable.
         <button @click=${() => this.navigate("/history")}>
@@ -359,6 +355,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                   : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
+    const note = m.sendNote;
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
@@ -495,14 +492,14 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${hint}</p>` : nothing}
+          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${hint}</p>` : nothing}
           <button
             type="submit"
             class="btn btn-primary send"
             data-testid="composer-send"
             ?disabled=${disabled}
             title=${`${sendLabel} (Ctrl+Enter)`}
-            aria-describedby=${hint || chat ? "composer-hint" : nothing}
+            aria-describedby=${hint || chat || note ? "composer-hint" : nothing}
           >
             ${icon(sendLabel === "Type" ? "term" : sendLabel === "Hold" ? "hold" : "send")}<span
               class="sr-only"

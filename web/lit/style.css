@@ -1050,6 +1050,40 @@ hub-ask > .ask {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
+/* A card that scrolls fades the edge that has more behind it, as T3 Code's question panel does
+   (ScrollArea scrollFade, 1.5 rem). With the head and actions pinned the fade sits under the head
+   and over the actions, so they stay crisp; when all of the card scrolls it masks the card. */
+.ask[data-tight="false"][data-fade-top="true"] .ask-head::after,
+.ask[data-tight="false"][data-fade-bottom="true"] .ask-actions::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.5rem;
+  pointer-events: none;
+}
+.ask[data-tight="false"][data-fade-top="true"] .ask-head::after {
+  top: 100%;
+  background: linear-gradient(var(--bg-app), transparent);
+}
+.ask[data-tight="false"][data-fade-bottom="true"] .ask-actions::before {
+  bottom: 100%;
+  background: linear-gradient(transparent, var(--bg-app));
+}
+.ask[data-tight="true"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
+}
+.ask[data-tight="true"][data-fade-top="true"] {
+  mask-image: linear-gradient(transparent, #000 1.5rem);
+}
+.ask[data-tight="true"][data-fade-top="true"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(
+    transparent,
+    #000 1.5rem,
+    #000 calc(100% - 1.5rem),
+    transparent
+  );
+}
 .ask-head .kind {
   flex: none;
   font-weight: var(--weight-strong);
@@ -1500,6 +1534,14 @@ hub-ask > .ask {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The recovery note is the one hint that must be read whole: it wraps, to two lines at the width
+   a 44 px Send leaves on a phone. */
+.composer-hint--danger {
+  color: var(--danger);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 .composer-hint::first-letter {
   text-transform: uppercase;
