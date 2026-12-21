@@ -431,10 +431,8 @@ heading says why the box can't take work; a running box says nothing.
 │ ◐ etl          Working · as of 09:56 │
 │ ▣ infra              Needs a restart │
 │ ○ plan            Idle · as of 09:40 │
-│   Still running, but this hub can't  │
-│   reach it until it restarts.        │
 │ ▣ sandbox                  Starting… │
-│   Starting the box.                  │
+│   No agents yet.                     │
 ├──────────────────────────────────────┤
 │ LOCAL                                │
 │ ○ notes                    Idle · 2m │
@@ -443,15 +441,17 @@ heading says why the box can't take work; a running box says nothing.
 
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
-| Starting | Starting… | none yet; "Starting the box" | — |
+| Starting | Starting… | none yet; "No agents yet." | — |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
-| Running, needs a restart | Needs a restart | as of the last contact; the box keeps running, and restarting can lose turns in progress | disabled, as above |
+| Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you* | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
 "Outcome unknown" in the header, the list and the screen reader's status alike. Its card says
-only what is known: no result was reported, the last thing seen, and that nothing was sent again.
+only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
+re-sent." The work may have finished before its report was lost, so the card doesn't say it
+stopped. The last thing seen is in the transcript just above, and on the list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
@@ -465,10 +465,8 @@ turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 │ Writing the page now.                │
 │ › Edit docs/getting-started.md       │
 ├──────────────────────────────────────┤
-│ Outcome unknown. The agent stopped   │
-│ without reporting a result. Last     │
-│ seen: Edit docs/getting-started.md.  │
-│ Nothing was sent again.     [Resume] │
+│ Outcome unknown. No result reported. │
+│ Nothing was re-sent.        [Resume] │
 ├──────────────────────────────────────┤
 │ [Message docs…]                  [↑] │
 │ Resume the agent to send             │
@@ -479,7 +477,10 @@ turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 list with focus on the row the agent was opened from, in *Needs you* or its group. If that row is
 gone or folded away, or a reload forgot it, focus goes to the agent's other visible row, else the
 group's heading. On desktop the list stays beside the conversation, and Alt+↑/↓ moves across
-boxes. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
+boxes. The selected row follows the same rule: exactly one row is selected, the one the agent was
+opened from (a group row, even a one-line one, or its *Needs you* row). With no recorded origin
+(a URL, a push, a reload) it is the *Needs you* row while it shows, else the group row; Alt+↑/↓
+select the group row and Alt+N the *Needs you* row; a folded group hands it to the other row. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
 user answers a question in another, selecting an answer and then sending it.
 
 **Preview 1 only.** The preview runs only when its own server opts in (`web/scripts/server.mjs
@@ -555,7 +556,12 @@ send is accepted (held counts: the outbox has it), by Discard, or by Unpair. Dra
 and, like the outbox, are never evicted; 16 KB each; shown as ✎ on the agent row and counted in
 Settings. A draft stays with its conversation: the Ended dock offers [Copy], and a new session in
 the same pane offers [Move draft here]. Refused text is never lost: Edit appends it below whatever
-is in the field, never over it; otherwise it stays in the send log until discarded.
+is in the field, never over it; otherwise it stays in the send log until discarded. A send the hub
+rejects outright (an error, not a refusal) goes back to the draft of the conversation it was
+written in, below anything typed since; if that conversation is gone it stays in the send log,
+refused. The two verification refusals are the exception: the message may already have been
+delivered, so its text stays in the send log with Edit retained text rather than returning on its
+own.
 
 ### 5.4 Held while offline
 

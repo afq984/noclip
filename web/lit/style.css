@@ -932,7 +932,14 @@ kbd {
   position: relative;
   flex: none;
   background: var(--bg-content);
-  padding: 0 var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+  padding: 0 var(--space-3);
+}
+/* The bottom space (and the safe area) is the dock's last item, so it stays after the composer
+   even when the dock scrolls. */
+.dock-inner::after {
+  content: "";
+  flex: none;
+  height: max(var(--space-3), env(safe-area-inset-bottom));
 }
 .dock-inner {
   max-width: var(--measure-conversation);
@@ -1375,6 +1382,7 @@ hub-ask > .ask {
 }
 /* The composer is T3 Code's card: the field on top, attach and a round Send below. */
 .composer {
+  cursor: text;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "field field field" "attach hint send";
@@ -1394,6 +1402,9 @@ hub-ask > .ask {
 }
 .composer .attach {
   grid-area: attach;
+}
+.composer button {
+  cursor: pointer;
 }
 .composer .field {
   grid-area: field;
@@ -1868,6 +1879,10 @@ hub-screen {
 }
 .sheet-close {
   float: right;
+}
+/* Without a chat head the floated × sits on the first heading's line: centred on its 20 px line. */
+.sheet:not(:has(.chat-sheet-head)) .sheet-close {
+  margin-top: calc((var(--leading-lg) - var(--target)) / 2);
 }
 .sheet p {
   margin-block: var(--space-4);

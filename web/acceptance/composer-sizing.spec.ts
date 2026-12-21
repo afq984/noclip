@@ -77,3 +77,34 @@ for (const viewport of [
     });
   });
 }
+
+for (const touch of [true, false])
+  test(`a ${touch ? "tap" : "click"} anywhere on the composer card focuses the field`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: touch
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+      hasTouch: touch,
+    });
+    await page.goto("/a/local/claude?mock=1");
+    const field = page.getByTestId("composer-input");
+    await expect(field).toBeVisible();
+    const card = page.locator("#composer");
+    await expect(card).toHaveCSS("cursor", "text");
+    // Send with an empty draft doesn't pull focus into the field.
+    await page.getByTestId("composer-send").click({ force: true });
+    await expect(field).not.toBeFocused();
+    await field.fill("abc");
+    await field.evaluate((el) => el.blur());
+    const box = (await card.boundingBox())!;
+    const x = box.x + box.width / 2,
+      y = box.y + box.height - 12;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(field).toBeFocused();
+    expect(
+      await field.evaluate((el: HTMLTextAreaElement) => el.selectionStart),
+    ).toBe(3);
+  });

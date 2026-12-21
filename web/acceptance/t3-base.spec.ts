@@ -408,24 +408,46 @@ test("the busy box agent's state line fits a phone", async ({ newPage }) => {
   );
 });
 
-/** Scrolls the dock to its end, as a user can, then checks the control is whole on screen and on
- * top. Only the dock scrolls; nothing scrolls an ancestor the user can't. */
-const reachable = (page: Page, testId: string) =>
-  page.getByTestId(testId).evaluate((el) => {
-    const dock = el.closest(".conversation-dock");
-    if (dock) dock.scrollTop = dock.scrollHeight;
+/** Drags the dock up with a finger, as a user can, then checks the control is whole on screen,
+ * clear of the bottom safe area, and on top. Nothing scrolls programmatically, so a dock the user
+ * can't scroll fails. */
+async function reachable(page: Page, testId: string, inset = 0) {
+  const cdp = await page.context().newCDPSession(page);
+  const dock = (await page.locator(".conversation-dock").boundingBox())!;
+  const bottom = Math.min(dock.y + dock.height, page.viewportSize()!.height);
+  for (let drag = 0; drag < 2; drag++) {
+    const x = dock.x + 24,
+      y = bottom - 24;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    for (let step = 1; step <= 10; step++)
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: y - step * 15 }],
+      });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  }
+  await page.waitForTimeout(200);
+  await cdp.detach();
+  return page.getByTestId(testId).evaluate((el, inset) => {
     const r = el.getBoundingClientRect();
     const centre = document.elementFromPoint(
       r.x + r.width / 2,
       r.y + r.height / 2,
     );
     return {
-      whole: r.top >= 0 && r.bottom <= innerHeight,
+      whole: r.top >= 0 && r.bottom <= innerHeight - inset,
       onTop: !!centre && el.contains(centre),
       x: r.x + r.width / 2,
       y: r.y + r.height / 2,
     };
-  });
+  }, inset);
+}
 
 for (const viewport of [
   { width: 667, height: 375 },
@@ -435,6 +457,11 @@ for (const viewport of [
     newPage,
   }) => {
     const page = await newPage({ viewport, hasTouch: true });
+    // A phone's home indicator: the dock must end clear of it, even when it scrolls.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { bottom: 21 },
+    });
     await page.goto("/a/local/claude?mock=1&view=screen");
     await expect(page.getByTestId("app-ready")).toBeVisible();
     await page.getByTestId("screen-keys").tap();
@@ -443,7 +470,7 @@ for (const viewport of [
     // Line breaks, as the review typed them: Type must still be reachable.
     await field.fill("echo 1\necho 2");
     await field.evaluate((el) => el.blur());
-    let type = await reachable(page, "composer-send");
+    let type = await reachable(page, "composer-send", 21);
     expect([type.whole, type.onTop]).toEqual([true, true]);
     // A long command that wraps to two lines: the mock takes raw input only without line breaks.
     await field.fill(`echo ${"x".repeat(140)}`);
@@ -451,7 +478,7 @@ for (const viewport of [
     expect(
       await field.evaluate((el) => el.getBoundingClientRect().height),
     ).toBeGreaterThan(60);
-    type = await reachable(page, "composer-send");
+    type = await reachable(page, "composer-send", 21);
     expect([type.whole, type.onTop]).toEqual([true, true]);
     await page.touchscreen.tap(type.x, type.y);
     await expect
@@ -489,4 +516,162 @@ test("at 667x375 Screen, an open approval and a six-line draft keep the composer
   expect([action.whole, action.onTop]).toEqual([true, true]);
   const keys = await reachable(page, "screen-keys");
   expect([keys.whole, keys.onTop]).toEqual([true, true]);
+});
+
+test("a rejected send never loses the draft", async ({ newPage }) => {
+  const page = await newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  const sends = () =>
+    page.evaluate(() => window.__mockHub!.inspect().sends.length);
+  await page.goto("/a/local/claude?mock=1&view=screen");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  // Type takes one line: a draft with a line break stays, with the reason.
+  await page.getByTestId("screen-keys").tap();
+  await field.fill("echo 1\necho 2");
+  await page.getByTestId("composer-send").tap();
+  await expect(page.getByRole("alert")).toContainText("Type sends one line");
+  await expect(field).toHaveValue("echo 1\necho 2");
+  expect(await sends()).toBe(0);
+  // A send the hub rejects outright comes back to the draft.
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByTestId("screen-keys").tap();
+  await expect(page.locator("#keypad")).toHaveCount(0);
+  await field.fill("bad\u0001text");
+  await page.getByTestId("composer-send").tap();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toHaveValue("bad\u0001text");
+  expect(await sends()).toBe(0);
+});
+
+test("a rejection after a reload restores only the rejected send", async ({
+  page,
+}) => {
+  await page.goto("/a/local/live?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  for (const text of ["already queued", "also queued"]) {
+    await field.fill(text);
+    await page.getByTestId("composer-send").click();
+    await expect(field).toHaveValue("");
+  }
+  const queued = () =>
+    page.evaluate(() =>
+      window
+        .__mockHub!.inspect()
+        .sends.filter((s) => s.state.state === "queued")
+        .map((s) =>
+          "text" in s.request.payload ? s.request.payload.text : "",
+        ),
+    );
+  await expect.poll(queued).toEqual(["already queued", "also queued"]);
+  const accepted = () =>
+    page.evaluate(() =>
+      window
+        .__mockHub!.inspect()
+        .sends.map((s) => ({ id: s.request.id, rid: s.request.rid })),
+    );
+  const first = await accepted();
+  expect(first).toHaveLength(2);
+  // After the reload, hold the replayed sends so they are still in flight when the third fails.
+  await page.addInitScript(() => {
+    let hub: Window["__mockHub"];
+    Object.defineProperty(window, "__mockHub", {
+      configurable: true,
+      get: () => hub,
+      set: (value) => {
+        hub = value;
+        value.holdSendRequests(true);
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("pending-message")).toHaveCount(2);
+  await field.fill("bad\u0001msg");
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("pending-message")).toHaveCount(3);
+  // The hub refuses only the third, while the two replays are still sending. Its request ID is
+  // new to this load, so the error cannot name a replay.
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__mockHub!.rejectHeldSend("bad\u0001msg")),
+    )
+    .toBe(true);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toHaveValue("bad\u0001msg");
+  const pending = page.getByTestId("pending-message");
+  await expect(pending).toHaveCount(2);
+  await expect(pending.filter({ hasText: "also queued" })).toHaveCount(1);
+  // The replays then go through under their original durable IDs.
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  await expect.poll(queued).toEqual(["already queued", "also queued"]);
+  const replayed = await accepted();
+  expect(replayed.map((s) => s.rid)).toEqual(first.map((s) => s.rid));
+  // An error naming an accepted send's request never undoes it, whatever the ID format.
+  await page.evaluate((re) => window.__mockHub!.errorFor(re), replayed[1]!.id);
+  await expect(field).toHaveValue("bad\u0001msg");
+  await expect(pending).toHaveCount(2);
+  await expect.poll(queued).toEqual(["already queued", "also queued"]);
+});
+
+for (const move of ["conversation", "agent"] as const)
+  test(`a rejected Type returns to the conversation it was typed in when the ${move} ${move === "agent" ? "ends" : "moves on"}`, async ({
+    page,
+  }) => {
+    await page.goto("/a/local/claude?mock=1&view=screen");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    await page.getByTestId("screen-keys").click();
+    await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+    await field.fill("bad\u0001text");
+    await page.getByTestId("composer-send").click();
+    await expect(field).toHaveValue("");
+    await field.fill("new A");
+    const journal = () =>
+      page.evaluate(
+        () =>
+          JSON.parse(
+            localStorage.getItem("hub-lit-draft-recovery") ?? "{}",
+          ) as Record<string, string>,
+      );
+    if (move === "conversation") {
+      await page.evaluate(() =>
+        window.__mockHub!.setConversation("local", "claude", "codex/fixture"),
+      );
+      await expect(field).toHaveValue("");
+      await field.fill("new B");
+    } else
+      await page.evaluate(() =>
+        window.__mockHub!.removeAgent("local", "claude"),
+      );
+    await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect
+      .poll(async () => (await journal())["local/claude/fixture"])
+      .toBe("new A\nbad\u0001text");
+    if (move === "conversation") {
+      expect((await journal())["local/codex/fixture"]).toBe("new B");
+      await page.evaluate(() =>
+        window.__mockHub!.setConversation("local", "claude", "claude/fixture"),
+      );
+      await expect(field).toHaveValue("new A\nbad\u0001text");
+    }
+  });
+
+test("Type's line-break advice offers closing Keys only when that would help", async ({
+  page,
+}) => {
+  await page.goto("/a/sandbox-2/unknown?mock=1&view=screen");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByTestId("composer-input").fill("a\nb");
+  await page.getByTestId("composer-send").click({ force: true });
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText(
+    "Type sends one line. Remove the line breaks.",
+  );
+  await expect(alert).not.toContainText("close Keys");
+  await expect(page.getByTestId("composer-input")).toHaveValue("a\nb");
 });

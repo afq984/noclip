@@ -52,7 +52,24 @@ export class HubAgents extends SignalWatcher(LitElement) {
             (b) => b.m === a.managed?.by?.m && b.term === a.managed?.by?.term,
           )
         : undefined;
-    const current = m.agent?.m === a.m && m.agent?.term === a.term && !compact;
+    // One row is selected: the one the agent was opened from. With no recorded origin (a URL, a
+    // push, a reload) that is the Needs you row while it shows, else the group row. A folded
+    // group hands the selection to the agent's other row.
+    const id = `${a.m}/${a.term}`;
+    const inNeeds = this.displayedNeeds.some(
+      (b) => b.m === a.m && b.term === a.term,
+    );
+    const groupShown =
+      !m.folded[a.box ? `box:${a.box.box}` : isQuiet(a) ? "managed" : a.m];
+    const fromNeeds = m.listOrigin?.id === id ? m.listOrigin.needs : undefined;
+    const wantNeeds =
+      fromNeeds === undefined
+        ? inNeeds || !groupShown
+        : fromNeeds
+          ? inNeeds || !groupShown
+          : inNeeds && !groupShown;
+    const current =
+      m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
@@ -67,7 +84,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       data-agent=${`${a.m}/${a.term}`}
       aria-current=${ifDefined(current ? "page" : undefined)}
       @click=${() => {
-        m.listOrigin = { id: `${a.m}/${a.term}`, needs };
+        m.nextOrigin = { id: `${a.m}/${a.term}`, needs };
         this.navigate(`/a/${a.m}/${a.term}`);
       }}
     >
@@ -185,16 +202,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   ...inBox.filter(isQuiet),
                 ].map((a) => this.row(a))}
                 ${
-                  box.router === "restart"
+                  // The heading's note says the box's state; nothing repeats it here.
+                  !inBox.length
                     ? html`<p class="box-notice">
-                        Still running, but this hub can't reach it until it
-                        restarts. Restarting can lose turns in progress.
+                        ${box.phase === "starting" ? "No agents yet." : "No agents in this box."}
                       </p>`
-                    : !inBox.length
-                      ? html`<p class="box-notice">
-                          ${box.phase === "starting" ? "Starting the box. Its agents show here once it runs." : "No agents in this box."}
-                        </p>`
-                      : nothing
+                    : nothing
                 }
               </div>
             </section>`;

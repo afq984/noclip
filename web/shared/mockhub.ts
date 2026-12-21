@@ -133,6 +133,17 @@ export class MockHub {
     this.pausedSends = hold;
     if (!hold) for (const {c,q} of this.waitingSends.splice(0)) this.request(c,q);
   }
+  /** The hub refuses the held send carrying this text, as for text it cannot accept. */
+  rejectHeldSend(text: string): boolean {
+    const i = this.waitingSends.findIndex(({ q }) => "text" in q.payload && q.payload.text === text);
+    const [w] = i < 0 ? [] : this.waitingSends.splice(i, 1);
+    if (w) this.emit(w.c, { t: "err", re: w.q.id, code: "bad_request", msg: "Invalid send" });
+    return !!w;
+  }
+  /** An error naming a request, as a stale or repeated reply would. */
+  errorFor(re: string) {
+    for (const c of this.clients) this.emit(c, { t: "err", re, code: "bad_request", msg: "Invalid send" });
+  }
   patchAsk(update: Partial<Ask> | null, m = "devbox", term = "permission") {
     const a = this.agents.find(a => a.m === m && a.term === term)!;
     if (update === null) delete a.ask;
@@ -707,6 +718,19 @@ export class MockHub {
       if (publish && client.watches.has(`${m}/${key}`))
         this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor });
   }
+  /** The terminal moves on to another conversation, as after /clear. */
+  setConversation(m: string, term: string, key: string) {
+    this.patchAgent(m, term, { conv: { key, liveness: "live" } });
+  }
+  removeAgent(m: string, term: string) {
+    this.agents = this.agents.filter((a) => !(a.m === m && a.term === term));
+    const d: Extract<HubMessage, { t: "agents.delta" }> = {
+      t: "agents.delta", epoch: this.epoch, v: ++this.version, upsert: [],
+      remove: [{ m, term, at: this.clock }],
+    };
+    this.journal.push(d);
+    for (const c of this.clients) if (c.resumed) this.emit(c, d);
+  }
   patchAgent(m: string, term: string, patch: Partial<Agent>) {
     const a = this.agents.find((a) => a.m === m && a.term === term)!;
     Object.assign(a, patch);
@@ -789,6 +813,8 @@ export class MockHub {
     const re = "id" in q ? q.id : "";
     const err = (code: Extract<HubMessage, { t: "err" }>["code"], msg = code) =>
       this.emit(c, { t: "err", re, code, msg });
+    // The hub's envelope rule (api.md): a request id is at most 16 characters.
+    if (re.length > 16) { err("bad_request"); return; }
     if (q.t === "auth") {
       c.authenticated = true;
       this.emit(c, {
@@ -1835,7 +1861,11 @@ export interface MockControl {
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
   setStatus(m: string, term: string, status: Status): void;
+  setConversation(m: string, term: string, key: string): void;
+  removeAgent(m: string, term: string): void;
   holdSendRequests(hold: boolean): void;
+  rejectHeldSend(text: string): boolean;
+  errorFor(re: string): void;
   patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
   online(value: boolean): void;
   advance(): void;
@@ -1983,7 +2013,11 @@ export async function createMockTransport(): Promise<Transport> {
     inputFailure: reason => hub.inputFailure(reason),
     failNextManage: code => hub.failNextManage(code),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),
+    setConversation: (m, term, key) => hub.setConversation(m, term, key),
+    removeAgent: (m, term) => hub.removeAgent(m, term),
     holdSendRequests: hold => hub.holdSendRequests(hold),
+    rejectHeldSend: text => hub.rejectHeldSend(text),
+    errorFor: re => hub.errorFor(re),
     patchAsk: (update, m, term) => hub.patchAsk(update, m, term),
     online: (v) => hub.online(v),
     advance: () => hub.advance(),

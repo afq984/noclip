@@ -175,8 +175,18 @@ export class HubApp extends SignalWatcher(LitElement) {
         }
       }
     }
-    if (a) this.navigate(`/a/${a.m}/${a.term}`);
+    if (a) {
+      // Alt+N opens from Needs you; Alt+↑/↓ walk the groups.
+      this.hub.nextOrigin = { id: `${a.m}/${a.term}`, needs: e.key === "n" };
+      this.navigate(`/a/${a.m}/${a.term}`);
+    }
   };
+  private composerControl(target: EventTarget | null) {
+    return (
+      target instanceof Element &&
+      !!target.closest("button, textarea, input, a, label, select")
+    );
+  }
   private navigate(path: string) {
     this.dock = "";
     this.hub.terminalInput = false;
@@ -186,9 +196,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.hub.navigate(path);
   }
   private shownRoute = "";
-  /** In the preview, returning to the list by app or browser Back focuses
-   * the visible row the agent was opened from, else its other visible row,
-   * else its group's heading. */
+  /** In the preview, returning to the list by app or browser Back focuses the visible row the
+   * entry just left was opened from. With no origin it follows the selection's rule: the Needs
+   * you row while it shows, else the group row; then the group's heading. */
   private async returnFocus() {
     const from = this.shownRoute,
       route = this.hub.route;
@@ -201,11 +211,10 @@ export class HubApp extends SignalWatcher(LitElement) {
       list?.querySelector<HTMLElement>(`${where} [data-agent="${id}"]`);
     const group = row(".machine-groups"),
       need = row("[data-testid=needs-you]");
-    // The origin is lost on reload; a visible need still beats the heading.
-    const fromNeeds =
-      this.hub.listOrigin?.id === id && this.hub.listOrigin.needs;
+    const origin = this.hub.returnOrigin;
+    const fromGroup = origin?.id === id && !origin.needs;
     const target = [
-      ...(fromNeeds ? [need, group] : [group, need]),
+      ...(fromGroup ? [group, need] : [need, group]),
       group?.closest("section")?.querySelector<HTMLElement>("h2 button"),
     ].find((el) => el?.checkVisibility());
     target?.focus();
@@ -377,9 +386,8 @@ export class HubApp extends SignalWatcher(LitElement) {
           a.outcome === "unknown"
             ? html`<div class="outcome-card" data-testid="outcome-unknown">
                 <p>
-                  <b>Outcome unknown.</b> The agent stopped without reporting a
-                  result. ${a.line2 ? `${a.line2.text}. ` : ""}Nothing was sent
-                  again.
+                  <b>Outcome unknown.</b> No result reported. Nothing was
+                  re-sent.
                 </p>
                 <button
                   class="btn btn-primary"
@@ -430,6 +438,21 @@ export class HubApp extends SignalWatcher(LitElement) {
         <form
           class="composer"
           id="composer"
+          @mousedown=${(e: MouseEvent) => {
+            // Keep the field's focus (and its ring) when the card around it is clicked.
+            if (!this.composerControl(e.target)) e.preventDefault();
+          }}
+          @click=${(e: MouseEvent) => {
+            // The whole card reads as the field, so a click on it outside a control focuses the
+            // field with the caret at the end of the draft.
+            if (this.composerControl(e.target)) return;
+            const field = this.querySelector<HTMLTextAreaElement>(
+              "[data-testid=composer-input]",
+            );
+            if (!field || document.activeElement === field) return;
+            field.focus();
+            field.setSelectionRange(field.value.length, field.value.length);
+          }}
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
             this.feedbackPlaceholder = false;
@@ -927,7 +950,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                     })}
                 </section>
                 ${
-                  m.agent?.capabilities?.hold
+                  // Box agents start in the mode that doesn't ask, and noclip can't answer a box
+                  // agent's approvals yet (Questions in the first slice), so the switch would do
+                  // nothing. It comes back with answers, in the second slice.
+                  m.agent?.capabilities?.hold && !m.agent.box
                     ? html`<button
                           type="button"
                           class="switch-row"

@@ -82,8 +82,12 @@ for (const size of sizes)
       await expect(groups.nth(2).getByTestId("agent-row")).toContainText(
         "as of",
       );
-      await expect(groups.nth(3)).toContainText("can lose turns in progress");
-      await expect(groups.nth(4)).toContainText("Starting the box");
+      // The heading's note says the state; no paragraph repeats it.
+      await expect(groups.nth(3)).toContainText("Needs a restart");
+      await expect(groups.nth(3).locator(".box-notice")).toHaveCount(0);
+      await expect(groups.nth(4).locator(".box-notice")).toHaveText(
+        "No agents yet.",
+      );
       const machine = page.getByTestId("machine-group");
       await expect(machine).toHaveCount(1);
       await expect(machine.getByTestId("agent-row")).toHaveText(/notes/);
@@ -189,8 +193,15 @@ for (const size of sizes)
       await open(page, "web-docs");
       const card = page.getByTestId("outcome-unknown");
       await expect(card.locator("p")).toHaveText(
-        "Outcome unknown. The agent stopped without reporting a result. Last seen: Edit docs/getting-started.md. Nothing was sent again.",
+        "Outcome unknown. No result reported. Nothing was re-sent.",
       );
+      if (phone)
+        expect(
+          await card.locator("p").evaluate((el) => {
+            const line = parseFloat(getComputedStyle(el).lineHeight);
+            return el.getBoundingClientRect().height <= 3 * line + 0.5;
+          }),
+        ).toBe(true);
       await expect(meta).toContainText("Outcome unknown");
       await expect(page.locator("main > p.sr-only[role=status]")).toHaveText(
         "docs: Outcome unknown",
@@ -283,6 +294,151 @@ for (const size of sizes)
           "aria-current",
           "page",
         );
+    });
+
+    test("the selected row is the one the agent was opened from", async ({
+      page,
+    }) => {
+      test.skip(phone, "the list sits beside the conversation on desktop");
+      const current = page
+        .getByTestId("agents-list")
+        .locator('[aria-current="page"]');
+      await boot(page);
+      await row(page, "web-docs").click();
+      await expect(row(page, "web-docs")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await expect(needsRow(page, "web-docs")).not.toHaveAttribute(
+        "aria-current",
+      );
+      await expect(current).toHaveCount(1);
+      await needsRow(page, "web-docs").click();
+      await expect(needsRow(page, "web-docs")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await expect(row(page, "web-docs")).not.toHaveAttribute("aria-current");
+      await expect(current).toHaveCount(1);
+      // No recorded origin: the Needs you row while it shows.
+      await boot(page, "/a/local/web-docs");
+      await expect(needsRow(page, "web-docs")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await expect(current).toHaveCount(1);
+      // Alt+↑/↓ walk the groups: whichever agent opens, its group row is selected.
+      await row(page, "web-claude").click();
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect(page).not.toHaveURL(/web-claude/);
+      const opened = new URL(page.url()).pathname.split("/").at(-1)!;
+      await expect(row(page, opened)).toHaveAttribute("aria-current", "page");
+      if (await needsRow(page, opened).count())
+        await expect(needsRow(page, opened)).not.toHaveAttribute(
+          "aria-current",
+        );
+      await expect(current).toHaveCount(1);
+      // Alt+N opens the longest wait from Needs you.
+      await page.keyboard.press("Alt+n");
+      await expect(page).toHaveURL(/\/a\/local\/web-docs/);
+      await expect(needsRow(page, "web-docs")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await expect(current).toHaveCount(1);
+    });
+
+    test("Back brings back the row each history entry was opened from", async ({
+      page,
+    }) => {
+      const current = page
+        .getByTestId("agents-list")
+        .locator('[aria-current="page"]');
+      if (!phone) {
+        await boot(page);
+        await row(page, "web-docs").click();
+        await needsRow(page, "web-docs").click();
+        await expect(needsRow(page, "web-docs")).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await page.goBack();
+        await expect(row(page, "web-docs")).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await expect(current).toHaveCount(1);
+        await page.goBack();
+        await expect(page).toHaveURL(/\/\?mock=1&scenario=boxes$/);
+        await expect(row(page, "web-docs")).toBeFocused();
+        return;
+      }
+      await boot(page);
+      await needsRow(page, "web-docs").click();
+      await page.getByTestId("back-agents").click();
+      await expect(needsRow(page, "web-docs")).toBeFocused();
+      await row(page, "web-claude").click();
+      await page.goBack();
+      await page.goBack();
+      await expect(page.getByTestId("conversation")).toHaveAttribute(
+        "data-agent",
+        "local/web-docs",
+      );
+      await page.getByTestId("back-agents").click();
+      await expect(needsRow(page, "web-docs")).toBeFocused();
+    });
+
+    test("Back returns to the group row when the entry was opened from it", async ({
+      page,
+    }) => {
+      test.skip(!phone, "app Back is the phone's way back");
+      // Both rows of web-docs are on screen: the group row is not the fallback.
+      await boot(page);
+      await expect(needsRow(page, "web-docs")).toBeVisible();
+      await row(page, "web-docs").click();
+      await page.getByTestId("back-agents").click();
+      await expect(row(page, "web-docs")).toBeFocused();
+      await row(page, "web-claude").click();
+      await page.goBack();
+      await page.goBack();
+      await expect(page.getByTestId("conversation")).toHaveAttribute(
+        "data-agent",
+        "local/web-docs",
+      );
+      await page.getByTestId("back-agents").click();
+      await expect(row(page, "web-docs")).toBeFocused();
+    });
+
+    test("with no recorded origin, Back focuses the Needs you row", async ({
+      page,
+    }) => {
+      await boot(page, "/a/local/web-docs");
+      await expect(needsRow(page, "web-docs")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await expect(row(page, "web-docs")).not.toHaveAttribute("aria-current");
+      if (!phone) return;
+      await page.getByTestId("back-agents").click();
+      await expect(needsRow(page, "web-docs")).toBeFocused();
+    });
+
+    test("More's close button sits on the first heading's line; box agents get no hold switch", async ({
+      page,
+    }) => {
+      await boot(page, "/a/local/api-claude");
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      const middle = async (locator: ReturnType<Page["locator"]>) => {
+        const r = (await locator.first().boundingBox())!;
+        return r.y + r.height / 2;
+      };
+      expect(
+        Math.abs(
+          (await middle(page.getByRole("button", { name: "Close dialog" }))) -
+            (await middle(page.locator(".sheet-prompts h2"))),
+        ),
+      ).toBeLessThanOrEqual(2);
+      await expect(page.getByTestId("hold-switch")).toHaveCount(0);
     });
 
     test("Back after a reload still finds the visible need", async ({

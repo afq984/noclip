@@ -107,6 +107,13 @@ function peerRefKey(
   return JSON.stringify([m.m, m.key, cursor, re ?? ""]);
 }
 export type InputOrigin = "stop" | "keys" | "ask";
+export type ListOrigin = { id: string; needs: boolean };
+function originOf(state: unknown): ListOrigin | undefined {
+  const origin = (state as { origin?: Partial<ListOrigin> } | null)?.origin;
+  return typeof origin?.id === "string" && typeof origin.needs === "boolean"
+    ? { id: origin.id, needs: origin.needs }
+    : undefined;
+}
 export interface InputNotice {
   origin: InputOrigin;
   label: string;
@@ -238,6 +245,8 @@ export class HubStore extends HubState {
   private pop = () => {
     this.entryVersion++;
     this.contextKey = undefined;
+    this.returnOrigin = this.listOrigin;
+    this.listOrigin = originOf(history.state);
     this.route = location.pathname;
     this.view =
       new URLSearchParams(location.search).get("view") === "screen"
@@ -246,8 +255,13 @@ export class HubStore extends HubState {
     this.openRoute();
   };
   private visibility = () => this.syncScreen();
+  // A request ID is at most 16 characters (api.md, Envelope) and unique per connection. The outbox
+  // outlives a page load and replays its requests under their old IDs, so a new load must not
+  // reuse one: an error names the exact attempt it answers. An ID is eight hex characters chosen
+  // per load, then the counter in base 36, which has room for 36^8 requests in one load.
+  private readonly load = uuid4().slice(0, 8);
   id() {
-    return `lit-${++this.seq}`;
+    return `${this.load}${(++this.seq).toString(36)}`;
   }
   get agent() {
     const [, type, m, term] = this.route.split("/");
@@ -722,15 +736,64 @@ export class HubStore extends HubState {
             void this.persistPending();
           }
         }
+        const unplaced =
+          m.code !== "verification_pending" &&
+          m.code !== "verification_required" &&
+          this.restoreRejected(m.re) === "unplaced";
         this.error =
           m.code === "verification_pending" ||
           m.code === "verification_required"
             ? "Check the original message’s delivery before sending it again."
-            : readRecoveryText(m.code);
+            : unplaced
+              ? `${readRecoveryText(m.code)} Its conversation is gone, so the text couldn't go back to a draft; it stays in the send log.`
+              : readRecoveryText(m.code);
         break;
     }
   }
 
+  /** A send the hub rejected outright never happened: drop it, and give its text back to its
+   * conversation's draft, below anything typed since (ux.md §5.3), so it is never lost. */
+  private rejected = new Set<string>();
+  private restoreRejected(re: string | undefined): "unplaced" | undefined {
+    // Only the attempt in flight: a queued send was accepted, whatever an error now says.
+    const p = this.pending.find(
+      (p) =>
+        p.request.id === re &&
+        p.state === "sending" &&
+        (p.request.kind === "text" || p.request.kind === "raw"),
+    );
+    if (!p || !("text" in p.request.payload)) return;
+    this.rejected.add(p.request.rid);
+    const { m } = p.request;
+    // The conversation it was written in, captured at enqueue, even if the agent has moved on.
+    const key =
+      p.request.kind === "text" ? p.request.aim.conv : p.transcript?.key;
+    if (!key) {
+      // Nowhere to put it back: keep it in the send log, refused, with Edit retained text.
+      this.updatePending(p, {
+        state: "done",
+        result: {
+          t: "send.state",
+          rid: p.request.rid,
+          version: p.result?.version ?? 0,
+          at: Date.now(),
+          state: "done",
+          outcome: "refused",
+        },
+      });
+      void this.persistPending();
+      return "unplaced";
+    }
+    this.pending = this.pending.filter((row) => row !== p);
+    void this.persistPending();
+    const id = conversationID(m, key);
+    const draft = this.drafts[id] ?? "";
+    const text = p.request.payload.text;
+    if (draft.includes(text)) return;
+    this.drafts = { ...this.drafts, [id]: draft ? `${draft}\n${text}` : text };
+    this.storage.journalDrafts(this.drafts);
+    void this.storage.set("drafts", this.drafts);
+  }
   private takePeerRefs(
     m: { m: string; key: string },
     cursor: string,
@@ -836,15 +899,29 @@ export class HubStore extends HubState {
       params.get("mock") === "1"
         ? `?mock=1${scenario ? `&scenario=${encodeURIComponent(scenario)}` : ""}`
         : "";
-    history.pushState(null, "", `${path}${query}`);
+    this.returnOrigin = this.listOrigin;
+    const next = this.nextOrigin;
+    this.nextOrigin = undefined;
+    this.listOrigin = next && `/a/${next.id}` === path ? next : undefined;
+    history.pushState(
+      this.listOrigin ? { origin: this.listOrigin } : null,
+      "",
+      `${path}${query}`,
+    );
     this.route = path;
     this.view = "transcript";
     if (this.agent?.unreadChat && this.chat.filter === "log")
       this.chat.setFilter("all");
     else this.openRoute();
   }
-  /** The list row an agent was last opened from, for returning focus. */
-  listOrigin: { id: string; needs: boolean } | undefined;
+  /** The list row the current history entry's agent was opened from. It is kept in the entry,
+   * so Back and Forward bring back their own. It decides the selected row. */
+  listOrigin: ListOrigin | undefined =
+    typeof history === "undefined" ? undefined : originOf(history.state);
+  /** The origin of the entry just left, for returning focus to its row. */
+  returnOrigin: ListOrigin | undefined;
+  /** Set by a list row or shortcut just before it navigates. */
+  nextOrigin: ListOrigin | undefined;
   resumeAgent(a: Agent) {
     if (a.box) this.send({ t: "agent.resume", id: this.id(), box: a.box });
   }
@@ -899,7 +976,7 @@ export class HubStore extends HubState {
     const query = new URLSearchParams(location.search);
     if (view === "screen") query.set("view", "screen");
     else query.delete("view");
-    history.replaceState(null, "", `${location.pathname}?${query}`);
+    history.replaceState(history.state, "", `${location.pathname}?${query}`);
     this.openRoute();
   }
   private stopScreen() {
@@ -1064,6 +1141,15 @@ export class HubStore extends HubState {
         this.error = "Check the screen, then tap Type.";
         return;
       }
+      // The terminal takes one line at a time; keep the draft so it can be edited.
+      if (/[\r\n]/.test(text)) {
+        // Closing Keys only helps when it turns Type back into Send.
+        this.error =
+          this.terminalInput && a.status !== "unknown"
+            ? "Type sends one line. Remove the line breaks, or close Keys to send it as a message."
+            : "Type sends one line. Remove the line breaks.";
+        return;
+      }
       input = {
         kind: "raw",
         aim: { stable: this.frame.stable },
@@ -1085,7 +1171,9 @@ export class HubStore extends HubState {
     const draftKey = this.draftKey;
     // Capture the aim before the asynchronous durable write.
     const pending = await this.enqueue(input, text, a, resendOf);
-    if (!preserveDraft && this.drafts[draftKey] === text) {
+    // A send already rejected while it was being written keeps its draft.
+    const rejected = !!pending && this.rejected.has(pending.request.rid);
+    if (!preserveDraft && !rejected && this.drafts[draftKey] === text) {
       this.drafts = { ...this.drafts, [draftKey]: "" };
       this.storage.journalDrafts(this.drafts);
       await this.storage.set("drafts", this.drafts);

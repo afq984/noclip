@@ -739,3 +739,92 @@ test("read errors use recovery sentences and failed text fetches can retry", asy
   await settle();
   assert.equal(model.fetching.size, 0);
 });
+
+// A request ID is at most 16 characters and unique per connection (api.md, Envelope); the hub
+// answers bad_request otherwise, and the mock enforces the same.
+test("request IDs fit the hub's 16 characters at every counter value, and sends work past 999", async (t) => {
+  const { model, hub } = await setup(t);
+  model["seq"] = 997;
+  for (const text of ["a", "b", "c", "d", "e"]) {
+    model.setDraft(text);
+    await model.compose();
+    await settle();
+  }
+  assert.equal(model.error, "");
+  const sends = hub.inspect().sends;
+  assert.equal(sends.length, 5);
+  assert.deepEqual(
+    sends.map((s) => s.request.id.length <= 16),
+    [true, true, true, true, true],
+  );
+  assert.ok(model["seq"] > 1000);
+  // Past the hub's per-connection budget of 65,536 requests, and at the last counter value that
+  // still fits.
+  const seen = new Set<string>();
+  model["seq"] = 0;
+  for (let i = 0; i < 70_000; i++) seen.add(model.id());
+  assert.equal(seen.size, 70_000);
+  model["seq"] = 36 ** 8 - 2;
+  assert.equal(model.id().length, 16);
+});
+test("request IDs differ between page loads", () => {
+  const loads = Array.from({ length: 200 }, () => new HubStore());
+  const ids = new Set<string>();
+  for (const load of loads) for (let i = 0; i < 50; i++) ids.add(load.id());
+  loads.forEach((load) => load.dispose());
+  assert.equal(ids.size, 200 * 50);
+});
+test("a rejection restores the send in flight, never one an earlier load left", async (t) => {
+  // Load A leaves two sends in the outbox. Load B starts with its counter where A's ended, so a
+  // format that repeats across loads would give B's next request A's last ID.
+  const a = await setup(t);
+  a.hub.online(false);
+  for (const text of ["first", "second"]) {
+    a.model.setDraft(text);
+    await a.model.compose();
+  }
+  await settle();
+  const left = structuredClone(a.model["pending"]);
+  assert.equal(left.length, 2);
+  const b = await setup(t);
+  b.model["pending"] = left.map((p) => ({ ...p, state: "sending" as const }));
+  b.model["seq"] = a.model["seq"] - 1;
+  b.hub.holdSendRequests(true);
+  b.model.setDraft("bad");
+  await b.model.compose();
+  await settle();
+  b.hub.rejectHeldSend("bad");
+  await settle();
+  assert.equal(b.model.draft, "bad");
+  assert.deepEqual(
+    b.model.sends.map((p) => [
+      p.state,
+      "text" in p.request.payload && p.request.payload.text,
+    ]),
+    [
+      ["sending", "first"],
+      ["sending", "second"],
+    ],
+  );
+});
+test("an error naming a queued send never touches it", async (t) => {
+  const { model, hub } = await setup(t);
+  hub.online(false);
+  model.setDraft("accepted earlier");
+  await model.compose();
+  await settle();
+  const p = model.sends[0]!;
+  p.state = "queued";
+  model["receive"]({
+    t: "err",
+    re: p.request.id,
+    code: "bad_request",
+    msg: "",
+  });
+  await settle();
+  assert.equal(model.draft, "");
+  assert.deepEqual(
+    model.sends.map((p) => p.state),
+    ["queued"],
+  );
+});
