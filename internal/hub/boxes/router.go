@@ -156,6 +156,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
+		readers: make(map[int]chan struct{}),
 	}
 	m.routers[id] = r
 	return r, nil
@@ -211,6 +212,7 @@ type router struct {
 	startSlot  chan struct{}
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot
+	readers    map[int]chan struct{}
 	workers    sync.WaitGroup
 	joined     sync.Once
 }

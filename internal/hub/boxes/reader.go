@@ -1,0 +1,215 @@
+package boxes
+
+import (
+	"context"
+	"errors"
+	"math"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+// Observe may end the batch at an earlier offending frame. It saves
+// both prefixes, state and faults together. Reload before publishing
+// live frames or releasing either prefix.
+type commitOutput func(context.Context, child, claude.Input, claude.Output, ...streamRange) error
+
+type streamProgress struct {
+	End     int64 // read cursor, including any uncommitted suffix
+	EOF     bool  // confirmed at the committed position
+	Full    bool
+	Stalled bool
+}
+
+type readProgress struct {
+	Stdout, Stderr streamProgress
+}
+
+// Serialize visits through the last confirmation. A waiter must load
+// fresh positions even if it arrived while the previous visit was idle.
+func (r *router) readTurn(ctx context.Context, process int) (func(), error) {
+	for {
+		r.mu.Lock()
+		wait := r.readers[process]
+		if wait == nil {
+			wait = make(chan struct{})
+			r.readers[process] = wait
+			r.mu.Unlock()
+			return func() {
+				r.mu.Lock()
+				delete(r.readers, process)
+				close(wait)
+				r.mu.Unlock()
+			}, nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (l localRecords) outputStart(ctx context.Context, k child) (claude.Input, error) {
+	var in claude.Input
+	c := &in.Checkpoint
+	err := l.db.DB.QueryRowContext(ctx, `SELECT s.session,p.stdout_consumed,p.stderr_consumed,
+		coalesce(p.adapter_version,0),p.adapter_state FROM box_starts s
+		JOIN box_processes p USING(box,instance,process) JOIN box_instances i USING(box,instance)
+		JOIN box_drivers d USING(box,job,agent,harness) JOIN boxes b ON b.id=s.box
+		WHERE s.box=? AND s.instance=? AND s.process=? AND s.job=? AND s.start_id=? AND b.runtime_dir=?
+		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision AND i.retired_at IS NULL
+		AND s.kind='agent' AND s.harness='claude' AND d.disposition='live' AND p.forget_state='kept'`,
+		k.Box, k.Instance, k.Process, k.Job, k.ID, l.runtime).Scan(&in.Session, &c.Stdout, &c.Stderr, &c.Version, &c.State)
+	return in, err
+}
+
+// Each round gives both pipes a read. Even a confirmation can return
+// new data. EOF with read-ahead ends a frame but still needs a final read.
+func (s *streamProgress) read(ctx context.Context, b *client.Box, process int, stream string, saved int64, faults *[]streamRange) (client.Output, error) {
+	if s.EOF || s.Stalled {
+		return client.Output{EOF: s.EOF}, nil
+	}
+	o, err := b.Read(ctx, process, stream, s.End, saved)
+	gap, missing := errors.AsType[*client.GapError](err)
+	reply, refused := errors.AsType[*client.ReplyError](err)
+	if missing || refused && reply.Message == "invalid offset" {
+		f := streamRange{Stream: stream, Start: saved, Code: "gap"}
+		if missing && gap.First > saved {
+			f.End = &gap.First
+		}
+		*faults = append(*faults, f)
+		s.Stalled = true
+		return client.Output{}, nil
+	}
+	if refused {
+		return client.Output{}, errors.New("box refused output read")
+	}
+	if err != nil {
+		return client.Output{}, err
+	}
+	n := int64(len(o.Data))
+	if o.First != saved || n > 64<<10 || s.End > math.MaxInt64-n || o.EOF && n != 0 {
+		return client.Output{}, client.ErrProtocol
+	}
+	s.EOF = o.EOF && s.End == saved
+	s.End += n
+	s.Full = o.Full
+	return o, nil
+}
+
+// A reader lives for one visit. Keep read-ahead only until we reach the
+// available end. A later visit starts from both durable positions.
+type outputReader struct {
+	readProgress
+	k       child
+	in      claude.Input
+	commit  commitOutput
+	publish func(claude.Live)
+}
+
+// readOutput drains both pipes, including after exit and during recovery.
+func (r *router) readOutput(ctx context.Context, k child, commit commitOutput, publish func(claude.Live)) (readProgress, error) {
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return readProgress{}, err
+	}
+	defer done()
+	if k.Box != r.local.id || k.Instance != r.client.Instance() {
+		return readProgress{}, errStale
+	}
+	release, err := r.readTurn(ctx, k.Process)
+	if err != nil {
+		return readProgress{}, err
+	}
+	defer release()
+	in, err := r.local.outputStart(ctx, k)
+	if err != nil {
+		return readProgress{}, err
+	}
+	x := outputReader{k: k, in: in, commit: commit, publish: publish}
+	if err := x.drain(ctx, r); err != nil {
+		r.pause()
+		return readProgress{}, err
+	}
+	return x.readProgress, nil
+}
+
+func (x *outputReader) drain(ctx context.Context, r *router) error {
+	c := &x.in.Checkpoint
+	x.Stdout.End, x.Stderr.End = c.Stdout, c.Stderr
+	for {
+		var faults []streamRange
+		out, err := x.Stdout.read(ctx, r.client, x.k.Process, "stdout", c.Stdout, &faults)
+		if err != nil {
+			return err
+		}
+		diag, err := x.Stderr.read(ctx, r.client, x.k.Process, "stderr", c.Stderr, &faults)
+		if err != nil {
+			return err
+		}
+		x.in.Stdout, x.in.Stderr = append(x.in.Stdout, out.Data...), diag.Data
+		x.in.StdoutEOF, x.in.StderrEOF = out.EOF, diag.EOF
+		before := c.Stdout
+		if err := x.consume(ctx, r.local, faults); err != nil {
+			return err
+		}
+		// A cut line can advance stdout even on an empty EOF reply.
+		if len(out.Data)+len(diag.Data) == 0 && before == c.Stdout {
+			return nil
+		}
+	}
+}
+
+// Decode any remaining frames with the state at the actual commit
+// boundary. A split line needs another read before it can advance.
+func (x *outputReader) consume(ctx context.Context, l localRecords, faults []streamRange) error {
+	in := &x.in
+	for {
+		d, err := claude.Decode(*in)
+		if err != nil {
+			return err
+		}
+		if len(d.Faults) != 0 {
+			// An unusable state or oversized line stops stdout.
+			// Raw stderr is still safe to count.
+			x.Stdout.Stalled = true
+			d.Stderr = int64(len(in.Stderr))
+		}
+		if d.Stdout == 0 && d.Stderr == 0 {
+			if len(d.Faults)+len(faults) == 0 {
+				return nil
+			}
+			// A fault alone cannot install a new decoder state.
+			d.Version, d.State = in.Version, in.State
+		}
+		if err := x.commit(ctx, x.k, *in, d, faults...); err != nil {
+			return err
+		}
+		p, err := position(ctx, l.db.DB, x.k)
+		if err != nil {
+			return err
+		}
+		n := p.Stdout - in.Checkpoint.Stdout
+		if n < 0 || n > d.Stdout || p.Stderr-in.Checkpoint.Stderr != d.Stderr {
+			return errStale
+		}
+		if n < d.Stdout && (n == 0 || in.Stdout[n-1] != '\n') {
+			return errStale
+		}
+		for _, item := range d.Live {
+			if item.End <= p.Stdout {
+				x.publish(item)
+			}
+		}
+		in.Checkpoint = claude.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
+		in.Stdout, in.Stderr, faults = in.Stdout[n:], nil, nil
+		if x.Stdout.Stalled {
+			in.Stdout = nil
+		}
+		if n == 0 || len(in.Stdout) == 0 {
+			return nil
+		}
+	}
+}
