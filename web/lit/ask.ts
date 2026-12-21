@@ -22,6 +22,9 @@ import type {
 } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
+const modifiedEnter = (e: KeyboardEvent) =>
+  e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
+
 @customElement("hub-ask")
 export class HubAsk extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -63,6 +66,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private fit?: ResizeObserver;
   private card: HTMLElement | null = null;
   @state() accessor selected = "";
+  /** Why a typed answer's Enter sent nothing, in that field's `.why` line, until the next choice
+   * or edit. `question` is the one it belongs to (-1: the single-choice card). */
+  @state() accessor prompt: { question: number; text: string } | undefined;
   @state() accessor inertUntil = 0;
   private feedbackRID = "";
   private entryVersion = -1;
@@ -180,6 +186,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.dialog = ask?.id ?? "";
       this.hash = binding ?? "";
       this.selected = "";
+      this.prompt = undefined;
     }
     const feedback = this.model.sends.find(
       (p) => p.request.rid === this.feedbackRID,
@@ -210,9 +217,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (card !== this.card) {
       this.fit?.disconnect();
       this.card?.removeEventListener("scroll", this.fadeEdges);
+      this.card?.removeEventListener("compositionend", this.composed);
       this.card = card;
       if (card) {
         card.addEventListener("scroll", this.fadeEdges, { passive: true });
+        card.addEventListener("compositionend", this.composed);
         this.fit ??= new ResizeObserver(() => this.fitCard());
         this.fit.observe(card);
       }
@@ -340,6 +349,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     const choices = this.choices.slice();
     choices[q] = next;
     this.choices = choices;
+    this.prompt = undefined;
   }
   private questionBlocks(ask: Ask, locked: boolean) {
     return this.questions(ask).map((q, index) => {
@@ -397,9 +407,29 @@ export class HubAsk extends SignalWatcher(LitElement) {
                       aria-label="Type an answer"
                       .value=${choice?.text ?? ""}
                       ?disabled=${locked}
-                      @input=${(e: Event) => this.selectQuestion(q, index, "text", (e.target as HTMLTextAreaElement).value)}
-                      @keydown=${(e: KeyboardEvent) => this.sendOnEnter(e, ask)}
+                      @input=${(e: InputEvent) =>
+                        this.selectQuestion(
+                          q,
+                          index,
+                          "text",
+                          this.fieldText(
+                            e.target as HTMLTextAreaElement,
+                            e.isComposing,
+                          ),
+                        )}
+                      @keydown=${(e: KeyboardEvent) => {
+                        const row = (e.target as HTMLElement).closest(
+                          ".opt--text",
+                        );
+                        this.fieldKeys(e, ask, {
+                          question: index,
+                          checked: !!choice?.typing,
+                          text: choice?.text ?? "",
+                          radio: () => row?.querySelector("input"),
+                        });
+                      }}
                     ></textarea>
+                    ${this.prompt?.question === index ? html`<p class="why" role="status">${this.prompt.text}</p>` : nothing}
                   </div>`
                 : nothing
             }
@@ -422,8 +452,62 @@ export class HubAsk extends SignalWatcher(LitElement) {
       </div>`;
     });
   }
+  private say(text: string, question: number) {
+    this.prompt = { question, text };
+  }
+  /** The keys of a typed answer's field, on every card: the rule is the same for each question. */
+  private fieldKeys(
+    e: KeyboardEvent,
+    ask: Ask,
+    field: {
+      question: number;
+      checked: boolean;
+      text: string;
+      radio: () => HTMLElement | null | undefined;
+    },
+  ) {
+    // While composing, the keys belong to the input method.
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      // Never a line break. A modified Enter does nothing at all; plain Enter sends only the
+      // checked answer.
+      e.preventDefault();
+      if (modifiedEnter(e)) return;
+      if (!field.checked) this.say("Select this answer first", field.question);
+      else if (!field.text.trim()) this.say("Enter an answer", field.question);
+      else this.submit(ask);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      field.radio()?.focus();
+    }
+  }
+  /** A line break left in an answer by an input method is normalised once it has committed, by
+   * the same `input` handling as any edit. Without one there is nothing to do: a composition that
+   * ends changes no choice. */
+  private composed = (e: Event) => {
+    const field = e.target as HTMLTextAreaElement;
+    if (field.matches("textarea.answer") && /[\r\n]/.test(field.value))
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  };
+  /** A typed answer is one line: breaks pasted or dropped into it become spaces, with the caret
+   * kept where it was. While an input method is composing, the text is its to edit; the breaks
+   * go when it commits (`compositionend`). */
+  private fieldText(field: HTMLTextAreaElement, composing = false) {
+    const raw = field.value;
+    const flat = (text: string) => text.replace(/[\r\n]+/g, " ");
+    if (!composing && flat(raw) !== raw) {
+      const start = flat(raw.slice(0, field.selectionStart)).length,
+        end = flat(raw.slice(0, field.selectionEnd)).length;
+      field.value = flat(raw);
+      field.setSelectionRange(start, end);
+    }
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight + 2, 116)}px`;
+    return field.value;
+  }
   private sendOnEnter(e: KeyboardEvent, ask: Ask) {
-    if (e.key === "Enter" && !e.isComposing && !e.shiftKey) {
+    if (e.key === "Enter" && !e.isComposing && !modifiedEnter(e)) {
       e.preventDefault();
       this.submit(ask);
     }
@@ -457,6 +541,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     )
       return;
     this.selected = option.n;
+    this.prompt = undefined;
     this.promptChanged = false;
   }
   private submit(ask: Ask) {
@@ -519,6 +604,13 @@ export class HubAsk extends SignalWatcher(LitElement) {
       });
   }
   private keydown(event: KeyboardEvent, ask: Ask) {
+    // A modified Enter never chooses and never sends, on any control of the card: cancelling it
+    // also stops a button's own click. The deny reason keeps Shift+Enter for a new line.
+    if (modifiedEnter(event) && !event.isComposing) {
+      if (!(event.target as HTMLElement).matches("textarea.reason"))
+        event.preventDefault();
+      return;
+    }
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing)
       return;
     if (
@@ -834,34 +926,34 @@ export class HubAsk extends SignalWatcher(LitElement) {
                                     aria-label="Type an answer"
                                     .value=${this.text}
                                     ?disabled=${locked || unavailable}
-                                    @pointerdown=${() => this.choose(ask, o)}
-                                    @input=${(e: Event) => {
+                                    @input=${(e: InputEvent) => {
                                       this.choose(ask, o);
-                                      const field =
-                                        e.target as HTMLTextAreaElement;
-                                      this.text = field.value.replace(
-                                        /[\r\n]+/g,
-                                        " ",
+                                      this.prompt = undefined;
+                                      this.text = this.fieldText(
+                                        e.target as HTMLTextAreaElement,
+                                        e.isComposing,
                                       );
-                                      field.value = this.text;
-                                      field.style.height = "auto";
-                                      field.style.height = `${Math.min(field.scrollHeight + 2, 116)}px`;
                                     }}
-                                    @keydown=${(e: KeyboardEvent) => {
-                                      if (e.isComposing) return;
-                                      if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        if (!e.shiftKey) this.submit(ask);
-                                      } else if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        this.querySelector<HTMLElement>(
-                                          `[data-option="${o.n}"]`,
-                                        )?.focus();
-                                      }
-                                    }}
+                                    @keydown=${(e: KeyboardEvent) =>
+                                      this.fieldKeys(e, ask, {
+                                        question: -1,
+                                        checked: this.selected === o.n,
+                                        text: this.text,
+                                        radio: () =>
+                                          this.querySelector(
+                                            `[data-option="${o.n}"]`,
+                                          ),
+                                      })}
                                   ></textarea>
-                                  ${why ? html`<p class="why">${why}</p>` : nothing}
+                                  ${
+                                    this.prompt?.question === -1
+                                      ? html`<p class="why" role="status">
+                                          ${this.prompt.text}
+                                        </p>`
+                                      : why
+                                        ? html`<p class="why">${why}</p>`
+                                        : nothing
+                                  }
                                 </div>`
                               : html`<button
                                   class="opt"

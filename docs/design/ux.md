@@ -701,11 +701,27 @@ focuses that option. Digits and y/p/n select only while expanded and outside fie
 **"No, and tell Claude why…"** is two steps: the button sends **No**, then the composer switches
 to feedback mode ("Tell Claude what to do instead") and the text goes as a normal prompt once the
 dialog closes, so permission amend fields stay unsupported. **"Type an answer…"** is always a bordered 44 px field beside its radio and keycap,
-with the option label as placeholder. Pointerdown or input (typing/pasting) selects its option;
-Tab/focus alone preserves the selection. It wraps to four lines, then
+with the option label as placeholder. Only typing, pasting or editing in it
+(including cut, undo, drop and the first composing input), or its own radio, selects its option;
+activating the radio chooses the retained text again. Focus, a click or tap in the field, a text
+selection, a swipe and Tab never choose it. The last explicit choice wins: choosing another option
+after typing selects that option and leaves the text in the field, unchosen, until typing again.
+Deleting to empty keeps it checked, with Send disabled. Send always uses the checked option. It wraps to four lines, then
 scrolls, but never stores line breaks (paste converts them to spaces). **Send answer** is one Ask action: the hub selects the row, checks the field has focus, types,
 checks the text, presses Enter. Only Claude single-choice questions and wizard steps support it (working-decisions.md, UX decision 4).
-The answer trims outer whitespace; Enter sends and Shift+Enter does nothing. On refusal the field keeps the text and offers Show screen.
+The answer trims outer whitespace. Enter in the field sends only while the typed answer is checked
+and has text; in an unchecked field it sends nothing and the field's line says "Select this answer
+first" (with the typed answer checked and empty, "Enter an answer"), until the next choice or edit.
+Outside composition Shift+Enter leaves the text and the choices unchanged and sends nothing, and Enter
+while composing does nothing. A card of several questions applies all of this to each question's field
+on its own: the prompt shows under the field where Enter was pressed (only one at a time), Escape
+moves focus to that question's typed radio or box, and pasted line breaks become spaces, as on the
+single card. In a "Choose any" question typing checks the typed box and leaves the other boxes;
+unchecking it keeps the text, unsent. Enter in a checked field while another question is unanswered
+sends nothing and shows no prompt. A modified Enter (Shift, Ctrl, Alt or Meta) never chooses and
+never sends, on any control of the card (the deny reason keeps Shift+Enter for a new line). While an
+input method composes, the text is its own; line breaks left in it become spaces once it commits.
+On refusal the field keeps the text and offers Show screen.
 Filled desk values are reached by arrows and cleared only after verifying the exact seen text;
 multiselect, plan feedback, permission amend notes and Codex free-text fields use Screen.
 
