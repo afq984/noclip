@@ -132,18 +132,26 @@ func questionOpen(ctx context.Context, c *sql.Conn, k child, q request) (bool, e
 // Non-CLI inputs compare the submitted bytes directly by digest.
 // Login bytes never enter the records layer.
 func (r records) saveInput(ctx context.Context, k child, q request, body []byte, hold bool) (input, bool, error) {
+	w, err := rawInput(k, q, body, hold)
+	if err != nil {
+		return input{}, false, err
+	}
+	return r.recordInput(ctx, w, hold)
+}
+
+func rawInput(k child, q request, body []byte, hold bool) (input, error) {
 	if q.Source == "" || q.Key == "" || q.Kind == "" || hold && q.Kind != "message" ||
 		(q.Kind == "answer") != (q.Question != "") || q.Question != "" && q.Turn == "" ||
 		q.Kind == "message" && q.Turn != "" || q.Kind == "login" && (body != nil || q.Turn != "") ||
 		q.Kind == "drain" || q.Kind == "stop" {
-		return input{}, false, errStale
+		return input{}, errStale
 	}
 	var digest []byte
 	if q.Kind != "login" {
 		sum := sha256.Sum256(body)
 		digest = sum[:]
 	}
-	return r.recordInput(ctx, input{child: k, request: q, inputLine: inputLine{Body: body}, digest: digest}, hold)
+	return input{child: k, request: q, inputLine: inputLine{Body: body}, digest: digest}, nil
 }
 
 // Look up a CLI request before encoding. The transaction repeats the check
@@ -309,17 +317,23 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 			w.InputID, k.Box, k.Instance, k.Process, last); err != nil {
 			return err
 		}
-		w.Outcome, send = "pending", true
+		w.Outcome = "pending"
 		if err := changeOne(ctx, c, `INSERT INTO box_inputs(box,instance,process,input_id,source,request_key) VALUES(?,?,?,?,?,?)`,
 			k.Box, k.Instance, k.Process, w.InputID, q.Source, q.Key); err != nil {
 			return err
 		}
 		// The final interrupt must be allocated while input is still open.
 		if closing {
-			return markClosing(ctx, c, k)
+			if err := markClosing(ctx, c, k); err != nil {
+				return err
+			}
 		}
+		send = true
 		return nil
 	})
+	if err != nil && send {
+		return input{}, false, errors.Join(errInputCommit, err)
+	}
 	if err != nil {
 		return input{}, false, err
 	}
@@ -378,6 +392,10 @@ func (r records) discardHeld(ctx context.Context, w input) error {
 }
 
 func (r records) settleInput(ctx context.Context, w input, outcome client.Outcome) error {
+	return r.finishInput(ctx, w, outcome, false)
+}
+
+func (r records) finishInput(ctx context.Context, w input, outcome client.Outcome, missing bool) error {
 	if outcome != client.Written && outcome != client.NotWritten && outcome != client.Unknown {
 		return errStale
 	}
@@ -403,7 +421,12 @@ func (r records) settleInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		if outcome == client.Unknown || w.Kind == "initialize" && outcome == client.NotWritten {
+		if missing {
+			if _, err := c.ExecContext(ctx, `UPDATE box_processes SET exit_unknown=1 WHERE box=? AND instance=? AND process=? AND exit_code IS NULL`, w.Box, w.Instance, w.Process); err != nil {
+				return err
+			}
+		}
+		if missing || outcome == client.Unknown || w.Kind == "initialize" && outcome == client.NotWritten {
 			if err := markClosing(ctx, c, w.child); err != nil {
 				return err
 			}

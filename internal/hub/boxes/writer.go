@@ -1,0 +1,258 @@
+package boxes
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/wire"
+)
+
+var errInputCommit = errors.New("box input reservation commit failed")
+var errHelperWaiting = errors.New("waiting for helper exit or output")
+
+type inputSlot struct {
+	turn, changed chan struct{}
+	tickets       []*input
+}
+
+// Each call's private input is its ticket. Recovery takes the turn directly.
+// Wake all waiters on a handoff so even a later retry sees a saved result.
+func (r *router) inputSlot(ticket *input) (chan struct{}, func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.writers[ticket.Process]
+	if s == nil {
+		s = &inputSlot{turn: make(chan struct{}, 1), changed: make(chan struct{})}
+		r.writers[ticket.Process] = s
+	}
+	s.tickets = append(s.tickets, ticket)
+	return s.turn, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		i := slices.Index(s.tickets, ticket)
+		s.tickets = slices.Delete(s.tickets, i, i+1)
+		if len(s.tickets) == 0 {
+			delete(r.writers, ticket.Process)
+		} else if i == 0 {
+			close(s.changed)
+			s.changed = make(chan struct{})
+		}
+	}
+}
+
+func (r *router) writeInput(ctx context.Context, k child, q request, data []byte) (input, error) {
+	var login []byte
+	if q.Kind == "login" {
+		login, data = data, nil
+	}
+	w, err := rawInput(k, q, data, false)
+	if err != nil {
+		return input{}, err
+	}
+	return r.issueInput(ctx, w, login, func(ctx context.Context, db records) (input, bool, error) {
+		return db.recordInput(ctx, w, false)
+	})
+}
+
+// Only the allocator can authorize a write. It must recheck the request
+// under the slot. A dispatcher names the hold it wants to promote.
+func (r *router) issueInput(ctx context.Context, w input, login []byte, save func(context.Context, records) (input, bool, error)) (input, error) {
+	if w.Box != r.local.id {
+		return input{}, errStale
+	}
+	slot, release := r.inputSlot(&w)
+	defer release()
+	var saved input
+	ctx, done, err := r.admitTurn(ctx, slot, &w, func(call context.Context) error {
+		var err error
+		saved, err = loadInput(call, r.local.db.DB, w.child, w.request)
+		if err == nil && !bytes.Equal(saved.digest, w.digest) {
+			return errStale
+		}
+		if err == nil && w.HubID != 0 && saved.State == "held" {
+			return sql.ErrNoRows
+		}
+		return err
+	})
+	if err != nil {
+		return input{}, err
+	}
+	if done == nil {
+		return saved, nil
+	}
+	defer done()
+	s, send, err := save(ctx, records{r.local.db})
+	if errors.Is(err, errInputCommit) {
+		r.pause()
+	}
+	if err != nil || !send {
+		return s, err
+	}
+	data := s.Body
+	if s.Kind == "login" {
+		data = login
+	}
+	out, err := r.client.Write(ctx, s.Process, s.InputID, data)
+	return r.finishInput(ctx, s, out, err)
+}
+
+// Query one saved ID, including after cancellation before the first dial.
+func (r *router) recoverInput(ctx context.Context, w input) error {
+	slot, release := r.inputSlot(&w)
+	defer release()
+	ctx, done, err := r.turn(ctx, slot, true)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if w.Box != r.local.id || w.Instance != r.client.Instance() || w.InputID == 0 {
+		return errStale
+	}
+	s, err := scanInput(r.local.db.DB.QueryRowContext(ctx, selectInput+`
+		JOIN box_instances b ON b.box=s.box AND b.instance=s.instance JOIN boxes ON boxes.id=s.box
+		WHERE r.box=? AND r.hub_id=? AND i.input_id=? AND b.retired_at IS NULL AND boxes.runtime_dir=?`,
+		w.Box, w.HubID, w.InputID, r.local.runtime))
+	if err != nil {
+		return err
+	}
+	if s.child != w.child || s.request != w.request {
+		return errStale
+	}
+	if s.Outcome != "pending" {
+		return nil
+	}
+	out, err := r.client.Query(ctx, s.Process, s.InputID)
+	_, err = r.finishInput(ctx, s, out, err)
+	return err
+}
+
+// A pipe outcome outranks a diagnostic. Only a refused write proves
+// nothing was written. A refused query leaves the original ID open.
+func (r *router) finishInput(ctx context.Context, w input, out client.Outcome, err error) (input, error) {
+	reply, ok := errors.AsType[*client.ReplyError](err)
+	missing := out == "" && ok && reply.Message == "unknown process"
+	if out == "" && ok {
+		if reply.Op == "write" {
+			out = client.NotWritten
+		} else if missing {
+			out = client.Unknown
+		}
+	}
+	if out == "" {
+		r.pause()
+		if ok || errors.Is(err, client.ErrProtocol) || w.Kind == "login" {
+			err = errors.New("unresolved box input")
+		}
+		return w, err
+	}
+	if err := (records{r.local.db}).finishInput(ctx, w, out, missing); err != nil {
+		r.pause()
+		return w, err
+	}
+	w.Outcome, w.Body = out, nil
+	return w, nil
+}
+
+// cleanHelper takes one step for an abandoned or finished helper. The
+// caller retries on progress or a watch change. Never log helper output.
+func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if k.Box != r.local.id || k.Instance != r.client.Instance() {
+		return errStale
+	}
+	defer func() {
+		if err != nil && err != errHelperWaiting && !errors.Is(err, sql.ErrNoRows) {
+			r.pause()
+			err = errors.New("box helper cleanup incomplete")
+		}
+	}()
+	db := r.local.db.DB
+	const target = ` WHERE box=?1 AND instance=?2 AND process=?3`
+	var state string
+	err = db.QueryRowContext(ctx, `UPDATE box_processes SET input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END`+target+`
+		AND EXISTS (SELECT 1 FROM box_starts JOIN box_instances USING(box,instance) JOIN boxes ON id=box
+		WHERE box=?1 AND instance=?2 AND process=?3 AND job=?4 AND start_id=?5 AND agent IS NULL AND kind<>'agent'
+		AND retired_at IS NULL AND runtime_dir=?6) RETURNING forget_state`,
+		k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&state)
+	if err != nil || state == "forgotten" {
+		return err
+	}
+	if state == "kept" {
+		// Close independently of the slot to interrupt a blocked writer.
+		if err := r.client.CloseInput(ctx, k.Process); err != nil {
+			return err
+		}
+		if err := db.QueryRowContext(ctx, `UPDATE box_processes SET input_state='closed'`+target+`
+			AND forget_state='kept' RETURNING forget_state`, k.Box, k.Instance, k.Process).Scan(&state); err != nil {
+			return err
+		}
+		w, err := scanInput(db.QueryRowContext(ctx, selectInput+` WHERE r.box=? AND r.job=? AND i.outcome='pending'`, k.Box, k.Job))
+		if err == nil {
+			if err := r.recoverInput(ctx, w); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := r.drainHelper(ctx, k); err != nil {
+			return err
+		}
+		list, err := r.client.Watch(ctx, 0, 0)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(list.Processes, func(p wire.Process) bool { return p.Number == k.Process && (p.Exit != nil || p.ExitUnknown) })
+		if index < 0 {
+			return errHelperWaiting
+		}
+		p := list.Processes[index]
+		err = db.QueryRowContext(ctx, `UPDATE box_processes SET exit_code=?4,exit_unknown=?5,
+			stdout_eof=1,stderr_eof=1,forget_state='pending'`+target+` AND forget_state='kept' RETURNING forget_state`,
+			k.Box, k.Instance, k.Process, p.Exit, p.ExitUnknown).Scan(&state)
+		if err != nil {
+			return err
+		}
+	}
+	if err := r.client.Forget(ctx, k.Process); err != nil {
+		if reply, ok := errors.AsType[*client.ReplyError](err); !ok || reply.Message != "unknown process" {
+			return err
+		}
+	}
+	return db.QueryRowContext(ctx, `UPDATE box_processes SET forget_state='forgotten'`+target+`
+		AND forget_state='pending' RETURNING forget_state`, k.Box, k.Instance, k.Process).Scan(&state)
+}
+
+func (r *router) drainHelper(ctx context.Context, k child) error {
+	db := records{r.local.db}
+	for {
+		p, err := position(ctx, db.db.DB, k)
+		if err != nil {
+			return err
+		}
+		out, err := r.client.Read(ctx, k.Process, "stdout", p.Stdout, p.Stdout)
+		if err != nil {
+			return err
+		}
+		stderr, err := r.client.Read(ctx, k.Process, "stderr", p.Stderr, p.Stderr)
+		if err != nil {
+			return err
+		}
+		if len(out.Data)+len(stderr.Data) == 0 {
+			if out.EOF && stderr.EOF {
+				return nil
+			}
+			return errHelperWaiting
+		}
+		if err := db.observe(ctx, k, p, prefix{Bytes: out.Data}, prefix{Bytes: stderr.Data}, decoder{}); err != nil {
+			return err
+		}
+	}
+}

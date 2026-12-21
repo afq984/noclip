@@ -21,8 +21,12 @@ func (r *router) pause() {
 
 // Agents, helpers and recovery share the slot through the outcome commit.
 func (r *router) startTurn(ctx context.Context, recovery bool) (context.Context, func(), error) {
+	return r.turn(ctx, r.startSlot, recovery)
+}
+
+func (r *router) turn(ctx context.Context, slot chan struct{}, recovery bool) (context.Context, func(), error) {
 	select {
-	case r.startSlot <- struct{}{}:
+	case slot <- struct{}{}:
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	case <-r.ctx.Done():
@@ -30,11 +34,11 @@ func (r *router) startTurn(ctx context.Context, recovery bool) (context.Context,
 	}
 	call, done, err := r.begin(ctx, !recovery)
 	if err != nil {
-		<-r.startSlot
+		<-slot
 		return nil, nil, err
 	}
 	return call, func() {
-		<-r.startSlot
+		<-slot
 		done()
 	}, nil
 }
@@ -50,18 +54,28 @@ func (r *router) priorStart(ctx context.Context, intent startIntent) (start, err
 	return (records{r.local.db}).savedStart(ctx, r.local.id, intent)
 }
 
-// prepare resolves only a fresh proposal and builds its command. It must
-// not issue a helper, which needs this same slot. A nil error returns a
-// durable record. Its outcome, including pending on retry, describes the job.
-func (r *router) issueStart(ctx context.Context, intent startIntent, prepare func(*start) (client.Command, error)) (start, error) {
+// A nil release means the lookup found a saved operation or failed.
+// Only a fresh request takes the slot. Recheck it again at allocation.
+func (r *router) admitTurn(ctx context.Context, slot chan struct{}, ticket *input, prior func(context.Context) error) (context.Context, func(), error) {
 	for {
 		// Snapshot admission before reading. If it closes during the
-		// lookup or slot wait, begin sends us back to read the job again.
+		// lookup or slot wait, begin sends us back to read the key again.
 		r.mu.Lock()
 		wait := r.recovering
+		if ticket != nil {
+			if s := r.writers[ticket.Process]; s.tickets[0] != ticket {
+				wait = s.changed
+			}
+		}
 		r.mu.Unlock()
-		if s, err := r.priorStart(ctx, intent); !errors.Is(err, sql.ErrNoRows) {
-			return s, err
+		call, done, err := r.begin(ctx, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		err = prior(call)
+		done()
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, err
 		}
 		if wait != nil {
 			// Leave the slot free for recovery. Recheck the key on wake.
@@ -69,23 +83,34 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 			case <-wait:
 				continue
 			case <-ctx.Done():
-				return start{}, ctx.Err()
+				return nil, nil, ctx.Err()
 			case <-r.ctx.Done():
-				return start{}, errStale
+				return nil, nil, errStale
 			}
 		}
-		call, done, err := r.startTurn(ctx, false)
+		call, done, err = r.turn(ctx, slot, false)
 		if err == errStale && r.ctx.Err() == nil {
 			continue
 		}
-		if err != nil {
-			return start{}, err
-		}
-		defer done()
-		ctx = call
-		break
+		return call, done, err
 	}
+}
+
+// prepare resolves only a fresh proposal and builds its command. It must
+// not issue a helper, which needs this same slot. A nil error returns a
+// durable record. Its outcome, including pending on retry, describes the job.
+func (r *router) issueStart(ctx context.Context, intent startIntent, prepare func(*start) (client.Command, error)) (start, error) {
 	db := records{r.local.db}
+	var saved start
+	ctx, done, err := r.admitTurn(ctx, r.startSlot, nil, func(call context.Context) error {
+		var err error
+		saved, err = db.savedStart(call, r.local.id, intent)
+		return err
+	})
+	if done == nil {
+		return saved, err
+	}
+	defer done()
 	b := box{ID: r.local.id, Instance: r.client.Instance()}
 	s, err := db.planStart(ctx, b, intent)
 	if err != nil || s.Outcome != "" {
