@@ -26,6 +26,7 @@ type Manager struct {
 	dir, lock int
 	store     *store.Store
 	routers   map[string]*router
+	output    chan struct{}
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -86,7 +87,7 @@ func LockRuntime(root string) (*Manager, error) {
 		return nil, fmt.Errorf("lock %s/noclip/hub.lock: %w", root, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{ctx: ctx, cancel: cancel, runtime: root, dir: dir, lock: lock, routers: make(map[string]*router)}, nil
+	return &Manager{ctx: ctx, cancel: cancel, runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), output: make(chan struct{}, maxVisits)}, nil
 }
 
 // Attach borrows the hub's store until Close returns.
@@ -156,7 +157,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
-		readers: make(map[int]chan struct{}),
+		readers: make(map[int]chan struct{}), pool: m.output, waiting: make(chan struct{}, 1),
 	}
 	m.routers[id] = r
 	return r, nil
@@ -213,6 +214,8 @@ type router struct {
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot
 	readers    map[int]chan struct{}
+	pool       chan struct{}
+	waiting    chan struct{}
 	workers    sync.WaitGroup
 	joined     sync.Once
 }

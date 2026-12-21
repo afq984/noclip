@@ -10,6 +10,7 @@ go_library(
         "prompts.go",
         "reader.go",
         "records.go",
+        "rotation.go",
         "router.go",
         "starts.go",
         "writer.go",
@@ -41,6 +42,7 @@ go_test(
         "registry_test.go",
         "requests_test.go",
         "resume_test.go",
+        "rotation_test.go",
         "router_test.go",
         "starts_test.go",
         "startup_test.go",
@@ -50,6 +52,7 @@ go_test(
     embed = [":boxes"],
     deps = [
         "//internal/box/client",
+        "//internal/box/journal",
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/hub/boxes/claude",

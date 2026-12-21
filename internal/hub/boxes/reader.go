@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"math"
@@ -23,6 +24,7 @@ type streamProgress struct {
 
 type readProgress struct {
 	Stdout, Stderr streamProgress
+	More, Partial  bool
 }
 
 // Serialize visits through the last confirmation. A waiter must load
@@ -104,13 +106,14 @@ func (s *streamProgress) read(ctx context.Context, b *client.Box, process int, s
 type outputReader struct {
 	readProgress
 	k       child
+	scratch []byte
 	in      claude.Input
 	commit  commitOutput
 	publish func(claude.Live)
 }
 
 // readOutput drains both pipes, including after exit and during recovery.
-func (r *router) readOutput(ctx context.Context, k child, commit commitOutput, publish func(claude.Live)) (readProgress, error) {
+func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commit commitOutput, publish func(claude.Live)) (readProgress, error) {
 	ctx, done, err := r.begin(ctx, false)
 	if err != nil {
 		return readProgress{}, err
@@ -124,39 +127,79 @@ func (r *router) readOutput(ctx context.Context, k child, commit commitOutput, p
 		return readProgress{}, err
 	}
 	defer release()
+	if err := r.reserveLine(ctx); err != nil {
+		return readProgress{}, err
+	}
+	defer func() { <-r.pool }()
 	in, err := r.local.outputStart(ctx, k)
 	if err != nil {
 		return readProgress{}, err
 	}
 	x := outputReader{k: k, in: in, commit: commit, publish: publish}
-	if err := x.drain(ctx, r); err != nil {
+	if err := x.drain(ctx, r, unchanged); err != nil {
 		r.pause()
 		return readProgress{}, err
 	}
 	return x.readProgress, nil
 }
 
-func (x *outputReader) drain(ctx context.Context, r *router) error {
+// Only the new bytes can finish the split line. Leave it out
+// of stderr-only decodes until LF, the line bound or true EOF.
+func (x *outputReader) feed(out client.Output) []byte {
+	line := x.in.Stdout
+	if len(line) == 0 {
+		line = out.Data
+	} else {
+		if cap(line)-len(line) < len(out.Data) {
+			if x.scratch == nil {
+				x.scratch = make([]byte, 0, lineSpace)
+			}
+			line = append(x.scratch[:0], line...)
+		}
+		line = append(line, out.Data...)
+	}
+	x.in.Stdout = nil
+	if out.EOF || len(line) >= claude.MaxLine || bytes.IndexByte(out.Data, '\n') >= 0 {
+		x.in.Stdout, line = line, nil
+	}
+	return line
+}
+
+func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) error {
 	c := &x.in.Checkpoint
-	x.Stdout.End, x.Stderr.End = c.Stdout, c.Stderr
-	for {
+	x.Stdout.End, x.Stderr.End = max(c.Stdout, unchanged), c.Stderr
+	for round := 1; ; round++ {
 		var faults []streamRange
-		out, err := x.Stdout.read(ctx, r.client, x.k.Process, "stdout", c.Stdout, &faults)
-		if err != nil {
-			return err
+		var out client.Output
+		if unchanged <= c.Stdout {
+			var err error
+			out, err = x.Stdout.read(ctx, r.client, x.k.Process, "stdout", c.Stdout, &faults)
+			if err != nil {
+				return err
+			}
 		}
 		diag, err := x.Stderr.read(ctx, r.client, x.k.Process, "stderr", c.Stderr, &faults)
 		if err != nil {
 			return err
 		}
-		x.in.Stdout, x.in.Stderr = append(x.in.Stdout, out.Data...), diag.Data
+		line := x.feed(out)
+		x.in.Stderr = diag.Data
 		x.in.StdoutEOF, x.in.StderrEOF = out.EOF, diag.EOF
 		before := c.Stdout
 		if err := x.consume(ctx, r.local, faults); err != nil {
 			return err
 		}
+		if len(line) != 0 && !x.Stdout.Stalled {
+			x.in.Stdout = line
+		}
+		x.Partial = x.Stdout.End > c.Stdout && !x.Stdout.Stalled && before == c.Stdout
 		// A cut line can advance stdout even on an empty EOF reply.
 		if len(out.Data)+len(diag.Data) == 0 && before == c.Stdout {
+			return nil
+		}
+		// Extend a busy visit only to let one split line finish.
+		if round >= 8 && (!x.Partial || len(out.Data) == 0 || round >= claude.MaxLine/(64<<10)+1) {
+			x.More = true
 			return nil
 		}
 	}
@@ -200,6 +243,7 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 		}
 		for _, item := range d.Live {
 			if item.End <= p.Stdout {
+				item.Frame = bytes.Clone(item.Frame)
 				x.publish(item)
 			}
 		}

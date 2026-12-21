@@ -79,7 +79,7 @@ func (p *outputPeer) run(t *testing.T) <-chan readResult {
 	t.Helper()
 	ch := make(chan readResult, 1)
 	go func() {
-		progress, err := p.r.readOutput(t.Context(), p.k, p.save, func(item claude.Live) {
+		progress, err := p.r.readOutput(t.Context(), p.k, 0, p.save, func(item claude.Live) {
 			point, err := position(t.Context(), p.db.DB, p.k)
 			if err != nil || item.End > point.Stdout {
 				t.Errorf("live at %d before commit at %d (%v)", item.End, point.Stdout, err)
@@ -226,7 +226,7 @@ func TestReadRace(t *testing.T) {
 	p.progress(t, p.k, checkpoint{}, 0)
 	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 	defer cancel()
-	_, err := p.r.readOutput(short, p.k, p.commit, nil)
+	_, err := p.r.readOutput(short, p.k, 0, p.commit, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("queued cancellation: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestReadDetach(t *testing.T) {
 	check(t, receive(t, joined))
 	runtimeFDs(t, p.m.runtime, 2)
 	p.progress(t, p.k, checkpoint{}, 0)
-	_, err := p.r.readOutput(t.Context(), p.k, p.commit, nil)
+	_, err := p.r.readOutput(t.Context(), p.k, 0, p.commit, nil)
 	if !errors.Is(err, errStale) {
 		t.Fatalf("registration after detach: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestReadPin(t *testing.T) {
 	startEOF(t, p.c)
 	runtimeFDs(t, p.m.runtime, 3)
 	barred(t, p.r)
-	_, err := p.r.readOutput(t.Context(), p.k, p.commit, nil)
+	_, err := p.r.readOutput(t.Context(), p.k, 0, p.commit, nil)
 	if !errors.Is(err, errStale) {
 		t.Fatalf("reader joined after stop: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestReadBinding(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err := p.r.readOutput(ctx, k, p.commit, nil)
+		_, err := p.r.readOutput(ctx, k, 0, p.commit, nil)
 		if err == nil || ctx.Err() != nil {
 			t.Fatalf("invalid binding reached the socket: %+v, %v", k, err)
 		}
@@ -519,7 +519,7 @@ func TestReadBinding(t *testing.T) {
 	refuse(child{s.startKey, 4})
 	wrong := p.k
 	wrong.Instance = "replacement"
-	if _, err := p.r.readOutput(t.Context(), wrong, p.commit, nil); !errors.Is(err, errStale) {
+	if _, err := p.r.readOutput(t.Context(), wrong, 0, p.commit, nil); !errors.Is(err, errStale) {
 		t.Fatalf("wrong instance: %v", err)
 	}
 	for _, alter := range []func(*child){
@@ -543,7 +543,7 @@ func TestReadBinding(t *testing.T) {
 			p.exec(t, "UPDATE box_processes SET forget_state=?", state)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			if _, err := p.r.readOutput(ctx, p.k, p.commit, nil); !errors.Is(err, sql.ErrNoRows) {
+			if _, err := p.r.readOutput(ctx, p.k, 0, p.commit, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("expected to skip child before dialing: %v", err)
 			}
 			// Skipping a stale visit must leave admission open.

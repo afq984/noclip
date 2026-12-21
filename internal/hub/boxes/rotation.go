@@ -1,0 +1,119 @@
+package boxes
+
+import (
+	"context"
+	"slices"
+
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+// Reserve a whole line, room for the read crossing its end, and
+// one incoming chunk. A visit never waits for space partway through.
+const (
+	lineSpace = claude.MaxLine + 64<<10
+	maxVisits = (256 << 20) / (lineSpace + 64<<10)
+)
+
+// Queue only one waiter per box at the shared limit. After each
+// handoff the next child in this box joins behind the other boxes.
+func (r *router) reserveLine(ctx context.Context) error {
+	select {
+	case r.waiting <- struct{}{}:
+		defer func() { <-r.waiting }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case r.pool <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// One pass per box. More requests an immediate follow-up watch.
+// Keep only positions and status between passes on the same router.
+type outputPass struct {
+	owner   *router
+	seen    map[child]readProgress
+	Counter uint64
+	More    bool
+	Stalled []child
+}
+
+func (s streamProgress) current(w wire.Stream) bool {
+	return s.Stalled || s.End == w.End && s.EOF == w.EOF && !w.Gap
+}
+
+// Visit each known child once. At a full journal, any read could
+// release space on another pipe. Require a fresh, idle watch before
+// reporting a stall, even if the last read still saw a full journal.
+func (r *router) readBox(ctx context.Context, known []child, prev outputPass, commit commitOutput, publish func(child, claude.Live)) (outputPass, error) {
+	snap, err := r.watch(ctx, 0, 0)
+	if err != nil {
+		r.pause()
+		return outputPass{}, err
+	}
+	pass := outputPass{owner: r, Counter: snap.Counter, seen: make(map[child]readProgress)}
+	var full, visited bool
+	for _, k := range known {
+		i, ok := slices.BinarySearchFunc(snap.Processes, k.Process, func(p wire.Process, n int) int { return p.Number - n })
+		if !ok {
+			r.pause()
+			return outputPass{}, errStale
+		}
+		p := snap.Processes[i]
+		full = full || p.Stdout.Full || p.Stderr.Full
+		old, seen := prev.seen[k]
+		var unchanged int64
+		if prev.owner == r && seen && old.Stdout.current(p.Stdout) {
+			if !old.More && old.Stderr.current(p.Stderr) {
+				pass.seen[k] = old
+				if p.Stdout.Full && (old.Partial || old.Stdout.Stalled || old.Stderr.Stalled) {
+					pass.Stalled = append(pass.Stalled, k)
+				}
+				continue
+			}
+			if old.Partial {
+				unchanged = old.Stdout.End
+			}
+		}
+		got, err := r.readOutput(ctx, k, unchanged, commit, func(item claude.Live) { publish(k, item) })
+		if err != nil {
+			return outputPass{}, err
+		}
+		visited = true
+		pass.seen[k] = got
+		pass.More = pass.More || got.More
+		full = full || got.Stdout.Full || got.Stderr.Full
+	}
+	if visited && full {
+		pass.More = true
+		pass.Stalled = nil
+	} else if len(pass.Stalled) != 0 {
+		r.pause()
+	}
+	return pass, nil
+}
+
+// Recovery can still run user-directed cleanup. Recheck the exact
+// binding before handing off to Stop, close, signal or explicit discard.
+func (p outputPass) cleanup(ctx context.Context, k child, action func(context.Context, child) error) error {
+	r := p.owner
+	if !slices.Contains(p.Stalled, k) {
+		return errStale
+	}
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if k.Box != r.local.id || k.Instance != r.client.Instance() {
+		return errStale
+	}
+	if _, err := r.local.outputStart(ctx, k); err != nil {
+		return err
+	}
+	return action(ctx, k)
+}

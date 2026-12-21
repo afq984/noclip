@@ -1,0 +1,529 @@
+package boxes
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/journal"
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+func TestRotationMemory(t *testing.T) {
+	p := newOutputPeer(t)
+	pool := p.m.output
+	if cap(pool) < 2 || cap(pool)*(claude.MaxLine+64<<10) > 256<<20 {
+		t.Fatalf("unsafe visit count %d", cap(pool))
+	}
+	// Hold all but one slot at one byte short of the maximum line.
+	// Check the backing arrays, including slack and an incoming chunk.
+	chunk := bytes.Repeat([]byte{' '}, 64<<10)
+	readers := make([]outputReader, cap(pool)-1)
+	total := 0
+	for i := range readers {
+		b, _ := p.peer(t, p.m)
+		r := getRouter(t, p.m, b)
+		if r.pool != pool || cap(r.waiting) != 1 {
+			t.Fatal("separate budgets for two boxes")
+		}
+		check(t, r.reserveLine(t.Context()))
+		x := &readers[i]
+		for left := claude.MaxLine - 1; left > 0; left -= len(chunk) {
+			pending := x.feed(client.Output{Data: chunk[:min(len(chunk), left)]})
+			if x.in.Stdout != nil || len(pending) == 0 {
+				t.Fatal("decoder saw a growing incomplete line")
+			}
+			x.in.Stdout = pending
+		}
+		total += cap(x.in.Stdout) + cap(chunk)
+	}
+	if total+lineSpace+cap(chunk) > 256<<20 {
+		t.Fatal("split lines exceed the shared limit")
+	}
+	ch := p.run(t)
+	p.reply(t, "stdout", 0, 0, streamText, false)
+	p.reply(t, "stderr", 0, 0, "", true)
+	n := int64(len(streamText))
+	p.reply(t, "stdout", n, n, "", true)
+	drained(t, ch, n, 0)
+	if len(pool) != len(readers) || !slices.Equal(p.live, []string{streamText}) {
+		t.Fatal("reader failed to progress and release space")
+	}
+	for i := range readers {
+		x := &readers[i]
+		if len(x.in.Stdout) != claude.MaxLine-1 {
+			t.Fatal("lost line")
+		}
+		if i == 0 {
+			x.feed(client.Output{Data: []byte{' '}})
+			if len(x.in.Stdout) != claude.MaxLine {
+				t.Fatal("oversized line never reached the decoder")
+			}
+			<-pool
+			continue
+		}
+		// The chunk that ends the line can contain most of the next one.
+		x.feed(client.Output{Data: append([]byte{'\n'}, chunk[1:]...)})
+		if len(x.in.Stdout) != claude.MaxLine-1+len(chunk) || cap(x.in.Stdout) > lineSpace {
+			t.Fatal("line crossing required another allocation")
+		}
+		<-pool
+	}
+}
+
+func TestRotationFairness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pool := make(chan struct{}, maxVisits)
+		for range cap(pool) {
+			pool <- struct{}{}
+		}
+		turns := make(chan int, 8)
+		// Put five children of the same box ahead of three quiet boxes.
+		for box := range 4 {
+			r := &router{pool: pool, waiting: make(chan struct{}, 1)}
+			count := 1
+			if box == 0 {
+				count = 5
+			}
+			for range count {
+				go func() {
+					if err := r.reserveLine(t.Context()); err == nil {
+						turns <- box
+					}
+				}()
+			}
+			synctest.Wait()
+		}
+		if len(turns) != 0 {
+			t.Fatal("entered without line space")
+		}
+		for _, want := range []int{0, 1, 2, 3, 0, 0, 0, 0} {
+			<-pool
+			synctest.Wait()
+			if got := receive(t, turns); got != want {
+				t.Fatalf("box %d took box %d's turn", got, want)
+			}
+		}
+	})
+}
+
+func TestRotationDetach(t *testing.T) {
+	p := newOutputPeer(t)
+	for range cap(p.m.output) {
+		p.m.output <- struct{}{}
+	}
+	visit := attempt(func() error {
+		_, err := p.r.readOutput(t.Context(), p.k, 0, p.save, nil)
+		return err
+	})
+	until := time.Now().Add(3 * time.Second)
+	for len(p.r.waiting) == 0 {
+		if time.Now().After(until) {
+			t.Fatal("reader never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	runtimeFDs(t, p.m.runtime, 3)
+	check(t, receive(t, attempt(func() error { p.m.detach(p.r); return nil })))
+	if err := receive(t, visit); !errors.Is(err, context.Canceled) || len(p.r.waiting) != 0 || len(p.m.output) != cap(p.m.output) {
+		t.Fatalf("detach left a waiter or lost space: %v", err)
+	}
+	runtimeFDs(t, p.m.runtime, 2)
+}
+
+type passResult struct {
+	outputPass
+	err error
+}
+
+func (p *outputPeer) pass(t *testing.T, prev outputPass, kids ...child) <-chan passResult {
+	t.Helper()
+	ch := make(chan passResult, 1)
+	go func() {
+		next, err := p.r.readBox(t.Context(), kids, prev, p.save, func(k child, item claude.Live) {
+			p.live = append(p.live, string(item.Frame))
+		})
+		ch <- passResult{next, err}
+	}()
+	return ch
+}
+
+func listed(t *testing.T, c net.Conn, processes ...wire.Process) {
+	t.Helper()
+	inputFrame(t, c, "list", child{}, 0, nil)
+	check(t, wire.Write(c, wire.Reply{Processes: processes, Counter: 17}))
+}
+
+func finishPass(t *testing.T, ch <-chan passResult, more bool) outputPass {
+	t.Helper()
+	got := receive(t, ch)
+	check(t, got.err)
+	if got.More != more || got.Counter != 17 {
+		t.Fatalf("pass %+v, want more=%t and counter 17", got, more)
+	}
+	return got.outputPass
+}
+
+func TestRotationGrowth(t *testing.T) {
+	p := newOutputPeer(t)
+	n := int64(len(streamMore))
+	s := wire.Process{Number: p.k.Process, Stdout: wire.Stream{End: n + 4}}
+	ch := p.pass(t, outputPass{}, p.k)
+	watch := startPeer(t, p.l, p.b.Instance)
+	listed(t, watch, s)
+	p.c = startPeer(t, p.l, p.b.Instance)
+	p.reply(t, "stdout", 0, 0, streamMore+streamText[:4], false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.reply(t, "stdout", n+4, n, "", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	prev := finishPass(t, ch, false)
+
+	// Neither an unrelated wakeup nor stderr growth justifies rereading stdout.
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	prev = finishPass(t, ch, false)
+	s.Stderr.End++
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	p.reply(t, "stderr", 0, 0, "x", false)
+	p.reply(t, "stderr", 1, 1, "", false)
+	prev = finishPass(t, ch, false)
+
+	// Growth requires the whole suffix again, starting at the saved position.
+	end := n + int64(len(streamText))
+	s.Stdout.End, s.Stderr.EOF = end, true
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	p.reply(t, "stdout", n, n, streamText, false)
+	p.reply(t, "stderr", 1, 1, "", true)
+	p.reply(t, "stdout", end, end, "", true)
+	got := finishPass(t, ch, false)
+	if !got.seen[p.k].Stdout.EOF || !slices.Equal(p.live, []string{streamMore, streamText}) {
+		t.Fatalf("reread delivered %q, progress %+v", p.live, got)
+	}
+}
+
+func TestRotationReplacement(t *testing.T) {
+	p := newOutputPeer(t)
+	var prev outputPass
+	for i := range 2 {
+		if i == 1 {
+			p.restart(t)
+		}
+		ch := p.pass(t, prev, p.k)
+		watch := startPeer(t, p.l, p.b.Instance)
+		listed(t, watch, wire.Process{Number: p.k.Process, Stdout: wire.Stream{End: 1}})
+		p.c = startPeer(t, p.l, p.b.Instance)
+		p.reply(t, "stdout", 0, 0, "{", false)
+		p.reply(t, "stderr", 0, 0, "", false)
+		p.reply(t, "stdout", 1, 0, "", false)
+		p.reply(t, "stderr", 0, 0, "", false)
+		prev = finishPass(t, ch, false)
+	}
+}
+
+func TestRotationTrickle(t *testing.T) {
+	p := newOutputPeer(t)
+	ch := p.run(t)
+	for i := range int64(claude.MaxLine/(64<<10) + 1) {
+		p.reply(t, "stdout", i, 0, " ", false)
+		if i == 0 {
+			p.reply(t, "stderr", 0, 0, "", true)
+		}
+	}
+	got := receive(t, ch)
+	check(t, got.err)
+	if !got.More || !got.Partial || p.point(t, p.k).Stdout != 0 {
+		t.Fatal("unbounded turn or confirmed a partial line")
+	}
+}
+
+func TestRotationQuantum(t *testing.T) {
+	p := newOutputPeer(t)
+	n := int64(len(streamMore))
+	s := wire.Process{Number: p.k.Process, Stdout: wire.Stream{End: 8*n + 1}}
+	ch := p.pass(t, outputPass{}, p.k)
+	watch := startPeer(t, p.l, p.b.Instance)
+	listed(t, watch, s)
+	p.c = startPeer(t, p.l, p.b.Instance)
+	for i := range int64(8) {
+		data := streamMore
+		if i == 7 {
+			data += "{"
+		}
+		p.reply(t, "stdout", i*n, i*n, data, false)
+		p.reply(t, "stderr", 0, 0, "", false)
+	}
+	prev := finishPass(t, ch, true)
+	// A complete prefix at the turn boundary still needs confirmation.
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	p.reply(t, "stdout", 8*n, 8*n, "{", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.reply(t, "stdout", 8*n+1, 8*n, "", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	prev = finishPass(t, ch, false)
+	if len(p.live) != 8 || len(p.m.output) != 0 {
+		t.Fatal("bad turn boundary")
+	}
+	// EOF without growth must also revisit the suffix and confirm it.
+	s.Stdout.EOF = true
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	p.reply(t, "stdout", 8*n, 8*n, "{", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.reply(t, "stdout", 8*n+1, 8*n, "", true)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.reply(t, "stdout", 8*n+1, 8*n+1, "", true)
+	p.reply(t, "stderr", 0, 0, "", false)
+	if !finishPass(t, ch, false).seen[p.k].Stdout.EOF {
+		t.Fatal("missed EOF")
+	}
+}
+
+func TestRotationScan(t *testing.T) {
+	p := newOutputPeer(t)
+	p.save = func(ctx context.Context, k child, in claude.Input, out claude.Output, spans ...streamRange) error {
+		if out.Stdout == 0 && len(in.Stdout) != 0 {
+			t.Error("rescanning incomplete stdout to decode stderr")
+		}
+		return p.commit(ctx, k, in, out, spans...)
+	}
+	ch := p.run(t)
+	part := strings.Repeat(" ", 64<<10)
+	n := int64(len(part))
+	for i := range int64(12) {
+		p.reply(t, "stdout", i*n, 0, part, false)
+		p.reply(t, "stderr", i, i, "x", false)
+	}
+	p.reply(t, "stdout", 12*n, 0, streamMore, false)
+	p.reply(t, "stderr", 12, 12, "", false)
+	got := receive(t, ch)
+	check(t, got.err)
+	if !got.More || len(p.live) != 1 || p.live[0] != strings.Repeat(part, 12)+streamMore || p.point(t, p.k).Stderr != 12 {
+		t.Fatal("long split line starved stdout or stderr")
+	}
+}
+
+func journalPipe(t *testing.T, budget *journal.Budget) (*journal.Stream, *os.File) {
+	t.Helper()
+	s, w, err := budget.Pipe()
+	check(t, err)
+	t.Cleanup(func() { w.Close(); s.Forget() })
+	return s, w
+}
+
+func fillPipe(t *testing.T, s *journal.Stream, w *os.File, data string) {
+	t.Helper()
+	end := s.Status().End + int64(len(data))
+	_, err := w.WriteString(data)
+	check(t, err)
+	until := time.Now().Add(3 * time.Second)
+	for s.Status().End != end {
+		if time.Now().After(until) {
+			t.Fatalf("journal stuck at %+v, want end %d", s.Status(), end)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRotationFull(t *testing.T) {
+	p := newOutputPeer(t)
+	k := p.k
+	other := p.claude(t, p.b, secondLine, 2)
+	n := int64(len(streamMore))
+	budget := journal.New(t.TempDir(), 1+n+3)
+	part, w := journalPipe(t, budget)
+	empty, _ := journalPipe(t, budget)
+	out, stdoutWriter := journalPipe(t, budget)
+	diag, stderrWriter := journalPipe(t, budget)
+	// Fill the shared journal. Another child has two safe prefixes.
+	fillPipe(t, part, w, "{")
+	fillPipe(t, out, stdoutWriter, streamMore)
+	fillPipe(t, diag, stderrWriter, "abc")
+	if !part.Status().Full {
+		t.Fatal("journal did not fill")
+	}
+	ch := p.pass(t, outputPass{}, k, other)
+	watch := startPeer(t, p.l, p.b.Instance)
+	list := func() {
+		t.Helper()
+		listed(t, watch, wire.Process{Number: k.Process, Stdout: part.Status(), Stderr: empty.Status()},
+			wire.Process{Number: other.Process, Stdout: out.Status(), Stderr: diag.Status()})
+	}
+	list()
+	p.c = startPeer(t, p.l, p.b.Instance)
+	read := func(s *journal.Stream, stream string, offset, consumed int64) {
+		t.Helper()
+		p.wantRead(t, stream, offset, consumed)
+		check(t, wire.Write(p.c, s.Read(offset, consumed)))
+	}
+	split := func() {
+		t.Helper()
+		read(part, "stdout", 0, 0)
+		read(empty, "stderr", 0, 0)
+		read(part, "stdout", part.Status().End, 0)
+		read(empty, "stderr", 0, 0)
+	}
+	split()
+	p.k = other
+	read(out, "stdout", 0, 0)
+	read(diag, "stderr", 0, 0)
+	read(out, "stdout", n, n)
+	read(diag, "stderr", 3, 3)
+	p.k = k
+	prev := finishPass(t, ch, true)
+	ch = p.pass(t, prev, k, other)
+	list()
+	prev = finishPass(t, ch, false)
+	if len(prev.Stalled) != 0 || part.Status().Full || !slices.Equal(p.live, []string{streamMore}) {
+		t.Fatal("declared stall before confirming all safe bytes")
+	}
+
+	// The first child looks stuck on the next watch. A later child
+	// still has a safe prefix, so defer any stall until after it runs.
+	fillPipe(t, diag, stderrWriter, strings.Repeat("x", int(n+3)))
+	ch = p.pass(t, prev, k, other)
+	list()
+	p.k = other
+	read(out, "stdout", n, n)
+	read(diag, "stderr", 3, 3)
+	read(out, "stdout", n, n)
+	read(diag, "stderr", n+6, n+6)
+	p.k = k
+	prev = finishPass(t, ch, true)
+	if len(prev.Stalled) != 0 || part.Status().Full {
+		t.Fatal("false stall while confirming late data")
+	}
+
+	// Refill the freed space with only an incomplete line. Recovery
+	// stays closed to ordinary sends but cleanup must still work.
+	fillPipe(t, part, w, strings.Repeat(" ", int(n+3)))
+	ch = p.pass(t, prev, k, other)
+	list()
+	split()
+	prev = finishPass(t, ch, true)
+	if len(prev.Stalled) != 0 {
+		t.Fatal("exposed stall before fresh watch")
+	}
+	ch = p.pass(t, prev, k, other)
+	list()
+	prev = finishPass(t, ch, false)
+	if !slices.Equal(prev.Stalled, []child{k}) || !part.Status().Full {
+		t.Fatalf("missing or wrong stalled child: %+v", prev.Stalled)
+	}
+	barred(t, p.r)
+	admit(p.r)
+	ch = p.pass(t, prev, k, other)
+	list()
+	prev = finishPass(t, ch, false)
+	barred(t, p.r)
+	ctx := t.Context()
+	unexpected := func(context.Context, child) error { t.Fatal("unverified cleanup"); return nil }
+	if err := prev.cleanup(ctx, other, unexpected); !errors.Is(err, errStale) {
+		t.Fatalf("cleanup of unrelated child: %v", err)
+	}
+
+	stop := attempt(func() error {
+		return prev.cleanup(ctx, k, func(ctx context.Context, k child) error {
+			got, send, err := p.saveLine(ctx, k, request{Source: "device", Key: "stop", Kind: "stop"}, nil, nil)
+			if err != nil {
+				return err
+			}
+			if send || got.State != "local" {
+				return errors.New("stop sent a new interrupt during recovery")
+			}
+			if err := p.r.client.CloseInput(ctx, k.Process); err != nil {
+				return err
+			}
+			return p.r.client.Signal(ctx, k.Process, syscall.SIGTERM, true)
+		})
+	})
+	for _, op := range []string{"close", "signal"} {
+		inputFrame(t, p.c, op, k, 0, nil)
+		check(t, wire.Write(p.c, wire.Reply{}))
+	}
+	check(t, receive(t, stop))
+	if !part.Status().Full {
+		t.Fatal("stop discarded unread output")
+	}
+	// Stand in for the release transaction after exit. A descendant
+	// can still have the pipe open. Only explicit discard loses data.
+	p.exec(t, "UPDATE box_processes SET exit_code=-15 WHERE process=?", k.Process)
+	discard := attempt(func() error {
+		return prev.cleanup(ctx, k, func(ctx context.Context, k child) error {
+			err := p.db.Tx(ctx, func(c *sql.Conn) error {
+				for _, stream := range []string{"stdout", "stderr"} {
+					if err := saveRange(ctx, c, k, "loss", streamRange{Stream: stream, Code: "discard"}); err != nil {
+						return err
+					}
+				}
+				return changeOne(ctx, c, `UPDATE box_processes SET forget_state='pending'
+					WHERE box=? AND instance=? AND process=? AND exit_code IS NOT NULL AND last_input_id=0`, k.Box, k.Instance, k.Process)
+			})
+			if err != nil {
+				return err
+			}
+			return p.r.client.Forget(ctx, k.Process)
+		})
+	})
+	inputFrame(t, p.c, "forget", k, 0, nil)
+	var recorded bool
+	check(t, p.db.DB.QueryRow(`SELECT count(*)=2 FROM box_stream_ranges JOIN box_processes USING(box,instance,process)
+		WHERE kind='loss' AND start_offset=0 AND end_offset IS NULL AND forget_state='pending' AND process=?`, k.Process).Scan(&recorded))
+	if !recorded {
+		t.Fatal("forgot before recording loss and pending forget")
+	}
+	part.Forget()
+	empty.Forget()
+	check(t, wire.Write(p.c, wire.Reply{}))
+	check(t, receive(t, discard))
+	if out.Status().Full {
+		t.Fatal("discard did not unblock the journal")
+	}
+	if err := prev.cleanup(ctx, k, unexpected); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("stale binding after discard: %v", err)
+	}
+	barred(t, p.r)
+}
+
+func TestRotationWatchGap(t *testing.T) {
+	p := newOutputPeer(t)
+	n := int64(len(streamMore))
+	s := wire.Process{Number: p.k.Process, Stdout: wire.Stream{End: n + 1}}
+	ch := p.pass(t, outputPass{}, p.k)
+	watch := startPeer(t, p.l, p.b.Instance)
+	listed(t, watch, s)
+	p.c = startPeer(t, p.l, p.b.Instance)
+	p.reply(t, "stdout", 0, 0, streamMore+"{", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.reply(t, "stdout", n+1, n, "", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	prev := finishPass(t, ch, false)
+
+	// Only Gap changes. Revisit the unreadable suffix at the saved position.
+	s.Stdout.Gap = true
+	ch = p.pass(t, prev, p.k)
+	listed(t, watch, s)
+	p.wantRead(t, "stdout", n, n)
+	check(t, wire.Write(p.c, wire.Reply{Error: "gap: read failed", First: n}))
+	p.reply(t, "stderr", 0, 0, "", false)
+	got := finishPass(t, ch, false)
+	var fault bool
+	check(t, p.db.DB.QueryRow(`SELECT kind='fault' AND code='gap' AND stream='stdout'
+		AND start_offset=? AND end_offset IS NULL FROM box_stream_ranges`, n).Scan(&fault))
+	if !fault || !got.seen[p.k].Stdout.Stalled || p.point(t, p.k).Stdout != n {
+		t.Fatal("watch gap did not stall stdout at the committed prefix")
+	}
+}
