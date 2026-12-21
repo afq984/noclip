@@ -43,22 +43,8 @@ func newOutputPeer(t *testing.T) *outputPeer {
 	return p
 }
 
-// Stand in for Observe. Use the real decoder result and atomically save
-// both prefixes, the checkpoint and the facts needed by these tests.
 func (p *outputPeer) commit(ctx context.Context, k child, in claude.Input, out claude.Output, faults ...streamRange) error {
-	c := in.Checkpoint
-	old := checkpoint{c.Stdout, c.Stderr, decoder{c.Version, c.State}}
-	stdout := prefix{Bytes: in.Stdout[:out.Stdout]}
-	for _, o := range out.Observations {
-		stdout.Events = append(stdout.Events, event{End: o.End, Kind: o.Kind, Turn: o.Turn, Question: o.Question, Version: 1, Payload: o.Payload})
-		if code, ok := claude.Suspends(o); ok {
-			faults = append(faults, streamRange{Stream: "stdout", Code: code, Start: c.Stdout, End: &o.End})
-		}
-	}
-	for _, f := range out.Faults {
-		faults = append(faults, streamRange{Stream: f.Stream, Start: f.Offset, Code: f.Code})
-	}
-	return p.observe(ctx, k, old, stdout, prefix{Bytes: in.Stderr[:out.Stderr]}, decoder{out.Version, out.State}, faults...)
+	return p.r.local.commitOutput(ctx, k, in, out, faults...)
 }
 
 func (p *outputPeer) restart(t *testing.T) {
@@ -274,10 +260,10 @@ func TestReadPin(t *testing.T) {
 	entered, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
-	p.save = func(ctx context.Context, _ child, _ claude.Input, _ claude.Output, _ ...streamRange) error {
+	p.save = func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		close(entered)
 		<-resume
-		return ctx.Err()
+		return p.commit(ctx, k, in, d, faults...)
 	}
 	ch := p.run(t)
 	p.reply(t, "stdout", 0, 0, streamText, false)
@@ -295,6 +281,7 @@ func TestReadPin(t *testing.T) {
 	refused(t, "cancelled commit", receive(t, ch).err)
 	check(t, receive(t, detach))
 	runtimeFDs(t, p.m.runtime, 2)
+	p.progress(t, p.k, checkpoint{}, 0)
 }
 
 func TestReadFailure(t *testing.T) {
@@ -398,12 +385,6 @@ func TestReadShortCommit(t *testing.T) {
 		case 1:
 			if len(d.Live) != 1 || d.Stdout != end {
 				return errors.New("missing read-ahead")
-			}
-			in.Stdout = in.Stdout[:n]
-			var err error
-			d, err = claude.Decode(in)
-			if err != nil {
-				return err
 			}
 		case 2:
 			if in.Checkpoint.Stdout != n || in.Version == 0 || string(in.Stdout) != streamText || len(p.live) != 0 {

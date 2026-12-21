@@ -120,8 +120,9 @@ func (r records) openInputs(ctx context.Context, b box) ([]input, error) {
 
 func questionOpen(ctx context.Context, c *sql.Conn, k child, q request) (bool, error) {
 	var open bool
-	err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_events
-		WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4 AND question=?5 AND kind='question' AND decision='applied')
+	err := c.QueryRowContext(ctx, `SELECT coalesce((SELECT kind='question' FROM box_events
+		WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4 AND question=?5
+		AND kind IN ('question','withdrawn') AND decision='applied' ORDER BY end_offset DESC,ordinal DESC LIMIT 1),0)
 		AND NOT EXISTS (SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3 AND turn=?4
 		AND decision='applied' AND (kind='result' OR (kind='answer' AND question=?5)))
 		AND EXISTS (SELECT 1 FROM box_drivers WHERE box=?1 AND job=?6 AND turn=?4 AND disposition='live')`,

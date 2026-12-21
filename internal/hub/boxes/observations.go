@@ -7,6 +7,8 @@ import (
 	"reflect"
 )
 
+// Version zero means no state. A version without bytes or bytes without
+// a version is errStale. An adapter must never retry that pair unchanged.
 type decoder struct {
 	Version int
 	State   []byte
@@ -63,6 +65,10 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 }
 
 func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults ...streamRange) error {
+	return r.saveObservation(ctx, k, old, out, stderr, next, faults, nil)
+}
+
+func (r records) saveObservation(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults []streamRange, batch *decodedBatch) error {
 	for _, d := range []*decoder{&old.decoder, &next} {
 		if len(d.State) == 0 {
 			d.State = nil
@@ -73,7 +79,7 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 	}
 	progress := len(out.Bytes) != 0 || len(stderr.Bytes) != 0
 	if old.Stdout < 0 || old.Stderr < 0 || old.Stdout > math.MaxInt64-int64(len(out.Bytes)) || old.Stderr > math.MaxInt64-int64(len(stderr.Bytes)) ||
-		!progress && (len(faults) == 0 || !reflect.DeepEqual(old.decoder, next)) {
+		!progress && (len(faults) == 0 && (batch == nil || len(batch.faults) == 0) || !reflect.DeepEqual(old.decoder, next)) {
 		return errStale
 	}
 	to := checkpoint{old.Stdout + int64(len(out.Bytes)), old.Stderr + int64(len(stderr.Bytes)), next}
@@ -82,13 +88,20 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 		if err != nil {
 			return err
 		}
-		replay := progress && reflect.DeepEqual(current, to)
-		if !replay && !reflect.DeepEqual(current, old) {
-			return errStale
-		}
 		var safe bool
 		if err := c.QueryRowContext(ctx, `SELECT `+noFault, k.Box, k.Instance, k.Process).Scan(&safe); err != nil {
 			return err
+		}
+		fresh := reflect.DeepEqual(current, old)
+		if batch != nil {
+			if err := batch.prepare(ctx, c, k, current, fresh, safe, &to, &out); err != nil {
+				return err
+			}
+			faults = append(faults, batch.faults...)
+		}
+		replay := progress && reflect.DeepEqual(current, to)
+		if !replay && !fresh {
+			return errStale
 		}
 		from := map[string]int64{"stdout": old.Stdout, "stderr": old.Stderr}
 		limits := map[string]int64{"stdout": to.Stdout, "stderr": to.Stderr}
@@ -109,10 +122,10 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 		if !safe {
 			limits["stdout"], limits["stderr"] = -1, -1
 		}
-		if err := recordPrefix(ctx, c, k, "stdout", old.Stdout, to.Stdout, limits["stdout"], out.Events, replay); err != nil {
+		if err := recordPrefix(ctx, c, k, "stdout", old.Stdout, to.Stdout, limits["stdout"], out.Events, replay, batch); err != nil {
 			return err
 		}
-		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, limits["stderr"], stderr.Events, replay); err != nil || replay || !progress {
+		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, limits["stderr"], stderr.Events, replay, nil); err != nil || replay || !progress {
 			return err
 		}
 		if err := checkStartup(ctx, c, k); err != nil {
@@ -120,13 +133,13 @@ func (r records) observe(ctx context.Context, k child, old checkpoint, out, stde
 		}
 		return changeOne(ctx, c, `UPDATE box_processes SET stdout_consumed=?,stderr_consumed=?,adapter_version=nullif(?,0),adapter_state=?
 			WHERE box=? AND instance=? AND process=? AND stdout_consumed=? AND stderr_consumed=?`,
-			to.Stdout, to.Stderr, next.Version, next.State, k.Box, k.Instance, k.Process, old.Stdout, old.Stderr)
+			to.Stdout, to.Stderr, to.Version, to.State, k.Box, k.Instance, k.Process, old.Stdout, old.Stderr)
 	})
 }
 
 // Derive the ordinal within a frame. An exact retry after an uncertain
 // commit must match the entire interval and never apply its effects again.
-func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from, to, limit int64, events []event, replay bool) error {
+func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from, to, limit int64, events []event, replay bool, batch *decodedBatch) error {
 	if replay {
 		var count int
 		if err := c.QueryRowContext(ctx, `SELECT count(*) FROM box_events WHERE box=? AND instance=? AND process=?
@@ -172,8 +185,12 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		case "turn", "session", "question", "answer", "result":
 			decision = "applied"
+		case "withdrawn":
+			if e.Turn != "" && e.Question != "" {
+				decision = "applied"
+			}
 		}
-		if e.End > limit && (limit >= 0 || decision == "applied") {
+		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && e.End == batch.end) {
 			decision = "refused"
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,
@@ -181,7 +198,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''),?,?)`, append(args, decision, match)...); err != nil {
 			return err
 		}
-		if decision != "applied" {
+		if decision != "applied" || batch != nil {
 			continue
 		}
 		if err := projectEvent(ctx, c, k, e); err != nil {
