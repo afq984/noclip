@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -385,15 +386,15 @@ func sandbox(t *testing.T) {
 		"--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
 		"--dir", "/etc", "--dir", "/run", "--dir", "/home", "--tmpfs", "/home/probe",
 		"--ro-bind", bin, "/home/probe/.local/bin/claude", "--ro-bind", exe, "/opt/probe", "--chdir", "/tmp",
-		"/opt/probe", "-test.run=^TestCLIAcceptsLines$", "-test.v", "-test.timeout=150s"}
+		"/opt/probe", "-test.run=^" + t.Name() + "$", "-test.v", "-test.timeout=150s"}
 	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_CLAUDE_INSIDE=1"}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
-	if err != nil {
-		t.Fatalf("isolated run: %v", err)
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
+		t.Fatalf("isolated run of %s: %v", t.Name(), err)
 	}
 }
 

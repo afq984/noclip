@@ -7,6 +7,7 @@ go_library(
         "decode.go",
         "lines.go",
         "receipts.go",
+        "registry.go",
         "turns.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/claude",
@@ -25,6 +26,8 @@ go_test(
         "decode_test.go",
         "lines_test.go",
         "receipts_test.go",
+        "registry_live_test.go",
+        "registry_test.go",
         "turns_test.go",
     ],
     # TestCLIAcceptsLines runs the pinned CLI in bubblewrap, against a local stub.

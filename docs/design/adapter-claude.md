@@ -315,20 +315,43 @@ unknown version is never read as empty: it suspends the child.
 
 ### For the records side
 
-The approved section already settles round 3's five items: the decoder's state alone remembers whether a turn has
-opened; Dispatch and Stop read only the latest committed `system/init`; Reserve refuses Attach after a refused session
-move; Interrupt's saved turn is intent; and a matching `withdrawn` closes the display. One item remains.
+The records side settles round 3's items: the decoder's state alone remembers whether a turn has opened; Dispatch and
+Stop read only the latest committed `system/init`; Interrupt's saved turn is intent; a matching `withdrawn` closes the
+display; and Reserve refuses every new Attach or Resume in a box while any driver with an unreleased `reset` or
+`session_change` fault hasn't ended, even after an empty or accepted registry scan (`box-hub.md`, Reserve; hub part 6b).
 
-1. **Refuse a new Resume, not only Attach, while a session move is unreleased in the box.** Reserve's same-box guard
-   names Attach, and Resume uses Reserve's checks, so it passes. Case: agent X has ended with a valid Resume target on
-   S2. Another live job Y reserved S1, then reports S2 in an `init`; Observe refuses the change, Suspend keeps Y's claim
-   on S1, and Y's process may still be on S2. A Resume of X then passes the unique claim, both job checks, and an empty
-   or accepted registry scan, which may even have run before Observe committed. Two drivers would share S2. Proposal:
-   inside Reserve's save transaction, refuse every new Resume in the box while any driver with an unreleased `reset` or
-   `session_change` fault isn't ended, as for Attach. Identical-key retries still return their saved attempt; other
-   boxes proceed; Release or Retire lifts it. Extend **Reset before Attach** with an existing Resume target, a scan
-   before the fault, a restart, and a successful Resume after release. This belongs with part 6b's same-box reset
-   guard.
+### The registry helper
+
+Before Attach or Resume, the hub runs one fixed command in the box through its start issuer: `/bin/bash -c` with a
+fixed script (`internal/hub/boxes/claude/registry.go`) and the box home as its only argument. The script fails, which
+is an error, unless `head -c N -- FILE | base64 -w0` works on known input, and whenever `base64` later fails. Within
+64 KiB, which it counts itself, it prints:
+- its own PID domain, formed as the CLI forms `pidDomain`: `linux:`, `/etc/machine-id`, `:`, then the PID
+  namespace's link (**measured**: an unreadable machine ID leaves that part empty);
+- the folder `~/.claude/sessions`: readable, missing (only when a readable parent's listing lacks it), or unreadable
+  (anything else: a link, even to a folder, no permission, an unsearchable parent, a file in its place);
+- for each candidate, a regular file named `<pid>.json` with a PID of one to seven digits: if `/proc/<pid>` exists,
+  at most 4 KiB of the file (one byte more is detected) and 1 KiB of `/proc/<pid>/stat`; if not, that the PID is
+  gone; or that the file is too large, or that its read failed, which leaves it unjudged even if what was read
+  parses. Any other `*.json` is reported as odd.
+
+Entries whose `/proc/<pid>` exists come first, in file name order; other lines follow. A line that doesn't fit is
+left out, the report says so, and every later line that fits still follows. The hub reads only the helper's standard
+output, then its exit.
+
+- **A holder** is an entry whose `pid` matches its file name, whose `pidDomain` is the helper's, and whose process is
+  alive: its `stat` names the same PID, has a state that is one of the kernel's letters and not a zombie (`Z` or `X`),
+  and has a start time (field 22) equal to `procStart`, which the CLI writes as a decimal string. Both start times must
+  be canonical unsigned 64-bit decimals, so only different numbers mean reuse; any other spelling leaves the entry
+  unjudged. Another domain, a gone, zombie or dead process, or a PID reused with another start time holds nothing.
+  Each held session is reported once.
+- **An incomplete scan** has no error: an unreadable folder, an odd entry, an entry too large, unreadable or not an
+  object, a field missing, empty or of another type, a `pidDomain` not in the CLI's form, process facts that can't be
+  read or don't match the PID, or a line left out for the bound. Holders already found stay. Any entry whose PID
+  exists, held or not, uses space: a holder is left out only if its own line no longer fits, and the scan doesn't
+  know the requested session, so it can't put that one first.
+- **An error**, never an incomplete scan, is a failed or killed helper, one that doesn't end, a cancelled or
+  timed-out scan (30 s), or a report that is cut, oversized or not in its form. Acceptance can't override it.
 
 ## The session record
 

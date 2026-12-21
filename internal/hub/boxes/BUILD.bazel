@@ -33,6 +33,7 @@ go_test(
         "issuer_test.go",
         "observations_test.go",
         "records_test.go",
+        "registry_test.go",
         "requests_test.go",
         "resume_test.go",
         "router_test.go",
