@@ -2,7 +2,7 @@
 // and keeps no records: callers persist the instance, consumed offsets, input
 // IDs and start IDs.
 //
-// A Box uses separate connections: one for control and reads, one to watch,
+// A Box normally shares one connection for control and reads, one to watch,
 // one for starts and one to write each child's input. Every connection checks
 // the box's instance, so a replaced box process is reported, never mistaken
 // for a reconnect.
@@ -295,7 +295,19 @@ func (b *Box) send(ctx context.Context, l *line, q wire.Request) (r wire.Reply, 
 // call takes a turn on l and sends q. Its error is the transport's; the reply
 // may still carry the box's.
 func (b *Box) call(ctx context.Context, l *line, q wire.Request) (wire.Reply, error) {
-	if err := acquire(ctx, l.turn); err != nil {
+	if q.Op == "close" {
+		select {
+		case l.turn <- struct{}{}:
+		default:
+			// A blocked Query must not keep CloseInput from reaching the box.
+			var spare line
+			r, _, err := b.send(ctx, &spare, q)
+			if spare.conn != nil {
+				b.disown(spare.conn)
+			}
+			return r, err
+		}
+	} else if err := acquire(ctx, l.turn); err != nil {
 		return wire.Reply{}, err
 	}
 	defer func() { <-l.turn }()
@@ -607,8 +619,8 @@ func (b *Box) query(ctx context.Context, process int, w *writer, id uint64) (Out
 }
 
 // CloseInput ends a child's input once the pipe drains. It uses the control
-// connection, so it can interrupt a blocked write, which then has the outcome
-// Unknown, or NotWritten if no byte got through. Repeating it succeeds.
+// connection or a temporary one to interrupt a blocked write, which then has
+// the outcome Unknown, or NotWritten if no byte got through. Repeating it succeeds.
 func (b *Box) CloseInput(ctx context.Context, process int) error {
 	return b.do(ctx, wire.Request{Op: "close", Process: process})
 }

@@ -16,6 +16,20 @@ const (
 // maxAdvert bounds the encoded advertisement kept in the state.
 const maxAdvert = 16 << 10
 
+// StopFlags reports cancellation support and whether the checkpoint
+// is usable for a final interrupt. A damaged state permits close only.
+func StopFlags(c Checkpoint, session, turn string) (cancelQueued, usable bool) {
+	if c.Version == 0 && len(c.State) == 0 {
+		return false, turn == ""
+	}
+	var d decoder
+	if c.Version != StateVersion || len(c.State) > MaxState || json.Unmarshal(c.State, &d.state) != nil ||
+		!d.valid(c.Stdout) || d.Session != session || d.turnKey() != turn {
+		return false, false
+	}
+	return d.Init != nil && slices.Contains(d.Init.Flags, FlagCancelQueued), true
+}
+
 // turnState is what keying turns and telling startup from later needs.
 type turnState struct {
 	Opened bool      `json:"opened,omitempty"` // a turn has opened in this process

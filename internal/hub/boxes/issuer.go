@@ -90,6 +90,17 @@ func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, 
 		if err == errStale && r.ctx.Err() == nil {
 			continue
 		}
+		// An Interrupt can pass a held prompt during its lookup.
+		if err == nil && ticket != nil {
+			r.mu.Lock()
+			if slot.tickets[0] != ticket {
+				r.mu.Unlock()
+				done()
+				continue
+			}
+			slot.active = ticket
+			r.mu.Unlock()
+		}
 		return call, done, err
 	}
 }

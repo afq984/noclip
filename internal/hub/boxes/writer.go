@@ -17,6 +17,7 @@ var errHelperWaiting = errors.New("waiting for helper exit or output")
 type inputSlot struct {
 	turn, changed chan struct{}
 	tickets       []*input
+	active        *input
 }
 
 // Each call's private input is its ticket. Recovery takes the turn directly.
@@ -29,11 +30,23 @@ func (r *router) inputSlot(slots map[int]*inputSlot, ticket *input) (*inputSlot,
 		s = &inputSlot{turn: make(chan struct{}, 1), changed: make(chan struct{})}
 		slots[ticket.Process] = s
 	}
-	s.tickets = append(s.tickets, ticket)
+	at := len(s.tickets)
+	if ticket.Kind == "interrupt" {
+		for i, w := range s.tickets {
+			if w != s.active && w.State == "held" {
+				at = i
+				break
+			}
+		}
+	}
+	s.tickets = slices.Insert(s.tickets, at, ticket)
 	return s, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		i := slices.Index(s.tickets, ticket)
+		if s.active == ticket {
+			s.active = nil
+		}
 		s.tickets = slices.Delete(s.tickets, i, i+1)
 		if len(s.tickets) == 0 {
 			delete(slots, ticket.Process)
@@ -98,6 +111,10 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 	if err != nil || !send {
 		return s, err
 	}
+	return r.writeSaved(ctx, w, s, login)
+}
+
+func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (input, error) {
 	if s.child != w.child || s.request != w.request {
 		r.pause()
 		return input{}, errStale

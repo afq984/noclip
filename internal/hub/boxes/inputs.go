@@ -221,18 +221,17 @@ func (r records) promote(ctx context.Context, w input, eligible eligibility) (in
 	if w.HubID == 0 || w.State != "held" || w.Kind != "message" {
 		return input{}, false, errStale
 	}
-	return r.allocateInput(ctx, w, false, eligible)
+	return r.allocateInput(ctx, w, false, eligible, nil)
 }
 
 func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bool, error) {
-	return r.allocateInput(ctx, w, hold, nil)
+	return r.allocateInput(ctx, w, hold, nil, nil)
 }
 
 // Only send=true authorises one Write.
-func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible eligibility) (input, bool, error) {
+func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible eligibility, stop *stopPlan) (input, bool, error) {
 	k, q := w.child, w.request
 	closing := q.Kind == "stop" || q.Kind == "drain"
-	local := w.State == "local"
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		saved, err := loadInput(ctx, c, k, q)
@@ -251,6 +250,12 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 			return errStale
 		}
 
+		if stop != nil {
+			if err := stop.choose(ctx, c, &w); err != nil {
+				return err
+			}
+		}
+		local := w.State == "local"
 		// Neither foreign key on box_inputs proves the job owns this process.
 		var last int64
 		var turn, startup string
@@ -262,7 +267,8 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 			AND (s.kind='login')=?6 AND (s.agent IS NULL OR d.disposition='live')
 			AND (s.kind<>'agent' OR s.harness<>'claude' OR
 				(d.agent=s.agent AND d.harness=s.harness AND d.session=s.session))
-			AND p.input_state='open' AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
+			AND (p.input_state='open' OR (?7 AND p.input_state='closing'))
+			AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
 			AND (?7 OR `+noFault+`) AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
 			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login", local).Scan(&last, &turn, &cli, &startup); err != nil {
 			return err
@@ -274,7 +280,13 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 			if err := insertRequest(ctx, c, &w); err != nil {
 				return err
 			}
-			return markClosing(ctx, c, k)
+			if err := markClosing(ctx, c, k); err != nil {
+				return err
+			}
+			if stop != nil {
+				stop.fresh = true
+			}
+			return nil
 		}
 		if cli && q.Kind == "initialize" {
 			if startup != "waiting" || last != 0 {
@@ -347,7 +359,7 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 		send = true
 		return nil
 	})
-	if err != nil && send {
+	if err != nil && (send || stop != nil && stop.fresh) {
 		return input{}, false, errors.Join(errInputCommit, err)
 	}
 	if err != nil {
