@@ -6,6 +6,7 @@ go_library(
         "command.go",
         "decode.go",
         "lines.go",
+        "queue.go",
         "receipts.go",
         "registry.go",
         "turns.go",

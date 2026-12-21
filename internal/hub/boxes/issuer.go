@@ -56,16 +56,14 @@ func (r *router) priorStart(ctx context.Context, intent startIntent) (start, err
 
 // A nil release means the lookup found a saved operation or failed.
 // Only a fresh request takes the slot. Recheck it again at allocation.
-func (r *router) admitTurn(ctx context.Context, slot chan struct{}, ticket *input, prior func(context.Context) error) (context.Context, func(), error) {
+func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, prior func(context.Context) error) (context.Context, func(), error) {
 	for {
 		// Snapshot admission before reading. If it closes during the
 		// lookup or slot wait, begin sends us back to read the key again.
 		r.mu.Lock()
 		wait := r.recovering
-		if ticket != nil {
-			if s := r.writers[ticket.Process]; s.tickets[0] != ticket {
-				wait = s.changed
-			}
+		if ticket != nil && slot.tickets[0] != ticket {
+			wait = slot.changed
 		}
 		r.mu.Unlock()
 		call, done, err := r.begin(ctx, false)
@@ -88,7 +86,7 @@ func (r *router) admitTurn(ctx context.Context, slot chan struct{}, ticket *inpu
 				return nil, nil, errStale
 			}
 		}
-		call, done, err = r.turn(ctx, slot, false)
+		call, done, err = r.turn(ctx, slot.turn, false)
 		if err == errStale && r.ctx.Err() == nil {
 			continue
 		}
@@ -102,7 +100,7 @@ func (r *router) admitTurn(ctx context.Context, slot chan struct{}, ticket *inpu
 func (r *router) issueStart(ctx context.Context, intent startIntent, prepare func(*start) (client.Command, error)) (start, error) {
 	db := records{r.local.db}
 	var saved start
-	ctx, done, err := r.admitTurn(ctx, r.startSlot, nil, func(call context.Context) error {
+	ctx, done, err := r.admitTurn(ctx, &inputSlot{turn: r.startSlot}, nil, func(call context.Context) error {
 		var err error
 		saved, err = db.savedStart(call, r.local.id, intent)
 		return err

@@ -217,15 +217,19 @@ func insertRequest(ctx context.Context, c *sql.Conn, w *input) error {
 }
 
 // Only the dispatcher can promote an existing hold. Its copy may be stale.
-func (r records) dispatchHeld(ctx context.Context, w input) (input, bool, error) {
+func (r records) promote(ctx context.Context, w input, eligible eligibility) (input, bool, error) {
 	if w.HubID == 0 || w.State != "held" || w.Kind != "message" {
 		return input{}, false, errStale
 	}
-	return r.recordInput(ctx, w, false)
+	return r.allocateInput(ctx, w, false, eligible)
+}
+
+func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bool, error) {
+	return r.allocateInput(ctx, w, hold, nil)
 }
 
 // Only send=true authorises one Write.
-func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bool, error) {
+func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible eligibility) (input, bool, error) {
 	k, q := w.child, w.request
 	closing := q.Kind == "stop" || q.Kind == "drain"
 	local := w.State == "local"
@@ -256,6 +260,8 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 			LEFT JOIN box_drivers d USING(box,job)
 			WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 			AND (s.kind='login')=?6 AND (s.agent IS NULL OR d.disposition='live')
+			AND (s.kind<>'agent' OR s.harness<>'claude' OR
+				(d.agent=s.agent AND d.harness=s.harness AND d.session=s.session))
 			AND p.input_state='open' AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
 			AND (?7 OR `+noFault+`) AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
 			k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login", local).Scan(&last, &turn, &cli, &startup); err != nil {
@@ -277,7 +283,17 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 		} else if cli && startup != "ready" && !(hold && startup == "waiting") {
 			return errStale
 		}
-		if last == math.MaxInt64 || !hold && !closing && turn != q.Turn {
+		if last == math.MaxInt64 {
+			return errStale
+		}
+		if cli && !hold && q.Kind == "message" {
+			if w.HubID == 0 || eligible == nil {
+				return errStale
+			}
+			if ok, err := mayDispatch(ctx, c, w, turn, eligible); err != nil || !ok {
+				return err
+			}
+		} else if !hold && !closing && turn != q.Turn {
 			return errStale
 		}
 		// Count the wire envelope with one base64 quartet. Avoid encoding

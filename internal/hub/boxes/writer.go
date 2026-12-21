@@ -21,22 +21,22 @@ type inputSlot struct {
 
 // Each call's private input is its ticket. Recovery takes the turn directly.
 // Wake all waiters on a handoff so even a later retry sees a saved result.
-func (r *router) inputSlot(ticket *input) (chan struct{}, func()) {
+func (r *router) inputSlot(slots map[int]*inputSlot, ticket *input) (*inputSlot, func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := r.writers[ticket.Process]
+	s := slots[ticket.Process]
 	if s == nil {
 		s = &inputSlot{turn: make(chan struct{}, 1), changed: make(chan struct{})}
-		r.writers[ticket.Process] = s
+		slots[ticket.Process] = s
 	}
 	s.tickets = append(s.tickets, ticket)
-	return s.turn, func() {
+	return s, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		i := slices.Index(s.tickets, ticket)
 		s.tickets = slices.Delete(s.tickets, i, i+1)
 		if len(s.tickets) == 0 {
-			delete(r.writers, ticket.Process)
+			delete(slots, ticket.Process)
 		} else if i == 0 {
 			close(s.changed)
 			s.changed = make(chan struct{})
@@ -58,19 +58,16 @@ func (r *router) writeInput(ctx context.Context, k child, q request, data []byte
 	})
 }
 
-// Only the allocator can authorize a write. It must recheck the request
-// under the slot. A dispatcher names the hold it wants to promote.
-func (r *router) issueInput(ctx context.Context, w input, login []byte, save func(context.Context, records) (input, bool, error)) (input, error) {
+func (r *router) inputTurn(ctx context.Context, slot *inputSlot, w *input) (context.Context, func(), input, error) {
 	if w.Box != r.local.id {
-		return input{}, errStale
+		return nil, nil, input{}, errStale
 	}
-	slot, release := r.inputSlot(&w)
-	defer release()
 	var saved input
-	ctx, done, err := r.admitTurn(ctx, slot, &w, func(call context.Context) error {
+	ctx, done, err := r.admitTurn(ctx, slot, w, func(call context.Context) error {
 		var err error
 		saved, err = loadInput(call, r.local.db.DB, w.child, w.request)
-		if err == nil && !bytes.Equal(saved.digest, w.digest) {
+		if err == nil && (!bytes.Equal(saved.digest, w.digest) ||
+			w.HubID != 0 && (w.HubID != saved.HubID || w.LineID != saved.LineID)) {
 			return errStale
 		}
 		if err == nil && w.HubID != 0 && saved.State == "held" {
@@ -79,10 +76,19 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 		return err
 	})
 	if err != nil {
-		return input{}, err
+		return nil, nil, input{}, err
 	}
+	return ctx, done, saved, nil
+}
+
+// Only the allocator can authorize a write. It must recheck the request
+// under the slot. A dispatcher names the hold it wants to promote.
+func (r *router) issueInput(ctx context.Context, w input, login []byte, save func(context.Context, records) (input, bool, error)) (input, error) {
+	slot, release := r.inputSlot(r.writers, &w)
+	defer release()
+	ctx, done, saved, err := r.inputTurn(ctx, slot, &w)
 	if done == nil {
-		return saved, nil
+		return saved, err
 	}
 	defer done()
 	s, send, err := save(ctx, records{r.local.db})
@@ -91,6 +97,10 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 	}
 	if err != nil || !send {
 		return s, err
+	}
+	if s.child != w.child || s.request != w.request {
+		r.pause()
+		return input{}, errStale
 	}
 	data := s.Body
 	if s.Kind == "login" {
@@ -102,9 +112,9 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 
 // Query one saved ID, including after cancellation before the first dial.
 func (r *router) recoverInput(ctx context.Context, w input) error {
-	slot, release := r.inputSlot(&w)
+	slot, release := r.inputSlot(r.writers, &w)
 	defer release()
-	ctx, done, err := r.turn(ctx, slot, true)
+	ctx, done, err := r.turn(ctx, slot.turn, true)
 	if err != nil {
 		return err
 	}

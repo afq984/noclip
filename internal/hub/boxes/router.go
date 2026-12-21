@@ -155,7 +155,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		local: localRecords{m.store, id, m.runtime}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
-		writers: make(map[int]*inputSlot),
+		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
 	}
 	m.routers[id] = r
 	return r, nil
@@ -210,6 +210,7 @@ type router struct {
 	recovering chan struct{} // closed and cleared when recovery commits
 	startSlot  chan struct{}
 	writers    map[int]*inputSlot
+	holds      map[int]*inputSlot
 	workers    sync.WaitGroup
 	joined     sync.Once
 }

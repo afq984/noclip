@@ -203,14 +203,23 @@ func TestWriteCrash(t *testing.T) {
 		k := child{d.startKey, d.Process}
 		r := getRouter(t, m, b)
 		admit(r)
-		_, err = r.writeInput(t.Context(), k, q, data)
+		if cut == "initialize" {
+			_, err = r.initialize(t.Context(), k)
+		} else {
+			_, err = r.writeInput(t.Context(), k, q, data)
+		}
 		t.Fatalf("survived %s: %v", cut, err)
 	}
-	for _, cut := range []string{"saved", "sent"} {
+	for _, cut := range []string{"saved", "sent", "initialize"} {
 		t.Run(cut, func(t *testing.T) {
 			m, f := manager(t)
 			b, l := f.peer(t, m)
-			k := f.worker(t, b, "a", 1, 7)
+			var k child
+			if cut == "initialize" {
+				k = f.claude(t, b, "a", 1)
+			} else {
+				k = f.worker(t, b, "a", 1, 7)
+			}
 			m.Close()
 			check(t, f.db.Close())
 			self, err := os.Executable()
@@ -248,6 +257,21 @@ func TestWriteCrash(t *testing.T) {
 			check(t, err)
 			if len(all) != 1 || all[0].child != k || all[0].Outcome != "pending" {
 				t.Fatal("lost input")
+			}
+			if cut == "initialize" {
+				done := initAsync(ctx, r, k)
+				ctl := startPeer(t, l, b.Instance)
+				inputFrame(t, ctl, "query", k, 1, nil)
+				check(t, wire.Write(ctl, wire.Reply{Outcome: "notWritten"}))
+				w := wantWrite(t, done, 1, client.NotWritten)
+				f.status(t, k, "failed/closing")
+				admit(r)
+				if again := wantWrite(t, initAsync(ctx, r, k), 1, client.NotWritten); again.HubID != w.HubID {
+					t.Fatal("reissued Initialize after a crash")
+				}
+				m.detach(r)
+				startEOF(t, ctl)
+				return
 			}
 			done := attempt(func() error { return r.recoverInput(ctx, all[0]) })
 			ctl := startPeer(t, l, b.Instance)
