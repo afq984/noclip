@@ -741,3 +741,99 @@ test("on a phone line 1 still carries the state word beside the name", async ({
     expect(row.line1).toMatch(stateWord);
   }
 });
+
+// The connection strip is solid and covers nothing: the transcript starts below it. Offline and
+// slow share one element; only the offline state can be driven from the mock hub.
+for (const size of [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desktop", width: 1440, height: 900 },
+] as const)
+  for (const scheme of ["light", "dark"] as const)
+    test.describe(`the connection strip at ${size.name}, ${scheme}`, () => {
+      test.use({
+        viewport: { width: size.width, height: size.height },
+        colorScheme: scheme,
+      });
+      const open = async (page: Page) => {
+        await page.goto("/a/local/claude?mock=1");
+        await expect(page.getByTestId("app-ready")).toBeVisible();
+        await expect(page.getByTestId("transcript")).toContainText("work done");
+      };
+      const strip = (page: Page) => page.getByTestId("connection-state");
+      /** Scrolls like a user and lets the scroll event reach the app before anything else happens. */
+      const scrollTo = (page: Page, to: number | "end" | "third") =>
+        page.getByTestId("transcript").evaluate(
+          (el, to) =>
+            new Promise<void>((done) => {
+              const room = el.scrollHeight - el.clientHeight;
+              el.scrollTop =
+                to === "end" ? room : to === "third" ? room / 3 : to;
+              requestAnimationFrame(() => requestAnimationFrame(() => done()));
+            }),
+          to,
+        );
+      const offline = async (page: Page, value: boolean) => {
+        await page.evaluate((v) => window.__mockHub!.online(!v), value);
+        if (value) await expect(strip(page)).toBeVisible();
+        else await expect(strip(page)).toHaveCount(0);
+      };
+      test("is opaque, and the transcript starts below it", async ({
+        page,
+      }) => {
+        await open(page);
+        await scrollTo(page, 0);
+        await offline(page, true);
+        const alpha = await strip(page).evaluate((el) => {
+          const c = getComputedStyle(el).backgroundColor;
+          const slash = c.match(/\/\s*([\d.]+)(%?)\)$/);
+          if (slash) return parseFloat(slash[1]!) / (slash[2] ? 100 : 1);
+          const rgba = c.match(/^rgba\(.*,\s*([\d.]+)\)$/);
+          return rgba ? parseFloat(rgba[1]!) : 1;
+        });
+        expect(alpha).toBe(1);
+        const bar = (await strip(page).boundingBox())!;
+        const first = await page
+          .getByTestId("transcript")
+          .evaluate((el) => el.firstElementChild!.getBoundingClientRect().top);
+        expect(first).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
+        // A point on the strip's text lands on the strip, not on the transcript behind it.
+        const onStrip = await strip(page).evaluate((el) => {
+          const range = document.createRange();
+          const words = document
+            .createTreeWalker(el, NodeFilter.SHOW_TEXT)
+            .nextNode()!;
+          range.selectNodeContents(words);
+          const box = range.getBoundingClientRect();
+          const target = document.elementFromPoint(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+          );
+          return !!target && el.contains(target);
+        });
+        expect(onStrip).toBe(true);
+      });
+      test("the scroll position does not move when it comes and goes", async ({
+        page,
+      }) => {
+        await open(page);
+        const log = page.getByTestId("transcript");
+        const top = () => log.evaluate((el) => el.scrollTop);
+        const fromEnd = () =>
+          log.evaluate(
+            (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+          );
+        await scrollTo(page, "third");
+        const before = await top();
+        expect(before).toBeGreaterThan(0);
+        await offline(page, true);
+        expect(await top()).toBe(before);
+        await offline(page, false);
+        expect(await top()).toBe(before);
+        // Pinned to the end, it stays pinned.
+        await scrollTo(page, "end");
+        await offline(page, true);
+        await expect.poll(fromEnd).toBeLessThanOrEqual(1);
+        await offline(page, false);
+        await expect.poll(fromEnd).toBeLessThanOrEqual(1);
+      });
+    });
