@@ -38,6 +38,11 @@ async function answerAstro(page: Page) {
     "Going with Astro",
     reply,
   );
+  // The receipt names the answer, and "You" is this client's own send, not a device name.
+  const receipt = page.getByTestId("ask-receipt");
+  await expect(receipt).toHaveText(/^✓You chose Astro · \d\d:\d\d$/);
+  await expect(receipt).not.toContainText("your answers");
+  await expect(receipt).not.toContainText("this phone");
 }
 
 for (const size of sizes)
@@ -146,6 +151,55 @@ for (const size of sizes)
           /\/a\/local\/api-claude\?mock=1&scenario=boxes$/,
         );
       }
+    });
+
+    test("a cancelled choice never names the receipt", async ({ page }) => {
+      await boot(page, "/a/local/api-claude");
+      const card = page.getByTestId("ask-card");
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await card.getByRole("radio", { name: /Astro/ }).check();
+      await card.getByRole("button", { name: "Send answers" }).click();
+      await card.getByRole("button", { name: "Cancel" }).click();
+      await page.evaluate(() => window.__mockHub!.online(true));
+      await card.getByRole("radio", { name: /Hugo/ }).check();
+      await card.getByRole("button", { name: "Send answers" }).click();
+      await expect(page.getByTestId("ask-receipt")).toHaveText(
+        /^✓You chose Hugo · \d\d:\d\d$/,
+        reply,
+      );
+    });
+
+    test("a long choice wraps in the receipt without widening the transcript", async ({
+      page,
+    }) => {
+      await boot(page, "/a/local/api-claude");
+      const long = "W".repeat(48);
+      await page.evaluate((label) => {
+        const hub = window.__mockHub!;
+        const ask = hub
+          .inspect()
+          .agents.find((a) => a.term === "api-claude")!.ask!;
+        hub.patchAsk(
+          {
+            questions: ask.questions!.map((q) => ({
+              ...q,
+              options: q.options.map((o) =>
+                o.label === "Astro" ? { ...o, label } : o,
+              ),
+            })),
+          },
+          "local",
+          "api-claude",
+        );
+      }, long);
+      const card = page.getByTestId("ask-card");
+      await card.getByRole("radio", { name: new RegExp(long) }).check();
+      await card.getByRole("button", { name: "Send answers" }).click();
+      await expect(page.getByTestId("ask-receipt")).toContainText(long, reply);
+      const log = page.getByTestId("transcript");
+      expect(
+        await log.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(0);
     });
 
     test("drafts stay with their agent across boxes", async ({ page }) => {

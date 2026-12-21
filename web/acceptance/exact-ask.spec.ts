@@ -90,7 +90,12 @@ test("exact questions use previews, typed answers, and indexed choices", async (
   await card.getByRole("checkbox", { name: /Dark mode/ }).check();
   await card.getByTestId("ask-text").last().fill("Feeds");
   await page.getByRole("button", { name: "Send answers" }).click();
-  await expect(page.getByTestId("ask-receipt")).toContainText("your answers");
+  // The hub's "your answers" label names nothing; the receipt lists the options picked and never
+  // the typed text ("Feeds"), which is still in what was sent.
+  await expect(page.getByTestId("ask-receipt")).toHaveText(
+    /^✓You chose Hugo, Search, Dark mode · \d\d:\d\d$/,
+  );
+  await expect(page.getByTestId("ask-receipt")).not.toContainText("Feeds");
   const [sent] = await page.evaluate(() => window.__mockHub!.inspect().sends);
   expect(sent?.request.payload).toMatchObject({
     answers: [

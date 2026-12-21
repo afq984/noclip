@@ -460,7 +460,13 @@ export class HubAsk extends SignalWatcher(LitElement) {
         !this.model.push.checking &&
         Date.now() >= this.inertUntil
       ) {
-        void this.model.answerQuestions(ask, answers);
+        // The receipt names the options picked. Typed text stays out of it.
+        const chose = answers.flatMap((answer) =>
+          answer.picks.map(
+            (pick) => questions[answer.q]?.options[pick]?.label ?? "",
+          ),
+        );
+        void this.model.answerQuestions(ask, answers, chose);
       }
       return;
     }

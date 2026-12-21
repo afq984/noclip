@@ -711,6 +711,10 @@ kbd {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
+.receipt > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .receipt b {
   color: var(--text);
   font-weight: var(--weight-medium);

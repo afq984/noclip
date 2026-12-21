@@ -122,6 +122,8 @@ export interface InputNotice {
 export interface Pending {
   request: Send;
   label: string;
+  /** The labels this device sent for an Ask, so its receipt can name them. */
+  chose?: string[];
   createdAt: number;
   state: "held" | "sending" | "queued" | "done";
   result?: SendState;
@@ -1071,9 +1073,19 @@ export class HubStore extends HubState {
     a = this.agent,
     resendOf?: string,
     origin: InputOrigin = "keys",
+    chose?: string[],
   ) {
     if (!a) return;
     const rid = uuid4();
+    // An option answer names its option; a typed answer names nothing; answers to questions
+    // arrive with the labels the card showed.
+    if (
+      !chose &&
+      input.kind === "ask" &&
+      !input.payload.answers &&
+      input.payload.text === undefined
+    )
+      chose = [label];
     if (input.kind === "interrupt" || input.kind === "keys") {
       const id = identity(a);
       this.clearInputNotice(id);
@@ -1109,6 +1121,7 @@ export class HubStore extends HubState {
     const p: Pending = {
       request,
       label,
+      ...(chose ? { chose } : {}),
       createdAt: Date.now(),
       state: "held",
       wasOffline: !this.online || this.push.pending,
@@ -1208,6 +1221,7 @@ export class HubStore extends HubState {
     ask: Ask,
     payload: Extract<SendInput, { kind: "ask" }>["payload"],
     label: string,
+    chose?: string[],
   ) {
     if (!ask.inputSha || this.push.checking || this.askLocked) return;
     return this.enqueue(
@@ -1221,10 +1235,62 @@ export class HubStore extends HubState {
         payload,
       },
       label,
+      undefined,
+      undefined,
+      "ask",
+      chose,
     );
   }
-  answerQuestions(ask: Ask, answers: AskAnswer[]) {
-    return this.answerExact(ask, { answers }, "Send answers");
+  answerQuestions(ask: Ask, answers: AskAnswer[], chose: string[]) {
+    return this.answerExact(ask, { answers }, "Send answers", chose);
+  }
+  /** The words of an answer receipt, without its time. "You" is this client's own record of
+   * sending the answer, never a device name; the hub labels a structured answer "your answers"
+   * (internal/hub/approvals/service.go, questionReceipt), which names nothing. */
+  receipt(answered: NonNullable<Agent["answered"]>): {
+    lead: string;
+    label?: string;
+  } {
+    if (answered.elsewhere) return { lead: "Answered at the terminal" };
+    const own = this.ownAnswer(answered.dialog);
+    if (own) {
+      if (own.typed) return { lead: "You typed an answer" };
+      return own.chose.length
+        ? { lead: "You chose", label: own.chose.join(", ") }
+        : { lead: "You answered" };
+    }
+    if (answered.typed) return { lead: `${answered.by} typed an answer` };
+    if (answered.label === "your answers")
+      return { lead: `${answered.by} answered` };
+    return { lead: `${answered.by} chose`, label: answered.label };
+  }
+  /** What this device sent for an Ask, if the hub took it: the labels it chose, or that it typed.
+   * Only the hub's own word counts: `sending` (its input is in flight) or a delivered or
+   * unconfirmed result. Our local "sending" also covers `accepted`, which a refusal can still
+   * follow, and a cancelled, held, refused or expired attempt never answered. The hub's record
+   * names no sender (service.go labels every structured answer "your answers"), so nothing in it
+   * can stand in for that evidence. A finished attempt wins over one still sending. */
+  private ownAnswer(
+    dialog: string,
+  ): { chose: string[]; typed: boolean } | undefined {
+    const taken = this.pending.filter(
+      (p) =>
+        p.request.kind === "ask" &&
+        p.request.aim.dialog === dialog &&
+        !p.dismissed &&
+        (p.result?.state === "sending" ||
+          (p.result?.state === "done" &&
+            (p.result.outcome === "delivered" ||
+              p.result.outcome === "unconfirmed"))),
+    );
+    const p =
+      taken.find((p) => p.result?.state === "done") ?? taken[taken.length - 1];
+    if (!p || p.request.kind !== "ask") return;
+    const { payload } = p.request;
+    const typed = payload.answers
+      ? payload.answers.every((a) => !a.picks.length)
+      : payload.text !== undefined;
+    return { chose: p.chose ?? [], typed };
   }
   private async flush() {
     if (

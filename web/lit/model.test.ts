@@ -828,3 +828,205 @@ test("an error naming a queued send never touches it", async (t) => {
     ["queued"],
   );
 });
+
+// The answer receipt: "You" is this client's own send of the answer, not a device's name.
+const delivered = { t: "send.state", state: "done", outcome: "delivered" };
+function askSend(
+  dialog: string,
+  payload: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    request: {
+      t: "send",
+      id: "x",
+      rid: (extra.rid as string | undefined) ?? `rid-${dialog}`,
+      m: "local",
+      term: "claude",
+      kind: "ask",
+      aim: { dialog },
+      payload,
+    },
+    label: "Send",
+    createdAt: 0,
+    state: "done",
+    ...extra,
+  } as unknown as HubStore["pending"][number];
+}
+const answered = (by: string, label: string, extra = {}) => ({
+  dialog: "d1",
+  by,
+  label,
+  at: 0,
+  ...extra,
+});
+test("the receipt names what this device chose, and never a device name for 'You'", () => {
+  const model = new HubStore();
+  model["pending"] = [
+    askSend("d1", { option: "o1" }, { chose: ["Astro"], result: delivered }),
+    askSend(
+      "d2",
+      {
+        answers: [
+          { q: 0, picks: [1] },
+          { q: 1, picks: [0, 2] },
+        ],
+      },
+      { chose: ["Hugo", "Search", "Dark mode"], result: delivered },
+    ),
+    askSend("d3", { option: "o2", text: "my words" }, { result: delivered }),
+  ];
+  // The hub's own label for this device is irrelevant: its name is "Laptop", not "This phone".
+  assert.deepEqual(model.receipt(answered("Laptop", "o1")), {
+    lead: "You chose",
+    label: "Astro",
+  });
+  assert.deepEqual(
+    model.receipt(answered("Laptop", "your answers", { dialog: "d2" })),
+    { lead: "You chose", label: "Hugo, Search, Dark mode" },
+  );
+  assert.deepEqual(
+    model.receipt(
+      answered("Laptop", "my words", { dialog: "d3", typed: true }),
+    ),
+    { lead: "You typed an answer" },
+  );
+  model.dispose();
+});
+test("the receipt names another device once, and never calls a structured answer by the hub's label", () => {
+  const model = new HubStore();
+  model["pending"] = [
+    askSend(
+      "d1",
+      { option: "o1" },
+      {
+        chose: ["Yes"],
+        result: { t: "send.state", state: "done", outcome: "refused" },
+      },
+    ),
+  ];
+  // This device's own send was refused: the other device's answer stands.
+  assert.deepEqual(model.receipt(answered("Work laptop", "Yes")), {
+    lead: "Work laptop chose",
+    label: "Yes",
+  });
+  assert.deepEqual(
+    model.receipt(answered("Work laptop", "your answers", { dialog: "d9" })),
+    {
+      lead: "Work laptop answered",
+    },
+  );
+  assert.deepEqual(
+    model.receipt(
+      answered("Work laptop", "words", { dialog: "d9", typed: true }),
+    ),
+    {
+      lead: "Work laptop typed an answer",
+    },
+  );
+  assert.deepEqual(
+    model.receipt(
+      answered("Work laptop", "", { dialog: "d9", elsewhere: true }),
+    ),
+    {
+      lead: "Answered at the terminal",
+    },
+  );
+  model.dispose();
+});
+
+const sending = { t: "send.state", state: "sending" };
+const accepted = { t: "send.state", state: "accepted" };
+const done = (outcome: string) => ({ t: "send.state", state: "done", outcome });
+test("only an answer the hub took counts as ours", () => {
+  const model = new HubStore();
+  const yes = { option: "o1" };
+  // Cancelled, expired, never sent, only accepted (a refusal can still follow) or without any
+  // word from the hub: none of these answered.
+  for (const extra of [
+    { dismissed: true, chose: ["Astro"] },
+    { chose: ["Astro"], result: done("expired") },
+    { chose: ["Astro"], result: done("cancelled") },
+    { chose: ["Astro"], result: done("refused") },
+    { chose: ["Astro"], state: "held" },
+    { chose: ["Astro"], state: "sending", result: accepted },
+    { chose: ["Astro"], state: "sending" },
+  ]) {
+    model["pending"] = [askSend("d1", yes, extra)];
+    assert.deepEqual(model.receipt(answered("Work laptop", "Astro")), {
+      lead: "Work laptop chose",
+      label: "Astro",
+    });
+  }
+  model.dispose();
+});
+test("a delayed refusal never makes another device's answer ours", () => {
+  const model = new HubStore();
+  // Our request is only accepted while the other device's answer is already on the dialog: the
+  // same label, the structured marker and the typed flag all read as that device's.
+  const cases = [
+    [{ option: "o1" }, { chose: ["Yes"] }, answered("Work laptop", "Yes")],
+    [
+      { answers: [{ q: 0, picks: [1] }] },
+      { chose: ["Hugo"] },
+      answered("Work laptop", "your answers"),
+    ],
+    [
+      { option: "o2", text: "same words" },
+      {},
+      answered("Work laptop", "", { typed: true }),
+    ],
+    [
+      { answers: [{ q: 0, picks: [], text: "same words" }] },
+      {},
+      answered("Work laptop", "your answers"),
+    ],
+  ] as const;
+  for (const [payload, extra, hub] of cases) {
+    model["pending"] = [
+      askSend("d1", payload, { ...extra, state: "sending", result: accepted }),
+    ];
+    const before = model.receipt(hub);
+    assert.match(before.lead, /^Work laptop /, JSON.stringify(payload));
+    // Once the hub says it is sending ours, the answer is ours.
+    model["pending"] = [
+      askSend("d1", payload, { ...extra, state: "sending", result: sending }),
+    ];
+    assert.match(model.receipt(hub).lead, /^You /, JSON.stringify(payload));
+  }
+  model.dispose();
+});
+test("a finished attempt is preferred to one still sending", () => {
+  const model = new HubStore();
+  // Different choices and request IDs for the same dialog: Hugo was delivered, Astro is sending.
+  model["pending"] = [
+    askSend(
+      "d1",
+      { option: "o2" },
+      { rid: "rid-hugo", chose: ["Hugo"], result: done("delivered") },
+    ),
+    askSend(
+      "d1",
+      { option: "o1" },
+      { rid: "rid-astro", chose: ["Astro"], state: "sending", result: sending },
+    ),
+  ];
+  assert.deepEqual(model.receipt(answered("Phone", "Hugo")), {
+    lead: "You chose",
+    label: "Hugo",
+  });
+  // A cancelled earlier attempt never competes.
+  model["pending"] = [
+    askSend("d1", { option: "o1" }, { dismissed: true, chose: ["Astro"] }),
+    askSend(
+      "d1",
+      { option: "o2" },
+      { rid: "rid-hugo", chose: ["Hugo"], result: done("delivered") },
+    ),
+  ];
+  assert.deepEqual(model.receipt(answered("Phone", "Hugo")), {
+    lead: "You chose",
+    label: "Hugo",
+  });
+  model.dispose();
+});

@@ -723,7 +723,7 @@ pointer is on the chosen row, then commit with Enter), and waits for the dialog 
 
 | Outcome | What the user sees |
 |---|---|
-| answered | card folds (200 ms) into a transcript receipt "✓ You chose "Yes" · 14:03 · this phone" (other devices: "from Sam's iPhone") |
+| answered | card folds (200 ms) into a transcript receipt "✓ You chose **Yes** · 14:03". Several sub-questions list the labels chosen, joined by ", "; a typed answer reads "You typed an answer", and typed text never appears in the receipt. "You" needs the hub's word that it took this client's answer (`sending`, or a delivered result): a cancelled, expired, refused, never-sent or merely accepted choice doesn't count, since the hub's record names no sender and a refusal can still follow an acceptance. "You" is this client's own record of sending the answer, never a device name. Another device's answer reads "Sam's iPhone chose **Yes**", or "Sam's iPhone answered" when the hub's label is the structured marker "your answers" |
 | answered, then a new prompt | the receipt, then the next card slides in titled "Next prompt"; inert 600 ms |
 | changed (pre-check failed, no key sent) | card redraws with the new dialog, outlined, "The prompt changed, nothing was pressed"; inert 600 ms so a thumb in flight can't hit a new option |
 | gone | "Already answered at the terminal" (or "from ‹device›" if the send log knows); card folds |

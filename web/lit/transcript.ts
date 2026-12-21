@@ -32,6 +32,10 @@ function spacer(height: number) {
   ></div>`;
 }
 
+function receiptLead(r: { lead: string; label?: string }) {
+  return r.label ? html`${r.lead} <b>${r.label}</b>` : r.lead;
+}
+
 function pendingView(p: Pending, model: HubStore) {
   const result = p.result;
   const refused = result?.state === "done" && result.outcome !== "delivered";
@@ -833,7 +837,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
         .filter((p) => !echoCovered(p, page))
         .map((p) => pendingView(p, m))}
-      ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${m.agent.answered.elsewhere ? `Answered at the terminal · ${time(m.agent.answered.at)}` : html`${m.agent.answered.typed ? `${m.agent.answered.by === "This phone" ? "You" : m.agent.answered.by} typed an answer` : html`${m.agent.answered.by === "This phone" ? "You chose" : `${m.agent.answered.by} chose`} <b>${m.agent.answered.label}</b>`} · ${time(m.agent.answered.at)} · ${m.agent.answered.by === "This phone" ? "this phone" : m.agent.answered.by}`}</span></div>` : nothing}
+      ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
       ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}

@@ -9,13 +9,20 @@ const boot = async (page: Page, path = "/") => {
 async function control(
   page: Page,
   action:
-    "online" | "advance" | "tick" | "stalePrompt" | "replaceAsk" | "raceAsk",
+    | "online"
+    | "advance"
+    | "tick"
+    | "stalePrompt"
+    | "replaceAsk"
+    | "raceAsk"
+    | "holdAskResults",
   arg?: boolean | number,
 ) {
   await page.evaluate(
     ({ action, arg }) => {
       const hub = window.__mockHub!;
       if (action === "online") hub.online(arg as boolean);
+      else if (action === "holdAskResults") hub.holdAskResults(arg as boolean);
       else if (action === "tick") hub.tick(arg as number);
       else hub[action]();
     },
@@ -277,6 +284,39 @@ for (const [term, label] of [
   });
 }
 
+test("while the hub's refusal is delayed, another device's answer is not shown as ours", async ({
+  page,
+}) => {
+  await open(page, "permission", "devbox");
+  await control(page, "online", false);
+  await control(page, "raceAsk");
+  await page
+    .getByTestId("ask-option")
+    .filter({ hasText: "Yes", hasNotText: "don't" })
+    .first()
+    .click();
+  await page.getByTestId("ask-send").click();
+  // The hub has our request only as accepted: its refusal is held back.
+  await control(page, "holdAskResults", true);
+  await control(page, "online", true);
+  const receipt = page.getByTestId("ask-receipt");
+  await expect
+    .poll(async () => (await sends(page)).some((r) => r.device === "dev_phone"))
+    .toBe(true);
+  // Give the accepted state time to reach the page before looking.
+  await page.waitForTimeout(300);
+  await expect(receipt).toHaveText(/^✓Work laptop chose .+ · \d\d:\d\d$/);
+  await expect(receipt).not.toContainText("You");
+  await control(page, "holdAskResults", false);
+  await expect
+    .poll(async () => {
+      const row = (await sends(page)).find((r) => r.device === "dev_phone");
+      return row?.state.state === "done" && row.state.reason;
+    })
+    .toBe("dialog_gone");
+  await expect(receipt).toHaveText(/^✓Work laptop chose .+ · \d\d:\d\d$/);
+});
+
 test("stale Ask loses to another device and cannot answer twice", async ({
   page,
 }) => {
@@ -304,7 +344,11 @@ test("stale Ask loses to another device and cannot answer twice", async ({
       );
     })
     .toBe("dialog_gone");
-  await expect(page.getByTestId("ask-receipt")).toContainText("Work laptop");
+  // The other device answered: its name appears once, and it is not "You".
+  await expect(page.getByTestId("ask-receipt")).toHaveText(
+    /^✓Work laptop chose .+ · \d\d:\d\d$/,
+  );
+  await expect(page.getByTestId("ask-receipt")).not.toContainText("You");
   await expect(page.getByTestId("composer-input")).toHaveValue(
     "draft survives",
   );
