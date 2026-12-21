@@ -259,6 +259,18 @@ records side's rules 1–4. The adapter's inputs come from the state and the mat
 - `receipt`s, and for the serial fallback, the `listed` entries of an `init` with the matching turn's `result`. That
   pair frees the prompt's queue space; it proves no delivery.
 
+`Eligible` (`internal/hub/boxes/claude/eligible.go`) makes this judgement on hub part 7b's `Queue`:
+- **What frees a line's space:** a receipt in state `started`, `cancelled`, `refused` or `discarded`; a `listed`
+  entry of an Interrupt reply's `cancelled`; or a `user_message_uuids` entry whose own turn has a later result.
+  Facts in any order or repeated free a line once.
+- **What acknowledges a line:** only a receipt in state `queued`. A `still_queued` entry, an isolated `completed`, or
+  a state or list that is missing, empty, of another type or unknown confers nothing.
+- **What is an error, never a hold:** a damaged, unsupported or inconsistent checkpoint (state, session or open turn),
+  or an event that isn't a receipt or `listed`, isn't a JSON object, or has a payload version other than 1, the form
+  `Decode` writes.
+- **Cost:** it reads each event once. 10,000 written lines with three events each took about 23 ms a call
+  (**measured** on this computer).
+
 **Measured:** three prompts sent back to back were A queued and started, then B and C queued, and only then A's `init`;
 three 11 MiB prompts queued during text produced echoes of 11.5, 11.5 and 34.6 MB, the last carrying all three. Those
 are why prompts go one at a time before the first `init`, and why the 16 MiB cap exists.

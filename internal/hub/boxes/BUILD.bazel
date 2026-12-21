@@ -31,6 +31,7 @@ go_test(
     name = "boxes_test",
     srcs = [
         "claude_test.go",
+        "eligible_test.go",
         "inputs_test.go",
         "issuer_test.go",
         "observations_test.go",

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "command.go",
         "decode.go",
+        "eligible.go",
         "lines.go",
         "queue.go",
         "receipts.go",
@@ -25,6 +26,7 @@ go_test(
         "cli_test.go",
         "command_test.go",
         "decode_test.go",
+        "eligible_test.go",
         "lines_test.go",
         "receipts_test.go",
         "registry_live_test.go",
