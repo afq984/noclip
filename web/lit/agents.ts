@@ -99,14 +99,15 @@ export class HubAgents extends SignalWatcher(LitElement) {
       >
       <span
         class=${`row-state ${a.status === "blocked" || a.chatQuestion || unknown ? "row-state--attention" : ""}`}
-        >${word} ·
-        ${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
+        ><span class="row-word">${word} · </span
+        >${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
       >
       ${
         compact
           ? nothing
           : html`<span
               class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+              ><span class="row-word">${word} · </span
               >${needs ? `${box ? `Box ${box.label}` : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
                 a.chatQuestion
                   ? `Asks in chat: ${a.chatQuestion.text}`

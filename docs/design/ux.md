@@ -107,6 +107,10 @@ agent in *Needs you* also keeps its slot in its group as a one-line ▲ row, so 
 moves when it leaves. Row line 1: mark, name, ■ if unseen, ✎ if this device holds a draft, "Word ·
 age". Line 2: blocked → dialog title; error → status `msg`; working → `msg` or latest tool step;
 done or idle → first line of last reply; unknown → "Status unknown".
+In a list narrower than 320 px (the desktop sidebar, 256 px) line 1 is the mark, the name, its flags
+and only the time ("7m", or "as of 10:00" when stale), so the name keeps the width; "Word ·" leads
+line 2 instead, in the attention colour when the agent needs you. A one-line ▲ row keeps the word
+for assistive technology only.
 
 ```
 ┌──────────────────────────────────────┐

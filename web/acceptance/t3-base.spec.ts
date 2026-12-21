@@ -675,3 +675,69 @@ test("Type's line-break advice offers closing Keys only when that would help", a
   await expect(alert).not.toContainText("close Keys");
   await expect(page.getByTestId("composer-input")).toHaveValue("a\nb");
 });
+
+// In a list narrower than 320 px, line 1 is the name and the time; the state word leads line 2.
+const rowFacts = (page: Page) =>
+  page.locator('[data-testid="agent-row"]').evaluateAll((rows) =>
+    // A row in a folded group is not rendered, and has no layout to check.
+    rows
+      .filter((row) => row.getClientRects().length > 0)
+      .map((row) => {
+        const name = row.querySelector<HTMLElement>(".row-name")!;
+        const state = row.querySelector<HTMLElement>(".row-state")!;
+        const line2 = row.querySelector<HTMLElement>(".row-line2");
+        return {
+          text: name.textContent ?? "",
+          clipped: name.scrollWidth - name.clientWidth,
+          nameTop: name.getBoundingClientRect().top,
+          stateTop: state.getBoundingClientRect().top,
+          rowText: row.textContent ?? "",
+          line1: state.innerText,
+          line2: line2?.innerText ?? "",
+        };
+      }),
+  );
+const stateWord =
+  /Needs approval|Has a question|Outcome unknown|Working|Idle|Done|Waiting|Unknown/;
+test.describe("the desktop list gives the name line 1", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  for (const online of [true, false])
+    test(`names are not clipped ${online ? "" : "offline, "}and every row keeps its state word`, async ({
+      page,
+    }) => {
+      await page.goto("/?mock=1");
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      if (!online) {
+        await page.evaluate(() => window.__mockHub!.online(false));
+        await expect(page.getByTestId("agents-list")).toContainText("as of");
+      }
+      const rows = await rowFacts(page);
+      expect(rows.length).toBeGreaterThan(4);
+      for (const row of rows) {
+        expect(row.clipped, `${row.text} is clipped`).toBeLessThanOrEqual(1);
+        expect(row.rowText).toMatch(stateWord);
+        // Line 1 holds only the time and the word leads line 2. A one-line row keeps the word out of
+        // sight, for assistive technology.
+        if (row.line2) {
+          expect(row.line1).not.toMatch(stateWord);
+          expect(row.line2).toMatch(stateWord);
+        }
+      }
+      expect(rows.map((r) => r.text)).toEqual(
+        expect.arrayContaining([expect.stringContaining("permission")]),
+      );
+    });
+});
+test("on a phone line 1 still carries the state word beside the name", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const rows = await rowFacts(page);
+  expect(rows.length).toBeGreaterThan(4);
+  for (const row of rows) {
+    expect(Math.abs(row.stateTop - row.nameTop)).toBeLessThanOrEqual(1);
+    expect(row.line1).toMatch(stateWord);
+  }
+});

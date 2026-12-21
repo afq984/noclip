@@ -390,6 +390,34 @@ kbd {
   color: var(--danger);
   font-weight: var(--weight-medium);
 }
+/* In a list narrower than 320 px (the desktop sidebar) line 1 is the name and the time; the state
+   word leads line 2. A one-line row keeps the word for assistive technology only. */
+.list-pane {
+  container-type: inline-size;
+}
+.row-line2 .row-word {
+  display: none;
+}
+@container (max-width: 319px) {
+  .row-state .row-word {
+    display: none;
+  }
+  .row:not(:has(.row-line2)) .row-state .row-word {
+    display: inline;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .row-line2 .row-word {
+    display: inline;
+  }
+  .row-state--attention ~ .row-line2 .row-word {
+    color: var(--attention-text);
+    font-weight: var(--weight-medium);
+  }
+}
 .row-line2 {
   grid-column: 2 / 4;
   font-size: var(--text-sm);
