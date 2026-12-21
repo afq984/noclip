@@ -36,14 +36,17 @@ func (i startIntent) valid() bool {
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
 		return false
 	}
+	if i.Kind == "agent" && !addressable(i.Agent) {
+		return false
+	}
 	if i.Kind == "agent" && i.Harness == "claude" {
 		switch i.Operation {
 		case "create":
-			return i.Agent != "" && i.RequestedSession == ""
+			return i.RequestedSession == ""
 		case "attach":
-			return i.Agent != "" && i.RequestedSession != ""
+			return i.RequestedSession != ""
 		case "resume":
-			return i.Agent != "" && i.RequestedSession != "" && i.ExpectedJob != "" && i.OriginJob != "" && i.Requested == (startChoices{})
+			return i.RequestedSession != "" && i.ExpectedJob != "" && i.OriginJob != "" && i.Requested == (startChoices{})
 		default:
 			return false
 		}
@@ -52,7 +55,7 @@ func (i startIntent) valid() bool {
 		return false
 	}
 	if i.Kind == "agent" {
-		return i.Agent != "" && i.Harness != ""
+		return i.Harness != ""
 	}
 	return i.Agent == "" && i.RequestedSession == "" && (i.Kind != "login" || i.Harness != "")
 }
@@ -98,17 +101,22 @@ func scanStart(row *sql.Row) (start, error) {
 const runningInstance = `box=?1 AND instance=?2 AND retired_at IS NULL AND EXISTS
 	(SELECT 1 FROM boxes WHERE id=?1 AND phase='running' AND launch_revision=box_instances.revision)`
 
-// planStart returns the original operation on retry, even across replacement.
-// Only a new proposal goes to Start. Its ID is spent only when saveStart commits.
-func (r records) planStart(ctx context.Context, b box, intent startIntent) (start, error) {
+func (r records) savedStart(ctx context.Context, id string, intent startIntent) (start, error) {
 	if !intent.valid() {
 		return start{}, errors.New("invalid box start")
 	}
 	s, err := scanStart(r.db.DB.QueryRowContext(ctx, selectStart+`
-		WHERE box=? AND source=? AND request_key=?`, b.ID, intent.Source, intent.Key))
+		WHERE box=? AND source=? AND request_key=?`, id, intent.Source, intent.Key))
 	if err == nil && s.startIntent != intent {
 		return start{}, errors.New("box start request changed")
 	}
+	return s, err
+}
+
+// planStart returns the original operation on retry, even across replacement.
+// Only a new proposal goes to Start. Its ID is spent only when saveStart commits.
+func (r records) planStart(ctx context.Context, b box, intent startIntent) (start, error) {
+	s, err := r.savedStart(ctx, b.ID, intent)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return s, err
 	}
@@ -160,6 +168,8 @@ func changeOne(ctx context.Context, c *sql.Conn, query string, args ...any) erro
 	return err
 }
 
+var errStartCommit = errors.New("box start reservation commit failed")
+
 // Called in the client's save callback. Recheck both the handshake and the
 // allocation under the write lock. The pending index covers helpers too.
 func (r records) saveStart(ctx context.Context, s start, p client.Pending) error {
@@ -169,7 +179,8 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 	if s.Operation != "create" && s.Session != s.RequestedSession {
 		return errStale
 	}
-	return r.db.Tx(ctx, func(c *sql.Conn) error {
+	var committing bool
+	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := changeOne(ctx, c, `UPDATE box_instances SET last_start_id=?3 WHERE `+runningInstance+`
 			AND last_start_id=?3-1 AND revision=?4`, s.Box, s.Instance, s.ID, s.Revision); err != nil {
 			return err
@@ -187,18 +198,39 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			s.ExpectedJob, s.OriginJob, s.OriginTurn); err != nil {
 			return err
 		}
-		if s.Kind != "agent" {
-			return nil
+		if s.Kind == "agent" {
+			if err := reserveDriver(ctx, c, s); err != nil {
+				return err
+			}
 		}
-		if s.Operation == "resume" {
-			return replaceDriver(ctx, c, s.startKey)
-		}
-		// An agent ID is spent at reservation, even if the start fails.
-		return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,session,disposition)
-			SELECT box,agent,job,harness,session,'starting' FROM box_starts
-			WHERE box=? AND job=? AND operation IS NOT 'resume'`,
-			s.Box, s.Job)
+		committing = true
+		return nil
 	})
+	if err != nil && committing {
+		return errors.Join(errStartCommit, err)
+	}
+	return err
+}
+
+var errAgentSpent = errors.New("agent name already used in this box")
+
+func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
+	if s.Operation == "resume" {
+		return replaceDriver(ctx, c, s.startKey)
+	}
+	// An agent ID is spent at reservation, even if the start fails.
+	var spent bool
+	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_drivers WHERE box=? AND agent=?)`,
+		s.Box, s.Agent).Scan(&spent); err != nil {
+		return err
+	}
+	if spent {
+		return errAgentSpent
+	}
+	return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,session,disposition)
+		SELECT box,agent,job,harness,session,'starting' FROM box_starts
+		WHERE box=? AND job=? AND operation IS NOT 'resume'`,
+		s.Box, s.Job)
 }
 
 // A failed attempt changes the latest job but leaves the target intact.

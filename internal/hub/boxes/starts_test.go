@@ -323,6 +323,25 @@ func TestStartAllocation(t *testing.T) {
 	f.plan(t, b, helperIntent("next"), 3)
 }
 
+func TestStartAddressable(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "i")
+	for _, i := range []startIntent{agentIntent("k", "A-1_b", ""),
+		{Source: "device", Key: "k", Kind: "agent", Agent: "A-1_b", Harness: "claude", Operation: "create"}} {
+		s := f.plan(t, b, i, 1)
+		if i.Operation == "create" {
+			s.Session, s.Starter, s.StockVersion, s.SnapshotPolicy = "new", "owner", 1, "default"
+			s.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
+		}
+		for _, name := range []string{"owner", "a.b", "other:bob", "other/bob", "a\nb"} {
+			s.Agent = name
+			refused(t, name, f.saveStart(ctx, s, s.Pending))
+			f.plan(t, b, i, 1)
+		}
+	}
+	f.save(t, b, agentIntent("k", "A-1_b", ""), 1)
+}
+
 func TestStartLimits(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")

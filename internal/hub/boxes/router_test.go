@@ -359,7 +359,8 @@ func TestRouterPath(t *testing.T) {
 // Stand in for successful recovery. Protocol 1 carries no agent requests.
 func admit(r *router) {
 	r.mu.Lock()
-	r.ready = true
+	close(r.recovering)
+	r.recovering = nil
 	r.mu.Unlock()
 }
 
@@ -403,9 +404,14 @@ func TestRouterIsolation(t *testing.T) {
 		pair := f.pair(t, b)
 		f.worker(t, b, only, 3, 10+i)
 		f.worker(t, b, "", 4, 20)
-		f.worker(t, b, "owner", 5, 21)
-		f.worker(t, b, "other:bob", 6, 22)
-		f.worker(t, b, "other/bob", 7, 23)
+		// Corrupt both sides of an otherwise valid binding. The save path
+		// rejects these names, but lookup must check existing records too.
+		for j, bad := range []string{"owner", "other:bob", "other/bob"} {
+			k := f.worker(t, b, "valid"+strconv.Itoa(j), uint64(5+j), 21+j)
+			for _, table := range []string{"box_starts", "box_drivers"} {
+				f.exec(t, "UPDATE "+table+" SET agent=? WHERE box=? AND job=?", bad, b.ID, k.Job)
+			}
+		}
 		w := f.send(t, pair[1].child, message("key"), []byte(only), 1)
 		check(t, f.settleInput(ctx, w, client.Written))
 		r := getRouter(t, m, b)
@@ -603,11 +609,16 @@ func TestRouterOwnership(t *testing.T) {
 	}
 	_, err = m.router(ctx, b.ID)
 	refused(t, "router while draining", err)
+	if _, release, err := r.begin(ctx, false); err == nil {
+		release()
+		t.Fatal("registered recovery on a detached router")
+	}
 	noRoute(t, r, 7, "alice")
 	another, _ := f.peer(t, m)
 	getRouter(t, m, another)
 	finish()
 	<-joined
+	runtimeFDs(t, m.runtime, 3) // manager and the other router
 	next := getRouter(t, m, b)
 	admit(next)
 	lookup(t, next, 7, "alice")

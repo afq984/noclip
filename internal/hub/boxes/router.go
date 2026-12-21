@@ -153,7 +153,8 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	life, stopRouter := context.WithCancel(m.ctx)
 	r := &router{
 		local: localRecords{m.store, id, m.runtime}, ctx: life, cancel: stopRouter, socket: fd,
-		client: client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
+		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
+		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 	}
 	m.routers[id] = r
 	return r, nil
@@ -199,21 +200,21 @@ func (m *Manager) Close() {
 }
 
 type router struct {
-	local   localRecords
-	client  *client.Box
-	socket  int
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	ready   bool // closed until recovery has committed
-	workers sync.WaitGroup
-	joined  sync.Once
+	local      localRecords
+	client     *client.Box
+	socket     int
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	recovering chan struct{} // closed and cleared when recovery commits
+	startSlot  chan struct{}
+	workers    sync.WaitGroup
+	joined     sync.Once
 }
 
 func (r *router) stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.ready = false
 	r.cancel()
 	r.client.Close()
 }
@@ -230,7 +231,7 @@ func (r *router) join() {
 func (r *router) begin(ctx context.Context, requireReady bool) (context.Context, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() != nil || requireReady && !r.ready {
+	if r.ctx.Err() != nil || requireReady && r.recovering != nil {
 		return nil, nil, errStale
 	}
 	r.workers.Add(1)

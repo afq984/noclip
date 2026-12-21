@@ -1,0 +1,191 @@
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net"
+
+	"github.com/afq984/noclip/internal/box/client"
+)
+
+// Bar new work before releasing an unsettled slot. Only full recovery
+// can reopen admission, even if a later query settles this start.
+func (r *router) pause() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.recovering == nil {
+		r.recovering = make(chan struct{})
+	}
+}
+
+// Agents, helpers and recovery share the slot through the outcome commit.
+func (r *router) startTurn(ctx context.Context, recovery bool) (context.Context, func(), error) {
+	select {
+	case r.startSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case <-r.ctx.Done():
+		return nil, nil, errStale
+	}
+	call, done, err := r.begin(ctx, !recovery)
+	if err != nil {
+		<-r.startSlot
+		return nil, nil, err
+	}
+	return call, func() {
+		<-r.startSlot
+		done()
+	}, nil
+}
+
+// A retry can read the saved job even during recovery. Check before any
+// holder scan, then planStart repeats the lookup inside the start slot.
+func (r *router) priorStart(ctx context.Context, intent startIntent) (start, error) {
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return start{}, err
+	}
+	defer done()
+	return (records{r.local.db}).savedStart(ctx, r.local.id, intent)
+}
+
+// prepare resolves only a fresh proposal and builds its command. It must
+// not issue a helper, which needs this same slot. A nil error returns a
+// durable record. Its outcome, including pending on retry, describes the job.
+func (r *router) issueStart(ctx context.Context, intent startIntent, prepare func(*start) (client.Command, error)) (start, error) {
+	for {
+		// Snapshot admission before reading. If it closes during the
+		// lookup or slot wait, begin sends us back to read the job again.
+		r.mu.Lock()
+		wait := r.recovering
+		r.mu.Unlock()
+		if s, err := r.priorStart(ctx, intent); !errors.Is(err, sql.ErrNoRows) {
+			return s, err
+		}
+		if wait != nil {
+			// Leave the slot free for recovery. Recheck the key on wake.
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return start{}, ctx.Err()
+			case <-r.ctx.Done():
+				return start{}, errStale
+			}
+		}
+		call, done, err := r.startTurn(ctx, false)
+		if err == errStale && r.ctx.Err() == nil {
+			continue
+		}
+		if err != nil {
+			return start{}, err
+		}
+		defer done()
+		ctx = call
+		break
+	}
+	db := records{r.local.db}
+	b := box{ID: r.local.id, Instance: r.client.Instance()}
+	s, err := db.planStart(ctx, b, intent)
+	if err != nil || s.Outcome != "" {
+		return s, err
+	}
+	key, revision := s.startKey, s.Revision
+	cmd, err := prepare(&s)
+	if err != nil {
+		return start{}, err
+	}
+	if s.startKey != key || s.Revision != revision || s.startIntent != intent || s.Outcome != "" || s.Process != 0 {
+		return start{}, errStale
+	}
+	if err := ctx.Err(); err != nil {
+		return start{}, err
+	}
+	var saveErr error
+	n, err := r.client.Start(ctx, s.ID, cmd, func(p client.Pending) error {
+		saveErr = db.saveStart(ctx, s, p)
+		if saveErr == nil {
+			s.Outcome = "pending"
+		}
+		return saveErr
+	})
+	if saveErr != nil {
+		if errors.Is(saveErr, errStartCommit) {
+			r.pause()
+		}
+		return start{}, saveErr
+	}
+	if s.Outcome == "" {
+		// No reservation to settle. Even a caller's deadline during
+		// dial or handshake closes admission until recovery (9a/9b).
+		r.pause()
+		return start{}, err
+	}
+	return r.finishStart(ctx, s, n, err)
+}
+
+// Make one recovery attempt under the caller's deadline. A cancelled
+// first QueryStart need not have installed a barrier in the client.
+func (r *router) recoverStart(ctx context.Context) error {
+	r.pause()
+	ctx, done, err := r.startTurn(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer done()
+	db := records{r.local.db}
+	b, err := db.load(ctx, r.local.id)
+	if err != nil {
+		return err
+	}
+	if b.RuntimeDir != r.local.runtime || b.Instance == "" || b.Instance != r.client.Instance() {
+		return errStale
+	}
+	s, err := db.pendingStart(ctx, b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	n, err := r.client.QueryStart(ctx, s.Pending)
+	_, err = r.finishStart(ctx, s, n, err)
+	return err
+}
+
+func (r *router) finishStart(ctx context.Context, s start, n int, err error) (start, error) {
+	var outcome string
+	var lost *client.LostStartError
+	switch {
+	case err == nil:
+		outcome = "started"
+	case errors.As(err, &lost):
+		// The cause describes the failed query, never the start.
+	case errors.Is(err, client.ErrStartUnknown):
+		outcome = "unknown"
+	case errors.Is(err, client.ErrNotStarted):
+		outcome = "notStarted"
+		// A failed first write can prove nothing left the client and
+		// still require reconnecting before the next operation.
+		if _, disconnected := errors.AsType[net.Error](err); disconnected {
+			r.pause()
+		}
+	}
+	if outcome == "" {
+		r.pause()
+		if _, ok := errors.AsType[*client.ReplyError](err); ok {
+			err = errors.New("box refused start query")
+			if lost != nil {
+				err = &client.LostStartError{Pending: s.Pending, Err: err}
+			}
+		}
+		return s, err
+	}
+	if err := (records{r.local.db}).settleStart(ctx, s.startKey, outcome, n); err != nil {
+		r.pause()
+		return s, err
+	}
+	s.Outcome, s.Process = outcome, n
+	return s, nil
+}
