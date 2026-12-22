@@ -66,6 +66,11 @@ func TestRealMixedChannelRecovery(t *testing.T) {
 	t.Run("OwnerSendDuringCompaction", func(t *testing.T) {
 		runMixedCase(t, mixedOwnerCompaction)
 	})
+	t.Run("CompactionLogMissingFlags", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		write(t, path, []byte("{\"type\":\"user\"}\n"), 0600)
+		logClaudeCompactionShape(t, path)
+	})
 }
 
 func runMixedCase(t *testing.T, run func(*testing.T)) {
@@ -1014,7 +1019,7 @@ func logClaudeCompactionShape(t *testing.T, path string) {
 			blocks = append(blocks, b.Get("type").String())
 		}
 		t.Logf("rollout[%d] type=%s subtype=%s meta=%v summary=%v attachment=%s operation=%s blocks=%v",
-			i, row.Get("type").String(), row.Get("subtype").String(), row.Get("isMeta").Scalar,
-			row.Get("isCompactSummary").Scalar, row.Get("attachment").Get("type").String(), row.Get("operation").String(), blocks)
+			i, row.Get("type").String(), row.Get("subtype").String(), row.Get("isMeta").Bool(),
+			row.Get("isCompactSummary").Bool(), row.Get("attachment").Get("type").String(), row.Get("operation").String(), blocks)
 	}
 }

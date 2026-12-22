@@ -95,6 +95,9 @@ func (s Service) Send(ctx context.Context, p coordapi.SendParams) (coordapi.Send
 	defer unlock()
 	check, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
+	var redrawUntil time.Time
+	var lastEmpty bool
+recheck:
 	a, e := s.Backend.Resolve(check, p.Terminal)
 	if e != nil {
 		var api *proto.Error
@@ -115,6 +118,9 @@ func (s Service) Send(ctx context.Context, p coordapi.SendParams) (coordapi.Send
 	loc := conv.Located{}
 	if p.Op == "text" || p.Op == "interrupt" && p.Conv != nil && p.Conv.Key != "" {
 		loc = s.Resolver.Primary(check, conv.Pane{ID: a.Pane, Agent: a.Agent})
+		if check.Err() != nil {
+			return beforeError(check), nil
+		}
 		if p.Conv == nil || p.Conv.Key != loc.Key || loc.Key == "" {
 			r := result("refused", "session_changed")
 			if loc.Key == "" {
@@ -145,8 +151,26 @@ func (s Service) Send(ctx context.Context, p coordapi.SendParams) (coordapi.Send
 		if !snap.Analysis.Input.Found {
 			return result("refused", "screen_changed"), nil
 		}
-		if !snap.Analysis.Input.Empty {
-			return result("refused", "input_busy"), nil
+		// After Enter the old text can linger, and one blank frame can
+		// hide a real draft. Once we see text, require two empty reads
+		// 50 ms apart. Two consecutive blank frames can still hide a draft.
+		empty := snap.Analysis.Input.Empty
+		if !empty || !redrawUntil.IsZero() && !lastEmpty {
+			gap := 50 * time.Millisecond
+			if !empty {
+				if redrawUntil.IsZero() {
+					redrawUntil = time.Now().Add(250 * time.Millisecond)
+				}
+				gap = min(gap, time.Until(redrawUntil))
+				if gap <= 0 {
+					return result("refused", "input_busy"), nil
+				}
+			}
+			lastEmpty = empty
+			if delay(check, gap) != nil {
+				return beforeError(check), nil
+			}
+			goto recheck
 		}
 		svc := s.Resolver.Service(loc)
 		promptAfter = p.Conv.After
