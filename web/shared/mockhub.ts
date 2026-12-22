@@ -204,7 +204,11 @@ export class MockHub {
       now: () => this.clock,
       add: (a) => this.addBoxAgent(a),
       changed: (a) => this.boxAgentChanged(a),
-      boxChanged: (box) => this.agentDelta({ upsert: [], boxUpsert: [box] }),
+      boxChanged: (box) => {
+        this.agentDelta({ upsert: [], boxUpsert: [box] });
+        for (const a of this.agents)
+          if (a.box?.box === box.box && a.driver && a.stale !== !!box.router) this.delta(a);
+      },
       resumed: (a) => this.afterDelivery?.(a),
     }, clone(fixtures.agents.boxes ?? []));
     // Conversations are identified by (machine, stream), even when fixtures reuse a key.
@@ -640,8 +644,21 @@ export class MockHub {
     else c.emit(message);
   }
   private delta(a: Agent, machines?: Extract<HubMessage, { t: "agents.delta" }>["machines"]) {
-    a.asOf = this.clock;
+    if (a.box && a.driver) this.derive(a);
+    // A stale box agent keeps the time of the last contact.
+    if (!(a.box && a.stale)) a.asOf = this.clock;
     this.agentDelta({ upsert: [a], ...(machines ? { machines } : {}) });
+  }
+  /** A box agent's liveness, status and staleness follow its driver and its box (api.md §2.9). */
+  private derive(a: Agent) {
+    const { state, reason } = a.driver!;
+    const liveness = state === "live" || state === "stopping" ? "live" : state === "unconfirmed" ? "stale"
+      : state === "stopped" || state === "failed" ? "exited" : "pending";
+    a.conv = { ...a.conv!, liveness };
+    const page = this.pages.get(`${a.m}/${a.conv.key}`);
+    if (page) page.liveness = { state: liveness };
+    if (reason) a.status = "unknown";
+    a.stale = !!this.boxes.boxes.find((b) => b.box === a.box!.box)?.router;
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
     "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
@@ -671,7 +688,11 @@ export class MockHub {
       a.ask.id = `dlg_mock_${++this.nextDialog}_${m}_${term}`;
     }
     if (status !== "blocked") delete a.ask;
-    if (status !== "working" && status !== "blocked") delete a.turn;
+    // A turn's result closes it and its questions.
+    if (status !== "working" && status !== "blocked") {
+      delete a.turn;
+      delete a.questions;
+    }
     if (status === "done" || status === "idle") {
       a.completionSeq = completionSeq ?? a.completionSeq + 1;
       a.settledAt = this.clock;
@@ -1457,7 +1478,7 @@ export class MockHub {
     if (
       invalid ||
       // Only a box agent's Interrupt names a turn.
-      !isBoxTarget(q.m) && "turn" in q.aim ||
+      !isBoxTarget(q.m) && ("turn" in q.aim || "blocks" in q.payload) ||
       q.rid.length < 8 ||
       q.rid.length > 64 ||
       (q.kind === "keys" &&
@@ -1557,6 +1578,11 @@ export class MockHub {
       this.finish(r, "refused", "session_changed", { key: a.conv?.key ?? "" });
       return;
     }
+    // Room left in the type: images aren't taken in the first trial.
+    if (q.kind === "text" && "blocks" in q.payload) {
+      this.finish(r, "refused", "not_supported");
+      return;
+    }
     if (q.kind === "text") {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
@@ -1574,7 +1600,7 @@ export class MockHub {
     if (q.kind === "text") {
       r.state = { ...r.state, promptId: this.append(q.m, q.aim.conv, q.payload.text, r.device) };
       this.finish(r, "delivered");
-      a.turn = `t-${r.request.rid}`;
+      a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");
     } else {
       this.finish(r, "delivered");

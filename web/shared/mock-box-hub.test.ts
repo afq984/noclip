@@ -212,6 +212,44 @@ test("discard approves the loss it was shown, on both streams", async () => {
   assert.deepEqual([agent("a-scenario").driver!.loss, agent("a-scenario").driver!.resume], [undefined, true]);
 });
 
+test("a turn's handle is the hub's own, so an old Interrupt can't hit a later turn", async () => {
+  const { hub, result, agent } = await setup("agent-question");
+  const id = "a-scenario";
+  hub.setStatus("box:b-scenario", id, "idle");
+  assert.equal(await result(prompt(agent(id), "same-rid")), "delivered");
+  const first = agent(id).turn!;
+  assert.equal(await result(interrupt(agent(id), "intr-0001", first)), "delivered");
+  // The same rid from another device opens another turn under another handle.
+  const laptop = hub.transport("dev_laptop");
+  laptop.connect();
+  laptop.send({ t: "auth", proto: 2, device: "dev_laptop", sig: "mock", shell: "test" });
+  laptop.send({ ...prompt(agent(id), "same-rid"), id: "l1" } as ClientMessage);
+  await flush();
+  assert.ok(agent(id).turn);
+  assert.notEqual(agent(id).turn, first);
+  assert.equal(await result(interrupt(agent(id), "intr-0002", first)), "turn_changed");
+  assert.equal(await result({ ...prompt(agent(id), "images-1"), payload: { text: "see",
+    blocks: [{ type: "image", blob: "blb_1" }] } } as Without<BoxSend>), "not_supported");
+});
+
+test("questions are read-only, several at once, until withdrawn or the turn ends", async () => {
+  const { hub, snapshot, result, agent } = await setup("agent-question");
+  const id = "a-scenario", open = () => agent(id).questions?.map((q) => q.parts[0]!.question);
+  assert.deepEqual(open(), ["Which generator?", "Which theme?"]);
+  assert.deepEqual([snapshot.agents.find((a) => a.term === id)!.status, agent(id).ask], ["blocked", undefined]);
+  assert.equal(await result({ t: "box.send", rid: "answer-01", box: "b-scenario", agent: id, clientAt: 0, heldMs: 0,
+    kind: "ask", aim: { question: "q-scenario-0" }, payload: { option: "1" } } as unknown as Without<BoxSend>),
+    "not_supported");
+  hub.boxes.question(id, { withdraw: "q-scenario-0" });
+  assert.deepEqual([open(), agent(id).status], [["Which theme?"], "blocked"]);
+  hub.boxes.question(id, { withdraw: "q-scenario-1" });
+  assert.deepEqual([open(), agent(id).status], [undefined, "working"]);
+  hub.boxes.question(id, { ask: "Deploy now?" });
+  const seq = agent(id).completionSeq;
+  hub.setStatus(agent(id).m, id, "idle");
+  assert.deepEqual([open(), agent(id).turn, agent(id).completionSeq], [undefined, undefined, seq + 1]);
+});
+
 test("a box address never reaches a terminal", async () => {
   const { hub, result, request, agent, messages } = await setup("agent-starting");
   const a = agent("a-scenario");
@@ -260,6 +298,29 @@ test("a box address never reaches a terminal", async () => {
   const terminal = await request({ t: "send", rid: "intr-0001", m: "local", term: "claude", clientAt: 0,
     heldMs: 0, kind: "interrupt", aim: { turn: "t-1" }, payload: { key: "Escape" } } as unknown as Without<Send>);
   assert.ok(terminal.t === "err" && terminal.code === "bad_request");
+});
+
+test("an agent's liveness and staleness follow its driver and its box", async () => {
+  for (const [scenario, liveness] of [["agent-starting", "pending"], ["agent-failed", "exited"],
+    ["agent-unconfirmed", "stale"], ["agent-stopping", "live"]] as const) {
+    const { agent, request } = await setup(scenario);
+    const a = agent("a-scenario");
+    const page = await request({ t: "conv.open", m: a.m, key: a.conv!.key });
+    assert.ok(page.t === "conv.page");
+    assert.deepEqual([a.conv!.liveness, page.liveness.state], [liveness, liveness], scenario);
+  }
+  const { hub, agent } = await setup("agent-question");
+  const before = agent("a-scenario").asOf;
+  hub["clock"] += 1000;
+  hub.setStatus(agent("a-scenario").m, "a-scenario", "working");
+  const box = hub.boxes.boxes[0]!;
+  box.router = "recovering";
+  hub.boxes["host"].boxChanged(box);
+  const held = agent("a-scenario");
+  hub["clock"] += 1000;
+  hub.setStatus(held.m, held.term, "working");
+  assert.deepEqual([agent("a-scenario").stale, agent("a-scenario").asOf], [true, held.asOf]);
+  assert.ok(held.asOf > before);
 });
 
 test("a hub without boxes says nothing about them and refuses their messages", async () => {

@@ -260,6 +260,25 @@ export type BoxRef = { box: string; agent: string };
 export type BoxMachine = `box:${string}`;
 /** Bytes of one output stream the hub can't deliver; 0 is none. */
 export type LostBytes = number | "unknown";
+/**
+ * A question a box agent's harness has open. In the first trial it is read-only:
+ * the team's proposal, not the owner's decision. Answering would be a `box.send`
+ * of kind "ask" aimed at `id`.
+ */
+export interface BoxQuestion {
+  /** Minted by the hub. */
+  id: string;
+  since: number;
+  /** The harness's words, cut to fit. Display only. */
+  parts: Question[];
+  clipped?: true;
+}
+/**
+ * One part of a box prompt, in order. In the first trial a box takes `text`
+ * alone, the team's proposal and not the owner's decision; a send with
+ * `blocks` is refused `not_supported`.
+ */
+export type PromptBlock = { type: "text"; text: string } | { type: "image"; blob: string };
 /** The hub's process for a box agent's session. */
 export interface Driver {
   state: "starting" | "live" | "stopping" | "stopped" | "failed" | "unconfirmed";
@@ -289,8 +308,12 @@ export interface Agent extends ChatAgent {
   box?: BoxRef;
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
-  /** A box agent's open turn, opaque. Interrupt names it. */
+  /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */
   turn?: string;
+  /** A box agent's open questions, oldest first. Box agents never carry `ask`. */
+  questions?: BoxQuestion[];
+  /** How many more are open than `questions` shows. */
+  moreQuestions?: number;
   /** The agent's current turn has no result because its driver ended. */
   outcome?: "unknown";
   m: string;
@@ -736,7 +759,7 @@ export type BoxSend = {
   clientAt: number;
   heldMs: number;
 } & (
-  | { kind: "text"; aim: { conv: string }; payload: { text: string } }
+  | { kind: "text"; aim: { conv: string }; payload: { text: string; blocks?: PromptBlock[] } }
   | { kind: "interrupt"; aim: { turn: string }; payload: { key: "Escape" } }
 );
 export type HubMessage =

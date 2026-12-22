@@ -42,6 +42,9 @@ export const boxScenarios = {
   restart: { box: { ...running, router: "restart" } },
   stopping: { box: { phase: "stopping" } },
   "stop-unconfirmed": { box: { phase: "stopping", reason: "stop_unconfirmed" } },
+  "agent-question": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
+    questions: ["Which generator?", "Which theme?"].map((question, i) =>
+      ({ id: `q-scenario-${i}`, since: 0, parts: [{ question, options: [{ label: "One" }, { label: "Two" }] }] })) } },
   "agent-starting": { box: running, agent: driver("starting") },
   "agent-failed": { box: running, agent: driver("failed", { reason: "start_failed" }) },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
@@ -110,11 +113,28 @@ export class MockBoxes {
     else delete box.reason;
     this.host.boxChanged(box);
   }
+  /** A handle of the hub's own, new for every turn: never one the box or the app chose. */
+  openTurn() {
+    return `t-mock${++this.n}`;
+  }
+  /** The harness asks in an open turn, or withdraws an open question. */
+  question(term: string, change: { ask: string } | { withdraw: string }) {
+    const a = this.host.agents().find((a) => a.box?.agent === term);
+    if (!a?.turn) throw Error("No open turn");
+    const open = a.questions ?? [];
+    const questions = "ask" in change
+      ? [...open, { id: `q-mock${++this.n}`, since: this.host.now(), parts: [{ question: change.ask }] }]
+      : open.filter((q) => q.id !== change.withdraw);
+    if (questions.length) a.questions = questions;
+    else delete a.questions;
+    a.status = questions.length ? "blocked" : "working";
+    this.host.changed(a);
+  }
   /** A run ends. An open turn gets no result, and the session can be resumed. */
   private end(a: Agent) {
     if (a.turn || a.status === "working" || a.status === "blocked") a.outcome = "unknown";
     delete a.turn;
-    delete a.ask;
+    delete a.questions;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, resume: true };
     this.host.changed(a);

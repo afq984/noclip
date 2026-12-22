@@ -989,6 +989,42 @@ serve with one past the bound. A `since` outside the range is `bad_request`.
 - **Refusals:** `box_unavailable`, `agent_gone` (not live, or outcome unknown), `session_changed`, `turn_changed`,
   `too_large`, `queue_full`.
 
+**Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
+from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,
+diagnostic, attribution or capability a box supplies routes a request, names a target or turns a feature on.
+
+| Agent field | Where the hub gets it |
+|---|---|
+| `m`, `term`, `box`, `kind`, `harnessName`, `name` | Its own box record and the harness chosen at `agent.start`. |
+| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
+| `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
+| `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
+| `since`, `asOf` | The hub's clock, when it committed the fact. |
+| `completionSeq` | The hub's count of committed results. |
+| `stale` | True while the hub can't watch the box (recovering or out of reach); `asOf` is its last contact. |
+| `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
+| Who sent a prompt | The saved request's device, never an echo. |
+
+Model, mode, harness version, events the adapter doesn't recognise, messages, loss amounts and a question's words are the
+box's own. They are bounded and only displayed.
+
+**Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. A
+withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has
+the fields a terminal answer is aimed with. **Read-only in the first trial** (the team's proposal, not the owner's
+decision, which is that "the user answers an agent's questions from the agent's view"): answering would be
+`box.send{kind:"ask"}` aimed at the `id`, claimed once per question.
+
+**Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
+"images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.
+
+**Conversations** (13d). `conv.*` with the box's address serve pages the hub builds:
+
+- Event IDs are the hub's own and stable within a `stream.gen`.
+- When rows the harness files replace or reorder items shown live, the hub takes a new `gen` and sends a replacement
+  page. It never appends a changed copy.
+- History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
+  word; the move shows as `driver.reason: "session_moved"`.
+
 **Budgets** (uncompressed): a box ≤ 250 B in a snapshot; a delta of one box ≤ 400 B; `driver` and `turn` add ≤ 200 B to
 an agent. The agents stream's caps in §2.8 still hold.
 
@@ -996,7 +1032,7 @@ an agent. The agents stream's caps in §2.8 still hold.
 - **Deletion:** `box.delete{box}` after the app asks, the `deleting` phase, `boxRemove` in the delta, and the paths of any
   folder the hub leaves in place.
 - **Older pages:** `conv.before` with the box's address as `m`. Until then the app says where the history stops.
-- **Answering approvals from a box:** `agent.ask` and `box.send{kind:"ask"}` aimed at its dialog; the hub claims a question
+- **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
   once.
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
 
