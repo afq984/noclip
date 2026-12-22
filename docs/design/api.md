@@ -362,7 +362,8 @@ so nothing commits unseen in between.
 **A later `resume`** on a connection can overtake what is still queued, so it moves no cursor back: an older `(epoch, v)`
 in the same epoch is ignored. Its `sends.since` and `chat.since` aren't taken at all, as the hub keeps its own place:
 the reply to a new message can put the app's ahead of pages still to come. An app that wants a list again leaves `agents`
-or `sends` out. Leaving `chat` out changes nothing.
+or `sends` out. Leaving `chat` out changes nothing. A `resume` while a list is arriving in pages (§2.9) drops the pages
+not yet queued, and the hub answers from where this one says the app is.
 
 **Ordering.** One publisher per connection emits `send.state` by re-reading `sends` in `version`
 order after each commit, so a device never sees version N+1 before N.
@@ -915,7 +916,7 @@ Without it the app offers nothing about boxes. Boxes came with `proto` 3; an old
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
-Until 13b.2, a snapshot is one message.
+Until 13b.2, a delta is one message.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
@@ -1279,7 +1280,8 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   is queued; the deltas after `v` follow. Pages count against the 4 MiB outbound queue (§2.1), so a long list is queued
   as the socket drains.
 - Pages take whole records: machines and boxes first, then agents whose run hasn't ended or whose turn is unknown, then
-  ended ones.
+  ended ones. A record too big for a page is alone on one.
+- Boxes are listed oldest first, by creation time and then ID, so a new one goes last and none moves.
 - The app collects the pages aside, and replaces its lists and saves `(epoch, v)` when the page without `more` arrives. A
   closed socket or a new `agents.snapshot` drops what it collected.
 - A change too big for one delta is sent as several, each with its own `v`. Every change to a listed record is in a

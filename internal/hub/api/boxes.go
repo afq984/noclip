@@ -311,6 +311,7 @@ func (x *connection) pushState(v any) {
 		x.out.push(d, 1)
 	case state.Snapshot:
 		x.epoch, x.av = d.Epoch, d.V
-		x.out.push(d, 1)
+		x.unsent = pages(d)
+		x.sendPages()
 	}
 }

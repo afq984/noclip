@@ -48,7 +48,7 @@ func Listed(ctx context.Context, db *store.Store) ([]hub.Box, error) {
 // record can't be read is closed, and the log says why.
 func (r records) view(ctx context.Context, id string, last *found) (hub.Box, error) {
 	b, err := r.load(ctx, id)
-	v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase}
+	v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase, Created: b.CreatedAt}
 	if err == nil && (b.Desired == 0 || b.Phase == "deleting") {
 		err = json.Unmarshal([]byte(b.initialHarnesses), &v.Harnesses)
 	} else if err == nil {
@@ -61,7 +61,8 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			return r.view(ctx, id, last) // it changed between the two reads
 		}
 		closed := hub.Box{Box: id, Harnesses: []string{}, Reason: "closed"}
-		if err := r.db.DB.QueryRowContext(ctx, "SELECT label,phase FROM boxes WHERE id=?", id).Scan(&closed.Label, &closed.Phase); err != nil {
+		if err := r.db.DB.QueryRowContext(ctx, "SELECT label,phase,created_at FROM boxes WHERE id=?", id).
+			Scan(&closed.Label, &closed.Phase, &closed.Created); err != nil {
 			return closed, err
 		}
 		log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop noclip-box@%[1]s.service)", id, err)

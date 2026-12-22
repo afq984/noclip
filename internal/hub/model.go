@@ -263,6 +263,7 @@ type Box struct {
 	Router    string   `json:"router,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
+	Created   int64    `json:"-"`               // boxes are listed in this order
 }
 
 type Machine struct {

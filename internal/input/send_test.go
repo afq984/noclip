@@ -611,3 +611,33 @@ func TestCodexRawSubmitConfirmsOrRetries(t *testing.T) {
 		})
 	}
 }
+
+// Just after Codex starts it draws a draft with no footer under it, until its
+// status line is ready. Without the footer there is no input box to check.
+func TestCodexSubmitWaitsForTheFooter(t *testing.T) {
+	s, b, _ := setup(t)
+	b.agent.Agent = "codex"
+	b.ansi = "› \n\n\n  ? for shortcuts"
+	const footer = "  GPT-fixture · /tmp/project"
+	var typedAt time.Time
+	b.onText = func(_ context.Context, text string) error {
+		b.ansi, typedAt = "› "+text+"\n\n\n", time.Now()
+		return nil
+	}
+	b.onRead = func() {
+		if !typedAt.IsZero() && len(b.keyCalls) == 0 && time.Since(typedAt) > 2*time.Second {
+			b.ansi = "› hello\n\n" + footer
+		}
+	}
+	b.onKeys = func(context.Context, []string) error {
+		b.ansi = "› \n\n" + footer
+		return nil
+	}
+	p := params("raw")
+	p.Agent, p.Submit, p.Conv = "codex", true, nil
+	p.Stable = profile.For("codex").Analyze(screen.Parse(b.ansi)).Stable
+	got, err := s.Send(context.Background(), p)
+	if err != nil || got.Outcome != "delivered" || len(b.keyCalls) != 1 || len(b.texts) != 1 {
+		t.Fatalf("got %+v %v with %v and %d pastes", got, err, b.keyCalls, len(b.texts))
+	}
+}
