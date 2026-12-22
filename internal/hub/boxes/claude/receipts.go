@@ -12,6 +12,7 @@ const (
 	maxOpenQuestions = 64      // questions tracked in the state; later ones are unanswerable
 	maxToolUse       = 128
 	maxName          = 256 // a command or model name in an initialize summary
+	maxReason        = 1 << 10
 )
 
 // controlState is what matching a withdrawal to its question needs: the open
@@ -136,6 +137,19 @@ func (d *decoder) receipt(end int64, f fields) {
 	d.observe(end, "receipt", d.turnKey(), "", id, p)
 }
 
+// permission reports whether a request asks the user to allow a tool. The
+// agent's own questions to the user carry requires_user_interaction, and are
+// known by name too, in case a version leaves the mark out. A request of
+// another kind, or with a damaged mark or name, is none.
+func permission(r fields) bool {
+	needs, given := r["requires_user_interaction"]
+	switch r.str("tool_name") {
+	case "", "AskUserQuestion", "ExitPlanMode":
+		return false
+	}
+	return r.str("subtype") == "can_use_tool" && (!given || string(needs) == "false")
+}
+
 // controlFrame decodes control responses, requests and their withdrawal.
 func (d *decoder) controlFrame(end int64, typ string, f fields) {
 	switch typ {
@@ -191,6 +205,14 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 			p["needsUser"] = kind(needs) == 't'
 		}
 		open := slices.ContainsFunc(d.Questions, func(q openQuestion) bool { return q.Request == id })
+		// A request for permission is never an open question: noclip refuses it.
+		// It can come between turns too, from a subagent in the background.
+		if permission(r) && validUUID(id) && !open {
+			p := summary{"tool_name": clip(r.str("tool_name"), 256)}
+			p.text(r, "decision_reason", maxReason)
+			d.observe(end, "permission", d.turnKey(), id, clip(toolUse, maxToolUse), p)
+			return
+		}
 		if r.str("subtype") == "can_use_tool" && d.Turn != nil && validUUID(id) && !open && toolUse != "" &&
 			len(toolUse) <= maxToolUse && len(d.Questions) < maxOpenQuestions && (!given || kind(needs) == 't' || kind(needs) == 'f') &&
 			d.observeWithin(maxQuestion, end, "question", d.Turn.Key, id, toolUse, p) {

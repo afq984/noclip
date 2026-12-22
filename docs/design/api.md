@@ -1226,6 +1226,10 @@ decision, which is that "the user answers an agent's questions from the agent's 
 `box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
 interrupt, then write your answer (`answerNote`, council session 033).
 
+**Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
+the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
+Code's reason ([adapter](adapter-claude.md), "Refusing").
+
 **Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
 "images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.
 

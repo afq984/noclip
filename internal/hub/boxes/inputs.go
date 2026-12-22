@@ -337,7 +337,8 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 			if ok, err := mayDispatch(ctx, c, w, turn, eligible); err != nil || !ok {
 				return err
 			}
-		} else if !hold && !closing && turn != q.Turn {
+		} else if !hold && !closing && turn != q.Turn &&
+			q.Kind != "refuse" { // MERGE: a refusal isn't tied to the open turn (box-delivery adds this too)
 			return errStale
 		}
 		// Count the wire envelope with one base64 quartet. Avoid encoding
