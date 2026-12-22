@@ -22,7 +22,18 @@ const phases: Record<Box["phase"], Shown> = {
   stopping: { status: "stopping", why: "" },
   deleting: { status: "deleting", why: "" },
 };
-const reasons: Record<BoxReason, Shown> = {
+/** What the app says before it asks the hub to create or stop a box. */
+export const boxWarnings = {
+  // The team's choice while deletion isn't built (council session 031).
+  create: "A box can be stopped but not yet deleted, and its home keeps the copied logins.",
+  stop: "This ends every process in the box. Unfinished turns show as unknown, and output noclip hasn't read may be lost.",
+};
+/** What a check found. The box's status doesn't change with it. */
+const notes = {
+  check_failed: "Couldn't check this box. Try again.",
+  settings_changed: "The hub's settings changed since this box started. Stop it, then start it.",
+};
+const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "incompatible">, Shown> = {
   incomplete: { status: "incomplete", why: "Setup didn't finish, so this box can't start." },
   pending_install: { status: "pending", why: "Created, but not installed yet. Start tries again." },
   start_failed: { status: "failed", why: "The last start failed." },
@@ -32,8 +43,14 @@ const reasons: Record<BoxReason, Shown> = {
   stalled: { status: "recovering", why: "An agent's output can't be read. Stop that agent." },
 };
 export function boxStatus(box: Box): Shown {
-  if (box.router === "restart")
-    return { status: "restart", why: "This box's version is too old. Stop it, then start it." };
+  if (box.router === "restart" || box.reason === "incompatible")
+    return { status: "restart", why: "This box speaks an incompatible version. Stop it, then start it." };
+  if (box.reason === "check_failed" || box.reason === "settings_changed")
+    return { status: box.router ? "recovering" : phases[box.phase].status, why: notes[box.reason] };
+  // noclip leaves it alone, so the user has to stop it by hand.
+  if (box.reason === "unit_active")
+    return { status: "failed", why: `An unexpected box process is running, and noclip can't stop it. On the hub's `
+      + `host, run: systemctl --user stop noclip-box@${box.box}.service` };
   if (box.reason) return reasons[box.reason];
   if (box.router) return { status: "recovering", why: "Reconnecting to the box." };
   return phases[box.phase];

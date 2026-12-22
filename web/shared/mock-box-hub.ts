@@ -1,4 +1,5 @@
 import { boxMachine } from "./box-address.ts";
+import { boxStatus } from "./box-status.ts";
 import type {
   Agent, Box, BoxHarness, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
 } from "./protocol.ts";
@@ -9,7 +10,8 @@ export type BoxReply =
   | Omit<Extract<HubMessage, { t: "err" }>, "re">;
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
-  | "stop_unconfirmed" | "session_held" | "scan_incomplete";
+  | "stop_unconfirmed" | "session_held" | "scan_incomplete"
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -42,6 +44,10 @@ export const boxScenarios = {
   restart: { box: { ...running, router: "restart" } },
   stopping: { box: { phase: "stopping" } },
   "stop-unconfirmed": { box: { phase: "stopping", reason: "stop_unconfirmed" } },
+  "unit-active": { box: { phase: "stopped", reason: "unit_active" } },
+  "settings-changed": { box: { ...running, reason: "settings_changed" } },
+  "check-failed": { box: { ...running, router: "recovering", reason: "check_failed" } },
+  incompatible: { box: { phase: "starting", reason: "incompatible" } },
   "agent-question": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
     questions: ["Which generator?", "Which theme?"].map((question, i) =>
       ({ id: `q-scenario-${i}`, since: 0, parts: [{ question, options: [{ label: "One" }, { label: "Two" }] }] })) } },
@@ -56,7 +62,7 @@ export const boxScenarios = {
   "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: 4096, stderr: "unknown" } }) },
 } satisfies Record<string, Scene>;
 
-const fail = (code: ErrorCode, detail?: { reason?: string; box?: string }): BoxReply =>
+const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: string }): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
 const ok = (result: { box?: string; agent?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
 
@@ -173,47 +179,79 @@ export class MockBoxes {
     if (old && old.sig !== sig) return fail("rid_conflict");
     let box = this.boxes.find((b) => b.box === old?.box);
     let failure: BoxFailure | undefined;
+    // Before the box's row exists there is no box to name.
+    if (!box && this.take("setup")) return fail("box_failed", { reason: "setup" });
     if (!box) {
       box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating" };
       this.keys.set(key, { sig, box: box.box });
       this.boxes.push(box);
       this.host.boxChanged(box);
-      failure = this.take("incomplete", "pending_install", "no_login");
-      if (failure === "incomplete") this.set(box, "creating", "incomplete");
+      failure = this.take("incomplete", "partial_login", "pending_install", "no_login");
+      if (failure === "incomplete" || failure === "partial_login") this.set(box, "creating", "incomplete");
       else this.set(box, "stopped", failure === "pending_install" ? "pending_install" : undefined);
-    } else if (box.reason === "pending_install") this.set(box, "stopped");
+    } else if (box.reason === "pending_install" && !this.take("pending_install")) this.set(box, "stopped");
     if (box.reason === "incomplete" || box.reason === "pending_install")
-      return fail("box_failed", { box: box.box, reason: box.reason });
+      return fail("box_failed", { box: box.box, reason: box.reason,
+        ...(failure === "partial_login" ? { file: ".codex/auth.json" } : {}) });
     return ok({ box: box.box, ...(failure === "no_login" ? { noLogin: [".claude/.credentials.json"] } : {}) });
   }
   private power(id: string, on: boolean): BoxReply {
     const box = this.boxes.find((b) => b.box === id);
     if (!box) return fail("not_found");
     if (box.phase === "creating" || box.phase === "deleting")
-      return fail("box_unavailable", { reason: box.reason ?? "preparing" });
-    if (on) {
-      if (box.phase === "running") return ok();
-      this.set(box, "starting");
-      const failure = this.take("start_failed", "start_unconfirmed");
-      if (failure === "start_failed") {
-        this.set(box, "stopped", "start_failed");
-        return fail("box_failed", { box: id, reason: "start_failed" });
-      }
-      if (failure) {
-        this.set(box, "starting", "start_unconfirmed");
-        return fail("outcome_unknown");
-      }
-      this.set(box, "running");
+      return fail("box_unavailable", { reason: boxStatus(box).status });
+    const failed = (reason: string) => fail("box_failed", { box: id, reason });
+    if (this.take("setup")) return failed("setup");
+    if (box.reason === "unit_active" || this.take("unit_active")) {
+      this.set(box, box.phase, "unit_active");
+      return failed("unit_active");
+    }
+    return on ? this.turnOn(box, failed) : this.turnOff(box);
+  }
+  private checkFailed(box: Box): BoxReply {
+    if (box.reason !== "pending_install") box.reason = "check_failed";
+    this.host.boxChanged(box);
+    return fail("box_failed", { box: box.box, reason: "check_failed" });
+  }
+  private turnOn(box: Box, failed: (reason: string) => BoxReply): BoxReply {
+    if (box.router === "restart" || box.reason === "incompatible") return failed("incompatible");
+    // A box that is up is checked again. What that finds doesn't change whether it takes work.
+    if (this.take("check_failed")) return this.checkFailed(box);
+    const up = box.phase === "running";
+    const found = !up && box.phase !== "starting" ? undefined : this.take("settings_changed") ? "settings_changed"
+      : this.take("incompatible") ? "incompatible" : undefined;
+    if (found) {
+      if (found === "incompatible" && up) box.router = "restart";
+      else box.reason = found;
+      this.host.boxChanged(box);
+      return failed(found);
+    }
+    if (up) {
+      if (box.reason === "check_failed" || box.reason === "settings_changed") this.set(box, "running");
       return ok();
     }
-    if (box.phase === "stopped") return ok();
+    if (box.reason === "pending_install" && this.take("pending_install")) return failed("pending_install");
+    this.set(box, "starting");
+    const failure = this.take("start_failed", "start_unconfirmed", "incompatible", "cancelled");
+    if (failure === "start_unconfirmed") {
+      this.set(box, "starting", "start_unconfirmed");
+      return fail("outcome_unknown");
+    }
+    if (failure === "incompatible") this.set(box, "starting", "incompatible");
+    else if (failure) this.set(box, "stopped", failure === "start_failed" ? "start_failed" : undefined);
+    else this.set(box, "running");
+    return failure ? failed(failure) : ok();
+  }
+  private turnOff(box: Box): BoxReply {
+    // Nothing was launched, but the hub still has to look for a process.
+    if (box.phase === "stopped") return this.take("check_failed") ? this.checkFailed(box) : ok();
     this.set(box, "stopping");
     if (this.take("stop_unconfirmed")) {
       this.set(box, "stopping", "stop_unconfirmed");
       return fail("outcome_unknown");
     }
     for (const a of this.host.agents())
-      if (a.box?.box === id && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a);
+      if (a.box?.box === box.box && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a);
     this.set(box, "stopped");
     return ok();
   }
@@ -225,7 +263,7 @@ export class MockBoxes {
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
-      return fail("box_unavailable", { reason: box.router ?? box.phase });
+      return fail("box_unavailable", { reason: boxStatus(box).status });
     if (!box.harnesses.includes(q.harness) || !this.harnesses!.some((h) => h.kind === q.harness && h.agents))
       return fail("not_supported");
     const term = `a-mock${++this.n}`;
@@ -257,7 +295,7 @@ export class MockBoxes {
     if (old) return old.sig === sig ? ok() : fail("rid_conflict");
     // Stop and discard stay open while the box is recovering.
     if (box.phase !== "running" || q.t === "agent.resume" && box.router)
-      return fail("box_unavailable", { reason: box.router ?? box.phase });
+      return fail("box_unavailable", { reason: boxStatus(box).status });
     const state = a.driver?.state ?? "live";
     const refused = () => fail("agent_state", { reason: state });
     if (q.t === "agent.discard") {

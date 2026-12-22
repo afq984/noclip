@@ -218,7 +218,15 @@ export type BoxReason =
   | "exited"
   | "start_unconfirmed"
   | "stop_unconfirmed"
-  | "stalled";
+  | "stalled"
+  /** The hub couldn't check the box. Nothing is known to have changed. */
+  | "check_failed"
+  /** An unexpected box process is running. Neither Start nor Stop touches it: it is stopped on the host. */
+  | "unit_active"
+  /** The hub's protected paths changed while the box was starting or running. */
+  | "settings_changed"
+  /** The box answered in a protocol the hub doesn't speak, before it was ever ready. */
+  | "incompatible";
 export interface Box {
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
@@ -242,6 +250,7 @@ export interface Box {
    * incompatible protocol, so the user has to stop and start it.
    */
   router?: "recovering" | "restart";
+  /** What the last attempt found. Whether the box takes work is `router`'s to say. */
   reason?: BoxReason;
 }
 /** A harness a box can be given. `agents` says whether the hub can start its agents. */
@@ -785,7 +794,8 @@ export type HubMessage =
       re?: string;
       code: ErrorCode;
       msg: string;
-      detail?: { code?: string; reason?: string; box?: string };
+      /** `file`: the home-relative login file a creation failed on, when the hub knows it. */
+      detail?: { code?: string; reason?: string; box?: string; file?: string };
       retry?: boolean;
     }
   /** `box`, `agent` and `noLogin` answer box.create and agent.start. */

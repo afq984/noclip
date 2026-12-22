@@ -143,6 +143,54 @@ test("start and stop report failure and doubt, and a reconnect sees them", async
   assert.equal(await result({ ...stop, box: "b-none" }), "not_found");
 });
 
+test("each way a start, stop or creation can be refused names its reason", async () => {
+  const { hub, request, result, box } = await setup("stopped");
+  const start = { t: "box.start", box: "b-scenario" } as const, stop = { ...start, t: "box.stop" } as const;
+  const why = async (failure: Parameters<typeof hub.boxes.failNext>[0], q: Without<ClientMessage> = start) => {
+    hub.boxes.failNext(failure);
+    const r = await request(q);
+    assert.ok(r.t === "err" && r.code === "box_failed", failure);
+    return [r.detail!.reason, box("b-scenario").phase, box("b-scenario").router, box("b-scenario").reason];
+  };
+  assert.deepEqual(await why("setup"), ["setup", "stopped", undefined, undefined]);
+  assert.deepEqual(await why("check_failed"), ["check_failed", "stopped", undefined, "check_failed"]);
+  assert.deepEqual(await why("cancelled"), ["cancelled", "stopped", undefined, undefined]);
+  assert.deepEqual(await why("check_failed", stop), ["check_failed", "stopped", undefined, "check_failed"]);
+  assert.deepEqual(await why("incompatible"), ["incompatible", "starting", undefined, "incompatible"]);
+  assert.equal(boxStatus(box("b-scenario")).status, "restart");
+  assert.equal(await result(stop), "ok");
+  assert.equal(await result(start), "ok");
+  // A running box is checked again.
+  assert.deepEqual(await why("check_failed"), ["check_failed", "running", undefined, "check_failed"]);
+  assert.equal(boxStatus(box("b-scenario")).status, "running");
+  assert.equal(await result(start), "ok");
+  assert.equal(box("b-scenario").reason, undefined);
+  assert.deepEqual(await why("settings_changed"), ["settings_changed", "running", undefined, "settings_changed"]);
+  assert.equal(boxStatus(box("b-scenario")).status, "running");
+  assert.deepEqual(await why("incompatible"), ["incompatible", "running", "restart", "settings_changed"]);
+  assert.equal(await result(stop), "ok");
+  // Even Stop leaves alone a process noclip didn't start.
+  assert.deepEqual(await why("unit_active", stop), ["unit_active", "stopped", undefined, "unit_active"]);
+  assert.equal(await result(start), "box_failed");
+
+  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["codex"] } as const;
+  hub.boxes.failNext("setup");
+  const none = await request({ ...create, harnesses: ["codex"] });
+  assert.ok(none.t === "err" && none.detail?.reason === "setup" && !none.detail.box);
+  hub.boxes.failNext("partial_login");
+  const partial = await request({ ...create, harnesses: ["codex"] });
+  assert.ok(partial.t === "err" && partial.detail?.reason === "incomplete");
+  assert.equal(partial.detail.file, ".codex/auth.json");
+  // Publishing can fail again; the box stays pending.
+  hub.boxes.failNext("pending_install");
+  const pending = { ...create, key: "k2", harnesses: ["codex"] };
+  assert.equal(await result(pending), "box_failed");
+  hub.boxes.failNext("pending_install");
+  assert.equal(await result(pending), "box_failed");
+  assert.equal(hub.boxes.boxes.at(-1)!.reason, "pending_install");
+  assert.equal(await result(pending), "ok");
+});
+
 test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   const { hub, request, result, agent } = await setup("running");
   const start = { t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" } as const;

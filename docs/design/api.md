@@ -915,32 +915,67 @@ hub without these messages answers them with `bad_request`.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
-**Box status.** A delta carries each changed box whole, in `boxUpsert`.
+**Box status.** A delta carries each changed box whole, in `boxUpsert`. A start or stop that isn't `ok` is
+`box_unavailable`, `outcome_unknown`, or `box_failed{box,reason}`. The hub's code behind these: `Manager.Create` and
+`SetRunning` in `internal/hub/boxes/router.go`.
 
 | Status | `phase` · `router` · `reason` | `box.start` | `box.stop` |
 |---|---|---|---|
 | preparing | creating | `box_unavailable` | `box_unavailable` |
 | incomplete | creating · · incomplete | `box_unavailable` | `box_unavailable` |
-| pending installation | stopped · · pending_install | installs, starts | `ok` |
-| stopped | stopped | starts | `ok` |
-| failed | stopped · · start_failed or exited | starts | `ok` |
-| starting | starting (start_unconfirmed) | waits for that start | cancels it, stops |
-| running | running | `ok` | stops |
-| recovering | running · recovering (stalled) | `ok` | stops |
-| restart | running · restart | `ok` | stops |
-| stopping | stopping (stop_unconfirmed) | starts once the old run is confirmed gone | tries again |
+| pending installation | stopped · · pending_install | installs and starts, or `pending_install` again | `ok`, `unit_active` or `check_failed` |
+| stopped | stopped | starts, or fails with a reason below | `ok`, `unit_active` or `check_failed` |
+| failed | stopped · · start_failed or exited | as stopped | as stopped |
+| failed | stopped · · unit_active | `unit_active` while that process runs | the same |
+| starting | starting (start_unconfirmed, check_failed, settings_changed) | waits for that start, or checks it again | cancels it, stops |
+| running | running (check_failed, settings_changed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
+| recovering | running · recovering (stalled, check_failed, settings_changed) | as running | stops |
+| restart | running · restart, or starting · · incompatible | `incompatible` | stops |
+| stopping | stopping (stop_unconfirmed) | finishes the stop, then starts; `unit_active` while the old run is there | tries again |
 | deleting | deleting | `box_unavailable` | `box_unavailable` |
 
-`failed` is the hub's memory of the last run; after a hub restart such a box reads `stopped`.
+Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
-**Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the box's
-status, and of `agent_state` the driver's state.
+- **Taking work.** `router` says whether the box takes work; `reason` says what the last attempt found. A failed check of
+  a running box leaves `router` as it was, so a box can read `check_failed` or `settings_changed` and still take work. A
+  check that finds a running box's process gone ends its runs, and the same `box.start` may start it again.
+- **Order.** Requests for one box run one at a time. A Stop cancels every start that is waiting or running, and a later
+  start waits for it and checks again. `cancelled` says that a Stop overtook the start, not that the box is stopped.
+- **Saved settings.** A box that isn't running takes the hub's new program and protected paths when it next starts. A
+  running or starting box whose protected paths changed is refused `settings_changed` until it is stopped. If the hub's
+  own folders moved, every start and stop of the box fails `setup`.
+
+| Reason | Meaning | What the user can do |
+|---|---|---|
+| `setup` | The hub can't set up or manage boxes on its host. | Fix the host, then retry. |
+| `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
+| `pending_install` | Created, not installed. | Start, or repeat the creation. |
+| `start_failed` | The box was launched and didn't come up. | Start again. |
+| `cancelled` (reply only) | A Stop overtook this start. | See the box's status. |
+| `exited` | The box is confirmed gone without a Stop. | Start again. |
+| `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
+| `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
+| `unit_active` | An unexpected box process is running; noclip can't tell its origin and leaves it alone. | On the hub's host, `systemctl --user stop noclip-box@<box>.service`. |
+| `settings_changed` | The hub's protected paths changed while the box was up. | Stop, then Start. |
+| `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
+| `stalled` | An agent's output can't be read. | Stop that agent. |
+
+`start_failed`, `exited`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of the last
+attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the next start or stop finds what is wrong
+again. `check_failed` never replaces `incomplete` or `pending_install`.
+
+**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
+keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished turns
+show as unknown, and output the hub hasn't read may be lost.
+
+**Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
+`boxStatus` shows for the box, and of `agent_state` the driver's state.
 
 | Request | Success | Refusals | Repeated | After a reconnect |
 |---|---|---|---|---|
-| `box.create{key,label,harnesses}`; label 1–64 bytes | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed{box,reason}`: incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
-| `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{reason: start_failed}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
-| `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
+| `box.create{key,label,harnesses}`; label 1–64 bytes | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
+| `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
+| `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
 | `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, then live, failed or unconfirmed |
 | `agent.stop{key,box}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok` once saved | `box_unavailable`, `agent_state` (not offered, or `run` isn't the latest), `session_held`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
