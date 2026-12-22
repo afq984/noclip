@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -15,6 +16,10 @@ const (
 	lineSpace = claude.MaxLine + 64<<10
 	maxVisits = (256 << 20) / (lineSpace + 64<<10)
 )
+
+// callTimeout is how long a box may take to answer, and how long a visit may
+// hold its place among all boxes.
+var callTimeout = 10 * time.Second
 
 // Queue only one waiter per box at the shared limit. After each
 // handoff the next child in this box joins behind the other boxes.
@@ -69,7 +74,9 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		return outputPass{}, err
 	}
 	defer done()
-	snap, err := r.client.Watch(ctx, 0, 0)
+	call, cancel := context.WithTimeout(ctx, callTimeout)
+	snap, err := r.client.Watch(call, 0, 0)
+	cancel()
 	if err != nil {
 		r.pause()
 		return outputPass{}, err

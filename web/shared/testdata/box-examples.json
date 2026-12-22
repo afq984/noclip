@@ -1,6 +1,6 @@
 {
   "harnesses": [
-    { "kind": "claude", "name": "Claude Code", "agents": false },
+    { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "models": ["default"] },
     { "kind": "codex", "name": "Codex", "agents": false }
   ],
   "examples": [
@@ -228,6 +228,32 @@
         { "re": "5", "code": "box_unavailable", "reason": "failed" },
         { "re": "6", "t": "ok" },
         { "re": "7", "t": "ok" }
+      ]
+    },
+    {
+      "name": "an agent.start that can't go is refused, and saves nothing",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" },
+        { "box": "b-2", "label": "cut off", "harnesses": ["claude"], "phase": "creating" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" },
+        { "box": "b-2", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" }
+      ],
+      "send": [
+        { "t": "agent.start", "id": "1", "key": "k1", "box": "b-9", "harness": "claude" },
+        { "t": "agent.start", "id": "2", "key": "k1", "box": "b-1", "harness": "claude", "folder": "a//b" },
+        { "t": "agent.start", "id": "3", "key": "k1", "box": "b-1", "harness": "claude", "model": "-x" },
+        { "t": "agent.start", "id": "4", "key": "k1", "box": "b-1", "harness": "claude" },
+        { "t": "agent.start", "id": "5", "key": "k1", "box": "b-2", "harness": "claude" }
+      ],
+      "replies": [
+        { "re": "1", "code": "not_found" },
+        { "re": "2", "code": "bad_request" },
+        { "re": "3", "code": "bad_request" },
+        { "re": "4", "code": "box_unavailable", "reason": "stopped" },
+        { "re": "5", "code": "box_unavailable", "reason": "incomplete" }
       ]
     },
     {

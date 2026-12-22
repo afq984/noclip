@@ -283,13 +283,16 @@ func protect(c Config) (*guard, error) {
 	return g, nil
 }
 
+// SystemFolders are the host's folders that every box has, read-only.
+var SystemFolders = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"}
+
 // sources opens and checks the read-only mounts: the system, the box's
 // resolver file and the box-programs folder, then the harnesses, parents
 // before children.
 func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 	var ms []mount
 	// Merged /usr layouts link /bin and the like into it.
-	for _, p := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"} {
+	for _, p := range SystemFolders {
 		info, err := os.Lstat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):

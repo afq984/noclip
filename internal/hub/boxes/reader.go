@@ -136,6 +136,8 @@ func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commi
 		return readProgress{}, err
 	}
 	defer func() { <-r.pool }()
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	in, err := r.local.outputStart(ctx, k)
 	if err != nil {
 		return readProgress{}, err

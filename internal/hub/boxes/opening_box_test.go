@@ -23,7 +23,7 @@ import (
 
 // talker prints three lines $4 times, some 300 lines a second, and then ends.
 // Each twentieth time it ends its turn. It keeps a copy of what it printed.
-const talker = `i=0; while [ $i -lt $4 ] && [ ! -e "$1/quit" ]; do i=$((i+1))
+const talker = `i=0; while [ $i -lt $4 ] && [ ! -e "$1/quit" ] && ` + needed + `; do i=$((i+1))
 	if [ $((i%20)) = 1 ]; then
 		printf '{"type":"command_lifecycle","command_uuid":"00000000-0000-4000-9000-%012d","state":"started","session_id":"%s"}\n' $i $3
 	fi >"$1/$2.part"
@@ -133,7 +133,7 @@ func TestOpenKilledHub(t *testing.T) {
 	check(t, err)
 	log := filepath.Join(dir, "log")
 	for run := range 30 {
-		cmd := exec.Command(self, "-test.run=^TestOpenKilledHub$")
+		cmd := mortal(exec.Command(self, "-test.run=^TestOpenKilledHub$"))
 		cmd.Env = append(os.Environ(), openCut+"="+strconv.Itoa(run), openCut+"_DIR="+p.dir, openCut+"_ROOT="+p.m.runtime, openCut+"_LOG="+log)
 		cmd.Stderr = os.Stderr
 		started, err := cmd.StdoutPipe()

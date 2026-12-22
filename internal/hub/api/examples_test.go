@@ -290,6 +290,14 @@ func (h *boxHub) create(ctx context.Context, q boxes.CreateRequest) (boxes.Creat
 	return m.Create(ctx, q, h.setup)
 }
 
+func (h *boxHub) start(ctx context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
+	m, err := h.on()
+	if err != nil {
+		return boxes.StartedAgent{}, err
+	}
+	return m.StartAgent(ctx, h.setup, q)
+}
+
 func (h *boxHub) on() (*boxes.Manager, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -411,7 +419,7 @@ func TestSharedBoxExamples(t *testing.T) {
 			}
 			showRecorded(t, f)
 			if !e.Unsupported {
-				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create, Power: boxHub.power}
+				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create, Power: boxHub.power, Start: boxHub.start}
 			}
 			tabletDevice, tabletKey := hubtest.Pair(t, f.s.Auth, "Tablet")
 

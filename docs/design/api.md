@@ -1002,7 +1002,7 @@ show as unknown, and output the hub hasn't read may be lost.
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1026,14 +1026,19 @@ show as unknown, and output the hub hasn't read may be lost.
   choice, until an agent has started in the box, and after that also the names Claude Code last reported there
   (`Box.models`, at most 16, each within `model`'s limits; the box targets below leave them out). The app must work with
   `default` alone. An omitted folder means the home.
+  An `err` other than `outcome_unknown` means that this request saved no agent, except while boxes are off: the hub
+  looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an agent with other choices.
+  `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app sends the same request
+  again, never a new key. `ok` comes when the
+  start has been sent, and in a box that doesn't answer only after 10 s, though the agent is saved at once: the app
+  mustn't call a start failed before that.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
-    The hub's code today takes any path (`internal/hub/boxes/claude.go:119–120`), so it has to add both checks.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
-  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which the hub's
-    code now takes for the mode that doesn't ask (`boxes/claude.go:123–125`) and Claude Code uses for one that asks.
+  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
+    Code uses for one that asks.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent

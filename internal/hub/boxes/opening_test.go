@@ -78,10 +78,12 @@ func TestOpenReasons(t *testing.T) {
 				return
 			}
 			// There is nothing to open now, and the reason stays.
-			_, err = m.openBox(t.Context(), b.ID, unitSays(t, m, "", gone))
+			_, err = m.openBox(t.Context(), b.ID, unitSays(t, m, "", nil))
 			if !errors.Is(err, errNotUp) {
 				t.Fatal(err)
 			}
+			wantTold(t, &log)
+			m.changed(b.ID, nil)
 			wantTold(t, &log, c.told)
 		})
 	}
@@ -110,7 +112,8 @@ func TestOpenIncompatible(t *testing.T) {
 // A box whose settings can't be read may still run. Nothing asks for its unit,
 // and its record stays.
 func TestOpenClosed(t *testing.T) {
-	for which, want := range map[string]string{"desired": "running  closed", "launched": "running recovering check_failed"} {
+	// The app has been told of a closed box, and the log has a line for each time.
+	for which, want := range map[string][]string{"desired": nil, "launched": {"running recovering check_failed"}} {
 		t.Run(which, func(t *testing.T) {
 			m, f := manager(t)
 			b, _ := f.peer(t, m)
@@ -127,7 +130,7 @@ func TestOpenClosed(t *testing.T) {
 			if err == nil || errors.Is(err, errNotUp) {
 				t.Fatal(err)
 			}
-			wantTold(t, &log, want)
+			wantTold(t, &log, want...)
 			f.want(t, b.ID, "running", 2, 1, b.Instance)
 		})
 	}
@@ -282,5 +285,5 @@ func TestOpenStopped(t *testing.T) {
 	if err := receive(t, opened); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	wantTold(t, &log, "running recovering ", "running recovering ", "stopping  ", "stopped  ")
+	wantTold(t, &log, "running recovering ", "stopping  ", "stopped  ")
 }

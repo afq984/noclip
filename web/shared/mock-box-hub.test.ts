@@ -375,6 +375,11 @@ test("Resume needs an attempt that was once ready, and no session move in the bo
   const resume = (id: string, key: string) => result({ t: "agent.resume", key, run: agent(id).driver!.run,
     box: agent(id).box! });
   const stop = (id: string, key: string) => result({ t: "agent.stop", key, box: agent(id).box!, run: agent(id).driver!.run });
+  // A start the hub can't answer for may have saved its agent: the same key gets it.
+  hub.boxes.failNext("start_unknown");
+  assert.equal(await result({ t: "agent.start", key: "s0", box: "b-scenario", harness: "claude" }), "outcome_unknown");
+  const unanswered = await start("s0");
+  assert.equal(await start("s0"), unanswered);
   // A first start that never became ready has nothing to resume, after a box stop too.
   const never = [await start("s1", "init_failed"), await start("s2", "start_unconfirmed"),
     await start("s3", "init_silent")];

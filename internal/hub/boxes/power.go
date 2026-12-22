@@ -23,6 +23,7 @@ func (f *Failure) Unwrap() error { return f.err }
 
 var (
 	errStopped    = errors.New("a stop overtook the start")
+	errStarted    = errors.New("a start overtook the opening")
 	errNotStopped = errors.New("box unit still active")
 )
 

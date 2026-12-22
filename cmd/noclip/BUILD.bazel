@@ -153,6 +153,7 @@ go_test(
         "boxserve_test.go",
         "boxservecreate_test.go",
         "boxsettings_test.go",
+        "boxsupervise_test.go",
         "boxunit_test.go",
         "integration_test.go",
         "listen_test.go",
@@ -177,6 +178,7 @@ go_test(
     deps = [
         "//internal/box/creds",
         "//internal/box/launch",
+        "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/auth",

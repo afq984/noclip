@@ -20,6 +20,9 @@ func (r *router) pause() ([]chan struct{}, uint64) {
 	if r.recovering == nil {
 		r.recovering = make(chan struct{})
 		r.prior = slices.Collect(maps.Keys(r.active))
+		if r.shut != nil {
+			r.shut()
+		}
 	}
 	return r.prior, r.epoch
 }

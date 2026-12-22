@@ -13,7 +13,7 @@ export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
-  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder"
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
 export interface BoxHost {
   agents(): Agent[];
@@ -383,6 +383,8 @@ export class MockBoxes {
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     this.host.add(a);
     this.launch(a);
+    // Saved, and the hub can't say so: the same key gets the agent.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ box: q.box, agent: term, run });
   }
   /** A new attempt goes from reserved to ready at once, unless a failure is staged. */

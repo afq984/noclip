@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/box/launch"
 )
 
 // errNotUp says that a box isn't running, so there is nothing to open.
@@ -33,7 +32,9 @@ func (m *Manager) openBox(ctx context.Context, id string, s Setup) (outputPass, 
 	if cut := ctx.Err(); cut != nil && err != nil {
 		now, err = nil, errors.Join(cut, err) // whoever cancelled it has the next word
 	}
-	m.changed(id, now)
+	if now != nil || err == nil { // else there is nothing new to tell
+		m.changed(id, now)
+	}
 	return p, err
 }
 
@@ -50,6 +51,16 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 	case "starting", "running":
 	case "stopping":
 		now.Reason = "stop_unconfirmed"
+	case "stopped":
+		// systemd can take a start just after a Stop.
+		unit, err := s.Unit(contact, id, "show")
+		if unit != "" {
+			return p, &found{Reason: "unit_active"}, errNotStopped
+		}
+		if now = nil; err == nil && m.last(id, "unit_active") {
+			now = &found{}
+		}
+		return p, now, cmp.Or(err, errNotUp)
 	default:
 		return p, nil, errNotUp
 	}
@@ -58,15 +69,16 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 		return p, now, errStale
 	}
 	// A box whose settings can't be read is left alone: it may still run.
-	var want launch.Settings
-	for _, revision := range []int64{b.Desired, b.Launch} {
-		if want, err = r.settings(contact, id, revision); err != nil {
-			return p, now, err
-		}
+	if _, err = r.settings(contact, id, b.Desired); err != nil {
+		return p, nil, err // it already reads closed
+	}
+	want, err := r.settings(contact, id, b.Launch)
+	if err != nil {
+		return p, now, err
 	}
 	unit, err := s.Unit(contact, id, "show")
 	if err == nil && unit != "" && b.Phase == "stopping" {
-		err = errors.New("box unit still active")
+		err = errNotStopped
 	}
 	if err != nil {
 		return p, now, err

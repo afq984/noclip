@@ -23,10 +23,20 @@ import (
 const (
 	deafAgent = `read -r line; printf '%s\n' "$line" >"$1/deaf"; exec <&-
 		printf '%s\n' "$2"; : >"$1/shut"
-		while [ ! -e "$1/talk" ]; do sleep .02; done; printf '%s\n' "$2"; : >"$1/said"
-		while [ ! -e "$1/quit" ]; do sleep .02; done`
+		while [ ! -e "$1/talk" ] && ` + needed + `; do sleep .02; done; printf '%s\n' "$2"; : >"$1/said"
+		while [ ! -e "$1/quit" ] && ` + needed + `; do sleep .02; done`
 	goodAgent = `exec cat >"$1/good"`
 )
+
+// needed is whether an agent's folder and box are still there. Each loop in an
+// agent's script has to ask: a test can end or be killed at any point.
+const needed = `[ -d "$1" ] && [ -d "/proc/$PPID" ]`
+
+// mortal makes a command die with the test's process, even if that is killed.
+func mortal(cmd *exec.Cmd) *exec.Cmd {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	return cmd
+}
 
 func waitFile(t *testing.T, path string, want []byte) {
 	t.Helper()
@@ -53,7 +63,7 @@ func realBox(t *testing.T) (*outputPeer, string) {
 	check(t, err)
 	l := os.NewFile(uintptr(fd), "box.sock")
 	defer l.Close()
-	cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", t.TempDir())
+	cmd := mortal(exec.Command(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", t.TempDir()))
 	cmd.Env, cmd.Stderr, cmd.ExtraFiles = []string{"PATH=/usr/bin:/bin"}, os.Stderr, []*os.File{l}
 	check(t, cmd.Start())
 	path := launch.SocketPath(m.runtime, b.ID)
