@@ -58,7 +58,11 @@ func newAPI(t *testing.T) *apiFixture {
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	return readWithin(t, c, 4*time.Second)
+}
+func readWithin(t *testing.T, c *websocket.Conn, limit time.Duration) map[string]json.RawMessage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	_, b, e := c.Read(ctx)
 	if e != nil {

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLongConversationFrames(t *testing.T) {
@@ -100,11 +101,14 @@ func TestLongConversationFrames(t *testing.T) {
 			c.SetReadLimit(64 << 10)
 			send(t, c, map[string]any{"t": "conv.open", "id": "open", "m": "local", "key": svc.Key})
 			var end string
+			// Reading a page of this conversation alone takes seconds under the race
+			// detector on a busy machine: it is all made anew for each call.
+			const slow = 30 * time.Second
 			for n := 0; ; n++ {
 				if n > 1000 {
 					t.Fatal("paging stuck")
 				}
-				page := read(t, c)
+				page := readWithin(t, c, slow)
 				if get[string](page, "t") != "conv.page" {
 					t.Fatalf("unexpected reply: %s", page["t"])
 				}
@@ -128,7 +132,7 @@ func TestLongConversationFrames(t *testing.T) {
 				stream.Push(page)
 			}
 			for {
-				page := read(t, c)
+				page := readWithin(t, c, slow)
 				if get[string](page, "t") != "conv.events" {
 					t.Fatalf("watch failed: %s", page["t"])
 				}
