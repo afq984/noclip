@@ -431,7 +431,8 @@ export class MockBoxes {
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}),
-      ...(q.name ? { name: q.name } : {}) };
+      // Started without a name, an agent has none: the app shows its folder's.
+      name: q.name ?? "" };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });

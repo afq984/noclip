@@ -1734,7 +1734,7 @@ async function creator(
   await model.start(new Session(transport, mockAuth, model.resume));
   await settle();
   const boxSent = () => sent.filter((m) => m.t.startsWith("box."));
-  return { model, storage, boxSent };
+  return { model, storage, boxSent, sent };
 }
 
 test("a Create is saved until its answer, and a later run sends it with the same key", async (t) => {
@@ -1818,4 +1818,128 @@ test("a box is started once after its Create, and a hub that starts no agents ti
   other.model.boxCreate.type("api");
   await other.model.boxCreate.press(other.model);
   assert.deepEqual(other.boxSent(), []);
+});
+
+/** A model on the New agent screen of a hub with a host, one place ticked. */
+async function starter(
+  t: { after: (fn: () => void) => void },
+  hub: MockHub,
+  storage?: Map<string, unknown>,
+) {
+  // No browser here: the screen turns into the conversation through the history.
+  Object.assign(globalThis, {
+    history: { pushState() {}, replaceState() {} },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "history"));
+  const made = await creator(t, hub, storage);
+  const sent = () => made.sent.filter((m) => m.t === "agent.start");
+  const start = (text: string) => {
+    made.model.agentStart.choose(made.model, {
+      place: { box: "host", folder: "d/noclip" },
+    });
+    made.model.navigate("/new");
+    made.model.setDraft(text);
+    return made.model.agentStart.press(made.model, made.model.draft);
+  };
+  return { ...made, sent, start };
+}
+
+test("a start is saved before it's sent, and becomes the agent's conversation", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, storage, sent, start } = await starter(t, hub);
+  const pressed = start("  Fix the login redirect\nIt drops the query. ");
+  // A second press while the first is out asks nothing.
+  await model.agentStart.press(model, "again");
+  await pressed;
+  await settle();
+  assert.equal(sent().length, 1);
+  const asked = sent()[0] as {
+    name?: string;
+    folder?: string;
+    model?: string;
+    message?: { text: string };
+  };
+  assert.deepEqual(
+    [asked.name, asked.folder, asked.model, asked.message?.text],
+    [
+      "Fix the login redirect",
+      "d/noclip",
+      undefined,
+      "Fix the login redirect\nIt drops the query.",
+    ],
+  );
+  assert.match(model.route, /^\/a\/box:host\/a-mock/);
+  assert.equal(storage.get("agentStart"), undefined);
+  assert.equal(model.drafts["/new"], undefined);
+});
+
+test("an agent started without a name is called by its folder", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model } = await creator(t, hub);
+  const request = { t: "agent.start", box: "host", harness: "claude" } as const;
+  await model.askRequest({
+    ...request,
+    id: "s1",
+    key: "k1",
+    folder: "d/noclip",
+  });
+  await model.askRequest({ ...request, id: "s2", key: "k2" });
+  await settle();
+  assert.deepEqual(
+    model.agents.filter((a) => a.box).map((a) => a.name),
+    ["noclip", "Claude Code"],
+  );
+});
+
+test("a start without an answer keeps its key and rid, and a later run sends the same", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub);
+  hub.boxes.failNext("start_unknown");
+  await first.start("go");
+  await settle();
+  assert.ok(first.model.agentStart.waiting);
+  assert.equal(first.model.agentStart.text, "go");
+  const [asked] = first.sent();
+  first.model.dispose();
+  const second = await starter(t, hub, first.storage);
+  await settle();
+  const again = second.sent()[0] as unknown as Record<string, unknown>;
+  const before = asked as unknown as Record<string, unknown>;
+  assert.deepEqual([again.key, again.message], [before.key, before.message]);
+  assert.equal(second.model.agentStart.waiting, false);
+  assert.equal(
+    hub.inspect().agents.filter((a) => a.m === "box:host").length,
+    1,
+  );
+});
+
+test("a phone paired again doesn't send the start its old device saved", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const saved = {
+    key: "k1",
+    box: "host",
+    harness: "claude",
+    name: "go",
+    message: { rid: "b" + "0".repeat(64), text: "go" },
+  };
+  const { model, sent, storage } = await starter(
+    t,
+    hub,
+    new Map<string, unknown>([
+      ["device", "dev_before"],
+      ["agentStart", saved],
+      ["drafts", { "/new": "go" }],
+    ]),
+  );
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.unsure && !model.agentStart.waiting);
+  assert.equal(model.drafts["/new"], "go");
+  assert.deepEqual(storage.get("agentStart"), { ...saved, unsure: true });
+  model.agentStart.forget(model);
+  assert.equal(storage.get("agentStart"), undefined);
 });
