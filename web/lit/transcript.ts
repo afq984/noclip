@@ -84,9 +84,9 @@ function pendingView(p: Pending, model: HubStore) {
 }
 
 /** One line: a long machine name is cut, the words after it aren't. */
-export function unreachable(name: string, rest = "") {
+export function awayLine([name, wrong]: [string, string], rest = "") {
   return html`<span class="away-line" role="status"
-    ><span>${name}</span><span>&nbsp;is unreachable${rest}</span></span
+    ><span>${name}</span><span>&nbsp;${wrong}${rest}</span></span
   >`;
 }
 
@@ -814,7 +814,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         page?.liveness.state === "pending" ||
         page?.liveness.state === "none");
     const away = m.away(),
-      cannot = away && unreachable(away);
+      cannot = away && awayLine(away);
     if (m.chat.on && !page && !waiting)
       return html`<div class="col">
         <div class="chat-edge">${cannot ?? this.loadingChat()}</div>

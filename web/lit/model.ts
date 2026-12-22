@@ -1,5 +1,6 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
+import { isBoxTarget } from "../shared/box-address.ts";
 import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import type { PeerChat } from "../shared/chat.ts";
@@ -304,16 +305,25 @@ export class HubStore extends HubState {
   private signedIn: object | undefined;
   /** The machine last found away: a retry lists it as connecting again. */
   private awayMachine: string | undefined;
-  /** The name of the conversation's machine while it is away, not while the hub first connects. */
-  away() {
-    const machine = this.machines.find((x) => x.m === this.machine),
+  /** Why the conversation's machine can't be asked, as its name and what is wrong with it. Nothing
+   * while the hub first connects, or before its list is here. */
+  away(): [name: string, wrong: string] | undefined {
+    const id = this.machine,
+      machine = this.machines.find((x) => x.m === id),
       away =
         machine?.state === "down" ||
         machine?.state === "incompatible" ||
-        (machine?.state === "connecting" && this.awayMachine === machine.m);
-    this.awayMachine = away ? machine?.m : undefined;
-    return away ? machine?.label : undefined;
+        (machine?.state === "connecting" && this.awayMachine === id);
+    this.awayMachine = away ? id : undefined;
+    if (away) return [machine!.label || machine!.m, "is unreachable"];
+    // A box is no machine, and is never in the list.
+    if (this.ready && id && !machine && !isBoxTarget(id))
+      return [id, "isn't connected to this hub"];
+    return undefined;
   }
+  /** The conv.open requests still unanswered. The app sends them on its own, and the page says why
+   * one can't load, so a machine out of reach raises no banner for them. */
+  private opening = new Set<string>();
   private contextKey: string | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -476,6 +486,7 @@ export class HubStore extends HubState {
           this.authenticated = false;
           this.screenAgent = undefined;
           this.opened = undefined;
+          this.opening.clear();
           this.beforeRequests.clear();
           this.stopPeerChat();
           this.chat.disconnect();
@@ -635,6 +646,7 @@ export class HubStore extends HubState {
         break;
       }
       case "conv.page": {
+        if (m.re) this.opening.delete(m.re);
         const omitted = this.takePeerRefs(m, m.cursor, m.re);
         const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
@@ -823,6 +835,8 @@ export class HubStore extends HubState {
             );
             void this.chat.loadAllHistory();
           }
+          if (this.opening.delete(m.re) && m.code === "machine_unreachable")
+            break;
         }
         if (
           m.code === "verification_pending" ||
@@ -1141,6 +1155,7 @@ export class HubStore extends HubState {
       if (!this.opened || !this.ready) {
         const id = this.id();
         this.opened = { m, key, id };
+        this.opening.add(id);
         this.send({ t: "conv.open", id, m, key });
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };

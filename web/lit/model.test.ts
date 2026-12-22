@@ -605,6 +605,60 @@ test("a machine listed as up that the hub can't reach isn't asked at every updat
   assert.ok(model.page?.events.length);
 });
 
+test("a conversation that can't be read raises no banner, also once it was left", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  hub.setMachine("devbox", "down");
+  await settle();
+  const asked = hub.inspect().conversationReads;
+  // The first is left again before the hub has answered.
+  for (const key of [own.claude.key, "claude/another"]) {
+    model.route = `/c/devbox/${key}`;
+    model.openRoute();
+  }
+  await settle();
+  assert.equal(hub.inspect().conversationReads, asked + 2);
+  assert.equal(model.error, "");
+});
+
+test("a machine the list doesn't have is named as that, once the list is here", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  // The mock has the machine's conversations, and doesn't list it yet.
+  const machines = own.agents.machines;
+  const [devbox] = machines.splice(
+    machines.findIndex((x) => x.m === "devbox"),
+    1,
+  );
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  model.route = `/c/devbox/${own.claude.key}`;
+  assert.equal(model.away(), undefined);
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  assert.deepEqual(model.away(), ["devbox", "isn't connected to this hub"]);
+  assert.equal(model.error, "");
+  model.route = `/c/box:one/${own.claude.key}`;
+  assert.equal(model.away(), undefined);
+  // It registers: the line goes by itself, and the page is asked for again.
+  model.route = `/c/devbox/${own.claude.key}`;
+  model.openRoute();
+  await settle();
+  machines.push(devbox!);
+  (hub as unknown as MockLists).agentDelta({
+    upsert: [],
+    machines: [devbox!],
+  });
+  await settle();
+  assert.equal(model.away(), undefined);
+  assert.ok(model.page?.events.length);
+});
+
 test("a stored page never replaces the hub's, and is read only while signed in", async (t) => {
   const own = structuredClone(fixtures);
   const hub = new MockHub(own);

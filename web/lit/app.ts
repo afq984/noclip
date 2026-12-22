@@ -31,7 +31,7 @@ import { Connection } from "./connection.ts";
 import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
-import { unreachable } from "./transcript.ts";
+import { awayLine } from "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxNote, boxOf } from "./boxes.ts";
@@ -333,8 +333,8 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? m.away()
           : undefined;
     return away
-      ? html`<p class="skeleton">
-          ${unreachable(away, " · showing a saved copy")}
+      ? html`<p class="skeleton away-note">
+          ${awayLine(away, " · showing a saved copy")}
         </p>`
       : nothing;
   }

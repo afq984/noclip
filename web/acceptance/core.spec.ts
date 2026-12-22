@@ -116,6 +116,8 @@ test("a conversation that isn't stored says that its machine is away", async ({
   await expect(transcript.getByText("Loading conversation…")).toBeVisible();
   await away(page, "down");
   await expect(line).toBeVisible();
+  // The page says it, so no banner does as well.
+  await expect(page.getByText(/cannot reach this machine/)).toHaveCount(0);
   // A retry is.
   await away(page, "connecting");
   await expect(line).toBeVisible();
@@ -166,6 +168,21 @@ test("a conversation read earlier shows from the phone while its machine is away
   expect(fit.end).toBeLessThanOrEqual(360);
   await away(page, "up");
   await expect(note).toHaveCount(0);
+});
+
+test("a conversation on a machine the hub doesn't list says so", async ({
+  page,
+}) => {
+  await boot(page, "/c/a-machine-since-removed/claude/fixture");
+  const line = page.locator(".away-line");
+  await expect(line).toHaveText(
+    "a-machine-since-removed isn't connected to this hub",
+  );
+  await expect(page.getByText(/cannot reach this machine/)).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(
+    await line.evaluate((line) => line.getBoundingClientRect().right),
+  ).toBeLessThanOrEqual(360);
 });
 
 for (const kind of ["agy", "claude", "codex"] as const) {
