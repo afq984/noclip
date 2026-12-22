@@ -720,6 +720,9 @@ export class MockHub {
     if (reason) a.status = "unknown";
     a.stale = unseen(a, this.boxes.boxes.find((b) => b.box === a.box!.box));
   }
+  upsert(upsert: Agent[], boxUpsert: Box[]) {
+    this.agentDelta({ upsert, boxUpsert });
+  }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
     "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
     const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
@@ -2142,6 +2145,8 @@ export interface MockControl {
   loseNextAnswer(): void;
   holdAskResults(hold: boolean): void;
   inspect(): ReturnType<MockHub["inspect"]>;
+  /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
+  upsert(agents: object[], boxes: object[]): void;
 }
 declare global {
   interface Window {
@@ -2303,6 +2308,7 @@ export async function createMockTransport(): Promise<Transport> {
     loseNextAnswer: () => hub.loseNextAnswer(),
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
+    upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
   };
   return hub.transport();
 }

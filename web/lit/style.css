@@ -442,7 +442,15 @@ kbd {
   width: 16px;
   height: 16px;
 }
+.box-group .box-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .box-group .note--box {
+  flex: none;
+}
+.box-group .note--waits {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
 }
@@ -452,6 +460,19 @@ kbd {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.sheet-none {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.boxes-off {
+  margin: var(--space-3) calc(var(--space-2) + var(--space-0)) var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 .preview-banner {
   flex: none;
@@ -479,6 +500,10 @@ kbd {
 }
 .outcome-card p {
   flex: 1;
+}
+.outcome-card--quiet {
+  border-color: var(--border);
+  background: var(--bg-content);
 }
 .row.stale {
   opacity: 1;
@@ -549,6 +574,26 @@ kbd {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A box's label and what follows it give way; its state, in between, keeps its width. */
+.conv-title .meta > .where--box {
+  display: contents;
+}
+.conv-title .meta .where--box > * {
+  flex: none;
+}
+.conv-title .meta .where--box > .where-label,
+.conv-title .meta .where--box > .where-rest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conv-title .meta .where--box > .where-label {
+  flex-shrink: 1000; /* before "managed by" */
+}
+.conv-title .meta .where--box > .where-rest {
+  flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
 }
 .conv-title .meta .word--attention {
   color: var(--attention-text);
@@ -1641,13 +1686,17 @@ hub-ask > .ask[data-collapsed="false"] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The recovery note is the one hint that must be read whole: it wraps, to two lines at the width
-   a 44 px Send leaves on a phone. */
-.composer-hint--danger {
-  color: var(--danger);
+/* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
+   on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+.composer-hint--danger,
+.composer-hint--whole {
   white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
   text-overflow: clip;
+}
+.composer-hint--danger {
+  color: var(--danger);
 }
 .composer-hint::first-letter {
   text-transform: uppercase;

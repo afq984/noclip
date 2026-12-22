@@ -4,13 +4,31 @@ import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
+import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { statusWords, time } from "./presentation.ts";
+import { asOf, bySince, stateWord, time } from "./presentation.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { boxNote, boxOf } from "./boxes.ts";
+import { boxNote, boxOf, boxWaits, boxWhy, listOrder } from "./boxes.ts";
+/** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
+ * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
+export function turnWaitsForBox(model: HubStore, a: Agent) {
+  const box = boxOf(model, a);
+  return (
+    a.outcome === "unknown" &&
+    !!box &&
+    ["stopping", "stopped", "starting"].includes(boxStatus(box).status)
+  );
+}
+/** Whether an agent waits in Needs you. */
+export function needsYou(model: HubStore, a: Agent) {
+  if (!agentHasNeed(a)) return false;
+  return (
+    a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
+  );
+}
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -77,7 +95,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? "Needs approval"
           : unknown
             ? "Outcome unknown"
-            : statusWords[a.status];
+            : stateWord(a.status);
+    // Nothing is counted from a time the hub didn't give.
+    const age = stale
+      ? asOf(a)
+      : a.since === undefined
+        ? ""
+        : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -98,9 +122,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ></span
       >
       <span
-        class=${`row-state ${a.status === "blocked" || a.chatQuestion || unknown ? "row-state--attention" : ""}`}
-        ><span class="row-word">${word} · </span
-        >${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
+        class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
+        ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
       ${
         compact
@@ -126,9 +149,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
 
   protected render() {
     const m = this.model;
-    const next = m.agents
-      .filter(agentHasNeed)
-      .sort((a, b) => a.since - b.since);
+    const rows = listOrder(m);
+    const next = m.agents.filter((a) => needsYou(m, a)).sort(bySince);
     if (Date.now() > this.listBusyUntil || !this.displayedNeeds.length)
       this.displayedNeeds = next;
     else
@@ -178,8 +200,16 @@ export class HubAgents extends SignalWatcher(LitElement) {
         </section>
         <div class="machine-groups">
           ${m.boxes.map((box) => {
-            const inBox = m.agents.filter((a) => a.box?.box === box.box);
-            const note = boxNote(box);
+            const inBox = rows.filter((a) => a.box?.box === box.box);
+            const off = !!m.boxSupport?.off;
+            const note = boxNote(box, off),
+              why = boxWhy(box, off);
+            const empty =
+              box.phase === "running"
+                ? "No agents."
+                : box.phase === "creating" || box.phase === "starting"
+                  ? "No agents yet."
+                  : "";
             return html`<section
               data-testid="box-group"
               data-box=${box.box}
@@ -191,23 +221,26 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
                   @click=${() => m.toggleMachine(`box:${box.box}`)}
                 >
-                  ${icon("box")}<span
+                  ${icon("box")}<span class="box-name"
                     ><span class="sr-only">Box </span>${box.label}</span
                   ><span class="chev" aria-hidden="true">›</span
-                  ><span class="note note--box">${note}</span>
+                  ><span
+                    class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
+                    >${note}</span
+                  >
                 </button>
               </h2>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
+                ${why ? html`<p class="box-notice">${why}</p>` : nothing}
                 ${[
                   ...inBox.filter((a) => !isQuiet(a)),
                   ...inBox.filter(isQuiet),
                 ].map((a) => this.row(a))}
                 ${
-                  // The heading's note says the box's state; nothing repeats it here.
-                  !inBox.length
-                    ? html`<p class="box-notice">
-                        ${box.phase === "starting" ? "No agents yet." : "No agents in this box."}
-                      </p>`
+                  // Said only when the app can know: of a running box the hub is in touch with,
+                  // or one still being made or started.
+                  !why && !inBox.length && !box.router && !off && empty
+                    ? html`<p class="box-notice">${empty}</p>`
                     : nothing
                 }
               </div>
@@ -261,6 +294,14 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     ${managed.map((a) => this.row(a))}
                   </div>
                 </section>`
+              : nothing
+          }
+          ${
+            // A hub that never had boxes is not told of them here (api.md §2.9, `off`).
+            m.boxSupport?.off && m.boxes.length
+              ? html`<p class="boxes-off" data-testid="boxes-off">
+                  Boxes are off: ${m.boxSupport.off}
+                </p>`
               : nothing
           }
         </div>
