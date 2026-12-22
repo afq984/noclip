@@ -5,9 +5,12 @@ import (
 	"flag"
 	"fmt"
 	t "github.com/afq984/noclip/internal/transcript"
+	"math/rand/v2"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -285,5 +288,152 @@ func TestPromptSends(tst *testing.T) {
 	events = parse(tst, `{"type":"user","uuid":"`+c+`","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"A"}]}}`, false)
 	if len(events) != 1 || events[0].Result == nil {
 		tst.Errorf("tool result: %+v", events)
+	}
+}
+
+var oldPasteOpen = regexp.MustCompile(`(?m)(^|\n)<pasted_content id="([0-9a-f]+)">\n?`)
+
+// unwrapByCopying is unwrapPastes written to be read: it searches and copies the
+// rest of the text for every tag, so it is only fit for short text.
+func unwrapByCopying(s string, exact bool) string {
+	if !strings.Contains(s, "<pasted_content ") {
+		return s
+	}
+	if exact {
+		s = strings.Trim(s, "\r\n")
+	}
+	for start := 0; start < len(s); {
+		m := oldPasteOpen.FindStringSubmatchIndex(s[start:])
+		if m == nil {
+			break
+		}
+		for i := range m {
+			m[i] += start
+		}
+		a := "</pasted_content id=\"" + s[m[4]:m[5]] + "\">"
+		b := "</pasted_content>"
+		rest := s[m[1]:]
+		end := strings.Index(rest, a)
+		closeLen := len(a)
+		if j := strings.Index(rest, b); j >= 0 && (end < 0 || j < end) {
+			end = j
+			closeLen = len(b)
+		}
+		if end < 0 {
+			start = m[1]
+			continue
+		}
+		inner := strings.TrimSuffix(rest[:end], "\n")
+		prefix := s[m[2]:m[3]]
+		s = s[:m[0]] + prefix + inner + rest[end+closeLen:]
+		start = m[0] + len(prefix) + len(inner)
+	}
+	if exact {
+		return s
+	}
+	return strings.TrimSpace(s)
+}
+
+// Random runs of whole and broken tags: nested, unclosed, closed and crossed.
+func TestUnwrapPastesKeepsItsOutput(tst *testing.T) {
+	pieces := []string{
+		`<pasted_content id="a">`, `<pasted_content id="1f">`, `<pasted_content id="A">`, `<pasted_content id="">`, `<pasted_content `,
+		`</pasted_content>`, `</pasted_content id="a">`, `</pasted_content id="1f">`, `</pasted_content id="A">`, `</pasted_content`,
+		"\n", "\n", "\n", "\r", " ", "x", "é", "\xff", `">`, "<",
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	changed := 0
+	for range 20_000 {
+		var b strings.Builder
+		for range random.IntN(16) {
+			b.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		s := b.String()
+		for _, exact := range []bool{false, true} {
+			want := unwrapByCopying(s, exact)
+			if got := unwrapPastes(s, exact); got != want {
+				tst.Fatalf("exact=%t %q:\n got %q\nwant %q", exact, s, got, want)
+			}
+			if want != s {
+				changed++
+			}
+		}
+	}
+	tst.Logf("%d of 40000 cases changed the text", changed)
+	if changed < 10_000 {
+		tst.Fatalf("only %d cases changed the text", changed)
+	}
+}
+
+// parseWithin parses a row and fails if that allocates more than 256 times the
+// row's size, or takes more than 5 s of processor time. Time on the processor,
+// unlike time on the clock, barely grows when the machine is busy.
+func parseWithin(tst *testing.T, row string) []t.Event {
+	tst.Helper()
+	v, err := t.Decode([]byte(row))
+	if err != nil {
+		tst.Fatal(err)
+	}
+	processor := func() time.Duration {
+		var u syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+			tst.Fatal(err)
+		}
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	start := processor()
+	events := Parse(v, t.Context{})
+	took := processor() - start
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	tst.Logf("row of %d KiB: %d KiB allocated, %v", len(row)>>10, allocated>>10, took)
+	if allocated > uint64(256*len(row)) {
+		tst.Fatalf("allocated %d bytes for a row of %d", allocated, len(row))
+	}
+	if took > 5*time.Second {
+		tst.Fatalf("took %v", took)
+	}
+	return events
+}
+
+// Each size is one at which work that grows with its square breaks a limit, and
+// still does no harm to the machine while doing it.
+func TestHostileRows(tst *testing.T) {
+	blocks := func(n int) string { return strings.Repeat(`{"type":"tool_result"},`, n-1) + `{"type":"tool_result"}` }
+	// A toolUseResult copied to every result: 16 KiB of this takes 250 MiB.
+	tst.Run("patch and many results", func(tst *testing.T) {
+		row := func(n int) string {
+			return `{"type":"user","toolUseResult":{"structuredPatch":[` + strings.Repeat(`{},`, 16<<10/6) + `{}]},"message":{"content":[` + blocks(n) + `]}}`
+		}
+		events := parseWithin(tst, row(350))
+		if len(events) != 350 || slices.ContainsFunc(events, func(e t.Event) bool { return e.Result.Diff != nil }) {
+			tst.Fatal("several results must not share the row's toolUseResult")
+		}
+		if events = parseWithin(tst, row(1)); len(events) != 1 || events[0].Result.Diff == nil {
+			tst.Fatal("a lone result has the row's toolUseResult")
+		}
+	})
+	// The row's keys, read through again for every block.
+	for _, c := range []struct{ name, kind, block string }{
+		{"keys and many results", "user", `{"type":"tool_result"}`},
+		{"keys and many thoughts", "assistant", `{"type":"thinking"}`},
+	} {
+		tst.Run(c.name, func(tst *testing.T) {
+			parseWithin(tst, `{"type":"`+c.kind+`",`+strings.Repeat(`"k":0,`, 1<<19/6)+`"message":{"content":[`+strings.Repeat(c.block+",", 1<<19/len(c.block))+c.block+`]}}`)
+		})
+	}
+	for _, c := range []struct {
+		name, unit string
+		size       int
+	}{
+		{"unclosed pastes", `<pasted_content id=\"a\">\n`, 2 << 20},
+		{"closed pastes", `<pasted_content id=\"a\">\nx</pasted_content>\n`, 256 << 10},
+	} {
+		tst.Run(c.name, func(tst *testing.T) {
+			parseWithin(tst, `{"type":"user","message":{"content":"`+strings.Repeat(c.unit, c.size/len(c.unit))+`"}}`)
+		})
 	}
 }

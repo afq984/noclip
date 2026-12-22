@@ -15,7 +15,8 @@ const Version = "claude9"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
-var pasteOpen = regexp.MustCompile(`(?m)(^|\n)<pasted_content id="([0-9a-f]+)">\n?`)
+var pasteOpen = regexp.MustCompile(`<pasted_content id="([0-9a-f]+)">\n?`)
+var pasteClose = regexp.MustCompile(`</pasted_content(?: id="([0-9a-f]+)")?>`)
 var promptID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // stamp records which prompts a row's user messages stand for: each well-formed
@@ -46,33 +47,47 @@ func unwrapPastes(s string, exact bool) string {
 	if exact {
 		s = strings.Trim(s, "\r\n")
 	}
-	for start := 0; start < len(s); {
-		m := pasteOpen.FindStringSubmatchIndex(s[start:])
-		if m == nil {
-			break
+	// Rows may be hostile, so the text is gone through once. closes holds the
+	// closing tags not yet passed, by ID; the tag without one is under "".
+	closes := map[string][][]int{}
+	for _, c := range pasteClose.FindAllStringSubmatchIndex(s, -1) {
+		id := ""
+		if c[2] >= 0 {
+			id = s[c[2]:c[3]]
 		}
-		for i := range m {
-			m[i] += start
+		closes[id] = append(closes[id], c)
+	}
+	first := func(id string, from int) []int {
+		l := closes[id]
+		for len(l) > 0 && l[0][0] < from {
+			l = l[1:]
 		}
-		id := s[m[4]:m[5]]
-		a := "</pasted_content id=\"" + id + "\">"
-		b := "</pasted_content>"
-		rest := s[m[1]:]
-		end := strings.Index(rest, a)
-		closeLen := len(a)
-		if j := strings.Index(rest, b); j >= 0 && (end < 0 || j < end) {
-			end = j
-			closeLen = len(b)
+		closes[id] = l
+		if len(l) == 0 {
+			return nil
 		}
-		if end < 0 {
-			start = m[1]
+		return l[0]
+	}
+	var out strings.Builder
+	written, from := 0, 0 // copied to out; where reading goes on
+	for _, m := range pasteOpen.FindAllStringSubmatchIndex(s, -1) {
+		// A tag opens a paste at the start of a line, or where reading goes on.
+		if m[0] < from || m[0] > from && s[m[0]-1] != '\n' {
 			continue
 		}
-		inner := strings.TrimSuffix(rest[:end], "\n")
-		prefix := s[m[2]:m[3]]
-		s = s[:m[0]] + prefix + inner + rest[end+closeLen:]
-		start = m[0] + len(prefix) + len(inner)
+		from = m[1]
+		end := first("", from)
+		if c := first(s[m[2]:m[3]], from); c != nil && (end == nil || c[0] < end[0]) {
+			end = c
+		}
+		if end != nil {
+			out.WriteString(s[written:m[0]])
+			out.WriteString(strings.TrimSuffix(s[from:end[0]], "\n"))
+			written, from = end[1], end[1]
+		}
 	}
+	out.WriteString(s[written:])
+	s = out.String()
 	if exact {
 		return s
 	}
@@ -228,13 +243,14 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		}
 		stamp(out, append(v.Get("mergedSendUuids").List(), v.Get("uuid"))...)
 	case "assistant":
+		ms := v.Get("thinkingDurationMs").Int() // once: each Get reads through the row's keys
 		for _, b := range content.List() {
 			switch b.Get("type").String() {
 			case "text":
 				out = append(out, t.Event{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: b.Get("text").String()}}})
 			case "thinking", "redacted_thinking":
 				s := b.Get("thinking").String()
-				out = append(out, t.Event{Kind: "thinking", Thinking: &t.Thinking{Clip: t.Clip{Text: s}, Hidden: strings.TrimSpace(s) == "", Ms: v.Get("thinkingDurationMs").Int()}})
+				out = append(out, t.Event{Kind: "thinking", Thinking: &t.Thinking{Clip: t.Clip{Text: s}, Hidden: strings.TrimSpace(s) == "", Ms: ms}})
 			case "tool_use":
 				out = append(out, t.Event{Kind: "call", Call: t.Tool(b.Get("id").String(), b.Get("name").String(), b.Get("input"))})
 			default:
@@ -267,6 +283,18 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 			texts = nil
 		}
 	}
+	// A row's toolUseResult tells of one call. Beside several results nothing
+	// says which, and copying it to each would grow with their product.
+	raw := row.Get("toolUseResult")
+	results := 0
+	for _, b := range blocks {
+		if b.Get("type").String() == "tool_result" {
+			results++
+		}
+	}
+	if results > 1 {
+		raw = nil
+	}
 	for _, b := range blocks {
 		switch b.Get("type").String() {
 		case "text":
@@ -281,7 +309,7 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 			pending.Images = append(pending.Images, t.ImageBlock(b))
 		case "tool_result":
 			flush()
-			out = append(out, result(row, b))
+			out = append(out, result(raw, b))
 		default:
 			flush()
 		}
@@ -316,8 +344,9 @@ func scalarString(v *t.Value) (string, bool) {
 	s, ok := v.Scalar.(string)
 	return s, ok
 }
-func result(row, b *t.Value) t.Event {
-	raw := row.Get("toolUseResult")
+
+// result maps a tool_result block. raw is the row's toolUseResult, if it is this block's.
+func result(raw, b *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(b.Get("content")))
 	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 	switch {
