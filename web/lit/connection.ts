@@ -323,6 +323,8 @@ export class Connection {
     off?.();
   }
   async unpair() {
+    // All pages share the push subscription, so a stale one mustn't get as far as it.
+    if (this.store.storage.stale) return location.reload();
     // Not reaching the hub must not keep the data: end() drops the subscription too.
     await within(this.notificationsOff()).catch(() => {});
     // Read before the pages that reload below delete it.
