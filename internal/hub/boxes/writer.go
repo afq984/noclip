@@ -105,6 +105,14 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 		return saved, err
 	}
 	defer done()
+	if w.Kind == "initialize" {
+		call, sent, err := r.whole(ctx)
+		if err != nil {
+			return input{}, err
+		}
+		defer sent()
+		ctx = call
+	}
 	s, send, err := save(ctx, records{r.local.db})
 	if errors.Is(err, errInputCommit) {
 		r.pause()
