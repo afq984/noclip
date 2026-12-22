@@ -59,7 +59,21 @@ an earlier shell reads (`pending`, `agents`, `page:`), so a rolled-back shell ne
 start or stop, missing logins, or a refused resume. `restartHub()` restarts the mock hub and `recoverBoxes()` ends
 the recovery that follows. The mock runs nothing: its transitions are immediate.
 
-## DOM surface
+### What the mock doesn't model
+
+The app can't be proven against these on the mock. Each names the hub part whose tests must cover it.
+
+| Not modelled | Hub part that tests it |
+|---|---|
+| Requests for one box running in turn, and a Stop cancelling a start that waits or runs | box lifecycle |
+| A check finding a running box's process gone, and starting it again | box lifecycle |
+| New protected paths taken at the next start; moved hub folders failing `setup` | box lifecycle |
+| Which folders a box can use: `failNextBox("folder")` stages the refusal | start admission |
+| Pages of machines and boxes, deltas held behind a snapshot's pages, a delta split in several | hub API publisher |
+| Hard limits on records other than questions, and the outbound queue's size | hub API publisher |
+| `since` moving with each change of status | box observations |
+| The bound on send versions, and a store already past it | store |
+
 
 Use `data-testid` below exactly. IDs are repeatable where rows are repeated.
 All must be discoverable with Playwright locators (open shadow roots are fine).

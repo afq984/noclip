@@ -13,7 +13,7 @@ export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
-  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled";
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -333,7 +333,7 @@ export class MockBoxes {
   private start(device: string, q: Extract<Request, { t: "agent.start" }>): BoxReply {
     const box = this.boxes.find((b) => b.box === q.box);
     if (!box) return fail("not_found");
-    const bad = badChoices(q);
+    const bad = badChoices(q) ?? (this.take("folder") && fail("bad_request", { reason: "folder" }));
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
     const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);

@@ -408,7 +408,7 @@ test("a suspended agent keeps its open turn and reads unknown", async () => {
 });
 
 test("start choices the hub would refuse are refused", async () => {
-  const { result } = await setup("running");
+  const { hub, request, result } = await setup("running");
   const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
   const bad = ["../etc", "/srv/", "a/../b", "a//b", ".", "a\nb", "a\u0085b", "x".repeat(257)];
   for (const [i, folder] of bad.entries())
@@ -416,6 +416,9 @@ test("start choices the hub would refuse are refused", async () => {
   for (const [i, model] of ["", "-x", "a\0b", "m".repeat(129)].entries())
     assert.equal(await result({ ...start, key: `m${i}`, model }), "bad_request");
   assert.equal(await result({ ...start, key: "p1", mode: "plan" }), "not_supported");
+  hub.boxes.failNext("folder");
+  const outside = await request({ ...start, key: "f-out", folder: "/root" });
+  assert.ok(outside.t === "err" && outside.detail?.reason === "folder");
   // A picked host folder is as good as one in the box's home.
   for (const [i, folder] of ["src/api", "/srv/shared", "/"].entries())
     assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: "default" }), "ok", folder);
