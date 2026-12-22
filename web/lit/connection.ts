@@ -6,6 +6,7 @@ import {
   enablePush,
   mockAuth,
   pair,
+  readMeta,
   realAuth,
   RealTransport,
   Session,
@@ -22,12 +23,15 @@ export class Connection {
   private healthState = new Signal.State<Health | undefined>(undefined);
   private pushState = new Signal.State(false);
   private reasonState = new Signal.State("");
+  private lossState = new Signal.State("");
   private graceState = new Signal.State(false);
   private grace: ReturnType<typeof setTimeout> | undefined;
   private session: Session | undefined;
   private raw: RealTransport | undefined;
   private cleanup: (() => void)[] = [];
   private vapidKey = "";
+  /** The hub that what this page holds in memory belongs to. */
+  private hub: string | undefined;
   private store: HubStore;
   readonly mock = new URLSearchParams(location.search).get("mock") === "1";
   constructor(store: HubStore) {
@@ -44,6 +48,10 @@ export class Connection {
   }
   get reason() {
     return this.reasonState.get();
+  }
+  /** What pairing with the hub here would delete. */
+  get loss() {
+    return this.lossState.get();
   }
   get label() {
     if (boxPreview) return "Simulated";
@@ -76,10 +84,15 @@ export class Connection {
       await this.connect();
       return;
     }
-    if (!(await credentials.load())) {
+    const credential = await credentials.load();
+    if (!credential) {
       this.phaseState.set("pair");
       return;
     }
+    await this.store.storage.adopt("hub", credential.hubId);
+    await this.store.storage.adopt("device", credential.deviceId);
+    const lost = await this.own(credential.hubId);
+    if (lost) this.store.error = lost;
     void navigator.serviceWorker
       ?.register("/sw.js", { scope: "/" })
       .catch((error) => {
@@ -121,7 +134,8 @@ export class Connection {
                 ? "This device was unpaired. Pair again to continue."
                 : "Pair again to continue.",
             );
-            this.store.clearLocal();
+            // Only a revocation ends the pairing. After another refusal, what is stored stays.
+            if (h.state === "revoked") this.store.clearLocal();
             this.phaseState.set("pair");
           }
           if (h.state === "update") this.phaseState.set("update");
@@ -129,7 +143,7 @@ export class Connection {
       );
     const session = (this.session = new Session(
       raw,
-      this.mock ? mockAuth : realAuth("lit"),
+      this.mock ? mockAuth : this.auth(),
       this.store.resume,
       (error) => {
         this.reasonState.set(String(error));
@@ -153,10 +167,47 @@ export class Connection {
     this.phaseState.set("app");
     await this.store.start(session);
   }
+  private auth() {
+    const sign = realAuth("lit");
+    return async (hello: Parameters<typeof sign>[0]) => {
+      const reply = await sign(hello);
+      if (hello.hubId === this.hub) return reply;
+      // Another tab paired this phone with another hub: what this page holds is the old one's.
+      location.reload();
+      return new Promise<never>(() => {});
+    };
+  }
+  /** Gives the phone's data, and this page's, to one hub. Says what was deleted. */
+  private async own(hub: string) {
+    if (this.hub && this.hub !== hub) this.store.clearLocal();
+    this.hub = hub;
+    return this.store.storage.claim(hub);
+  }
+  /** Before pairing, says what it would delete, unless the hub here is the data's. */
+  async foresee() {
+    const owner =
+      (await this.store.storage.get<string>("hub")) ??
+      (await credentials.load())?.hubId ??
+      "";
+    // If the hub can't be asked, the sentence is still true.
+    const meta = await readMeta().catch(() => undefined);
+    const lost = meta?.hubId === owner ? "" : await this.store.storage.unsent();
+    this.lossState.set(lost && `Pairing with a different hub deletes ${lost}.`);
+  }
   async pair(code: string, name: string) {
+    // Before the new credential is saved: it mustn't name the hub or device of older data.
+    const before = await credentials.load();
+    const { storage } = this.store;
+    if (
+      !(await storage.adopt("hub", before?.hubId ?? "")) ||
+      (before && !(await storage.adopt("device", before.deviceId)))
+    )
+      throw Error(storage.warning);
     const result = await pair(code, name);
     this.vapidKey = result.vapidKey;
-    this.reasonState.set("");
+    this.reasonState.set(await this.own(result.hubId));
+    // Before connecting: the resume asks for send states from the start again.
+    if (this.session) this.store.asDevice(result.deviceId);
     await this.connect();
     this.phaseState.set("paired");
   }

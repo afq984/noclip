@@ -324,7 +324,7 @@ socket with 4408.
 | Close code | Meaning | Client action |
 |---|---|---|
 | 4400 | bad request or auth timeout | reconnect |
-| 4401 | unknown device or bad signature | Pairing |
+| 4401 | unknown device or bad signature | Pairing; nothing stored is deleted |
 | 4403 | revoked | clear IndexedDB, then Pairing ("This device was unpaired") |
 | 4408 | too slow | reconnect |
 | 4426 | protocol version | update the shell and reload |
@@ -383,6 +383,8 @@ order after each commit, so a device never sees version N+1 before N.
 - Never evicted: `cred`, unfinished `sends` and `drafts`.
 - Screen frames are never persisted.
 - Unpair deletes the database.
+- The database records its hub's ID. A phone paired with a hub that has another ID deletes what is
+  stored before any of it is read or sent.
 
 ### 2.3 Agents, Ask cards, conversations
 

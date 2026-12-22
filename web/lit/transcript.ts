@@ -63,7 +63,7 @@ function pendingView(p: Pending, model: HubStore) {
             role="alert"
             aria-live="assertive"
           >
-            ${reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
+            ${p.oldDevice === "queued" ? "May still be waiting at the hub: this device was paired again. Sending again could send it twice." : p.oldDevice ? "May not have arrived: this device was paired again. Check the screen before sending again." : reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
             ${
               result.outcome === "unknown" || result.outcome === "unconfirmed"
                 ? html` <button @click=${() => model.setView("screen")}>

@@ -19,6 +19,9 @@ export class HubPairing extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  protected firstUpdated() {
+    void this.connection.foresee();
+  }
   private async submit(event: SubmitEvent) {
     event.preventDefault();
     if (this.busy) return;
@@ -104,6 +107,8 @@ export class HubPairing extends SignalWatcher(LitElement) {
                         ? `${value.slice(0, 4)}-${value.slice(4)}`
                         : value;
                     input.value = this.code;
+                    // Ask again just before Pair can be pressed: the hub may answer by now.
+                    if (this.code.length === 9) void this.connection.foresee();
                   }}
                   required
                 />
@@ -119,6 +124,7 @@ export class HubPairing extends SignalWatcher(LitElement) {
                   }}
                   required
                 />
+                ${c.loss ? html`<p role="status" data-testid="pairing-loss">${c.loss}</p>` : nothing}
                 <button
                   class="primary"
                   type="submit"

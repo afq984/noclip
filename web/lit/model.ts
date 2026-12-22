@@ -132,6 +132,10 @@ export interface Pending {
   echoSuperseded?: boolean;
   dismissed?: boolean;
   wasOffline?: boolean;
+  /** The device it was sent as: the hub keeps sends by device. */
+  sentAs?: string;
+  /** Sent as the device this phone was before it paired again, and where it was then. */
+  oldDevice?: "queued" | "sent";
 }
 export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   if (!pending.echo) return false;
@@ -155,6 +159,60 @@ export class HubStore extends HubState {
   readonly chat = new ChatModel(this);
   private agentsCursor: { epoch: string; v: number } | undefined;
   private sendsSince = 0;
+  private device: string | undefined;
+  /** A phone paired again is a new device, and the hub answers "none" for what the old one sent,
+   * which would send it again. That is unconfirmed instead, for the user to send again. */
+  asDevice(device: string) {
+    const before = this.device;
+    // A row that names no device is older than that, and was sent as the recorded one.
+    const elsewhere = (p: Pending) => {
+      const sent = p.sentAs ?? before;
+      return (
+        !!sent &&
+        sent !== device &&
+        (p.state === "sending" ||
+          p.state === "queued" ||
+          (p.result?.state === "done" && p.result.outcome === "unknown"))
+      );
+    };
+    this.device = device;
+    if (before === device && !this.pending.some(elsewhere)) return;
+    this.sendsSince = 0;
+    // No answer comes for these any more.
+    for (const p of this.pending.filter(elsewhere)) {
+      this.inputRequests.delete(p.request.rid);
+      if (p.request.kind === "interrupt")
+        this.interruptDone(identity(p.request));
+    }
+    this.pending = this.pending
+      // Keys mean something only on the screen they were aimed at.
+      .filter(
+        (p) =>
+          !elsewhere(p) ||
+          (p.request.kind !== "keys" && p.request.kind !== "interrupt"),
+      )
+      .map((p) =>
+        elsewhere(p)
+          ? {
+              ...p,
+              state: "done",
+              oldDevice: p.state === "queued" ? "queued" : "sent",
+              result: {
+                t: "send.state",
+                rid: p.request.rid,
+                version: 0,
+                at: Date.now(),
+                state: "done",
+                outcome: "unconfirmed",
+              },
+            }
+          : p,
+      );
+    // The device is recorded only once the rows are: until then a restart does this again.
+    void this.persistPending().then(
+      (saved) => saved && this.storage.set("device", device),
+    );
+  }
   resume = () => ({
     ...(!this.push.pending && !this.chat.hasHeld && this.agentsCursor
       ? { agents: this.agentsCursor }
@@ -375,7 +433,7 @@ export class HubStore extends HubState {
     this.listen();
     this.transport = transport;
     this.signedIn = {};
-    const [drafts, pending, read, folded, hidden, cached, boxSupport] =
+    const [drafts, pending, read, folded, hidden, cached, boxSupport, device] =
       await Promise.all([
         this.storage.get<Record<string, string>>("drafts"),
         this.storage.get<Pending[]>("pending"),
@@ -389,7 +447,9 @@ export class HubStore extends HubState {
           approvalDefaults?: ApprovalDefault[];
         }>("agents"),
         this.storage.get<BoxSupport>("boxSupport"),
+        this.storage.get<string>("device"),
       ]);
+    this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
     this.pending = (pending ?? []).filter(
       (p) => p.request.kind !== "interrupt" && p.request.kind !== "keys",
@@ -461,6 +521,8 @@ export class HubStore extends HubState {
     }
     switch (m.t) {
       case "welcome":
+        // Before anything asks about or sends what is pending.
+        this.asDevice(m.device.id);
         this.authenticated = true;
         this.signedIn ??= {};
         this.now = m.now;
@@ -1151,6 +1213,7 @@ export class HubStore extends HubState {
     this.stopPeerChat();
     this.agentsCursor = undefined;
     this.sendsSince = 0;
+    this.device = undefined;
     this.chat.reset();
     this.drafts = {};
     this.pending = [];
@@ -1455,7 +1518,11 @@ export class HubStore extends HubState {
             "Keys need a live connection. Check the screen and tap again.";
           continue;
         }
-        this.updatePending(p, { state: "sending", request });
+        this.updatePending(p, {
+          state: "sending",
+          request,
+          sentAs: this.device,
+        });
         await this.persistPending();
         if (!this.online) {
           this.updatePending(p, { state: "held", wasOffline: true });

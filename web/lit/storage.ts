@@ -2,6 +2,10 @@ import { boxPreview } from "../shared/preview.ts";
 
 /** Durable, device-local data. Screen frames deliberately never enter this store.
  * The boxes preview keeps its own copy so Reset never touches anything else. */
+/** Said when the store can't be told whose its data is: only a new start with room helps. */
+const cantSave =
+  "Couldn't save on this device. Free up storage, then close noclip and open it again.";
+
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
   private name = boxPreview ? "hub-lit-preview" : "hub-lit-v1";
@@ -58,6 +62,72 @@ export class LocalData {
         "Draft recovery storage unavailable; allow the draft to save before closing.";
     }
   }
+  /** Records what data stored before this was recorded belongs to: its hub ("" if no credential
+   * names one) or its device. False if the database takes no write: then nobody can pair, as the
+   * next start would take that data for the new pairing's. */
+  async adopt(key: "hub" | "device", id: string) {
+    if (this.erasing) return false;
+    if ((await this.get(key)) === undefined) await this.set(key, id);
+    const done =
+      !(await this.database()) || (await this.get(key)) !== undefined;
+    if (!done) this.warning = cantSave;
+    return done;
+  }
+  /** What is stored that wasn't sent, as "your drafts and 2 unsent messages"; "" for nothing. */
+  async unsent() {
+    const drafts = Object.values(
+      this.draftJournal() ??
+        (await this.get<Record<string, string>>("drafts")) ??
+        {},
+    ).some(Boolean);
+    const pending =
+      (await this.get<{ state: string; dismissed?: boolean }[]>("pending")) ??
+      [];
+    const held =
+      pending.filter((p) => p.state === "held" && !p.dismissed).length +
+      ((await this.get<unknown[]>("heldChat"))?.length ?? 0);
+    return [
+      drafts ? "your drafts" : "",
+      held ? `${held} unsent message${held > 1 ? "s" : ""}` : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+  }
+  /** Makes the store this hub's. What another hub left is deleted before anything reads it, and
+   * the answer says what of that was unsent. If it can't be deleted, nothing is read or written. */
+  async claim(hub: string): Promise<string> {
+    const owner = await this.get<string>("hub");
+    if (owner === hub) return "";
+    if (owner === undefined) {
+      // adopt() names whatever can be written, so nothing is known here: delete nothing.
+      if (await this.database()) {
+        this.erasing = true;
+        this.warning = cantSave;
+      }
+      return "";
+    }
+    const lost = await this.unsent();
+    const db = await this.database();
+    if (!db) return "";
+    this.journalDrafts({});
+    // One transaction, so that the data never passes to the new hub in part.
+    const done = await new Promise<boolean>((resolve) => {
+      const tx = db.transaction("data", "readwrite");
+      tx.objectStore("data").clear();
+      tx.objectStore("data").put(hub, "hub");
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = tx.onabort = () => {
+        console.error(tx.error);
+        resolve(false);
+      };
+    });
+    if (!done) {
+      this.erasing = true;
+      this.warning =
+        "Couldn't delete saved data. Close noclip and open it again.";
+    }
+    return done && lost ? `Deleted ${lost} for the old hub.` : "";
+  }
   /** Stops all reads and writes, for a tab that is about to reload. */
   halt() {
     this.erasing = true;
@@ -101,18 +171,19 @@ export class LocalData {
       r.onerror = () => resolve(undefined);
     });
   }
-  async set(key: string, value: unknown): Promise<void> {
+  /** False if the database is there and didn't take the write. */
+  async set(key: string, value: unknown): Promise<boolean> {
     const db = await this.database();
-    if (!db) return;
+    if (!db) return true;
     return new Promise((resolve) => {
       const tx = db.transaction("data", "readwrite");
       tx.objectStore("data").put(value, key);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => resolve(true);
       tx.onerror = () => {
         this.warning = "Device storage is full; keep this tab open.";
-        resolve();
+        resolve(false);
       };
-      tx.onabort = () => resolve();
+      tx.onabort = () => resolve(false);
     });
   }
 }
