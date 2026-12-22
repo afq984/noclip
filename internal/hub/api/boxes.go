@@ -28,10 +28,17 @@ type Boxes struct {
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 }
 
-// NotSetUp is why boxes couldn't be turned on, in words the app may show.
+// NotSetUp is what the hub's host refused, in words the app may show: nothing
+// from inside a box, and no secrets.
 type NotSetUp string
 
-func (e NotSetUp) Error() string { return string(e) }
+// Error is the sentence, cut to what a reply should carry. It may name a path.
+func (e NotSetUp) Error() string {
+	if len(e) <= 512 {
+		return string(e)
+	}
+	return strings.ToValidUTF8(string(e[:512]), "") + "…"
+}
 
 // boxRequest answers a box request, refusing in the mock's order.
 func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
@@ -141,7 +148,11 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
 		log.Printf("box %s: agent.start: %v", box, err)
-		return boxError("outcome_unknown", "outcome_unknown", nil)
+		msg := "outcome_unknown"
+		if why, ok := errors.AsType[NotSetUp](err); ok { // boxes couldn't be set up
+			msg = why.Error()
+		}
+		return boxError("outcome_unknown", msg, nil)
 	}
 	log.Printf("box %s: no agent started: %v", box, err)
 	b, _ := s.State.ListedBox(box)
@@ -199,10 +210,10 @@ func powered(box string, err error) map[string]any {
 	log.Printf("box %s: %v", box, err)
 	code, msg, reason := "box_failed", "box_failed", "setup"
 	var f *boxes.Failure
-	var why NotSetUp
 	if errors.As(err, &f) {
 		code, msg, reason = f.Code, f.Code, f.Reason
-	} else if errors.As(err, &why) {
+	}
+	if why, ok := errors.AsType[NotSetUp](err); ok {
 		msg = why.Error()
 	}
 	if code == "outcome_unknown" {

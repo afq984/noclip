@@ -257,6 +257,16 @@
       ]
     },
     {
+      "name": "a box that exited says so after a restart, until a Stop",
+      "recorded": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited" }],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited" }],
+      "send": [{ "t": "box.stop", "id": "1", "box": "b-1" }, { "restart": true }],
+      "replies": [{ "re": "1", "t": "ok" }],
+      "upserts": ["b-1 stopped"],
+      "restarted": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped" }]
+    },
+    {
       "name": "a start that fails says so, and the next one tries again",
       "recorded": [
         { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }

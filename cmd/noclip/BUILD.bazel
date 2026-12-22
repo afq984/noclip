@@ -181,6 +181,7 @@ go_test(
         "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/admin",
+        "//internal/hub/api",
         "//internal/hub/auth",
         "//internal/hub/boxes",
         "//internal/hub/state",

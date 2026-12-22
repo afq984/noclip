@@ -32,7 +32,7 @@ import (
 
 type recordedBox struct {
 	Box, Label, Phase string
-	Reason            string // closed: the record can't be read
+	Reason            string // closed: the record can't be read. exited: its last run was cut off
 	Harnesses         []string
 	PendingInstall    bool
 }
@@ -63,6 +63,10 @@ func record(t *testing.T, f *apiFixture, h *boxHub, b recordedBox) {
 	exec(`UPDATE boxes SET desired_revision=1,launch_revision=CASE WHEN ? THEN 1 END,phase=? WHERE id=?`, launched, b.Phase, b.Box)
 	if b.Phase == "running" {
 		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES(?,'i',1,1,1)`, b.Box)
+	}
+	if b.Reason == "exited" {
+		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,retired_at,retired_reason)
+			VALUES(?,'i',1,1,1,2,'exited')`, b.Box)
 	}
 	if !b.PendingInstall {
 		want := h.setup.Settings

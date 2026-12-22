@@ -57,6 +57,7 @@ go_test(
         "controls_test.go",
         "creation_test.go",
         "eligible_test.go",
+        "exited_test.go",
         "helper_test.go",
         "initialize_cut_test.go",
         "inputs_test.go",

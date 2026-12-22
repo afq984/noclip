@@ -420,7 +420,11 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				return errNotStopped
 			}
 			if !on {
-				if m.last(id, "check_failed", "unit_active") {
+				if err = r.dismiss(ctx, id); err != nil {
+					why = "check_failed"
+					return err
+				}
+				if m.last(id, "check_failed", "unit_active", "exited") {
 					now = &found{}
 				}
 				return nil
@@ -518,22 +522,26 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 
 // Bar router recreation before joining, even on a spontaneous exit.
 func (m *Manager) finishUnit(ctx context.Context, r records, b box, s Setup, stop bool) error {
+	reason := "exited"
+	if stop || b.Phase == "stopping" { // a stop that was cut off was the user's too
+		reason = "stopped"
+	}
+	if !stop { // The box has already exited. No stop is saved, which would read as the user's.
+		m.drop(b.ID)
+		return r.ended(ctx, b, reason, false)
+	}
 	if b.Phase != "stopping" {
 		if err := r.stopping(ctx, b); err == nil {
 			b.Phase = "stopping"
-		} else if !stop || err == errStale {
+		} else if err == errStale {
 			return err
 		} // A save that fails, as on a full disk, mustn't keep the box running.
 	}
-	if stop { // else the box has already exited
-		m.changed(b.ID, &found{})
-	}
-	if !stop {
-		m.drop(b.ID)
-	} else if err := m.stopUnit(ctx, s, b.ID); err != nil {
+	m.changed(b.ID, &found{})
+	if err := m.stopUnit(ctx, s, b.ID); err != nil {
 		return err
 	}
-	return r.ended(ctx, b, "unit exited", false)
+	return r.ended(ctx, b, reason, false)
 }
 
 // stopUnit closes the box's router, stops its unit and proves it gone.

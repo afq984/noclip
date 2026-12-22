@@ -73,7 +73,7 @@ func TestAgentStart(t *testing.T) {
 	}}
 	f.s.State.Box(hub.Box{Box: "b-1", Harnesses: []string{"claude"}, Phase: "running"})
 	c, _ := connectWelcome(t, f)
-	n := 0
+	n, said := 0, ""
 	ask := func(change map[string]any) string {
 		t.Helper()
 		n++
@@ -82,7 +82,9 @@ func TestAgentStart(t *testing.T) {
 		send(t, c, q)
 		r := read(t, c)
 		delete(r, "re")
-		delete(r, "msg")
+		if said = get[string](r, "msg"); said != "" {
+			delete(r, "msg")
+		}
 		return string(raw(r))
 	}
 	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
@@ -119,6 +121,11 @@ func TestAgentStart(t *testing.T) {
 		if got := ask(nil); got != c.want {
 			t.Fatal(c.err, got)
 		}
+	}
+	// Boxes that can't be set up say why.
+	answer = fmt.Errorf("%w: %w", boxes.ErrUnknown, NotSetUp("the runtime folder is in use"))
+	if got := ask(nil); got != `{"code":"outcome_unknown","t":"err"}` || said != "the runtime folder is in use" {
+		t.Fatal(got, said)
 	}
 }
 

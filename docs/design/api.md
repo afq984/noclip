@@ -969,12 +969,12 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
 | Reason | Meaning | What the user can do |
 |---|---|---|
-| `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. | Fix the host, then retry. |
+| `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. When the host refused something, `msg` says what. | Fix the host, then retry. |
 | `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
 | `pending_install` | Created, not installed. | Start, or repeat the creation. |
 | `start_failed` | The box was launched and didn't come up. | Start again. |
 | `cancelled` (reply only) | A Stop overtook this start. | See the box's status. |
-| `exited` | The box is confirmed gone without a Stop. | Start again. |
+| `exited` | The box is confirmed gone without a Stop, as after the computer restarts. | Start again, or Stop to dismiss it. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
 | `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
 | `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
@@ -986,9 +986,10 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
-`start_failed`, `exited`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of the last
-attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the next start or stop finds what is wrong
-again. `check_failed` never replaces `incomplete` or `pending_install`.
+`exited` is saved: a stopped box reads it until it starts again or the user stops it. A Stop that the hub's end cut off
+counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of
+the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
+replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
 keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished turns

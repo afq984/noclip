@@ -118,9 +118,9 @@ export class MockBoxes {
   failNext(failure: BoxFailure) {
     this.failure = failure;
   }
-  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. */
+  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. "exited" is saved. */
   restart() {
-    const remembered: (BoxReason | undefined)[] = ["start_failed", "exited", "check_failed", "settings_changed", "unit_active"];
+    const remembered: (BoxReason | undefined)[] = ["start_failed", "check_failed", "settings_changed", "unit_active"];
     for (const box of this.boxes) {
       if (remembered.includes(box.reason)) delete box.reason;
       if (box.phase === "running" && box.router !== "restart") box.router = "recovering";
@@ -345,7 +345,7 @@ export class MockBoxes {
     if (box.phase === "stopped") {
       this.take("check_failed");
       if (this.take("stop_unconfirmed")) return this.checkFailed(box);
-      if (box.reason === "check_failed") this.set(box, "stopped");
+      if (box.reason === "check_failed" || box.reason === "exited") this.set(box, "stopped");
       return ok();
     }
     this.set(box, "stopping");

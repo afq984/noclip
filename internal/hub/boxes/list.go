@@ -72,7 +72,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 	}
 	if last != nil {
 		v.Reason, v.Agent = last.Reason, last.Agent
-		return v, nil
+		return r.withExit(ctx, b, v)
 	}
 	switch b.Phase {
 	case "creating":
@@ -90,7 +90,21 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			}
 		}
 	}
-	return v, nil
+	return r.withExit(ctx, b, v)
+}
+
+// withExit says "exited" of a stopped box that nothing else is said of, if its
+// records do.
+func (r records) withExit(ctx context.Context, b box, v hub.Box) (hub.Box, error) {
+	if b.Phase != "stopped" || v.Reason != "" {
+		return v, nil
+	}
+	var cut bool
+	err := r.db.DB.QueryRowContext(ctx, exitRecorded, b.ID).Scan(&cut)
+	if cut {
+		v.Reason = "exited"
+	}
+	return v, err
 }
 
 // SendVersion is the highest version of a device's box messages, 0 with none.
