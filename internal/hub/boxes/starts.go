@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub"
 )
@@ -37,7 +38,8 @@ func (i startIntent) valid() bool {
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
 		return false
 	}
-	if i.Name != "" && (i.Kind != "agent" || i.Operation == "resume") {
+	// Not only the app's API starts agents, so the name is checked here too.
+	if i.Name != "" && (i.Kind != "agent" || i.Operation == "resume" || !agentwire.ValidName(i.Name)) {
 		return false
 	}
 	if i.Kind == "agent" && !addressable(i.Agent) {

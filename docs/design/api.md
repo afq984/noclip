@@ -1038,7 +1038,9 @@ show as unknown, and output the hub hasn't read may be lost.
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
-  - `name`: a label for the new agent. Within its budget, not empty, with no control character, else `bad_request`.
+  - `name`: a label for the new agent. Within its budget, with something visible in it, and with no control,
+    invisible, direction or line-breaking character, else `bad_request`. Zero-width joiners and variation selectors may
+    follow something visible, as emoji and some scripts need them. The app cleans the words it takes from a message.
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.

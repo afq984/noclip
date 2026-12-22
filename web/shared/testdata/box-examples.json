@@ -248,7 +248,9 @@
         { "t": "agent.start", "id": "4", "key": "k1", "box": "b-1", "harness": "claude" },
         { "t": "agent.start", "id": "5", "key": "k1", "box": "b-2", "harness": "claude" },
         { "t": "agent.start", "id": "6", "key": "k1", "box": "b-1", "harness": "claude", "name": "a\nb" },
-        { "t": "agent.start", "id": "7", "key": "k1", "box": "b-1", "harness": "claude", "name": "" }
+        { "t": "agent.start", "id": "7", "key": "k1", "box": "b-1", "harness": "claude", "name": "" },
+        { "t": "agent.start", "id": "8", "key": "k1", "box": "b-1", "harness": "claude", "name": "a\u202eb" },
+        { "t": "agent.start", "id": "9", "key": "k1", "box": "b-1", "harness": "claude", "name": " \u200b " }
       ],
       "replies": [
         { "re": "1", "code": "not_found" },
@@ -257,7 +259,9 @@
         { "re": "4", "code": "box_unavailable", "reason": "stopped" },
         { "re": "5", "code": "box_unavailable", "reason": "incomplete" },
         { "re": "6", "code": "bad_request" },
-        { "re": "7", "code": "bad_request" }
+        { "re": "7", "code": "bad_request" },
+        { "re": "8", "code": "bad_request" },
+        { "re": "9", "code": "bad_request" }
       ]
     },
     {

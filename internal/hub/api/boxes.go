@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -107,7 +108,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("name") && badName(q.Name):
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("name") && !agentwire.ValidName(q.Name):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")
@@ -119,11 +120,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	}
 }
 
-func badName(name string) bool {
-	return name == "" || wireSize(name) > 64 || strings.ContainsFunc(name, unicode.IsControl)
-}
-
-// badFolder, badModel and badName are the forms refused whatever the box's state (api.md §2.9).
+// badFolder, badModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
 	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
