@@ -382,12 +382,24 @@ agent's exit and release go through the records side's Release, and neither clea
   `source_uuid`; the existing reader (`internal/transcript/claude/parse.go`) misses it. Prompts that started together
   after streamed text are one `user` row with the last prompt's UUID and the others in `mergedSendUuids`; the reader
   takes the row but not the extra UUIDs. Review 3 measured a row with 1,799 such aliases.
-- **One read** (`claude.RangeCommand`) prints at most 32 MiB of the file from an offset. The helper opens the file once,
+- **One read** (`claude.RangeCommand`) prints at most 32 MiB and one byte of the file from an offset. The helper opens the file once,
   prints its device, inode and size and the bytes, then reads the bytes again for a checksum. A rename during the read
   can't mix two files; a rewrite in place, a short body or an extra byte is an error; an append is neither. A missing
   file is reported only when every place it could be was looked at: a folder that can't be listed or searched, or a
   folder link that doesn't resolve, is an error unless the file is found. Two folders holding different files for one
   session, or a file that isn't regular, is an error.
+- **The window** (`claude.Window`) is the end of the file as one read found it, whole rows only. A refresh replaces it as a
+  whole. It reads from the last message shown, or from 1 MiB before the end of the last whole row if that is earlier, so
+  what was written in between can't fall out. If that is over 32 MiB, or the file got shorter, it takes the last 1 MiB
+  instead, and the last 32 MiB if those show nothing. The first refresh does the same. A missing file, a failed helper or
+  a file cut short during a refresh is an error, and the old window stands. An emptied file gives an empty window. A
+  window says whether the file ends in an unfinished row, so the caller can look again though nothing else happens.
+- **A window parses at most 131,072 JSON values,** keys included, or about 2 MiB of text if that is reached first. Both are
+  counted from the end, before anything is parsed. A box can write many values in a small file, and each can take over
+  500 bytes of the hub's memory. The parser also takes texts apart, into lines or commands. Letters, digits and base64
+  don't count, so photos are free.
+- **At that limit the window just starts later,** and older pages have the rest. A "too large" notice is shown only when no
+  row is, for a row that is over the limit, or over 32 MiB, by itself.
 - **The turn in progress** comes from live items. Once the file has a turn's rows they replace the live ones, matched
   many to one by row UUID, `source_uuid` or `mergedSendUuids`; a prompt echoed alone and then again in a merged row
   shows once, before the file arrives too. The file is content only: it establishes no sender, delivery or outcome.

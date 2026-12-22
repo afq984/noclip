@@ -15,8 +15,8 @@ import (
 
 // Bounds on one read of a session file.
 const (
-	RangeBound = 32 << 20 // the bytes read
-	RangeFrame = 256      // what the report adds around them
+	RangeBound = RowBound + 1 // the bytes read: the longest row, and the byte before it
+	RangeFrame = 256          // what the report adds around them
 )
 
 // rangeScript prints at most N bytes at OFF of the file SESSION.jsonl in

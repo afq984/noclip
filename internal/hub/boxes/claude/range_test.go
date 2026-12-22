@@ -18,8 +18,8 @@ import (
 const rangeSession = "3d113af2-b9be-48b3-9f19-dd8c0c4c5a13"
 
 func TestRangeCommand(t *testing.T) {
-	cmd, err := RangeCommand("/home/u", rangeSession, 5, 32<<20)
-	if err != nil || !slices.Equal(cmd.Args, []string{"/bin/bash", "-c", rangeScript, "noclip-range", "/home/u", rangeSession, "5", "33554432"}) ||
+	cmd, err := RangeCommand("/home/u", rangeSession, 5, 32<<20+1)
+	if err != nil || !slices.Equal(cmd.Args, []string{"/bin/bash", "-c", rangeScript, "noclip-range", "/home/u", rangeSession, "5", "33554433"}) ||
 		!slices.Equal(cmd.Env, []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LC_ALL=C"}) || cmd.Dir != "/" {
 		t.Errorf("%+v %v", cmd, err)
 	}
@@ -33,7 +33,7 @@ func TestRangeCommand(t *testing.T) {
 		{"home/u", rangeSession, 0, 1}, {"/home/../u", rangeSession, 0, 1}, {"", rangeSession, 0, 1},
 		{"/home/u", "", 0, 1}, {"/home/u", "../" + rangeSession, 0, 1}, {"/home/u", rangeSession + "\n", 0, 1}, {"/home/u", "*", 0, 1},
 		{"/home/u", rangeSession, -1, 1}, {"/home/u", rangeSession, math.MinInt64, 1}, {"/home/u", rangeSession, 0, 0}, {"/home/u", rangeSession, 0, -1},
-		{"/home/u", rangeSession, 0, 32<<20 + 1}, {"/home/u", rangeSession, math.MaxInt64, 1}, {"/home/u", rangeSession, math.MaxInt64 - 9, 10 + 1},
+		{"/home/u", rangeSession, 0, 32<<20 + 2}, {"/home/u", rangeSession, math.MaxInt64, 1}, {"/home/u", rangeSession, math.MaxInt64 - 9, 10 + 1},
 	} {
 		if _, err := RangeCommand(c.home, c.session, c.off, c.n); !errors.Is(err, ErrStart) {
 			t.Errorf("%+v: %v", c, err)
@@ -389,7 +389,7 @@ func TestParseRange(t *testing.T) {
 	if r, err := ParseRange([]byte("noclip-range 1 missing\n"), 0, 10); err != nil || r.ID != "" {
 		t.Errorf("missing: %+v %v", r, err)
 	}
-	for _, c := range [][2]int64{{20, -1}, {20, 0}, {-1, 100}, {20, 32<<20 + 1}, {math.MaxInt64, 100}} {
+	for _, c := range [][2]int64{{20, -1}, {20, 0}, {-1, 100}, {20, 32<<20 + 2}, {math.MaxInt64, 100}} {
 		for _, out := range []string{good, "noclip-range 1 missing\n"} {
 			if r, err := ParseRange([]byte(out), c[0], c[1]); !errors.Is(err, ErrRange) || r.Data != nil {
 				t.Errorf("%.22q for a range no command reads, %v: %+v %v", out, c, r, err)

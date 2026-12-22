@@ -66,9 +66,13 @@ go_test(
         "startup_test.go",
         "stopped_input_test.go",
         "streams_test.go",
+        "transcript_test.go",
         "writer_test.go",
     ],
-    data = ["//cmd/noclip-box"],  # keep
+    data = [
+        "//cmd/noclip-box",  # keep
+        "//internal/transcript:testdata",
+    ],
     embed = [":boxes"],
     env = {"NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)"},  # keep
     shard_count = 4,

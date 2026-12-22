@@ -12,12 +12,15 @@ go_library(
         "receipts.go",
         "registry.go",
         "turns.go",
+        "window.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/claude",
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/box/client",
         "//internal/box/harness",
+        "//internal/transcript",
+        "//internal/transcript/claude",
     ],
 )
 
@@ -34,10 +37,14 @@ go_test(
         "registry_live_test.go",
         "registry_test.go",
         "turns_test.go",
+        "window_test.go",
     ],
     # TestCLIAcceptsLines runs the pinned CLI in bubblewrap, against a local stub.
     data = ["@claude_code_linux_amd64//:claude"] + glob(["testdata/**"]),
     embed = [":claude"],
     env = {"NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)"},
-    deps = ["//internal/box/client"],
+    deps = [
+        "//internal/box/client",
+        "//internal/transcript",
+    ],
 )

@@ -152,14 +152,14 @@ func ParseChannelResult(output string) *ChannelResult {
 			}
 			var row struct {
 				message
-				Messages []message
+				Messages [64]message // No more are used, and a crafted list could be long.
 				Err      *struct{ Code string }
 			}
 			if json.Unmarshal([]byte(line), &row) == nil {
 				if row.Err != nil && channelRefusal.MatchString(row.Err.Code+": ") {
 					result.Refused = row.Err.Code
 				}
-				for _, m := range append([]message{row.message}, row.Messages...) {
+				for _, m := range append([]message{row.message}, row.Messages[:]...) {
 					by := "agent"
 					if m.From == "owner" {
 						by = "owner"

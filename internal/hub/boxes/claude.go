@@ -37,6 +37,20 @@ func scanRegistry(ctx context.Context, r *router) (holderReport, error) {
 	return holderReport{report.Holders, report.Complete}, err
 }
 
+// readWindow returns the window after w of a session's file. Each read is a
+// helper's run.
+func readWindow(ctx context.Context, r *router, session string, w claude.Window) (claude.Window, error) {
+	return w.Next(ctx, func(off, n int64) (claude.Range, error) {
+		out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
+			return claude.RangeCommand(home, session, off, n)
+		})
+		if err != nil {
+			return claude.Range{}, err
+		}
+		return claude.ParseRange(out, off, n)
+	})
+}
+
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
 func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan) (start, error) {
