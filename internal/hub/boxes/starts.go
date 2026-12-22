@@ -23,6 +23,7 @@ type startIntent struct {
 	RequestedSession, TaskRef string
 	Operation                 string
 	Requested                 startChoices
+	Name                      string // the starter's label for a new agent, or empty
 	AcceptIncompleteScan      bool
 	// On Resume the latest attempt may have failed before readiness.
 	ExpectedJob           string
@@ -34,6 +35,9 @@ func (i startIntent) valid() bool {
 		return false
 	}
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
+		return false
+	}
+	if i.Name != "" && (i.Kind != "agent" || i.Operation == "resume") {
 		return false
 	}
 	if i.Kind == "agent" && !addressable(i.Agent) {
@@ -83,7 +87,7 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
 	coalesce(folder,''),coalesce(mode,''),coalesce(model,''),coalesce(starter,''),
 	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
-	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,'') FROM box_starts`
+	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(requested_name,'') FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -91,7 +95,7 @@ func scanStart(row *sql.Row) (start, error) {
 		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process,
 		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
 		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
-		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn)
+		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn, &s.Name)
 	if s.Operation != "create" {
 		s.RequestedSession = s.Session
 	}
@@ -192,14 +196,14 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		if err := changeOne(ctx, c, `INSERT INTO box_starts
 			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref,
 			 operation,requested_folder,requested_mode,requested_model,folder,mode,model,
-			 starter,stock_version,snapshot_policy,accept_incomplete_scan,expected_job,origin_job,origin_turn)
+			 starter,stock_version,snapshot_policy,accept_incomplete_scan,expected_job,origin_job,origin_turn,requested_name)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''),
 			 nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),
-			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''))`,
+			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))`,
 			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef,
 			s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model, s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model,
 			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""},
-			s.ExpectedJob, s.OriginJob, s.OriginTurn); err != nil {
+			s.ExpectedJob, s.OriginJob, s.OriginTurn, s.Name); err != nil {
 			return err
 		}
 		if s.Kind == "agent" {
@@ -251,8 +255,8 @@ func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
 	if spent {
 		return errAgentSpent
 	}
-	return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,session,disposition)
-		SELECT box,agent,job,harness,session,'starting' FROM box_starts
+	return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition)
+		SELECT box,agent,job,harness,coalesce(requested_name,''),session,'starting' FROM box_starts
 		WHERE box=? AND job=? AND operation IS NOT 'resume'`,
 		s.Box, s.Job)
 }

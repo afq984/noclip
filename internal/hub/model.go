@@ -212,7 +212,9 @@ type Agent struct {
 	Process coordapi.AgentProcess `json:"-"`
 	Box     *BoxRef               `json:"box,omitempty"`
 	Driver  *Driver               `json:"driver,omitempty"`
-	Outcome string                `json:"outcome,omitempty"` // "unknown": the turn has no result
+	// StartedBy is the agent in the same box that started this one; empty means the user.
+	StartedBy string `json:"startedBy,omitempty"`
+	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`

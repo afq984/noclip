@@ -340,6 +340,8 @@ export interface Agent extends ChatAgent {
   managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
+  /** The agent in the same box that started this one. */
+  startedBy?: string;
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */
@@ -720,6 +722,8 @@ export type ClientMessage =
       folder?: string;
       mode?: string;
       model?: string;
+      /** What the list calls the agent: the app sends the first words of the message. */
+      name?: string;
     }
   | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }

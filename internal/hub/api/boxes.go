@@ -100,13 +100,14 @@ func (x *connection) powerBox(id, box string, on bool) {
 // startAgent answers agent.start, refusing in the mock's order.
 func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
-		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model")}
+		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"),
+		Name: get[string](req, "name")}
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model):
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("name") && badName(q.Name):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")
@@ -118,7 +119,11 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	}
 }
 
-// badFolder and badModel are the forms refused whatever the box's state (api.md §2.9).
+func badName(name string) bool {
+	return name == "" || wireSize(name) > 64 || strings.ContainsFunc(name, unicode.IsControl)
+}
+
+// badFolder, badModel and badName are the forms refused whatever the box's state (api.md §2.9).
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
 	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||

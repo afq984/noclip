@@ -33,6 +33,15 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** A box agent nobody named goes by its folder, as a terminal agent does (ux.md). */
+const named = (a: Agent) =>
+  a.name
+    ? a
+    : {
+        ...a,
+        name:
+          a.cwd?.split("/").filter(Boolean).pop() ?? a.harnessName ?? a.kind,
+      };
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -474,7 +483,7 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
-        this.agents = m.agents;
+        this.agents = m.agents.map(named);
         this.reconcileInputStatus();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
@@ -499,7 +508,7 @@ export class HubStore extends HubState {
         void this.flush();
         break;
       case "agents.delta": {
-        const upsert = m.upsert ?? [],
+        const upsert = (m.upsert ?? []).map(named),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,

@@ -87,15 +87,16 @@ func TestAgentStart(t *testing.T) {
 		}
 		return string(raw(r))
 	}
-	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default", "name": "Fix the build"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
 		t.Fatal(got)
 	}
-	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Device == "" {
+	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Name != "Fix the build" || q.Device == "" {
 		t.Fatal(q)
 	}
 	for want, forms := range map[string][]map[string]any{
 		"bad_request": {{"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
-			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)}},
+			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)},
+			{"name": ""}, {"name": "a\nb"}, {"name": strings.Repeat("n", 65)}, {"name": 5}},
 		"not_supported": {{"mode": ""}},
 	} {
 		for _, form := range forms {

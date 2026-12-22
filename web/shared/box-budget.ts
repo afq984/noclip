@@ -5,6 +5,7 @@ export const boxLimits = {
   label: 64,
   folder: 256,
   model: 128,
+  name: 64,
   question: 1024,
   questions: 3072,
   /** One agents.snapshot, agents.page or agents.delta. */
