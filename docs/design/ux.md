@@ -660,18 +660,24 @@ the dock, between transcript and composer:
 ```
 
 - The terminal's order and numbers are kept so phone and laptop agree; the TUI default is marked
-  "default" (what Enter would do). A button sends the key its row prints (a digit, or a letter such
+  "Default" (what Enter does in the terminal; in the card Enter only chooses). A button sends the key its row prints (a digit, or a letter such
   as Codex's `(p)`); the hub never invents a digit for a row that prints none *(collie)*.
 - All options look alike: no primary fill, and *No* is never red; red marks harm, not refusal
   *(collie)*.
 - The subject (command, file and diff, or plan) sits above the question in monospace, capped at 30%
   of screen height with "Show all".
 - Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
-  and scrolls within itself; on a short screen only the card gives way, and a card too short to pin
-  its head, an option and its actions scrolls as a whole. While it scrolls, a 1.5 rem fade at each
-  edge with more behind it is the cue (T3 Code's `scrollFade`). If even the key pad and the composer can't
-  fit, the dock itself scrolls, so every control stays reachable.
-  The Esc link appears only when the footer says Esc cancels.
+  and scrolls within itself; on a short screen only the card gives way, down to its actions and a
+  row. While it scrolls, a 1.5 rem fade at each edge with more behind it is the cue (T3 Code's
+  `scrollFade`), with no scroll bar; the fade stays off the chosen row. If even the key pad and the composer can't fit, the dock itself
+  scrolls, so every control stays reachable.
+  **Choosing an answer never brings Send to a place where it wasn't:** the actions are always pinned
+  to the card's bottom edge, Send keeps one size whatever is chosen, and a choice never scrolls the
+  dock. So a second tap meant for an option can't confirm it.
+  After a choice, and when the hint or the reason field appears, the card scrolls just enough that the
+  chosen row (label, warning, reason field) is between the head and the actions. In a card too short
+  for both, the head scrolls with the body; on a screen too short even then, the row shows from its
+  label. The Esc link appears only when the footer says Esc cancels.
 
 The sticky 44 px head row toggles the card to a 44 px amber bar (plus 8 px top gap).
 It shows kind, ellipsized question and waiting age; sending/held/changed/refused show Sending…,
@@ -681,9 +687,13 @@ expanded. A new dialog during an open conversation collapses for a non-empty dra
 composer focus; successors inherit the preceding state, including between updates. A changed hash
 keeps it. Touch focus collapses immediately and blur never reopens. Selection and text survive.
 Expanding locks answers and the Esc action for 600 ms. Typed text is cleared on every new dialog id.
-Arrow keys move and select only from option radios, with wrapping; never from fields or actions.
-Esc inside the card collapses and focuses its head, except in the answer field where it first
-focuses that option. Digits and y/p/n select only while expanded and outside fields.
+All four arrows move and select, only from the radios of one pick-one question, with wrapping and
+past an option that cannot be chosen; never from fields, boxes or actions. Esc from any option or
+button collapses the card and focuses its head; in a text field (the typed answer or the deny reason)
+it first focuses that field's option, and a held Esc takes one step. A number or letter selects only
+where the row prints its keycap (the single question and approvals read from the screen, not exact
+cards), while expanded and outside fields. Focus stays on the option just chosen, also when its row is
+redrawn with a reason field.
 
 ### 6.2 Supported dialogs
 
@@ -729,14 +739,22 @@ multiselect, plan feedback, permission amend notes and Codex free-text fields us
 
 Every option belongs to a single-select radio group. One tap selects; **Send** confirms every
 choice, including permission widening (`approve_always`). Send is disabled until a choice is selected.
-While expanded, an unmodified digit selects and focuses that numbered option inside the card, outside text
-fields. **Enter and Space on an option only choose or toggle it,** on every card, approvals included; a
-second Enter never sends. What sends is activating Send, or a fresh plain Enter in the selected
+While expanded, an unmodified number or letter selects and focuses the option that prints it, outside
+text fields. **Enter and Space on an option only choose or toggle it,** on every card, approvals included; a
+second Enter never sends: on an option already chosen, with Send ready, it shows
+"Press Send to answer" until the next choice, edit or send. The hint is drawn for a mouse pointer,
+in the place of the count of answers; on touch it is only announced. What sends is activating Send, or a fresh plain Enter in the selected
 answer's text field (the typed answer, or a deny reason) on a complete card. Enter on Show screen or
 another control performs that control’s own action. A held key never both chooses and sends: a
 repeating Enter does nothing; a Space release counts only on the control where the press began, in
-the same card; a repeating Space, digit or letter only types, and only in the field where the press
-began. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+the same card; a repeating Space, digit, letter, Backspace or Delete only writes, and only in the field where
+the press began. A pointer acts the same way: a click or tap counts only if it began on the same control,
+then usable, with the same card and answer (option, typed text, reason, picks). A change of the answer
+or the card, the control disabled or moved, or a pointer cancel voids the press, also when it all comes
+back before the release; so does a card that arrives under a resting finger. A click from the keyboard or
+a script has no press and is not checked. An assistive technology's activation may arrive with one
+(Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
+ordinary press does. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed

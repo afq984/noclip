@@ -425,3 +425,153 @@ test("a held Enter in the deny reason sends once, and Shift+Enter still adds a l
   await page.waitForTimeout(200);
   expect(await sent(page)).toEqual([{ option: "deny", reason: "why\nnot" }]);
 });
+
+// Review 4c, note 1: a held Backspace or Delete edits only the field where the press began, since
+// an edit chooses that field's answer.
+for (const key of ["Backspace", "Delete"] as const)
+  for (const from of ["an option", "the composer"] as const)
+    test(`${key} held from ${from} into the answer field leaves it and the choice alone`, async ({
+      page,
+    }) => {
+      const card = await open(page, single);
+      const field = card.getByTestId("ask-text");
+      await field.fill("Keep this");
+      // Delete edits from the caret forward, Backspace from it back.
+      await field.evaluate(
+        (el: HTMLTextAreaElement, at) => el.setSelectionRange(at, at),
+        key === "Delete" ? 2 : 9,
+      );
+      await option(page, "Hugo").click();
+      if (from === "an option") await option(page, "Hugo").focus();
+      else await page.getByTestId("composer-input").focus();
+      await page.keyboard.down(key);
+      await field.focus();
+      await hold(page, key, 1);
+      await page.keyboard.up(key);
+      await expect(field).toHaveValue("Keep this");
+      expect(await chosen(page)).toEqual(only(1, 3));
+      await quiet(page);
+      await sendOnce(page, { option: "2" });
+    });
+
+test("a Backspace held in the field where it was pressed still deletes", async ({
+  page,
+}) => {
+  const card = await open(page, single);
+  const field = card.getByTestId("ask-text");
+  await field.fill("Keep this");
+  await field.press("End");
+  await hold(page, "Backspace");
+  await page.keyboard.up("Backspace");
+  await expect(field).toHaveValue("Keep t");
+});
+
+/** Notes each Space release as it arrives, and whether the card's field still receives it. */
+async function watchReleases(page: Page) {
+  await page.evaluate(() => {
+    const seen = window as unknown as {
+      releases: KeyboardEvent[];
+      reached: number;
+    };
+    seen.releases = [];
+    seen.reached = 0;
+    window.addEventListener(
+      "keyup",
+      (e) => {
+        if (e.key !== " ") return;
+        seen.releases.push(e);
+        e.target!.addEventListener("keyup", () => seen.reached++, {
+          once: true,
+        });
+      },
+      true,
+    );
+  });
+}
+/** For each release so far: was its default cancelled; and how many reached their target. */
+const releases = (page: Page) =>
+  page.evaluate(() => {
+    const seen = window as unknown as {
+      releases: KeyboardEvent[];
+      reached: number;
+    };
+    return {
+      cancelled: seen.releases.map((e) => e.defaultPrevented),
+      reached: seen.reached,
+    };
+  });
+
+// Review 4c, note 3: the release guard itself, not only what the browser would do anyway.
+test("a Space release off the control where it was pressed is cancelled", async ({
+  page,
+}) => {
+  await open(page, approval);
+  await watchReleases(page);
+  await option(page, "Reject").focus();
+  await page.keyboard.down("Space");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.up("Space");
+  await expect(option(page, "Always approve")).toBeFocused();
+  // Pressed and released on one control, it is left alone.
+  await page.keyboard.press("Space");
+  expect(await releases(page)).toMatchObject({ cancelled: [true, false] });
+});
+
+test("a release on a replaced card's Send does nothing", async ({ page }) => {
+  const card = await open(page, approval);
+  await option(page, "Approve once").click();
+  await page.getByTestId("ask-send").focus();
+  await watchReleases(page);
+  await page.keyboard.down("Space");
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({ id: "dlg_next" }, "devbox", "approval"),
+  );
+  await expect(card).toHaveAttribute("data-dialog", "dlg_next");
+  await page.waitForTimeout(700);
+  // The new card has an answer chosen, so its Send is ready when the finger lifts over it.
+  await option(page, "Reject").click();
+  await page.getByTestId("ask-send").focus();
+  await expect(page.getByTestId("ask-send")).toBeEnabled();
+  await page.keyboard.up("Space");
+  expect(await releases(page)).toMatchObject({ cancelled: [true] });
+  await quiet(page);
+  await expect(page.getByTestId("ask-send")).toBeFocused();
+  // A fresh press on it sends.
+  await page.keyboard.press("Space");
+  await expect.poll(() => sent(page)).toEqual([{ option: "3" }]);
+});
+
+// Review 4c, note 2: a composing Space belongs to the input method, both halves.
+test("a composing Space reaches its field, and ends the saved press", async ({
+  page,
+}) => {
+  const card = await open(page, single);
+  const field = card.getByTestId("ask-text");
+  await field.focus();
+  const composing = (type: "keydown" | "keyup", target: typeof field) =>
+    target.evaluate((el, type) => {
+      let reached = false;
+      el.addEventListener(type, () => (reached = true), { once: true });
+      const event = new KeyboardEvent(type, {
+        key: " ",
+        code: "Space",
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      el.dispatchEvent(event);
+      return { reached, cancelled: event.defaultPrevented };
+    }, type);
+  for (const type of ["keydown", "keyup"] as const)
+    expect(await composing(type, field), type).toEqual({
+      reached: true,
+      cancelled: false,
+    });
+  // A composing release also forgets a press: a later release of it is not taken for that press.
+  const hugo = option(page, "Hugo");
+  await hugo.focus();
+  await page.keyboard.down("Space");
+  await composing("keyup", hugo);
+  await page.keyboard.up("Space");
+  await expect(hugo).toHaveAttribute("aria-checked", "false");
+});

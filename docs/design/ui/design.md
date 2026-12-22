@@ -54,8 +54,9 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - **Dock:** the Ask card (Transcript or Screen view) *or* the key pad (Screen view only), then the
   composer card, which is always there. The Ask card collapses to a 44 px bar (see Ask card). When
   the conversation runs short, only the Ask card gives way: the composer keeps its actual height,
-  and with Screen open the footer and one terminal line stay whole. A card too short to pin its
-  head, one option and its actions scrolls as a whole instead. If even the key pad and the composer
+  and with Screen open the footer and one terminal line stay whole. The card's actions are always
+  pinned to its bottom edge; in a card too short to pin its head as well, the head scrolls with the
+  body. If even the key pad and the composer
   can't fit, the dock itself scrolls, so Type, Send and every key stay reachable.
 - **Screen** replaces the transcript; inverse video uses selected background, accent text and weight 600.
   Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest of Screen's own six sizes
@@ -122,7 +123,7 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch.
   - a **radiogroup** of options;
   - the actions.
 - **Options:** T3 Code's question rows, with no box: a 16 px radio (18 px on touch), the label at
-  14 px medium, a description at 11 px muted, "Enter" on the TUI default, and the TUI's own key as
+  14 px medium, a description at 11 px muted, "Default" on the TUI default, and the TUI's own key as
   a keycap at the right edge (1/2/3, or y/p/n). Rows are 32 px with a mouse and 44 px on touch. All
   options look alike, and *No* is never red.
 - **Selection:**
@@ -133,8 +134,8 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch.
   - `deny_feedback` explains its two steps.
 - **Typed answer:** the `needsText` row holds the radio, the keycap and a real field: a 44 px
   bordered box (`--border-strong`, white, radius 6) whose placeholder is the option label, "Type an
-  answer…". The row is 52 px and grows by wrapping to 4 lines, then scrolls. Pointerdown or input selects the row; Tab/focus alone preserves selection; Send becomes **Send answer**, disabled until the field holds text. The answer is
-  one line: Enter sends and pasted line breaks become spaces.
+  answer…". The row is 52 px and grows by wrapping to 4 lines, then scrolls. Typing, pasting or editing in the field, or the row's own radio, selects the row; a click or tap in the field, a selection, a swipe and Tab don't. Send becomes **Send answer**, disabled until the field holds text. The answer is
+  one line, and pasted line breaks become spaces.
 - **Actions:** Screen (named "Show screen"; hidden in Screen view) and Esc (only when the footer
   allows it) on the left, **Send** on the right. Send's right edge never moves.
 - **States** (`states.html`):
@@ -177,13 +178,17 @@ Check the URL and your network.").
 
 | Keys | Where | Effect |
 |---|---|---|
-| 1–9 or y/p/n | Ask card visible, focus not in a field | select that option (does not send) |
-| ↑ / ↓ | radiogroup | move the selection |
+| a printed keycap (1–9, y/p/n) | Ask card visible, focus not in a field | select that option (does not send); exact cards print none |
+| ↑ ← / ↓ → | a pick-one radiogroup | move the selection, past an option that cannot be chosen |
+| Enter | a pick-one option already chosen, with Send enabled | "Press Send to answer", in the count's place; drawn under `pointer: fine`, otherwise only announced |
 | Enter, Space | an option | choose or toggle it; never sends |
 | Enter | Send | send |
 | Enter, Space held | anywhere on the card | a repeating Enter does nothing; a Space release counts only where the press began |
-| Enter | typed-answer field | Send answer (Shift+Enter does nothing: one line) |
-| Esc | Ask card, focus not in the typed field | collapse it; focus goes to its head row (the **Esc button** sends Escape to the agent) |
+| pointer press | any card control | counts only if it began on that control, usable, with the same card and answer, and it has stayed usable and in place |
+| Enter | typed-answer field | send, only when the typed answer is checked, has text and the card is complete; otherwise a line under the field says what is missing (Shift+Enter does nothing: one line) |
+| Enter | deny-reason field | send No with the reason, on a complete card (Shift+Enter: new line) |
+| Esc | Ask card, any option or button | collapse it; focus goes to its head row (the **Esc button** sends Escape to the agent) |
+| Esc | a card's text field | focus that field's option (a second press collapses) |
 | Ctrl/⌘+Enter | composer | Send or Queue |
 | / · Alt+↑/↓ · Alt+N · Ctrl/⌘+. | anywhere | focus composer · previous/next agent · next needing you · Transcript/Screen |
 

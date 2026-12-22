@@ -979,11 +979,15 @@ kbd {
   margin: 0 auto;
 }
 /* The Ask card is collapsible. Its head row is the toggle in both states: 44 px, full width, chevron on the right.
-   Expanded: capped at 55dvh with inner scroll; the head and actions stay pinned unless the card is too
-   short for them and an option, when all of it scrolls. Collapsed: only the head, as a tinted 44 px bar. */
+   Expanded: capped at 55dvh with inner scroll. The actions are always pinned to its bottom edge, so no
+   choice moves Send; the head is pinned too unless the card is too short for it and an option.
+   Collapsed: only the head, as a tinted 44 px bar. */
 .ask {
   max-height: 55dvh;
   overflow: auto;
+  /* No scroll bar: one that came with a longer card would move Send sideways. The fades say that
+     there is more. */
+  scrollbar-width: none;
   padding: 0 var(--space-1) var(--space-1);
 }
 /* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
@@ -1020,6 +1024,11 @@ hub-ask > .ask {
 hub-ask > .ask {
   min-height: calc(var(--target) + var(--space-1));
 }
+/* Open, it keeps room for the pinned actions and a row above them. */
+.dock-inner > hub-ask:has(> .ask[data-collapsed="false"]),
+hub-ask > .ask[data-collapsed="false"] {
+  min-height: calc(2 * var(--target) + var(--space-5));
+}
 .conversation:has(hub-screen) .conversation-body {
   min-height: min-content;
 }
@@ -1028,9 +1037,8 @@ hub-ask > .ask {
   contain: size;
   min-height: calc(16px + 2 * var(--space-3) + 2px);
 }
-/* Too short for the pinned head, one option and the pinned actions: all of it scrolls. */
-.ask[data-tight="true"] .ask-head,
-.ask[data-collapsed="false"][data-tight="true"] .ask-actions {
+/* Too short for the pinned head, an option and the pinned actions: the head scrolls away. */
+.ask[data-tight="true"] .ask-head {
   position: static;
 }
 .ask-head {
@@ -1051,10 +1059,10 @@ hub-ask > .ask {
   line-height: var(--leading-sm);
 }
 /* A card that scrolls fades the edge that has more behind it, as T3 Code's question panel does
-   (ScrollArea scrollFade, 1.5 rem). With the head and actions pinned the fade sits under the head
-   and over the actions, so they stay crisp; when all of the card scrolls it masks the card. */
+   (ScrollArea scrollFade, 1.5 rem). The fade sits under the pinned head and over the actions, so
+   they stay crisp; when the head scrolls too, the card's top is masked instead. */
 .ask[data-tight="false"][data-fade-top="true"] .ask-head::after,
-.ask[data-tight="false"][data-fade-bottom="true"] .ask-actions::before {
+.ask[data-fade-bottom="true"] .ask-actions::before {
   content: "";
   position: absolute;
   left: 0;
@@ -1066,23 +1074,12 @@ hub-ask > .ask {
   top: 100%;
   background: linear-gradient(var(--bg-app), transparent);
 }
-.ask[data-tight="false"][data-fade-bottom="true"] .ask-actions::before {
+.ask[data-fade-bottom="true"] .ask-actions::before {
   bottom: 100%;
   background: linear-gradient(transparent, var(--bg-app));
 }
-.ask[data-tight="true"][data-fade-bottom="true"] {
-  mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
-}
 .ask[data-tight="true"][data-fade-top="true"] {
   mask-image: linear-gradient(transparent, #000 1.5rem);
-}
-.ask[data-tight="true"][data-fade-top="true"][data-fade-bottom="true"] {
-  mask-image: linear-gradient(
-    transparent,
-    #000 1.5rem,
-    #000 calc(100% - 1.5rem),
-    transparent
-  );
 }
 .ask-head .kind {
   flex: none;
@@ -1348,9 +1345,14 @@ hub-ask > .ask {
 }
 .ask-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--space-1);
   margin-top: var(--space-2);
+}
+/* The buttons stand on the bottom line: one that wraps to more lines grows upwards and leaves Send
+   where it is. */
+.ask-actions > span {
+  align-self: center;
 }
 .ask[data-collapsed="false"] .ask-actions {
   position: sticky;
@@ -1361,6 +1363,33 @@ hub-ask > .ask {
   min-height: 61px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-app);
+}
+/* The hint stands where the count of answers does. It is drawn for a mouse, as keycaps are; on
+   touch it is only announced, and the count stays. */
+.ask-hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  margin-right: var(--space-2);
+}
+.ask-hint:empty {
+  position: absolute;
+}
+@media (pointer: fine) {
+  .ask-actions:has(.ask-hint:not(:empty)) .count {
+    display: none;
+  }
+}
+@media not all and (pointer: fine) {
+  .ask-hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 }
 .ask-actions[hidden] {
   display: none;
@@ -1373,7 +1402,37 @@ hub-ask > .ask {
   padding: 0 var(--space-1);
 }
 .ask-actions .btn-primary {
+  flex: none;
   min-width: 120px;
+  padding: 0 var(--space-3);
+}
+/* Where choosing changes Send's words, it is as wide as the longest of them all along. */
+.ask-actions .btn-primary[data-widest] {
+  flex-direction: column;
+  gap: 0;
+}
+.ask-actions .btn-primary[data-widest]::after {
+  content: attr(data-widest);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+/* A narrow phone: Send gives a little, so "Answer at the terminal" keeps its words inside. */
+@media (max-width: 380px) {
+  .ask-actions .btn-primary {
+    min-width: 0;
+    padding: 0 var(--space-2);
+  }
+  .ask .ask-actions .count {
+    margin-right: 0;
+  }
+  .ask .ask-actions .ask-release {
+    padding: 0;
+  }
+  /* An empty spacer still costs a gap. */
+  .ask .ask-actions .spacer {
+    margin-left: calc(-1 * var(--space-1));
+  }
 }
 /* With a mouse the card's buttons are T3 Code's 36 px controls. */
 @media (pointer: fine) {
@@ -3533,7 +3592,12 @@ hub-chat-message {
   color: var(--text-muted);
 }
 
+/* A button that is a row of its option: none of a button's own box, which pushed its radio over
+   the label. */
 .opt-reason-pick {
+  padding: 0;
+  border: 0;
+  background: transparent;
   grid-column: 1 / 5;
   display: grid;
   grid-template-columns: subgrid;

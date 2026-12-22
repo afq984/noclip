@@ -32,6 +32,19 @@ export class HubAsk extends SignalWatcher(LitElement) {
   @state() accessor collapsed = false;
   @state() accessor promptChanged = false;
   private collapseStates = new Map<string, boolean>();
+  /** The last pointer press on the page. `control` is what it began on, while a click may still
+   * act on it. */
+  private press:
+    | {
+        id: number;
+        down: boolean;
+        control: Element | undefined;
+        clicked: boolean;
+        answer: string;
+        x: number;
+        y: number;
+      }
+    | undefined;
   collapse() {
     if (this.dialog) {
       this.collapsed = true;
@@ -61,7 +74,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private inputSha: string | undefined;
   private resize?: ResizeObserver;
   private clips: Element[] = [];
-  /** The card is too short to pin its head and actions around an option. */
+  /** The card is too short to pin its head over an option: the head scrolls with the body. The
+   * actions never leave the card's bottom edge, so no choice moves Send. */
   @state() private accessor tight = false;
   private fit?: ResizeObserver;
   private card: HTMLElement | null = null;
@@ -69,8 +83,13 @@ export class HubAsk extends SignalWatcher(LitElement) {
   /** Why a typed answer's Enter sent nothing, in that field's `.why` line, until the next choice
    * or edit. `question` is the one it belongs to (-1: the single-choice card). */
   @state() accessor prompt: { question: number; text: string } | undefined;
+  /** Enter on an option that is already chosen no longer sends: say what does, until the next
+   * choice, edit or send. */
+  @state() accessor hint = false;
   @state() accessor inertUntil = 0;
   private feedbackRID = "";
+  /** The row last chosen: the pinned head and actions must not cover it. */
+  private chosenRow: (() => Element | null | undefined) | undefined;
   /** The keys down since a press on the card, with where each press began. */
   private held = new Map<
     string,
@@ -95,12 +114,21 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.addEventListener("keydown", this.guardKeydown, true);
     this.addEventListener("keyup", this.guardKeyup, true);
     this.addEventListener("focusout", this.forgetHeld);
+    this.addEventListener("click", this.guardClick, true);
+    window.addEventListener("pointerdown", this.startPress, true);
+    window.addEventListener("pointerup", this.endPress, true);
+    window.addEventListener("pointercancel", this.endPress, true);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     this.removeEventListener("keydown", this.guardKeydown, true);
     this.removeEventListener("keyup", this.guardKeyup, true);
     this.removeEventListener("focusout", this.forgetHeld);
+    this.removeEventListener("click", this.guardClick, true);
+    window.removeEventListener("pointerdown", this.startPress, true);
+    window.removeEventListener("pointerup", this.endPress, true);
+    window.removeEventListener("pointercancel", this.endPress, true);
+    this.press = undefined;
     this.held.clear();
     clearTimeout(this.inertTimer);
     this.resize?.disconnect();
@@ -203,6 +231,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.hash = binding ?? "";
       this.selected = "";
       this.prompt = undefined;
+      this.hint = false;
+      this.chosenRow = undefined;
     }
     const feedback = this.model.sends.find(
       (p) => p.request.rid === this.feedbackRID,
@@ -217,7 +247,85 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (ask) this.wizardStep = !!ask.multi && ask.multi[0] < ask.multi[1];
     this.ready = this.model.ready;
   }
+  /** The card and the answer that a press on Send would confirm. */
+  private answer() {
+    return JSON.stringify([
+      this.dialog,
+      this.inputSha,
+      this.selected,
+      this.text,
+      this.reason,
+      this.choices,
+    ]);
+  }
+  private controlOf(target: EventTarget | null) {
+    const control = (target as Element | null)?.closest?.(
+      "button, label.opt, label.opt-pick",
+    );
+    return control && this.contains(control) ? control : undefined;
+  }
+  private startPress = (event: PointerEvent) => {
+    const control = this.controlOf(event.target);
+    const box = control?.getBoundingClientRect();
+    this.press = {
+      id: event.pointerId,
+      down: true,
+      control,
+      clicked: false,
+      answer: this.answer(),
+      x: box?.x ?? 0,
+      y: box?.y ?? 0,
+    };
+    this.watchPress();
+  };
+  private endPress = (event: PointerEvent) => {
+    if (event.pointerId !== this.press?.id) return;
+    this.press.down = false;
+    if (event.type === "pointercancel") this.press.control = undefined;
+  };
+  /** Voids the press for good once its control has been disabled or has moved, or the card or the
+   * answer has changed, even if it all comes back before the release. */
+  private checkPress() {
+    const press = this.press;
+    if (!press?.control || press.clicked) return;
+    const box = press.control.getBoundingClientRect();
+    if (
+      press.control.matches(":disabled, :has(input:disabled)") ||
+      press.answer !== this.answer() ||
+      Math.abs(box.x - press.x) > 2 ||
+      Math.abs(box.y - press.y) > 2
+    )
+      press.control = undefined;
+  }
+  /** Looks each frame while the pointer is down: a scroll or a resize redraws nothing here. */
+  private watchPress = () => {
+    this.checkPress();
+    if (this.press?.down && this.press.control)
+      requestAnimationFrame(this.watchPress);
+  };
+  /** A pointer acts only by a press that began on the same control, usable, with the same card and
+   * the same answer, and the control still where it was: the pointer's form of the Space rule
+   * (council session 029). A key pressed while a finger or button is down, a card that redraws or
+   * scrolls, or one that arrives under a resting finger, cancels it. Keyboard activation and
+   * scripts (`detail` 0) start with no press and pass. */
+  private guardClick = (event: MouseEvent) => {
+    const control = this.controlOf(event.target);
+    if (!event.detail || !control) return;
+    this.checkPress();
+    const press = this.press;
+    const id = (event as Partial<PointerEvent>).pointerId;
+    if (press?.control === control && (id === undefined || id === press.id)) {
+      // Judged once. A label then focuses its input, which may scroll, and forwards the click to
+      // it; that runs before the timeout, which retires the press.
+      press.clicked = true;
+      setTimeout(() => (press.control = undefined));
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
   protected updated() {
+    this.checkPress();
     this.resize ??= new ResizeObserver(() => this.measure());
     const clips = [...this.querySelectorAll(".xs .clip")];
     if (
@@ -254,14 +362,38 @@ export class HubAsk extends SignalWatcher(LitElement) {
       void this.fetch(ask);
     }
   }
+  /** The part of the card that shows what scrolls: under the head while that is pinned, and over
+   * the actions. */
+  private room(card: HTMLElement) {
+    const view = card.getBoundingClientRect();
+    const head = card.querySelector(".ask-head")?.getBoundingClientRect();
+    const actions = card.querySelector(".ask-actions")?.getBoundingClientRect();
+    return {
+      top:
+        card.dataset.tight === "true" ? view.top : (head?.bottom ?? view.top),
+      bottom: Math.min(view.bottom, actions?.top || view.bottom),
+    };
+  }
   /** Marks the edges of the card that have more behind them, as T3 Code's scroll fade does
-   * (its ScrollArea `scrollFade`): the style fades a band at each marked edge. */
+   * (its ScrollArea `scrollFade`): the style fades a band at each marked edge. The fade gives way
+   * to the chosen row, which would otherwise have to move out of it. */
   private fadeEdges = () => {
     const card = this.card;
     if (!card) return;
-    const room = card.scrollHeight - card.clientHeight;
-    card.dataset.fadeTop = String(room > 1 && card.scrollTop > 1);
-    card.dataset.fadeBottom = String(room > 1 && card.scrollTop < room - 1);
+    const more = card.scrollHeight - card.clientHeight;
+    const row = this.chosenRow?.()?.getBoundingClientRect();
+    const { top, bottom } = this.room(card);
+    const band = 24;
+    card.dataset.fadeTop = String(
+      more > 1 &&
+        card.scrollTop > 1 &&
+        !(row && row.top < top + band && row.bottom > top),
+    );
+    card.dataset.fadeBottom = String(
+      more > 1 &&
+        card.scrollTop < more - 1 &&
+        !(row && row.bottom > bottom - band && row.top < bottom),
+    );
   };
   private fitCard() {
     const card = this.card;
@@ -271,8 +403,46 @@ export class HubAsk extends SignalWatcher(LitElement) {
       card.querySelector<HTMLElement>(".ask-head")?.offsetHeight ?? 0;
     const actions =
       card.querySelector<HTMLElement>(".ask-actions")?.offsetHeight ?? 0;
-    const tight = !this.collapsed && card.clientHeight < head + actions + 44;
+    // What the browser scrolls into view, for focus say, stops above the pinned actions.
+    card.style.scrollPaddingBottom = `${actions}px`;
+    // Too short to pin the head over an option, or over the whole chosen row: the head scrolls.
+    const row = this.chosenRow?.()?.getBoundingClientRect().height ?? 0;
+    const tight =
+      !this.collapsed && card.clientHeight < head + actions + Math.max(44, row);
     if (tight !== this.tight) this.tight = tight;
+  }
+  /** Scrolls the card just enough that the chosen row, its label, warning and reason field
+   * included, is between the head and the actions: an answer is not sent unseen
+   * (docs/decisions.md, Select, then Send). Called after a choice, and when the hint or the reason
+   * field appears. */
+  private reveal(row: () => Element | null | undefined) {
+    this.chosenRow = row;
+    // After the redraw, and after any focus() the same press makes, which scrolls too.
+    void this.updateComplete.then(() =>
+      requestAnimationFrame(() => void this.showChosen()),
+    );
+  }
+  private async showChosen() {
+    this.fitCard();
+    await this.updateComplete;
+    const card = this.card,
+      row = this.chosenRow?.();
+    if (!card || !row || this.collapsed) return;
+    // The card only: scrolling the dock would move Send. And the least that shows the whole row,
+    // so that nothing moves under a finger without need; a row taller than the room shows from its
+    // top, where its label is.
+    const { top, bottom } = this.room(card);
+    const box = row.getBoundingClientRect();
+    if (box.top < top) card.scrollTop -= top - box.top;
+    else if (box.bottom > Math.min(bottom, window.innerHeight))
+      card.scrollTop += Math.min(
+        box.bottom - Math.min(bottom, window.innerHeight),
+        box.top - top,
+      );
+    this.fadeEdges();
+  }
+  private rowOf(option: string) {
+    return this.querySelector(`[data-option="${option}"]`)?.closest(".opt");
   }
   private measure() {
     if (!this.collapsed && !this.expanded) {
@@ -366,6 +536,13 @@ export class HubAsk extends SignalWatcher(LitElement) {
     choices[q] = next;
     this.choices = choices;
     this.prompt = undefined;
+    this.hint = false;
+    this.reveal(() => {
+      const block = this.querySelectorAll(".qblock")[q];
+      return pick === "text"
+        ? block?.querySelector(".opt--text")
+        : block?.querySelectorAll(".options > label.opt")[pick];
+    });
   }
   private questionBlocks(ask: Ask, locked: boolean) {
     return this.questions(ask).map((q, index) => {
@@ -468,6 +645,18 @@ export class HubAsk extends SignalWatcher(LitElement) {
       </div>`;
     });
   }
+  private focusOption(n: string) {
+    this.querySelector<HTMLElement>(`[data-option="${n}"]`)?.focus();
+  }
+  /** Says what sends, when Enter found an option already chosen and Send is ready. */
+  private pointToSend(row: () => Element | null | undefined) {
+    const send = this.querySelector<HTMLButtonElement>(
+      '[data-testid="ask-send"]',
+    );
+    if (!send || send.disabled) return;
+    this.hint = true;
+    this.reveal(row);
+  }
   private say(text: string, question: number) {
     this.prompt = { question, text };
   }
@@ -523,6 +712,15 @@ export class HubAsk extends SignalWatcher(LitElement) {
     return field.value;
   }
   private sendOnEnter(e: KeyboardEvent, ask: Ask) {
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      (e.target as HTMLElement)
+        .closest(".opt")
+        ?.querySelector<HTMLElement>("[data-option]")
+        ?.focus();
+      return;
+    }
     if (e.key === "Enter" && !e.isComposing && !modifiedEnter(e)) {
       e.preventDefault();
       this.submit(ask);
@@ -556,11 +754,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
       Date.now() < this.inertUntil
     )
       return;
+    // A row with a reason is redrawn when chosen or left: focus stays on the chosen option.
+    const focused = document.activeElement?.matches(
+      `[data-option="${option.n}"]`,
+    );
     this.selected = option.n;
     this.prompt = undefined;
+    this.hint = false;
+    this.reveal(() => this.rowOf(option.n));
+    if (focused)
+      void this.updateComplete.then(() => {
+        if (!this.contains(document.activeElement)) this.focusOption(option.n);
+      });
     this.promptChanged = false;
   }
   private submit(ask: Ask) {
+    this.hint = false;
     if (ask.state === "unknown" || ask.state === "sending" || this.releasing)
       return;
     if (ask.tool?.kind === "question") {
@@ -628,11 +837,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.held.set(event.code, { target: event.target, dialog: this.dialog });
       return;
     }
+    // A repeating Escape does nothing: one press, one step.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    // Backspace and Delete write in a field as a letter does, and editing one chooses its answer.
+    const writes =
+      event.key.length === 1 ||
+      event.key === "Backspace" ||
+      event.key === "Delete";
     const types =
-      event.key.length === 1 &&
+      writes &&
       this.began(event) &&
       (event.target as Element).matches("textarea");
-    if (event.key === "Enter" || (event.key.length === 1 && !types)) {
+    if (event.key === "Enter" || (writes && !types)) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -640,7 +860,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   /** Space activates a button, radio or box when released: only the one its press began on, in
    * the same card. */
   private guardKeyup = (event: KeyboardEvent) => {
-    if (event.key === " " && !this.began(event)) {
+    // A composing key's release is the input method's: let it through, and only forget the press.
+    if (!event.isComposing && event.key === " " && !this.began(event)) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -672,7 +893,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
     );
     if (event.key === "Enter" && box) {
       event.preventDefault();
-      box.click();
+      if (box.type === "radio" && box.checked)
+        this.pointToSend(() => box.closest(".opt"));
+      else box.click();
+      return;
+    }
+    // Escape collapses the card from any option or button. A text field handles its own: the
+    // first press goes to the field's option.
+    if (
+      event.key === "Escape" &&
+      !(event.target as HTMLElement).matches("textarea")
+    ) {
+      event.preventDefault();
+      this.collapse();
+      void this.updateComplete.then(() =>
+        this.querySelector<HTMLButtonElement>(".ask-head")?.focus(),
+      );
       return;
     }
     if (
@@ -681,41 +917,44 @@ export class HubAsk extends SignalWatcher(LitElement) {
       )
     )
       return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      this.collapse();
-      void this.updateComplete.then(() =>
-        this.querySelector<HTMLButtonElement>(".ask-head")?.focus(),
-      );
-      return;
-    }
     if (this.collapsed) return;
     const radios = ask.options;
     if (!radios.length) return;
+    // Left and Right choose as Up and Down do, on every pick-one group.
     const arrow =
-      event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+      event.key === "ArrowDown" || event.key === "ArrowRight"
+        ? 1
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? -1
+          : 0;
     const radio = (event.target as HTMLElement).closest<HTMLElement>(
       '[role="radio"]',
     );
     if (arrow && !radio) return;
+    // Arrows skip an option that cannot be chosen.
+    const usable = radios.filter(
+      (o) => !(o.needsText && (!this.supportsText(ask) || o.clipped)),
+    );
+    // A number or letter counts only where the row prints its keycap: not on an exact card.
     const option = arrow
-      ? radios[
-          (radios.findIndex((o) => o.n === radio?.dataset.option) +
+      ? usable[
+          (usable.findIndex((o) => o.n === radio?.dataset.option) +
             arrow +
-            radios.length) %
-            radios.length
+            usable.length) %
+            usable.length
         ]
-      : radios.find((o) => o.n === event.key || o.key === event.key);
+      : ask.source === "hook"
+        ? undefined
+        : radios.find((o) => (o.key || o.n) === event.key);
     if (option) {
       event.preventDefault();
       this.choose(ask, option);
-      if (this.selected === option.n) {
-        const target =
-          option.needsText && !arrow
-            ? this.querySelector<HTMLElement>("[data-testid=ask-text]")
-            : this.querySelector<HTMLElement>(`[data-option="${option.n}"]`);
-        target?.focus();
-      }
+      if (this.selected === option.n)
+        void this.updateComplete.then(() => {
+          if (option.needsText && !arrow)
+            this.querySelector<HTMLElement>("[data-testid=ask-text]")?.focus();
+          else this.focusOption(option.n);
+        });
     } else if (
       event.key === "Enter" &&
       (event.target as HTMLElement).closest(
@@ -728,8 +967,12 @@ export class HubAsk extends SignalWatcher(LitElement) {
       );
       // Enter on an option only chooses it; on Send it activates Send.
       if (focused) {
-        const row = ask.options.find((o) => o.n === focused.dataset.option);
-        if (row) this.choose(ask, row);
+        if (focused.dataset.option === this.selected)
+          this.pointToSend(() => this.rowOf(this.selected));
+        else {
+          const row = ask.options.find((o) => o.n === focused.dataset.option);
+          if (row) this.choose(ask, row);
+        }
       } else this.submit(ask);
     }
   }
@@ -951,6 +1194,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                                   .value=${this.reason}
                                   ?disabled=${locked}
                                   @input=${(e: Event) => {
+                                    this.hint = false;
                                     this.reason = (
                                       e.target as HTMLTextAreaElement
                                     ).value;
@@ -1028,7 +1272,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                                   @click=${() => this.choose(ask, o)}
                                 >
                                   ${pick}<span class="label">${o.label}</span
-                                  >${o.def ? html`<span class="tag">Enter</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: ${harness} stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells ${harness} what to do instead</span>` : nothing}
+                                  >${o.def ? html`<span class="tag">Default</span>` : html`<span></span>`}${why ? html`<span class="why">${why}</span>` : nothing}${this.selected === o.n && o.role === "approve_always" ? html`<span class="why why--widen">Widens permissions: ${harness} stops asking for this command</span>` : nothing}${this.selected === o.n && o.role === "deny_feedback" ? html`<span class="why">Sends No, then your next message tells ${harness} what to do instead</span>` : nothing}
                                 </button>`;
                           })}
                         </div>`
@@ -1065,8 +1309,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 }
                 <span class="spacer"></span>
                 ${ask.hold && !unknown && state !== "sending" && state !== "held" ? html`<button class="btn btn-quiet ask-release" data-testid="ask-release" ?disabled=${!m.online || locked} @click=${() => void this.release(ask)}>Answer at the terminal</button>` : nothing}
+                <span class="ask-hint" role="status"
+                  >${this.hint ? "Press Send to answer" : ""}</span
+                >
                 ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
-                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" data-widest=${!exactQuestions && !m.push.checking && state !== "sending" && ask.options.some((o) => o.needsText) ? "Send answer" : nothing} ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}

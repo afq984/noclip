@@ -1097,7 +1097,7 @@ test("a question card that fits shows no fade", async ({ page }) => {
   await expect(card).toHaveAttribute("data-fade-bottom", "false");
 });
 
-// A card that scrolls as a whole (too short to pin its head and actions) masks its edges instead.
+// A card too short to pin its head masks its top edge; the fade over the pinned actions stays.
 test("a short question card masks its edges as it scrolls: start, middle, end", async ({
   newPage,
 }) => {
@@ -1109,31 +1109,34 @@ test("a short question card masks its edges as it scrolls: start, middle, end", 
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-tight", "true");
-  const mask = () =>
+  // The top edge's mask, and the fade over the actions.
+  const edges = () =>
     card.evaluate((el) => {
       const style = getComputedStyle(el);
-      return style.maskImage || style.webkitMaskImage || "none";
+      const below = getComputedStyle(
+        el.querySelector(".ask-actions")!,
+        "::before",
+      ).backgroundImage;
+      return [
+        (style.maskImage || style.webkitMaskImage || "none") !== "none",
+        below !== "none",
+      ];
     });
   const scrollTo = (at: "start" | "middle" | "end") =>
     card.evaluate((el, at) => {
       const room = el.scrollHeight - el.clientHeight;
       el.scrollTop = at === "start" ? 0 : at === "end" ? room : room / 2;
     }, at);
-  await scrollTo("start");
-  await expect(card).toHaveAttribute("data-fade-top", "false");
-  await expect(card).toHaveAttribute("data-fade-bottom", "true");
-  const start = await mask();
-  await scrollTo("middle");
-  await expect(card).toHaveAttribute("data-fade-top", "true");
-  await expect(card).toHaveAttribute("data-fade-bottom", "true");
-  const middle = await mask();
-  await scrollTo("end");
-  await expect(card).toHaveAttribute("data-fade-top", "true");
-  await expect(card).toHaveAttribute("data-fade-bottom", "false");
-  const end = await mask();
-  for (const image of [start, middle, end])
-    expect(image).toContain("linear-gradient");
-  expect(new Set([start, middle, end]).size).toBe(3);
+  for (const [at, top, bottom] of [
+    ["start", false, true],
+    ["middle", true, true],
+    ["end", true, false],
+  ] as const) {
+    await scrollTo(at);
+    await expect(card).toHaveAttribute("data-fade-top", String(top));
+    await expect(card).toHaveAttribute("data-fade-bottom", String(bottom));
+    expect(await edges(), at).toEqual([top, bottom]);
+  }
 });
 
 // The compact one-line row keeps its state word for assistive technology, online and offline.
