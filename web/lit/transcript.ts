@@ -741,7 +741,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         },
       )}
       ${all ? this.renderWorking() : nothing}
-      ${unlisted.length ? html`<div class="chat-pending" data-testid="chat-pending">${unlisted.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${
+        unlisted.length
+          ? html`<div class="chat-pending" data-testid="chat-pending">
+              ${repeat(
+                unlisted,
+                (row) => row.msg,
+                (row) => chatBlock(row.msg, "", m, true),
+              )}
+            </div>`
+          : nothing
+      }
       ${m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m))}
       ${all ? inputNotice(m, "stop") : nothing}
     </div>`;
@@ -834,14 +844,28 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             `
           : blocks(chatTimeline(events, slots, rows), m, slots)
       }
-      ${m.sends
-        .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
-        .filter((p) => !echoCovered(p, page))
-        .map((p) => pendingView(p, m))}
+      ${repeat(
+        m.sends
+          .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
+          .filter((p) => !echoCovered(p, page)),
+        // Keyed: a row keeps its own Cancel, so the next one up is a different button.
+        (p) => p.request.rid,
+        (p) => pendingView(p, m),
+      )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
-      ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${
+        pending.length
+          ? html`<div class="chat-pending" data-testid="chat-pending">
+              ${repeat(
+                pending,
+                (row) => row.msg,
+                (row) => chatBlock(row.msg, "", m, true),
+              )}
+            </div>`
+          : nothing
+      }
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${inputNotice(m, "stop")}
     </div>`;

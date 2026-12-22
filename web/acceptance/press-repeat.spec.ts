@@ -142,3 +142,42 @@ for (const target of ["stop", "composer-send"])
     await page.waitForTimeout(150);
     expect(await sends(page)).toEqual([]);
   });
+
+for (const [kind, path] of [
+  ["messages", "/a/devbox/worker?mock=1"],
+  ["chat messages", "/a/local/builder?mock=1&scenario=chat"],
+  [
+    "chat messages with no transcript",
+    "/a/local/builder?mock=1&scenario=chat-no-transcript",
+  ],
+] as const)
+  test(`a double tap on Cancel cancels one of two held ${kind}`, async ({
+    newPage,
+  }) => {
+    const page = await open(newPage, path);
+    // Tall enough that the transcript is shorter than the screen: a row that goes brings the
+    // next one up under the finger.
+    await page.setViewportSize({ width: size.width, height: 2400 });
+    const cancel = page
+      .getByTestId("transcript")
+      .getByRole("button", { name: "Cancel", exact: true });
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(() => window.__mockHub!.online(false));
+    // The chat has a message of its own waiting already; the two held ones come after it.
+    const before = await cancel.count();
+    for (const text of ["first held", "second held"]) {
+      await page.getByTestId("composer-input").fill(text);
+      await page.getByTestId("composer-send").click();
+    }
+    await expect(cancel).toHaveCount(before + 2);
+    const box = (await cancel.nth(before).boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await tapAt(page, 0, at);
+    await expect(cancel).toHaveCount(before + 1);
+    // The other row's button is where the first one's was.
+    const next = (await cancel.nth(before).boundingBox())!;
+    expect(Math.abs(next.y - box.y)).toBeLessThan(box.height / 2);
+    await tapAt(page, 200, at);
+    await page.waitForTimeout(150);
+    await expect(cancel).toHaveCount(before + 1);
+  });
