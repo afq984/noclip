@@ -38,7 +38,7 @@ func notice(off int64, code string) Row {
 type Window struct {
 	Rows       []Row
 	Unfinished bool
-	cut        bool  // the file goes on before Rows
+	cut        bool  // the file may go on before Rows
 	read       bool  // even if there was no file
 	end        int64 // after the last whole row
 	last       int64 // its last message, or end
@@ -87,7 +87,7 @@ func (w Window) Next(ctx context.Context, read func(off, n int64) (Range, error)
 			return next, nil
 		}
 		if try == 0 && w.last == w.end { // w looked further back, and found no message.
-			next.Rows, next.cut = w.Rows, w.cut
+			next.Rows, next.cut = w.Rows, len(w.Rows) == 0 || w.Rows[0].Off > 0
 			return next, nil
 		}
 		try, start = 2, max(0, size-RowBound)

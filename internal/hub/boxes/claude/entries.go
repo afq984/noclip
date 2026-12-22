@@ -132,7 +132,8 @@ func (v *View) number() {
 			next[i], stays[e], last = e, true, e.id
 		}
 	}
-	moved := rows && !met // Then nobody knows what was between.
+	// Then no reader knows what was between, or what comes before all it has.
+	moved := rows && !met || len(next) > 0 && next[0] == nil && (len(stays) > 0 || v.window.cut)
 	first := int64(math.MaxInt64)
 	if len(v.window.Rows) > 0 {
 		first = v.window.Rows[0].Off

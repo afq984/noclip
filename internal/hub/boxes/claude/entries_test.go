@@ -28,6 +28,14 @@ func (r *reader) ask(t *testing.T, what string, v *View) conv.Update {
 		r.have, r.wholes = map[transcript.EventID]transcript.Event{}, r.wholes+1
 	} else if u.Gen != r.gen {
 		t.Fatalf("%s: a new gen without all of it", what)
+	} else if len(u.Entries) > 0 {
+		first := int64(idEnd)
+		for id := range r.have {
+			first = min(first, id.Off)
+		}
+		if u.Entries[0].ID < first && (len(r.have) > 0 || !u.FromStart) {
+			t.Fatalf("%s: a reader from %d on isn't told that more comes before", what, first)
+		}
 	}
 	r.gen, r.count = u.Gen, count
 	for _, e := range u.Entries {
@@ -196,6 +204,11 @@ func TestEntriesKeepIDs(t *testing.T) {
 		{"a prompt joined to one that wasn't live", "", []string{prompt}, nil, userRow(uuid(2), `,"mergedSendUuids":`+quoted([]string{uuid(1)}), piece{text: "hi"}, piece{text: "ho"}), true, false, nil},
 		{"a row with less than was live", "", []string{strings.Replace(whole(3, "m", "", "abc"), `}]`, `},{"type":"text","text":"d"}]`, 1)}, nil, whole(3, "m", "", "abc"), true, false, nil},
 		{"the file grows", prompt, nil, nil, prompt + other, false, false, []string{"user:hi"}},
+		{"first read with messages live", "unread", []string{prompt}, nil, other + prompt, true, false, []string{"user:hi"}},
+		{"first read, with the live one's row", "unread", []string{prompt}, nil, prompt + other, false, false, []string{"user:hi"}},
+		{"first read of a long file", "unread", nil, nil, old + dense("c", valueBound-100), true, false, nil},
+		{"a long file where there was none", "", nil, nil, old + dense("c", valueBound-100), true, false, nil},
+		{"a short file where there was none", "", nil, nil, prompt + other, false, false, nil},
 		{"the file grows by more than a window", prompt, nil, nil, prompt + dense("b", valueBound-100) + dense("c", valueBound-100), true, false, nil},
 		{"another row in the same place", prompt + other, nil, nil, strings.Replace(prompt, "hi", "oh", 1) + other, true, true, nil},
 		{"the file is cut", prompt + other, nil, nil, prompt, true, true, nil},
@@ -204,7 +217,9 @@ func TestEntriesKeepIDs(t *testing.T) {
 	} {
 		f := newFeed()
 		f.readers = follow(t, f.View)
-		f.refresh(t, test.file)
+		if test.file != "unread" {
+			f.refresh(t, test.file)
+		}
 		f.send(test.live...)
 		before, r := ids(f.View), reader{}
 		gen := r.ask(t, test.name, f.View).Gen

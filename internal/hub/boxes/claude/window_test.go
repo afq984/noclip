@@ -82,7 +82,8 @@ func text(n int) string {
 	return strings.Replace(row, " ", strings.Repeat(" ", max(1, n)), 1)
 }
 
-// wantCut checks whether the window knows of messages before its first.
+// wantCut checks whether the window knows of messages before its first. One that
+// shows nothing may take it that there are some.
 func wantCut(t *testing.T, w Window, data string) {
 	t.Helper()
 	at := int64(strings.LastIndexByte(data, '\n') + 1)
@@ -94,7 +95,7 @@ func wantCut(t *testing.T, w Window, data string) {
 		v, err := transcript.Decode([]byte(row))
 		more = more || err == nil && v.Get("type").String() == "user"
 	}
-	if more && !w.cut || at == 0 && w.cut {
+	if more && !w.cut || at == 0 && w.cut && len(w.Rows) > 0 {
 		t.Fatalf("from %d on, messages before it %t, and the window says %t", at, more, w.cut)
 	}
 }
@@ -208,14 +209,24 @@ func TestWindowSizes(t *testing.T) {
 	}
 }
 
-// Nothing comes before a window that shows nothing of the whole file, also once
-// more of that is added and only the end is read.
-func TestWindowOfNothing(t *testing.T) {
-	s := &rowFile{data: silent(2 * mib)}
-	w := s.next(t, Window{}, false)
-	s.data += silent(0)
-	if w = s.next(t, w, false); w.cut {
-		t.Fatal("messages before a window that found none")
+// A window that keeps what it had, as the file's end shows nothing, starts the
+// file only if it's sure to: the file may have been cut and grown back.
+func TestWindowKept(t *testing.T) {
+	for _, test := range []struct {
+		first string
+		want  []string
+		cut   bool
+	}{
+		{dense("a", valueBound+1), []string{"row-too-large"}, false},
+		{silent(0) + dense("a", valueBound+1), []string{"row-too-large"}, true},
+		{silent(0), nil, true},
+	} {
+		s := &rowFile{data: test.first + silent(2*mib)}
+		w := s.next(t, Window{}, false, test.want...)
+		s.data += silent(0)
+		if w = s.next(t, w, false, test.want...); w.cut != test.cut {
+			t.Errorf("%q: messages before it %t", test.want, w.cut)
+		}
 	}
 }
 
