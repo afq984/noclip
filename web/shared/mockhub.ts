@@ -1011,7 +1011,14 @@ export class MockHub {
       return;
     }
     const boxReply = this.boxes.handle(c.device, q);
-    if (boxReply) { this.emit(c, { ...boxReply, re }); return; }
+    if (boxReply) {
+      this.emit(c, { ...boxReply, re });
+      // A start's first message is saved with it, and then goes as any other.
+      if (q.t === "agent.start" && q.message && boxReply.t === "ok")
+        this.accept(c, { t: "send", id: "", rid: q.message.rid, m: boxMachine(q.box), term: boxReply.agent!, kind: "text",
+          aim: { run: boxReply.run! }, payload: { text: q.message.text }, clientAt: this.clock, heldMs: 0 } as unknown as Send);
+      return;
+    }
     // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
@@ -1690,7 +1697,8 @@ export class MockHub {
     const refusal = this.boxes.refusal(a, q);
     if (refusal) {
       // A held prompt stays held while its box recovers.
-      if (!releasing || refusal !== "box_unavailable") this.finish(r, "refused", refusal);
+      if (!releasing || refusal !== "box_unavailable")
+        this.finish(r, "refused", this.boxes.unwritten(a, q) ? "not_written" : refusal);
       return;
     }
     // Room left in the type: images aren't taken in the first trial.

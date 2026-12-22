@@ -238,6 +238,8 @@ export interface Box {
    */
   box: string;
   label: string;
+  /** The one entry that isn't a box: the host, its `box` "host". Absent on boxes. */
+  kind?: "host";
   /** The harness kinds chosen for the box. */
   harnesses: string[];
   /** The lifecycle phase the hub records for the box. */
@@ -318,6 +320,11 @@ export interface Driver {
   /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
   reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
     | "output_unusable" | "exit_unknown";
+  /**
+   * A failed start's own words: the harness's last lines, plain text, at most
+   * 512 B. The harness wrote them, so they're shown as text and decide nothing.
+   */
+  error?: string;
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /**
@@ -342,6 +349,14 @@ export interface Agent extends ChatAgent {
   managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
+  /** The agent in the same box that started this one. */
+  startedBy?: string;
+  /**
+   * How many subagents and other background work still run after or beside the
+   * main turn. The agent takes a message at once, so its status stays `idle`;
+   * it has finished only when its turn has ended and this is 0.
+   */
+  background?: number;
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */
@@ -722,6 +737,13 @@ export type ClientMessage =
       folder?: string;
       mode?: string;
       model?: string;
+      /** What the list calls the agent: the app sends the first words of the message. */
+      name?: string;
+      /**
+       * The agent's first message, saved in the same step as the start and then
+       * sent as a box.send is. With the same key, another text is rid_conflict.
+       */
+      message?: { rid: string; text: string };
     }
   | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }
@@ -865,7 +887,23 @@ export type HubMessage =
       code: ErrorCode;
       msg: string;
       /** `file`: the home-relative login file a creation failed on, when the hub knows it. */
-      detail?: { code?: string; reason?: string; box?: string; file?: string };
+      detail?: {
+        code?: string;
+        reason?: string;
+        box?: string;
+        file?: string;
+        /** With reason "folder": what is wrong with it. */
+        why?: "missing" | "not_folder" | "no_access" | "box_home";
+        /** The folder as the hub resolved it, the home as `~`. */
+        folder?: string;
+        /** What was typed, when a link led elsewhere. */
+        from?: string;
+        /**
+         * With box_home, the same folder as `box` sees it. Absent for a box's
+         * journal folder, which no box can use.
+         */
+        boxFolder?: string;
+      };
       retry?: boolean;
     }
   /** `box`, `agent` and `noLogin` answer box.create and agent.start. */
