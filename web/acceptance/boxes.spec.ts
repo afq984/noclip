@@ -1593,3 +1593,131 @@ test("an agent with no times shows no duration", async ({ page }) => {
     "Working · Waiting for output",
   );
 });
+
+// app-boxes-buttons-ux.md §2: New box.
+const newBox = (page: Page) => page.getByRole("button", { name: "+ New box" });
+/** Opens the sheet and waits until it takes presses. */
+async function sheet(page: Page) {
+  await newBox(page).click();
+  const dialog = page.getByRole("dialog", { name: "New box" });
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(650);
+  return dialog;
+}
+
+test("New box makes a box, closes its sheet and starts the box", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  const groups = page.getByTestId("box-group");
+  const dialog = await sheet(page);
+  await expect(groups).toHaveCount(0);
+  await expect(dialog).toContainText(
+    "A box is a separate place on the hub's computer where agents work.",
+  );
+  await expect(dialog).toContainText(
+    "Your logins for these are copied in. A box can't be deleted yet.",
+  );
+  // Ticked: the harnesses whose agents the hub can start.
+  await expect(dialog.getByLabel("Claude Code")).toBeChecked();
+  await expect(dialog.getByLabel("Codex")).not.toBeChecked();
+  const create = dialog.getByRole("button", { name: "Create box" });
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel("Name").fill("x".repeat(65));
+  await expect(dialog).toContainText("That name is too long.");
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel("Name").fill("api");
+  await dialog.getByLabel("Claude Code").uncheck();
+  await expect(create).toBeDisabled();
+  await dialog.getByLabel("Claude Code").check();
+  await create.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(groups).toHaveCount(1);
+  await expect(groups.locator(".box-notice")).toHaveText("No agents.");
+  await expect(groups.locator(".note--box")).toHaveText("");
+  // The row follows the last box.
+  await expect(page.locator(".machine-groups > :nth-child(2)")).toContainText(
+    "+ New box",
+  );
+  await expect(await sheet(page)).not.toContainText("A box is a separate");
+});
+
+test("a Create whose answer is lost is asked again, and makes one box", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  const dialog = await sheet(page);
+  await dialog.getByLabel("Name").fill("api");
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await dialog.getByRole("button", { name: "Create box" }).click();
+  // Locked: its choices go with the key that's asked again.
+  await expect(
+    dialog.getByRole("button", { name: "Creating…" }),
+  ).toBeDisabled();
+  await expect(dialog.getByLabel("Name")).toBeDisabled();
+  await expect(newBox(page)).toContainText("Creating…");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(dialog).toContainText("Needs a live connection");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(dialog.getByRole("button", { name: "Creating…" })).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("box-group")).toHaveCount(1);
+  await expect(newBox(page)).not.toContainText("Creating…");
+});
+
+test("a Create left unanswered by a reload is sent again, and its box not started", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  const dialog = await sheet(page);
+  await dialog.getByLabel("Name").fill("api");
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await dialog.getByRole("button", { name: "Create box" }).click();
+  await expect(newBox(page)).toContainText("Creating…");
+  // The mock hub starts over with the page; the app's saved Create stays.
+  await page.reload();
+  const group = page.getByTestId("box-group");
+  await expect(group).toHaveCount(1);
+  await expect(group.locator(".note--box")).toHaveText("Stopped");
+  await expect(
+    group.getByRole("button", { name: "Start", exact: true }),
+  ).toBeVisible();
+  await expect(newBox(page)).not.toContainText("Creating…");
+});
+
+test("a Create the hub can't set up keeps what was typed, and a login it lacks is said", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  const dialog = await sheet(page);
+  await dialog.getByLabel("Name").fill("api");
+  await page.evaluate(() => window.__mockHub!.failNextBox("setup"));
+  const create = dialog.getByRole("button", { name: "Create box" });
+  await create.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn't start. The hub's log says why.",
+  );
+  await expect(dialog.getByLabel("Name")).toHaveValue("api");
+  await expect(page.getByTestId("box-group")).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.failNextBox("no_login"));
+  // data-once: a press right after the last counts as the same one.
+  await page.waitForTimeout(650);
+  await create.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("box-group")).toContainText(
+    "No Claude Code login to copy.",
+  );
+});
+
+test("with boxes off the row says why, and an older hub has no row", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-off");
+  const dialog = await sheet(page);
+  await expect(dialog).toContainText("Boxes are off: The hub listens on TCP.");
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  await page.goto("/?mock=1&scenario=box-old-hub");
+  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  await expect(newBox(page)).toHaveCount(0);
+});

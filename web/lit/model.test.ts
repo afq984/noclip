@@ -1706,3 +1706,98 @@ test("a Stop says what would end, of the agents that still run", () => {
   ] as const)
     assert.equal(stopWarning(box, [...agents]), says);
 });
+
+/** A model on the list, with what it sends and a store that outlives it. */
+async function creator(
+  t: { after: (fn: () => void) => void },
+  hub: MockHub,
+  storage = new Map<string, unknown>(),
+) {
+  const model = new HubStore();
+  model.route = "/";
+  // Assigned whole: a stub for `set` need not say what the store's own returns.
+  Object.assign(model.storage, {
+    set: async (key: string, data: unknown) => {
+      storage.set(key, structuredClone(data));
+      return true;
+    },
+  });
+  model.storage.get = async <T>(key: string) => storage.get(key) as T;
+  const sent: { t: string; key?: string }[] = [];
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  transport.send = (m) => {
+    sent.push(m);
+    send(m);
+  };
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  const boxSent = () => sent.filter((m) => m.t.startsWith("box."));
+  return { model, storage, boxSent };
+}
+
+test("a Create is saved until its answer, and a later run sends it with the same key", async (t) => {
+  const hub = new MockHub(fixtures);
+  const first = await creator(t, hub);
+  hub.holdBoxRequests(true);
+  first.model.boxCreate.type(" api ");
+  await first.model.boxCreate.press(first.model);
+  await first.model.boxCreate.press(first.model);
+  const [asked] = first.boxSent();
+  assert.equal(first.boxSent().length, 1);
+  assert.deepEqual(first.storage.get("boxCreate"), {
+    key: asked!.key,
+    label: "api",
+    harnesses: ["claude"],
+  });
+  first.model.dispose();
+
+  const second = await creator(t, hub, first.storage);
+  assert.deepEqual(
+    second.boxSent().map((m) => [m.t, m.key]),
+    [["box.create", asked!.key]],
+  );
+  hub.holdBoxRequests(false);
+  await settle();
+  assert.equal(hub.boxes.boxes.length, 1);
+  assert.equal(second.storage.get("boxCreate"), undefined);
+  // Nobody pressed Create in this run: the box is not started for them.
+  assert.equal(second.boxSent().length, 1);
+});
+
+test("a saved Create that fails in a later run keeps its name and ticks", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.failNext("setup");
+  const saved = { key: "k1", label: "api", harnesses: ["codex"] };
+  const { model } = await creator(t, hub, new Map([["boxCreate", saved]]));
+  await settle();
+  assert.equal(model.boxCreate.waiting, undefined);
+  assert.match(model.boxCreate.failure, /^Couldn't start/);
+  assert.equal(model.boxCreate.label, "api");
+  assert.deepEqual(model.boxCreate.picked(model), ["codex"]);
+});
+
+test("a box is started once after its Create, and a hub that starts no agents ticks nothing", async (t) => {
+  const hub = new MockHub(fixtures);
+  const { model, boxSent } = await creator(t, hub);
+  model.boxCreate.type("api");
+  await model.boxCreate.press(model);
+  await settle();
+  assert.deepEqual(
+    boxSent().map((m) => m.t),
+    ["box.create", "box.start"],
+  );
+  assert.equal(hub.boxes.boxes[0]!.phase, "running");
+
+  const none = new MockHub(fixtures);
+  none.boxes.harnesses = none.boxes.harnesses!.map((h) => ({
+    ...h,
+    agents: false,
+  }));
+  const other = await creator(t, none);
+  assert.deepEqual(other.model.boxCreate.picked(other.model), []);
+  other.model.boxCreate.type("api");
+  await other.model.boxCreate.press(other.model);
+  assert.deepEqual(other.boxSent(), []);
+});

@@ -20,6 +20,7 @@ import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
+import "./new-box.ts";
 import {
   bySince,
   stateWord,
@@ -56,6 +57,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
+  @state() accessor newBox = false;
   @state() accessor holdBusy = false;
   @state() accessor holdFailed = "";
   @state() private accessor managerPending: string | undefined;
@@ -98,6 +100,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.addEventListener("paste", this.paste);
     this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
+    this.addEventListener("box-new", this.openNewBox);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -112,6 +115,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.removeEventListener("paste", this.paste);
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
+    this.removeEventListener("box-new", this.openNewBox);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (
@@ -205,6 +209,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
+    this.newBox = false;
     this.hub.navigate(path);
   }
   private shownRoute = "";
@@ -304,6 +309,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.dragFiles = false;
     if (!this.hub.agent?.box) this.hub.chat.add([...event.dataTransfer.files]);
   }
+  private openNewBox = () => {
+    this.newBox = true;
+  };
   private openBoxSheet = (event: Event) => {
     this.boxSheet = (event as CustomEvent<string>).detail;
   };
@@ -1191,7 +1199,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.sheets()}<hub-chat-viewer
+      ${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer

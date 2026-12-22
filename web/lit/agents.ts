@@ -46,6 +46,26 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private listBusyUntil = 0;
   private displayedNeeds: Agent[] = [];
   private listTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The one place that mentions boxes to someone who has none. */
+  private newBox() {
+    const m = this.model;
+    // Not before the list is there to end with it.
+    if (!m.boxSupport || !(m.ready || m.agents.length || m.boxes.length))
+      return nothing;
+    const { waiting, failure } = m.boxCreate;
+    return html`<div class="machine-group new-box">
+      <button
+        class="group-h"
+        @click=${() => this.dispatchEvent(new CustomEvent("box-new", { bubbles: true }))}
+      >
+        <span>+ New box</span
+        ><span class="note"
+          >${waiting && !m.boxSupport.off ? "Creating…" : ""}</span
+        >
+      </button>
+      ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+    </div>`;
+  }
   protected createRenderRoot() {
     return this;
   }
@@ -207,6 +227,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
         </section>
         <div class="machine-groups">
           ${m.boxes.map((box) => {
+            const logins = m.boxCreate.noLogin(box.box).map((file) => {
+              // The harness whose login it is, by the file's folder.
+              const harness = m.boxSupport?.harnesses.find((h) =>
+                file.startsWith(`.${h.kind}/`),
+              );
+              return harness?.name ?? file;
+            });
             const inBox = rows.filter((a) => a.box?.box === box.box);
             const off = !!m.boxSupport?.off;
             const pending = m.online ? m.boxAsks.pending(box) : undefined;
@@ -266,6 +293,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+                ${logins.length ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
                 ${
                   pending === "start"
                     ? html`<p class="box-act box-wait" role="status">
@@ -303,6 +331,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
               </div>
             </section>`;
           })}
+          ${m.boxes.length ? this.newBox() : nothing}
           ${m.machines.map(
             (machine) =>
               html`<section
@@ -353,6 +382,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </section>`
               : nothing
           }
+          ${m.boxes.length ? nothing : this.newBox()}
           ${
             // A hub that never had boxes is not told of them here (api.md §2.9, `off`).
             m.boxSupport?.off && m.boxes.length

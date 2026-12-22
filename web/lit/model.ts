@@ -7,6 +7,8 @@ import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
+import { BoxCreate } from "./box-create.ts";
+import type { Creating } from "./box-create.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -514,6 +516,7 @@ export class HubStore extends HubState {
   }
   dispose() {
     this.savePages();
+    this.boxCreate.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -531,22 +534,32 @@ export class HubStore extends HubState {
     this.listen();
     this.transport = transport;
     this.signedIn = {};
-    const [drafts, pending, read, folded, hidden, cached, boxSupport, device] =
-      await Promise.all([
-        this.storage.get<Record<string, string>>("drafts"),
-        this.storage.get<Pending[]>("pending"),
-        this.storage.get<Record<string, number>>("read"),
-        this.storage.get<Record<string, boolean>>("folded"),
-        this.storage.get<boolean>("thinkingHidden"),
-        this.storage.get<{
-          agents: Agent[];
-          machines: Machine[];
-          boxes?: Box[];
-          approvalDefaults?: ApprovalDefault[];
-        }>("agents"),
-        this.storage.get<BoxSupport>("boxSupport"),
-        this.storage.get<string>("device"),
-      ]);
+    const [
+      drafts,
+      pending,
+      read,
+      folded,
+      hidden,
+      cached,
+      boxSupport,
+      device,
+      creating,
+    ] = await Promise.all([
+      this.storage.get<Record<string, string>>("drafts"),
+      this.storage.get<Pending[]>("pending"),
+      this.storage.get<Record<string, number>>("read"),
+      this.storage.get<Record<string, boolean>>("folded"),
+      this.storage.get<boolean>("thinkingHidden"),
+      this.storage.get<{
+        agents: Agent[];
+        machines: Machine[];
+        boxes?: Box[];
+        approvalDefaults?: ApprovalDefault[];
+      }>("agents"),
+      this.storage.get<BoxSupport>("boxSupport"),
+      this.storage.get<string>("device"),
+      this.storage.get<Creating>("boxCreate"),
+    ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
     this.pending = (pending ?? []).filter(
@@ -558,6 +571,7 @@ export class HubStore extends HubState {
     this.thinkingHidden = hidden ?? false;
     await this.chat.restore();
     this.boxSupport = boxSupport;
+    this.boxCreate.restore(creating);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -588,6 +602,11 @@ export class HubStore extends HubState {
   }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
+  readonly boxCreate = new BoxCreate();
+  private boxesListed() {
+    this.boxAsks.listed(this.boxes);
+    this.boxCreate.listed(this);
+  }
   private askReplies = new Map<string, (m?: HubMessage) => void>();
   askRequest(message: ClientMessage & { id: string }) {
     return new Promise<HubMessage | undefined>((resolve) => {
@@ -595,10 +614,12 @@ export class HubStore extends HubState {
         resolve(undefined);
         return;
       }
+      // The hub answers a box request within 30 s.
+      const wait = message.t.startsWith("box.") ? 35_000 : 10_000;
       const timeout = setTimeout(() => {
         this.askReplies.delete(message.id);
         resolve(undefined);
-      }, 10_000);
+      }, wait);
       this.askReplies.set(message.id, (response) => {
         clearTimeout(timeout);
         resolve(response);
@@ -639,6 +660,7 @@ export class HubStore extends HubState {
         this.now = m.now;
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
+        void this.boxCreate.send(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -666,7 +688,7 @@ export class HubStore extends HubState {
         this.dropAnswers();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
-        this.boxAsks.listed(this.boxes);
+        this.boxesListed();
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -718,7 +740,7 @@ export class HubStore extends HubState {
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
           for (const box of m.boxUpsert) boxes.set(box.box, box);
           this.boxes = [...boxes.values()];
-          this.boxAsks.listed(this.boxes);
+          this.boxesListed();
         }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (
@@ -1354,6 +1376,7 @@ export class HubStore extends HubState {
     this.machines = [];
     this.boxes = [];
     this.boxSupport = undefined;
+    this.boxCreate.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
