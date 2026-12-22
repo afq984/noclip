@@ -113,7 +113,9 @@ type EventBody =
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
-export type TranscriptEvent = { id: EventID; ts?: string } & EventBody;
+/** `uid` names an event of a box for good, also where `id` is numbered anew:
+ * for the reader's place and opened groups, never for merging. */
+export type TranscriptEvent = { id: EventID; uid?: string; ts?: string } & EventBody;
 export interface AskInput {
   command?: string;
   description?: string;
@@ -424,7 +426,10 @@ export interface Page {
   startTime?: number | undefined;
   cursor: Cursor;
   fromStart: boolean;
+  /** Boxes: there are earlier messages, but the hub can't show them yet. */
+  stops?: true;
   more: boolean;
+  /** From boxes "opened" or "replaced": both only replace the page. */
   reset?: { reason: string };
 }
 export type Style = { fg?: number | string; bg?: number | string } & Partial<

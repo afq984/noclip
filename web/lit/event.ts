@@ -4,6 +4,8 @@ import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Clip, Diff, TranscriptEvent } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
+import { placeKey } from "./grouping.ts";
+import { ifDefined } from "lit/directives/if-defined.js";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -44,6 +46,17 @@ export class HubEvent extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  protected willUpdate(changed: Map<string, unknown>) {
+    if (
+      changed.has("event") &&
+      this.model.unfolded.has(`tool:${this.event.uid}`)
+    )
+      this.expanded = true;
+  }
+  /** Whether this event's `details` was left open. The transcript keeps that. */
+  private get opened() {
+    return this.model.unfolded.has(`details:${this.event.uid}`);
+  }
   private clip(clip: Clip) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
@@ -74,7 +87,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
       case "thinking":
         body = this.model.thinkingHidden
           ? nothing
-          : html`<details data-testid="thinking" class="muted">
+          : html`<details
+              data-testid="thinking"
+              class="muted"
+              ?open=${this.opened}
+            >
               <summary class="step step--thinking">
                 <span class="chev" aria-hidden="true">›</span
                 ><span class="tool">Thinking</span
@@ -98,6 +115,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
             aria-expanded=${this.expanded ? "true" : "false"}
             @click=${() => {
               this.expanded = !this.expanded;
+              this.model.unfold("tool", e.uid, this.expanded);
             }}
           >
             <span class="chev" aria-hidden="true">›</span
@@ -151,7 +169,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
           >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question}: ${a.answer}</p>`)}
         </div>`;
         body = this.orphan
-          ? html`<details>
+          ? html`<details ?open=${this.opened}>
               <summary class="step">
                 <span class="chev" aria-hidden="true">›</span
                 ><span class="tool">Result</span
@@ -187,7 +205,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
                   Reconnected partway through this message. The rest shows when
                   it's finished.
                 </p>`
-              : html`<details class="steps">
+              : html`<details class="steps" ?open=${this.opened}>
                   <summary class="step">
                     <span class="chev" aria-hidden="true">›</span
                     ><span class="tool">System</span
@@ -208,7 +226,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
     }
     return html`<article
       data-testid="event"
-      data-event-id=${e.id}
+      data-event-id=${placeKey(e)}
+      data-uid=${ifDefined(e.uid)}
       data-kind=${e.kind}
     >
       ${body}

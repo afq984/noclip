@@ -3,8 +3,9 @@ import { html } from "lit";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { guard } from "lit/directives/guard.js";
-import { groupEvents } from "./grouping.ts";
+import { groupEvents, placeKey } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
 
@@ -33,7 +34,7 @@ export function blocks(
     (chunk) => {
       const id = chunk[0]!.id;
       const cards = chat?.cards.get(id);
-      return cards?.length === 1 ? cards[0]! : id;
+      return cards?.length === 1 ? cards[0]! : placeKey(chunk[0]!);
     },
     kept(model, chat, (chunk) => {
       const first = chunk[0]!;
@@ -55,23 +56,29 @@ export function blocks(
         }
       }
       const calls = chunk.filter((e) => e.kind === "call");
+      // Keyed, so that what is open stays with its own row when another lands before it.
       const render = () =>
-        chunk.map((e) => {
-          if (e.kind === "result" && calls.some((c) => c.callId === e.callId))
-            return null;
-          const result =
-            e.kind === "call"
-              ? (chunk.find(
-                  (x) => x.kind === "result" && x.callId === e.callId,
-                ) as Extract<TranscriptEvent, { kind: "result" }> | undefined)
-              : undefined;
-          return html`<hub-event
-            .event=${e}
-            .result=${result}
-            .orphan=${e.kind === "result"}
-            .model=${model}
-          ></hub-event>`;
-        });
+        repeat(
+          chunk.filter(
+            (e) =>
+              e.kind !== "result" || !calls.some((c) => c.callId === e.callId),
+          ),
+          placeKey,
+          (e) => {
+            const result =
+              e.kind === "call"
+                ? (chunk.find(
+                    (x) => x.kind === "result" && x.callId === e.callId,
+                  ) as Extract<TranscriptEvent, { kind: "result" }> | undefined)
+                : undefined;
+            return html`<hub-event
+              .event=${e}
+              .result=${result}
+              .orphan=${e.kind === "result"}
+              .model=${model}
+            ></hub-event>`;
+          },
+        );
       const failures = chunk.filter(
         (e) =>
           e.kind === "result" &&
@@ -102,10 +109,14 @@ export function blocks(
       const steps =
         calls.length + chunk.filter((e) => e.kind === "thinking").length;
       return steps >= 3
-        ? html`<details class="steps folded-steps">
+        ? html`<details
+            class="steps folded-steps"
+            ?open=${chunk.some((e) => model.unfolded.has(`steps:${e.uid}`))}
+          >
             <summary
               class="step step--summary"
-              data-event-id=${`steps:${chunk[0]!.id}`}
+              data-event-id=${`steps:${placeKey(chunk[0]!)}`}
+              data-uid=${ifDefined(chunk[0]!.uid)}
             >
               <span class="chev" aria-hidden="true">›</span
               ><span class="tool">${steps} steps</span

@@ -187,6 +187,22 @@ export class HubStore extends HubState {
       : {}),
   });
   private beforeRequests = new Set<string>();
+  private refused = new Signal.State(0);
+  /** How many earlier pages the hub has refused. */
+  get earlierFailures() {
+    return this.refused.get();
+  }
+  /** Not before the hub has answered this connection's opening of the conversation: until then
+   * the page on screen may be one it no longer knows. Nor while an earlier page is on its way. */
+  get canReadEarlier() {
+    return this.online && !!this.opened?.answered && !this.beforeRequests.size;
+  }
+  /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
+  readonly unfolded = new Set<string>();
+  /** Keeps what was opened or closed. Without a `uid` the page alone remembers it. */
+  unfold(what: "tool" | "details" | "steps", uid?: string, open?: boolean) {
+    if (uid) this.unfolded[open ? "add" : "delete"](`${what}:${uid}`);
+  }
   private peerRefs = new Map<string, string[]>();
   private peerChatRequest: ReturnType<ChatModel["request"]> | undefined;
   private peerChatRetry: ReturnType<typeof setTimeout> | undefined;
@@ -286,7 +302,8 @@ export class HubStore extends HubState {
   private cleanup: (() => void)[] = [];
   /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
   private opened:
-    { m: string; key: string; id: string; lost?: boolean } | undefined;
+    | { m: string; key: string; id: string; lost?: boolean; answered?: true }
+    | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
@@ -662,6 +679,7 @@ export class HubStore extends HubState {
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
+        if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
         // Another parser version maps the same rows differently (D7).
@@ -829,7 +847,8 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          this.beforeRequests.delete(m.re);
+          if (this.beforeRequests.delete(m.re))
+            this.refused.set(this.refused.get() + 1);
           this.fetching.delete(m.re);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
