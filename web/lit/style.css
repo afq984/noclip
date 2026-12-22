@@ -1840,6 +1840,17 @@ p {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+.away-line {
+  display: flex;
+  white-space: nowrap;
+}
+.away-line > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.away-line > :last-child {
+  flex: none;
+}
 .pairing {
   max-width: var(--measure);
   margin: var(--space-6) auto;

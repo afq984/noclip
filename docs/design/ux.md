@@ -278,9 +278,9 @@ prompts".
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
-composer; if its machine is unreachable: "Showing the copy on this phone, devbox is unreachable"
-(or "Not on this phone, and devbox is unreachable"); if the file is gone: "The transcript no
-longer exists on devbox."
+composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
+composer's place (with nothing saved, "devbox is unreachable" instead of the text), on one line that
+cuts the machine's name; if the file is gone: "The transcript no longer exists on devbox."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.

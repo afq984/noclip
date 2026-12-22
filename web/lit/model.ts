@@ -242,6 +242,20 @@ export class HubStore extends HubState {
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
+  /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
+  private signedIn: object | undefined;
+  /** The machine last found away: a retry lists it as connecting again. */
+  private awayMachine: string | undefined;
+  /** The name of the conversation's machine while it is away, not while the hub first connects. */
+  away() {
+    const machine = this.machines.find((x) => x.m === this.machine),
+      away =
+        machine?.state === "down" ||
+        machine?.state === "incompatible" ||
+        (machine?.state === "connecting" && this.awayMachine === machine.m);
+    this.awayMachine = away ? machine?.m : undefined;
+    return away ? machine?.label : undefined;
+  }
   private contextKey: string | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -360,6 +374,7 @@ export class HubStore extends HubState {
   async start(transport: Transport) {
     this.listen();
     this.transport = transport;
+    this.signedIn = {};
     const [drafts, pending, read, folded, hidden, cached, boxSupport] =
       await Promise.all([
         this.storage.get<Record<string, string>>("drafts"),
@@ -391,13 +406,8 @@ export class HubStore extends HubState {
       this.boxes = cached.boxes ?? [];
       this.approvalDefaults = cached.approvalDefaults ?? [];
     }
-    if (this.machine && this.key) {
-      const page = await this.storage.get<Page>(`page:${this.draftKey}`);
-      if (page && !legacyPage(page)) {
-        this.pages = new Map(this.pages).set(this.draftKey, page);
-        this.chat.syncPage(page);
-      }
-    }
+    if (this.machine && this.key)
+      await this.restorePage(this.machine, this.key);
     this.cleanup.push(
       transport.subscribe((m) => this.receive(m)),
       transport.onConnection((online) => {
@@ -452,6 +462,7 @@ export class HubStore extends HubState {
     switch (m.t) {
       case "welcome":
         this.authenticated = true;
+        this.signedIn ??= {};
         this.now = m.now;
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
@@ -1032,6 +1043,21 @@ export class HubStore extends HubState {
       this.openRoute();
     }
   }
+  /** Reads the page this phone keeps of a conversation, so that it shows while its machine is
+   * away. A page the hub sends meanwhile is newer, and stays. */
+  private async restorePage(m: string, key: string) {
+    const id = conversationID(m, key),
+      signedIn = this.signedIn;
+    if (!signedIn || this.pages.has(id)) return;
+    const page = await this.storage.get<Page>(`page:${id}`);
+    if (signedIn !== this.signedIn || this.pages.has(id)) return;
+    if (!page || legacyPage(page)) return;
+    this.pages = new Map(this.pages).set(id, page);
+    this.chat.syncPage(page);
+    if (id !== this.draftKey) return;
+    void this.chat.loadAllHistory();
+    void this.loadPeerChat();
+  }
   openRoute() {
     if (this.agent?.box && super.view === "screen") {
       this.setView("transcript");
@@ -1048,6 +1074,7 @@ export class HubStore extends HubState {
     }
     if (chat) void this.chat.loadHistory();
     else void this.chat.loadAllHistory();
+    if (m && key) void this.restorePage(m, key);
     if (m && key && this.online) {
       if (!this.opened || !this.ready) {
         const id = this.id();
@@ -1119,6 +1146,7 @@ export class HubStore extends HubState {
     this.syncScreen();
   }
   clearLocal() {
+    this.signedIn = undefined;
     clearTimeout(this.persistTimer);
     this.stopPeerChat();
     this.agentsCursor = undefined;

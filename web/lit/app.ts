@@ -31,7 +31,7 @@ import { Connection } from "./connection.ts";
 import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
-import "./transcript.ts";
+import { unreachable } from "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxNote, boxOf } from "./boxes.ts";
@@ -322,6 +322,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       ),
     );
   };
+  /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
+  private copyNote() {
+    const m = this.hub,
+      away =
+        m.view === "transcript" &&
+        m.page &&
+        m.chat.filter !== "chat" &&
+        !m.chatWithoutTranscript
+          ? m.away()
+          : undefined;
+    return away
+      ? html`<p class="skeleton">
+          ${unreachable(away, " · showing a saved copy")}
+        </p>`
+      : nothing;
+  }
   private composer() {
     const m = this.hub,
       a = m.agent;
@@ -621,6 +637,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ></hub-transcript
         >${m.view === "screen" ? html`<hub-screen .model=${m} .keysOpen=${this.dock === "keys"} .toggleKeys=${() => this.toggleDock()}></hub-screen>` : nothing}
       </div>
+      ${this.copyNote()}
       ${
         a
           ? this.composer()

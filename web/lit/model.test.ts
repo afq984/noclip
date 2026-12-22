@@ -605,6 +605,46 @@ test("a machine listed as up that the hub can't reach isn't asked at every updat
   assert.ok(model.page?.events.length);
 });
 
+test("a stored page never replaces the hub's, and is read only while signed in", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  const stored = { key: own.claude.key, cursor: "c3:1", events: [] };
+  const reads: ((page: unknown) => void)[] = [];
+  t.mock.method(model.storage, "get", (key: string) =>
+    key.startsWith("page:")
+      ? new Promise((resolve) => reads.push(resolve))
+      : Promise.resolve(undefined),
+  );
+  const open = async (key: string) => {
+    model.route = `/c/devbox/${key}`;
+    model.openRoute();
+    await settle();
+  };
+  // The hub's page comes while the phone is still reading.
+  await open(own.claude.key);
+  const fresh = model.page;
+  assert.ok(fresh?.events.length);
+  reads[0]!(stored);
+  await settle();
+  assert.equal(model.page, fresh);
+  // A read that ends after unpairing belongs to the hub left behind, and nothing is read then.
+  hub.setMachine("devbox", "down");
+  await settle();
+  await open("claude/unseen");
+  assert.equal(reads.length, 2);
+  model.clearLocal();
+  reads[1]!(stored);
+  await settle();
+  assert.equal(!!model.page, false);
+  await open("claude/unseen");
+  assert.equal(reads.length, 2);
+});
+
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
   hub.pageBytes = 600;
