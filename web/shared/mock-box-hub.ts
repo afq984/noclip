@@ -87,12 +87,13 @@ const size = (v: string) => encodedBytes(v) - 2;
 const control = /\p{Cc}/u;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
-  const { folder, model } = q;
+  const { folder, model, name } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
   if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
     return fail("bad_request");
+  if (name !== undefined && (!name || size(name) > boxLimits.name || control.test(name))) return fail("bad_request");
   return;
 }
 
@@ -391,7 +392,7 @@ export class MockBoxes {
     const bad = badChoices(q) ?? (this.take("folder") && fail("bad_request", { reason: "folder" }));
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
@@ -401,7 +402,7 @@ export class MockBoxes {
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
-    const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
+    const a: Agent = { ...this.agent(q.box, term, q.harness), name: q.name ?? "", ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });

@@ -45,6 +45,15 @@ export const answerKey = (
   dialog: string,
   inputSha = "",
 ) => `ask:${identity(a)}/${dialog}/${inputSha}`;
+/** A box agent nobody named goes by its folder, as a terminal agent does (ux.md). */
+const named = (a: Agent) =>
+  a.name
+    ? a
+    : {
+        ...a,
+        name:
+          a.cwd?.split("/").filter(Boolean).pop() ?? a.harnessName ?? a.kind,
+      };
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -687,7 +696,7 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
-        this.agents = m.agents;
+        this.agents = m.agents.map(named);
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
         this.dropAnswers();
@@ -716,7 +725,7 @@ export class HubStore extends HubState {
         void this.flush();
         break;
       case "agents.delta": {
-        const upsert = m.upsert ?? [],
+        const upsert = (m.upsert ?? []).map(named),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,

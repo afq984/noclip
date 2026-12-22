@@ -23,6 +23,7 @@ import (
 type AgentStart struct {
 	Device, Key, Box, Harness string
 	Folder, Mode, Model       string
+	Name                      string // a label only; addresses and records use the ID
 }
 
 // StartedAgent is a saved start: the agent and its first run.
@@ -69,7 +70,7 @@ func (m *Manager) StartAgent(ctx context.Context, s Setup, q AgentStart) (Starte
 	defer turn.Unlock()
 
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Harness: q.Harness, Operation: "create",
-		Requested: startChoices{q.Folder, q.Mode, q.Model}}
+		Requested: startChoices{q.Folder, q.Mode, q.Model}, Name: q.Name}
 	// The lookups don't stop with ctx: an agent that is saved must be found.
 	saved, err := scanStart(m.store.DB.QueryRowContext(context.WithoutCancel(ctx),
 		selectStart+` WHERE box=? AND source=? AND request_key=?`, q.Box, q.Device, q.Key))

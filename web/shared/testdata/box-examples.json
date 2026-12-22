@@ -246,14 +246,18 @@
         { "t": "agent.start", "id": "2", "key": "k1", "box": "b-1", "harness": "claude", "folder": "a//b" },
         { "t": "agent.start", "id": "3", "key": "k1", "box": "b-1", "harness": "claude", "model": "-x" },
         { "t": "agent.start", "id": "4", "key": "k1", "box": "b-1", "harness": "claude" },
-        { "t": "agent.start", "id": "5", "key": "k1", "box": "b-2", "harness": "claude" }
+        { "t": "agent.start", "id": "5", "key": "k1", "box": "b-2", "harness": "claude" },
+        { "t": "agent.start", "id": "6", "key": "k1", "box": "b-1", "harness": "claude", "name": "a\nb" },
+        { "t": "agent.start", "id": "7", "key": "k1", "box": "b-1", "harness": "claude", "name": "" }
       ],
       "replies": [
         { "re": "1", "code": "not_found" },
         { "re": "2", "code": "bad_request" },
         { "re": "3", "code": "bad_request" },
         { "re": "4", "code": "box_unavailable", "reason": "stopped" },
-        { "re": "5", "code": "box_unavailable", "reason": "incomplete" }
+        { "re": "5", "code": "box_unavailable", "reason": "incomplete" },
+        { "re": "6", "code": "bad_request" },
+        { "re": "7", "code": "bad_request" }
       ]
     },
     {
