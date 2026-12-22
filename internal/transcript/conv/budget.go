@@ -18,15 +18,22 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 			Agents map[string]AgentInfo `json:"agents,omitempty"`
 		}{events, pageAgents(agents, events)})
 	}
+	if shrink(events, transcript.Handles(s.Key, gen), size) {
+		return events
+	}
+	return s.smallRow(row, gen)
+}
+
+// shrink cuts the previews of one row's events further until size is at most
+// 40 KiB, and says whether it got there.
+func shrink(events []transcript.Event, named func(transcript.EventID, string) string, size func() int) bool {
 	for _, cap := range []int{512, 128, 0} {
 		if size() <= 40<<10 {
-			return events
+			return true
 		}
 		for i := range events {
 			e := &events[i]
-			handle := func(field string) string {
-				return (transcript.Handle{Pos: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: gen, Off: row.Off}, N: e.ID.N, Field: field}).String()
-			}
+			handle := func(field string) string { return named(e.ID, field) }
 			clip := func(c *transcript.Clip, field string) {
 				if c == nil {
 					return
@@ -92,10 +99,7 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 			}
 		}
 	}
-	if size() <= 40<<10 {
-		return events
-	}
-	return s.smallRow(row, gen)
+	return size() <= 40<<10
 }
 
 // Arbitrarily many events or huge non-body metadata cannot be represented by
@@ -103,5 +107,10 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 // fetchable notice, just as the reader already represents over-limit raw rows.
 func (s Service) smallRow(row jsonl.Row, gen string) []transcript.Event {
 	h := (transcript.Handle{Pos: transcript.Pos{KeyH: transcript.KeyHash(s.Key), Gen: gen, Off: row.Off}, Field: "row"}).String()
-	return []transcript.Event{{ID: transcript.EventID{Off: row.Off}, Kind: "notice", Notice: &transcript.Notice{Code: "row-overflow", Clip: transcript.Clip{Text: "Large transcript row", More: &transcript.More{Bytes: len(row.Data), Lines: 1, Handle: h}}}}}
+	return []transcript.Event{overflow(row.Off, len(row.Data), h)}
+}
+
+// overflow stands for a row or entry that no preview makes small enough.
+func overflow(off int64, size int, handle string) transcript.Event {
+	return transcript.Event{ID: transcript.EventID{Off: off}, Kind: "notice", Notice: &transcript.Notice{Code: "row-overflow", Clip: transcript.Clip{Text: "Large transcript row", More: &transcript.More{Bytes: size, Lines: 1, Handle: handle}}}}
 }

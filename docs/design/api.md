@@ -1237,11 +1237,31 @@ interrupt, then write your answer (`answerNote`, council session 033).
 **Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
 "images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.
 
-**Conversations** (13d). `conv.*` with the box's address serve pages the hub builds:
+**Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
+what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds
+the agent in its own list, never by what a box says. `conv.more`, and a `parent`, are `not_supported` for now.
 
-- Event IDs are the hub's own and stable within a `stream.gen`.
-- When rows the harness files replace or reorder items shown live, the hub takes a new `gen` and sends a replacement
-  page. It never appends a changed copy.
+- **One ID from the first letter to the row.** Within a `stream.gen` an event's ID never stands for two things, and the
+  order of the IDs is the order shown. A text that grows is the same event again, longer, and so is the row the harness
+  files for it. So `conv.events` repeats IDs, and the later event replaces the earlier one.
+- **A whole page** is a `conv.page` with `reset`, and replaces what the app has. Every `conv.open` gets one, reason
+  `opened`. Later ones, reason `replaced`, come when something shown is withdrawn or changes places, and when a slow
+  connection has missed messages that the hub no longer holds. The other IDs stay. A `gen` is new when the hub has built
+  the conversation anew: 30 s after the last look at it, after a hub restart, or when the file was cut or replaced.
+- **`uid`** names an event for good, in every `gen`. The app finds the reader's place and the opened groups by it, and
+  never merges by it. It is a hash, and an event without one goes by its ID.
+- **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
+  `stops: true` there are earlier ones that it can't show yet.
+- **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
+- **`liveness`** has state `none` while there is nothing yet, and reason `limited` while the agent prints too much to
+  show live: until its turn ends, only what the file has is shown.
+- **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
+  that was replaced, is `not_found`.
+- **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
+  the box's status as `detail.reason`; `box_failed` with reason `unread` when the file can't be read. After the last two
+  the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
+- **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
+  nothing.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 
@@ -1299,7 +1319,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
   `ok`, after a replacement too. It works while the box is recovering.
-- **Older pages:** `conv.before` with the box's address as `m`. Until then the app says where the history stops.
+- **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
 - **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
   once.
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.

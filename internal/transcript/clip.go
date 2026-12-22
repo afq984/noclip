@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -43,12 +44,77 @@ func lineTail(s string, n, cap int) string {
 	return s
 }
 
+// Copy returns events whose texts and diffs can be cut, as Trim does, without
+// changing the ones given. They share what is never cut: a diff's lines, lists,
+// questions and the texts themselves.
+func Copy(events []Event) []Event {
+	events = slices.Clone(events)
+	for i := range events {
+		e := &events[i]
+		if own(&e.User) {
+			own(&e.User.More)
+		}
+		if own(&e.Text) {
+			own(&e.Text.More)
+		}
+		if own(&e.Thinking) {
+			own(&e.Thinking.More)
+		}
+		if own(&e.Call) {
+			if own(&e.Call.Command) {
+				own(&e.Call.Command.More)
+			}
+			if own(&e.Call.Agent) && own(&e.Call.Agent.Prompt) {
+				own(&e.Call.Agent.Prompt.More)
+			}
+			if own(&e.Call.Diff) {
+				e.Call.Diff.Files = slices.Clone(e.Call.Diff.Files)
+			}
+		}
+		if own(&e.Result) {
+			own(&e.Result.More)
+			if own(&e.Result.Diff) {
+				e.Result.Diff.Files = slices.Clone(e.Result.Diff.Files)
+			}
+		}
+		if own(&e.Task) {
+			own(&e.Task.More)
+		}
+		if own(&e.Notice) {
+			own(&e.Notice.More)
+		}
+	}
+	return events
+}
+
+// own makes *p point to a copy, if it points to anything.
+func own[T any](p **T) bool {
+	if *p == nil {
+		return false
+	}
+	c := **p
+	*p = &c
+	return true
+}
+
 // Trim is applied only after all mapping. The original row remains
 // the sole source for fetch, so previews never mutate a previously emitted event.
 func Trim(events []Event, key, gen string) {
+	TrimWith(events, Handles(key, gen))
+}
+
+// Handles names the texts that previews cut, by their row's place.
+func Handles(key, gen string) func(EventID, string) string {
+	return func(id EventID, field string) string {
+		return (Handle{Pos{KeyHash(key), gen, id.Off}, id.N, field}).String()
+	}
+}
+
+// TrimWith is Trim for a caller whose handles say more.
+func TrimWith(events []Event, handle func(EventID, string) string) {
 	for i := range events {
 		e := &events[i]
-		h := func(field string) string { return (Handle{Pos{KeyHash(key), gen, e.ID.Off}, e.ID.N, field}).String() }
+		h := func(field string) string { return handle(e.ID, field) }
 		if e.User != nil {
 			clipBytes(&e.User.Clip, 16<<10, 4<<10, h("text"))
 		}
