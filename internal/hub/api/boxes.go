@@ -69,7 +69,7 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 }
 
 func (x *connection) powerBox(id, box string, on bool) {
-	if refusal := x.s.unavailable(box); refusal != nil {
+	if refusal := x.s.unavailable(box, on); refusal != nil {
 		x.reply(id, refusal, 0)
 		return
 	}
@@ -79,12 +79,15 @@ func (x *connection) powerBox(id, box string, on bool) {
 }
 
 // unavailable refuses a start or stop of a box as the app sees it now, or nil.
-func (s *Server) unavailable(id string) map[string]any {
+// A Stop goes through for a closed box: it only stops the unit.
+func (s *Server) unavailable(id string, on bool) map[string]any {
 	b, ok := s.State.ListedBox(id)
 	status := ""
 	switch {
 	case !ok:
 		return boxError("not_found", "not_found", nil)
+	case b.Reason == "closed" && !on:
+		return nil
 	case b.Reason == "closed":
 		status = "failed"
 	case b.Phase == "creating" && b.Reason == "incomplete":

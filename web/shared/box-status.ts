@@ -42,17 +42,16 @@ const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "i
   stop_unconfirmed: { status: "stopping", why: "Can't confirm that the box has stopped." },
   stalled: { status: "recovering", why: "An agent's output can't be read. Stop the box, start it, then Resume." },
   recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then Resume." },
-  closed: { status: "failed", why: "The hub has closed this box. Its log says why and how to stop it." },
+  closed: { status: "failed", why: "The hub has closed this box. Its log says why; Stop still works." },
 };
 export function boxStatus(box: Box): Shown {
   if (box.router === "restart" || box.reason === "incompatible")
     return { status: "restart", why: "This box speaks an incompatible version. Stop it, then start it." };
   if (box.reason === "check_failed" || box.reason === "settings_changed")
     return { status: box.router ? "recovering" : phases[box.phase].status, why: notes[box.reason] };
-  // noclip leaves it alone, so the user has to stop it by hand.
+  // A Start leaves it alone; Stop ends it.
   if (box.reason === "unit_active")
-    return { status: "failed", why: `An unexpected box process is running, and noclip can't stop it. On the hub's `
-      + `host, run: systemctl --user stop noclip-box@${box.box}.service` };
+    return { status: "failed", why: "An unexpected box process is running. Stop the box to end it." };
   if (box.reason) return reasons[box.reason];
   if (box.router) return { status: "recovering", why: "Reconnecting to the box." };
   return phases[box.phase];

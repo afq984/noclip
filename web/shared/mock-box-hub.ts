@@ -284,14 +284,17 @@ export class MockBoxes {
   private power(id: string, on: boolean): BoxReply {
     const box = this.boxes.find((b) => b.box === id);
     if (!box) return fail("not_found");
+    // A Stop goes through for a closed box: it stops the unit and the box stays closed.
+    if (box.reason === "closed" && !on) return this.take("stop_unconfirmed") ? fail("outcome_unknown") : ok();
     if (box.phase === "creating" || box.phase === "deleting" || box.reason === "closed")
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const failed = (reason: string) => fail("box_failed", { box: id, reason });
     if (this.take("setup")) return failed("setup");
-    if (box.reason === "unit_active" || this.take("unit_active")) {
+    if (on && (box.reason === "unit_active" || this.take("unit_active"))) {
       if (box.reason !== "unit_active") this.set(box, box.phase, "unit_active");
       return failed("unit_active");
     }
+    if (box.reason === "unit_active") this.set(box, box.phase); // the Stop ends it
     return on ? this.turnOn(box, failed) : this.turnOff(box);
   }
   private checkFailed(box: Box): BoxReply {
@@ -337,9 +340,11 @@ export class MockBoxes {
     return failure ? failed(failure) : ok();
   }
   private turnOff(box: Box): BoxReply {
-    // Nothing was launched, but the hub still has to look for a process.
+    // Nothing was launched, but the hub still looks for a process. A failed look doesn't stop a Stop: only a unit
+    // that can't be proved gone (stop_unconfirmed here) fails the check.
     if (box.phase === "stopped") {
-      if (this.take("check_failed")) return this.checkFailed(box);
+      this.take("check_failed");
+      if (this.take("stop_unconfirmed")) return this.checkFailed(box);
       if (box.reason === "check_failed") this.set(box, "stopped");
       return ok();
     }

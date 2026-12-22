@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -163,10 +164,54 @@ func TestServeNamesRunningBoxes(t *testing.T) {
 	s.publish("earlier", s.settings())
 	putTestFile(t, s.root+"/home/units/noclip-box@earlier.service", "running\n")
 	s.up()
-	out := s.stop()
+	s.named("systemctl --user stop noclip-box@earlier.service")
 	s.noUnitChanges()
-	if want := "systemctl --user stop noclip-box@earlier.service"; !strings.Contains(out, want) {
-		t.Fatalf("want %q in:\n%s", want, out)
+}
+
+// Box records that can't be listed turn boxes off too.
+func TestServeNamesRunningBoxesUnlisted(t *testing.T) {
+	s := newServe(t)
+	db, err := store.OpenWithBoxes(s.root + "/state")
+	createCheck(t, err)
+	recordCutOff(t, db)
+	var page, size int64
+	createCheck(t, db.DB.QueryRow("SELECT rootpage,(SELECT * FROM pragma_page_size) FROM sqlite_schema WHERE name='boxes'").Scan(&page, &size))
+	createCheck(t, db.Close())
+	// The box table's own page is damaged: the hub opens, and can't list boxes.
+	file, err := os.OpenFile(s.root+"/state/hub.db", os.O_WRONLY, 0)
+	createCheck(t, err)
+	_, err = file.WriteAt(bytes.Repeat([]byte{0xff}, int(size)), (page-1)*size)
+	createCheck(t, errors.Join(err, file.Close()))
+	s.publish("earlier", s.settings())
+	putTestFile(t, s.root+"/home/units/noclip-box@earlier.service", "running\n")
+	s.up()
+	s.named("systemctl --user stop noclip-box@earlier.service")
+}
+
+// A user manager that hangs delays neither the start nor the shutdown.
+func TestServeHungUnitList(t *testing.T) {
+	s := newServe(t)
+	s.config("127.0.0.1:0") // boxes are off
+	s.publish("earlier", s.settings())
+	putTestFile(t, s.root+"/home/hang", "")
+	began := time.Now()
+	s.up()
+	s.stop()
+	if took := time.Since(began); took > 8*time.Second {
+		t.Fatal("waited for the unit list:", took)
+	}
+}
+
+// named stops the hub once it has listed the units, and requires its log to say want.
+func (s *serveEnv) named(want string) {
+	s.t.Helper()
+	until := time.Now().Add(5 * time.Second)
+	for !strings.Contains(s.calls(), " show ") && time.Now().Before(until) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond) // for the look at each unit, and the line
+	if out := s.stop(); !strings.Contains(out, want) {
+		s.t.Fatalf("want %q in:\n%s", want, out)
 	}
 }
 

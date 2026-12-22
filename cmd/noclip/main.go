@@ -553,9 +553,6 @@ func run() error {
 			off = e
 		}
 	}
-	if used && off != nil {
-		logRunningBoxes(ctx)
-	}
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {
 		return e
@@ -574,6 +571,7 @@ func run() error {
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
 	var web *webHub
+	unstoppable := off != nil // the app can't stop a box
 	if !*headless {
 		approvalService = approvals.New(db, registry, cfg.HoldDuration)
 		approvalService.CheckProcess = manager.ApprovalProcess
@@ -588,6 +586,14 @@ func run() error {
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
+		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+	}
+	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
+		logCtx, stopLog := context.WithCancel(ctx)
+		var logged sync.WaitGroup
+		defer logged.Wait()
+		defer stopLog()
+		logged.Go(func() { logRunningBoxes(logCtx) })
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {

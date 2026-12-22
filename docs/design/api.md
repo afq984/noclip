@@ -940,13 +940,13 @@ boxes as recovering until the hub has caught up, and held prompts stay held. A c
 |---|---|---|---|
 | preparing | creating | `box_unavailable` | `box_unavailable` |
 | incomplete | creating · · incomplete | `box_unavailable` | `box_unavailable` |
-| pending installation | stopped · · pending_install | installs and starts, or `pending_install` again | `ok`, `unit_active` or `check_failed` |
-| stopped | stopped | starts, or fails with a reason below | `ok`, `unit_active` or `check_failed` |
+| pending installation | stopped · · pending_install | installs and starts, or `pending_install` again | `ok` or `check_failed`; stops a unit that runs under it, else `unit_active` |
+| stopped | stopped | starts, or fails with a reason below | `ok` or `check_failed`; stops a unit that runs under it, else `unit_active` |
 | failed | stopped · · start_failed or exited | as stopped | as stopped |
-| failed | stopped · · unit_active | `unit_active` while that process runs | the same |
+| failed | stopped · · unit_active | `unit_active` while that process runs | stops it: `ok`, else `unit_active` |
 | starting | starting (start_unconfirmed, check_failed, settings_changed) | waits for that start, or checks it again | cancels it, stops |
-| running | running (check_failed, settings_changed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
-| recovering | running · recovering (stalled, check_failed, settings_changed) | as running | stops |
+| running | running (check_failed, settings_changed, stop_unconfirmed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
+| recovering | running · recovering (stalled, check_failed, settings_changed, stop_unconfirmed) | as running | stops |
 | restart | running · restart, or starting · · incompatible | `incompatible` | stops |
 | stopping | stopping (stop_unconfirmed) | finishes the stop, then starts; `stop_unconfirmed` while the old run is there | tries again |
 | deleting | deleting | `box_unavailable` | `box_unavailable` |
@@ -977,12 +977,12 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `exited` | The box is confirmed gone without a Stop. | Start again. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
 | `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
-| `unit_active` | An unexpected box process is running; noclip can't tell its origin and leaves it alone. | On the hub's host, `systemctl --user stop noclip-box@<box>.service`. |
+| `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
 | `settings_changed` | The box, still up, mounts a path the hub now protects. | Stop, then Start. |
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
 | `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
 | `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
-| `closed` | The hub won't serve this box, as when it can't read the box's record; every request for it is refused. Other boxes aren't affected. | See the hub's log, which says why and how to stop it. |
+| `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
