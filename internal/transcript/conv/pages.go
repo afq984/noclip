@@ -1,0 +1,223 @@
+package conv
+
+import (
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"strings"
+
+	"github.com/afq984/noclip/internal/transcript"
+)
+
+// The messages of a box's conversation (api.md §2.9, "Conversations"). The hub
+// holds its entries; there is no file here and no clock.
+
+const (
+	boxPV = "box"
+	maxID = 1<<53 - 1
+)
+
+// Pages makes the messages of one open conversation, and remembers which of it
+// the app has. One goroutine uses it.
+type Pages struct {
+	Key   string
+	gen   string
+	first int64    // the oldest entry the app has, or 0 for none
+	last  int64    // the newest
+	live  Liveness // as last sent
+}
+
+// First is the ID of the oldest entry the app has, or 0.
+func (p *Pages) First() int64 { return p.first }
+
+// Take gives the messages for an update. With u.Whole that is one page of the
+// newest entries, reset for the given reason. Else it is as many conv.events,
+// which have no Reset, as the new and changed entries need, and none if there
+// is nothing to say. envelope is what the sender adds to each.
+func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Reply {
+	if u.Whole {
+		p.gen, p.first, p.last = u.Gen, 0, 0
+		if n := len(u.Entries); n > 0 {
+			p.last = u.Entries[n-1].ID
+		}
+		out := p.reply(live)
+		out.Reset = &Reset{reason}
+		return []Reply{p.fill(out, u.Entries, u.FromStart, envelope)}
+	}
+	told := p.live
+	base := p.reply(live)
+	base.Start, base.Cursor = p.pos(maxID), p.cursor(maxID)
+	empty := replyBytes(base)
+	page, size := base, empty
+	var out []Reply
+	flush := func() {
+		page.Start, page.Cursor = p.pos(p.first), p.cursor(p.last)
+		out = append(out, page)
+		page, size = base, empty
+	}
+	for _, e := range u.Entries {
+		// The app lacks what is between an older entry and its first one.
+		if e.ID < p.first {
+			continue
+		}
+		events := p.preview(e)
+		n := replyBytes(events) - 1
+		if size+n > 64<<10-envelope && len(page.Events) > 0 {
+			flush()
+		}
+		if p.first == 0 {
+			p.first = e.ID
+		}
+		p.last = max(p.last, e.ID)
+		page.Events, size = append(page.Events, events...), size+n
+	}
+	if len(page.Events) > 0 || live != told {
+		flush()
+	}
+	return out
+}
+
+// Earlier answers conv.before with the newest of entries, which are all that
+// the hub holds before First. before is the start of the app's page.
+func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liveness, envelope int) (Reply, error) {
+	at, err := transcript.ParsePos(before)
+	if err != nil || at != p.pos(p.first) {
+		return Reply{}, fmt.Errorf("the page was replaced")
+	}
+	out := p.fill(p.reply(live), entries, fromStart, envelope)
+	// The page ends where the app's began, or it sees a gap and drops it.
+	out.Cursor = p.cursor(at.Off)
+	return out, nil
+}
+
+// fill puts into a page the newest entries that fit, at least one if there is
+// any. With the oldest the hub holds, the page says what comes before.
+func (p *Pages) fill(out Reply, entries []Entry, fromStart bool, envelope int) Reply {
+	// Measured with the longest positions and marks; each entry adds its bytes.
+	out.Start, out.Cursor, out.Stops = p.pos(maxID), p.cursor(maxID), true
+	size := replyBytes(out)
+	var kept [][]transcript.Event
+	i := len(entries)
+	for ; i > 0; i-- {
+		events := p.preview(entries[i-1])
+		size += replyBytes(events) - 1
+		if size > 64<<10-envelope && len(kept) > 0 {
+			break
+		}
+		kept = append(kept, events)
+		p.first = entries[i-1].ID
+	}
+	for j := len(kept) - 1; j >= 0; j-- {
+		out.Events = append(out.Events, kept[j]...)
+	}
+	// An empty page, as while the file is read, says nothing of earlier ones.
+	out.FromStart, out.Stops = i == 0 && fromStart, i == 0 && !fromStart && p.first > 0
+	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
+	return out
+}
+
+func (p *Pages) reply(live Liveness) Reply {
+	p.live = live
+	return Reply{Stream: Stream{p.Key, p.gen, boxPV}, Liveness: live, Events: []transcript.Event{}}
+}
+func (p *Pages) pos(id int64) transcript.Pos {
+	return transcript.Pos{KeyH: transcript.KeyHash(p.Key), Gen: p.gen, Off: id}
+}
+func (p *Pages) cursor(id int64) transcript.Cursor {
+	return transcript.Cursor{KeyH: transcript.KeyHash(p.Key), Gen: p.gen, PV: boxPV, Off: id}
+}
+
+// preview is an entry as a page shows it: texts cut as a terminal agent's are,
+// each with a handle that names the version of its text. e keeps the whole texts.
+func (p *Pages) preview(e Entry) []transcript.Event {
+	noChannel(e.Events)
+	whole, _ := json.Marshal(e.Events)
+	var events []transcript.Event
+	_ = json.Unmarshal(whole, &events) // a copy to cut
+	handle := func(id transcript.EventID, name string) string {
+		text, diff, _ := field(e.Events, id.N, name)
+		return transcript.Handle{Pos: p.pos(e.ID), N: id.N, Field: name}.String() + "@" + version(text, diff)
+	}
+	transcript.TrimWith(events, handle)
+	if !shrink(events, handle, func() int { return replyBytes(events) }) {
+		notice := overflow(e.ID, len(whole), handle(transcript.EventID{Off: e.ID}, "row"))
+		notice.UID, notice.TS = events[0].UID, events[0].TS
+		events = []transcript.Event{notice}
+	}
+	// Only a message's text and thinking are written piece by piece.
+	for _, ev := range events {
+		if t := ev.Text; t != nil && t.More != nil {
+			t.More.Writing = e.Writing
+		}
+		if t := ev.Thinking; t != nil && t.More != nil {
+			t.More.Writing = e.Writing
+		}
+	}
+	return events
+}
+
+// field is the whole text that a handle names among an entry's events. A "row"
+// is all of them, as for a transcript row that no preview makes small enough.
+func field(events []transcript.Event, n int, name string) (string, *transcript.Diff, bool) {
+	if name == "row" {
+		data, err := json.Marshal(events)
+		return string(data), nil, n == 0 && err == nil
+	}
+	for _, e := range events {
+		if e.ID.N == n {
+			return transcript.Field(e, name)
+		}
+	}
+	return "", nil, false
+}
+
+// Handle gives the entry that a handle of this page's generation names.
+func (p *Pages) Handle(handle string) (int64, error) {
+	h, _, err := p.parse(handle)
+	return h.Off, err
+}
+
+// Text answers conv.fetch from the entry that Handle named, as it is now. It
+// refuses a handle whose text has changed since.
+func (p *Pages) Text(handle string, e Entry, offset, limit, envelope int) (FetchReply, error) {
+	h, want, err := p.parse(handle)
+	if err != nil {
+		return FetchReply{}, err
+	}
+	noChannel(e.Events)
+	text, diff, found := field(e.Events, h.N, h.Field)
+	if h.Off != e.ID || !found || version(text, diff) != want {
+		return FetchReply{}, fmt.Errorf("the text has changed")
+	}
+	return fetchField(text, diff, offset, limit, 20<<10-envelope)
+}
+
+func (p *Pages) parse(handle string) (transcript.Handle, string, error) {
+	plain, version, ok := strings.Cut(handle, "@")
+	h, err := transcript.ParseHandle(plain)
+	if err != nil || !ok || h.KeyH != transcript.KeyHash(p.Key) || h.Gen != p.gen {
+		return transcript.Handle{}, "", fmt.Errorf("foreign or replaced handle")
+	}
+	return h, version, nil
+}
+
+func version(text string, diff *transcript.Diff) string {
+	data := []byte(text)
+	if diff != nil {
+		data, _ = json.Marshal(diff)
+	}
+	return fmt.Sprintf("%08x", crc32.ChecksumIEEE(data))
+}
+
+// The box writes its own transcript, so a message ID in it proves nothing: no
+// agent messages are shown for boxes.
+func noChannel(events []transcript.Event) {
+	for _, ev := range events {
+		if ev.Call != nil {
+			ev.Call.Channel = nil
+		}
+		if ev.Result != nil {
+			ev.Result.Channel = nil
+		}
+	}
+}

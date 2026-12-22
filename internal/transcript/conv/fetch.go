@@ -58,6 +58,10 @@ func (s Service) Fetch(handle string, offset, limit int, envelopes ...int) (Fetc
 	if !ok {
 		return FetchReply{}, fmt.Errorf("missing field")
 	}
+	return fetchField(text, diff, offset, limit, budget)
+}
+
+func fetchField(text string, diff *transcript.Diff, offset, limit, budget int) (FetchReply, error) {
 	if diff != nil {
 		reply := FetchReply{Diff: diff}
 		if replyBytes(reply) <= budget {
