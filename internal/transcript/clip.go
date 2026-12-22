@@ -2,7 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
-	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -44,42 +44,57 @@ func lineTail(s string, n, cap int) string {
 	return s
 }
 
-// Copy returns events that Trim can cut without changing the ones given. Texts
-// are shared.
+// Copy returns events whose texts and diffs can be cut, as Trim does, without
+// changing the ones given. They share what is never cut: a diff's lines, lists,
+// questions and the texts themselves.
 func Copy(events []Event) []Event {
-	v := reflect.ValueOf(&events).Elem()
-	copyValue(v)
+	events = slices.Clone(events)
+	for i := range events {
+		e := &events[i]
+		if own(&e.User) {
+			own(&e.User.More)
+		}
+		if own(&e.Text) {
+			own(&e.Text.More)
+		}
+		if own(&e.Thinking) {
+			own(&e.Thinking.More)
+		}
+		if own(&e.Call) {
+			if own(&e.Call.Command) {
+				own(&e.Call.Command.More)
+			}
+			if own(&e.Call.Agent) && own(&e.Call.Agent.Prompt) {
+				own(&e.Call.Agent.Prompt.More)
+			}
+			if own(&e.Call.Diff) {
+				e.Call.Diff.Files = slices.Clone(e.Call.Diff.Files)
+			}
+		}
+		if own(&e.Result) {
+			own(&e.Result.More)
+			if own(&e.Result.Diff) {
+				e.Result.Diff.Files = slices.Clone(e.Result.Diff.Files)
+			}
+		}
+		if own(&e.Task) {
+			own(&e.Task.More)
+		}
+		if own(&e.Notice) {
+			own(&e.Notice.More)
+		}
+	}
 	return events
 }
 
-func copyValue(v reflect.Value) {
-	switch v.Kind() {
-	case reflect.Pointer:
-		if !v.IsNil() {
-			p := reflect.New(v.Type().Elem())
-			p.Elem().Set(v.Elem())
-			copyValue(p.Elem())
-			v.Set(p)
-		}
-	case reflect.Slice:
-		if v.Len() > 0 {
-			s := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-			reflect.Copy(s, v)
-			for i := range s.Len() {
-				if s.Index(i).Kind() == reflect.String {
-					break
-				}
-				copyValue(s.Index(i))
-			}
-			v.Set(s)
-		}
-	case reflect.Struct:
-		for i := range v.NumField() {
-			if v.Type().Field(i).IsExported() {
-				copyValue(v.Field(i))
-			}
-		}
+// own makes *p point to a copy, if it points to anything.
+func own[T any](p **T) bool {
+	if *p == nil {
+		return false
 	}
+	c := **p
+	*p = &c
+	return true
 }
 
 // Trim is applied only after all mapping. The original row remains

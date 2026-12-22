@@ -10,7 +10,7 @@ type Entry struct {
 	// Events, by which a handle finds it.
 	ID int64
 	// Events has whole texts, never cut, and at least one event. It is the
-	// receiver's to change.
+	// receiver's to change as far as transcript.Copy copies.
 	Events []transcript.Event
 	// Writing says that the harness is still writing this entry's text.
 	Writing bool
