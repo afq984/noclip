@@ -760,7 +760,9 @@ a script has no press and is not checked. An assistive technology's activation m
 (Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
 ordinary press does. A press that begins within 500 ms and 32 px of the last one, on something else, is
 the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
-under the finger. A tap on bare page does not start such a pair unless it takes the focus from a text
+under the finger. After a press on a text field or the bare page the wait is 1 s, so that a triple tap
+does nothing either. A press that is not counted starts no new wait, so a button pressed again and
+again gets through, and the key pad is one control, so its keys can be pressed in quick turn. A tap on bare page does not start such a pair unless it takes the focus from a text
 field; a swipe or a turn of the wheel between two presses leaves them no pair. A change of viewport alone
 refuses nothing. The same pointer rule holds for an agent's question card in the transcript. The double tap
 rule alone also holds for what can't be undone outside the cards (Stop, the composer's Send, Cancel, Retry,
