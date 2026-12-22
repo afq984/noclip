@@ -9,6 +9,8 @@ import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
+import { BoxSends } from "./box-send.ts";
+import type { SavedBoxSends } from "./box-send.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -207,6 +209,7 @@ export class HubStore extends HubState {
       this.boxCreate.reset();
       void this.storage.set("boxCreate", undefined);
     }
+    this.boxSends.asDevice(this, device);
     if (before === device && !this.pending.some(elsewhere)) return;
     this.sendsSince = 0;
     // No answer comes for these any more.
@@ -252,6 +255,7 @@ export class HubStore extends HubState {
     ...(this.chat.since !== undefined
       ? { chat: { since: this.chat.since } }
       : {}),
+    boxSends: { since: this.boxSends.cursor },
   });
   private beforeRequests = new Set<string>();
   private peerRefs = new Map<string, string[]>();
@@ -509,7 +513,12 @@ export class HubStore extends HubState {
           (this.agent?.status === "unknown" && !this.agent.box) ||
             this.terminalInput
           ? "Type"
-          : this.agent?.status === "working" || this.agent?.status === "blocked"
+          : this.agent?.status === "working" ||
+              this.agent?.status === "blocked" ||
+              // A starting box agent takes a message, which waits until it's ready.
+              (!this.agent?.outcome &&
+                (this.agent?.driver?.state === "starting" ||
+                  this.agent?.driver?.state === "initializing"))
             ? "Queue"
             : "Send";
   }
@@ -522,6 +531,7 @@ export class HubStore extends HubState {
   dispose() {
     this.savePages();
     this.boxCreate.stop();
+    this.boxSends.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -549,6 +559,7 @@ export class HubStore extends HubState {
       boxSupport,
       device,
       creating,
+      boxSends,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -564,6 +575,7 @@ export class HubStore extends HubState {
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
       this.storage.get<Creating>("boxCreate"),
+      this.storage.get<SavedBoxSends>("boxSends"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -577,6 +589,7 @@ export class HubStore extends HubState {
     await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
+    this.boxSends.restore(boxSends);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -608,6 +621,7 @@ export class HubStore extends HubState {
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
   readonly boxCreate = new BoxCreate();
+  readonly boxSends = new BoxSends();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
     this.boxCreate.listed(this);
@@ -666,6 +680,10 @@ export class HubStore extends HubState {
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
         void this.boxCreate.send(this);
+        this.boxSends.welcome(
+          this,
+          m.boxes?.off ? undefined : m.boxes?.sendVersion,
+        );
         this.openRoute();
         if (
           this.pending.some(
@@ -714,6 +732,7 @@ export class HubStore extends HubState {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
           });
         void this.flush();
+        this.boxSends.pump(this);
         break;
       case "agents.delta": {
         const upsert = m.upsert ?? [],
@@ -761,6 +780,7 @@ export class HubStore extends HubState {
 
         this.push.reconcile(this.agents);
         void this.flush();
+        this.boxSends.pump(this);
         void this.storage
           .set("agents", {
             agents: this.agents,
@@ -905,6 +925,9 @@ export class HubStore extends HubState {
         }
         break;
       }
+      case "box.send.state":
+        this.boxSends.receive(this, m);
+        break;
       case "screen.frame":
         this.frames = new Map(this.frames).set(identity(m), m);
         break;
@@ -1038,6 +1061,9 @@ export class HubStore extends HubState {
       !!a &&
       (!!this.chat.route ||
         this.push.pending ||
+        // A box agent's conversation is there after it ends, and the composer says why
+        // nothing can be sent.
+        isBoxTarget(a.m) ||
         (a.conv?.liveness !== "exited" && a.conv?.liveness !== "missing"))
     );
   }
@@ -1382,6 +1408,7 @@ export class HubStore extends HubState {
     this.boxes = [];
     this.boxSupport = undefined;
     this.boxCreate.reset();
+    this.boxSends.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
@@ -1526,6 +1553,13 @@ export class HubStore extends HubState {
       this.error = "Too long to send from here, max 16 KB";
       return;
     }
+    // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
+    if (isBoxTarget(a.m)) {
+      const draftKey = this.draftKey;
+      await this.boxSends.press(this, a, text);
+      if (!preserveDraft) await this.clearSent(draftKey, text);
+      return;
+    }
     let input: SendInput;
     if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
       if (!this.frame) {
@@ -1565,12 +1599,14 @@ export class HubStore extends HubState {
     const pending = await this.enqueue(input, text, a, resendOf);
     // A send already rejected while it was being written keeps its draft.
     const rejected = !!pending && this.rejected.has(pending.request.rid);
-    if (!preserveDraft && !rejected && this.drafts[draftKey] === text) {
-      this.drafts = { ...this.drafts, [draftKey]: "" };
-      this.storage.journalDrafts(this.drafts);
-      await this.storage.set("drafts", this.drafts);
-    }
+    if (!preserveDraft && !rejected) await this.clearSent(draftKey, text);
     return pending;
+  }
+  private async clearSent(draftKey: string, text: string) {
+    if (this.drafts[draftKey] !== text) return;
+    this.drafts = { ...this.drafts, [draftKey]: "" };
+    this.storage.journalDrafts(this.drafts);
+    await this.storage.set("drafts", this.drafts);
   }
   answer(ask: Ask, option: string, label: string, text?: string) {
     if (text !== undefined) text = text.trim();

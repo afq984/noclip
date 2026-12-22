@@ -388,7 +388,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                   // allows without interrupting; noclip holds it until then.
                   a.ask
                   ? "goes in once the question is answered"
-                  : "goes in at a safe point, without interrupting"
+                  : a.driver?.state === "starting" ||
+                      a.driver?.state === "initializing"
+                    ? "goes in when the agent is ready"
+                    : "goes in at a safe point, without interrupting"
                 : a.ask
                   ? "sends after you answer the prompt"
                   : "sends when the turn ends"

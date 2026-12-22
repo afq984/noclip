@@ -61,6 +61,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
     let body;
     switch (e.kind) {
       case "user":
+        // The user's own words. A message from another agent mustn't stand here: once events
+        // say who sent one, it's drawn as that agent's.
         body = html`<div class="msg-user">
             <span class="message-text">${e.text}</span
             >${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
