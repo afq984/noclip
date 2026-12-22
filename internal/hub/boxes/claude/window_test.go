@@ -208,6 +208,17 @@ func TestWindowSizes(t *testing.T) {
 	}
 }
 
+// Nothing comes before a window that shows nothing of the whole file, also once
+// more of that is added and only the end is read.
+func TestWindowOfNothing(t *testing.T) {
+	s := &rowFile{data: silent(2 * mib)}
+	w := s.next(t, Window{}, false)
+	s.data += silent(0)
+	if w = s.next(t, w, false); w.cut {
+		t.Fatal("messages before a window that found none")
+	}
+}
+
 // A read that fails, finds no file, or finds it shorter than the read before
 // it did, at each step: an error, and the window as it was.
 func TestWindowFailure(t *testing.T) {

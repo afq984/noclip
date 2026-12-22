@@ -171,6 +171,7 @@ func TestEntriesKeepIDs(t *testing.T) {
 	other := userRow(uuid(2), "", piece{text: "ho"})
 	block := whole(3, "m", `,"apiBlockIndex":0`, "abc")
 	calls, a, b := toolCall(4, "one")+toolCall(5, "two"), toolResult(6, "one"), toolResult(7, "two")
+	old := dense("b", valueBound-100) // The window has no room for a second.
 	lines := func(s string) []string { return strings.SplitAfter(strings.TrimSuffix(s, "\n"), "\n") }
 	for _, test := range []struct {
 		name         string
@@ -192,11 +193,13 @@ func TestEntriesKeepIDs(t *testing.T) {
 		{"joined partway", "", []string{grows("m", 0, "bc")}, nil, block, true, false, nil},
 		{"given up", prompt, []string{begins("m"), starts("m", 0, "ab")}, []string{`{"type":"result"}` + "\n"}, "", true, false, []string{"user:hi"}},
 		{"two prompts in one row", "", []string{prompt, other}, nil, userRow(uuid(2), `,"mergedSendUuids":`+quoted([]string{uuid(1)}), piece{text: "hi"}, piece{text: "ho"}), true, false, nil},
+		{"a prompt joined to one that wasn't live", "", []string{prompt}, nil, userRow(uuid(2), `,"mergedSendUuids":`+quoted([]string{uuid(1)}), piece{text: "hi"}, piece{text: "ho"}), true, false, nil},
 		{"a row with less than was live", "", []string{strings.Replace(whole(3, "m", "", "abc"), `}]`, `},{"type":"text","text":"d"}]`, 1)}, nil, whole(3, "m", "", "abc"), true, false, nil},
 		{"the file grows", prompt, nil, nil, prompt + other, false, false, []string{"user:hi"}},
 		{"the file grows by more than a window", prompt, nil, nil, prompt + dense("b", valueBound-100) + dense("c", valueBound-100), true, false, nil},
 		{"another row in the same place", prompt + other, nil, nil, strings.Replace(prompt, "hi", "oh", 1) + other, true, true, nil},
 		{"the file is cut", prompt + other, nil, nil, prompt, true, true, nil},
+		{"another file, seen from an earlier row", old + dense("c", valueBound-100), nil, nil, text(len(old)-len(text(1))+1) + prompt, true, true, nil},
 		{"the file is emptied", prompt, []string{other}, nil, "nothing", true, true, nil},
 	} {
 		f := newFeed()
