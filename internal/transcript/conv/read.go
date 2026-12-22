@@ -154,18 +154,26 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 			break
 		}
 		events := s.pageRow(row, r.Gen, agents)
+		if len(events) == 0 && len(out.Events) > 0 {
+			// The page only starts earlier, which makes it no bigger. Encoding it
+			// again to see that would grow with the square of such rows.
+			pos, out.Start.Off, out.FromStart = row.Off, row.Off, row.Off == 0
+			continue
+		}
 		candidate := out
 		candidate.Events = append(append([]transcript.Event{}, events...), out.Events...)
 		candidate.Start.Off = row.Off
 		candidate.FromStart = row.Off == 0
 		candidate.Agents = pageAgents(agents, candidate.Events)
-		if replyBytes(candidate) > b.Bytes && pos != end {
+		size := replyBytes(candidate) // encoding the page is most of its cost
+		if size > b.Bytes && pos != end {
 			break
 		}
-		if replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
+		if size > (64<<10)-b.EnvelopeBytes {
 			events = s.smallRow(row, r.Gen)
 			candidate.Events = events
 			candidate.Agents = pageAgents(agents, events)
+			size = replyBytes(candidate)
 		}
 		out = candidate
 		pos = row.Off
@@ -174,7 +182,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 				turns++
 			}
 		}
-		if turns >= b.Turns || replyBytes(out) >= b.Bytes {
+		if turns >= b.Turns || size >= b.Bytes {
 			break
 		}
 	}
@@ -258,6 +266,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	out.FromStart = off == 0
 	out.More = off < r.End
 	agents := s.agents()
+	size := 0 // of the page, once a row is taken in
 	for off < r.End {
 		row, ok, e := r.Next(off)
 		if e != nil {
@@ -267,21 +276,35 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 			break
 		}
 		events := s.pageRow(row, r.Gen, agents)
+		if len(events) == 0 && len(out.Events) > 0 {
+			// Only the cursor and More change, so only their bytes are counted.
+			next, more := s.cursor(r, row.Next), row.Next < r.End
+			size += replyBytes(Reply{Cursor: next, More: more}) - replyBytes(Reply{Cursor: out.Cursor, More: out.More})
+			if size <= b.Bytes {
+				out.Cursor, out.More, off = next, more, row.Next
+			}
+			if size >= b.Bytes || off-c.Off >= jsonl.RawBudget {
+				break
+			}
+			continue
+		}
 		candidate := out
 		candidate.Events = append(append([]transcript.Event{}, out.Events...), events...)
 		candidate.Cursor = s.cursor(r, row.Next)
 		candidate.More = row.Next < r.End
 		candidate.Agents = pageAgents(agents, candidate.Events)
-		if replyBytes(candidate) > b.Bytes && off != c.Off {
+		size = replyBytes(candidate)
+		if size > b.Bytes && off != c.Off {
 			break
 		}
-		if replyBytes(candidate) > (64<<10)-b.EnvelopeBytes {
+		if size > (64<<10)-b.EnvelopeBytes {
 			candidate.Events = s.smallRow(row, r.Gen)
 			candidate.Agents = pageAgents(agents, candidate.Events)
+			size = replyBytes(candidate)
 		}
 		out = candidate
 		off = row.Next
-		if replyBytes(out) >= b.Bytes || off-c.Off >= jsonl.RawBudget {
+		if size >= b.Bytes || off-c.Off >= jsonl.RawBudget {
 			break
 		}
 	}
