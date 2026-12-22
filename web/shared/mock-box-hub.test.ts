@@ -475,7 +475,7 @@ test("one suspended agent leaves its neighbor working", async () => {
 });
 
 test("a restart drops what was in flight and leaves no creation preparing", async () => {
-  const { hub, transport, messages, agent, box } = await setup("agent-starting");
+  const { hub, transport, messages, connect, agent, box } = await setup("agent-question");
   hub.boxes.boxes.push({ box: "b-new", label: "x", harnesses: [], phase: "creating" });
   hub.holdSendRequests(true);
   transport.send({ ...prompt(agent("a-scenario"), "prompt-01"), id: "p1" } as ClientMessage);
@@ -486,7 +486,12 @@ test("a restart drops what was in flight and leaves no creation preparing", asyn
   transport.setOnline(true);
   await flush();
   assert.deepEqual(messages.map((m) => m.t === "hello" ? m.proto : m.t), [3]);
+  // The request held before the restart stays gone, though the client is back and the box takes work.
+  hub.proto = 2;
+  await connect();
+  hub.boxes.recover();
   hub.holdSendRequests(false);
+  await flush();
   assert.equal(hub.inspect().sends.length, 0);
   assert.equal(box("b-new").reason, "incomplete");
 });
@@ -752,6 +757,7 @@ test("held prompts are bounded, cancelled once for all, and dropped unsent", asy
   const a = agent("a-scenario");
   for (let i = 0; i < 8; i++) assert.equal(await result(prompt(a, `held-${i}`)), "queued");
   assert.equal(await result(prompt(a, "held-8")), "queue_full");
+  assert.equal(hub.inspect().sends.length, 8);
   const cancel = { t: "send.cancel", rid: rid("held-0") } as const;
   assert.equal(await result(cancel), "cancelled");
   assert.equal(await result(cancel), "cancelled");
