@@ -39,6 +39,35 @@ func TestEnvelopesAndPastes(tst *testing.T) {
 	}
 }
 
+// The pinned CLI writes a failed command's output as the second row here. Only
+// such a row is output: a user row with the same text is a prompt.
+func TestCommandOutput(tst *testing.T) {
+	for _, tc := range []struct{ name, row, kind, text string }{
+		{"output", `{"type":"system","subtype":"local_command","content":"<local-command-stdout>Total cost: $0</local-command-stdout>"}`, "notice", "Total cost: $0"},
+		{"failure", `{"type":"system","subtype":"local_command","content":"<local-command-stderr>Error during compaction: API Error: 400</local-command-stderr>","commandOutcome":{"kind":"failed"}}`, "notice", "Error during compaction: API Error: 400"},
+		{"coloured failure", `{"type":"system","subtype":"local_command","content":"\u001b[31m<local-command-stderr>\u001b[1mbad\u001b[0m\nline</local-command-stderr>"}`, "notice", "bad\nline"},
+		{"empty failure", `{"type":"system","subtype":"local_command","content":"<local-command-stderr> </local-command-stderr>"}`, "", ""},
+		{"meta failure", `{"type":"system","subtype":"local_command","isMeta":true,"content":"<local-command-stderr>bad</local-command-stderr>"}`, "", ""},
+		{"another subtype", `{"type":"system","subtype":"informational","content":"<local-command-stderr>bad</local-command-stderr>"}`, "", ""},
+		{"prompt", `{"type":"user","message":{"content":"<local-command-stderr>bad</local-command-stderr>"}}`, "user", "<local-command-stderr>bad</local-command-stderr>"},
+		{"prompt blocks", `{"type":"user","message":{"content":[{"type":"text","text":"<local-command-stderr>bad</local-command-stderr>"}]}}`, "user", "<local-command-stderr>bad</local-command-stderr>"},
+	} {
+		tst.Run(tc.name, func(tst *testing.T) {
+			var kind, text string
+			for _, e := range parse(tst, tc.row, false) {
+				if kind += string(e.Kind); e.Notice != nil && e.Notice.Code == "command-output" {
+					text += e.Notice.Text
+				} else if e.User != nil && e.User.Source == "prompt" {
+					text += e.User.Text
+				}
+			}
+			if kind != tc.kind || text != tc.text {
+				tst.Errorf("%q %q, want %q %q", kind, text, tc.kind, tc.text)
+			}
+		})
+	}
+}
+
 func TestUserOrigins(tst *testing.T) {
 	for _, tc := range []struct {
 		name, row, kind, label, text string

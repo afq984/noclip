@@ -227,7 +227,7 @@ Checked in table order; the first match wins. "Collie" marks behaviour that coll
 | 3 | `isSidechain:true` in a **main** file | none (`claude.ts:886`). Allowed in subagent files, where every row has it. |
 | 4 | `attachment` with `attachment.type:"queued_command"`, operator's prompt¹ | `user{prompt}`, `ts` from `attachment.timestamp` (`claude.ts:532-553, 843-862, 908-910`) |
 | 5 | `attachment` `queued_command` whose text is a `<task-notification>` | as row 9d (`claude.ts:848-849`) |
-| 6 | `system`, `subtype:"local_command"` | Only when `content` opens with `<command-name>` or `<local-command-stdout>`: as 9b or 9c. Otherwise none, never a prompt (`claude.ts:180-184, 878-884`). |
+| 6 | `system`, `subtype:"local_command"` | Only when `content` opens with `<command-name>` or `<local-command-stdout>`: as 9b or 9c. `<local-command-stderr>`, a failed command's output: as 9c, in this row only. Otherwise none, never a prompt (`claude.ts:180-184, 878-884`). |
 | 7 | `system`, `subtype:"compact_boundary"` | `boundary{compaction}`. Collie counted 281 and dropped them (`claude.ts:870-876`); ux.md §7.1 draws the divider. |
 | 7a | `user` with an explicit `origin` whose `kind` differs from `"human"` | `notice{task-notification}` for `origin.kind:"task-notification"`, with `<result>` or `<summary>` when present. Other origins give `notice{non-human-origin, target: origin.kind}`. Both read the body from string content or joined text blocks. |
 | 8 | `user` with `isCompactSummary:true` | `notice{summary}`, a 280-char preview (`claude.ts:1013-1018`) |

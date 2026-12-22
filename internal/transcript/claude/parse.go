@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const Version = "claude8"
+const Version = "claude9"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -104,11 +104,7 @@ func userText(raw, source string, exact bool) []t.Event {
 		}
 		return []t.Event{{Kind: "user", User: &t.UserMsg{Source: "command", Clip: t.Clip{Text: s}}}}
 	case envelope(s, "local-command-stdout"):
-		s = inner(s, "local-command-stdout")
-		if s == "" {
-			return nil
-		}
-		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "command-output", Clip: t.Clip{Text: s}}}}
+		return commandOutput(inner(s, "local-command-stdout"))
 	case envelope(s, "task-notification"):
 		call := inner(s, "tool-use-id")
 		aid := inner(s, "task-id")
@@ -136,6 +132,13 @@ func userText(raw, source string, exact bool) []t.Event {
 		return nil
 	}
 	return []t.Event{{Kind: "user", User: &t.UserMsg{Source: source, Clip: t.Clip{Text: s}}}}
+}
+
+func commandOutput(s string) []t.Event {
+	if s == "" {
+		return nil
+	}
+	return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "command-output", Clip: t.Clip{Text: s}}}}
 }
 
 var dropped = func() map[string]bool {
@@ -205,6 +208,8 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			s := v.Get("content").String()
 			if envelope(t.StripANSI(s), "command-name") || envelope(t.StripANSI(s), "local-command-stdout") {
 				out = userText(s, source, ctx.PromptHash)
+			} else if envelope(t.StripANSI(s), "local-command-stderr") { // a failed command, only here: a user row may quote it
+				out = commandOutput(inner(t.StripANSI(s), "local-command-stderr"))
 			}
 		}
 	case "user":
