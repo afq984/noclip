@@ -429,7 +429,11 @@ func TestCreationShutdown(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 	s := Setup{Home: root, ConfigHome: root, DataHome: root, RuntimeDir: root, Settings: settings("test"),
-		Prepare: func(string, []string) ([]string, error) { close(entered); <-release; return nil, nil },
+		Prepare: func(context.Context, string, []string, SaveFolder) ([]string, error) {
+			close(entered)
+			<-release
+			return nil, nil
+		},
 		Publish: func(string, launch.Settings, bool) error { return nil }}
 	s.Settings.State = f.dir
 	q := creation()
@@ -474,13 +478,17 @@ func TestCreationBlocked(t *testing.T) {
 		Publish:  func(string, launch.Settings, bool) error { return nil }}
 	q := creation()
 	blocked := s
-	blocked.Prepare = func(id string, _ []string) ([]string, error) { entered <- id; <-release; return nil, nil }
+	blocked.Prepare = func(ctx context.Context, id string, _ []string, _ SaveFolder) ([]string, error) {
+		entered <- id
+		<-release
+		return nil, nil
+	}
 	done := attempt(func() error { _, err := m.Create(t.Context(), q, blocked); return err })
 	id := receive(t, entered)
 
 	// A different device or key is independent, including the lock by
 	// ID that a stop will need. The original box still has one owner.
-	s.Prepare = func(string, []string) ([]string, error) { return nil, nil }
+	s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
 	for _, other := range []CreateRequest{
 		{Device: q.Device, Key: "new"}, {Device: "new", Key: q.Key},
 	} {
@@ -542,7 +550,7 @@ func TestCreationJoin(t *testing.T) {
 	root := m.runtime
 	s := Setup{Home: root, ConfigHome: root, DataHome: root, RuntimeDir: root,
 		Settings: launch.Settings{Program: "test", State: root, Protect: []string{root + "/hub"}, Picks: []string{}},
-		Prepare:  func(string, []string) ([]string, error) { return nil, nil }, Publish: func(string, launch.Settings, bool) error { return nil }}
+		Prepare:  func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }, Publish: func(string, launch.Settings, bool) error { return nil }}
 	b, err := m.Create(t.Context(), creation(), s)
 	check(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -566,4 +574,20 @@ func TestCreationJoin(t *testing.T) {
 	}
 	unlock()
 	check(t, receive(t, wait))
+}
+
+func TestFolderInodeBits(t *testing.T) {
+	f := newFixture(t)
+	root := runtimeRoot(t)
+	b, _, err := f.create(t.Context(), creation(), roots{root, root, root, root, f.dir})
+	check(t, err)
+	const inode uint64 = 1<<63 | 123
+	err = f.saveFolder(t.Context(), b.ID)("home", inode, unix.StatxTimestamp{Sec: 1 << 34, Nsec: 987654321})
+	check(t, err)
+	f.reopen(t)
+	var bits, sec, nsec int64
+	check(t, f.db.DB.QueryRow("SELECT inode,birth_sec,birth_nsec FROM box_folders WHERE box=? AND role='home'", b.ID).Scan(&bits, &sec, &nsec))
+	if uint64(bits) != inode || sec != 1<<34 || nsec != 987654321 {
+		t.Fatal(bits, sec, nsec)
+	}
 }

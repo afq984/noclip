@@ -25,6 +25,15 @@ CREATE TABLE boxes (
   FOREIGN KEY (id, launch_revision) REFERENCES box_settings(box, revision)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE box_folders (
+  box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('data','home','journal','runtime')),
+  inode INTEGER NOT NULL CHECK (inode <> 0),
+  birth_sec INTEGER NOT NULL,
+  birth_nsec INTEGER NOT NULL CHECK (birth_nsec BETWEEN 0 AND 999999999),
+  PRIMARY KEY (box, role)
+) STRICT, WITHOUT ROWID;
+
 -- Keep the published choices even when a later revision is waiting for launch.
 CREATE TABLE box_settings (
   box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,

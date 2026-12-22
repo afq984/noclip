@@ -17,6 +17,15 @@ revisions and a record of each instance. It installs the versioned box program b
 atomically publishing the settings that name it. Those settings include the hub's
 effective state folder and other paths to protect.
 
+The hub creates the data folder and home before copying logins, and the journal
+and runtime folders before first launch. After each exclusive creation, sync the
+parent and check that the opened folder is empty and does not predate creation.
+Save its inode and birth time in `box_folders`, keyed by box and role. Finish
+the save even if the request is cancelled. Renew the runtime proof on exclusive
+recreation after a reboot.
+Never issue proof for an existing folder, even after a crash. If birth time is
+unavailable, warn with the path and leave the folder unproven.
+
 Before requesting a start, the hub freezes the desired settings revision for that
 launch. Later edits apply to the next launch. A replacement found on the same unit
 keeps the frozen revision until the unit stops. The hub retains past revisions and
@@ -29,9 +38,12 @@ stop reasons that the harness may omit from its own session record.
 
 The session belongs to the harness in the box. The hub's session list is a cache.
 Stopping a box preserves its home and records. Only the user can confirm deletion.
-Walk from trusted directory descriptors without following links or crossing mounts.
-Leave anything uncertain for the user. Delete the hub's records, including events,
-with their box.
+After confirmed unit exit, walk from trusted directory descriptors, child first,
+without following links or crossing mounts. Require matching roots, role, inode
+and birth time, including for an interrupted creation. Compare the device with
+the trusted parent's at deletion. Device numbers can change across reboots, so
+the hub does not save them. If proof is missing or differs, keep the folder and
+the box record and show the user the path. Delete records only after cleanup.
 
 ## Invariants
 

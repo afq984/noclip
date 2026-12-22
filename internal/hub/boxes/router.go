@@ -117,9 +117,9 @@ func (m *Manager) Attach(db *store.Store) error {
 type Setup struct {
 	Home, ConfigHome, DataHome, RuntimeDir string
 	Settings                               launch.Settings
-	Prepare                                func(id string, harnesses []string) ([]string, error)
+	Prepare                                func(ctx context.Context, id string, harnesses []string, save SaveFolder) ([]string, error)
 	Publish                                func(id string, s launch.Settings, first bool) error
-	Republish                              func(id string, s launch.Settings) error
+	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
 }
 
@@ -262,7 +262,7 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	if first {
 		// Once committed, only this caller can finish, even if the client left.
 		ctx = m.grace
-		out.Missing, err = s.Prepare(b.ID, want.Harnesses)
+		out.Missing, err = s.Prepare(m.ctx, b.ID, want.Harnesses, r.saveFolder(ctx, b.ID))
 		if err != nil {
 			return out, err
 		}
@@ -339,7 +339,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 				if want.Program != s.Settings.Program || moved {
 					want.Program, want.Protect = s.Settings.Program, s.Settings.Protect
 					err = r.configure(ctx, b, want)
-				} else if err = s.Republish(id, want); err == nil {
+				} else if err = s.Republish(id, want, r.saveFolder(ctx, id)); err == nil {
 					if err = r.starting(ctx, b); err == nil {
 						frozen = b.Desired
 						s.Unit(ctx, id, "start")

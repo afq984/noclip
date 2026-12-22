@@ -9,7 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/store/storetest"
 )
 
-const boxTables = `('boxes','box_settings','box_instances','box_starts','box_processes',
+const boxTables = `('boxes','box_folders','box_settings','box_instances','box_starts','box_processes',
 	'box_requests','box_inputs','box_events','box_drivers','box_stream_ranges')`
 
 const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
@@ -27,7 +27,7 @@ func checkBoxSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	const want = "box_active_instance,box_event_match,box_expected_job,box_final_interrupt,box_origin_job,box_pending_input," +
 		"box_pending_start,box_question_claim,box_request_job,box_request_line,box_resume_job,box_session_driver," +
-		"box_drivers,box_events,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,box_stream_ranges,boxes"
+		"box_drivers,box_events,box_folders,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,box_stream_ranges,boxes"
 	var base int
 	var marker, names string
 	err := db.QueryRow(`SELECT user_version, (SELECT quote(v) FROM meta WHERE k='box_schema'),
@@ -277,6 +277,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 	// Both boxes use the same instance, process, jobs, IDs and session.
 	for _, box := range []string{"a", "b"} {
 		execSQL(t, db, createBox, box)
+		execSQL(t, db, `INSERT INTO box_folders VALUES(?,'home',123,456,789)`, box)
 		execSQL(t, db, `INSERT INTO box_settings VALUES(?,1,'program','[]','[]','/state','[]')`, box)
 		execSQL(t, db, `UPDATE boxes SET desired_revision=1, launch_revision=1, phase='running' WHERE id=?`, box)
 		execSQL(t, db, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id)
@@ -313,6 +314,11 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		fk        = "FOREIGN KEY constraint failed"
 	)
 	for _, tc := range []struct{ name, query, want string }{
+		{"folder role", `UPDATE box_folders SET role='other' WHERE box='b'`, check + "role IN"},
+		{"folder box", `INSERT INTO box_folders VALUES('missing','data',3,0,0)`, fk},
+		{"folder twice", `INSERT INTO box_folders VALUES('a','home',3,0,0)`, unique + "box_folders.box, box_folders.role"},
+		{"folder inode", `UPDATE box_folders SET inode=0`, check + "inode"},
+		{"folder birth", `UPDATE box_folders SET birth_nsec=1000000000`, check + "birth_nsec"},
 		{"creation key", `UPDATE boxes SET create_key='a' WHERE id='b'`, unique + "boxes.create_device, boxes.create_key"},
 		{"missing creator", `UPDATE boxes SET create_device=''`, check + "create_device"},
 		{"empty creation key", `UPDATE boxes SET create_key='' WHERE id='a'`, check + "length"},
@@ -374,7 +380,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 	execSQL(t, db, newInstance)
 	execSQL(t, db, `DELETE FROM boxes WHERE id='a'`)
 	for table, want := range map[string]int{
-		"boxes": 1, "box_settings": 1, "box_instances": 1, "box_starts": 2, "box_processes": 1,
+		"boxes": 1, "box_folders": 1, "box_settings": 1, "box_instances": 1, "box_starts": 2, "box_processes": 1,
 		"box_requests": 2, "box_inputs": 1, "box_events": 1, "box_drivers": 1,
 	} {
 		key := "box"

@@ -27,7 +27,7 @@ func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
 }
 
 func TestBoxSchemaGolden(t *testing.T) {
-	const version1 = "959086f2af230cb02447143040d7828ca6cd834ac6cd520112acd3c177a8f77c"
+	const version1 = "d77ca66cc68018cdb2c5c88454d27fd3920f39bde8eede4bf8d16c97033bf902"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(boxSchema))); got != version1 {
 		t.Fatalf("boxes.sql differs from box schema 1. Edit only before the first box-aware deploy. After that, use a separately marked companion table. Got SHA-256 %s", got)
 	}
@@ -66,7 +66,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		t.Fatal(e)
 	}
 	extract := func(db *sql.DB) []string {
-		// Exclude only objects owned by the nine extension tables. Even
+		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
 			WHERE tbl_name NOT IN ` + boxTables + ` ORDER BY type,name`)

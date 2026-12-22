@@ -271,11 +271,11 @@ func TestCreateBoxRace(t *testing.T) {
 	var mu sync.Mutex
 	copies := 0
 	prepare := s.Prepare
-	s.Prepare = func(id string, h []string) ([]string, error) {
+	s.Prepare = func(ctx context.Context, id string, h []string, save boxes.SaveFolder) ([]string, error) {
 		mu.Lock()
 		copies++
 		mu.Unlock()
-		return prepare(id, h)
+		return prepare(ctx, id, h, save)
 	}
 	type result struct {
 		b   boxes.Creation
@@ -315,7 +315,10 @@ func TestCreateBoxCrash(t *testing.T) {
 		e := openCreation(t, os.Getenv(key+"_ROOT"))
 		s := e.setup(t)
 		if stage == "reserved" {
-			s.Prepare = func(string, []string) ([]string, error) { os.Exit(71); return nil, nil }
+			s.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
+				os.Exit(71)
+				return nil, nil
+			}
 		}
 		firstLogins = func(host, home string, h []creds.Harness) ([]string, error) {
 			if stage == "home" {
@@ -356,6 +359,9 @@ func TestCreateBoxCrash(t *testing.T) {
 			var id string
 			createCheck(t, e.db.DB.QueryRow("SELECT id FROM boxes").Scan(&id))
 			e.noLeak(t, string(output))
+			if n > 0 {
+				e.matches(t, id, "data", "home")
+			}
 			for i, p := range []string{loginA, loginB} {
 				putTestFile(t, e.root+"/home"+p, "changed")
 				if n >= i+2 {
@@ -392,10 +398,10 @@ func TestCreateBoxCancellation(t *testing.T) {
 	defer cancel()
 	s := e.setup(t)
 	prepare := s.Prepare
-	s.Prepare = func(id string, h []string) ([]string, error) {
+	s.Prepare = func(ctx context.Context, id string, h []string, save boxes.SaveFolder) ([]string, error) {
 		e.row(t, id, "creating", 0)
 		cancel()
-		return prepare(id, h)
+		return prepare(ctx, id, h, save)
 	}
 	b, err := e.m.Create(ctx, e.q, s)
 	createCheck(t, err)
@@ -612,7 +618,7 @@ func TestCreateBoxNewHome(t *testing.T) {
 			}
 			defer func() { makeDir = unix.Mkdirat; firstLogins = creds.First; boxUID = os.Getuid }()
 			prepare := s.Prepare
-			s.Prepare = func(id string, h []string) ([]string, error) {
+			s.Prepare = func(ctx context.Context, id string, h []string, save boxes.SaveFolder) ([]string, error) {
 				dir := filepath.Dir(e.home(id))
 				switch fault {
 				case "id":
@@ -655,7 +661,7 @@ func TestCreateBoxNewHome(t *testing.T) {
 						return unix.Mkdirat(fd, name, mode)
 					}
 				}
-				return prepare(id, h)
+				return prepare(ctx, id, h, save)
 			}
 			b, err := e.m.Create(t.Context(), e.q, s)
 			if err == nil || b.Phase != "creating" || !b.Incomplete || called != (fault == "pinned" || fault == "exchanged") {
@@ -761,7 +767,10 @@ func TestCreateBoxChangedName(t *testing.T) {
 	e := createEnv(t)
 	b := e.done(t, "")
 	s := e.setup(t)
-	s.Prepare = func(string, []string) ([]string, error) { t.Fatal("copied again"); return nil, nil }
+	s.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
+		t.Fatal("copied again")
+		return nil, nil
+	}
 	s.Publish = func(string, launch.Settings, bool) error {
 		t.Fatal("published over another revision or a launch")
 		return nil
@@ -867,7 +876,10 @@ func TestCreateBoxPublishedRetry(t *testing.T) {
 				createCheck(t, os.MkdirAll(e.root+"/run/noclip/boxes/"+id, 0700))
 			}
 			s := e.setup(t)
-			s.Prepare = func(string, []string) ([]string, error) { t.Fatal("recopied logins"); return nil, nil }
+			s.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
+				t.Fatal("recopied logins")
+				return nil, nil
+			}
 			b, err := e.m.Create(t.Context(), e.q, s)
 			if err != nil || b.ID != id || b.Pending || b.Incomplete || b.Phase != "stopped" {
 				t.Fatal(b, err)

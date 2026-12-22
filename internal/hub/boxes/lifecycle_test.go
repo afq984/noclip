@@ -35,8 +35,8 @@ func testUnit(t *testing.T) *unitTest {
 	u := &unitTest{m: m, fixture: f}
 	s := Setup{Home: root, RuntimeDir: root, ConfigHome: root, DataHome: root,
 		Settings: launch.Settings{Program: "v1", State: f.dir, Protect: []string{root + "/admin"}, Picks: []string{}}}
-	s.Prepare = func(string, []string) ([]string, error) { return nil, nil }
-	s.Republish = func(id string, want launch.Settings) error {
+	s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
+	s.Republish = func(id string, want launch.Settings, _ SaveFolder) error {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if u.active != "" {
@@ -53,7 +53,7 @@ func testUnit(t *testing.T) *unitTest {
 		}
 		return os.WriteFile(path, b, 0600)
 	}
-	s.Publish = func(id string, want launch.Settings, first bool) error { return s.Republish(id, want) }
+	s.Publish = func(id string, want launch.Settings, first bool) error { return s.Republish(id, want, nil) }
 	b, err := m.Create(t.Context(), creation(), s)
 	check(t, err)
 	u.id = b.ID
@@ -645,7 +645,7 @@ func TestUnitBlockedCreation(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 	s := u.s
-	s.Prepare = func(id string, _ []string) ([]string, error) {
+	s.Prepare = func(ctx context.Context, id string, _ []string, _ SaveFolder) ([]string, error) {
 		entered <- id
 		<-release
 		return nil, nil
@@ -798,7 +798,7 @@ func TestUnitFreshAttempt(t *testing.T) {
 			case "moved roots":
 				s := u.s
 				s.DataHome = s.Home + "/elsewhere"
-				s.Republish = func(string, launch.Settings) error { t.Fatal("published under changed roots"); return nil }
+				s.Republish = func(string, launch.Settings, SaveFolder) error { t.Fatal("published under changed roots"); return nil }
 				refused(t, "moved roots", u.m.SetRunning(ctx, u.id, s, true))
 				if u.installs != 1 || u.starts != 0 {
 					t.Fatal("wrote despite relocation")

@@ -225,6 +225,65 @@ func publishBoxSettingsAt(configHome, id string, s launch.Settings, flags uint, 
 	return nil
 }
 
+var folderStatx = unix.Statx
+
+func emptyBoxFolder(fd int) error {
+	var buf [4096]byte
+	for {
+		n, err := unix.ReadDirent(fd, buf[:])
+		if err != nil || n == 0 {
+			return err
+		}
+		if _, entries, _ := unix.ParseDirent(buf[:n], 1, nil); entries != 0 {
+			return errors.New("new folder is not empty")
+		}
+	}
+}
+
+// Take ownership of dir. Only an exclusive mkdir can issue a proof.
+// openOwned checks the opened directory and syncs its parent before returning.
+func boxFolder(dir int, base, name, role string, save boxes.SaveFolder) (int, error) {
+	if role == "journal" || role == "runtime" {
+		var st unix.Stat_t
+		if unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+			return openOwned(dir, base, true, 0, name)
+		}
+	}
+	// Linux can stamp a new inode with the coarse wall clock. Reject
+	// older or occupied replacements between mkdir and open.
+	var before unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_REALTIME_COARSE, &before); err != nil {
+		unix.Close(dir)
+		return -1, err
+	}
+	fd, err := openOwned(dir, base, true, unix.O_CREAT|unix.O_EXCL, name)
+	if err != nil {
+		return -1, err
+	}
+	var st unix.Statx_t
+	const mask = unix.STATX_INO | unix.STATX_BTIME
+	if err = emptyBoxFolder(fd); err == nil {
+		err = folderStatx(fd, "", unix.AT_EMPTY_PATH, mask, &st)
+	}
+	if err == nil {
+		switch {
+		case st.Mask&unix.STATX_BTIME != 0 && (st.Btime.Sec < before.Sec ||
+			st.Btime.Sec == before.Sec && int64(st.Btime.Nsec) < before.Nsec):
+			err = errors.New("folder predates creation")
+		case st.Mask&mask != mask:
+			fmt.Fprintf(os.Stderr, "%s/%s: no folder proof (inode or birth time unavailable)\n", base, name)
+			return fd, nil
+		default:
+			err = save(role, st.Ino, st.Btime)
+		}
+	}
+	if err != nil {
+		unix.Close(fd)
+		return -1, fmt.Errorf("%s/%s: record folder proof: %w", base, name, err)
+	}
+	return fd, nil
+}
+
 var firstLogins = creds.First
 
 // boxSetup uses the serving hub's effective paths and native program.
@@ -242,14 +301,22 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 	s.Unit = func(ctx context.Context, id, op string) (string, error) {
 		return boxUnit(ctx, id, op, "/sys/fs/cgroup")
 	}
-	openHome := func(id string, create int) (int, error) {
+	openHome := func(id string, save boxes.SaveFolder) (int, error) {
 		dir, err := openPrivate(s.DataHome, "noclip", "boxes")
 		if err != nil {
 			return -1, err
 		}
-		return openOwned(dir, s.DataHome+"/noclip/boxes", true, create, id, "home")
+		base := s.DataHome + "/noclip/boxes"
+		if save == nil {
+			return openOwned(dir, base, true, 0, id, "home")
+		}
+		box, err := boxFolder(dir, base, id, "data", save)
+		if err != nil {
+			return -1, err
+		}
+		return boxFolder(box, base+"/"+id, "home", "home", save)
 	}
-	home := func(id string, create int) (int, error) {
+	home := func(id string, save boxes.SaveFolder) (int, error) {
 		for _, p := range []struct{ root, dir, entry string }{
 			{state, "boxes", id}, {s.RuntimeDir, "noclip/boxes", id}, {s.ConfigHome, "noclip/boxes", id + ".json"},
 		} {
@@ -259,14 +326,17 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 			}
 			defer unix.Close(dir)
 			var st unix.Stat_t
-			if (create != 0 || p.entry == id) && unix.Fstatat(dir, p.entry, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+			if (save != nil || p.entry == id) && unix.Fstatat(dir, p.entry, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 				return -1, errors.New("box path unavailable")
 			}
 		}
-		return openHome(id, create)
+		return openHome(id, save)
 	}
-	s.Prepare = func(id string, names []string) ([]string, error) {
-		fd, err := home(id, unix.O_CREAT|unix.O_EXCL)
+	s.Prepare = func(ctx context.Context, id string, names []string, save boxes.SaveFolder) ([]string, error) {
+		if save == nil {
+			return nil, errors.New("missing box folder recorder")
+		}
+		fd, err := home(id, save)
 		if err != nil {
 			return nil, err
 		}
@@ -275,11 +345,14 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		for _, name := range names {
 			enabled = append(enabled, creds.Harness(name))
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		missing, err := firstLogins(s.Home, fmt.Sprintf("/proc/self/fd/%d", fd), enabled)
 		if err != nil {
 			return missing, err
 		}
-		again, err := home(id, 0)
+		again, err := home(id, nil)
 		if err != nil {
 			return missing, err
 		}
@@ -306,7 +379,7 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		if replace {
 			open = openHome
 		}
-		fd, err := open(id, 0)
+		fd, err := open(id, nil)
 		if err != nil {
 			return err
 		}
@@ -324,6 +397,27 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		return publishBoxSettingsAt(s.ConfigHome, id, want, unix.RENAME_NOREPLACE, false)
 	}
 	s.Publish = func(id string, want launch.Settings, first bool) error { return publish(id, want, first, false) }
-	s.Republish = func(id string, want launch.Settings) error { return publish(id, want, false, true) }
+	s.Republish = func(id string, want launch.Settings, save boxes.SaveFolder) error {
+		if save == nil {
+			return errors.New("missing box folder recorder")
+		}
+		if err := publish(id, want, false, true); err != nil {
+			return err
+		}
+		for _, p := range []struct{ role, root, dir string }{
+			{"journal", state, "boxes"}, {"runtime", s.RuntimeDir, "noclip/boxes"},
+		} {
+			dir, err := openPrivate(p.root, strings.Split(p.dir, "/")...)
+			if err != nil {
+				return err
+			}
+			fd, err := boxFolder(dir, p.root+"/"+p.dir, id, p.role, save)
+			if err != nil {
+				return err
+			}
+			unix.Close(fd)
+		}
+		return nil
+	}
 	return s, nil
 }

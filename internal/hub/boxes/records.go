@@ -95,6 +95,24 @@ func validPath(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && utf8.ValidString(p) && !strings.ContainsRune(p, 0)
 }
 
+// SaveFolder records only a new, exclusively created directory after its
+// parent has been synced. Preserve all 64 inode bits in SQLite's signed integer.
+type SaveFolder func(role string, inode uint64, birth unix.StatxTimestamp) error
+
+func (r records) saveFolder(ctx context.Context, id string) SaveFolder {
+	// Once mkdir succeeds, a retry can only find an existing folder.
+	// Finish its proof even if Stop has cancelled this start.
+	ctx = context.WithoutCancel(ctx)
+	return func(role string, inode uint64, birth unix.StatxTimestamp) error {
+		return r.db.Tx(ctx, func(c *sql.Conn) error {
+			return c.QueryRowContext(ctx, `INSERT INTO box_folders(box,role,inode,birth_sec,birth_nsec)
+				VALUES(?,?,?,?,?) ON CONFLICT(box,role) DO UPDATE SET
+				inode=excluded.inode,birth_sec=excluded.birth_sec,birth_nsec=excluded.birth_nsec
+				RETURNING role`, id, role, int64(inode), birth.Sec, birth.Nsec).Scan(&role)
+		})
+	}
+}
+
 type CreateRequest struct {
 	Device, Key, Label string // Device comes from authentication.
 	Harnesses          []string
