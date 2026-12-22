@@ -106,7 +106,7 @@ func drained(t *testing.T, ch <-chan readResult, out, stderr int64) {
 	t.Helper()
 	got := receive(t, ch)
 	check(t, got.err)
-	want := readProgress{Stdout: streamProgress{End: out, EOF: true}, Stderr: streamProgress{End: stderr, EOF: true}}
+	want := readProgress{Stdout: streamProgress{End: out, EOF: true}, Stderr: streamProgress{End: stderr, EOF: true}, savedOut: out, savedErr: stderr}
 	if got.readProgress != want {
 		t.Fatalf("got %+v, want %+v", got.readProgress, want)
 	}

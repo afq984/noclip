@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "boxes",
     srcs = [
+        "admission.go",
         "claude.go",
         "controls.go",
         "helper.go",
@@ -37,6 +38,8 @@ go_library(
 go_test(
     name = "boxes_test",
     srcs = [
+        "admission_crash_test.go",
+        "admission_test.go",
         "bad_output_test.go",
         "claude_test.go",
         "controls_test.go",
@@ -61,10 +64,13 @@ go_test(
         "router_test.go",
         "starts_test.go",
         "startup_test.go",
+        "stopped_input_test.go",
         "streams_test.go",
         "writer_test.go",
     ],
+    data = ["//cmd/noclip-box"],  # keep
     embed = [":boxes"],
+    env = {"NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)"},  # keep
     shard_count = 4,
     deps = [
         "//internal/box/client",
@@ -73,6 +79,7 @@ go_test(
         "//internal/box/wire",
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
+        "//internal/testherdr",
         "@org_golang_x_sys//unix",
     ],
 )

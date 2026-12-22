@@ -572,6 +572,7 @@ type router struct {
 	cancel     context.CancelFunc
 	mu         sync.Mutex
 	recovering chan struct{} // wake on start completion, clear on admission
+	epoch      uint64        // every pause invalidates unfinished admission
 	active     map[chan struct{}]struct{}
 	prior      []chan struct{} // registrations in flight when admission closed
 	startSlot  chan struct{}

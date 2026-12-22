@@ -45,23 +45,26 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 		}
 		k := i.child
 		if revision != b.Launch || k.Process != 0 && forget == "" || i.InputID != 0 && (i.InputID != last || i.HubID == 0 || forget != "kept") {
-			return w, errStale
+			return w, refuse(k, "its saved records don't agree", errStale)
+		}
+		call := func(check string, f func(context.Context) error) {
+			w.calls = append(w.calls, func(ctx context.Context) error { return refuse(k, check, f(ctx)) })
 		}
 		switch {
 		case k.Process == 0:
-			w.calls = append(w.calls, r.recoverStart)
+			call("its start isn't settled", r.queryStart)
 		case kind != "agent":
-			w.calls = append(w.calls, func(ctx context.Context) error { return r.finishHelper(ctx, k, true) })
+			call("its helper isn't cleaned up", func(ctx context.Context) error { return r.finishHelper(ctx, k, true) })
 		case forget == "pending":
-			w.calls = append(w.calls, func(ctx context.Context) error { return r.release(ctx, k, outputPass{}, false) })
+			call("its ended process isn't released", func(ctx context.Context) error { return r.release(ctx, k, outputPass{}, false) })
 		default:
 			w.agents = append(w.agents, k)
 			w.last[k] = last
 			if i.InputID != 0 {
-				w.calls = append(w.calls, func(ctx context.Context) error { return r.recoverInput(ctx, i) })
+				call("its last write isn't settled", func(ctx context.Context) error { return r.recoverInput(ctx, i) })
 			}
 			if state == "closing" {
-				w.calls = append(w.calls, func(ctx context.Context) error { return r.recoverClose(ctx, k) })
+				call("its input isn't closed", func(ctx context.Context) error { return r.recoverClose(ctx, k) })
 			}
 		}
 	}
@@ -105,13 +108,13 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 		}
 		if done == nil && pass.owner != nil && !pass.More {
 			if pass.listed != len(pass.seen) || len(w.agents) != len(pass.seen) {
-				return outputPass{}, errStale
+				return outputPass{}, refuse(child{}, "its processes don't match the saved ones", errStale)
 			}
 			for _, k := range w.agents {
 				p, ok := pass.status[k]
 				got := pass.seen[k]
 				if !ok || p.LastID > w.last[k] || !caughtUp(got.Stdout, p.Stdout) || !caughtUp(got.Stderr, p.Stderr) {
-					return outputPass{}, errStale
+					return outputPass{}, refuse(k, "its writes or output don't match the saved ones", errStale)
 				}
 				if p.Exit != nil || p.ExitUnknown {
 					if err := r.release(ctx, k, pass, false); err == nil {
@@ -133,7 +136,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 				return outputPass{}, cmp.Or(context.Cause(ctx), err)
 			}
 			if pass.blocked {
-				return pass, errReleaseWaiting
+				return pass, refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)
 			}
 		}
 		if done != nil && (!pass.More || len(w.agents) == 0) {

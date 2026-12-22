@@ -330,8 +330,10 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 				AND job IN (SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
 			`UPDATE box_processes SET exit_unknown=1 WHERE box=?1 AND instance=?2 AND exit_code IS NULL AND exit_unknown=0`,
 			finishDriver + ` AND i.retired_at IS NOT NULL AND s.harness='claude' AND s.outcome='started'`,
-			`UPDATE box_drivers SET disposition=CASE WHEN disposition='live' AND turn IS NULL THEN 'ended' ELSE 'unknown' END
-				WHERE box=?1 AND disposition IN ('starting','live') AND job IN
+			// Even an unknown start can no longer be running. Preserve its
+			// outcome and any earlier Resume target, but release the claim.
+			`UPDATE box_drivers SET disposition='ended'
+				WHERE box=?1 AND disposition<>'ended' AND job IN
 				(SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
 		} {
 			if _, err := c.ExecContext(ctx, q, b.ID, b.Instance); err != nil {

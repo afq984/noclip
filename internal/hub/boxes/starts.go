@@ -322,7 +322,7 @@ type driver struct {
 	Process                                    int
 }
 
-// The current driver can still hold a session after instance retirement.
+// Keep the latest attempt and Resume target even after retirement.
 func (r records) loadDriver(ctx context.Context, boxID, agent string) (driver, error) {
 	var d driver
 	err := r.db.DB.QueryRowContext(ctx, `SELECT d.box,d.job,s.instance,s.start_id,d.agent,d.harness,

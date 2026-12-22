@@ -23,9 +23,10 @@ type streamProgress struct {
 }
 
 type readProgress struct {
-	Stdout, Stderr streamProgress
-	More, Partial  bool
-	Capped         bool
+	Stdout, Stderr     streamProgress
+	savedOut, savedErr int64 // committed offsets, excluding any read-ahead
+	More, Partial      bool
+	Capped             bool
 }
 
 // Serialize visits through the last confirmation. A waiter must load
@@ -147,6 +148,7 @@ func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commi
 		r.pause()
 		return readProgress{}, err
 	}
+	x.savedOut, x.savedErr = x.in.Checkpoint.Stdout, x.in.Checkpoint.Stderr
 	return x.readProgress, nil
 }
 

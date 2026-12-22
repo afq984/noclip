@@ -7,15 +7,48 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
-// A written Initialize still waits for its own matched control response.
-// Recovery may query a saved input before admission opens.
-func (r *router) initialize(ctx context.Context, k child) (input, error) {
-	q := request{Source: "hub", Key: "init:" + k.Job, Kind: "initialize"}
-	w, err := r.issueInput(ctx, input{child: k, request: q}, nil, func(ctx context.Context, db records) (input, bool, error) {
-		return db.saveLine(ctx, k, q, nil, func() (inputLine, error) {
-			return claudeLine(claude.InitializeLine(claude.LineID(k.Box, q.Source, q.Key)))
-		})
+func initialization(k child) input {
+	return input{child: k, request: request{Source: "hub", Key: "init:" + k.Job, Kind: "initialize"}}
+}
+
+func (w input) saveInit(ctx context.Context, db records) (input, bool, error) {
+	return db.saveLine(ctx, w.child, w.request, nil, func() (inputLine, error) {
+		return claudeLine(claude.InitializeLine(claude.LineID(w.Box, w.Source, w.Key)))
 	})
+}
+
+// Only recovery can allocate the missing first input while admission is
+// closed. A saved allocation belongs to Query, never to another Write.
+func (r *router) firstInput(ctx context.Context, k child, epoch uint64) error {
+	w := initialization(k)
+	slot, release := r.inputSlot(r.writers, &w)
+	defer release()
+	call, done, err := r.turn(ctx, slot.turn, true)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := r.gate(call, epoch, false); err != nil {
+		return err
+	}
+	s, send, err := w.saveInit(call, records{r.local.db})
+	if err != nil {
+		return err
+	}
+	if !send {
+		return errStale
+	}
+	if err := r.gate(call, epoch, false); err != nil {
+		return err
+	}
+	_, err = r.writeSaved(call, w, s, nil)
+	return err
+}
+
+// A written Initialize still waits for its own matched control response.
+func (r *router) initialize(ctx context.Context, k child) (input, error) {
+	init := initialization(k)
+	w, err := r.issueInput(ctx, init, nil, init.saveInit)
 	if err != nil || w.Outcome != "pending" {
 		return w, err
 	}
@@ -27,7 +60,7 @@ func (r *router) initialize(ctx context.Context, k child) (input, error) {
 		return input{}, err
 	}
 	defer done()
-	return loadInput(ctx, r.local.db.DB, k, q)
+	return loadInput(ctx, r.local.db.DB, k, init.request)
 }
 
 func claudeLine(line claude.Line, err error) (inputLine, error) {

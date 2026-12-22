@@ -82,7 +82,7 @@ func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, output
 		if err != nil || r.local.db != db.db {
 			return b, outputPass{}, cmp.Or(err, errStale)
 		}
-		prior := r.pause()
+		prior, epoch := r.pause()
 		call, done, err := r.begin(ctx, false)
 		if err != nil {
 			return b, outputPass{}, err
@@ -95,6 +95,16 @@ func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, output
 				return b, outputPass{}, call.Err()
 			}
 		}
+		// A prior admission check may have found a moved but still
+		// responsive socket. Never retry against the old listener.
+		if changed, _ := m.replaced(r); changed {
+			done()
+			m.detach(r)
+			if attempt != 0 {
+				return b, outputPass{}, errStale
+			}
+			continue
+		}
 		pass, err := r.reconcile(call, b)
 		if err == nil {
 			current, err = db.refresh(call, b)
@@ -103,10 +113,6 @@ func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, output
 			done()
 			return b, outputPass{}, err
 		}
-		if err == nil {
-			done()
-			return current, pass, nil
-		}
 		changed, walk := m.replaced(r)
 		done()
 		if walk != nil {
@@ -114,6 +120,10 @@ func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, output
 		}
 		if changed {
 			m.detach(r)
+			err = errStale
+		} else if err == nil {
+			pass.epoch = epoch
+			return current, pass, nil
 		}
 		_, transport := errors.AsType[net.Error](err)
 		if attempt != 0 || !changed && !transport && !errors.Is(err, io.EOF) && !errors.Is(err, errStale) {

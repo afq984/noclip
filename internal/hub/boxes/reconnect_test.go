@@ -331,8 +331,8 @@ func TestReconnectJoin(t *testing.T) {
 		t.Fatalf("wait returned %v", result.err)
 	}
 	barred(t, r)
-	if got := len(r.pause()); got != 2 {
-		t.Fatalf("want both runners in the pause, got %d", got)
+	if prior, _ := r.pause(); len(prior) != 2 {
+		t.Fatalf("want both runners in the pause, got %d", len(prior))
 	}
 	ch := f.reconnectAsync(t.Context(), m, b)
 	finish()

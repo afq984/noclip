@@ -37,6 +37,7 @@ func (r *router) reserveLine(ctx context.Context) error {
 // Keep only positions and status between passes on the same router.
 type outputPass struct {
 	owner   *router
+	epoch   uint64 // set only on successful reconnect
 	seen    map[child]readProgress
 	status  map[child]wire.Process
 	Counter uint64
@@ -82,7 +83,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 				continue
 			}
 			r.pause()
-			return outputPass{}, errStale
+			return outputPass{}, refuse(k, "its process is gone from the box", errStale)
 		}
 		p := snap.Processes[i]
 		last := prev.status[k]

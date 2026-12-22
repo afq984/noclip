@@ -103,12 +103,37 @@ func loadInput(ctx context.Context, c interface {
 	return w, err
 }
 
-// Query each pending ID. Only held messages still need a dispatch decision.
+// All unresolved records of the instance, including holds on closed
+// children. Dispatch uses holdHeads instead.
 func (r records) openInputs(ctx context.Context, b box) ([]input, error) {
-	rows, err := r.db.DB.QueryContext(ctx, selectInput+` WHERE r.box=?1 AND coalesce(i.instance,s.instance)=?2
+	return r.inputs(ctx, ` WHERE r.box=?1 AND coalesce(i.instance,s.instance)=?2
 		AND (r.state='held' OR i.outcome='pending' OR (r.state='dispatched')<>(i.input_id IS NOT NULL)) AND EXISTS
-		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)
-		ORDER BY r.hub_id`, b.ID, b.Instance)
+		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)`, b.ID, b.Instance)
+}
+
+const currentHold = `EXISTS (SELECT 1 FROM box_processes p JOIN box_instances b USING(box,instance)
+	JOIN box_drivers d ON d.box=p.box AND d.job=s.job AND d.agent=s.agent AND d.harness=s.harness
+	WHERE (p.box,p.instance,p.process)=(s.box,s.instance,s.process) AND b.retired_at IS NULL
+	AND d.disposition='live' AND d.session IS s.session AND p.input_state='open' AND p.forget_state='kept'
+	AND p.exit_code IS NULL AND p.exit_unknown=0 AND NOT EXISTS (SELECT 1 FROM box_stream_ranges f
+	WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process) AND f.kind='fault'))`
+
+// A hold follows its original job even after Resume replaces the driver.
+func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
+	return r.inputs(ctx, ` WHERE r.box=? AND r.state='held' AND NOT `+currentHold, id)
+}
+
+// The writer checks eligibility again in the allocation transaction.
+func (r records) holdHeads(ctx context.Context, b box) ([]input, error) {
+	return r.inputs(ctx, ` WHERE r.box=?1 AND s.instance=?2 AND r.state='held' AND `+currentHold+`
+		AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)
+		AND EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=s.process AND startup='ready')
+		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=s.process AND outcome='pending')
+		AND r.hub_id=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=r.box AND job=r.job AND state='held')`, b.ID, b.Instance)
+}
+
+func (r records) inputs(ctx context.Context, where string, args ...any) ([]input, error) {
+	rows, err := r.db.DB.QueryContext(ctx, selectInput+where+` ORDER BY r.hub_id`, args...)
 	if err != nil {
 		return nil, err
 	}

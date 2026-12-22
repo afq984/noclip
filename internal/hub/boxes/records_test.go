@@ -310,7 +310,7 @@ func (f *fixture) history(t *testing.T, b box, reason string) {
 	want := "-/4/started,started,started,pending/written,pending/live,ended,live,starting/42,8/question:42,result:66756C6C"
 	wantExits := "-:0,0:0,-:0"
 	if reason != "" {
-		want = reason + "/4/started,started,started,unknown/written,unknown/unknown,ended,ended,unknown/42,8/question:42,result:66756C6C"
+		want = reason + "/4/started,started,started,unknown/written,unknown/ended,ended,ended,ended/42,8/question:42,result:66756C6C"
 		wantExits = "-:1,0:0,-:1"
 	}
 	if got != want {

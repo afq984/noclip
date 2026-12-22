@@ -13,14 +13,15 @@ import (
 
 // Bar new work before releasing an unsettled slot. Only full recovery
 // can reopen admission, even if a later query settles this start.
-func (r *router) pause() []chan struct{} {
+func (r *router) pause() ([]chan struct{}, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.epoch++
 	if r.recovering == nil {
 		r.recovering = make(chan struct{})
 		r.prior = slices.Collect(maps.Keys(r.active))
 	}
-	return r.prior
+	return r.prior, r.epoch
 }
 
 // Agents, helpers and recovery share the slot through the outcome commit.
@@ -171,6 +172,10 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 // first QueryStart need not have installed a barrier in the client.
 func (r *router) recoverStart(ctx context.Context) error {
 	r.pause()
+	return r.queryStart(ctx)
+}
+
+func (r *router) queryStart(ctx context.Context) error {
 	ctx, done, err := r.startTurn(ctx, true)
 	if err != nil {
 		return err
