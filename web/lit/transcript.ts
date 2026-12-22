@@ -930,7 +930,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
               }}
             >
-              ▲ ${m.agent.label || m.agent.name} asked you · Show
+              ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
             </button>`
           : nothing
       }

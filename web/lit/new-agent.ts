@@ -81,10 +81,10 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       @click=${() => m.agentStart.choose(m, { place })}
     >
       ${icon(host ? "host" : "box")}
-      <span class="place-name">${name}</span>
+      <span class="place-name"><bdi>${name}</bdi></span>
       <span class="place-where"
         >${boxName(box)} ·
-        ${shownFolder(place.folder)}${note ? ` · ${note}` : ""}</span
+        <bdi>${shownFolder(place.folder)}</bdi>${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;

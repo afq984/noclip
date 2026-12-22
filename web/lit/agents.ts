@@ -147,7 +147,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
         aria-hidden="true"
       ></span>
       <span class="row-name"
-        >${a.label || a.name}${badge(a.unreadChat ?? 0)}<span class="flags"
+        ><bdi>${a.label || a.name}</bdi>${badge(a.unreadChat ?? 0)}<span
+          class="flags"
           >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
@@ -161,7 +162,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : html`<span
               class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
               ><span class="row-word">${word} · </span
-              >${needs ? `${box ? boxName(box) : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
+              >${needs ? `${box ? boxName(box) : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? html`Managed by <bdi>${manager.label || manager.name}</bdi> · ` : ""}${
                 a.chatQuestion
                   ? `Asks in chat: ${a.chatQuestion.text}`
                   : a.unreadChat && a.line2?.src === "chat"

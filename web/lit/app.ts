@@ -607,7 +607,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${icon("back")}
         </button>
         <div class="conv-title">
-          <span class="name">${a?.label || a?.name || "Conversation"}</span>
+          <span class="name"
+            ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
+          >
           <span class="meta"
             >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
@@ -664,7 +666,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ? html`<div class=${`drop ${m.chat.route ? "" : "drop--off"}`}>
                 <div class="drop-box">
                   <b
-                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : `Chat is off for ${a?.label ?? a?.name ?? ""}`}</b
+                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
                   >
                   <span
                     >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
@@ -736,7 +738,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       return html`<span class="managed" title="Managed">· managed</span>`;
     const label = manager.label || manager.name;
     return html`<span class="managed" title=${`Managed by ${label}`}
-      >· managed <span class="by">by ${label}</span></span
+      >· managed <span class="by">by <bdi>${label}</bdi></span></span
     >`;
   }
   private emptyConversation() {
@@ -750,7 +752,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${needs.length} agents need you. Alt+N opens the next one; Alt+↑ and
           Alt+↓ move through the list.
         </p>
-        ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open ${needs[0].label || needs[0].name}<kbd class="hint-fine">Alt N</kbd></button>` : nothing}
+        ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open <bdi>${needs[0].label || needs[0].name}</bdi><kbd class="hint-fine">Alt N</kbd></button>` : nothing}
       </div>
     </section>`;
   }
@@ -974,7 +976,13 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       >
         <div class="sheet-handle"></div>
-        ${!this.healthOpen && m.agent?.chat ? html`<div class="chat-sheet-head"><span>${m.agent.label || m.agent.name}</span></div>` : nothing}
+        ${
+          !this.healthOpen && m.agent?.chat
+            ? html`<div class="chat-sheet-head">
+                <span><bdi>${m.agent.label || m.agent.name}</bdi></span>
+              </div>`
+            : nothing
+        }
         <button
           class="sheet-close icon-button"
           aria-label="Close dialog"

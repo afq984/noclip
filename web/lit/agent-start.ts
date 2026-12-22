@@ -16,7 +16,7 @@ export type Starting = {
   harness: string;
   folder?: string;
   model?: string;
-  name: string;
+  name?: string;
   message: { rid: string; text: string };
   /** Saved by the device this phone was before it paired again. It isn't sent again: the hub
    * keeps the key per device, and would start a second agent. */
@@ -30,15 +30,50 @@ const textBytes = 16384;
 export const tooLong = (text: string) =>
   new TextEncoder().encode(text).length > textBytes;
 
-/** What the list calls an agent the user started: the message's first words, with "…" where
- * its first line is cut. */
+// The hub refuses a name with anything that hides, reorders or breaks its line; joiners and
+// variation selectors may follow something visible (`ValidName`, internal/agentwire/name.go).
+const shaping = /[\p{Join_Control}\p{Variation_Selector}]/u;
+const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const visible = /[\p{L}\p{N}\p{P}\p{S}]/u;
+/** A line as a name may have it, or "" if it has nothing to see. */
+function clean(line: string) {
+  let kept = "";
+  let seen = false;
+  for (const c of line.replace(/\s/g, " ")) {
+    if (shaping.test(c) ? !seen : hidden.test(c)) continue;
+    seen ||= visible.test(c);
+    kept += c;
+  }
+  return seen ? kept.trim() : "";
+}
+// 64 B with the "…", as Go encodes it, and short enough for a row.
+const fits = (name: string, most: number) =>
+  [...name].length <= most && encodedBytes(name) - 2 <= 61;
+/** The start of a word too long for a name, cut between characters as they're seen. */
+function start(word: string) {
+  let kept = "";
+  for (const { segment } of new Intl.Segmenter().segment(word)) {
+    if (!fits(kept + segment, 16)) break;
+    kept += segment;
+  }
+  return kept;
+}
+
+/** What the list calls an agent the user started: the first words of the message's first line
+ * with something to see, with "…" where that line is cut. "" if no name can be made of it. */
 export function firstWords(text: string) {
+  const line =
+    text
+      .split(/[\n\v\f\r\u0085\u2028\u2029]/)
+      .map(clean)
+      .find(Boolean) ?? "";
   let name = "";
-  for (const word of text.trim().split("\n")[0]!.split(/\s+/)) {
+  for (const word of line.split(/\s+/)) {
     const next = name ? `${name} ${word}` : word;
-    // With the "…", 64 B as Go encodes it, as a box's label, and short enough for a row.
-    if ([...next].length > 39 || encodedBytes(next) - 2 > 61)
-      return `${name || [...word].slice(0, 16).join("")}…`;
+    if (!fits(next, 39)) {
+      const kept = name || start(word);
+      return kept && `${kept}…`;
+    }
     name = next;
   }
   return name;
@@ -192,6 +227,7 @@ export class AgentStart {
     const place = this.place(model)!;
     const pick = this.pick(model)!;
     const text = typed.trim();
+    const name = firstWords(text);
     const record: Starting = {
       key: crypto.randomUUID(),
       box: place.box,
@@ -199,7 +235,8 @@ export class AgentStart {
       ...(place.folder ? { folder: place.folder } : {}),
       // The default is left out, so that the hub's own choice holds.
       ...(pick.first ? {} : { model: pick.model }),
-      name: firstWords(text),
+      // Left out if the message has nothing to make one of: the list shows the folder's.
+      ...(name ? { name } : {}),
       message: { rid: boxRid(), text },
     };
     this.refused.set(undefined);

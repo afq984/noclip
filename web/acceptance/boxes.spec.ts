@@ -1796,6 +1796,9 @@ test("the host is marked Host, with no actions of a box", async ({ page }) => {
   const header = page.getByTestId("conversation").locator("header");
   await expect(header).toContainText("Host");
   await expect(header).not.toContainText("Box Host");
+  // The name can't reorder what's beside it, and its line clips what reaches out of it.
+  await expect(header.locator(".name bdi")).toHaveText("Look around");
+  await expect(header.locator(".name")).toHaveCSS("overflow", "hidden");
 });
 
 for (const size of sizes)
