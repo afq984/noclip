@@ -493,6 +493,122 @@ kbd {
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
 }
+/* The screen itself is the conversation's pane, whatever element holds it. */
+hub-new-agent {
+  display: contents;
+}
+.new-agent {
+  flex: 1;
+}
+@media (min-width: 900px) {
+  .new-agent-back {
+    display: none;
+  }
+}
+/* The places rest on the message, within reach of the thumb that types it. */
+.places {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-3);
+}
+.places-list {
+  width: 100%;
+  max-width: var(--measure-conversation);
+  margin: auto auto var(--space-3);
+}
+.places-h {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.place {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 1em;
+  align-items: center;
+  column-gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: start;
+  color: inherit;
+}
+.place[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+.place > svg,
+.host-note > svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--text-muted);
+}
+.place > svg {
+  grid-row: span 2;
+}
+.place-name {
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-where {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-tick {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  color: var(--accent);
+}
+.host-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.host-note[data-unsaid] {
+  visibility: hidden;
+}
+.new-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.new-composer .field {
+  flex-basis: 100%;
+}
+.new-composer .pick {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.new-composer button[type="submit"] {
+  margin-inline-start: auto;
+}
+.new-composer .spinner {
+  margin-right: var(--space-2);
+}
 .new-box-form {
   display: grid;
   gap: var(--space-3);
