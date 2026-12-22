@@ -55,11 +55,13 @@ type liveAgent struct {
 	silent         bool   // nothing was ever written to it
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
+	stopAsked      bool   // the user stopped it
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
-		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending')
+		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
+		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop')
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -69,7 +71,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -87,6 +89,7 @@ type liveLoop struct {
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
 	owed   map[string]bool   // runs that may still be owed a refusal
+	stops  map[string]*stopping
 	beside sync.WaitGroup
 }
 
@@ -95,7 +98,7 @@ type liveLoop struct {
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
-		owed: make(map[string]bool)}
+		owed: make(map[string]bool), stops: make(map[string]*stopping)}
 	defer x.beside.Wait()
 	defer x.own.Close()
 	defer cancel()
@@ -190,6 +193,9 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		if err := x.refuseOwed(ctx, a); err != nil {
 			return err
 		}
+	}
+	if a.stopAsked {
+		x.end(ctx, a)
 	}
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:

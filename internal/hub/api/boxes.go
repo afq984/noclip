@@ -27,6 +27,8 @@ type Boxes struct {
 	Power func(ctx context.Context, box string, on bool) error
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
+	// Stop runs agent.stop.
+	Stop func(context.Context, boxes.AgentStop) error
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
@@ -56,7 +58,9 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.powerBox(id, get[string](req, "box"), t == "box.start")
 	case t == "agent.start":
 		x.startAgent(id, req)
-	default: // agent.stop and agent.resume
+	case t == "agent.stop":
+		x.stopAgent(id, req)
+	default: // agent.resume
 		x.err(id, "not_supported")
 	}
 }
@@ -118,6 +122,47 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 			x.reply(id, x.s.started(q.Box, made, err), 0)
 		}()
 	}
+}
+
+// stopAgent answers agent.stop. Errors are logged, not sent.
+func (x *connection) stopAgent(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	q := boxes.AgentStop{Device: x.device, Key: get[string](req, "key"), Box: at.Box, Agent: at.Agent, Run: get[string](req, "run")}
+	switch _, listed := x.s.State.ListedBox(q.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !boxKey.MatchString(q.Key) || q.Run == "":
+		x.err(id, "bad_request")
+	default:
+		go func() { // the stop goes on when this connection drops
+			x.reply(id, x.s.stopped(q, x.s.Boxes.Stop(context.Background(), q)), 0)
+		}()
+	}
+}
+
+func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
+	if err == nil {
+		return map[string]any{"t": "ok"}
+	}
+	if state, ok := errors.AsType[boxes.AgentState](err); ok {
+		return boxError("agent_state", "agent_state", map[string]string{"reason": string(state)})
+	}
+	switch {
+	case errors.Is(err, boxes.ErrNoAgent):
+		return boxError("not_found", "not_found", nil)
+	case errors.Is(err, boxes.ErrKeyReused):
+		return boxError("rid_conflict", "rid_conflict", nil)
+	case errors.Is(err, boxes.ErrUnknown):
+		log.Printf("box %s: agent.stop: %v", q.Box, err)
+		return boxError("outcome_unknown", "outcome_unknown", nil)
+	}
+	log.Printf("box %s: agent %s not stopped: %v", q.Box, q.Agent, err)
+	b, _ := s.State.ListedBox(q.Box)
+	status := boxState(b)
+	if status == "running" { // and yet it takes no work
+		status = "recovering"
+	}
+	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
 }
 
 // badFolder, badModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).

@@ -47,7 +47,7 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 - **What still runs.** Suspension stops the hub's writes, not the CLI. Prompts already in the CLI's queue can run in the
   new session (**measured** in review 3: a prompt queued behind `/clear` ran there after input closed). The agent says
   so.
-- **Stopping.** Stop now on a suspended child sends no line: it closes the input, and signals stay the user's choice.
+- **Stopping.** Stop now on a suspended child sends no line: it closes the input, and an agent that stays is signalled (api.md, agent.stop).
   Abandoning output still in the journal takes the records side's explicit loss cleanup. Work already dispatched keeps
   its own outcome, apart from unsent holds (History).
 - **Resume** tries the old session only after Release or Retire. It can fail: when `/clear` was the session's first
@@ -306,7 +306,7 @@ display at its commit, even before the turn's `result`; an Interrupt request alo
     exited 1 because its last result was an error;
   - **during recovery or suspension,** it closes and offers cleanup with no new write.
 
-  Signals to the process group are the user's to choose when it is stuck.
+  An agent still there after Stop now is signalled (api.md, agent.stop).
 
 ## The contract with the records side
 

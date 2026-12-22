@@ -1014,9 +1014,12 @@ show as unknown, and output the hub hasn't read may be lost.
   write. `ok` means saved and promises no more. The hub also sends one Interrupt if it can at that moment: the agent
   ready and unfaulted, no write waiting for its outcome, the box not recovering, and the harness able to take it.
   Otherwise it only closes. A close that failed or timed out stays owed, and is sent once the hub reaches the same process
-  again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
-  process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
-  and leaves the session running.
+  again (`internal/hub/boxes/controls.go`). Work already written may still run. A closed input doesn't end the
+  process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. An agent still there 10 s after
+  the hub saw the Stop gets `SIGTERM` to its process group, and 10 s later `SIGKILL`
+  (`internal/hub/boxes/agentstop.go`), so a Stop also ends one that hangs, and cuts off a turn that takes longer. A
+  hub restart or a box opened again counts the time anew. A process that left the group goes on, until its box or the
+  host's unit stops. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
