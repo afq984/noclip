@@ -1017,7 +1017,7 @@ show as unknown, and output the hub hasn't read may be lost.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
-  (`boxes/records.go:302–315`, not tested here), and `driverNote` says so.
+  (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
 
 **Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
 refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no
@@ -1048,7 +1048,7 @@ longer lists `unconfirmed`), never an internal error.
 
 Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`inputs.go:262–300`); ready needs the
 Initialize written and answered (`inputs.go:371–410`); Resume's target moves only for a ready driver (`starts.go:350–355`);
-the session-move bar (`starts.go:222–240`); the two scan outcomes (`claude.go:29–37,84–98`).
+the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:29–37,88–102`).
 
 **Addresses.** A box agent's `m` is `box:<box ID>` and its `term` the agent's ID. `:` is outside the alphabet of
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
