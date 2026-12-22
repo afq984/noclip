@@ -646,14 +646,14 @@ func TestBoxAgents(t *testing.T) {
 	two := []hub.Agent{agent("a-1", "live"), agent("a-2", "stopped")}
 	r.Box(box("recovering", ""))
 	r.BoxAgents("b-1", two)
-	next("box recovering", "a-1 live true; a-2 stopped true")
+	next("box recovering", "a-1 live true; a-2 stopped false")
 	r.Box(box("recovering", ""))
 	r.BoxAgents("b-1", two)
 	next()
 	r.Box(box("", ""))
-	next("box ; a-1 live false; a-2 stopped false")
+	next("box ") // the box alone doesn't show that its agents are watched again
 	r.BoxAgents("b-1", two)
-	next()
+	next("a-1 live false") // an ended agent isn't sent again
 	r.BoxAgents("b-1", []hub.Agent{agent("a-2", "live")})
 	next("a-2 live false; -a-1")
 	stopping := box("", "")
@@ -662,6 +662,21 @@ func TestBoxAgents(t *testing.T) {
 	next("box ; a-2 live true")
 	r.Box(box("", "closed"))
 	next("box ")
+	// One that ends while its box is out of sight is no longer stale.
+	r.BoxAgents("b-1", []hub.Agent{agent("a-2", "stopped")})
+	next("a-2 stopped false")
 	r.BoxAgents("b-1", nil)
 	next("-a-2")
+	// A box that isn't running is out of sight, and an agent whose records
+	// couldn't be read stays stale in a running one.
+	stopped := box("", "")
+	stopped.Phase = "stopped"
+	r.Box(stopped)
+	r.BoxAgents("b-1", []hub.Agent{agent("a-3", "live")})
+	next("box ", "a-3 live true")
+	r.Box(box("", ""))
+	unread := agent("a-3", "live")
+	unread.Stale = true
+	r.BoxAgents("b-1", []hub.Agent{unread})
+	next("box ")
 }

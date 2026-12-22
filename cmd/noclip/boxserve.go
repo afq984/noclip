@@ -122,9 +122,14 @@ func (h *hubBoxes) close() {
 // tellBox puts a box, and then its agents as the records have them, in the
 // app's list.
 func tellBox(db *store.Store, registry *state.Registry) func(hub.Box) {
+	logged := map[string]string{} // by box, the damaged records already named
 	return func(b hub.Box) {
 		registry.Box(b)
-		agents, err := boxes.Agents(context.Background(), db, b.Box)
+		agents, bad, err := boxes.Agents(context.Background(), db, b.Box, registry.Get)
+		if said := fmt.Sprint(bad); bad != nil && logged[b.Box] != said {
+			logged[b.Box] = said
+			fmt.Fprintf(os.Stderr, "noclip: box %s: some records can't be read: %s\n", b.Box, said)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "noclip: box %s: its agents can't be listed: %v\n", b.Box, err)
 			return
