@@ -3,6 +3,11 @@
 CREATE TABLE boxes (
   id TEXT PRIMARY KEY,
   label TEXT NOT NULL,
+  create_device TEXT NOT NULL CHECK (create_device <> ''),
+  create_key TEXT NOT NULL CHECK (length(CAST(create_key AS BLOB)) BETWEEN 1 AND 64
+    AND instr(create_key,char(0)) = 0 AND create_key NOT GLOB '*[^a-zA-Z0-9_-]*'),
+  create_label TEXT NOT NULL,
+  create_harnesses TEXT NOT NULL CHECK (json_type(create_harnesses) = 'array'),
   created_at INTEGER NOT NULL,
   phase TEXT NOT NULL CHECK (phase IN ('creating','stopped','starting','running','stopping','deleting')),
   home TEXT NOT NULL,
@@ -13,6 +18,7 @@ CREATE TABLE boxes (
   desired_revision INTEGER,
   launch_revision INTEGER,
   last_request_id INTEGER NOT NULL DEFAULT 0 CHECK (last_request_id >= 0),
+  UNIQUE (create_device, create_key),
   CHECK (desired_revision IS NOT NULL OR phase IN ('creating','deleting')),
   CHECK (launch_revision IS NOT NULL OR phase NOT IN ('starting','running','stopping')),
   FOREIGN KEY (id, desired_revision) REFERENCES box_settings(box, revision),

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
+	"golang.org/x/sys/unix"
 )
 
 type records struct{ db *store.Store }
@@ -38,6 +40,8 @@ type box struct {
 	FirstSeenAt     int64
 	// Distinguish two starts with identical settings across a retirement.
 	retired int64
+
+	initialLabel, initialHarnesses string // original label and sorted JSON set, even after edits
 }
 
 var errStale = errors.New("box state changed or operation out of order")
@@ -45,14 +49,15 @@ var errStale = errors.New("box state changed or operation out of order")
 const selectBox = `SELECT b.id,b.label,b.created_at,b.home,b.config_home,b.data_home,b.runtime_dir,b.state_dir,
 	b.phase,coalesce(b.desired_revision,0),coalesce(b.launch_revision,0),
 	coalesce(i.instance,''),coalesce(i.protocol,0),coalesce(i.first_seen_at,0),coalesce(i.revision,0),
-	(SELECT count(*) FROM box_instances WHERE box=b.id AND retired_at IS NOT NULL)
+	(SELECT count(*) FROM box_instances WHERE box=b.id AND retired_at IS NOT NULL),b.create_label,b.create_harnesses
 	FROM boxes b LEFT JOIN box_instances i ON i.box=b.id AND i.retired_at IS NULL`
 
 func scanBox(row interface{ Scan(...any) error }) (box, error) {
 	var b box
 	var revision int64
 	err := row.Scan(&b.ID, &b.Label, &b.CreatedAt, &b.Home, &b.ConfigHome, &b.DataHome, &b.RuntimeDir, &b.StateDir,
-		&b.Phase, &b.Desired, &b.Launch, &b.Instance, &b.Protocol, &b.FirstSeenAt, &revision, &b.retired)
+		&b.Phase, &b.Desired, &b.Launch, &b.Instance, &b.Protocol, &b.FirstSeenAt, &revision, &b.retired,
+		&b.initialLabel, &b.initialHarnesses)
 	if err != nil {
 		return box{}, err
 	}
@@ -90,24 +95,72 @@ func validPath(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && utf8.ValidString(p) && !strings.ContainsRune(p, 0)
 }
 
-func (r records) create(ctx context.Context, label string, paths roots) (box, error) {
-	b := box{ID: hub.ID("b-", 16), Label: label, CreatedAt: time.Now().UnixMilli(), roots: paths, Phase: "creating"}
-	if !launch.ValidID(b.ID) {
-		return box{}, errors.New("invalid box ID")
+type createRequest struct {
+	Device, Key, Label string // Device comes from authentication.
+	Harnesses          []string
+}
+
+func unknownHarness(h string) bool { return h != "claude" && h != "codex" && h != "agy" }
+
+// Only a committed insert returns true and may prepare a fresh home.
+// A retry returns the current box, even if creation is still incomplete.
+func (r records) create(ctx context.Context, q createRequest, paths roots) (box, bool, error) {
+	return r.reserveBox(ctx, q, paths, func() string { return hub.ID("b-", 16) })
+}
+
+func (r records) reserveBox(ctx context.Context, q createRequest, paths roots, newID func() string) (box, bool, error) {
+	if q.Device == "" || len(q.Key) > 64 || !localName.MatchString(q.Key) ||
+		!utf8.ValidString(q.Label) || slices.ContainsFunc(q.Harnesses, unknownHarness) {
+		return box{}, false, errors.New("invalid box creation request")
 	}
-	for _, p := range []string{b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir} {
-		if !validPath(p) {
-			return box{}, errors.New("invalid box root")
+	names := append([]string{}, q.Harnesses...)
+	slices.Sort(names)
+	data, _ := json.Marshal(slices.Compact(names))
+next:
+	for attempt := 0; ; attempt++ {
+		b, err := scanBox(r.db.DB.QueryRowContext(ctx, selectBox+" WHERE b.create_device=? AND b.create_key=?", q.Device, q.Key))
+		if err == nil && (b.initialLabel != q.Label || b.initialHarnesses != string(data)) {
+			return box{}, false, errors.New("box creation request changed")
+		}
+		if err != sql.ErrNoRows {
+			return b, false, err
+		}
+		if attempt == 4 {
+			return box{}, false, errors.New("box ID collision")
+		}
+		b = box{ID: newID(), Label: q.Label, CreatedAt: time.Now().UnixMilli(), roots: paths, Phase: "creating",
+			initialLabel: q.Label, initialHarnesses: string(data)}
+		socket := launch.SocketPath(b.RuntimeDir, b.ID)
+		if !validPath(b.Home) || !validPath(b.ConfigHome) || !validPath(b.DataHome) || !validPath(b.StateDir) ||
+			!validPath(b.RuntimeDir) || !launch.ValidID(b.ID) || len(socket) >= len(unix.RawSockaddrUnix{}.Path) {
+			return box{}, false, errors.New("invalid box root, ID or socket path")
+		}
+		// Probe outside the write transaction. The installer must still
+		// create the directory exclusively after reservation.
+		for _, path := range []string{filepath.Join(b.ConfigHome, "noclip", "boxes", b.ID+".json"),
+			filepath.Join(b.DataHome, "noclip", "boxes", b.ID), filepath.Join(b.StateDir, "boxes", b.ID),
+			filepath.Dir(socket)} {
+			if _, err := os.Lstat(path); err == nil {
+				continue next
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return box{}, false, err
+			}
+		}
+		err = r.db.Tx(ctx, func(c *sql.Conn) error { return insertBox(ctx, c, b, q) })
+		if err == nil {
+			return b, true, nil
+		}
+		if err != sql.ErrNoRows { // Otherwise another caller won the key or took this ID.
+			return box{}, false, err
 		}
 	}
-	err := r.db.Tx(ctx, func(c *sql.Conn) error {
-		return c.QueryRowContext(ctx, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase)
-			VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`, b.ID, b.Label, b.CreatedAt, b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir, b.Phase).Scan(&b.ID)
-	})
-	if err != nil {
-		return box{}, err
-	}
-	return b, nil
+}
+
+func insertBox(ctx context.Context, c *sql.Conn, b box, q createRequest) error {
+	return c.QueryRowContext(ctx, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,
+		create_device,create_key,create_label,create_harnesses) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT DO NOTHING RETURNING id`, b.ID, b.Label, b.CreatedAt, b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir, b.Phase,
+		q.Device, q.Key, q.Label, b.initialHarnesses).Scan(&b.ID)
 }
 
 // Compare under BEGIN IMMEDIATE. The lifecycle owner still serialises
@@ -150,7 +203,7 @@ func (r records) configure(ctx context.Context, b box, s launch.Settings) error 
 		return errors.New("invalid box settings")
 	}
 	for i, h := range s.Harnesses {
-		if h != "claude" && h != "codex" && h != "agy" || slices.Contains(s.Harnesses[:i], h) {
+		if unknownHarness(h) || slices.Contains(s.Harnesses[:i], h) {
 			return errors.New("invalid box harness selection")
 		}
 	}

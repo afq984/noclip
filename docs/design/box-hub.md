@@ -5,9 +5,17 @@
 
 ## What the hub keeps
 
-Each box has a permanent ID, settings revisions and a record of each instance. The hub
-installs the versioned box program before atomically publishing the settings that name
-it. Those settings include the hub's effective state folder and other paths to protect.
+Before sending Create, the app saves a fresh key. The hub saves the requesting device
+and key with the original label and set of harnesses. A retry returns the current box,
+even after a rename. Refuse a changed request under the same device and key. Only the
+caller that inserted the box may prepare its home and copy logins. Deleting the box
+releases the key, so a later retry creates a new box.
+
+Each box keeps its ID for life. Generate 128 random bits, check the store and host
+paths for collisions and create the box directory exclusively. The hub keeps settings
+revisions and a record of each instance. It installs the versioned box program before
+atomically publishing the settings that name it. Those settings include the hub's
+effective state folder and other paths to protect.
 
 Before requesting a start, the hub freezes the desired settings revision for that
 launch. Later edits apply to the next launch. A replacement found on the same unit

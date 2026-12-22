@@ -13,8 +13,10 @@ import (
 func PopulateBoxes(t testing.TB, db *sql.DB) func(*sql.DB) {
 	t.Helper()
 	_, err := db.Exec(`
-		INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
-			VALUES('b','saved',1,'creating','/home','/config','/data','/run','/state');
+		INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+			create_device,create_key,create_label,create_harnesses)
+		VALUES('b','saved',1,'creating','/home','/config','/data','/run','/state','phone','create-1','original','["agy","claude"]'),
+			('c','new',2,'creating','/home','/config','/data','/run','/state','laptop','create-1','new','[]');
 		INSERT INTO box_settings VALUES('b',1,'program','["claude"]','[]','/state','[]');
 		UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running',last_request_id=5 WHERE id='b';
 		INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id)
@@ -94,7 +96,7 @@ func PopulateBoxes(t testing.TB, db *sql.DB) func(*sql.DB) {
 func snapshot(t testing.TB, db *sql.DB) map[string][][]any {
 	t.Helper()
 	result := make(map[string][][]any)
-	for _, table := range []string{"boxes", "box_settings", "box_instances", "box_starts ORDER BY start_id",
+	for _, table := range []string{"boxes ORDER BY id", "box_settings", "box_instances", "box_starts ORDER BY start_id",
 		"box_drivers ORDER BY agent", "box_processes ORDER BY process", "box_events ORDER BY process,stream,end_offset,ordinal",
 		"box_requests ORDER BY hub_id", "box_inputs ORDER BY process,input_id", "box_stream_ranges ORDER BY process,stream,kind"} {
 		rows, err := db.Query("SELECT * FROM " + table)

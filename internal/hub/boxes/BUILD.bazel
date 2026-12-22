@@ -36,6 +36,7 @@ go_test(
     srcs = [
         "claude_test.go",
         "controls_test.go",
+        "creation_test.go",
         "eligible_test.go",
         "inputs_test.go",
         "issuer_test.go",

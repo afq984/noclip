@@ -12,8 +12,9 @@ import (
 const boxTables = `('boxes','box_settings','box_instances','box_starts','box_processes',
 	'box_requests','box_inputs','box_events','box_drivers','box_stream_ranges')`
 
-const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir)
-	VALUES(?, 'saved', 1, 'creating', '/home', '/config', '/data', '/run', '/state')`
+const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+	create_device,create_key,create_label,create_harnesses)
+	VALUES(?1, 'saved', 1, 'creating', '/home', '/config', '/data', '/run', '/state','dev',?1,'saved','[]')`
 
 func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 	t.Helper()
@@ -275,6 +276,13 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 		fk        = "FOREIGN KEY constraint failed"
 	)
 	for _, tc := range []struct{ name, query, want string }{
+		{"creation key", `UPDATE boxes SET create_key='a' WHERE id='b'`, unique + "boxes.create_device, boxes.create_key"},
+		{"missing creator", `UPDATE boxes SET create_device=''`, check + "create_device"},
+		{"empty creation key", `UPDATE boxes SET create_key='' WHERE id='a'`, check + "length"},
+		{"long creation key", `UPDATE boxes SET create_key=substr(hex(zeroblob(33)),1,65) WHERE id='a'`, check + "length"},
+		{"malformed creation key", `UPDATE boxes SET create_key='x/y' WHERE id='a'`, check + "length(CAST(create_key AS BLOB))"},
+		{"NUL in creation key", `UPDATE boxes SET create_key='a'||char(0)||'b' WHERE id='a'`, check + "length(CAST(create_key AS BLOB))"},
+		{"initial harnesses", `UPDATE boxes SET create_harnesses='{}'`, check + "json_type(create_harnesses)"},
 		{"active instance", newInstance, unique + "box_instances.box"},
 		{"pending start", newStart, unique + "box_starts.box, box_starts.instance"},
 		{"pending input", newInput, unique + "box_inputs.box, box_inputs.instance, box_inputs.process"},
