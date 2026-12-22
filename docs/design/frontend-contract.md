@@ -48,7 +48,8 @@ Messages and states: [api.md §2.9](api.md#29-boxes). Show a box's status and it
 A box agent's `m` is `box:<box ID>`. What the app keeps about boxes has its own storage, apart from the terminal keys
 an earlier shell reads (`pending`, `agents`, `page:`), so a rolled-back shell never queries or reposts a box send:
 
-- unfinished box sends, saved creation and start keys, and cached box agents and pages;
+- unfinished box sends, each saved whole before it is posted, the send cursor, saved creation and start keys, and
+  cached box agents and pages;
 - each scoped to the hub's ID and the paired device. After pairing again, never resend a creation or start saved for
   another device: it would make a second box or agent.
 - Without `welcome.boxes`, keep them and send nothing.
@@ -69,6 +70,7 @@ The app can't be proven against these on the mock. Each names the hub part whose
 | A check finding a running box's process gone, and starting it again | box lifecycle |
 | New protected paths taken at the next start; moved hub folders failing `setup` | box lifecycle |
 | A Resume without `key` and `run` is refused. The mock takes one with neither, as the preview app still sends it | box lifecycle |
+| A queued send expiring, the rate limit, a revoked device's holds, the limit on encoded input | box sends |
 | Which folders a box can use: `failNextBox("folder")` stages the refusal | start admission |
 | Pages of machines and boxes, deltas held behind a snapshot's pages, a delta split in several | hub API publisher |
 | Hard limits on records other than questions, and the outbound queue's size | hub API publisher |

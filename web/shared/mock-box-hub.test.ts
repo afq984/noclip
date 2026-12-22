@@ -748,6 +748,29 @@ test("held prompts are bounded, cancelled once for all, and dropped unsent", asy
   assert.equal(await result({ ...stop, key: "x2", run: a.driver!.run }), "ok");
 });
 
+test("a reply can overtake an earlier push, which a reconnect still brings", async () => {
+  const { hub, transport, messages, connect, result, agent } = await setup("agent-question");
+  const a = agent("a-scenario");
+  assert.equal(await result(prompt(a, "first")), "queued");
+  hub.holdPageReplies("send.state", true);
+  assert.equal(await result({ t: "send.cancel", rid: rid("first") }), "cancelled");
+  assert.equal(await result(prompt(a, "second")), "queued");
+  messages.length = 0;
+  hub.boxes.scene(a.term, { driver: { state: "stopped", run: a.driver!.run } });
+  await flush();
+  assert.equal(messages.some((m) => m.t === "send.state"), false);
+  // A cursor taken from the last reply would skip what the push carried.
+  const last = Math.max(...hub.inspect().sends.filter((s) => s.request.rid === rid("first")).map((s) => s.state.version));
+  transport.setOnline(false);
+  hub.holdPageReplies("send.state", false);
+  transport.setOnline(true);
+  await connect();
+  messages.length = 0;
+  transport.send({ t: "resume", id: "after", sends: { since: last } });
+  await flush();
+  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [[rid("second"), "done"]]);
+});
+
 test("a hub without boxes says nothing about them and refuses their messages", async () => {
   const { welcome, result } = await setup("old-hub");
   assert.equal(welcome.t === "welcome" && welcome.boxes, undefined);

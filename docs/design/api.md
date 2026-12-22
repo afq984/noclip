@@ -1124,6 +1124,20 @@ the harness said to the request, and the turn ends with its own result, in the A
 After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
 (`recoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
+**One ordered stream.** Box and terminal sends share the version counter and one cursor.
+
+- The hub reads both kinds of a device's sends after `since` in one snapshot, orders them by `version`, and sends at most
+  500, then `sends.more` with the last one sent. A send that changes takes a higher version and comes again; gaps are
+  normal.
+- A reply, a `send.state` with `re`, can overtake an earlier push that is still on its way. So the app moves its cursor
+  only on a `send.state` without `re`; a reply updates its own `rid` alone. Either replaces what the app has for that
+  `rid` only with a higher `version`.
+- The app saves the states it applied together with the cursor, and resumes from what it saved. An app that takes box
+  sends keeps the cursor under a key of its own, scoped to the hub and paired device, starting at 0.
+- Boxes and agents share the one `(epoch, v)` journal. A new box's `boxUpsert` comes before any agent of it, and `v`
+  rises by one from delta to delta: the app drops an older one and resumes when one is missing. `ok` can come before the
+  delta that shows what it did.
+
 **Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
 from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,
 diagnostic, attribution or capability a box supplies routes a request, names a target or turns a feature on.

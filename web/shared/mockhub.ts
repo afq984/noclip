@@ -666,7 +666,7 @@ export class MockHub {
   }
   private emit(c: MockTransport, m: HubMessage) {
     const message = clone(m);
-    const held = m.t === "conv.page" || m.t === "chat.page" || m.t === "chat.msg"
+    const held = m.t === "conv.page" || m.t === "chat.page" || m.t === "chat.msg" || m.t === "send.state" && !m.re
       ? this.heldPages[m.t]
       : undefined;
     if (held) held.push(() => c.emit(message));
@@ -2034,7 +2034,8 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
-type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
+/** `send.state` holds pushes alone, so a reply can overtake them as it can on the hub. */
+type HeldChatReply = "conv.page" | "chat.page" | "chat.msg" | "send.state";
 
 export interface MockControl {
   failNextBox(failure: BoxFailure): void;
