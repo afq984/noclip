@@ -9,7 +9,7 @@ import { RealTransport, closeAction, backoff } from "./transport.ts";
 import { Session } from "./session.ts";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
-import type { ClientMessage, HubMessage } from "../shared/protocol.ts";
+import type { Agent, Box, ClientMessage, HubMessage } from "../shared/protocol.ts";
 import { clickURL, pushPayload } from "./notification.ts";
 
 test("signed bytes are UTF-8, origin-bound, with no trailing newline; Go verifies P1363", async () => {
@@ -153,6 +153,41 @@ test("session authenticates, reports online before welcome and continues sends w
   s.sockets[0]!.message({ t: "agents.snapshot", epoch: "current", v: 8, machines: [], agents: [] });
   s.sockets[0]!.message({ t: "sends.more", since: 503 });
   assert.deepEqual(s.sockets[0]!.sent[2], { t: "resume", id: "~r2", agents: { epoch: "current", v: 8 }, sends: { since: 503 } });
+});
+
+test("session passes on a paged list only when whole, and keeps its cursor until then", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const s = setup(); const seen: HubMessage[] = [];
+  const session = new Session(s.transport, mockAuth, () => ({ agents: { epoch: "old", v: 1 }, sends: { since: 0 } }));
+  t.after(() => session.close()); session.subscribe(m => { if (m.t !== "welcome") seen.push(m); }); session.connect();
+  const agent = (term: string) => ({ m: "local", term }) as Agent;
+  const box = (id: string) => ({ box: id }) as Box;
+  const first: HubMessage = { t: "agents.snapshot", epoch: "e", v: 5, machines: [], agents: [agent("a")], more: true };
+  const middle: HubMessage = { t: "agents.page", epoch: "e", v: 5, boxes: [box("b-1")], agents: [agent("b")], more: true };
+  const last: HubMessage = { t: "agents.page", epoch: "e", v: 5, agents: [agent("c")] };
+  const open = async () => {
+    const socket = s.sockets.at(-1)!;
+    socket.message(hello); await flush(); socket.message(welcome);
+    return socket;
+  };
+  // A socket that closes half-way leaves nothing behind, and its later pages belong to no list.
+  let socket = await open();
+  socket.message(first); socket.message(middle);
+  socket.close(1006); t.mock.timers.tick(500);
+  socket = await open();
+  socket.message(last);
+  assert.deepEqual(seen, []);
+  // A new snapshot starts over. A page of another list is dropped.
+  socket.message(first); socket.message(first);
+  socket.message({ ...last, v: 4 }); socket.message(middle);
+  socket.message({ t: "sends.more", since: 9 });
+  assert.deepEqual(socket.sent.at(-1), { t: "resume", id: "~r3", agents: { epoch: "old", v: 1 }, sends: { since: 9 } });
+  socket.message(last);
+  assert.deepEqual(seen, [{ t: "agents.snapshot", epoch: "e", v: 5, machines: [], boxes: [box("b-1")],
+    agents: [agent("a"), agent("b"), agent("c")] }]);
+  socket.message({ t: "sends.more", since: 10 });
+  assert.deepEqual(socket.sent.at(-1), { t: "resume", id: "~r4", agents: { epoch: "e", v: 5 }, sends: { since: 10 } });
+  assert.deepEqual(first.agents, [agent("a")]);
 });
 
 test("stale auth resolves while the replacement socket is still open", async t => {

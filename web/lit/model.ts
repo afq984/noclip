@@ -507,7 +507,12 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
-        if (m.boxes) this.boxes = m.boxes;
+        if (m.boxUpsert) {
+          // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
+          const boxes = new Map(this.boxes.map((b) => [b.box, b]));
+          for (const box of m.boxUpsert) boxes.set(box.box, box);
+          this.boxes = [...boxes.values()];
+        }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (
           this.key !== previousKey ||

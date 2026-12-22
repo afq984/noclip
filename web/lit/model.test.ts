@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
-import type { Page, TranscriptEvent } from "../shared/protocol.ts";
+import type { Box, Page, TranscriptEvent } from "../shared/protocol.ts";
 import {
   HubStore,
   echoCovered,
@@ -416,6 +416,49 @@ test("refused stale prompt stays retained; recovery uses a new rid and the lates
   );
   assert.ok(echoCovered(model.sends[0]!, model.page));
 });
+test("boxUpsert adds a box last and replaces one in its place", async (t) => {
+  const { model, hub } = await setup(t);
+  const { host } = hub.boxes as unknown as {
+    host: { boxChanged(box: Box): void };
+  };
+  const box = (id: string, phase: Box["phase"]): Box => ({
+    box: id,
+    label: id,
+    harnesses: ["claude"],
+    phase,
+  });
+  host.boxChanged(box("b-one", "stopped"));
+  host.boxChanged(box("b-two", "starting"));
+  host.boxChanged(box("b-one", "running"));
+  await settle();
+  assert.deepEqual(
+    model.boxes.map((b) => [b.box, b.phase]),
+    [
+      ["b-one", "running"],
+      ["b-two", "starting"],
+    ],
+  );
+});
+
+test("a list the hub cuts into pages reaches the model as one", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.pageBytes = 600;
+  const model = new HubStore();
+  model.route = "/";
+  const counts: number[] = [];
+  t.after(() => model.dispose());
+  const session = new Session(hub.transport(), mockAuth, model.resume);
+  session.subscribe((m) => {
+    if (m.t === "agents.snapshot") counts.push(m.agents.length);
+    assert.notEqual(m.t, "agents.page");
+  });
+  await model.start(session);
+  await settle();
+  assert.ok(fixtures.agents.agents.length > 2);
+  assert.deepEqual(counts, [fixtures.agents.agents.length]);
+  assert.equal(model.agents.length, fixtures.agents.agents.length);
+});
+
 test("offline sends retain their rid and original aim across reconnect", async (t) => {
   const { model, hub } = await setup(t);
   hub.online(false);

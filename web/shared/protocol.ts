@@ -898,8 +898,6 @@ export type HubMessage =
       machines?: Machine[];
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
-      /** No hub sends this. The app still reads it; drop both with the box screens. */
-      boxes?: Box[];
       approvalDefaults?: ApprovalDefault[];
     }
   | { t: "sends.more"; since: number }
