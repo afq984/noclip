@@ -355,7 +355,7 @@ so nothing commits unseen in between.
 |---|---|---|
 | `agents` | `(epoch, v)`: `epoch` is random per hub process; `v` rises by 1 per change | Same epoch and `v` still in the journal (the last 1024 deltas): the deltas after `v`. Otherwise an `agents.snapshot`, in pages when long (§2.9). |
 | `sends` (own device) | `version` (`meta.send_version`, persistent) | The oldest 500 rows with `version > since`, in order, then `{"t":"sends.more","since":<last>}` if more remain. The client asks again with that value. `since` is the highest version the client has stored. |
-| `boxSends` (own device) | `version` of `box.send.state` | Every box message changed since, up to 500 (§2.9). |
+| `boxSends` (own device) | `version` of `box.send.state` | Every box message changed since, up to 100 (§2.9). |
 | `conv` | the transcript `cursor` (`te §3.3`) | `conv.open` with the cached cursor (§2.3) |
 | `screen` | `rev` per agent, in memory | `screen.view` |
 
@@ -901,7 +901,8 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 **Versions.** `welcome.boxes` lists the harnesses a box can be given, and whether the hub can start their agents.
 Without it the app offers nothing about boxes. The change that first serves boxes moves `proto` to 3 on both ends. An
 older app then gets 4426 and updates. A newer app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A
-hub without these messages answers them with `bad_request`.
+hub without these messages answers them with `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes
+are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
@@ -923,7 +924,7 @@ hub without these messages answers them with `bad_request`.
 **After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,
 so `resume.sends.since` and `resume.boxSends.since` still work. Boxes and agents are listed again, running
 boxes as recovering until the hub has caught up, and held prompts stay held. A creation that was under way is listed
-`incomplete`. What the hub keeps of a refusal waits for the saved-records design.
+`incomplete`, and one that was starting or stopping `start_unconfirmed` or `stop_unconfirmed` until the hub checks it.
 
 **Box status.** A delta carries each changed box whole, in `boxUpsert`. A start or stop that isn't `ok` is
 `box_unavailable`, `outcome_unknown`, or `box_failed{box,reason}`. The hub's code behind these: `Manager.Create` and
@@ -951,8 +952,10 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
   check that finds a running box's process gone ends its runs, and the same `box.start` may start it again.
 - **Order.** Requests for one box run one at a time. A Stop cancels every start that is waiting or running, and a later
   start waits for it and checks again. `cancelled` says that a Stop overtook the start, not that the box is stopped.
+  A start or stop goes on when the connection that asked for it drops.
 - **Saved settings.** A box that isn't running takes the hub's new program and protected paths when it next starts. A
-  running or starting box whose protected paths changed is refused `settings_changed` until it is stopped. If the hub's
+  running or starting box whose mounts now overlap a protected path is refused `settings_changed` until it is stopped; a
+  changed list alone doesn't count. If the hub's
   own folders moved, every start and stop of the box fails `setup`.
 
 | Reason | Meaning | What the user can do |
@@ -966,9 +969,13 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
 | `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
 | `unit_active` | An unexpected box process is running; noclip can't tell its origin and leaves it alone. | On the hub's host, `systemctl --user stop noclip-box@<box>.service`. |
-| `settings_changed` | The hub's protected paths changed while the box was up. | Stop, then Start. |
+| `settings_changed` | The box, still up, mounts a path the hub now protects. | Stop, then Start. |
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
-| `stalled` | An agent's output can't be read. | Stop that agent. |
+| `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
+| `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
+| `closed` | After the first trial: the hub won't serve this box; every request for it is refused. | See the hub's log. |
+
+`Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
 `start_failed`, `exited`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of the last
 attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the next start or stop finds what is wrong
@@ -1004,8 +1011,10 @@ show as unknown, and output the hub hasn't read may be lost.
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists `modes` and `models`, the
   default first, and the app offers those, sends one as `mode` or `model` or leaves it out for the default, and never
   reads a choice off an earlier run. Resume keeps both. In the first trial only modes that don't ask are listed (council
-  session 033): for Claude Code `["bypassPermissions"]`. `models` begins with `default`, the harness's own choice; where
-  the hub gets the other names is open. An omitted folder means the home.
+  session 033): for Claude Code `["bypassPermissions"]`. The hub offers the model `default`, the harness's own
+  choice, until an agent has started in the box, and after that also the names Claude Code last reported there
+  (`Box.models`, at most 16, each within `model`'s limits; the box targets below leave them out). The app must work with
+  `default` alone. An omitted folder means the home.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
@@ -1075,8 +1084,9 @@ device and `rid`, apart from the terminal queue. A box message's state is
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt.
   `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later run.
-- **A retry is the identical message.** The hub looks up the `rid` before the agent: the same message gets the saved
-  state, whatever has happened since, and a changed one `rid_conflict`.
+- **A retry is the same message:** `rid`, `box`, `agent`, `kind`, `aim` and `payload`. `heldMs` is the time since the
+  tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
+  `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
 - **Prompt:** `kind: "text"`, `payload: {text}`. An agent that is initializing or busy takes a hold, which also waits
   through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
 - **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one.
@@ -1088,7 +1098,7 @@ serve with one past the bound. A `since` outside the range is `bad_request`.
 
 **Refused for good, or not now.** A lasting refusal is saved and answered as `box.send.state` `done`: the message is
 finished, and a new try needs a new `rid`. A passing one saves nothing and is `err{code, retry: true}`: the app keeps a
-prompt in its outbox and posts it again, unchanged. So a prompt written offline survives a hub restart under its `rid`.
+prompt in its outbox and posts it again as a retry. So a prompt written offline survives a hub restart under its `rid`.
 
 | Saved refusal | `outcome` · `reason` |
 |---|---|
@@ -1107,13 +1117,18 @@ prompt in its outbox and posts it again, unchanged. So a prompt written offline 
 | Over the rate of §2.7 | `rate_limited` |
 | Another write holds the slot an Interrupt needs | `busy` |
 
-**Waiting after "not now".** The app posts the message again when the agent's or box's record changes, after a new
-connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), and whichever it is, never within 5 seconds
-of the last try. A `send.query` answer of `none` waits the same way (today the app resends at once,
+**Waiting after "not now".** A change of the agent's or box's record gets one try, 1 second later. Otherwise the app
+posts again after a new connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), never within 5
+seconds of the last try. A `send.query` answer of `none` waits the same way (today the app resends at once,
 `web/lit/model.ts:648`). An agent's waiting messages go oldest first, the next one once the one before has a state. An
 Interrupt is never posted again.
 
-**Keeping the text.** The app keeps a prompt until it reads `delivered`, or the user cancels or dismisses it. After
+**Keeping the text.** A message the user wrote never disappears without a word. `delivered` only says the harness took
+it: a prompt waiting behind a turn starts after that turn ends, if at all. The app keeps the text until `receipt` has
+`started`, or the user cancels or dismisses it, and asks `send.query` for every message whose text it still keeps. On
+`cancelled`, `refused` or `discarded` without `started` it says the agent dropped the message and offers **Send again**
+(`boxDropped`). If the run ends first with neither, it says the agent may not have worked on it, and that sending again
+could deliver it twice. After
 `refused` or `expired` nothing was written, and it offers **Send again**: a new message, with a new `rid`, aimed at the
 run the agent has then, after Resume if the agent is stopped. Never by itself. A host restart ends every run, so a
 message written offline comes back `agent_gone` or `run_changed`. After `unknown` or `unconfirmed`, sending again warns
@@ -1131,7 +1146,8 @@ prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of
 | The write is committed | `sending` |
 | The box says nothing was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
-| Written, never acknowledged | `done`, unconfirmed |
+| Written, no receipt yet | `sending` |
+| Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
 | The harness refused it after the write | `done`, failed |
 
@@ -1142,14 +1158,18 @@ the harness said to the request, and the turn ends with its own result, in the A
 After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
 (`boxRecoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
+**After the first trial,** though the types and this section have them: `send.cancel` of a box `rid` (the app shows no
+Cancel; stopping the agent drops a held prompt, and an unsaved one can be dropped on the device), the 24-hour limit, the
+32 per device and 4 MiB limits, `queuePos`, the receipts `still_queued` and `conflict`, and the box reason `closed`, which 13a.1 doesn't send.
+
 **Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
 
 - `version` is a number from 1 to 9,007,199,254,740,991, and no two box messages of a device share one. A change takes a
   higher version and is sent again; gaps are normal. `welcome.boxes.sendVersion` is the device's highest, 0 with none. A
   hub that reports less than the app's cursor has lost records, and the app starts again from 0.
 - `resume.boxSends:{since}` asks for every box message changed since, in version order. A resume without it gets none.
-  There are no pages yet: past 500 the hub sends the 500 with the highest versions. The app asks `send.query` (50 `rid`s
-  at a time) for each message it still shows as unfinished, so only a late refinement of a finished one can be missed.
+  There are no pages yet: past 100 the hub sends the 100 with the highest versions. The app asks `send.query` (50 `rid`s
+  at a time) for each message whose text it still keeps, so only a late refinement of one it let go can be missed.
 - A reply, a `box.send.state` with `re`, can overtake an earlier push. So only a push, one without `re`, moves the
   cursor; a reply updates its own `rid` alone. Either replaces what the app has for a `rid` only with a higher `version`.
 - The app saves the states it applied together with the cursor, under a key of its own, scoped to the hub and paired
@@ -1206,7 +1226,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | `label`, `folder`, `model` | 64, 256, 128 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
-| One `box.send.state` | 300 B |
+| One `box.send.state` | 400 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
 
 The hub bounds every other string of a record too, so one record never fills a page.

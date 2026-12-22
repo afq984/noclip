@@ -218,6 +218,8 @@ export type BoxReason =
   | "exited"
   | "start_unconfirmed"
   | "stop_unconfirmed"
+  | "recovery_failed"
+  | "closed"
   | "stalled"
   /** The hub couldn't check the box. Nothing is known to have changed. */
   | "check_failed"
@@ -252,6 +254,10 @@ export interface Box {
   router?: "recovering" | "restart";
   /** What the last attempt found. Whether the box takes work is `router`'s to say. */
   reason?: BoxReason;
+  /** The agent `stalled` or `recovery_failed` is about. */
+  agent?: string;
+  /** Model names Claude Code last reported in this box, offered beside `default`. */
+  models?: string[];
 }
 /** A harness a box can be given. `agents` says whether the hub can start its agents. */
 export interface BoxHarness {
@@ -809,13 +815,13 @@ export type ClientMessage =
   | { t: "devices.revoke"; id: string; device: string };
 /**
  * A prompt or Interrupt for a box agent. It has no `m` or `term`, so nothing
- * that handles a terminal's send can read it. Its state comes back as
- * `send.state`, and `send.query`, `send.cancel` and `resume.sends` cover it.
+ * that handles terminals can take it. Its state comes back as box.send.state;
+ * send.query and send.cancel take its `rid`.
  */
 export type BoxSend = {
   t: "box.send";
   id: string;
-  /** `b` and 64 lowercase hex digits (boxRid), made at the tap. A retry posts the identical message. */
+  /** `b` and 64 lowercase hex digits (boxRid), made at the tap. A retry posts the same message, heldMs apart. */
   rid: string;
   box: string;
   agent: string;
@@ -845,6 +851,8 @@ export type HubMessage =
         harnesses: BoxHarness[];
         /** The highest version of this device's box messages; 0 with none. */
         sendVersion: number;
+        /** Boxes are off on this hub, and why. Say so, not that there are none. */
+        off?: string;
       };
     }
   | { t: "pong"; re?: string; now: number }

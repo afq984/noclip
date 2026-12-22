@@ -114,11 +114,18 @@ export function recoveryText(s: SendState): string {
       : "Not sent: delivery could not be completed. Check the screen.";
 }
 
+/** The agent took the message and let it go before starting on it. */
+export const boxDropped = ({ receipt = [] }: BoxSendState) =>
+  !receipt.includes("started") &&
+  /cancelled|refused|discarded/.test(receipt.join());
+
 /**
- * What the app says about a box message that wasn't delivered. A box has no
+ * What the app says about a box message that wasn't delivered, or was dropped. A box has no
  * screen to check, and noclip can't look for the prompt later.
  */
 export function boxRecoveryText(s: BoxSendState): string {
+  if (boxDropped(s))
+    return "The agent dropped it before starting on it. Your text is kept.";
   if (s.state !== "done") return "Sending…";
   if (s.outcome === "delivered") return "";
   if (s.outcome === "unknown")

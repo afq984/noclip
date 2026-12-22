@@ -312,9 +312,21 @@ export class MockHub {
       if (a.status === "idle") this.settled.set(agentID(a), this.clock);
       return;
     }
+    if (!running) this.settle(a, "cancelled");
     for (const r of this.sends.values())
       if (r.state.state === "queued" && agentID(r.request) === agentID(a))
         this.finish(r, "refused", running ? "agent_suspended" : "agent_gone");
+  }
+  /** A box prompt waiting behind a turn starts when that turn ends, and is dropped with its run. */
+  private settle(a: Agent, receipt: "started" | "cancelled") {
+    for (const r of this.sends.values()) {
+      if (agentID(r.request) !== agentID(a)) continue;
+      if (receipt === "cancelled" && r.state.state === "sending") this.finish(r, "unconfirmed");
+      else if (r.receipt?.join() === "acknowledged") {
+        r.receipt = ["acknowledged", receipt];
+        this.transition(r, r.state);
+      }
+    }
   }
   private fixtureAgent(term: string) {
     const agent = this.agents.find((entry) => entry.term === term);
@@ -732,6 +744,7 @@ export class MockHub {
       this.settled.set(agentID(a), this.clock);
     }
     this.delta(a);
+    if (status === "idle" && a.box) this.settle(a, "started");
     this.release();
   }
   advance() {
@@ -931,7 +944,7 @@ export class MockHub {
         },
         ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
-            .map((r) => r.state.version)) } } : {}),
+            .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}) } } : {}),
       });
       return;
     }
@@ -1654,13 +1667,15 @@ export class MockHub {
     }
     this.transition(r, { ...r.state, state: "sending" });
     const fate = this.boxes.fate();
-    if (fate) {
+    // No receipt yet: it stays `sending` until its run ends.
+    if (fate === "unacknowledged") return;
+    if (fate && fate !== "waiting") {
       if (fate === "harness_refused") r.receipt = ["refused"];
       if (fate === "not_written") this.finish(r, "refused", "not_written");
-      else this.finish(r, fate === "write_unknown" ? "unknown" : fate === "unacknowledged" ? "unconfirmed" : "failed");
+      else this.finish(r, fate === "write_unknown" ? "unknown" : "failed");
       return;
     }
-    r.receipt = ["acknowledged"];
+    r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
       r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
       this.finish(r, "delivered");

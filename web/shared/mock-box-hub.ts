@@ -14,7 +14,7 @@ export type BoxFailure =
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder"
-  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused";
+  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -26,7 +26,7 @@ export interface BoxHost {
 }
 type Request = Extract<ClientMessage,
   { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" }>;
-type Scene = { box: Pick<Box, "phase" | "router" | "reason">; agent?: Partial<Agent> };
+type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent> };
 
 const running = { phase: "running" } as const;
 const driver = (state: NonNullable<Agent["driver"]>["state"], more: Partial<NonNullable<Agent["driver"]>> = {}) =>
@@ -43,7 +43,8 @@ export const boxScenarios = {
   "start-unconfirmed": { box: { phase: "starting", reason: "start_unconfirmed" } },
   running: { box: running },
   recovering: { box: { ...running, router: "recovering" } },
-  stalled: { box: { ...running, router: "recovering", reason: "stalled" } },
+  stalled: { box: { ...running, router: "recovering", reason: "stalled", agent: "a-scenario" } },
+  "recovery-failed": { box: { ...running, router: "recovering", reason: "recovery_failed" } },
   restart: { box: { ...running, router: "restart" } },
   stopping: { box: { phase: "stopping" } },
   "stop-unconfirmed": { box: { phase: "stopping", reason: "stop_unconfirmed" } },
@@ -94,8 +95,7 @@ export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
   harnesses: BoxHarness[] | undefined = [
-    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"],
-      models: ["default", "mock-large", "mock-small"] },
+    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], models: ["default"] },
     { kind: "codex", name: "Codex", agents: false },
   ];
   private host: BoxHost;
@@ -124,19 +124,25 @@ export class MockBoxes {
       if (box.phase === "running" && box.router !== "restart") box.router = "recovering";
       // No preparer is left to finish it.
       if (box.phase === "creating") box.reason ??= "incomplete";
+      if (box.phase === "starting") box.reason ??= "start_unconfirmed";
+      if (box.phase === "stopping") box.reason ??= "stop_unconfirmed";
     }
   }
   /** The hub has caught up: recovering boxes take work again. */
   recover() {
     for (const box of this.boxes)
-      if (box.router === "recovering" && box.reason !== "stalled") this.set(box, box.phase);
+      if (box.router === "recovering" && !["stalled", "recovery_failed"].includes(box.reason!))
+        this.set(box, box.phase);
   }
   private take<F extends BoxFailure>(...wanted: F[]): F | undefined {
     const failure = wanted.find((f) => f === this.failure);
     if (failure) this.failure = undefined;
     return failure;
   }
-  load(name: keyof typeof boxScenarios | "old-hub") {
+  /** Why boxes are off, when they are. */
+  off?: string;
+  load(name: keyof typeof boxScenarios | "old-hub" | "off") {
+    if (name === "off") return void (this.off = "The hub listens on TCP.");
     if (name === "old-hub") {
       this.harnesses = undefined;
       return;
@@ -228,7 +234,7 @@ export class MockBoxes {
   }
   /** How a staged write ends, when it isn't acknowledged. */
   fate() {
-    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused");
+    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
     if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
@@ -236,6 +242,7 @@ export class MockBoxes {
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
     if (q.t === "box.delete" || q.t === "agent.discard") return fail("not_supported");
+    if (this.off) return fail("box_unavailable", { reason: "failed" });
     const r = q as Request;
     if ("key" in r && r.key !== undefined && !/^[\w-]{1,64}$/.test(r.key)) return fail("bad_request");
     switch (r.t) {
@@ -357,7 +364,7 @@ export class MockBoxes {
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
-      || q.model !== undefined && !h.models!.includes(q.model)) return fail("not_supported");
+      || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
     const term = `a-mock${++this.n}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
@@ -381,6 +388,8 @@ export class MockBoxes {
       a.driver = { state: "live", run };
       a.status = "idle";
       delete a.outcome;
+      const box = this.boxes.find((b) => b.box === a.box!.box)!;
+      this.host.boxChanged(Object.assign(box, { models: ["example-large", "example-small"] }));
     }
     this.host.changed(a);
   }

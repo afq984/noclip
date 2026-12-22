@@ -40,7 +40,9 @@ const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "i
   exited: { status: "failed", why: "The box stopped by itself." },
   start_unconfirmed: { status: "starting", why: "Can't confirm whether the box started." },
   stop_unconfirmed: { status: "stopping", why: "Can't confirm that the box has stopped." },
-  stalled: { status: "recovering", why: "An agent's output can't be read. Stop that agent." },
+  stalled: { status: "recovering", why: "An agent's output can't be read. Stop the box, start it, then Resume." },
+  recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then Resume." },
+  closed: { status: "failed", why: "The hub has closed this box. Its log says why and how to stop it." },
 };
 export function boxStatus(box: Box): Shown {
   if (box.router === "restart" || box.reason === "incompatible")
@@ -71,5 +73,6 @@ export const answerNote = "This can’t be answered here yet. Interrupt, then wr
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
   if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
-  return driver.reason ? drivers[driver.reason] : "";
+  if (driver.reason) return drivers[driver.reason];
+  return driver.state === "stopping" ? "If it doesn't exit, stop its box." : "";
 }
