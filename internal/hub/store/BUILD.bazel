@@ -32,7 +32,11 @@ go_test(
     srcs = [
         "boxes_test.go",
         "store_test.go",
+        "tx_test.go",
     ],
     embed = [":store"],
-    deps = ["//internal/hub/store/storetest"],
+    deps = [
+        "//internal/hub/store/storetest",
+        "@org_modernc_sqlite//:sqlite",
+    ],
 )

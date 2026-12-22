@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql schema.sql
@@ -87,24 +88,44 @@ func openBase(dir string) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
-	s.DB, err = sql.Open("sqlite", path)
-	if err != nil {
-		s.Close()
-		return nil, err
-	}
+	s.DB = sql.OpenDB(connector(path))
 	s.DB.SetMaxOpenConns(1)
-	for _, q := range []string{"journal_mode=WAL", "synchronous=FULL", "foreign_keys=ON", "busy_timeout=5000", "secure_delete=ON", "temp_store=MEMORY"} {
-		if _, err = s.DB.Exec("PRAGMA " + q); err != nil {
-			s.Close()
-			return nil, err
-		}
-	}
 	if err = s.migrate(); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
+
+// connector opens the database at a path. database/sql can replace a
+// connection at any time, so each one gets every setting.
+type connector string
+
+const settings = "?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=foreign_keys(ON)" +
+	"&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)&_pragma=temp_store(MEMORY)"
+
+var engine driver.Driver = &sqlite.Driver{}
+
+func (c connector) Driver() driver.Driver { return engine }
+func (c connector) Connect(context.Context) (driver.Conn, error) {
+	conn, err := engine.Open(string(c) + settings)
+	return plainConn{conn}, err
+}
+
+// plainConn and plainStmt offer database/sql only the driver's methods
+// without a context. On a cancelled context the driver interrupts SQLite. It
+// can then report a finished statement as cancelled, leave it open, or drop
+// the connection with its lock held. database/sql itself still checks the
+// context while a caller waits for the connection, before each statement and
+// between rows. A statement that has started runs to its end or first row.
+type plainConn struct{ driver.Conn }
+type plainStmt struct{ driver.Stmt }
+
+func (c plainConn) Prepare(query string) (driver.Stmt, error) {
+	s, err := c.Conn.Prepare(query)
+	return plainStmt{s}, err
+}
+
 func (s *Store) Close() error {
 	var err error
 	if s.DB != nil {
@@ -118,23 +139,32 @@ func (s *Store) Close() error {
 }
 
 // Tx reserves the single connection before BEGIN IMMEDIATE. Callers must use c,
-// never s.DB, inside f. The rollback also covers panics.
+// never s.DB, inside f. The rollback also covers panics, and a BEGIN that
+// fails. If it fails itself, a transaction may still be open, so the
+// connection isn't used again.
 func (s *Store) Tx(ctx context.Context, f func(*sql.Conn) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	c, err := s.DB.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		if _, err := c.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+			c.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
 	if _, err = c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	defer c.ExecContext(context.Background(), "ROLLBACK")
 	if err = f(c); err != nil {
 		return err
 	}
 	_, err = c.ExecContext(ctx, "COMMIT")
+	committed = err == nil
 	return err
 }
 func Version(ctx context.Context, c *sql.Conn) (int64, error) {
