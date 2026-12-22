@@ -127,7 +127,9 @@ option. Focus stays on the chosen option when its row is redrawn. Enter on an op
 Send ready, shows "Press Send to answer" (a persistent `role=status`, in the place of the answer count,
 drawn for a mouse pointer and only announced on touch). After a
 choice, the hint or the reason field, the chosen row is scrolled whole between the head and the actions, in the card
-only. The actions are always pinned to the card's bottom edge and Send's size does not depend on the choice. Enter and Space
+only. The actions are always pinned to the card's bottom edge and Send's size does not depend on the choice.
+The card has `data-more="true"` while something is below what shows, which draws `.ask-more` (decorative, no
+pointer events) over the actions. Enter and Space
 on an option only choose or toggle it; activating Send, or a fresh plain Enter in the selected answer's
 text field on a complete card, sends. Enter on other controls performs their own action. A repeating
 Enter does nothing; a Space release counts only on the control where the press began, in the same card;

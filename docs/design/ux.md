@@ -669,8 +669,12 @@ the dock, between transcript and composer:
 - Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
   and scrolls within itself; on a short screen only the card gives way, down to its actions and a
   row. While it scrolls, a 1.5 rem fade at each edge with more behind it is the cue (T3 Code's
-  `scrollFade`), with no scroll bar; the fade stays off the chosen row. If even the key pad and the composer can't fit, the dock itself
-  scrolls, so every control stays reachable.
+  `scrollFade`), with no scroll bar; the fade stays off the chosen row. While anything is below, a small
+  chevron also sits on the line over the actions, also when the chosen row has the fade off; it takes
+  no room and no tap. If even the key pad and the composer can't fit, the dock itself scrolls, so every
+  control stays reachable.
+  On a phone Send is at least 88 px wide and "Answer at the terminal" wraps to make room; beside that
+  button, a count of answers or the hint has its own line above them.
   **Choosing an answer never brings Send to a place where it wasn't:** the actions are always pinned
   to the card's bottom edge, Send keeps one size whatever is chosen, and a choice never scrolls the
   dock. So a second tap meant for an option can't confirm it.

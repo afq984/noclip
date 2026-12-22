@@ -290,7 +290,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   }
   /** Marks the edges of the card that have more behind them, as T3 Code's scroll fade does
    * (its ScrollArea `scrollFade`): the style fades a band at each marked edge. The fade gives way
-   * to the chosen row, which would otherwise have to move out of it. */
+   * to the chosen row, which would otherwise have to move out of it; `data-more`, which draws the
+   * chevron over the actions, does not. */
   private fadeEdges = () => {
     const card = this.card;
     if (!card) return;
@@ -303,10 +304,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
         card.scrollTop > 1 &&
         !(row && row.top < top + band && row.bottom > top),
     );
+    const below = more > 1 && card.scrollTop < more - 1;
+    card.dataset.more = String(below);
     card.dataset.fadeBottom = String(
-      more > 1 &&
-        card.scrollTop < more - 1 &&
-        !(row && row.bottom > bottom - band && row.top < bottom),
+      below && !(row && row.bottom > bottom - band && row.top < bottom),
     );
   };
   private fitCard() {
@@ -1203,6 +1204,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 data-testid="ask-actions"
                 ?hidden=${this.collapsed}
               >
+                <span class="ask-more" aria-hidden="true"
+                  >${icon("chev-down")}</span
+                >
                 ${
                   state === "held"
                     ? html`<button

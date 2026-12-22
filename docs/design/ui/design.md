@@ -56,7 +56,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   the conversation runs short, only the Ask card gives way: the composer keeps its actual height,
   and with Screen open the footer and one terminal line stay whole. The card's actions are always
   pinned to its bottom edge; in a card too short to pin its head as well, the head scrolls with the
-  body. If even the key pad and the composer
+  body. A small down chevron on the line over the actions says that more is below. If even the key pad and the composer
   can't fit, the dock itself scrolls, so Type, Send and every key stay reachable.
 - **Screen** replaces the transcript; inverse video uses selected background, accent text and weight 600.
   Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest of Screen's own six sizes

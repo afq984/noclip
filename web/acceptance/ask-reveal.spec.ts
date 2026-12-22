@@ -123,7 +123,8 @@ for (const size of sizes)
     }
 
 // The hint is drawn for a mouse, in the count's place, and only announced on touch. Either way the
-// buttons stay apart and Send stays inside the card.
+// buttons stay apart and Send stays inside the card. That place is between the release button and
+// Send, and on a phone's width a line above them.
 for (const width of [360, 375, 390, 1280])
   for (const hasTouch of [true, false])
     test(`the hint leaves the actions whole at ${width} px, ${hasTouch ? "touch" : "mouse"}`, async ({
@@ -177,10 +178,16 @@ for (const width of [360, 375, 390, 1280])
         await expect(count).toBeVisible();
         expect(after).toEqual(before);
       } else {
-        // Drawn in the count's place, between the release button and Send.
+        // Drawn in the count's place.
         await expect(count).toBeHidden();
-        expect(box.x).toBeGreaterThanOrEqual(after.release.right - 0.5);
-        expect(box.x + box.width).toBeLessThanOrEqual(after.send.left + 0.5);
+        if (width > 430) {
+          expect(box.x).toBeGreaterThanOrEqual(after.release.right - 0.5);
+          expect(box.x + box.width).toBeLessThanOrEqual(after.send.left + 0.5);
+        } else {
+          const send = (await card.getByTestId("ask-send").boundingBox())!;
+          expect(box.y + box.height).toBeLessThanOrEqual(send.y + 0.5);
+          expect(box.x + box.width).toBeLessThanOrEqual(after.card);
+        }
       }
     });
 
