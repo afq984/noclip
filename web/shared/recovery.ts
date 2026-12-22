@@ -17,6 +17,8 @@ export function checkingDelivery(s: SendState | undefined): boolean {
 export function recoveryText(s: SendState): string {
   if (s.state !== "done") return "Sending…";
   if (s.outcome === "unknown") {
+    if (s.kind === "ask")
+      return "Can't tell if your answer counted. Check the screen.";
     if (s.kind && s.kind !== "text")
       return "No proof the input went. Check the screen before acting again.";
     if (checkingDelivery(s))

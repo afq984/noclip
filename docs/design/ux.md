@@ -784,7 +784,10 @@ pointer is on the chosen row, then commit with Enter), and waits for the dialog 
 | changed (pre-check failed, no key sent) | card redraws with the new dialog, outlined, "The prompt changed, nothing was pressed"; inert 600 ms so a thumb in flight can't hit a new option |
 | gone | "Already answered at the terminal" (or "from ‹device›" if the send log knows); card folds |
 | mismatch | "The highlight didn't reach your choice, so Enter wasn't sent." Card redraws from a fresh read |
-| unknown | "No proof the answer went. [Show screen]"; the card stays. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+| unknown | "Can't tell if your answer counted. Check the screen."; the card stays, and that line replaces "This prompt may already be answered." unless contact with the machine is lost. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+
+Once the card is gone, a failed answer's line ("Not sent: …" or the unknown one) shows above the
+message field only while nothing newer has gone to that agent and no later prompt has a receipt.
 
 A dialog that closes with no send-log entry leaves the receipt "Answered at the terminal". Offline,
 Send is accepted and **held**: the button reads "Held", the others lock, Cancel undoes it, and it

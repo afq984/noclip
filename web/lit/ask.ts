@@ -1046,7 +1046,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 ${exactQuestions ? nothing : exact && !exactPreview ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
                 ${m.push.checking ? html`<p role="status">Checking it’s still waiting…</p>` : nothing}
                 ${exactPreview && ask.subject ? html`<pre class="ask-subject">${exactText(ask.subject)}</pre>` : exact && !exactQuestions && !exactPreview ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
-                ${unknown ? html`<p class="ask-note ask-note--muted" role="status">${disconnected ? `Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.` : "This prompt may already be answered."}</p>` : nothing}
+                ${unknown && (disconnected || failure?.result?.state !== "done") ? html`<p class="ask-note ask-note--muted" role="status">${disconnected ? `Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.` : "This prompt may already be answered."}</p>` : nothing}
                 ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt${ask.fallbackCause ? "" : " (the hook timed out)"}. Answer through the screen now.</p>` : nothing}
                 ${
                   !exact
@@ -1238,7 +1238,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
             </section>`
           : nothing
       }
-      ${!ask && refused && refused.result?.state === "done" ? html`<p class="refusal" role="alert" aria-live="assertive">${recoveryText(refused.result)}</p>` : nothing}
+      ${!ask && !refused?.retired && refused?.result?.state === "done" ? html`<p class="refusal" role="alert" aria-live="assertive">${recoveryText(refused.result)}</p>` : nothing}
     `;
   }
 }

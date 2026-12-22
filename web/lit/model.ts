@@ -132,6 +132,8 @@ export interface Pending {
   echoSuperseded?: boolean;
   dismissed?: boolean;
   wasOffline?: boolean;
+  /** An answer whose failure is old news once its card has gone (see retireAnswers). */
+  retired?: boolean;
 }
 export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   if (!pending.echo) return false;
@@ -206,6 +208,32 @@ export class HubStore extends HubState {
           if (request.agent === id) this.inputRequests.delete(rid);
       }
     this.inputStatuses = current;
+  }
+  /** Marks this device's answers to an agent as old news: something newer has gone to it, or,
+   * with `receipt`, a later prompt was answered. The mark is kept, since the rows and receipts
+   * that showed it was newer do not last. */
+  retireAnswers(to: { m: string; term: string }, receipt?: Agent["answered"]) {
+    let retired = false;
+    this.pending = this.pending.map((p) => {
+      if (
+        p.retired ||
+        p.request.kind !== "ask" ||
+        identity(p.request) !== identity(to) ||
+        (receipt &&
+          !(
+            p.result?.state === "done" &&
+            receipt.at > p.result.at &&
+            receipt.dialog !== p.request.aim.dialog
+          ))
+      )
+        return p;
+      retired = true;
+      return { ...p, retired };
+    });
+    if (retired) void this.persistPending();
+  }
+  private retireAnswered(agents: Agent[]) {
+    for (const a of agents) if (a.answered) this.retireAnswers(a, a.answered);
   }
   private finishInput(p: Pending, result: SendState) {
     const source = this.inputRequests.get(p.request.rid);
@@ -471,6 +499,7 @@ export class HubStore extends HubState {
       case "agents.snapshot":
         this.agents = m.agents;
         this.reconcileInputStatus();
+        this.retireAnswered(m.agents);
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
         this.approvalDefaults = m.approvalDefaults ?? [];
@@ -506,6 +535,7 @@ export class HubStore extends HubState {
           if (!this.agents.some((b) => identity(a) === identity(b)))
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
+        this.retireAnswered(upsert);
         if (m.machines) this.machines = m.machines;
         if (m.boxUpsert) {
           // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
@@ -1191,6 +1221,7 @@ export class HubStore extends HubState {
       wasOffline: !this.online || this.push.pending,
       ...(key ? { transcript: { key, ...(gen ? { gen } : {}) } } : {}),
     };
+    this.retireAnswers(request);
     this.pending = [...this.pending, p];
     await this.persistPending();
 

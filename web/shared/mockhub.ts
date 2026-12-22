@@ -142,6 +142,9 @@ export class MockHub {
   private spent = new Map<string, { by: string; at: number }>();
   private answerFailure: Reason | undefined;
   typedAnswerFailure(reason?: Reason) { this.answerFailure = reason; }
+  private answerLost = false;
+  /** The next answer ends `unknown`: the hub can't tell whether it went. The prompt stays. */
+  loseNextAnswer() { this.answerLost = true; }
   private holdAskOutcomes = false;
   holdAskResults(hold: boolean) {
     this.holdAskOutcomes = hold;
@@ -1810,6 +1813,11 @@ export class MockHub {
             return;
           }
         }
+        if (this.answerLost) {
+          this.answerLost = false;
+          this.finish(r, "unknown");
+          return;
+        }
         const ask = a.ask;
         if (this.spent.has(ask.id)) {
           refuse("dialog_gone", this.spent.get(ask.id));
@@ -2098,6 +2106,7 @@ export interface MockControl {
   replaceAsk(): void;
   raceAsk(): void;
   typedAnswerFailure(reason?: Reason): void;
+  loseNextAnswer(): void;
   holdAskResults(hold: boolean): void;
   inspect(): ReturnType<MockHub["inspect"]>;
 }
@@ -2255,6 +2264,7 @@ export async function createMockTransport(): Promise<Transport> {
     replaceAsk: () => hub.replaceAsk(),
     raceAsk: () => hub.raceAsk(),
     typedAnswerFailure: (reason) => hub.typedAnswerFailure(reason),
+    loseNextAnswer: () => hub.loseNextAnswer(),
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
   };
