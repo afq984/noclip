@@ -27,7 +27,7 @@ func newSetupTest(t *testing.T) setupTest {
 echo "systemctl $*" >> "$HOME/calls"
 if test "$FAIL" = interrupt-reload; then kill -INT "$PPID"; exec /usr/bin/sleep 3; fi
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-test -s "$units/noclip.service" && test -s "$units/noclip-box@.service" || exit 2
+test -s "$units/noclip.service" && test -s "$units/noclip-box@.service" && test -s "$units/noclip-host.service" || exit 2
 if test "$FAIL" = reload; then echo 'reload refused' >&2; exit 1; fi
 `), 0700)
 	write(t, home+"/tools/loginctl", []byte(`#!/bin/sh
@@ -156,7 +156,7 @@ func TestSetupResolver(t *testing.T) {
 			t.Setenv("PATH", s.home+"/tools")
 			t.Setenv("HOME", s.home)
 			status := readSetupStatus(t.Context(), s.home, s.config, setupRead(t, s.exe))
-			if status.Binary != "same as the running hub" || status.HubUnit != "installed" || status.BoxUnit != "installed" || status.Linger != "yes" {
+			if status.Binary != "same as the running hub" || status.HubUnit != "installed" || status.BoxUnit != "installed" || status.HostUnit != "installed" || status.Linger != "yes" {
 				t.Errorf("incomplete setup: %+v", status)
 			}
 			if c.problem == "" {
@@ -202,6 +202,16 @@ func TestSetup(t *testing.T) {
 	}
 	hub := s.units + "/noclip.service"
 	box := s.units + "/noclip-box@.service"
+	host := s.units + "/noclip-host.service"
+	if !bytes.Equal(setupRead(t, host), setupRead(t, testherdr.Binary("NOCLIP_HOST_UNIT"))) {
+		t.Fatal("wrong host unit")
+	}
+	for _, line := range []string{"ExecStart=%h/.local/bin/noclip host start", "KillMode=control-group", "Restart=no",
+		"TimeoutStopSec=10", "MemoryMax=50%", "MemorySwapMax=25%", "TasksMax=65536"} {
+		if !strings.Contains(string(setupRead(t, host)), "\n"+line+"\n") {
+			t.Errorf("host unit misses %s", line)
+		}
+	}
 	if !bytes.Equal(setupRead(t, s.bin), setupRead(t, s.exe)) ||
 		!bytes.Equal(setupRead(t, box), setupRead(t, testherdr.Binary("NOCLIP_BOX_UNIT"))) {
 		t.Fatal("wrong binary or box template")
@@ -228,7 +238,7 @@ func TestSetup(t *testing.T) {
 		}
 	})
 	before := map[string]os.FileInfo{}
-	for path, mode := range map[string]os.FileMode{s.bin: 0700, hub: 0600, box: 0600} {
+	for path, mode := range map[string]os.FileMode{s.bin: 0700, hub: 0600, box: 0600, host: 0600} {
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode() != mode {
 			t.Fatalf("%s: %v %v", path, info, err)
@@ -306,7 +316,7 @@ func TestSetupReloadRetry(t *testing.T) {
 	if calls := string(setupRead(t, s.home+"/calls")); strings.Count(calls, "daemon-reload") != 2 {
 		t.Errorf("calls = %q", calls)
 	}
-	if got := names(t, s.units); !slices.Equal(got, []string{"noclip-box@.service", "noclip.service"}) {
+	if got := names(t, s.units); !slices.Equal(got, []string{"noclip-box@.service", "noclip-host.service", "noclip.service"}) {
 		t.Errorf("left %v", got)
 	}
 }
@@ -326,7 +336,7 @@ func TestSetupUpdates(t *testing.T) {
 	if !bytes.Equal(setupRead(t, s.bin), setupRead(t, s.exe)) {
 		t.Fatal("kept an outdated executable")
 	}
-	for i, name := range []string{"noclip-box@.service", "noclip.service"} {
+	for i, name := range []string{"noclip-box@.service", "noclip-host.service", "noclip.service"} {
 		path := s.home + "/.config/systemd/user/" + name
 		want := setupRead(t, path)
 		write(t, path, []byte("old"), 0600)
@@ -348,7 +358,7 @@ func TestSetupRefusesRoot(t *testing.T) {
 }
 
 func TestSetupUnsafePaths(t *testing.T) {
-	for _, path := range []string{".local", ".local/bin/noclip", "config/systemd", "config/systemd/user", "config/systemd/user/noclip.service", "config/systemd/user/noclip-box@.service"} {
+	for _, path := range []string{".local", ".local/bin/noclip", "config/systemd", "config/systemd/user", "config/systemd/user/noclip.service", "config/systemd/user/noclip-box@.service", "config/systemd/user/noclip-host.service"} {
 		t.Run(path, func(t *testing.T) {
 			s := newSetupTest(t)
 			s.config = s.home + "/config"
@@ -402,8 +412,9 @@ func TestSetupPublishFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer contender.Close()
-	// Leave the box template up to date so only the hub unit needs a rename.
+	// Leave the box's and the host's up to date so only the hub unit needs a rename.
 	write(t, s.units+"/noclip-box@.service", setupRead(t, testherdr.Binary("NOCLIP_BOX_UNIT")), 0600)
+	write(t, s.units+"/noclip-host.service", setupRead(t, testherdr.Binary("NOCLIP_HOST_UNIT")), 0600)
 	t.Cleanup(func() { beforeRename = func() error { return nil } })
 	for _, path := range []string{s.bin, s.units + "/noclip.service"} {
 		write(t, path, []byte("old"), 0600)

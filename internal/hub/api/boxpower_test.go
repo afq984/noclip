@@ -61,6 +61,8 @@ func answered(t *testing.T, c *websocket.Conn, id string) map[string]json.RawMes
 // held makes the unit's next starts and stops wait.
 func held(h *boxHub) (entered chan string, release func()) {
 	entered, gate := make(chan string, 4), make(chan struct{})
+	h.mu.Lock() // a unit's call may still be on its way to the last one
+	defer h.mu.Unlock()
 	h.hold = func(op string) {
 		entered <- op
 		<-gate

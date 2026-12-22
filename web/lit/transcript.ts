@@ -63,7 +63,7 @@ function pendingView(p: Pending, model: HubStore) {
             role="alert"
             aria-live="assertive"
           >
-            ${reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
+            ${p.oldDevice === "queued" ? "May still be waiting at the hub: this device was paired again. Sending again could send it twice." : p.oldDevice ? "May not have arrived: this device was paired again. Check the screen before sending again." : reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
             ${
               result.outcome === "unknown" || result.outcome === "unconfirmed"
                 ? html` <button @click=${() => model.setView("screen")}>
@@ -81,6 +81,13 @@ function pendingView(p: Pending, model: HubStore) {
         : nothing
     }
   </article>`;
+}
+
+/** One line: a long machine name is cut, the words after it aren't. */
+export function awayLine([name, wrong]: [string, string], rest = "") {
+  return html`<span class="away-line" role="status"
+    ><span>${name}</span><span>&nbsp;${wrong}${rest}</span></span
+  >`;
 }
 
 @customElement("hub-transcript")
@@ -482,9 +489,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   latest() {
     this.following = true;
     this.anchor = undefined;
-    if (this.turnList.length) {
-      this.start = Math.max(0, this.turnList.length - 16);
-      this.end = this.turnList.length;
+    const end = this.turnList.length;
+    // A window that reaches the end stays as it is: widening it would build older turns again,
+    // for the scroll that follows to drop them.
+    if (end && end !== this.end) {
+      this.start = Math.max(0, end - 16);
+      this.end = end;
       this.requestUpdate();
     }
     void this.updateComplete.then(() => {
@@ -519,6 +529,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (key !== this.previousKey) {
       this.anchor = undefined;
       this.heights.clear();
+      // Another conversation's window says nothing about this one, though IDs may be the same.
+      this.turnList = [];
+      this.groupedEvents = undefined;
+      this.start = this.end = 0;
       if (this.model.chat.on && !this.filterAnchor) {
         if (this.restoringScroll?.key !== key) {
           this.restoringScroll = {
@@ -555,6 +569,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       const first = oldTurns[this.start]?.id;
       const last = oldTurns[this.end - 1]?.id;
       this.turnList = virtual ? turns(events!) : [];
+      if (!this.turnList.length) this.start = this.end = 0;
       const previous = new Map(oldTurns.map((turn) => [turn.id, turn]));
       for (const turn of this.turnList) {
         const old = previous.get(turn.id);
@@ -574,7 +589,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       }
       this.positions = offsets(this.turnList, this.heights);
       if (this.following && this.turnList.length) {
-        this.start = Math.max(0, this.turnList.length - 16);
+        // Following, a window already at the end only grows, as `latest` has it, while it
+        // stays small: a long catch-up isn't built whole.
+        const atEnd =
+          first !== undefined &&
+          this.end >= oldTurns.length &&
+          this.turnList.length - this.start <= 32 &&
+          this.turnList[this.start]?.id === first;
+        if (!atEnd) this.start = Math.max(0, this.turnList.length - 16);
         this.end = this.turnList.length;
       }
     }
@@ -589,16 +611,23 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.previousKey = key;
     this.previousEvents = events;
     this.previousPending = this.model.sends.length;
-    // Keep following through the parent layout before its scroll event can
-    // mistake a spacer/window reflow for the user scrolling away.
-    if (this.following) this.scrollToEnd();
-    else if (this.restoreAnchor()) this.rememberAnchor();
     // Newly created hub-events render in their own Lit update. Keep the old
     // snapshot until those children can supply the same event again.
+    const children = [...this.querySelectorAll("hub-event")];
+    // While one is still to render, the height is asked for once, after it:
+    // that is before any scroll event, and lays the page out one time less.
+    const waiting =
+      !navigation &&
+      !this.restoringScroll &&
+      children.some((event) => event.isUpdatePending);
+    if (!waiting) {
+      // Keep following through the parent layout before its scroll event can
+      // mistake a spacer/window reflow for the user scrolling away.
+      if (this.following) this.scrollToEnd();
+      else if (this.restoreAnchor()) this.rememberAnchor();
+    }
     const eventsReady = Promise.all(
-      [...this.querySelectorAll("hub-event")].map(
-        (event) => event.updateComplete,
-      ),
+      children.map((event) => event.updateComplete),
     );
     void eventsReady.then(() => {
       if (this.scrollKey !== key || this.restoringScroll) return;
@@ -761,14 +790,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
     >`;
   }
-  /** Says why a conversation can't load: its machine is away. Not while the hub connects. */
-  private away() {
-    const m = this.model,
-      machine = m.machines.find((x) => x.m === m.machine);
-    return machine?.state === "down" || machine?.state === "incompatible"
-      ? html`<span role="status">${machine.label} is unreachable</span>`
-      : undefined;
-  }
   private renderWorking() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
@@ -829,9 +850,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       (!m.key ||
         page?.liveness.state === "pending" ||
         page?.liveness.state === "none");
+    const away = m.away(),
+      cannot = away && awayLine(away);
     if (m.chat.on && !page && !waiting)
       return html`<div class="col">
-        <div class="chat-edge">${this.away() ?? this.loadingChat()}</div>
+        <div class="chat-edge">${cannot ?? this.loadingChat()}</div>
       </div>`;
     const chat = m.chat.on && m.chat.filter !== "log";
     const rows = chat ? m.chat.conversation : [];
@@ -839,7 +862,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${this.away() ?? "Loading conversation…"}</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${cannot ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`

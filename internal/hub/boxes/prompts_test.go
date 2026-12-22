@@ -550,7 +550,10 @@ func TestPromptRows(t *testing.T) {
 	other := written(j, "foreign", secondLine, client.Written)
 	f.control(t, j, "receipt", other.LineID)
 	f.hold(t, j, "foreign-head", firstLine)
-	written(k, "never", claude.LineID(b.ID, "device", "never"), client.NotWritten)
+	never := written(k, "never", claude.LineID(b.ID, "device", "never"), client.NotWritten)
+	never, err := loadInput(ctx, f.db.DB, k, never.request)
+	check(t, err)
+	check(t, f.discardHeld(ctx, never, "cancelled")) // it was back on hold
 	w := written(k, "z", secondLine, client.Written)
 	x := written(k, "a", claude.LineID(b.ID, "device", "a"), client.Written)
 	h, err := r.holdPrompt(ctx, k, message("head"), blocks())

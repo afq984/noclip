@@ -279,9 +279,10 @@ prompts".
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
-composer; if its machine is unreachable: "Showing the copy on this phone, devbox is unreachable"
-(or "Not on this phone, and devbox is unreachable"); if the file is gone: "The transcript no
-longer exists on devbox."
+composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
+composer's place (with nothing saved, "devbox is unreachable" instead of the text), on one line that
+cuts the machine's name; for a machine the hub's list doesn't have, "devbox isn't connected to this
+hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.
@@ -359,9 +360,18 @@ and appear read-only as "Set on the hub".
 
 Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
 (iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
-deletes drafts, held messages and the cache on this device.") then clears IndexedDB, the push
-subscription and the credential. **Revoke** confirms ("Revoke Work laptop? It loses access until
-paired again."). Laptop: one column, ≤ 640 px.
+deletes drafts, held messages and the cache on this device.") then tells the hub when there is a
+connection, which drops the device and its push subscription (it waits 2 s at most, and says nothing
+if it can't). It then clears IndexedDB, the push subscription and the credential, and closes the
+notifications; a revoked device does the same. While another open page still holds the data, Pairing
+says "Still deleting saved data. Close any other noclip tab or window." If deleting fails it says
+"Couldn't delete saved data. Close noclip and open it again.", and if that deletion was already unfinished at the start, "If that doesn't help, clear
+this site's data in your browser's settings." Pairing with a different hub deletes the previous
+one's data and says what was unsent: "Deleted your drafts and 2 unsent messages for the old hub."
+With drafts or unsent messages stored, the pairing screen says beforehand, unless the hub is the
+same one: "Pairing with a different hub deletes your drafts and 2 unsent messages." After pairing
+the same hub again, what was sent but not confirmed isn't sent again by itself. **Revoke** confirms
+("Revoke Work laptop? It loses access until paired again."). Laptop: one column, ≤ 640 px.
 
 ### 4.6 Entry from a push notification
 
@@ -417,9 +427,41 @@ heading says why the box can't take work; a running box says nothing.
 A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
 restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
 The box's name gives way to the heading's word, which is never cut.
-Where the hub gives a reason ([api.md](api.md) §2.9), its sentence sits under the heading. "No
-agents" is said only when the app can know: not of a box the hub is out of touch with. A phase the
-app doesn't know reads "Unknown", and a reason it doesn't know adds nothing.
+Under the heading there is a sentence only for what the word and the button don't say: a check
+that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
+box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
+know adds nothing.
+
+**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
+no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
+the button it says what would end, counting only agents that still run, one that waits for an answer
+as unfinished: "3 agents running, 2 with unfinished work. It may be lost; files stay.", or "2 agents
+with unfinished work. …" when all are, or "3 agents running. Files stay.", or "No agents running.
+Files stay." Of a box that's just starting it says "Files stay.", and of one the hub is out of touch
+with "Can't tell what's running. Unfinished work may be lost; files stay." A
+box that waits for the user also has a quiet button under its heading: **Start** (stopped, failed, not installed),
+**Stop…**, which opens the sheet with the reason (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again**, which sends a start (an unconfirmed Start, a failed check).
+Start never asks. After a press, Start turns into "Starting…" and Stop closes the sheet with the
+heading at "Stopping…", until the hub's state takes over; its reply can come before its list does. A
+refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start: ‹the hub's
+message›", or, where the hub has no words and sends its code as the message, "Couldn't start. The
+hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disabled. Nothing is held
+or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
+until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
+changes. A Stop works while a Start waits.
+
+**New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
+`welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
+can start ticked (a tick copies that login into the box); with only one, it just names it. Above
+**Create box** it says, for the first box, "A box is a separate place on the hub's computer where
+agents work.", and always "Your logins for these are copied in. A box can't be deleted yet." With
+boxes off it says only that, with the hub's reason. The app saves the Create and its key before
+sending it. Until the hub answers, the sheet is locked, and the app asks again with that key: after
+a reconnect, after a reload, or 2 s after a silence, so no second box is made. The sheet closes when
+the box shows up in the list. On `ok` the app sends one `box.start`, unless the Create was saved by
+an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
+…"; `noLogin` adds "No Codex login to copy." under the box.
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
@@ -447,7 +489,6 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │ ▣ infra              Needs a restart │
 │ ○ plan            Idle · as of 09:40 │
 │ ▣ sandbox                  Starting… │
-│   No agents yet.                     │
 ├──────────────────────────────────────┤
 │ LOCAL                                │
 │ ○ notes                    Idle · 2m │
@@ -456,10 +497,10 @@ can't check it." A hub with no boxes says nothing of them in the list.
 
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
-| Starting | Starting… | none yet; "No agents yet." | — |
+| Starting | Starting… | none yet | — |
 | Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
-| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
-| Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
+| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
+| Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in

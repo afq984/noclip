@@ -324,7 +324,7 @@ socket with 4408.
 | Close code | Meaning | Client action |
 |---|---|---|
 | 4400 | bad request or auth timeout | reconnect |
-| 4401 | unknown device or bad signature | Pairing |
+| 4401 | unknown device or bad signature | Pairing; nothing stored is deleted |
 | 4403 | revoked | clear IndexedDB, then Pairing ("This device was unpaired") |
 | 4408 | too slow | reconnect |
 | 4426 | protocol version | update the shell and reload |
@@ -362,7 +362,8 @@ so nothing commits unseen in between.
 **A later `resume`** on a connection can overtake what is still queued, so it moves no cursor back: an older `(epoch, v)`
 in the same epoch is ignored. Its `sends.since` and `chat.since` aren't taken at all, as the hub keeps its own place:
 the reply to a new message can put the app's ahead of pages still to come. An app that wants a list again leaves `agents`
-or `sends` out. Leaving `chat` out changes nothing.
+or `sends` out. Leaving `chat` out changes nothing. A `resume` while a list is arriving in pages (§2.9) drops the pages
+not yet queued, and the hub answers from where this one says the app is.
 
 **Ordering.** One publisher per connection emits `send.state` by re-reading `sends` in `version`
 order after each commit, so a device never sees version N+1 before N.
@@ -382,7 +383,10 @@ order after each commit, so a device never sees version N+1 before N.
 - `events` is capped at 50 MB and evicts whole streams, least recently opened first.
 - Never evicted: `cred`, unfinished `sends` and `drafts`.
 - Screen frames are never persisted.
-- Unpair deletes the database.
+- Unpair and revocation delete the database, the notifications shown and the push subscription.
+  One that is cut off is finished before the phone pairs again, and other open pages stop first.
+- The database records its hub's ID. A phone paired with a hub that has another ID deletes what is
+  stored before any of it is read or sent.
 
 ### 2.3 Agents, Ask cards, conversations
 
@@ -912,7 +916,7 @@ Without it the app offers nothing about boxes. Boxes came with `proto` 3; an old
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
-Until 13b.2, a snapshot is one message.
+Until 13b.2, a delta is one message.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
@@ -995,9 +999,9 @@ counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `se
 the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
 replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
-keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished turns
-show as unknown, and output the hub hasn't read may be lost.
+**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: the logins for the chosen harnesses are copied in,
+and a box can't be deleted yet (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
+may be lost; files stay. Where no agent can have unfinished work, only that files stay.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
 `boxStatus` shows for the box, and of `agent_state` the driver's state.
@@ -1176,7 +1180,8 @@ prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | The write is committed | `sending` |
-| The box says nothing was written | `done`, refused · not_written |
+| The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
+| The box says nothing of an Interrupt was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
 | Its run ended with no receipt | `done`, unconfirmed |
@@ -1289,7 +1294,8 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   is queued; the deltas after `v` follow. Pages count against the 4 MiB outbound queue (§2.1), so a long list is queued
   as the socket drains.
 - Pages take whole records: machines and boxes first, then agents whose run hasn't ended or whose turn is unknown, then
-  ended ones.
+  ended ones. A record too big for a page is alone on one.
+- Boxes are listed oldest first, by creation time and then ID, so a new one goes last and none moves.
 - The app collects the pages aside, and replaces its lists and saves `(epoch, v)` when the page without `more` arrives. A
   closed socket or a new `agents.snapshot` drops what it collected.
 - A change too big for one delta is sent as several, each with its own `v`. Every change to a listed record is in a

@@ -72,10 +72,23 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
 - **No promise needs it.** The box decisions promise that agents survive hub restarts, and a turn whose box process
   died shows as unknown with resume offered.
 
+## The host box
+
+Host agents run on the host, as the user, in a box without its walls: the same box program and protocol, with no
+namespace and no mount. It has the fixed ID `host`, which the box launcher refuses, and a unit of its own,
+`noclip-host.service` (`internal/box/launch/noclip-host.service`). Its command, `noclip host start`, takes no
+argument and reads no box's settings. It reads `$XDG_CONFIG_HOME/noclip/host/settings.json`, checked as a box's
+settings are, which names only the box program's version and the hub's state folder; makes the journal folder
+`<state>/boxes/host` and the socket, as for a box; and becomes `noclip-box` in the user's home.
+
+The box program gets only `HOME` and a box's `PATH`, and keeps the user manager's umask. There's no PID
+namespace: stopping the unit ends its control group, but after a crash of the box program agents can work on
+until systemd ends them, and what they started through `systemd-run --user` is outside the unit and goes on.
+
 ## Setup
 
-Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip` and both
-`noclip.service` and `noclip-box@.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`).
+Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip`, and
+`noclip.service`, `noclip-box@.service` and `noclip-host.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`).
 It leaves starting and enabling the hub to the owner, who may still need to configure the listener and web assets
 or arrange a handover from a running hub. Once ready, run `systemctl --user enable --now noclip.service` for
 automatic starts, or `systemctl --user start noclip.service` for this run alone.

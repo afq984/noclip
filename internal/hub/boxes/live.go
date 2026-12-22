@@ -26,7 +26,9 @@ type AgentRun struct{ Box, Agent, Run string }
 //
 // They cover open boxes only. OnChange tells of a box that opened before its
 // first event, and nothing from before it closed comes later. What was read in
-// between isn't told, so read records and conversations again then.
+// between isn't told, so read records and conversations again then. An agent
+// whose output is faulted isn't released, so it gets no Ended when it exits:
+// Changed comes, and its record says so.
 type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
 	Ended   func(AgentRun)              // its process is gone, and all its frames were given
@@ -169,7 +171,29 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.m.agents.Changed(a.AgentRun)
 		}
 	}
+	if err == nil {
+		err = x.deliver(ctx) // once for each agent, and only now that its closed input is known
+	}
 	return busy, err
+}
+
+// deliver sends each agent its oldest held message, once it can take one. What
+// the pass read may have made room, so it's judged after each. A message that
+// can't go yet, or whose turn is taken, stays held for the next pass.
+func (x *liveLoop) deliver(ctx context.Context) error {
+	db := records{x.local.db}
+	if err := db.dropHolds(ctx, x.local.id); err != nil {
+		return err
+	}
+	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
+	for _, w := range heads {
+		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			if w, err := x.dispatchPrompt(ctx, w, claude.Eligible); err == nil && w.Outcome != "" && ctx.Err() == nil {
+				x.m.Wake(x.local.id) // for the next one
+			}
+		})
+	}
+	return err
 }
 
 // tend does what a pass showed of one agent.
@@ -191,18 +215,27 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 			return err
 		}
 	}
+	if a.writing && !x.tended(a.Process) { // by an earlier hub
+		x.beside.Go(func() {
+			if x.settle(ctx, a.child) == nil && ctx.Err() == nil {
+				x.m.Wake(x.local.id)
+			}
+		})
+	}
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:
 		return x.recoverClose(ctx, a.child) // the next pass finds it changed
 	case a.silent && a.input == "open" && !exited:
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			x.initialize(ctx, a.child) // it sends only one, however often it's called
-			if ctx.Err() == nil {      // else the box is opened again after a delay
+			// It sends only one, however often it's called. Faulted output refuses it for good.
+			if _, err := x.initialize(ctx, a.child); err == nil && ctx.Err() == nil { // else the next pass can wait
 				x.m.Wake(x.local.id)
 			}
 		})
 	case exited && got.Stdout.EOF && got.Stderr.EOF:
-		err := x.release(ctx, a.child, pass, false)
+		call, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		err := x.release(call, a.child, pass, false)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
@@ -212,6 +245,22 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		return err
 	}
 	return nil
+}
+
+// tended says that a call has an agent's write in hand, or waits to.
+func (r *router) tended(process int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.writers[process] != nil
+}
+
+// settle asks the box about an agent's open write, for as long as it takes.
+func (x *liveLoop) settle(ctx context.Context, k child) error {
+	open, err := records{x.local.db}.inputs(ctx, " WHERE r.box=? AND r.job=? AND i.outcome='pending'", k.Box, k.Job)
+	for _, w := range open { // at most one
+		err = x.recoverInput(ctx, w)
+	}
+	return err
 }
 
 // refuseOwed starts the next refusal an agent is owed, beside the loop, since

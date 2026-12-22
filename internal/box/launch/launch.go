@@ -30,6 +30,9 @@ const (
 	StateDir    = "/run/noclip/state" // the box process's journals, read-write
 )
 
+// systemPath is the PATH the box process starts with, in a box and on the host.
+const systemPath = "/usr/local/bin:/usr/bin:/bin"
+
 // Config describes one box. Every host path is a parameter, so tests can run
 // against stand-in folders.
 type Config struct {
@@ -221,8 +224,11 @@ func validate(c Config) error {
 	if !ValidID(c.ID) {
 		return fmt.Errorf("invalid box ID %q", c.ID)
 	}
-	if c.Program == "" || c.Program == "." || c.Program == ".." || strings.ContainsAny(c.Program, "/\x00") {
-		return fmt.Errorf("invalid box program name %q", c.Program)
+	if c.ID == HostID {
+		return fmt.Errorf("box ID %q is the host's: only noclip host start runs it", c.ID)
+	}
+	if err := programName(c.Program); err != nil {
+		return err
 	}
 	for what, p := range map[string]string{"bwrap": c.Bwrap, "home": c.Home, "runtime folder": c.Runtime,
 		"data folder": c.Data, "state folder": c.State, "programs folder": c.Programs} {
@@ -247,6 +253,14 @@ func validate(c Config) error {
 		if slices.Contains(c.Harnesses[:i], h) {
 			return fmt.Errorf("harness %s is listed twice", h)
 		}
+	}
+	return nil
+}
+
+// programName requires a file name in the box-programs folder.
+func programName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return fmt.Errorf("invalid box program name %q", name)
 	}
 	return nil
 }
@@ -763,7 +777,7 @@ func arguments(c Config, ms []mount) (args []string, fds []int) {
 		"--die-with-parent", "--new-session",
 		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
 		"--hostname", c.ID,
-		"--clearenv", "--setenv", "HOME", c.Home, "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin"}
+		"--clearenv", "--setenv", "HOME", c.Home, "--setenv", "PATH", systemPath}
 	for _, m := range ms {
 		switch {
 		case m.obj.fd >= 0:

@@ -587,6 +587,9 @@ func chatAgentAttachments(t *testing.T) {
 		}
 	}
 	chatPushRecorded(t, f, row.Msg, "chat")
+	// The attachments arrive before Claude has sent the command's result. Ending first
+	// can cut that request off.
+	waitResult(t, stub, "toolu_attach_3", "sent msg_")
 }
 
 func chatAttachmentPull(t *testing.T) {
@@ -864,6 +867,9 @@ func chatIdleAndWait(t *testing.T) {
 	chatSend(t, p, f.planner.Terminal, "Owner interrupt fixture")
 	waitResult(t, stub, "toolu_wait_owner", "wait ended early", "from the owner", "exit=5")
 	assertBodiless(t, stub, "toolu_wait_owner", "Owner interrupt fixture")
+	// The message is still unread, so a doorbell turn follows. Ending before it is over can
+	// cut one of its requests off.
+	waitResult(t, stub, "toolu_read_after_wait", "Owner interrupt fixture")
 }
 
 func chatTranscriptSlots(t *testing.T) {
@@ -1163,6 +1169,25 @@ func chatHostileImages(t *testing.T) {
 func chatReplyTagging(t *testing.T) {
 	f := mixedFixture(t)
 	inflight, release := make(chan struct{}), make(chan struct{})
+	stops := func() (n int) {
+		for _, line := range strings.Split(hookTrace(), "\n") {
+			if strings.HasPrefix(line, "Stop ") {
+				n++
+			}
+		}
+		return n
+	}
+	// A turn's last reply sends how many Stop hooks had run; one more ends the turn.
+	lastReply := make(chan int, 8)
+	ended := func(turn string) {
+		t.Helper()
+		select {
+		case n := <-lastReply:
+			realWait(t, turn+" ended", func() bool { return stops() > n })
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s got no last reply; hooks:\n%s", turn, hookTrace())
+		}
+	}
 	stub, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
 		switch n {
 		case 0:
@@ -1185,13 +1210,18 @@ func chatReplyTagging(t *testing.T) {
 			return textReply("Reply to the newest fixture message.")
 		}
 		if currentContains(r, doorbellPattern) {
-			return bashReply("toolu_next", f.launcher+" msg inbox")
+			// An ID of its own: used twice in a turn, Claude drops the second call's result.
+			return bashReply("toolu_next_"+fmt.Sprint(n), f.launcher+" msg inbox")
 		}
-		if strings.Contains(toolResult(r, "toolu_next"), "Explicit reply fixture") {
+		if strings.Contains(latest(r), "Explicit reply fixture") {
 			return bashReply("toolu_explicit", f.launcher+" msg send --to owner 'Explicit answer'")
 		}
-		if strings.Contains(toolResult(r, "toolu_next"), "Empty reply fixture") {
+		if strings.Contains(latest(r), "Empty reply fixture") {
+			lastReply <- stops()
 			return scenarioReply{}
+		}
+		if toolResult(r, "toolu_explicit") != "" {
+			lastReply <- stops()
 		}
 		return textReply("Ordinary final text.")
 	})
@@ -1215,7 +1245,10 @@ func chatReplyTagging(t *testing.T) {
 	if explicit.AutoReply {
 		t.Fatal("explicit message became an automatic reply")
 	}
+	// Sent during that turn, the next message would join it, and there'd be no empty turn.
+	ended("the explicit turn")
 	empty := chatSend(t, p, f.builder.Terminal, "Empty reply fixture")
+	ended("the empty turn")
 	realWait(t, "empty turn read its owner message", func() bool { return chatDeliveryState(f, empty.Msg) == "read" })
 	for _, msg := range chatHistory(t, p, f.builder.Terminal, "") {
 		if msg.AutoReply && msg.Msg != automatic.Msg {
@@ -1226,7 +1259,7 @@ func chatReplyTagging(t *testing.T) {
 
 func chatStoreHistory(t *testing.T) {
 	f := mixedFixture(t)
-	_, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
+	stub, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
 		if n == 0 {
 			return textReply("Ready.")
 		}
@@ -1289,6 +1322,7 @@ func chatStoreHistory(t *testing.T) {
 	if value[transcript.Cursor](before, "cursor").Off != start.Off || !bytes.Contains(before["events"], []byte("Large tool output fixture")) {
 		t.Fatal("All could not page across the large tool output")
 	}
+	waitResult(t, stub, "toolu_history", "sent msg_")
 }
 
 func chatPendingAndHistory(t *testing.T) {

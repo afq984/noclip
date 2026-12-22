@@ -51,40 +51,53 @@ func TestOpenBusy(t *testing.T) {
 	done()
 }
 
-// A write that never settles keeps the box closed. The app is told whose it is,
-// so that the user can stop that agent.
+// A write that never settles doesn't keep the box closed. An Initialize would,
+// and then the app is told whose it is, so that the user can stop that agent.
 func TestOpenStuckWrite(t *testing.T) {
 	if settleTimeout >= 30*time.Second {
 		t.Fatalf("%v is no less than a whole catch-up", settleTimeout)
 	}
 	defer func(d time.Duration) { settleTimeout = d }(settleTimeout)
 	settleTimeout = time.Second
-	p := readyPeer(t)
-	pendingPrompt(t, p, p.k, "stuck", firstLine)
-	p.restart(t)
-	var last hub.Box
-	p.m.OnChange(func(b hub.Box) { last = b })
-	// A second try would run into the end of the catch-up, and name nobody.
-	ctx, cancel := context.WithTimeout(t.Context(), 18*settleTimeout/10)
-	defer cancel()
-	lists := 0
-	x := p.opens(t, ctx, recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
-		if q.Op == "list" {
-			lists++
-		}
-		if q.Op == "query" {
-			return wire.Reply{Outcome: "pending"}
-		}
-		return idleBox(t, wire.Process{Number: 1, LastID: 1})(q)
-	})
-	refused(t, "a stuck write", x.err)
-	if last.Reason != "recovery_failed" || last.Agent != firstLine {
-		t.Fatalf("told %+v", last)
+	for _, kind := range []string{"message", "interrupt", "initialize"} {
+		t.Run(kind, func(t *testing.T) {
+			p := readyPeer(t)
+			pendingPrompt(t, p, p.k, "stuck", firstLine)
+			p.exec(t, "UPDATE box_requests SET kind=?1,turn=CASE ?1 WHEN 'interrupt' THEN 'turn' END", kind)
+			p.restart(t)
+			var last hub.Box
+			p.m.OnChange(func(b hub.Box) { last = b })
+			// A second try would run into the end of the catch-up, and name nobody.
+			ctx, cancel := context.WithTimeout(t.Context(), 18*settleTimeout/10)
+			defer cancel()
+			lists, queries := 0, 0
+			x := p.opens(t, ctx, recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
+				if q.Op == "list" {
+					lists++
+				}
+				if q.Op == "query" {
+					queries++
+					return wire.Reply{Outcome: "pending"}
+				}
+				return idleBox(t, wire.Process{Number: 1, LastID: 1})(q)
+			})
+			if lists > 20 {
+				t.Fatalf("asked %d times while it waited", lists)
+			}
+			if kind != "initialize" {
+				check(t, x.err)
+				if queries != 1 {
+					t.Fatalf("asked %d times about the write", queries)
+				}
+				return
+			}
+			refused(t, "a stuck write", x.err)
+			if last.Reason != "recovery_failed" || last.Agent != firstLine {
+				t.Fatalf("told %+v", last)
+			}
+			barred(t, p.r)
+		})
 	}
-	if lists > 20 {
-		t.Fatalf("asked %d times while it waited", lists)
-	}
-	barred(t, p.r)
 }
 
 // A full disk, or a box that dies, is no agent's fault.

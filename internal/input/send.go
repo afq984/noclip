@@ -593,7 +593,10 @@ func (s Service) submitCodex(ctx context.Context, p coordapi.SendParams, agent h
 		input := v.Analysis.Input
 		return !changed && v.Analysis.Dialog == nil && input.Found && !input.Empty && echoMatches(p.Text, input, prof)
 	}
-	if err := poll(ctx, 1500*time.Millisecond, 25*time.Millisecond, func() (bool, error) {
+	// Just after Codex starts it draws a draft with no footer until its status
+	// line is ready, and without the footer there is no input box to check.
+	// That was over 1 s on a quiet machine and over 1.5 s on a slowed one.
+	if err := poll(ctx, 5*time.Second, 25*time.Millisecond, func() (bool, error) {
 		err := read()
 		return changed || v.Analysis.Dialog != nil || draft(), err
 	}); err != nil {

@@ -244,6 +244,7 @@ type connection struct {
 	resumed      bool
 	epoch        string
 	av, sv       int64
+	unsent       []state.Snapshot // pages of the list not yet queued; no delta goes before them
 	watches      map[string]context.CancelFunc
 	order        []string
 	screenStops  map[string]func()
@@ -481,6 +482,10 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		// overtake what is still queued: it moves no cursor back. Its sends
 		// cursor isn't taken at all, as a reply can put the app's ahead of pages
 		// still to come. Leaving agents or sends out asks for all of it again.
+		// A list only part queued is dropped, and where the app says it is counts again.
+		if len(x.unsent) > 0 {
+			x.unsent, x.epoch = nil, ""
+		}
 		if ar.Epoch != x.epoch || ar.V > x.av {
 			x.epoch, x.av = ar.Epoch, ar.V
 		}
@@ -718,9 +723,12 @@ func (x *connection) publisher() {
 // state committed during catch-up is included by this read or the next read.
 func (x *connection) catchup() {
 	x.catchupChat()
-	for _, v := range x.s.State.Catchup(x.epoch, x.av) {
-		x.pushState(v)
+	if len(x.unsent) == 0 {
+		for _, v := range x.s.State.Catchup(x.epoch, x.av) {
+			x.pushState(v)
+		}
 	}
+	x.sendPages()
 	if x.sendPaused {
 		return
 	}

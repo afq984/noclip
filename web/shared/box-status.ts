@@ -26,8 +26,8 @@ const phases: Record<Box["phase"], Shown> = {
 /** What the app says before it asks the hub to create or stop a box. */
 export const boxWarnings = {
   // The team's choice while deletion isn't built (council session 031).
-  create: "A box can be stopped but not yet deleted, and its home keeps the copied logins.",
-  stop: "This ends every process in the box. Unfinished turns show as unknown, and output noclip hasn't read may be lost.",
+  create: "Your logins for these are copied in. A box can't be deleted yet.",
+  stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */
 const notes = {
