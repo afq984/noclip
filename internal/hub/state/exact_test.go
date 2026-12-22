@@ -506,3 +506,33 @@ func TestHookOnlyTitleUsesToolSummary(t *testing.T) {
 		t.Fatalf("title or subject: %+v", got.Ask)
 	}
 }
+
+// A rejection can reach the hub after the prompt has left the screen and its
+// episode has closed. It corrects that prompt's receipt, and no other.
+func TestLateTerminalAnswerCorrectsTheReceipt(t *testing.T) {
+	ref, terminal, open := approvalFixture()
+	r := state.New(hubtest.Store(t))
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	id, err := r.OpenExact(t.Context(), ref, open, time.Now().Add(time.Minute))
+	if err != nil || id == "" {
+		t.Fatalf("open hold: %q %v", id, err)
+	}
+	r.ExactState(ref, id, "sending", "", "")
+	r.ExactState(ref, id, "answered", "Phone", "Yes")
+	terminal.Status, terminal.Ask = "working", nil
+	if err := r.Observe(t.Context(), terminal); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		id        string
+		elsewhere bool
+	}{{"another", false}, {id, true}} {
+		r.ExactState(ref, step.id, "answered_elsewhere", "", "Answered at the terminal")
+		got, _, _ := r.Get(ref.M, ref.Term)
+		if got.Answered == nil || got.Answered.Dialog != id || got.Answered.Elsewhere != step.elsewhere || got.Status != "working" {
+			t.Fatalf("after correcting %s: %+v %+v", step.id, got.Status, got.Answered)
+		}
+	}
+}

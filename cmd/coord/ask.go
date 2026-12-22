@@ -42,6 +42,9 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 				return conv.Service{}
 			}
 			path, _ = claude.Find(home, req.SessionID)
+			if req.AgentID != "" {
+				path, _ = claude.FindAgent(home, req.SessionID, req.AgentID)
+			}
 		}
 		return r.Service(conv.Located{Key: key, Path: path})
 	}
@@ -92,6 +95,7 @@ func (s *server) findAskCall(ctx context.Context, who agentwire.Attribution, req
 	observation := agentsock.AskObservation{CallID: call}
 	if open.Tool.Kind != "question" {
 		screen = s.claudeHoldScreen(ctx, who, open)
+		screen.hidden = req.AgentID != ""
 		observation.CheckDecision = screen.checkDecision
 	}
 	// Claude may flush the tool-use row after PermissionRequest. The watcher
@@ -171,7 +175,7 @@ func (w *claudeAskWatcher) scan(ctx context.Context, svc conv.Service, request a
 			break
 		}
 		w.offset = row.Next
-		for _, block := range claudeAskBlocks(row) {
+		for _, block := range claudeAskBlocks(row, request.AgentID) {
 			if (w.call == "" || fromTail) && block.matches(request) {
 				w.call = block.ID
 			}
@@ -195,7 +199,7 @@ func (w *claudeAskWatcher) scan(ctx context.Context, svc conv.Service, request a
 	}
 	if offset, ok := w.early[w.call]; ok {
 		if row, ok, err := r.Next(offset); err == nil && ok && row.Off == offset {
-			for _, result := range claudeAskResults(row, request.SessionID) {
+			for _, result := range claudeAskResults(row, request) {
 				if result.CallID == w.call && (request.ToolName != "AskUserQuestion" || len(result.Answers) != 0) {
 					return &result
 				}
@@ -244,13 +248,13 @@ func (b claudeAskBlock) matches(request agentwire.AskRequest) bool {
 	return err == nil && agentwire.AskHash(b.Name, raw) == request.InputSHA
 }
 
-func claudeAskBlocks(row jsonl.Row) []claudeAskBlock {
+func claudeAskBlocks(row jsonl.Row, agent string) []claudeAskBlock {
 	var envelope struct {
 		Type      string
 		Sidechain bool `json:"isSidechain"`
 		Message   struct{ Content []claudeAskBlock }
 	}
-	if row.TooLarge || json.Unmarshal(row.Data, &envelope) != nil || envelope.Sidechain {
+	if row.TooLarge || json.Unmarshal(row.Data, &envelope) != nil || envelope.Sidechain != (agent != "") {
 		return nil
 	}
 	// Request logs can echo tool blocks. Only transcript messages carry
@@ -261,17 +265,27 @@ func claudeAskBlocks(row jsonl.Row) []claudeAskBlock {
 	return envelope.Message.Content
 }
 
-func claudeAskResults(row jsonl.Row, session string) []agentwire.AskResult {
+func claudeAskResults(row jsonl.Row, request agentwire.AskRequest) []agentwire.AskResult {
 	v, err := transcript.Decode(row.Data)
 	if err != nil {
 		return nil
 	}
+	var by struct {
+		PermissionDecision  struct{ Source string }
+		ToolDenialKind      string
+		ToolDenialBeforeRun bool // Otherwise the tool was stopped while it ran.
+	}
+	_ = json.Unmarshal(row.Data, &by)
+	source := by.PermissionDecision.Source
+	if source == "" && by.ToolDenialKind == "user-rejected" && by.ToolDenialBeforeRun {
+		source = "user"
+	}
 	var results []agentwire.AskResult
-	for _, event := range claude.Parse(v, transcript.Context{Off: row.Off}) {
+	for _, event := range claude.Parse(v, transcript.Context{Off: row.Off, Subagent: request.AgentID != ""}) {
 		if event.Result == nil {
 			continue
 		}
-		result := agentwire.AskResult{SessionID: session, CallID: event.Result.CallID, Answers: map[string]string{}}
+		result := agentwire.AskResult{SessionID: request.SessionID, CallID: event.Result.CallID, Answers: map[string]string{}, Source: source}
 		for _, answer := range event.Result.Answers {
 			result.Answers[answer.Question] = answer.Answer
 		}
@@ -297,7 +311,7 @@ func claudeAskOnReader(ctx context.Context, r *jsonl.Reader, request agentwire.A
 			break
 		}
 		offset = row.Off
-		for _, block := range claudeAskBlocks(row) {
+		for _, block := range claudeAskBlocks(row, request.AgentID) {
 			if block.matches(request) && !finished[block.ID] {
 				return block.ID
 			}

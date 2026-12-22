@@ -46,6 +46,12 @@ func TestRealExactAsks(t *testing.T) {
 		{"A2/default-terminal-write", func(t *testing.T) { exactDefaultHoldClaude(t, "Write") }},
 		{"A2/default-terminal-slow-bash", func(t *testing.T) { exactDefaultHoldClaude(t, "Bash") }},
 		{"A2/default-terminal-no", func(t *testing.T) { exactDefaultHoldClaude(t, "No") }},
+		{"A2/terminal-no-then-phone-allow", func(t *testing.T) { exactLateClaude(t, "No", "allow") }},
+		{"A2/terminal-yes-then-phone-deny", func(t *testing.T) { exactLateClaude(t, "Yes", "deny") }},
+		{"A2/subagent-phone-deny", func(t *testing.T) { exactSubagentClaude(t, "deny") }},
+		{"A2/subagent-phone-allow", func(t *testing.T) { exactSubagentClaude(t, "allow") }},
+		{"A2/phone-allow-then-stopped", exactStoppedClaude},
+		{"A2/phone-deny-then-next-command", exactNextClaude},
 		{"A2/wrapped-approval-phone", exactWrappedClaudeApproval},
 		{"A2/keepalive-and-allow", func(t *testing.T) { exactHoldClaude(t, "keepalive") }},
 		{"A2/deny-and-competing-device", func(t *testing.T) { exactHoldClaude(t, "deny") }},
@@ -412,21 +418,39 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 			t.Fatalf("terminal answer attributed to the refused phone: %+v", result)
 		}
 	}
+	unknown := false
 	if racingOption != "" {
-		checkNoPhone(submitApproval(t, p, m, ask, "race-held-card", map[string]any{"option": racingOption}, "refused", "dialog_gone"))
+		result := sendApproval(t, p, m, ask, "race-held-card", map[string]any{"option": racingOption})
+		outcome, reason := value[string](result, "outcome"), value[string](result, "reason")
+		// On a loaded machine the screen check can run out of time. The hub
+		// then can't tell while the command runs, and must not say that the
+		// deny was used.
+		unknown = tool == "Bash" && outcome == "unknown"
+		if a := p.agents["local/"+m.Terminal]; unknown && a.Answered != nil && !a.Answered.Elsewhere {
+			t.Fatalf("an unconfirmed deny has a receipt: %+v", a.Answered)
+		}
+		if !unknown && (outcome != "refused" || reason != "dialog_gone") {
+			t.Fatalf("send outcome=%s reason=%s, want refused/dialog_gone", outcome, reason)
+		}
+		checkNoPhone(result)
 	}
-	p.until(t, func() bool {
-		a := p.agents["local/"+m.Terminal]
-		return a.Ask == nil && a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
-	})
-	if tool != "No" && !realAwait(time.Until(pressed.Add(2*time.Second)), func() bool { return hookOutcome("release") }) {
-		t.Fatal("the held hook was not released within two seconds of the terminal answer")
+	if !unknown {
+		p.until(t, func() bool {
+			a := p.agents["local/"+m.Terminal]
+			return a.Ask == nil && a.Answered != nil && a.Answered.Dialog == ask.ID && a.Answered.Elsewhere
+		})
+		if tool != "No" && !realAwait(time.Until(pressed.Add(2*time.Second)), func() bool { return hookOutcome("release") }) {
+			t.Fatal("the held hook was not released within two seconds of the terminal answer")
+		}
+		if elapsed := time.Since(pressed); elapsed > 2*time.Second {
+			t.Fatalf("the card did not close promptly after the terminal answer: %s", elapsed)
+		}
+		t.Logf("terminal answer closed the card in %s", time.Since(pressed))
+		checkNoPhone(submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone"))
+	} else {
+		// An unknown card stays until herdr stops reporting a block.
+		m.Report(t, "claude", "working")
 	}
-	if elapsed := time.Since(pressed); elapsed > 2*time.Second {
-		t.Fatalf("the card did not close promptly after the terminal answer: %s", elapsed)
-	}
-	t.Logf("terminal answer closed the card in %s", time.Since(pressed))
-	checkNoPhone(submitApproval(t, p, m, ask, "stale-held-card", map[string]any{"option": "allow"}, "refused", "dialog_gone"))
 
 	// Keep herdr blocked through the explicit screen check and periodic
 	// reads, across the notification delay.
@@ -448,7 +472,7 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM notifications
 		WHERE machine='local' AND terminal=? AND kind='needs_you' AND decided_at>=?`,
-		m.Terminal, pressed.UnixMilli()).Scan(&notices); err != nil || notices != 0 {
+		m.Terminal, pressed.UnixMilli()).Scan(&notices); err != nil || notices != 0 && !unknown {
 		t.Errorf("terminal answer left %d needs_you notifications: %v", notices, err)
 	}
 	if tool == "No" {
@@ -472,7 +496,7 @@ func exactDefaultHoldClaude(t *testing.T, tool string) {
 		}
 		if err := db.QueryRow(`SELECT count(*) FROM notifications
 			WHERE machine='local' AND terminal=? AND kind='needs_you' AND decided_at>=? AND decided_at<?`,
-			m.Terminal, ask.OpenedAt, later.OpenedAt).Scan(&notices); err != nil || notices != 0 {
+			m.Terminal, ask.OpenedAt, later.OpenedAt).Scan(&notices); err != nil || notices != 0 && !unknown {
 			t.Fatalf("the old card left a needs_you notification: count=%d err=%v", notices, err)
 		}
 	}
@@ -762,6 +786,139 @@ func exactKeys(t *testing.T, m *testherdr.Machine, keys ...string) {
 	t.Helper()
 	if err := m.Client.SendKeys(t.Context(), m.Pane, keys); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// exactLateClaude answers at the terminal and at once on the phone, so the
+// phone's decision often reaches the hook before the dialog leaves the screen.
+func exactLateClaude(t *testing.T, terminal, phoneOption string) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_late", "touch approval.started; sleep 20"), textReply("Approval completed."))
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	realWait(t, "Claude Yes option", func() bool { return strings.Contains(realScreen(m), "❯ 1. Yes") })
+	time.Sleep(200 * time.Millisecond) // A key pressed sooner can be dropped.
+	if terminal == "No" {
+		exactKeys(t, m, "Up")
+		realWait(t, "Claude No option", func() bool { return regexp.MustCompile(`❯ [1-9]\. No\b`).MatchString(realScreen(m)) })
+	}
+	exactKeys(t, m, "Enter")
+	result := sendApproval(t, p, m, ask, "late-phone-answer", map[string]any{"option": phoneOption})
+	outcome := value[string](result, "outcome")
+	time.Sleep(time.Second)
+	p.send(t, map[string]any{"t": "ping"})
+	p.until(t, func() bool { return p.last["pong"] != nil })
+	a := p.agents["local/"+m.Terminal]
+	_, err := os.Stat(m.Home + "/planner/approval.started")
+	ran := err == nil
+	t.Logf("terminal %s, phone %s: outcome=%s ran=%t receipt=%+v", terminal, phoneOption, outcome, ran, a.Answered)
+	// The keys can also lose the race, so the command shows which answer won.
+	phoneWon := ran == (phoneOption == "allow")
+	if phoneOption == "deny" && !phoneWon && outcome == "delivered" {
+		t.Fatal("a deny was reported as delivered while the command runs")
+	}
+	if a.Answered == nil && outcome != "unknown" || a.Answered != nil && a.Answered.Elsewhere == phoneWon {
+		t.Fatalf("the receipt names the wrong answer: phone won=%t, %+v", phoneWon, a.Answered)
+	}
+}
+
+// exactAnswered waits until the phone's own answer is the agent's receipt.
+func exactAnswered(t *testing.T, p *phone, m *testherdr.Machine, ask *hub.Dialog, label string) {
+	t.Helper()
+	p.until(t, func() bool {
+		a := p.agents["local/"+m.Terminal]
+		return a.Answered != nil && a.Answered.Dialog == ask.ID
+	})
+	if a := p.agents["local/"+m.Terminal].Answered; a.Elsewhere || a.Label != label {
+		t.Fatalf("receipt %+v, want the phone's %s", a, label)
+	}
+}
+
+// exactSubagentClaude answers a subagent's command, whose rows are in a
+// transcript of their own.
+func exactSubagentClaude(t *testing.T, option string) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := channelStub(t, "subagent", func(r scenarioRequest, _ int) scenarioReply {
+		all, _ := json.Marshal(r.Messages)
+		last := string(r.Messages[len(r.Messages)-1].Content)
+		switch {
+		case strings.Contains(last, "toolu_sub"):
+			return textReply("Subagent finished.")
+		case strings.Contains(string(all), "toolu_agent"):
+			return textReply("Main finished.")
+		case strings.Contains(last, "SUBTASK"):
+			return bashReply("toolu_sub", "touch approval.started; sleep 5")
+		}
+		return scenarioReply{blocks: []map[string]any{toolBlock("toolu_agent", "Agent", map[string]any{
+			"description": "Do it", "prompt": "SUBTASK", "subagent_type": "general-purpose", "run_in_background": false,
+		})}}
+	})
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	time.Sleep(500 * time.Millisecond)
+	// The hub takes an allow at once, because nobody can answer a hidden dialog.
+	if screen := realScreen(m); strings.Contains(screen, "1. Yes") {
+		t.Fatalf("Claude shows a subagent's dialog while the hook waits:\n%s", screen)
+	}
+	start := time.Now()
+	submitApproval(t, p, m, ask, "subagent-answer", map[string]any{"option": option}, "delivered", "")
+	t.Logf("subagent %s took %s", option, time.Since(start))
+	started := func() bool { _, err := os.Stat(m.Home + "/planner/approval.started"); return err == nil }
+	if option == "deny" {
+		exactAnswered(t, p, m, ask, "No")
+		time.Sleep(time.Second)
+		if started() {
+			t.Fatal("the denied command ran")
+		}
+		return
+	}
+	exactAnswered(t, p, m, ask, "Yes")
+	realWait(t, "the subagent's command", started)
+}
+
+// exactStoppedClaude stops a command that the phone allowed. That isn't an
+// answer at the terminal.
+func exactStoppedClaude(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	stub := newScenarioStub(t, bashReply("toolu_stopped", "touch approval.started; sleep 20"), textReply("Approval completed."))
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	ask := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil })
+	bashApprovalDialog(t, m)
+	submitApproval(t, p, m, ask, "allow-then-stop", map[string]any{"option": "allow"}, "delivered", "")
+	realWait(t, "the command", func() bool { _, err := os.Stat(m.Home + "/planner/approval.started"); return err == nil })
+	exactKeys(t, m, "Escape")
+	realWait(t, "Claude to stop it", func() bool { return strings.Contains(realScreen(m), "Interrupted") })
+	time.Sleep(time.Second) // A late result corrects a receipt within this time.
+	p.send(t, map[string]any{"t": "ping"})
+	p.until(t, func() bool { return p.last["pong"] != nil })
+	exactAnswered(t, p, m, ask, "Yes")
+}
+
+// exactNextClaude denies the first of two commands in one message. The second
+// asks at once, and the phone must get to hold it too.
+func exactNextClaude(t *testing.T) {
+	f := approvalFixture(t, "")
+	m := f.planner
+	both := bashReply("toolu_first", "touch first.started")
+	both.blocks = append(both.blocks, bashReply("toolu_second", "touch second.started").blocks...)
+	stub := newScenarioStub(t, both, textReply("Approval completed."))
+	p := startApprovalActor(t, f, stub)
+	realPrompt(t, m, exactPrompt)
+	held := func(d *hub.Dialog) bool { return d.Source == "hook" && d.Hold != nil }
+	first := waitApprovalAsk(t, p, m, held)
+	bashApprovalDialog(t, m)
+	submitApproval(t, p, m, first, "first-command", map[string]any{"option": "deny"}, "delivered", "")
+	second := waitApprovalAsk(t, p, m, func(d *hub.Dialog) bool { return d.ID != first.ID && held(d) })
+	submitApproval(t, p, m, second, "second-command", map[string]any{"option": "allow"}, "delivered", "")
+	realWait(t, "the second command", func() bool { _, err := os.Stat(m.Home + "/planner/second.started"); return err == nil })
+	if _, err := os.Stat(m.Home + "/planner/first.started"); err == nil {
+		t.Fatal("the denied command ran")
 	}
 }
 

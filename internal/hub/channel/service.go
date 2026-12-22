@@ -435,7 +435,9 @@ func (s *Service) handle(ctx context.Context, machine string, event agentwire.Ev
 			return open, nil
 		}
 		if event.Op == "ask.ack" && s.Approvals != nil {
-			if s.Approvals.Ack(ref(agent), event.Conn) != nil {
+			var ack agentwire.AskAck
+			_ = json.Unmarshal(event.Params, &ack)
+			if s.Approvals.Ack(ref(agent), event.Conn, ack.Shown) != nil {
 				return nil, refuse("not_found")
 			}
 			return struct{}{}, nil

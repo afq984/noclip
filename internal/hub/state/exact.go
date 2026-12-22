@@ -545,6 +545,13 @@ func (r *Registry) ExactState(ref hub.AgentRef, id, status, by, label string) {
 	k := key(ref.M, ref.Term)
 	ep := r.exact[k]
 	a, ok := r.agents[k]
+	if ok && status == "answered_elsewhere" && a.Answered != nil && a.Answered.Dialog == id {
+		// Correct a receipt after its episode may have closed.
+		a.Answered = &hub.Answered{Dialog: id, Label: label, At: time.Now().UnixMilli(), Elsewhere: true}
+		r.agents[k] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+		return
+	}
 	if ep == nil || ep.id != id || !ok {
 		return
 	}
