@@ -25,7 +25,8 @@ type permission struct {
 }
 
 // owedRefusal is the oldest permission request of an agent's process that no
-// refusal has reached or may have reached, and that the CLI hasn't withdrawn.
+// refusal has reached or may have reached, and that the CLI hasn't withdrawn. An
+// agent with faulted output takes no input, so it is owed none.
 func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok bool, err error) {
 	var payload []byte
 	err = r.db.DB.QueryRowContext(ctx, `WITH asked AS (SELECT question,payload,end_offset,ordinal,
@@ -40,6 +41,7 @@ func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok boo
 			WHERE box=?1 AND source='hub' AND request_key>a.key AND request_key<a.key||'~')<?5
 		AND NOT EXISTS (SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3
 			AND kind='withdrawn' AND question=a.question)
+		AND `+noFault+`
 		ORDER BY a.end_offset,a.ordinal LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, maxRefusals).
 		Scan(&p.request, &payload, &p.tries)
 	if errors.Is(err, sql.ErrNoRows) {

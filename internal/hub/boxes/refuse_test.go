@@ -62,7 +62,7 @@ func TestRefusePermission(t *testing.T) {
 	until(t, "both refusals", func() bool { _, err := os.Stat(dir + "/done"); return err == nil })
 	f.quiet(id, "a")
 	got := sent(t, dir)
-	if len(got) != 2 || !refuses(got[0], 1, "Its reason: Dangerous. Do") || !refuses(got[1], 7, "A rule in the settings asks.") {
+	if len(got) != 2 || !refuses(got[0], 1, "Its reason: Dangerous. Don't") || !refuses(got[1], 7, "A rule in the settings asks.") {
 		t.Fatal("was sent", got)
 	}
 	var questions, saved int
@@ -121,6 +121,34 @@ func TestRefuseAfterRestart(t *testing.T) {
 				t.Error("outcomes", outcomes)
 			}
 		})
+	}
+}
+
+// An agent whose output is faulted takes no input, so nothing is owed to it, or
+// the loop would try, and log, for as long as it runs.
+func TestRefuseFaulted(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.exec(t, "CREATE TEMP TRIGGER cut BEFORE INSERT ON box_requests WHEN new.kind='refuse' BEGIN SELECT RAISE(ABORT,'cut'); END")
+	f.agent(t, id, "a", ask(requestID(1), "Bash", "")+"wait quit")
+	until(t, "the request", func() (seen bool) {
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_events WHERE kind='permission'").Scan(&seen))
+		return seen
+	})
+	var k child
+	check(t, f.db.DB.QueryRow("SELECT box,job,instance,start_id,process FROM box_starts").Scan(&k.Box, &k.Job, &k.Instance, &k.ID, &k.Process))
+	owed := func() bool {
+		_, ok, err := records{f.db}.owedRefusal(t.Context(), k)
+		check(t, err)
+		return ok
+	}
+	if !owed() {
+		t.Fatal("nothing is owed")
+	}
+	f.exec(t, fmt.Sprintf(`INSERT INTO box_stream_ranges(box,instance,process,stream,kind,start_offset,code,reason)
+		VALUES('%s','%s',%d,'stdout','fault',0,'test','')`, k.Box, k.Instance, k.Process))
+	if owed() {
+		t.Error("a faulted agent is owed a refusal")
 	}
 }
 

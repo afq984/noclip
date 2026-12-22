@@ -123,7 +123,7 @@ func RefuseLine(id, request, reason string) (Line, error) {
 	}
 	return line(id, object{"type": "control_response", "response": object{"subtype": "success", "request_id": request,
 		"response": object{"behavior": "deny", "message": "noclip refused this: Claude Code asks for permission here, " +
-			"and the user can't answer that in noclip yet. " + why + " Do it another way, or tell the user what you need."}}})
+			"and the user can't answer that in noclip yet. " + why + " Don't reach the same result another way. Go on without it, or tell the user what you need."}}})
 }
 
 // PromptLine is a user prompt of text and image blocks.
