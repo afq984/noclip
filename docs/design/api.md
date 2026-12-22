@@ -1007,7 +1007,7 @@ show as unknown, and output the hub hasn't read may be lost.
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,message?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1044,6 +1044,13 @@ show as unknown, and output the hub hasn't read may be lost.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
+- **A first message:** `message: {rid, text}`, with `rid` as for `box.send`. The hub saves it in the step that saves
+  the start, as a held message of the new run, so it waits, goes in and has its states as a `box.send` of that `rid`,
+  and a repeat posted as one is the same message. A bad `rid`, or a `text` that is empty, over
+  `welcome.limits.textBytes` or has a control character other than newline and tab, is `bad_request`. A repeat of the
+  `key` gives the same agent only with the same `rid` and `text`: another of either, or a `message` added or left out,
+  is `rid_conflict`, so the app never waits for a `rid` the hub doesn't have. A `rid` the device has used for another
+  message is `rid_conflict` too, and saves nothing.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent

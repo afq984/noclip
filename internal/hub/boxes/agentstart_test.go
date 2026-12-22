@@ -108,6 +108,104 @@ func TestStartAgent(t *testing.T) {
 	}
 }
 
+// A first message is saved with its start, as admission saves a held one, or
+// neither is.
+func TestStartAgentWithMessage(t *testing.T) {
+	f := newFleet(t, 1)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n"), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	f.ids = append(f.ids, made.ID)
+	check(t, f.m.SetRunning(t.Context(), made.ID, f.s, true))
+	f.opened(t, made.ID)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := f.db.DB.Exec(query, args...)
+		check(t, err)
+	}
+	exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_phone','d',x'00','a',1,1)`)
+	rid := func(c string) string { return "b" + strings.Repeat(c, 64) }
+	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude", Message: StartMessage{rid("1"), "fix the test"}}
+	start := func(q AgentStart) (StartedAgent, error) { return f.m.StartAgent(t.Context(), f.s, q) }
+	saved := func() (got [3]int) {
+		for i, table := range []string{"box_drivers", "box_sends", "box_requests WHERE kind='message'"} {
+			got[i] = count(t, f.db, table)
+		}
+		return got
+	}
+	refuses := func(want error, change func(*AgentStart)) {
+		t.Helper()
+		other, before := ask, saved()
+		change(&other)
+		if got, err := start(other); err == nil || want != nil && !errors.Is(err, want) || got != (StartedAgent{}) || saved() != before {
+			t.Fatal(got, err, before, saved())
+		}
+	}
+
+	// A write that fails, and a revoked device, leave nothing of the start.
+	exec("CREATE TRIGGER no BEFORE INSERT ON box_sends BEGIN SELECT RAISE(ABORT,'full'); END")
+	refuses(ErrNotOpen, func(*AgentStart) {})
+	exec("DROP TRIGGER no")
+	exec("UPDATE devices SET revoked_at=1")
+	refuses(ErrNotOpen, func(*AgentStart) {})
+	exec("UPDATE devices SET revoked_at=NULL")
+
+	first, err := start(ask)
+	check(t, err)
+	if got := saved(); got != [3]int{1, 1, 1} {
+		t.Fatal(got)
+	}
+	// A box.send of it would be the same message: it waits, for this run.
+	message := boxSend{Device: "dev_phone", RID: ask.Message.RID, Box: made.ID, Agent: first.Agent, Kind: "text", Run: first.Run, Text: ask.Message.Text}
+	sent, err := f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	check(t, err)
+	var state, job string
+	var body []byte
+	check(t, f.db.DB.QueryRow("SELECT state,job,body FROM box_requests WHERE hub_id=? AND source='dev_phone' AND request_key=?",
+		sent.HubID, "send/"+ask.Message.RID).Scan(&state, &job, &body))
+	if sent.Reason != "" || sent.Version == 0 || state != "held" || job != first.Run || !strings.Contains(string(body), ask.Message.Text) {
+		t.Fatal(sent, state, job, string(body))
+	}
+	if _, err := (records{f.db}).openInputs(t.Context(), box{ID: made.ID, Instance: instanceOf(t, f, made.ID)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := start(ask); err != nil || got != first || saved() != [3]int{1, 1, 1} {
+		t.Fatal(got, err, saved())
+	}
+	for _, change := range []func(*AgentStart){
+		func(q *AgentStart) { q.Message.Text = "another" },
+		func(q *AgentStart) { q.Message.RID = rid("2") },
+		func(q *AgentStart) { q.Message = StartMessage{} },
+		func(q *AgentStart) { q.Key = "two" }, // the rid is another message's
+		func(q *AgentStart) { q.Key, q.Message.Text = "two", "another" },
+	} {
+		refuses(ErrKeyReused, change)
+	}
+
+	// Without a message nothing is written, and a repeat can't add one.
+	plain := AgentStart{Device: "dev_phone", Key: "plain", Box: made.ID, Harness: "claude"}
+	_, err = start(plain)
+	check(t, err)
+	if got := saved(); got != [3]int{2, 1, 1} {
+		t.Fatal(got)
+	}
+	plain.Message = StartMessage{rid("3"), "late"}
+	if _, err := start(plain); !errors.Is(err, ErrKeyReused) {
+		t.Fatal(err)
+	}
+}
+
+func instanceOf(t *testing.T, f *fleet, box string) (instance string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow("SELECT instance FROM box_instances WHERE box=? AND retired_at IS NULL", box).Scan(&instance))
+	return instance
+}
+
 // IDs begin with the time, and follow the newest even when the clock went back.
 func TestAgentID(t *testing.T) {
 	now := time.UnixMilli(0x1234)

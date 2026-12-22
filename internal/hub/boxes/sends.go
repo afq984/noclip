@@ -131,6 +131,48 @@ const sendMaxHeld = 30 * 60 * 1000 // ms
 
 var errRevoked = errors.New("device revoked")
 
+// A message goes with its device's request.
+func (s boxSend) request() request {
+	return request{Source: s.Device, Key: "send/" + s.RID, Kind: "message"}
+}
+
+// The line is made before its transaction, which holds the store's only connection.
+func (s boxSend) line() (inputLine, error) {
+	q := s.request()
+	return claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
+}
+
+// A revoked device saves no message.
+func paired(ctx context.Context, c *sql.Conn, device string) error {
+	var id string
+	err := c.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=? AND revoked_at IS NULL", device).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errRevoked
+	}
+	return err
+}
+
+// saveSend writes a message's record and, unless it is refused for good, the
+// held request for the run.
+func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason string, line inputLine) (out sendRecord, err error) {
+	if reason == "" {
+		w := input{child: k, request: s.request(), inputLine: line, LineBytes: len(line.Body), State: "held",
+			digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
+		if err := insertRequest(ctx, c, &w); err != nil {
+			return out, err
+		}
+		out.HubID = w.HubID
+	}
+	out.Reason, out.At = reason, time.Now().UnixMilli()
+	if out.Version, err = store.Version(ctx, c); err != nil {
+		return out, err
+	}
+	_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
+		VALUES(?,?,?,?,?,'message',nullif(?,0),nullif(?,''),?,?,?)`,
+		s.Device, s.RID, s.digest(), s.Box, s.Agent, out.HubID, out.Reason, out.At, out.At, out.Version)
+	return out, err
+}
+
 // An agent's open messages from the app: those held for its run, and one being
 // written. A send's request key begins "send/".
 const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
@@ -169,24 +211,18 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 	if s.Kind == "interrupt" { // Its write is allocated with its record, by dispatch.
 		return out, sendError("not_supported")
 	}
-	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: "message"}
 	var line inputLine
-	// Encode before taking the store's only connection.
 	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 {
-		line, err = claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
-		if err != nil {
+		if line, err = s.line(); err != nil {
 			return out, err
 		}
 	}
 	err = r.db.Tx(ctx, func(c *sql.Conn) error {
-		var device string
-		err := c.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=? AND revoked_at IS NULL", s.Device).Scan(&device)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errRevoked
-		} else if err != nil {
+		if err := paired(ctx, c, s.Device); err != nil {
 			return err
 		}
 		var found bool
+		var err error
 		if out, found, err = savedSend(ctx, c, s); err != nil || found {
 			return err
 		}
@@ -212,21 +248,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		case reason == "" && len(s.Blocks) > 0:
 			reason = "not_supported"
 		}
-		if reason == "" {
-			w := input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), State: "held",
-				digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
-			if err := insertRequest(ctx, c, &w); err != nil {
-				return err
-			}
-			out.HubID = w.HubID
-		}
-		out.Reason, out.At = reason, time.Now().UnixMilli()
-		if out.Version, err = store.Version(ctx, c); err != nil {
-			return err
-		}
-		_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
-			VALUES(?,?,?,?,?,'message',nullif(?,0),nullif(?,''),?,?,?)`,
-			s.Device, s.RID, s.digest(), s.Box, s.Agent, out.HubID, out.Reason, out.At, out.At, out.Version)
+		out, err = saveSend(ctx, c, s, k, reason, line)
 		return err
 	})
 	if err != nil {

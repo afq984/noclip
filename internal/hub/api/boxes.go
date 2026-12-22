@@ -101,12 +101,16 @@ func (x *connection) powerBox(id, box string, on bool) {
 func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
 		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model")}
+	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
+		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
+	}
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model):
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) ||
+		given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")

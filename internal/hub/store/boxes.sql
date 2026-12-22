@@ -88,6 +88,7 @@ CREATE TABLE box_starts (
   expected_job TEXT,
   origin_job TEXT,
   origin_turn TEXT CHECK (origin_turn <> ''),
+  message TEXT CHECK (message <> ''),  -- a digest of the first message
   outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
   process INTEGER CHECK (process > 0),
   PRIMARY KEY (box, instance, start_id),

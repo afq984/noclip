@@ -53,7 +53,7 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
-func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan) (start, error) {
+func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, first ...StartMessage) (start, error) {
 	if i.Kind != "agent" || i.Harness != "claude" {
 		return start{}, claude.ErrStart
 	}
@@ -79,6 +79,9 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	}
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
+		for _, m := range first {
+			s.First = m
+		}
 		return claudeCommand(home, s)
 	})
 }
