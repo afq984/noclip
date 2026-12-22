@@ -353,7 +353,7 @@ so nothing commits unseen in between.
 
 | Stream | Sequence | Resume |
 |---|---|---|
-| `agents` | `(epoch, v)`: `epoch` is random per hub process; `v` rises by 1 per change | Same epoch and `v` still in the journal (the last 1024 deltas): the deltas after `v`. Otherwise an `agents.snapshot`. |
+| `agents` | `(epoch, v)`: `epoch` is random per hub process; `v` rises by 1 per change | Same epoch and `v` still in the journal (the last 1024 deltas): the deltas after `v`. Otherwise an `agents.snapshot`, in pages when long (§2.9). |
 | `sends` (own device) | `version` (`meta.send_version`, persistent) | The oldest 500 rows with `version > since`, in order, then `{"t":"sends.more","since":<last>}` if more remain. The client asks again with that value. `since` is the highest version the client has stored. |
 | `conv` | the transcript `cursor` (`te §3.3`) | `conv.open` with the cached cursor (§2.3) |
 | `screen` | `rev` per agent, in memory | `screen.view` |
@@ -978,7 +978,7 @@ show as unknown, and output the hub hasn't read may be lost.
 
 | Request | Success | Refusals | Repeated | After a reconnect |
 |---|---|---|---|---|
-| `box.create{key,label,harnesses}`; label 1–64 bytes | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
+| `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
 | `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
@@ -999,10 +999,11 @@ show as unknown, and output the hub hasn't read may be lost.
   its default model. The app offers only the modes and models `welcome.boxes` reports, which in the first trial are none
   (the team's proposal; the owner's decision has the user choose them), and never reads a choice off an earlier run.
   Refused whatever the box's state:
-  - `folder`: relative to the box's home, at most 256 bytes, with no control character and no empty, `.` or `..`
-    part, else `bad_request`. The hub's code today joins any path (`internal/hub/boxes/claude.go`), so this is a check
-    it has to add.
-  - `model`: at most 128 bytes, no control character, not starting `-`, else `bad_request`.
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
+    picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
+    or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+    The hub's code today takes any path (`internal/hub/boxes/claude.go:119–120`), so it has to add both checks.
+  - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
   - `mode`: anything but `default` or `bypassPermissions` is `not_supported` (`boxes/claude/command.go:69–74`).
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **agent.discard** approves the loss on both streams at once. `driver.loss` names `stdout` and `stderr`, each in bytes,
@@ -1110,8 +1111,49 @@ decision, which is that "the user answers an agent's questions from the agent's 
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 
-**Budgets** (uncompressed): a box ≤ 250 B in a snapshot; a delta of one box ≤ 400 B; `driver` and `turn` add ≤ 200 B to
-an agent. The agents stream's caps in §2.8 still hold.
+**Budgets.** Sizes are of the whole frame as the hub encodes it (`web/shared/box-budget.ts`): Go's encoder spends six
+bytes on `<`, `>`, `&` and two line separators, and text limits count that. §2.8's 250 B an agent and 400 B a delta
+don't fit a box agent, whose real IDs alone come to more; these figures are this section's own.
+
+**Hard limits.** The hub never passes one:
+
+| What | Limit |
+|---|---|
+| `label`, `folder`, `model` | 64, 256, 128 B; no control character (Unicode's Cc); a longer one is refused |
+| One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
+| `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
+| One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
+
+The hub bounds every other string of a record too, so one record never fills a page.
+
+**Targets**, measured with IDs of real length, and gated by the load tests as §2.8's are:
+
+| What | Target |
+|---|---|
+| A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
+| A box agent | ≤ 600 B, or ≤ 1 KiB with the longest folder and a loss |
+| A delta of one box agent | ≤ 4.5 KiB with questions |
+| `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
+
+**The whole list, in pages.** Every agent in every box is listed, ended ones included, until its box is deleted
+(`docs/decisions.md`: "Every agent in every box, showing which ones need the user"). So the list has no fixed size, and
+from protocol 3 any snapshot can come in pages, terminal agents and machines included:
+
+- The first page is `agents.snapshot`, each later one `agents.page{epoch,v,machines?,boxes?,agents?,more?}`. Every page
+  but the last has `more: true`. All carry one `epoch` and `v`: together they are the state at `v`.
+- The hub copies that state at once, under its state lock, and sends the connection no `agents.delta` until the last page
+  is queued; the deltas after `v` follow. Pages count against the 4 MiB outbound queue (§2.1), so a long list is queued
+  as the socket drains.
+- Pages take whole records: machines and boxes first, then agents whose run hasn't ended or whose turn is unknown, then
+  ended ones.
+- The app collects the pages aside, and replaces its lists and saves `(epoch, v)` when the page without `more` arrives. A
+  closed socket or a new `agents.snapshot` drops what it collected.
+- A change too big for one delta is sent as several, each with its own `v`. Every change to a listed record is in a
+  delta, and only `remove` takes an agent out, so a client that stays connected holds what a new one gets.
+
+- **Catching up** sends a snapshot instead of deltas once the deltas owed are bigger.
+- Status and question changes go out at once, as §2.8 has for an Ask; other changes are coalesced to one delta a second
+  per agent.
 
 **Not here, and how each is added:**
 - **Deletion:** `box.delete{box}` after the app asks, the `deleting` phase, `boxRemove` in the delta, and the paths of any

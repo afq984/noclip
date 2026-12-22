@@ -674,6 +674,7 @@ export type ClientMessage =
       key: string;
       box: string;
       harness: string;
+      /** A folder the box can use, as the box sees it. A relative path starts at its home. */
       folder?: string;
       mode?: string;
       model?: string;
@@ -821,6 +822,18 @@ export type HubMessage =
       boxes?: Box[];
       agents: Agent[];
       approvalDefaults?: ApprovalDefault[];
+      /** The list goes on in agents.page messages (api.md §2.9). */
+      more?: true;
+    }
+  /** The rest of a snapshot, at its epoch and v. The last page has no `more`. */
+  | {
+      t: "agents.page";
+      epoch: string;
+      v: number;
+      machines?: Machine[];
+      boxes?: Box[];
+      agents?: Agent[];
+      more?: true;
     }
   | {
       t: "agents.delta";

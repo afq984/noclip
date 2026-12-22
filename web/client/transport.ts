@@ -5,7 +5,7 @@ import { updateShell } from "./update.ts";
 // Exhaustive at compile time; new hub types must be explicitly adopted.
 const hubTypes: Record<HubMessage["t"], true> = {
   hello: true, welcome: true, pong: true, err: true, ok: true,
-  "agents.snapshot": true, "agents.delta": true, "sends.more": true, "send.state": true,
+  "agents.snapshot": true, "agents.page": true, "agents.delta": true, "sends.more": true, "send.state": true,
   "ask.detail": true,
   "conv.page": true, "conv.events": true, "conv.moved": true, "conv.text": true,
   "history.page": true, "history.summaries": true, "screen.frame": true, "screen.diff": true,

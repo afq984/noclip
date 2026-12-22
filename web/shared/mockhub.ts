@@ -3,6 +3,7 @@ import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxMachine, isBoxTarget } from "./box-address.ts";
+import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
@@ -94,6 +95,8 @@ export class MockHub {
   private restarts = 0;
   /** The protocol this hub speaks. Serving boxes moves it to 3 (api.md §2.9). */
   proto = 2;
+  /** Where a snapshot is cut into pages. Smaller, for a page that handles them. */
+  pageBytes = boxLimits.page;
   private version = 1;
   private sendVersion = 0;
   private chatVersion = 0;
@@ -715,6 +718,7 @@ export class MockHub {
     if (status !== "working" && status !== "blocked") {
       delete a.turn;
       delete a.questions;
+      delete a.moreQuestions;
     }
     if (status === "done" || status === "idle") {
       a.completionSeq = completionSeq ?? a.completionSeq + 1;
@@ -1023,22 +1027,22 @@ export class MockHub {
           c.presence = q.presence;
           c.presenceAt = this.clock;
         }
-        if (
-          q.agents?.epoch === this.epoch &&
-          q.agents.v <= this.version &&
+        const agents = this.agents;
+        const snapshot: Extract<HubMessage, { t: "agents.snapshot" }> = {
+          t: "agents.snapshot",
+          epoch: this.epoch,
+          v: this.version,
+          machines: clone(this.fixtures.agents.machines),
+          ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
+          agents,
+          approvalDefaults: this.approvalDefaults,
+        };
+        // Deltas only while they are the smaller way to catch up.
+        const owed = q.agents?.epoch === this.epoch && q.agents.v <= this.version &&
           q.agents.v >= (this.journal[0]?.v ?? this.version + 1) - 1
-        ) {
-          for (const d of this.journal) if (d.v > q.agents.v) this.emit(c, d);
-        } else
-          this.emit(c, {
-            t: "agents.snapshot",
-            epoch: this.epoch,
-            v: this.version,
-            machines: clone(this.fixtures.agents.machines),
-            ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
-            agents: this.agents,
-            approvalDefaults: this.approvalDefaults,
-          });
+          ? this.journal.filter((d) => d.v > q.agents!.v) : undefined;
+        if (owed && encodedBytes(owed) <= encodedBytes(snapshot)) for (const d of owed) this.emit(c, d);
+        else for (const page of snapshotPages(snapshot, this.pageBytes)) this.emit(c, page);
         const version = q.chat?.since ?? this.chatVersion;
         if (this.chatVersion || q.chat) this.emit(c, { t: "chat.ready", since: version });
         for (const chat of this.chats.values()) if (chat.version > version)
@@ -2011,6 +2015,7 @@ type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
 
 export interface MockControl {
   failNextBox(failure: BoxFailure): void;
+  pageSnapshots(bytes: number): void;
   restartHub(): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
@@ -2165,6 +2170,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
     failNextBox: (failure) => hub.boxes.failNext(failure),
+    pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),

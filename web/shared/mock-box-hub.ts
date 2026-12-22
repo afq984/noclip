@@ -1,7 +1,8 @@
 import { boxMachine } from "./box-address.ts";
 import { boxStatus } from "./box-status.ts";
+import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, Box, BoxHarness, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
+  Agent, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
 } from "./protocol.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
@@ -73,14 +74,17 @@ const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: 
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
 const ok = (result: { box?: string; agent?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
 
-const size = (v: string) => new TextEncoder().encode(v).length;
+/** A string's size on the wire, without its quotes. */
+const size = (v: string) => encodedBytes(v) - 2;
+const control = /\p{Cc}/u;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
   const { folder, mode, model } = q;
-  // Relative to the box's home, with nothing that could climb out of it.
-  if (folder !== undefined && (size(folder) > 256 || /[\x00-\x1f\x7f]/.test(folder)
-    || folder.split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
-  if (model !== undefined && (!model || size(model) > 128 || /^-|[\x00-\x1f\x7f]/.test(model))) return fail("bad_request");
+  // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
+  if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
+    || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
+  if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
+    return fail("bad_request");
   // The hub starts every agent in the mode that doesn't ask.
   if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") return fail("not_supported");
   return;
@@ -100,6 +104,8 @@ export class MockBoxes {
   private ready = new Set<string>();
   /** Agents that may be on another session, kept once their shown reason changes. */
   private moved = new Set<string>();
+  /** Each agent's open questions, those a record has no room for included. */
+  private asked = new Map<string, BoxQuestion[]>();
   private failure: BoxFailure | undefined;
   private n = 0;
   constructor(host: BoxHost, boxes: Box[]) {
@@ -169,12 +175,16 @@ export class MockBoxes {
   question(term: string, change: { ask: string } | { withdraw: string }) {
     const a = this.host.agents().find((a) => a.box?.agent === term);
     if (!a?.turn) throw Error("No open turn");
-    const open = a.questions ?? [];
+    const open = a.questions ? this.asked.get(term) ?? a.questions : [];
     const questions = "ask" in change
       ? [...open, { id: `q-mock${++this.n}`, since: this.host.now(), parts: [{ question: change.ask }] }]
       : open.filter((q) => q.id !== change.withdraw);
-    if (questions.length) a.questions = questions;
+    this.asked.set(term, questions);
+    const { shown, more } = shownQuestions(questions);
+    if (shown.length) a.questions = shown;
     else delete a.questions;
+    if (more) a.moreQuestions = more;
+    else delete a.moreQuestions;
     a.status = questions.length ? "blocked" : "working";
     this.host.changed(a);
   }
@@ -192,6 +202,7 @@ export class MockBoxes {
     if (a.turn || a.status === "working" || a.status === "blocked") a.outcome = "unknown";
     delete a.turn;
     delete a.questions;
+    delete a.moreQuestions;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}) };
     this.host.changed(a);
@@ -222,9 +233,8 @@ export class MockBoxes {
     }
   }
   private create(device: string, q: Extract<Request, { t: "box.create" }>): BoxReply {
-    const bytes = new TextEncoder().encode(q.label).length;
     const harnesses = [...new Set(q.harnesses)].sort();
-    if (!bytes || bytes > 64 || !harnesses.every((h) => this.harnesses!.some((known) => known.kind === h)))
+    if (!q.label || size(q.label) > boxLimits.label || control.test(q.label) || !harnesses.every((h) => this.harnesses!.some((known) => known.kind === h)))
       return fail("bad_request");
     const key = `${device}/create/${q.key}`;
     const sig = JSON.stringify([q.label, harnesses]);

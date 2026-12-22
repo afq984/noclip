@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
 import { MockHub } from "./mockhub.ts";
 import { boxMachine } from "./box-address.ts";
+import { boxLimits, encodedBytes, shownQuestions, snapshotPages } from "./box-budget.ts";
 import { boxScenarios } from "./mock-box-hub.ts";
 import { boxStatus, driverNote, type BoxStatus } from "./box-status.ts";
 import type { Fixtures } from "./mockhub.ts";
@@ -83,9 +86,91 @@ test("every box status has a scenario, a reason where it needs one, and fits its
   // Deletion isn't built, so nothing stages it.
   assert.deepEqual([...seen].sort(), ["failed", "incomplete", "pending", "preparing", "recovering",
     "restart", "running", "starting", "stopped", "stopping"]);
-  const longest: Box = { box: `b-${"a".repeat(26)}`, label: "x".repeat(64), harnesses: ["claude", "codex", "agy"],
-    phase: "running", router: "recovering", reason: "stalled" };
-  assert.ok(bytes(longest) <= 250);
+});
+
+/** An ID as long as the hub's: a prefix and 26 characters. */
+const real = (prefix: string) => prefix + randomBytes(16).toString("hex").slice(0, 26);
+const worstBox = (): Box => ({ box: real("b-"), label: "x".repeat(boxLimits.label), harnesses: ["claude", "codex", "agy"],
+  phase: "stopping", router: "recovering", reason: "stop_unconfirmed" });
+function realAgent(box: string, more: Partial<Agent> = {}): Agent {
+  const term = real("a-");
+  return { m: boxMachine(box), term, box: { box, agent: term }, kind: "claude", harnessName: "Claude Code", name: "claude",
+    conv: { key: `claude/${"0".repeat(36)}`, liveness: "live" }, status: "idle", since: 1794016800000, completionSeq: 3,
+    queued: 0, stale: false, asOf: 1794016800000, driver: { state: "live", run: real("j-") }, ...more };
+}
+const delta = (changes: object) =>
+  ({ t: "agents.delta", epoch: real("e_"), v: 1234567, upsert: [], remove: [], ...changes });
+
+test("box frames stay within their budgets with real IDs and hostile text", async () => {
+  const box = worstBox();
+  assert.ok(encodedBytes(box) <= 250 && encodedBytes(delta({ boxUpsert: [box] })) <= 400);
+  assert.ok(encodedBytes(realAgent(box.box)) <= 600);
+  const asked = shownQuestions(Array.from({ length: 64 }, (_, i) =>
+    ({ id: real("q-"), since: 1794016800000, parts: [{ question: (i ? "\"" : "<\u2028&").repeat(5000) }] })));
+  assert.ok(encodedBytes(asked.shown) <= boxLimits.questions && asked.more === 64 - asked.shown.length);
+  assert.ok(asked.shown.length && asked.shown[0]!.clipped);
+  // A short question with long options is over too, and is marked.
+  const [long] = shownQuestions([{ id: real("q-"), since: 0,
+    parts: [{ header: "h", question: "", options: [{ label: "x".repeat(2000) }] }] }]).shown;
+  assert.ok(long!.clipped && encodedBytes(long) <= boxLimits.question);
+  assert.ok(bytes({ t: "presence", m: boxMachine(box.box), term: real("a-"), view: "transcript", visible: true,
+    active: true }) <= 160);
+  const worst = realAgent(box.box, { cwd: "d".repeat(boxLimits.folder), turn: real("t-"), outcome: "unknown",
+    driver: { state: "unconfirmed", run: real("j-"), reason: "start_unconfirmed", resume: true,
+      loss: { id: "f".repeat(64), stdout: Number.MAX_SAFE_INTEGER, stderr: "unknown" } } });
+  assert.ok(encodedBytes(worst) <= 1024, String(encodedBytes(worst)));
+  assert.ok(encodedBytes(delta({ upsert: [{ ...worst, questions: asked.shown, moreQuestions: asked.more }] })) <= 4608);
+
+  const { result } = await setup("running");
+  const create = { t: "box.create", key: "k1", harnesses: ["claude"] } as const;
+  for (const [i, label] of ["\"".repeat(33), "<".repeat(11), "a\nb"].entries())
+    assert.equal(await result({ ...create, key: `b${i}`, harnesses: ["claude"], label }), "bad_request", label);
+});
+
+test("a long list comes in pages at one version, with no agent left out", () => {
+  const box = worstBox();
+  const questions = shownQuestions(Array.from({ length: 3 }, () =>
+    ({ id: real("q-"), since: 0, parts: [{ question: "w".repeat(930) }] }))).shown;
+  // More running agents than one frame may hold, after more ended ones than that.
+  const all = Array.from({ length: 440 }, (_, i) => realAgent(box.box, i >= 400 ? { questions, status: "blocked" }
+    : { driver: { state: "stopped", run: real("j-"), resume: true }, ...(i === 5 ? { outcome: "unknown" } : {}) }));
+  const frame = { t: "agents.snapshot", epoch: real("e_"), v: 7, machines: [], boxes: [box], agents: all } as const;
+  assert.ok(encodedBytes(frame) > 128 * 1024);
+  const pages = snapshotPages({ ...frame, machines: [], boxes: [box] }) as (Snapshot | Extract<HubMessage, { t: "agents.page" }>)[];
+  assert.ok(pages.length > 2 && pages.every((p) => encodedBytes(p) <= boxLimits.page));
+  assert.deepEqual(pages.map((p) => [p.t, p.v, !!p.more]), pages.map((_, i) =>
+    [i ? "agents.page" : "agents.snapshot", 7, i < pages.length - 1]));
+  const listed = pages.flatMap((p) => p.agents ?? []);
+  assert.deepEqual(new Set(listed), new Set(all));
+  // The running ones and the unknown turn come before every other ended one.
+  assert.ok(listed.slice(0, 41).every((a) => a.driver!.state === "live" || a.outcome));
+});
+
+test("the mock sends a list cut into pages, and a client can put it together", async () => {
+  const { hub, transport, messages } = await setup("agent-question");
+  hub.pageBytes = 1500;
+  messages.length = 0;
+  transport.send({ t: "resume", id: "again" });
+  await flush();
+  const pages = messages.flatMap((m) => m.t === "agents.snapshot" || m.t === "agents.page" ? [m] : []);
+  assert.ok(pages.length > 1 && !pages.at(-1)!.more);
+  assert.deepEqual(pages.flatMap((p) => p.agents ?? []).map((a) => `${a.m}/${a.term}`).sort(),
+    hub.inspect().agents.map((a) => `${a.m}/${a.term}`).sort());
+});
+
+test("catching up sends a snapshot once the owed deltas are bigger", async () => {
+  const { hub, transport, messages, snapshot } = await setup("running");
+  const resume = async () => {
+    await flush();
+    messages.length = 0;
+    transport.send({ t: "resume", id: "again", agents: { epoch: snapshot.epoch, v: snapshot.v } });
+    await flush();
+    return messages.map((m) => m.t).filter((t) => t.startsWith("agents."));
+  };
+  hub.setStatus("local", "claude", "working");
+  assert.deepEqual([...new Set(await resume())], ["agents.delta"]);
+  for (let i = 0; i < 100; i++) hub.setStatus("local", "claude", i % 2 ? "working" : "idle");
+  assert.deepEqual(await resume(), ["agents.snapshot"]);
 });
 
 test("create returns the same box for the same key and never recopies logins", async () => {
@@ -325,13 +410,15 @@ test("a suspended agent keeps its open turn and reads unknown", async () => {
 test("start choices the hub would refuse are refused", async () => {
   const { result } = await setup("running");
   const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
-  const bad = ["../etc", "/etc", "a/../b", "a//b", ".", "a\nb", "x".repeat(257)];
+  const bad = ["../etc", "/srv/", "a/../b", "a//b", ".", "a\nb", "a\u0085b", "x".repeat(257)];
   for (const [i, folder] of bad.entries())
     assert.equal(await result({ ...start, key: `f${i}`, folder }), "bad_request", folder);
   for (const [i, model] of ["", "-x", "a\0b", "m".repeat(129)].entries())
     assert.equal(await result({ ...start, key: `m${i}`, model }), "bad_request");
   assert.equal(await result({ ...start, key: "p1", mode: "plan" }), "not_supported");
-  assert.equal(await result({ ...start, key: "ok1", folder: "src/api", mode: "default" }), "ok");
+  // A picked host folder is as good as one in the box's home.
+  for (const [i, folder] of ["src/api", "/srv/shared", "/"].entries())
+    assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: "default" }), "ok", folder);
 });
 
 test("a start after an unconfirmed stop ends the old runs first", async () => {
