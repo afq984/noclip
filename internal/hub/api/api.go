@@ -464,7 +464,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.s.Notify.Presence(x.id, p)
 	case "resume":
 		x.mu.Lock()
-		x.resumed = true
 		ar := get[struct {
 			Epoch string `json:"epoch"`
 			V     int64  `json:"v"`
@@ -472,11 +471,19 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		sr := get[struct {
 			Since int64 `json:"since"`
 		}](req, "sends")
-		x.epoch = ar.Epoch
-		x.av = ar.V
-		x.sv = sr.Since
+		// What was sent arrives unless the socket closes, and a later resume can
+		// overtake what is still queued: it moves no cursor back. Its sends
+		// cursor isn't taken at all, as a reply can put the app's ahead of pages
+		// still to come. Leaving agents or sends out asks for all of it again.
+		if ar.Epoch != x.epoch || ar.V > x.av {
+			x.epoch, x.av = ar.Epoch, ar.V
+		}
+		if _, named := req["sends"]; !named || !x.resumed {
+			x.sv = sr.Since
+		}
 		x.sendPaused = false
 		x.resumeChat(req)
+		x.resumed = true
 		x.catchup()
 		x.mu.Unlock()
 		if p, ok := req["presence"]; ok {

@@ -49,6 +49,7 @@ go_test(
         "filelinks_test.go",
         "load_budget_test.go",
         "proto2_test.go",
+        "resume_test.go",
         "verification_test.go",
     ],
     data = [

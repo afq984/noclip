@@ -64,7 +64,7 @@ export class Session implements Transport {
     if (m.t === "agents.snapshot" || m.t === "agents.delta") this.agents = { epoch: m.epoch, v: m.v };
     if (this.ready && m.t === "sends.more") {
       const resume = this.resume();
-      // The hub resets *both* cursors on resume; retain the latest agents position.
+      // Name the latest agents position: a resume without one asks for a snapshot.
       this.transport.send({ ...resume, ...(this.agents ? { agents: this.agents } : {}),
         t: "resume", id: `~r${++this.seq}`, sends: { since: m.since } });
       return;

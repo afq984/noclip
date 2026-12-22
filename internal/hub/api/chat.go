@@ -333,6 +333,7 @@ func (x *connection) resumeChat(req map[string]json.RawMessage) {
 	}
 	p := get[struct{ Since *int64 }](req, "chat")
 	x.chatPaused = false
+	sent := x.chatVersion
 	x.chatVersion = 0
 	current, err := x.s.Chat.Chat().Version(x.ctx)
 	if err != nil {
@@ -341,6 +342,9 @@ func (x *connection) resumeChat(req map[string]json.RawMessage) {
 	x.chatVersion = current
 	if p.Since != nil && *p.Since >= 0 && *p.Since <= current {
 		x.chatVersion = *p.Since
+	}
+	if x.resumed {
+		x.chatVersion = sent // a later resume neither moves the hub's place nor skips to the end
 	}
 	x.out.push(map[string]any{"t": "chat.ready", "since": x.chatVersion}, 0)
 }

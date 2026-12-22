@@ -359,6 +359,11 @@ so nothing commits unseen in between.
 | `conv` | the transcript `cursor` (`te §3.3`) | `conv.open` with the cached cursor (§2.3) |
 | `screen` | `rev` per agent, in memory | `screen.view` |
 
+**A later `resume`** on a connection can overtake what is still queued, so it moves no cursor back: an older `(epoch, v)`
+in the same epoch is ignored. Its `sends.since` and `chat.since` aren't taken at all, as the hub keeps its own place:
+the reply to a new message can put the app's ahead of pages still to come. An app that wants a list again leaves `agents`
+or `sends` out. Leaving `chat` out changes nothing.
+
 **Ordering.** One publisher per connection emits `send.state` by re-reading `sends` in `version`
 order after each commit, so a device never sees version N+1 before N.
 
@@ -1180,8 +1185,8 @@ Cancel; stopping the agent drops a held prompt, and an unsaved one can be droppe
 - The app saves the states it applied together with the cursor, under a key of its own, scoped to the hub and paired
   device and starting at 0.
 - Boxes and agents share the one `(epoch, v)` journal. A new box's `boxUpsert` comes before any agent of it, and `v`
-  rises by one from delta to delta: the app drops an older one and resumes when one is missing. `ok` can come before the
-  delta that shows what it did.
+  rises by one from delta to delta, and one connection misses none: after a `resume` the hub sends every later change
+  in order, or a snapshot. A later `resume` never sends one twice. `ok` can come before the delta that shows what it did.
 
 **Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
 from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,
