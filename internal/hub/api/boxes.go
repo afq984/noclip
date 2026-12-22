@@ -21,6 +21,8 @@ type Boxes struct {
 	Off string // why boxes are off, or ""
 	// Create runs box.create, turning boxes on for the first box.
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
+	// Power runs box.start and box.stop.
+	Power func(ctx context.Context, box string, on bool) error
 }
 
 // NotSetUp is why boxes couldn't be turned on, in words the app may show.
@@ -39,7 +41,9 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
 	case t == "box.create":
 		x.createBox(id, req)
-	default: // start and stop, and agents
+	case t == "box.start" || t == "box.stop":
+		x.powerBox(id, get[string](req, "box"), t == "box.start")
+	default: // agents
 		x.err(id, "not_supported")
 	}
 }
@@ -62,6 +66,57 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 		made, err := x.s.Boxes.Create(context.Background(), q)
 		x.reply(id, created(made, err), 0)
 	}()
+}
+
+func (x *connection) powerBox(id, box string, on bool) {
+	if refusal := x.s.unavailable(box); refusal != nil {
+		x.reply(id, refusal, 0)
+		return
+	}
+	go func() { // the start or stop goes on when this connection drops
+		x.reply(id, powered(box, x.s.Boxes.Power(context.Background(), box, on)), 0)
+	}()
+}
+
+// unavailable refuses a start or stop of a box as the app sees it now, or nil.
+func (s *Server) unavailable(id string) map[string]any {
+	b, ok := s.State.ListedBox(id)
+	status := ""
+	switch {
+	case !ok:
+		return boxError("not_found", "not_found", nil)
+	case b.Reason == "closed":
+		status = "failed"
+	case b.Phase == "creating" && b.Reason == "incomplete":
+		status = "incomplete"
+	case b.Phase == "creating":
+		status = "preparing"
+	case b.Phase == "deleting":
+		status = "deleting"
+	default:
+		return nil
+	}
+	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+}
+
+// powered is the reply to box.start and box.stop. Errors are logged, not sent.
+func powered(box string, err error) map[string]any {
+	if err == nil {
+		return map[string]any{"t": "ok"}
+	}
+	log.Printf("box %s: %v", box, err)
+	code, msg, reason := "box_failed", "box_failed", "setup"
+	var f *boxes.Failure
+	var why NotSetUp
+	if errors.As(err, &f) {
+		code, msg, reason = f.Code, f.Code, f.Reason
+	} else if errors.As(err, &why) {
+		msg = why.Error()
+	}
+	if code == "outcome_unknown" {
+		return boxError(code, msg, nil)
+	}
+	return boxError(code, msg, map[string]string{"box": box, "reason": reason})
 }
 
 // created is the reply to box.create. Errors are logged, not sent.

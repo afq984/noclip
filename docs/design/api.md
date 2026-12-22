@@ -961,8 +961,11 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
   A start or stop goes on when the connection that asked for it drops.
 - **Saved settings.** A box that isn't running takes the hub's new program and protected paths when it next starts. A
   running or starting box whose mounts now overlap a protected path is refused `settings_changed` until it is stopped; a
-  changed list alone doesn't count. If the hub's
-  own folders moved, every start and stop of the box fails `setup`.
+  changed list alone doesn't count. If the mounts can't be read, the check failed (`check_failed`). If the hub's
+  own folders moved, every start of the box fails `setup`; a stop needs only the runtime folder.
+- **A Stop that can't be recorded,** as on a full disk, still stops the box. The reply is `check_failed` while the record
+  says running.
+- **Boxes off.** The app can't stop a box then; the hub's log names the units still running and how to stop them.
 
 | Reason | Meaning | What the user can do |
 |---|---|---|

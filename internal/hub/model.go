@@ -239,6 +239,7 @@ type Box struct {
 	Phase     string   `json:"phase"`
 	Router    string   `json:"router,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
+	Agent     string   `json:"agent,omitempty"` // whom the reason is about
 }
 
 type Machine struct {

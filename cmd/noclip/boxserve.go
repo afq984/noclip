@@ -58,23 +58,43 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	return m, nil
 }
 
-// create runs the app's box.create. The first box on this host turns boxes on,
-// and a failure to do so leaves the next one to try again.
+// ready turns boxes on if they aren't, and returns what a box call needs. A
+// failure leaves the next call to try again.
+func (h *hubBoxes) ready(serving hubServing) (*boxes.Manager, boxes.Setup, error) {
+	var setup boxes.Setup
+	m, err := h.on()
+	if err == nil {
+		setup, err = serving.boxSetup()
+	}
+	if err != nil {
+		why := err.Error()
+		if errors.Is(err, errBoxRecords) {
+			why = errBoxRecords.Error() // database text stays in the log
+		}
+		err = fmt.Errorf("%w: %w", api.NotSetUp(why), err)
+	}
+	return m, setup, err
+}
+
+// create runs the app's box.create. The first box on this host turns boxes on.
 func (h *hubBoxes) create(serving hubServing) func(context.Context, boxes.CreateRequest) (boxes.Creation, error) {
 	return func(ctx context.Context, q boxes.CreateRequest) (boxes.Creation, error) {
-		var setup boxes.Setup
-		m, err := h.on()
-		if err == nil {
-			setup, err = serving.boxSetup()
-		}
+		m, setup, err := h.ready(serving)
 		if err != nil {
-			why := err.Error()
-			if errors.Is(err, errBoxRecords) {
-				why = errBoxRecords.Error() // database text stays in the log
-			}
-			return boxes.Creation{}, fmt.Errorf("%w: %w", api.NotSetUp(why), err)
+			return boxes.Creation{}, err
 		}
 		return m.Create(ctx, q, setup)
+	}
+}
+
+// power runs the app's box.start and box.stop.
+func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool) error {
+	return func(ctx context.Context, id string, on bool) error {
+		m, setup, err := h.ready(serving)
+		if err != nil {
+			return err
+		}
+		return m.SetRunning(ctx, id, setup, on)
 	}
 }
 
@@ -164,6 +184,21 @@ func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error)
 		fmt.Fprintln(os.Stderr, "noclip: boxes are off:", off)
 	}
 	return true, off, nil
+}
+
+// logRunningBoxes names the box units an earlier run left running, since the app
+// can't stop them while boxes are off.
+func logRunningBoxes(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	running, err := activeBoxes(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "noclip: cannot list box units:", err)
+		running = []string{"'noclip-box@*'"} // any box may be running
+	}
+	if len(running) > 0 {
+		fmt.Fprintln(os.Stderr, "noclip: boxes may still be running, stop them with: systemctl --user stop", strings.Join(running, " "))
+	}
 }
 
 // activeBoxes lists the box units the user manager has not proved dead.

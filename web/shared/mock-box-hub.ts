@@ -284,12 +284,12 @@ export class MockBoxes {
   private power(id: string, on: boolean): BoxReply {
     const box = this.boxes.find((b) => b.box === id);
     if (!box) return fail("not_found");
-    if (box.phase === "creating" || box.phase === "deleting")
+    if (box.phase === "creating" || box.phase === "deleting" || box.reason === "closed")
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const failed = (reason: string) => fail("box_failed", { box: id, reason });
     if (this.take("setup")) return failed("setup");
     if (box.reason === "unit_active" || this.take("unit_active")) {
-      this.set(box, box.phase, "unit_active");
+      if (box.reason !== "unit_active") this.set(box, box.phase, "unit_active");
       return failed("unit_active");
     }
     return on ? this.turnOn(box, failed) : this.turnOff(box);
@@ -319,7 +319,7 @@ export class MockBoxes {
     if (box.phase === "stopping") {
       // Never a second writer: the old run has to be gone before a new one starts.
       if (this.take("stop_unconfirmed")) {
-        this.set(box, "stopping", "stop_unconfirmed");
+        if (box.reason !== "stop_unconfirmed") this.set(box, "stopping", "stop_unconfirmed");
         return failed("stop_unconfirmed");
       }
       this.endAll(box);
@@ -338,7 +338,11 @@ export class MockBoxes {
   }
   private turnOff(box: Box): BoxReply {
     // Nothing was launched, but the hub still has to look for a process.
-    if (box.phase === "stopped") return this.take("check_failed") ? this.checkFailed(box) : ok();
+    if (box.phase === "stopped") {
+      if (this.take("check_failed")) return this.checkFailed(box);
+      if (box.reason === "check_failed") this.set(box, "stopped");
+      return ok();
+    }
     this.set(box, "stopping");
     if (this.take("stop_unconfirmed")) {
       this.set(box, "stopping", "stop_unconfirmed");

@@ -4,12 +4,16 @@ package boxes
 
 import (
 	"log"
+	"slices"
 
 	"github.com/afq984/noclip/internal/hub"
 )
 
 // found is what the last attempt on a box found. The record doesn't hold it.
-type found struct{ Reason string }
+type found struct {
+	Reason string
+	Agent  string // whom stalled and recovery_failed are about
+}
 
 // OnChange sets who is told of a changed box. Set it once, before any box call.
 // f gets one box at a time, newest last. It must not wait for a client or call
@@ -45,6 +49,13 @@ func (m *Manager) changed(id string, now *found) {
 		}
 	}
 	m.tell(b)
+}
+
+// last reports whether the last attempt on box id gave one of these reasons.
+func (m *Manager) last(id string, reasons ...string) bool {
+	m.telling.Lock()
+	defer m.telling.Unlock()
+	return m.found[id] != nil && slices.Contains(reasons, m.found[id].Reason)
 }
 
 // open reports whether the box's router takes work.

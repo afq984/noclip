@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -62,8 +63,34 @@ func listen(t *testing.T, root, id string) *net.UnixListener {
 func (f *fixture) peer(t *testing.T, m *Manager) (box, *net.UnixListener) {
 	t.Helper()
 	b := f.live(t, "same")
-	f.exec(t, "UPDATE boxes SET runtime_dir=? WHERE id=?", m.runtime, b.ID)
+	f.install(t, m, b.ID)
 	return f.want(t, b.ID, "running", 1, 1, "same"), listen(t, m.runtime, b.ID)
+}
+
+// install puts the box under the manager's folder, with its settings where the
+// unit reads them.
+func (f *fixture) install(t *testing.T, m *Manager, id string) {
+	t.Helper()
+	f.exec(t, "UPDATE boxes SET runtime_dir=?1,config_home=?1 WHERE id=?2", m.runtime, id)
+	b, err := f.load(t.Context(), id)
+	check(t, err)
+	want, err := f.records.settings(t.Context(), id, b.Desired)
+	check(t, err)
+	data, err := json.Marshal(want)
+	check(t, err)
+	dir := filepath.Join(m.runtime, "noclip/boxes")
+	check(t, os.MkdirAll(dir, 0700))
+	check(t, os.WriteFile(filepath.Join(dir, id+".json"), data, 0600))
+}
+
+// running is a service manager that says every unit runs.
+func running(m *Manager) Setup {
+	return Setup{RuntimeDir: m.runtime, Unit: func(ctx context.Context, id, op string) (string, error) {
+		if op != "show" {
+			return "", errors.New("unexpected " + op)
+		}
+		return "up", ctx.Err()
+	}}
 }
 
 func getRouter(t *testing.T, m *Manager, b box) *router {

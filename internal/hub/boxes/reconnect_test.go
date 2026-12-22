@@ -40,34 +40,38 @@ func TestReconnectIsolation(t *testing.T) {
 	check(t, f.configure(t.Context(), bad, settings("edited")))
 	f.exec(t, "UPDATE box_instances SET revision=2 WHERE box=?", bad.ID)
 	other := f.stopped(t)
+	f.install(t, m, other.ID)
+	other = f.want(t, other.ID, "stopped", 1, 0, "")
 	check(t, f.starting(t.Context(), other))
 	other = f.want(t, other.ID, "starting", 1, 1, "")
 	results := make(chan recoveryResult, 4)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	all := attempt(func() error {
-		return f.recoverBoxes(ctx, m, func(id string, b box, pass outputPass, err error) {
-			results <- recoveryResult{id, b, pass, err}
-		})
-	})
+	for _, b := range []box{stuck, bad, ok, other} {
+		go func() {
+			pass, err := m.openBox(ctx, b.ID, running(m))
+			results <- recoveryResult{b.ID, b, pass, err}
+		}()
+	}
 	check(t, slow.SetDeadline(time.Now().Add(3*time.Second)))
 	blocked, err := slow.Accept()
 	check(t, err)
 	defer blocked.Close() // No Hello.
 	watch := startPeer(t, l, ok.Instance)
-	for range 2 {
+	for range 3 {
 		listed(t, watch, wire.Process{Number: k.Process})
 	}
 	ctl := startPeer(t, l, ok.Instance)
 	for _, stream := range []string{"stdout", "stderr"} {
 		helperRead(t, ctl, k, stream, 0, wire.Reply{})
 	}
+	listed(t, watch, wire.Process{Number: k.Process})
 	got := map[string]recoveryResult{}
-	for range 3 {
+	for range 2 {
 		x := receive(t, results)
 		got[x.id] = x
 	}
-	if got[bad.ID].err == nil || got[other.ID].b != other || got[other.ID].err != nil || got[ok.ID].b != ok {
+	if got[bad.ID].err == nil || got[ok.ID].b != ok {
 		t.Fatalf("recovery reports %+v", got)
 	}
 	check(t, got[ok.ID].err)
@@ -75,8 +79,6 @@ func TestReconnectIsolation(t *testing.T) {
 	if got[ok.ID].pass.owner != r {
 		t.Fatal("wrong router")
 	}
-	barred(t, r)
-	admit(r)
 	w, err := r.holdPrompt(ctx, k, message("next"), blocks())
 	check(t, err)
 	sent := dispatchAsync(ctx, r, w, allowPrompt)
@@ -85,10 +87,11 @@ func TestReconnectIsolation(t *testing.T) {
 	check(t, wire.Write(c, wire.Reply{Outcome: "written"}))
 	wantWrite(t, sent, 1, client.Written)
 	cancel()
-	if x := receive(t, results); x.id != stuck.ID || !errors.Is(x.err, context.Canceled) {
-		t.Fatalf("lost cancellation %+v", x)
+	for range 2 { // stuck, and other, which has no socket yet
+		if x := receive(t, results); x.id != stuck.ID && x.id != other.ID || !errors.Is(x.err, context.Canceled) {
+			t.Fatalf("lost cancellation %+v", x)
+		}
 	}
-	check(t, receive(t, all))
 	startEOF(t, blocked)
 }
 

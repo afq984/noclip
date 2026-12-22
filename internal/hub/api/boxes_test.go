@@ -51,7 +51,7 @@ func TestBoxRequestsAreNotServedYet(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	c, _ := connectWelcome(t, f)
-	for i, q := range []string{"box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard"} {
+	for i, q := range []string{"box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard"} {
 		id := fmt.Sprint(i)
 		send(t, c, map[string]any{"t": q, "id": id})
 		if r := read(t, c); get[string](r, "re") != id || get[string](r, "code") != "not_supported" {

@@ -553,6 +553,9 @@ func run() error {
 			off = e
 		}
 	}
+	if used && off != nil {
+		logRunningBoxes(ctx)
+	}
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {
 		return e
@@ -584,7 +587,7 @@ func run() error {
 		}
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
-		web.handler.Boxes.Create = host.create(serving)
+		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {

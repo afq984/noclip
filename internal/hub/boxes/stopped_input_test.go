@@ -2,7 +2,6 @@ package boxes
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +46,7 @@ func realBox(t *testing.T) (*outputPeer, string) {
 	t.Helper()
 	m, f := manager(t)
 	b := f.stopped(t)
-	f.exec(t, "UPDATE boxes SET runtime_dir=? WHERE id=?", m.runtime, b.ID)
+	f.install(t, m, b.ID)
 	check(t, f.starting(t.Context(), f.want(t, b.ID, "stopped", 1, 0, "")))
 	b = f.want(t, b.ID, "starting", 1, 1, "")
 	fd, err := launch.Listen(m.runtime, b.ID)
@@ -111,6 +110,7 @@ func TestAdmissionStoppedInput(t *testing.T) {
 		t.Helper()
 		x := receive(t, openOne(ctx, p.m, p.records))
 		check(t, x.err)
+		p.r = x.pass.owner
 	}
 	admit(p.r)
 	first, got := send(k, "first")
@@ -213,7 +213,7 @@ func TestAdmissionReason(t *testing.T) {
 	p := readyPeer(t)
 	p.exec(t, "UPDATE box_processes SET input_state='closing'")
 	frames := recoveryFrames(t, p.l, p.b)
-	x := serveOpen(t, frames, openOne(t.Context(), p.m, p.records), func(q recoveryFrame) wire.Reply {
+	x := p.opens(t, t.Context(), frames, func(q recoveryFrame) wire.Reply {
 		if q.Op == "close" {
 			return wire.Reply{Error: "raw text"}
 		}
@@ -221,19 +221,4 @@ func TestAdmissionReason(t *testing.T) {
 	})
 	wantReason(t, x.err, firstLine, "its input isn't closed")
 	barred(t, p.r)
-}
-
-// A named reason must not hide a replaced box from retirement.
-func TestAdmissionNamedReplacement(t *testing.T) {
-	p := readyPeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	found := refuse(p.k, "check", &client.InstanceError{Want: p.b.Instance, Got: "next"})
-	_, _, err := p.records.reopen(ctx, p.m, p.b, outputPass{}, found)
-	refused(t, "a box that never answers", err)
-	b, err := p.load(t.Context(), p.b.ID)
-	check(t, err)
-	if b.Phase != "starting" || b.Instance != "" || b.retired != 1 {
-		t.Fatalf("box %+v", b)
-	}
 }

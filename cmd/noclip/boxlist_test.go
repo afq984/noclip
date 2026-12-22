@@ -156,6 +156,20 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	}
 }
 
+// With boxes off, the log names the units an earlier run left running.
+func TestServeNamesRunningBoxes(t *testing.T) {
+	s := newServe(t)
+	s.config("127.0.0.1:0") // boxes need a unix: socket
+	s.publish("earlier", s.settings())
+	putTestFile(t, s.root+"/home/units/noclip-box@earlier.service", "running\n")
+	s.up()
+	out := s.stop()
+	s.noUnitChanges()
+	if want := "systemctl --user stop noclip-box@earlier.service"; !strings.Contains(out, want) {
+		t.Fatalf("want %q in:\n%s", want, out)
+	}
+}
+
 // app is what the app is sent when it connects.
 func (s *serveEnv) app(t *testing.T) (welcome, snapshot map[string]json.RawMessage) {
 	t.Helper()

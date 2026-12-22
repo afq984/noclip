@@ -206,3 +206,42 @@ func TestServeCreateLeavesNoDeadBox(t *testing.T) {
 		})
 	}
 }
+
+// box.start and box.stop reach the unit through `noclip serve`. The fake user
+// manager starts nothing, so the start fails.
+func TestServeStartsAndStops(t *testing.T) {
+	s := newServe(t)
+	s.up()
+	p := s.phone(t)
+	asked := 0
+	ask := func(q map[string]any) map[string]json.RawMessage {
+		t.Helper()
+		asked++
+		id := "q" + strconv.Itoa(asked)
+		q["id"] = id
+		p.send(t, q)
+		for {
+			select {
+			case m := <-p.messages:
+				if value[string](m, "re") == id {
+					return m
+				}
+			case <-time.After(12 * time.Second):
+				t.Fatal("phone timed out")
+			}
+		}
+	}
+	box := value[string](ask(map[string]any{"t": "box.create", "key": "k1", "label": "work"}), "box")
+	s.unit(box, "dead")
+	r := ask(map[string]any{"t": "box.start", "box": box})
+	if d := value[map[string]string](r, "detail"); value[string](r, "code") != "box_failed" || d["reason"] != "start_failed" || d["box"] != box {
+		t.Fatal(mustJSON(r))
+	}
+	if r := ask(map[string]any{"t": "box.stop", "box": box}); value[string](r, "t") != "ok" {
+		t.Fatal(mustJSON(r))
+	}
+	s.stop()
+	if calls := s.calls(); !strings.Contains(calls, " start ") || !strings.Contains(calls, "noclip-box@"+box+".service") {
+		t.Fatalf("calls: %q", calls)
+	}
+}

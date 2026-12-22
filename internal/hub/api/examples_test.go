@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,8 +15,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -29,12 +32,14 @@ import (
 
 type recordedBox struct {
 	Box, Label, Phase string
+	Reason            string // closed: the record can't be read
 	Harnesses         []string
 	PendingInstall    bool
 }
 
-// record writes a box as a hub would have left it behind.
-func record(t *testing.T, f *apiFixture, b recordedBox) {
+// record writes a box as a hub would have left it behind, with the unit that
+// goes with it.
+func record(t *testing.T, f *apiFixture, h *boxHub, b recordedBox) {
 	t.Helper()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -43,28 +48,34 @@ func record(t *testing.T, f *apiFixture, b recordedBox) {
 		}
 	}
 	names, _ := json.Marshal(b.Harnesses)
-	config := t.TempDir()
 	exec(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
-		create_device,create_key,create_label,create_harnesses) VALUES(?,?,1,'creating','/h',?,'/d','/r','/s','phone',?,?,?)`,
-		b.Box, b.Label, config, b.Box, b.Label, string(names))
+		create_device,create_key,create_label,create_harnesses) VALUES(?,?,1,'creating',?,?,?,?,?,'phone',?,?,?)`,
+		b.Box, b.Label, h.run, h.run, h.run, h.run, h.setup.Settings.State, b.Box, b.Label, string(names))
 	if b.Phase == "creating" {
 		return
 	}
-	exec(`INSERT INTO box_settings VALUES(?,1,'program',?,'[]','/s','[]')`, b.Box, string(names))
+	saved := string(names)
+	if b.Reason == "closed" {
+		saved = "[1]" // not names
+	}
+	exec(`INSERT INTO box_settings VALUES(?,1,'program',?,'[]',?,'[]')`, b.Box, saved, h.setup.Settings.State)
 	launched := b.Phase == "starting" || b.Phase == "running" || b.Phase == "stopping"
 	exec(`UPDATE boxes SET desired_revision=1,launch_revision=CASE WHEN ? THEN 1 END,phase=? WHERE id=?`, launched, b.Phase, b.Box)
 	if b.Phase == "running" {
 		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES(?,'i',1,1,1)`, b.Box)
 	}
-	if b.Phase == "stopped" && !b.PendingInstall {
-		dir := filepath.Join(config, "noclip", "boxes")
-		data, _ := json.Marshal(launch.Settings{Program: "program", Harnesses: b.Harnesses, Picks: []string{}, State: "/s", Protect: []string{}})
-		if err := os.MkdirAll(dir, 0700); err != nil {
+	if !b.PendingInstall {
+		want := h.setup.Settings
+		want.Harnesses = b.Harnesses
+		if err := publishSettings(h.run, b.Box, want); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, b.Box+".json"), data, 0600); err != nil {
-			t.Fatal(err)
-		}
+	}
+	switch b.Phase {
+	case "running":
+		h.serve(b.Box, wire.Version, "i")
+	case "starting", "stopping":
+		h.units[b.Box] = &standIn{}
 	}
 }
 
@@ -80,7 +91,7 @@ func showRecorded(t *testing.T, f *apiFixture) {
 	}
 }
 
-// boxHub stands in for serve's side of box.create: a real manager over the
+// boxHub stands in for serve's side of the box requests: a real manager over the
 // fixture's store, with stand-ins for what would touch the host. fail names what
 // goes wrong next.
 type boxHub struct {
@@ -91,6 +102,122 @@ type boxHub struct {
 	mu      sync.Mutex
 	manager *boxes.Manager
 	fail    string
+	units   map[string]*standIn // the units that are active, by box
+	starts  int
+	hold    func(op string) // holds up a unit's start or stop
+}
+
+// standIn is an active unit, and the box in it once it listens.
+type standIn struct {
+	mu       sync.Mutex
+	listener net.Listener
+	conns    []net.Conn
+	stray    bool // not the hub's: it stays
+	stopping bool // a stop that wasn't confirmed
+}
+
+// serve makes box id's unit active, with a box that answers.
+func (h *boxHub) serve(id string, version int, instance string) {
+	fd, err := launch.Listen(h.run, id)
+	if err != nil {
+		h.t.Error(err)
+		return
+	}
+	file := os.NewFile(uintptr(fd), "box.sock")
+	defer file.Close()
+	l, err := net.FileListener(file)
+	if err != nil {
+		h.t.Error(err)
+		return
+	}
+	u := &standIn{listener: l}
+	h.units[id] = u
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			u.mu.Lock()
+			u.conns = append(u.conns, c)
+			u.mu.Unlock()
+			go func() {
+				defer c.Close()
+				var hello wire.Hello
+				err := wire.Write(c, wire.Hello{Version: version, Instance: instance})
+				for err = errors.Join(err, wire.Read(c, &hello)); err == nil; {
+					var q wire.Request
+					if err = wire.Read(c, &q); err == nil {
+						err = wire.Write(c, wire.Reply{Counter: 1})
+					}
+				}
+			}()
+		}
+	}()
+}
+
+// end stops box id's unit. The caller holds h.mu.
+func (h *boxHub) end(id string) {
+	u := h.units[id]
+	if u == nil {
+		return
+	}
+	delete(h.units, id)
+	if u.listener != nil {
+		u.listener.Close()
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, c := range u.conns {
+		c.Close()
+	}
+}
+
+// unit stands in for the user manager.
+func (h *boxHub) unit(_ context.Context, id, op string) (string, error) {
+	if hold := h.hold; hold != nil && op != "show" {
+		hold(op)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch op {
+	case "show":
+		if h.fail == "check_failed" {
+			h.fail = ""
+			return "", errors.New("Failed to connect to bus")
+		}
+		if h.fail == "unit_active" {
+			h.fail = ""
+			h.units[id] = &standIn{stray: true}
+		}
+		if h.units[id] != nil {
+			return "unit of " + id, nil
+		}
+	case "start":
+		h.starts++
+		version := wire.Version
+		switch h.fail {
+		case "start_failed":
+			h.fail = ""
+			return "", errors.New("Job failed")
+		case "start_unconfirmed", "silent": // silent has no time limit
+			h.fail = ""
+			h.units[id] = &standIn{}
+			return "", nil
+		case "incompatible":
+			h.fail = ""
+			version++
+		}
+		h.serve(id, version, fmt.Sprint("run-", h.starts))
+	case "stop":
+		if u := h.units[id]; h.fail == "stop_unconfirmed" && u != nil {
+			h.fail = ""
+			u.stopping = true
+			return "", errors.New("Job timed out")
+		}
+		h.end(id)
+	}
+	return "", nil
 }
 
 func newBoxHub(t *testing.T, f *apiFixture) *boxHub {
@@ -100,7 +227,7 @@ func newBoxHub(t *testing.T, f *apiFixture) *boxHub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(run) })
-	h := &boxHub{t: t, f: f, run: run}
+	h := &boxHub{t: t, f: f, run: run, units: map[string]*standIn{}}
 	h.setup = boxes.Setup{Home: run, ConfigHome: run, DataHome: run, RuntimeDir: run,
 		Settings: launch.Settings{Program: "program", State: run + "/state", Picks: []string{}, Protect: []string{}}}
 	h.setup.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
@@ -115,7 +242,21 @@ func newBoxHub(t *testing.T, f *apiFixture) *boxHub {
 		}
 		return publishSettings(run, id, s)
 	}
-	t.Cleanup(h.close)
+	h.setup.Republish = func(id string, s launch.Settings, _ boxes.SaveFolder) error {
+		if h.take("pending_install") {
+			return errors.New("sql: database is locked")
+		}
+		return publishSettings(run, id, s)
+	}
+	h.setup.Unit = h.unit
+	t.Cleanup(func() {
+		h.close()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for id := range h.units {
+			h.end(id)
+		}
+	})
 	return h
 }
 
@@ -142,20 +283,58 @@ func (h *boxHub) create(ctx context.Context, q boxes.CreateRequest) (boxes.Creat
 	if h.take("setup") {
 		return boxes.Creation{}, NotSetUp("the runtime folder is in use")
 	}
-	h.mu.Lock()
-	m, err := h.manager, error(nil)
-	if m == nil {
-		if m, err = boxes.LockRuntime(h.run); err == nil {
-			err = m.Attach(h.f.s.Store)
-			m.OnChange(h.f.s.State.Box)
-			h.manager = m
-		}
-	}
-	h.mu.Unlock()
+	m, err := h.on()
 	if err != nil {
 		return boxes.Creation{}, err
 	}
 	return m.Create(ctx, q, h.setup)
+}
+
+func (h *boxHub) on() (*boxes.Manager, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.manager != nil {
+		return h.manager, nil
+	}
+	m, err := boxes.LockRuntime(h.run)
+	if err == nil {
+		err = m.Attach(h.f.s.Store)
+		m.OnChange(h.f.s.State.Box)
+		h.manager = m
+	}
+	return m, err
+}
+
+func (h *boxHub) power(ctx context.Context, id string, on bool) error {
+	if h.take("setup") {
+		return NotSetUp("the runtime folder is in use")
+	}
+	m, err := h.on()
+	if err != nil {
+		return err
+	}
+	s := h.setup
+	if h.take("settings_changed") {
+		s.Settings.Protect = []string{"/usr/share"} // every box reaches it
+	}
+	h.mu.Lock()
+	if u := h.units[id]; on && u != nil && u.stopping {
+		if h.fail == "stop_unconfirmed" {
+			h.fail = ""
+		} else {
+			h.end(id) // the old run is gone by now
+		}
+	} else if on && u != nil && u.listener == nil && !u.stray && h.fail != "start_unconfirmed" {
+		h.serve(id, wire.Version, "late") // the box comes up after all
+	}
+	wait := h.fail == "start_unconfirmed"
+	h.mu.Unlock()
+	if wait {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Second)
+		defer cancel()
+	}
+	return m.SetRunning(ctx, id, s, on)
 }
 
 func (h *boxHub) close() {
@@ -226,13 +405,13 @@ func TestSharedBoxExamples(t *testing.T) {
 			if err := f.s.Store.InstallBoxes(); err != nil {
 				t.Fatal(err)
 			}
+			boxHub := newBoxHub(t, f)
 			for _, b := range e.Recorded {
-				record(t, f, b)
+				record(t, f, boxHub, b)
 			}
 			showRecorded(t, f)
-			boxHub := newBoxHub(t, f)
 			if !e.Unsupported {
-				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create}
+				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create, Power: boxHub.power}
 			}
 			tabletDevice, tabletKey := hubtest.Pair(t, f.s.Auth, "Tablet")
 

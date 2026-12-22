@@ -175,6 +175,257 @@
         { "re": "3", "code": "box_unavailable", "reason": "failed" }
       ],
       "upserts": []
+    },
+    {
+      "name": "a box is started and stopped, and every device sees each step",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "t": "box.start", "id": "2", "box": "b-1", "device": "tablet" },
+        { "t": "box.stop", "id": "3", "box": "b-1", "device": "tablet" },
+        { "t": "box.stop", "id": "4", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "t": "ok" },
+        { "re": "2", "t": "ok" },
+        { "re": "3", "t": "ok" },
+        { "re": "4", "t": "ok" }
+      ],
+      "upserts": ["b-1 starting", "b-1 running", "b-1 stopping", "b-1 stopped"]
+    },
+    {
+      "name": "a start or stop of a box that can't have one is refused at once",
+      "recorded": [
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating" },
+        { "box": "b-2", "label": "damaged", "harnesses": [], "phase": "stopped", "reason": "closed" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" },
+        { "box": "b-2", "label": "damaged", "harnesses": [], "phase": "stopped", "reason": "closed" }
+      ],
+      "send": [
+        { "t": "box.start", "id": "1", "box": "b-9" },
+        { "t": "box.stop", "id": "2", "box": "b-9" },
+        { "t": "box.start", "id": "3", "box": "b-1" },
+        { "t": "box.stop", "id": "4", "box": "b-1" },
+        { "t": "box.start", "id": "5", "box": "b-2" },
+        { "t": "box.stop", "id": "6", "box": "b-2" }
+      ],
+      "replies": [
+        { "re": "1", "code": "not_found" },
+        { "re": "2", "code": "not_found" },
+        { "re": "3", "code": "box_unavailable", "reason": "incomplete" },
+        { "re": "4", "code": "box_unavailable", "reason": "incomplete" },
+        { "re": "5", "code": "box_unavailable", "reason": "failed" },
+        { "re": "6", "code": "box_unavailable", "reason": "failed" }
+      ]
+    },
+    {
+      "name": "a start that fails says so, and the next one tries again",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "start_failed" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "t": "box.start", "id": "2", "box": "b-1" },
+        { "t": "box.stop", "id": "3", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-1", "reason": "start_failed" },
+        { "re": "2", "t": "ok" },
+        { "re": "3", "t": "ok" }
+      ],
+      "upserts": ["b-1 starting", "b-1 stopped start_failed", "b-1 starting", "b-1 running", "b-1 stopping", "b-1 stopped"]
+    },
+    {
+      "name": "a start nothing answers is unknown, and a restart keeps it so",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "start_unconfirmed" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "restart": true },
+        { "t": "box.start", "id": "2", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "outcome_unknown" },
+        { "re": "2", "t": "ok" }
+      ],
+      "upserts": ["b-1 starting", "b-1 starting start_unconfirmed", "b-1 starting", "b-1 running"],
+      "restarted": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "starting", "reason": "start_unconfirmed" }
+      ]
+    },
+    {
+      "name": "a stop that isn't confirmed is unknown, and no start passes it",
+      "recorded": [
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+      ],
+      "send": [
+        { "fail": "stop_unconfirmed" },
+        { "t": "box.stop", "id": "1", "box": "b-6" },
+        { "fail": "stop_unconfirmed" },
+        { "t": "box.start", "id": "2", "box": "b-6" },
+        { "t": "box.start", "id": "3", "box": "b-6" }
+      ],
+      "replies": [
+        { "re": "1", "code": "outcome_unknown" },
+        { "re": "2", "code": "box_failed", "box": "b-6", "reason": "stop_unconfirmed" },
+        { "re": "3", "t": "ok" }
+      ],
+      "upserts": ["b-6 stopping", "b-6 stopping stop_unconfirmed", "b-6 stopped", "b-6 starting", "b-6 running"]
+    },
+    {
+      "name": "what a look at the unit finds is the box's reason until a stop finds nothing",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "check_failed" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "t": "box.stop", "id": "2", "box": "b-1" },
+        { "fail": "check_failed" },
+        { "t": "box.stop", "id": "3", "box": "b-1" },
+        { "t": "box.start", "id": "4", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-1", "reason": "check_failed" },
+        { "re": "2", "t": "ok" },
+        { "re": "3", "code": "box_failed", "box": "b-1", "reason": "check_failed" },
+        { "re": "4", "t": "ok" }
+      ],
+      "upserts": ["b-1 stopped check_failed", "b-1 stopped", "b-1 stopped check_failed", "b-1 starting", "b-1 running"]
+    },
+    {
+      "name": "a unit that isn't the hub's stops both",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "unit_active" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "t": "box.start", "id": "2", "box": "b-1" },
+        { "t": "box.stop", "id": "3", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-1", "reason": "unit_active" },
+        { "re": "2", "code": "box_failed", "box": "b-1", "reason": "unit_active" },
+        { "re": "3", "code": "box_failed", "box": "b-1", "reason": "unit_active" }
+      ],
+      "upserts": ["b-1 stopped unit_active"]
+    },
+    {
+      "name": "a running box that reaches a protected path is refused and keeps running",
+      "recorded": [
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+      ],
+      "send": [
+        { "t": "box.start", "id": "1", "box": "b-6" },
+        { "fail": "settings_changed" },
+        { "t": "box.start", "id": "2", "box": "b-6" },
+        { "t": "box.start", "id": "3", "box": "b-6" }
+      ],
+      "replies": [
+        { "re": "1", "t": "ok" },
+        { "re": "2", "code": "box_failed", "box": "b-6", "reason": "settings_changed" },
+        { "re": "3", "t": "ok" }
+      ],
+      "upserts": ["b-6 running settings_changed", "b-6 running"]
+    },
+    {
+      "name": "a box of another version can only be stopped",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "incompatible" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "t": "box.start", "id": "2", "box": "b-1" },
+        { "t": "box.stop", "id": "3", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-1", "reason": "incompatible" },
+        { "re": "2", "code": "box_failed", "box": "b-1", "reason": "incompatible" },
+        { "re": "3", "t": "ok" }
+      ],
+      "upserts": ["b-1 starting", "b-1 starting incompatible", "b-1 stopping", "b-1 stopped"]
+    },
+    {
+      "name": "a box that isn't installed is installed by a start",
+      "recorded": [
+        { "box": "b-2", "label": "half made", "harnesses": ["claude"], "phase": "stopped", "pendingInstall": true }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-2", "label": "half made", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install" }
+      ],
+      "send": [
+        { "fail": "pending_install" },
+        { "t": "box.start", "id": "1", "box": "b-2" },
+        { "t": "box.start", "id": "2", "box": "b-2" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-2", "reason": "pending_install" },
+        { "re": "2", "t": "ok" }
+      ],
+      "upserts": ["b-2 starting", "b-2 running"]
+    },
+    {
+      "name": "a start or stop the hub can't set up changes nothing",
+      "recorded": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+      ],
+      "send": [
+        { "fail": "setup" },
+        { "t": "box.start", "id": "1", "box": "b-1" },
+        { "fail": "setup" },
+        { "t": "box.stop", "id": "2", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "box": "b-1", "reason": "setup" },
+        { "re": "2", "code": "box_failed", "box": "b-1", "reason": "setup" }
+      ]
     }
   ]
 }

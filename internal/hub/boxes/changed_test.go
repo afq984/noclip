@@ -98,7 +98,7 @@ func TestChangedTimeLimit(t *testing.T) {
 	short, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	refused(t, "a start with no box", u.set(short, true))
-	wantTold(t, &log, "starting  ", "starting  ")
+	wantTold(t, &log, "starting  ", "starting  start_unconfirmed")
 }
 
 // What the last attempt found is kept until another says otherwise, and the
@@ -110,7 +110,7 @@ func TestChangedKeepsAndWorksOut(t *testing.T) {
 	b := f.live(t, "one")
 
 	m.changed(b.ID, nil)
-	m.changed(b.ID, &found{"check_failed"})
+	m.changed(b.ID, &found{Reason: "check_failed"})
 	m.changed(b.ID, nil)
 	wantTold(t, &log, "running recovering ", "running recovering check_failed", "running recovering check_failed")
 
@@ -120,7 +120,7 @@ func TestChangedKeepsAndWorksOut(t *testing.T) {
 	open.recovering = make(chan struct{})
 	m.changed(b.ID, nil)
 	open.recovering = nil
-	m.changed(b.ID, &found{"incompatible"})
+	m.changed(b.ID, &found{Reason: "incompatible"})
 	m.changed(b.ID, &found{})
 	delete(m.routers, b.ID) // it is no router Close could stop
 	wantTold(t, &log, "running  check_failed", "running recovering check_failed", "running restart incompatible", "running  ")
@@ -173,11 +173,11 @@ func TestChangedSuccessClears(t *testing.T) {
 	var log told
 	u.m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
 
-	u.m.changed(u.id, &found{"pending_install"})
+	u.m.changed(u.id, &found{Reason: "pending_install"})
 	check(t, u.set(t.Context(), false))
 	wantTold(t, &log, "stopped  pending_install", "stopped  pending_install")
 
-	u.m.changed(u.id, &found{"start_unconfirmed"})
+	u.m.changed(u.id, &found{Reason: "start_unconfirmed"})
 	log.take()
 	u.up(t, "one", 1)
 	wantTold(t, &log, "starting  ", "running recovering ")
@@ -185,11 +185,33 @@ func TestChangedSuccessClears(t *testing.T) {
 	// An attempt that fails keeps the reason.
 	u.state("up", errors.New("no user manager"))
 	refused(t, "stop", u.set(t.Context(), false))
-	u.m.changed(u.id, &found{"stop_unconfirmed"})
+	u.m.changed(u.id, &found{Reason: "stop_unconfirmed"})
 	log.take()
 	u.state("", nil)
 	check(t, u.set(t.Context(), false))
-	wantTold(t, &log, "stopped  ")
+	wantTold(t, &log, "stopping  ", "stopped  ")
+}
+
+// A start of a running box shows that it answers. An agent that keeps it closed
+// still does.
+func TestChangedStartRunning(t *testing.T) {
+	u := testUnit(t)
+	u.up(t, "one", 1)
+	u.restart(t)
+	var last hub.Box
+	u.m.OnChange(func(b hub.Box) { last = b })
+	for reason, want := range map[string]string{"stalled": "stalled", "recovery_failed": "recovery_failed", "check_failed": "", "incompatible": ""} {
+		u.m.drop(u.id)
+		u.m.changed(u.id, &found{reason, firstLine})
+		u.up(t, "one", 1)
+		agent := firstLine
+		if want == "" {
+			agent = ""
+		}
+		if last.Reason != want || last.Agent != agent || last.Router != "recovering" {
+			t.Errorf("%s: told %+v", reason, last)
+		}
+	}
 }
 
 // Repeating a creation that never gets as far as publishing says nothing new

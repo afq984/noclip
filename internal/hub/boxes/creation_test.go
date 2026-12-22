@@ -555,7 +555,7 @@ func TestCreationJoin(t *testing.T) {
 	check(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, release, err := m.acquire(ctx, s, CreateRequest{}, b.ID, cancel)
+	_, release, err := m.acquire(ctx, s, CreateRequest{}, b.ID, func(error) { cancel() })
 	check(t, err)
 	unlock := sync.OnceFunc(release)
 	defer unlock()

@@ -44,6 +44,7 @@ go_test(
         "assets_budget_test.go",
         "boxcreate_test.go",
         "boxes_test.go",
+        "boxpower_test.go",
         "budget_test.go",
         "chat_test.go",
         "examples_test.go",
@@ -61,6 +62,7 @@ go_test(
     deps = [
         "//internal/agentwire",
         "//internal/box/launch",
+        "//internal/box/wire",
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/approvals",

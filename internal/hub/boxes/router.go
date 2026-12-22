@@ -147,19 +147,19 @@ func (c Creation) Failure() string {
 
 type unitRequest struct {
 	turn  chan struct{}
-	start context.CancelFunc
+	start context.CancelCauseFunc
 }
 
 // Under m.mu, order requests before even looking up the creation key.
 // Stop cancels every earlier start. Later starts wait for that stop.
-func (m *Manager) enqueue(id string, start context.CancelFunc) (<-chan struct{}, func()) {
+func (m *Manager) enqueue(id string, start context.CancelCauseFunc) (<-chan struct{}, func()) {
 	if id == "" {
 		return nil, m.actions.Done
 	}
 	q := m.requests[id]
 	for _, prior := range q {
 		if start == nil && prior.start != nil {
-			prior.start()
+			prior.start(errStopped)
 		}
 	}
 	req := &unitRequest{make(chan struct{}), start}
@@ -184,7 +184,7 @@ func (m *Manager) enqueue(id string, start context.CancelFunc) (<-chan struct{},
 }
 
 // The original device and key identify one box even before it has an ID.
-func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelFunc) (records, func(), error) {
+func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelCauseFunc) (records, func(), error) {
 	m.mu.Lock()
 	r := records{m.store}
 	if r.db == nil || m.ctx.Err() != nil || ctx.Err() != nil || s.RuntimeDir != m.runtime {
@@ -323,87 +323,149 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 
 // SetRunning handles explicit requests. Admission stays closed for recovery.
 // A command can lose its reply. Only show establishes the unit's state.
-func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) error {
+func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (err error) {
 	if !launch.ValidID(id) {
 		return errStale
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	defer context.AfterFunc(m.ctx, cancel)()
-	var start context.CancelFunc
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var start context.CancelCauseFunc
 	if on {
-		start = cancel
+		start = stop
 	}
 	r, done, err := m.acquire(ctx, s, CreateRequest{}, id, start)
 	if err != nil {
-		return err
+		return unlocked(ctx, on, err)
 	}
 	defer done()
 	var now *found // nil keeps the last reason
-	defer func() { m.changed(id, now) }()
+	var b box
 	var frozen int64
+	why := "" // the box's reason if the call fails from here; "" blames the host
+	defer func() {
+		switch {
+		case err == nil:
+		case context.Cause(ctx) == errStopped:
+			err, now = &Failure{"box_failed", "cancelled", err}, nil // the Stop has the last word
+		case why != "":
+			if why != "check_failed" || b.Launch != 0 || installed(b) {
+				now = &found{Reason: why}
+			}
+			err = failure(on, why, err)
+		}
+		m.changed(id, now)
+	}()
 	for ctx.Err() == nil {
-		b, err := r.load(ctx, id)
+		b, err = r.load(ctx, id)
 		if err != nil {
 			return err
 		}
-		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen ||
-			b.roots != (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}) {
+		// A Stop needs only the runtime folder and the box's ID.
+		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen || b.RuntimeDir != s.RuntimeDir ||
+			on && b.roots != (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}) {
 			return errStale
 		}
 		var unit string
 		if on || b.Launch == 0 {
+			switch {
+			case b.Phase == "stopping":
+				why = "stop_unconfirmed"
+			case frozen != 0:
+				why = "start_unconfirmed"
+			default:
+				why = "check_failed"
+			}
 			if unit, err = s.Unit(ctx, id, "show"); err != nil {
 				return err
 			}
-			if unit != "" && (b.Launch == 0 || b.Phase == "stopping") {
-				return errors.New("box unit still active")
+			if unit != "" && b.Launch == 0 {
+				why = "unit_active"
+				return errNotStopped
+			}
+			if unit != "" && b.Phase == "stopping" {
+				return errNotStopped
 			}
 			if !on {
+				if m.last(id, "check_failed", "unit_active") {
+					now = &found{}
+				}
 				return nil
 			}
 		}
 		if b.Launch == 0 || unit != "" {
-			want, err := r.settings(ctx, id, cmp.Or(b.Launch, b.Desired))
-			if err != nil {
+			var want launch.Settings
+			if want, err = r.settings(ctx, id, cmp.Or(b.Launch, b.Desired)); err != nil {
+				if ctx.Err() == nil { // else the time ran out, and the reason above stands
+					why = ""
+				}
 				return err
 			}
 			moved := !slices.Equal(want.Protect, s.Settings.Protect)
 			if want.State != s.Settings.State {
+				why = ""
 				return errors.New("box protection changed")
 			}
 			if unit == "" {
+				why = ""
 				if want.Program != s.Settings.Program || moved {
 					want.Program, want.Protect = s.Settings.Program, s.Settings.Protect
 					err = r.configure(ctx, b, want)
 				} else if err = s.Republish(id, want, r.saveFolder(ctx, id)); err == nil {
 					if err = r.starting(ctx, b); err == nil {
 						m.changed(id, &found{})
-						frozen = b.Desired
+						frozen, why = b.Desired, "start_unconfirmed"
 						s.Unit(ctx, id, "start")
 					}
+				} else if !installed(b) {
+					why = "pending_install"
 				}
 				if err != nil && err != errStale {
 					return err
 				}
 				continue
 			}
-			frozen = b.Launch
-			exited, err := m.handshake(ctx, r, b, s, want, unit)
+			if frozen == 0 && b.Phase == "starting" && !m.last(id, "settings_changed", "incompatible", "check_failed") {
+				m.changed(id, &found{}) // the app shows it while the box is asked again
+			}
+			frozen, why = b.Launch, "check_failed"
+			if b.Phase == "starting" {
+				why = "start_unconfirmed" // if the box never answers
+			}
+			var exited bool
+			exited, err = m.handshake(ctx, r, b, s, want, unit)
 			if err == errStale {
 				continue
 			}
 			if !exited {
-				if err == nil {
+				if _, old := errors.AsType[*client.VersionError](err); old {
+					why = "incompatible"
+				} else if err != nil && ctx.Err() == nil {
+					why = "check_failed"
+				} else if err == nil {
+					if reason, unsafe := reaches(s); unsafe != nil {
+						why, err = reason, unsafe
+					}
+				}
+				// An answer doesn't show that its agents can be read.
+				if err == nil && !m.last(id, "stalled", "recovery_failed") {
 					now = &found{}
 				}
 				return err
 			}
 		}
 		// A stop request or a confirmed exit. Never launch twice in one call.
+		why = ""
 		err = m.finishUnit(ctx, r, b, s, !on)
 		if err == errStale {
 			continue
+		}
+		if errors.Is(err, errNotStopped) {
+			why = "stop_unconfirmed"
+		} else if !on {
+			why = "check_failed" // the unit is gone, and the record doesn't say so
 		}
 		if err != nil {
 			return err
@@ -413,7 +475,11 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 			return nil
 		}
 		if frozen != 0 {
+			why = "start_failed"
 			return errors.New("box exited during start")
+		}
+		if b.Phase == "stopping" { // the stop that was cut off is done; a start follows
+			m.changed(id, now)
 		}
 	}
 	return ctx.Err()
@@ -422,19 +488,22 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 // Bar router recreation before joining, even on a spontaneous exit.
 func (m *Manager) finishUnit(ctx context.Context, r records, b box, s Setup, stop bool) error {
 	if b.Phase != "stopping" {
-		if err := r.stopping(ctx, b); err != nil {
+		if err := r.stopping(ctx, b); err == nil {
+			b.Phase = "stopping"
+		} else if !stop || err == errStale {
 			return err
-		}
-		b.Phase = "stopping"
+		} // A save that fails, as on a full disk, mustn't keep the box running.
+	}
+	if stop { // else the box has already exited
 		m.changed(b.ID, &found{})
 	}
 	m.drop(b.ID)
 	if stop {
 		s.Unit(ctx, b.ID, "stop")
 		if unit, err := s.Unit(ctx, b.ID, "show"); err != nil {
-			return err
+			return errors.Join(errNotStopped, err)
 		} else if unit != "" {
-			return errors.New("box unit still active")
+			return errNotStopped
 		}
 	}
 	return r.ended(ctx, b, "unit exited", false)
@@ -466,7 +535,8 @@ func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want
 		return false, err
 	}
 	got, readErr := launch.ReadSettings(b.ConfigHome, b.ID)
-	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || !m.pinned(owner) || b.Instance == "" && len(snap.Processes) > 0 {
+	moved, walk := m.replaced(owner)
+	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || moved || walk != nil || b.Instance == "" && len(snap.Processes) > 0 {
 		err = errors.New("box launch changed or unexpected processes")
 	} else if b.Instance == "" {
 		err = r.running(ctx, b, owner.client.Instance(), wire.Version)
@@ -484,16 +554,6 @@ func (m *Manager) drop(id string) {
 	if r != nil {
 		m.detach(r)
 	}
-}
-
-func (m *Manager) pinned(r *router) bool {
-	fd, err := m.socket(r.local.id)
-	if err != nil {
-		return false
-	}
-	defer unix.Close(fd)
-	var a, b unix.Stat_t
-	return unix.Fstat(fd, &a) == nil && unix.Fstat(r.socket, &b) == nil && a.Dev == b.Dev && a.Ino == b.Ino
 }
 
 func (m *Manager) socket(id string) (int, error) {

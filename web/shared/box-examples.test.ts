@@ -3,10 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MockHub, type Fixtures } from "./mockhub.ts";
+import type { BoxFailure } from "./mock-box-hub.ts";
 import type { Box, BoxHarness, ClientMessage, HubMessage } from "./protocol.ts";
 
 /** A message to send, from the phone unless it says tablet, or something that happens to the hub. */
-type Step = ClientMessage & { device?: "tablet" } | { restart: true } | { fail: "setup" | "incomplete" | "pending_install" };
+type Step = ClientMessage & { device?: "tablet" } | { restart: true } | { fail: BoxFailure };
 type Example = {
   name: string;
   unsupported?: boolean;

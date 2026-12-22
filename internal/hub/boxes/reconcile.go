@@ -10,6 +10,10 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
+// settleTimeout ends a call that can't settle before the whole attempt runs out,
+// so that the attempt can name the agent.
+var settleTimeout = 20 * time.Second
+
 type recoveryWork struct {
 	agents []child
 	last   map[child]uint64
@@ -48,7 +52,11 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 			return w, refuse(k, "its saved records don't agree", errStale)
 		}
 		call := func(check string, f func(context.Context) error) {
-			w.calls = append(w.calls, func(ctx context.Context) error { return refuse(k, check, f(ctx)) })
+			w.calls = append(w.calls, func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, settleTimeout)
+				defer cancel()
+				return refuse(k, check, f(ctx))
+			})
 		}
 		switch {
 		case k.Process == 0:
@@ -73,6 +81,19 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 
 func caughtUp(got streamProgress, target wire.Stream) bool {
 	return got.Stalled || got.End >= target.End && (!target.EOF || got.EOF)
+}
+
+// reached says the pass read every agent as far as the box had come when it
+// began. A busy agent always has more. A full journal needs an idle pass, which
+// tells a stall.
+func (p outputPass) reached() bool {
+	for k, s := range p.status {
+		got := p.seen[k]
+		if s.Stdout.Full || s.Stderr.Full || got.Stdout.Full || got.Stderr.Full || !caughtUp(got.Stdout, s.Stdout) || !caughtUp(got.Stderr, s.Stderr) {
+			return false
+		}
+	}
+	return true
 }
 
 // Leave admission closed. Drain even while queries are pending. A child
@@ -106,7 +127,8 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 			done = make(chan struct{})
 			go func() { group.Wait(); close(done) }()
 		}
-		if done == nil && pass.owner != nil && !pass.More {
+		if done == nil && pass.owner != nil && (!pass.More || pass.reached()) {
+			var released bool
 			if pass.listed != len(pass.seen) || len(w.agents) != len(pass.seen) {
 				return outputPass{}, refuse(child{}, "its processes don't match the saved ones", errStale)
 			}
@@ -118,13 +140,13 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 				}
 				if p.Exit != nil || p.ExitUnknown {
 					if err := r.release(ctx, k, pass, false); err == nil {
-						pass.More = true
+						released = true
 					} else if err != errReleaseWaiting {
 						return outputPass{}, err
 					}
 				}
 			}
-			if !pass.More {
+			if !released {
 				return pass, ctx.Err()
 			}
 			pass = outputPass{}
@@ -139,13 +161,17 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 				return pass, refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)
 			}
 		}
-		if done != nil && (!pass.More || len(w.agents) == 0) {
+		if done != nil {
+			idle := 100 * time.Millisecond
+			if pass.More && len(w.agents) != 0 {
+				idle = 0
+			}
 			select {
 			case <-done:
 				// Reconfirm from durable positions against a fresh watch.
 				done, pass = nil, outputPass{}
 			case <-ctx.Done():
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(idle):
 			}
 			if err := context.Cause(ctx); err != nil {
 				return outputPass{}, err

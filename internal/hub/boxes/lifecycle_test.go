@@ -27,6 +27,7 @@ type unitTest struct {
 	active                  string
 	fault                   error
 	starts, stops, installs int
+	unsaved                 bool // a stop may come with nothing saved
 }
 
 func testUnit(t *testing.T) *unitTest {
@@ -82,7 +83,7 @@ func testUnit(t *testing.T) *unitTest {
 				u.starts++
 				u.active = "up"
 			} else {
-				if row.Phase != "stopping" {
+				if row.Phase != "stopping" && !u.unsaved {
 					t.Error("stop before saving intent", row)
 				}
 				u.stops++
@@ -707,7 +708,8 @@ func TestUnitStopBeforeStart(t *testing.T) {
 }
 
 func TestUnitCommit(t *testing.T) {
-	for _, phase := range []string{"starting", "stopping", "stopped"} {
+	// "full" lets nothing about the box be saved, as on a full disk.
+	for _, phase := range []string{"starting", "stopping", "stopped", "full"} {
 		t.Run(phase, func(t *testing.T) {
 			u := testUnit(t)
 			ctx := t.Context()
@@ -716,8 +718,18 @@ func TestUnitCommit(t *testing.T) {
 				b = u.up(t, "same", 1)
 				u.withWork(t, b)
 			}
-			u.exec(t, `CREATE TRIGGER fail BEFORE UPDATE ON boxes WHEN NEW.phase='`+phase+`' BEGIN SELECT RAISE(ABORT,'failed'); END`)
-			refused(t, "failed "+phase, u.set(ctx, phase == "starting"))
+			when := `WHEN NEW.phase='` + phase + `'`
+			if phase == "full" {
+				when = ""
+			}
+			u.exec(t, `CREATE TRIGGER fail BEFORE UPDATE ON boxes `+when+` BEGIN SELECT RAISE(ABORT,'failed'); END`)
+			u.unsaved = phase == "stopping" || phase == "full"
+			err := u.set(ctx, phase == "starting")
+			if phase == "stopping" { // the unit is stopped all the same, and its end could be saved
+				check(t, err)
+			} else {
+				refused(t, "failed "+phase, err)
+			}
 			switch phase {
 			case "starting":
 				u.want(t, u.id, "stopped", 1, 0, "")
@@ -725,9 +737,15 @@ func TestUnitCommit(t *testing.T) {
 					t.Fatal("start escaped rollback")
 				}
 			case "stopping":
+				u.want(t, u.id, "stopped", 1, 0, "")
+				if u.stops != 1 {
+					t.Fatal("stops", u.stops)
+				}
+			case "full": // the unit is stopped, and the reply doesn't claim the record says so
+				powerFailed(t, err, "box_failed", "check_failed")
 				u.want(t, u.id, "running", 1, 1, "same")
-				if u.stops != 0 {
-					t.Fatal("stop escaped rollback")
+				if u.stops != 1 || u.active != "" {
+					t.Fatal("still running", u.stops, u.active)
 				}
 			case "stopped":
 				u.want(t, u.id, "stopping", 1, 1, "same")

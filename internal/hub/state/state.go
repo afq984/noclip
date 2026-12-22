@@ -211,6 +211,17 @@ func (r *Registry) Catchup(epoch string, v int64) []any {
 	}}
 }
 
+// ListedBox is a box as the app was last told of it.
+func (r *Registry) ListedBox(id string) (hub.Box, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, found := slices.BinarySearchFunc(r.boxes, id, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
+	if !found {
+		return hub.Box{}, false
+	}
+	return r.boxes[i], true
+}
+
 // Box records a box as the app should now see it, and publishes a change.
 func (r *Registry) Box(b hub.Box) {
 	r.mu.Lock()
