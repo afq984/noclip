@@ -45,6 +45,7 @@ go_test(
         "helper_test.go",
         "inputs_test.go",
         "issuer_test.go",
+        "lifecycle_test.go",
         "observations_test.go",
         "output_test.go",
         "prompts_test.go",

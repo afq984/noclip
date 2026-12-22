@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -238,6 +239,16 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 	s := boxes.Setup{Home: os.Getenv("HOME"), RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
 		DataHome: xdg("XDG_DATA_HOME", ".local/share"), ConfigHome: xdg("XDG_CONFIG_HOME", ".config"),
 		Settings: launch.Settings{State: state, Protect: protect, Picks: []string{}, Program: fmt.Sprintf("noclip-box-%x", sha256.Sum256(embeddedBox))}}
+	s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		return boxUnit(ctx, id, op, "/sys/fs/cgroup")
+	}
+	openHome := func(id string, create int) (int, error) {
+		dir, err := openPrivate(s.DataHome, "noclip", "boxes")
+		if err != nil {
+			return -1, err
+		}
+		return openOwned(dir, s.DataHome+"/noclip/boxes", true, create, id, "home")
+	}
 	home := func(id string, create int) (int, error) {
 		for _, p := range []struct{ root, dir, entry string }{
 			{state, "boxes", id}, {s.RuntimeDir, "noclip/boxes", id}, {s.ConfigHome, "noclip/boxes", id + ".json"},
@@ -252,11 +263,7 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 				return -1, errors.New("box path unavailable")
 			}
 		}
-		dir, err := openPrivate(s.DataHome, "noclip", "boxes")
-		if err != nil {
-			return -1, err
-		}
-		return openOwned(dir, s.DataHome+"/noclip/boxes", true, create, id, "home")
+		return openHome(id, create)
 	}
 	s.Prepare = func(id string, names []string) ([]string, error) {
 		fd, err := home(id, unix.O_CREAT|unix.O_EXCL)
@@ -283,8 +290,8 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		}
 		return missing, syncDir(fd)
 	}
-	s.Publish = func(id string, want launch.Settings, first bool) error {
-		if !first {
+	publish := func(id string, want launch.Settings, first, replace bool) error {
+		if !first && !replace {
 			// Check the saved revision before considering today's installation.
 			if err := publishBoxSettingsAt(s.ConfigHome, id, want, 0, true); !errors.Is(err, unix.ENOENT) {
 				return err
@@ -295,7 +302,11 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 				return errors.New("box installation settings changed")
 			}
 		}
-		fd, err := home(id, 0)
+		open := home
+		if replace {
+			open = openHome
+		}
+		fd, err := open(id, 0)
 		if err != nil {
 			return err
 		}
@@ -307,7 +318,12 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		if installed != want.Program {
 			return errors.New("box program changed")
 		}
+		if replace {
+			return publishBoxSettings(s.ConfigHome, id, want)
+		}
 		return publishBoxSettingsAt(s.ConfigHome, id, want, unix.RENAME_NOREPLACE, false)
 	}
+	s.Publish = func(id string, want launch.Settings, first bool) error { return publish(id, want, first, false) }
+	s.Republish = func(id string, want launch.Settings) error { return publish(id, want, false, true) }
 	return s, nil
 }

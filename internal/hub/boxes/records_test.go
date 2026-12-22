@@ -264,6 +264,12 @@ func TestAtomicChanges(t *testing.T) {
 func (f *fixture) busy(t *testing.T) box {
 	t.Helper()
 	b := f.live(t, "same")
+	f.withWork(t, b)
+	return b
+}
+
+func (f *fixture) withWork(t *testing.T, b box) {
+	t.Helper()
 	for _, q := range []string{
 		`UPDATE box_instances SET last_start_id=4 WHERE box=?`,
 		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision,outcome,process)
@@ -275,17 +281,17 @@ func (f *fixture) busy(t *testing.T) box {
 			(?1,'b','done','test','finished','turn','ended'),(?1,'c','idle','test','idle',NULL,'live'),
 			(?1,'d','helper','test',NULL,NULL,'starting')`,
 		`INSERT INTO box_processes(box,instance,process,last_input_id,stdout_consumed,stderr_consumed,exit_code)
-			VALUES(?1,'same',1,2,42,8,NULL),(?1,'same',2,0,0,0,0),(?1,'same',3,0,0,0,NULL)`,
+			VALUES(?1,'same',1,2,42,8,NULL),(?1,'same',2,0,18,0,0),(?1,'same',3,0,0,0,NULL)`,
 		`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
 			VALUES(?1,1,'user','first','work','message','dispatched',zeroblob(32)),
 			      (?1,2,'user','second','work','message','dispatched',zeroblob(32))`,
 		`INSERT INTO box_inputs VALUES(?1,'same',1,1,'user','first','written'),(?1,'same',1,2,'user','second','pending')`,
 		`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
-			VALUES(?,'same',1,'stdout',42,0,'question',1,x'42','applied')`,
+			VALUES(?1,'same',1,'stdout',42,0,'question',1,x'42','applied'),
+			      (?1,'same',2,'stdout',18,0,'result',1,x'66756c6c','applied')`,
 	} {
 		f.exec(t, q, b.ID)
 	}
-	return b
 }
 
 func (f *fixture) history(t *testing.T, b box, reason string) {
@@ -297,14 +303,14 @@ func (f *fixture) history(t *testing.T, b box, reason string) {
 		(SELECT group_concat(outcome,',' ORDER BY input_id) FROM box_inputs WHERE box=?1) || '/' ||
 		(SELECT group_concat(disposition,',' ORDER BY agent) FROM box_drivers WHERE box=?1) || '/' ||
 		(SELECT stdout_consumed || ',' || stderr_consumed FROM box_processes WHERE box=?1 AND process=1) || '/' ||
-		(SELECT hex(payload) FROM box_events WHERE box=?1),
+		(SELECT group_concat(kind||':'||hex(payload),',' ORDER BY process) FROM box_events WHERE box=?1),
 		(SELECT group_concat(coalesce(exit_code,'-') || ':' || exit_unknown, ',' ORDER BY process)
 		 FROM box_processes WHERE box=?1 AND instance='same')`, b.ID).Scan(&got, &exits)
 	check(t, err)
-	want := "-/4/started,started,started,pending/written,pending/live,ended,live,starting/42,8/42"
+	want := "-/4/started,started,started,pending/written,pending/live,ended,live,starting/42,8/question:42,result:66756C6C"
 	wantExits := "-:0,0:0,-:0"
 	if reason != "" {
-		want = reason + "/4/started,started,started,unknown/written,unknown/unknown,ended,ended,unknown/42,8/42"
+		want = reason + "/4/started,started,started,unknown/written,unknown/unknown,ended,ended,unknown/42,8/question:42,result:66756C6C"
 		wantExits = "-:1,0:0,-:1"
 	}
 	if got != want {

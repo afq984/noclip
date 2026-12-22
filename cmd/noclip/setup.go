@@ -258,3 +258,54 @@ func setupLinger(ctx context.Context) {
 	fmt.Fprintf(os.Stderr, "Warning: %s. Without linger, logging out stops the hub and boxes.\n", warning)
 	fmt.Fprintf(os.Stderr, "Ask an administrator to run sudo loginctl enable-linger %s\n", account)
 }
+
+// For show, return a running invocation or, only on proved exit, "".
+// Job and ControlGroup must be present even when empty.
+func boxUnit(ctx context.Context, id, op, root string) (string, error) {
+	if !launch.ValidID(id) {
+		return "", errors.New("invalid box ID")
+	}
+	name := "noclip-box@" + id + ".service"
+	if op == "start" || op == "stop" {
+		return setupCommand(ctx, "systemctl", "--user", op, name)
+	}
+	out, err := setupCommand(ctx, "systemctl", "--user", "show", "--all", "-p", "Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID", name)
+	if err != nil {
+		return "", err
+	}
+	fields := make(map[string]string)
+	for line := range strings.SplitSeq(out, "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			fields[k] = v
+		}
+	}
+	job, known := fields["Job"]
+	group, present := fields["ControlGroup"]
+	unknown := fmt.Errorf("cannot confirm state of %s", name)
+	if fields["Id"] != name || fields["LoadState"] != "loaded" || !known || job != "" || !present {
+		return "", unknown
+	}
+	switch fields["ActiveState"] + "/" + fields["SubState"] {
+	case "active/running":
+		if id := fields["InvocationID"]; id != "" {
+			return id, nil
+		}
+	case "inactive/dead", "failed/failed":
+		if group == "" {
+			return "", nil
+		}
+		if !filepath.IsAbs(group) || filepath.Clean(group) != group {
+			return "", unknown
+		}
+		dir := filepath.Join(root, group)
+		events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+		if err == nil && bytes.Contains(append([]byte{'\n'}, events...), []byte("\npopulated 0\n")) {
+			return "", nil
+		}
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			_, err = os.Stat(filepath.Join(root, "cgroup.controllers"))
+			return "", err
+		}
+	}
+	return "", unknown
+}

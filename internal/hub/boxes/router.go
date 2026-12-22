@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,11 +10,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/store"
 	"golang.org/x/sys/unix"
 )
@@ -21,6 +24,7 @@ import (
 // Manager owns one runtime root. Only the hub can select a box.
 type Manager struct {
 	lifecycle sync.Map
+	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
 	grace     context.Context
 	abandon   context.CancelFunc
@@ -94,7 +98,7 @@ func LockRuntime(root string) (*Manager, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
-	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel,
+	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
 		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), output: make(chan struct{}, maxVisits)}, nil
 }
 
@@ -115,6 +119,8 @@ type Setup struct {
 	Settings                               launch.Settings
 	Prepare                                func(id string, harnesses []string) ([]string, error)
 	Publish                                func(id string, s launch.Settings, first bool) error
+	Republish                              func(id string, s launch.Settings) error
+	Unit                                   func(ctx context.Context, id, op string) (string, error)
 }
 
 type Creation struct {
@@ -123,34 +129,73 @@ type Creation struct {
 	Incomplete, Pending bool // abandoned preparation, or committed settings awaiting publication
 }
 
+type unitRequest struct {
+	turn  chan struct{}
+	start context.CancelFunc
+}
+
+// Under m.mu, order requests before even looking up the creation key.
+// Stop cancels every earlier start. Later starts wait for that stop.
+func (m *Manager) enqueue(id string, start context.CancelFunc) (<-chan struct{}, func()) {
+	if id == "" {
+		return nil, m.actions.Done
+	}
+	q := m.requests[id]
+	for _, prior := range q {
+		if start == nil && prior.start != nil {
+			prior.start()
+		}
+	}
+	req := &unitRequest{make(chan struct{}), start}
+	if len(q) == 0 {
+		close(req.turn)
+	}
+	m.requests[id] = append(q, req)
+	return req.turn, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		q := m.requests[id]
+		i := slices.Index(q, req)
+		q = slices.Delete(q, i, i+1)
+		m.requests[id] = q
+		if len(q) == 0 {
+			delete(m.requests, id)
+		} else if i == 0 {
+			close(q[0].turn)
+		}
+		m.actions.Done()
+	}
+}
+
 // The original device and key identify one box even before it has an ID.
-// Stop cancels an in-flight start and waits for its last callback.
 func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelFunc) (records, func(), error) {
 	m.mu.Lock()
 	r := records{m.store}
-	if r.db == nil || m.ctx.Err() != nil || s.RuntimeDir != m.runtime {
+	if r.db == nil || m.ctx.Err() != nil || ctx.Err() != nil || s.RuntimeDir != m.runtime {
 		m.mu.Unlock()
-		return r, nil, errStale
+		return r, nil, cmp.Or(ctx.Err(), errStale)
 	}
 	m.actions.Add(1)
+	turn, finish := m.enqueue(id, start)
 	m.mu.Unlock()
 	var held bool
 	defer func() {
 		if !held {
-			m.actions.Done()
+			finish()
 		}
 	}()
 	if id != "" {
+		select {
+		case <-turn:
+		case <-ctx.Done():
+			return r, nil, ctx.Err()
+		}
 		if err := r.db.DB.QueryRowContext(ctx, `SELECT create_device,create_key FROM boxes WHERE id=?`, id).Scan(&q.Device, &q.Key); err != nil {
 			return r, nil, err
 		}
 	}
-	type action struct {
-		done   chan struct{}
-		cancel context.CancelFunc
-	}
 	key := [2]string{q.Device, q.Key}
-	mine := action{make(chan struct{}), start}
+	mine := make(chan struct{})
 	for {
 		if m.ctx.Err() != nil {
 			return r, nil, errStale
@@ -163,8 +208,8 @@ func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id stri
 			held = true
 			release := func() {
 				m.lifecycle.Delete(key)
-				close(mine.done)
-				m.actions.Done()
+				close(mine)
+				finish()
 			}
 			var locked, current unix.Stat_t
 			if unix.Fstat(m.dir, &locked) != nil || unix.Lstat(m.runtime+"/noclip", &current) != nil || locked.Dev != current.Dev || locked.Ino != current.Ino {
@@ -173,12 +218,8 @@ func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id stri
 			}
 			return r, release, nil
 		}
-		old := prev.(action)
-		if id != "" && start == nil && old.cancel != nil {
-			old.cancel()
-		}
 		select {
-		case <-old.done:
+		case <-prev.(chan struct{}):
 		case <-ctx.Done():
 			return r, nil, ctx.Err()
 		case <-m.ctx.Done():
@@ -245,6 +286,170 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	return out, err
 }
 
+// SetRunning handles explicit requests. Admission stays closed for recovery.
+// A command can lose its reply. Only show establishes the unit's state.
+func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) error {
+	if !launch.ValidID(id) {
+		return errStale
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	defer context.AfterFunc(m.ctx, cancel)()
+	var start context.CancelFunc
+	if on {
+		start = cancel
+	}
+	r, done, err := m.acquire(ctx, s, CreateRequest{}, id, start)
+	if err != nil {
+		return err
+	}
+	defer done()
+	var frozen int64
+	for ctx.Err() == nil {
+		b, err := r.load(ctx, id)
+		if err != nil {
+			return err
+		}
+		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen ||
+			b.roots != (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}) {
+			return errStale
+		}
+		var unit string
+		if on || b.Launch == 0 {
+			if unit, err = s.Unit(ctx, id, "show"); err != nil {
+				return err
+			}
+			if unit != "" && (b.Launch == 0 || b.Phase == "stopping") {
+				return errors.New("box unit still active")
+			}
+			if !on {
+				return nil
+			}
+		}
+		if b.Launch == 0 || unit != "" {
+			want, err := r.settings(ctx, id, cmp.Or(b.Launch, b.Desired))
+			if err != nil {
+				return err
+			}
+			moved := !slices.Equal(want.Protect, s.Settings.Protect)
+			if want.State != s.Settings.State || unit != "" && moved {
+				return errors.New("box protection changed")
+			}
+			if unit == "" {
+				if want.Program != s.Settings.Program || moved {
+					want.Program, want.Protect = s.Settings.Program, s.Settings.Protect
+					err = r.configure(ctx, b, want)
+				} else if err = s.Republish(id, want); err == nil {
+					if err = r.starting(ctx, b); err == nil {
+						frozen = b.Desired
+						s.Unit(ctx, id, "start")
+					}
+				}
+				if err != nil && err != errStale {
+					return err
+				}
+				continue
+			}
+			frozen = b.Launch
+			exited, err := m.handshake(ctx, r, b, s, want, unit)
+			if err == errStale {
+				continue
+			}
+			if !exited {
+				return err
+			}
+		}
+		// A stop request or a confirmed exit. Never launch twice in one call.
+		err = m.finishUnit(ctx, r, b, s, !on)
+		if err == errStale {
+			continue
+		}
+		if err != nil || !on {
+			return err
+		}
+		if frozen != 0 {
+			return errors.New("box exited during start")
+		}
+	}
+	return ctx.Err()
+}
+
+// Bar router recreation before joining, even on a spontaneous exit.
+func (m *Manager) finishUnit(ctx context.Context, r records, b box, s Setup, stop bool) error {
+	if b.Phase != "stopping" {
+		if err := r.stopping(ctx, b); err != nil {
+			return err
+		}
+		b.Phase = "stopping"
+	}
+	m.drop(b.ID)
+	if stop {
+		s.Unit(ctx, b.ID, "stop")
+		if unit, err := s.Unit(ctx, b.ID, "show"); err != nil {
+			return err
+		} else if unit != "" {
+			return errors.New("box unit still active")
+		}
+	}
+	return r.ended(ctx, b, "unit exited", false)
+}
+
+func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want launch.Settings, unit string) (exited bool, err error) {
+	owner, err := m.router(ctx, b.ID)
+	var snap client.Snapshot
+	if err == nil {
+		snap, err = owner.watch(ctx, 0, 0)
+	}
+	current, showErr := s.Unit(ctx, b.ID, "show")
+	if showErr == nil && current == "" {
+		return true, nil
+	}
+	if b.Phase == "running" && (err != nil || showErr != nil) {
+		return false, errors.Join(err, showErr)
+	}
+	if err != nil {
+		m.drop(b.ID)
+		// Type=exec may return before Listen replaces a stale socket.
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
+			select {
+			case <-time.After(50 * time.Millisecond):
+				return false, errStale
+			case <-ctx.Done():
+			}
+		}
+		return false, err
+	}
+	got, readErr := launch.ReadSettings(b.ConfigHome, b.ID)
+	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || !m.pinned(owner) || b.Instance == "" && len(snap.Processes) > 0 {
+		err = errors.New("box launch changed or unexpected processes")
+	} else if b.Instance == "" {
+		err = r.running(ctx, b, owner.client.Instance(), wire.Version)
+	}
+	if err != nil && err != errStale {
+		m.detach(owner)
+	}
+	return false, err
+}
+
+func (m *Manager) drop(id string) {
+	m.mu.Lock()
+	r := m.routers[id]
+	m.mu.Unlock()
+	if r != nil {
+		m.detach(r)
+	}
+}
+
+func (m *Manager) pinned(r *router) bool {
+	fd, err := m.socket(r.local.id)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	var a, b unix.Stat_t
+	return unix.Fstat(fd, &a) == nil && unix.Fstat(r.socket, &b) == nil && a.Dev == b.Dev && a.Ino == b.Ino
+}
+
 func (m *Manager) socket(id string) (int, error) {
 	path := launch.SocketPath(m.runtime, id)
 	if len(path) >= len(unix.RawSockaddrUnix{}.Path) {
@@ -286,7 +491,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b.RuntimeDir != m.runtime || b.Launch == 0 {
+	if b.RuntimeDir != m.runtime || b.Launch == 0 || b.Phase != "starting" && b.Phase != "running" {
 		return nil, errStale
 	}
 	fd, err := m.socket(id)
