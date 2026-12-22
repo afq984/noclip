@@ -52,7 +52,7 @@ function pendingView(p: Pending, model: HubStore) {
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
       ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Held by noclip · goes in when the agent can take it" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
-      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
+      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${
       refused
@@ -73,7 +73,7 @@ function pendingView(p: Pending, model: HubStore) {
                     ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
                 : nothing
             }
-            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
+            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" data-once @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
             <button class="text-button" @click=${() => model.edit(p)}>
               Edit retained text
             </button>
@@ -774,6 +774,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                   type="button"
                   class="btn btn-quiet stop"
                   data-testid="stop"
+                  data-once
                   aria-label="Stop (sends Esc)"
                   title="Stop: sends Esc to the agent"
                   aria-disabled=${m.interruptPending}

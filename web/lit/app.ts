@@ -421,6 +421,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                     if (!key) return html`<span aria-hidden="true"></span>`;
                     const interrupt = key === "Escape" || key === "ctrl+c";
                     return html`<button
+                      data-once
                       ?disabled=${!m.online || m.askLocked || (interrupt ? m.interruptPending : a.ask?.state === "unknown")}
                       @click=${() => this.key(key, label)}
                     >
@@ -497,6 +498,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             type="submit"
             class="btn btn-primary send"
             data-testid="composer-send"
+            data-once
             ?disabled=${disabled}
             title=${`${sendLabel} (Ctrl+Enter)`}
             aria-describedby=${hint || chat || note ? "composer-hint" : nothing}

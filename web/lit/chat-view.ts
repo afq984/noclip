@@ -494,6 +494,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                 m.delivery.cancellable
                   ? html`${status === "held" ? `Sends when you are back online · expires ${time(m.createdAt + holdMillis)}` : chatDeliveryHint(this.model, this.model.agent, m.peer.label)}
                       <button
+                        data-once
                         @click=${() => void this.model.chat.cancel(m.msg)}
                       >
                         Cancel
@@ -501,6 +502,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                   : status === "refused"
                     ? html`${(m.delivery.reason ?? "Connection lost").replaceAll("_", " ")}
                         <button
+                          data-once
                           @click=${() => void this.model.chat.retryMessage(m)}
                         >
                           Retry
@@ -508,6 +510,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
                     : status === "expired"
                       ? html`${m.delivery.reason === "held_too_long" ? "Expired before the device reconnected." : "Not read within 24 hours."}
                           <button
+                            data-once
                             @click=${() => this.model.setDraft(m.body ?? "")}
                           >
                             Send again

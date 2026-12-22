@@ -114,7 +114,7 @@ Agent/event text is rendered via text bindings, never HTML insertion.
 | ask-toggle | 44 px Ask head row, aria-expanded; toggles expanded/collapsed |
 | ask-bar-status | Collapsed bar status: age, Sending…, Held, Changed, Not sent |
 | screen-keys | Screen footer toggle, aria-pressed; opens keypad in dock |
-| stop | Working and online only; inert 600 ms; sends Esc, pending Stopping… |
+| stop | Working and online only; inert 600 ms; not as the second half of a double tap on something else; sends Esc, pending Stopping… |
 | screen | Visible only in Screen; `data-hash`; styled runs, no persisted frames |
 | screen-run | One per run with text and style applied from the frame's table |
 
@@ -139,7 +139,8 @@ answer, and until the click the control stayed enabled and in place. Clicks with
 scripts) are not checked; Chromium's accessibility action sends a press and a click with `detail` 1. A press
 that begins within 500 ms and 32 px of the last one on another control or field is not counted; positions
 are taken less the visual viewport's offset, so a pan under a held finger voids the press as a scroll does. `lit/press-guard.ts` holds the rule for the
-approval card and the transcript's question card. Answer options and Send lock while sending or held. Stale Ask answers refuse
+approval card and the transcript's question card, and applies the double tap part alone to buttons marked
+`data-once`: what can't be undone. Answer options and Send lock while sending or held. Stale Ask answers refuse
 without applying a second answer; preserve unrelated drafts. Transcript sends
 local-echo, queue on the hub while working, and retain refused/held text.
 

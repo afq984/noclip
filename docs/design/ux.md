@@ -762,8 +762,10 @@ ordinary press does. A press that begins within 500 ms and 32 px of the last one
 the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
 under the finger. A tap on bare page does not start such a pair unless it takes the focus from a text
 field; a swipe or a turn of the wheel between two presses leaves them no pair. A change of viewport alone
-refuses nothing. The same pointer rule holds for an agent's question card in the
-transcript. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+refuses nothing. The same pointer rule holds for an agent's question card in the transcript. The double tap
+rule alone also holds for what can't be undone outside the cards (Stop, the composer's Send, Cancel, Retry,
+Send anyway, the key pad), so a deliberate press there counts the first time. A composing key's events are
+the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed

@@ -151,12 +151,23 @@ function click(event: MouseEvent) {
 /** A wheel scrolls between two clicks as a swipe does between two taps: they are no pair. */
 const scrolled = () => (last = undefined);
 
+/** `data-once` marks, outside the cards, what can't be undone: Stop, Send, Cancel. The double tap
+ * rule alone holds there, so that a deliberate press counts the first time, also on a button that
+ * moves as the transcript grows. */
+function once(event: MouseEvent) {
+  if (!event.detail || !second) return;
+  if (!(event.target as Element).closest?.("[data-once]")) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", start, true);
   window.addEventListener("pointerup", end, true);
   window.addEventListener("pointercancel", end, true);
   window.addEventListener("mousedown", field, true);
   window.addEventListener("wheel", scrolled, { capture: true, passive: true });
+  window.addEventListener("click", once, true);
 }
 
 /** Guards the clicks on `host`'s controls, or on those inside `within`. `answer` says what a press
