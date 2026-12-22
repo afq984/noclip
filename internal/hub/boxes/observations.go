@@ -115,9 +115,6 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 				return errStale
 			}
 			limits[fault.Stream] = fault.Start
-			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
-				return err
-			}
 		}
 		if !safe {
 			limits["stdout"], limits["stderr"] = -1, -1
@@ -125,11 +122,23 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		if err := recordPrefix(ctx, c, k, "stdout", old.Stdout, to.Stdout, limits["stdout"], out.Events, replay, batch); err != nil {
 			return err
 		}
-		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, limits["stderr"], stderr.Events, replay, nil); err != nil || replay || !progress {
+		if err := recordPrefix(ctx, c, k, "stderr", old.Stderr, to.Stderr, limits["stderr"], stderr.Events, replay, nil); err != nil || replay {
 			return err
 		}
-		if err := checkStartup(ctx, c, k); err != nil {
-			return err
+		// A matched Initialize reply in the safe prefix precedes any
+		// suspension from this read, even when both arrive together.
+		if progress {
+			if err := checkStartup(ctx, c, k); err != nil {
+				return err
+			}
+		}
+		for _, fault := range faults {
+			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
+				return err
+			}
+		}
+		if !progress {
+			return nil
 		}
 		return changeOne(ctx, c, `UPDATE box_processes SET stdout_consumed=?,stderr_consumed=?,adapter_version=nullif(?,0),adapter_state=?
 			WHERE box=? AND instance=? AND process=? AND stdout_consumed=? AND stderr_consumed=?`,

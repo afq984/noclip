@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -226,6 +227,56 @@ func TestOutputReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOutputStartupBeforeFault(t *testing.T) {
+	p := newOutputPeer(t)
+	ctx := t.Context()
+	origin, err := scanStart(p.db.DB.QueryRow(selectStart+" WHERE job=?", p.k.Job))
+	check(t, err)
+	reply := controlFrame(firstLine, "success")
+	data := reply + "a hook printed this\n"
+	for split := 0; split <= len(data); split++ {
+		t.Logf("split at byte %d", split)
+		w := p.initialize(t, p.k)
+		check(t, p.settleInput(ctx, w, client.Written))
+		x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Session: firstLine}}
+		for _, part := range []string{data[:split], data[split:]} {
+			x.in.Stdout = append(x.in.Stdout, part...)
+			check(t, x.consume(ctx, p.r.local, nil))
+		}
+		p.restart(t)
+		p.decisions(t, p.k, fmt.Sprintf("applied%d,refused0", w.HubID))
+		p.faultAt(t, int64(len(reply)), int64(len(data)), "malformed")
+		p.status(t, p.k, "ready/open")
+
+		// Supply the release target only if this job reached readiness.
+		// Use the resumed job for the next split.
+		p.exit(t, origin, p.k.Process)
+		p.exec(t, `UPDATE box_drivers SET resume_job=job WHERE job=? AND EXISTS
+			(SELECT 1 FROM box_processes WHERE box=? AND instance=? AND process=? AND startup='ready')`,
+			p.k.Job, p.k.Box, p.k.Instance, p.k.Process)
+		origin = p.fixture.save(t, p.b, resumeIntent(origin, origin.Job, ""), p.k.ID+1)
+		p.k = child{origin.startKey, p.k.Process + 1}
+		check(t, p.settleStart(ctx, p.k.startKey, "started", p.k.Process))
+		p.wantDriver(t, origin, "live", firstLine, p.k.Process)
+	}
+}
+
+func TestOutputStartupWithSessionMove(t *testing.T) {
+	p := newOutputPeer(t)
+	ctx := t.Context()
+	check(t, p.settleInput(ctx, p.initialize(t, p.k), client.Written))
+	reply := controlFrame(firstLine, "success")
+	data := reply + sessionFrame(secondLine)
+	p.feed(t, data)
+	p.restart(t)
+	p.status(t, p.k, "ready/open")
+	p.faultAt(t, int64(len(reply)), int64(len(data)), "session_change")
+	p.decisions(t, p.k, "applied1,refused0,refused0,refused0")
+	p.driverTurn(t, "")
+	_, _, err := p.saveLine(ctx, p.k, message("late"), blocks(), func() (inputLine, error) { return encoded(firstLine) })
+	refused(t, "write after session move", err)
 }
 
 func TestOutputRepeatedInitialize(t *testing.T) {
