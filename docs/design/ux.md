@@ -758,7 +758,7 @@ or the card, the control disabled or moved, or a pointer cancel voids the press,
 back before the release; so does a card that arrives under a resting finger. A click from the keyboard or
 a script has no press and is not checked. An assistive technology's activation may arrive with one
 (Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
-ordinary press does. A press that begins within 500 ms and 32 px of the last one, on something else, is
+ordinary press does. A press that begins within 500 ms and 32 px (with a mouse, 8 px) of the last one, on something else, is
 the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
 under the finger. After a press on a text field or the bare page the wait is 1 s, so that a triple tap
 does nothing either. A press that is not counted starts no new wait, so a button pressed again and

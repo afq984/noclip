@@ -90,8 +90,9 @@ for (const touch of [true, false])
         await expect.poll(sent).toBe(1);
       });
 
-      // What the rule costs: two neighbours pressed at their shared edge, in quick succession.
-      test("at the shared edge of two rows the second press waits half a second", async ({
+      // What the rule costs a finger: two neighbours pressed at their shared edge, in quick
+      // succession. A mouse hardly drifts, and these points are further apart than it needs.
+      test(`at the shared edge of two rows the second ${touch ? "tap waits half a second" : "click counts at once"}`, async ({
         newPage,
       }) => {
         const { page, row, tap, chosen } = await open(newPage, path, touch);
@@ -100,10 +101,12 @@ for (const touch of [true, false])
         const x = a.x + 40;
         await tap({ x, y: a.y + a.height - 4 });
         await tap({ x, y: b.y + 4 });
-        await page.waitForTimeout(100);
-        expect(await chosen(1)).toBe(false);
-        await page.waitForTimeout(500);
-        await tap({ x, y: b.y + 4 });
+        if (touch) {
+          await page.waitForTimeout(100);
+          expect(await chosen(1)).toBe(false);
+          await page.waitForTimeout(500);
+          await tap({ x, y: b.y + 4 });
+        }
         await expect.poll(() => chosen(1)).toBe(true);
       });
     });
@@ -125,6 +128,44 @@ for (const touch of [true, false])
     await expect.poll(() => chosen(4)).toBe(true);
   });
 
+// A click on the bare card with a field focused starts a wait of a second.
+for (const [name, path] of cards.slice(1))
+  test(`a mouse click just over Send with the ${name}'s field focused, then Send, sends`, async ({
+    newPage,
+  }) => {
+    const { card, send, tap, sent } = await open(newPage, path, false);
+    const field = card.getByTestId(
+      path.includes("chat") ? "chat-text" : "ask-text",
+    );
+    await field.fill("Neither");
+    const b = await box(send);
+    const x = b.x + b.width / 2;
+    await expect(field).toBeFocused();
+    await tap({ x, y: b.y - 4 });
+    await tap({ x, y: b.y + 8 });
+    await expect.poll(sent).toBe(1);
+  });
+
+// The rows are 34 px apart, and a hand doesn't click each in the same place.
+test("three boxes ticked quickly with a mouse are all checked", async ({
+  newPage,
+}) => {
+  const { row, tap, chosen } = await open(
+    newPage,
+    "/a/devbox/question?mock=1&scenario=exact-question",
+    false,
+  );
+  for (const [at, down] of [
+    [3, 44],
+    [4, 8],
+    [5, 3],
+  ] as const) {
+    const b = await box(row(at));
+    await tap({ x: b.x + 40, y: b.y + down });
+  }
+  for (const at of [3, 4, 5]) await expect.poll(() => chosen(at)).toBe(true);
+});
+
 test("a turn of the wheel between two clicks makes them no pair", async ({
   newPage,
 }) => {
@@ -132,8 +173,9 @@ test("a turn of the wheel between two clicks makes them no pair", async ({
   const a = await box(row(0));
   const b = await box(row(1));
   const x = a.x + 40;
-  await tap({ x, y: a.y + a.height - 4 });
+  // Near enough to be a pair without the wheel, also for a mouse.
+  await tap({ x, y: a.y + a.height - 1 });
   await page.mouse.wheel(0, 1);
-  await tap({ x, y: b.y + 4 });
+  await tap({ x, y: b.y + 1 });
   await expect.poll(() => chosen(1)).toBe(true);
 });

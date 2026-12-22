@@ -25,6 +25,13 @@ async function tapAt(page: Page, ms: number, point: Point) {
   }, ms);
   await page.touchscreen.tap(point.x, point.y);
 }
+/** The same with the mouse. */
+async function clickAt(page: Page, ms: number, point: Point) {
+  await page.evaluate((ms) => {
+    (window as unknown as { at?: number }).at = 1e7 + ms;
+  }, ms);
+  await page.mouse.click(point.x, point.y);
+}
 const middle = async (page: Page, id: string): Promise<Point> => {
   const box = (await page.getByTestId(id).boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -181,3 +188,71 @@ for (const [kind, path] of [
     await page.waitForTimeout(150);
     await expect(cancel).toHaveCount(before + 1);
   });
+
+for (const target of ["stop", "composer-send"])
+  test(`a click just beside ${target}, then on it, counts with a mouse`, async ({
+    newPage,
+  }) => {
+    const page = await working(newPage);
+    await page.getByTestId("composer-input").fill("a draft");
+    const box = (await page.getByTestId(target).boundingBox())!;
+    const x = box.x + box.width / 2;
+    await clickAt(page, 0, { x, y: box.y - 4 });
+    expect(await sends(page)).toEqual([]);
+    await clickAt(page, 300, { x, y: box.y + 8 });
+    await expect.poll(async () => (await sends(page)).length).toBe(1);
+  });
+
+for (const target of ["stop", "composer-send"])
+  test(`a double click with a mouse on ${target} counts once`, async ({
+    newPage,
+  }) => {
+    const page = await working(newPage);
+    await page.getByTestId("composer-input").fill("a draft");
+    const at = await middle(page, target);
+    await page.mouse.dblclick(at.x, at.y);
+    await page.waitForTimeout(200);
+    expect((await sends(page)).length).toBe(1);
+  });
+
+// A hand moves a mouse by a few pixels between the clicks of a double click.
+test("a double click on Dismiss does not reach Stop as it moves under the mouse", async ({
+  newPage,
+}) => {
+  const page = await open(newPage, "/a/devbox/worker?mock=1");
+  await page.evaluate(() =>
+    window.__mockHub!.setStatus("devbox", "worker", "working"),
+  );
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // Stop takes no press for the first 600 ms of work.
+  await page.waitForTimeout(650);
+  await page.evaluate(() => window.__mockHub!.inputFailure("input_busy"));
+  await page.getByTestId("stop").click();
+  const notice = page.getByTestId("input-refusal");
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.inputFailure());
+  const before = (await sends(page)).length;
+  const dismiss = (await notice
+    .getByRole("button", { name: "Dismiss" })
+    .boundingBox())!;
+  const at = {
+    x: dismiss.x + dismiss.width / 2,
+    y: dismiss.y + dismiss.height / 2,
+  };
+  await clickAt(page, 0, at);
+  await expect(notice).toHaveCount(0);
+  const second = { x: at.x + 3, y: at.y + 3 };
+  expect(
+    await page.evaluate(
+      (at) =>
+        document
+          .elementFromPoint(at.x, at.y)
+          ?.closest("[data-once]")
+          ?.getAttribute("data-testid"),
+      second,
+    ),
+  ).toBe("stop");
+  await clickAt(page, 200, second);
+  await page.waitForTimeout(100);
+  expect((await sends(page)).length).toBe(before);
+});

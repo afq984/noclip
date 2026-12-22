@@ -78,6 +78,17 @@ for (const [name, path] of cards)
           return now.cue === now.hidden;
         }, "after a choice")
         .toBe(true);
+      // The last option ends the body: only the card's padding may be left to scroll.
+      await card
+        .getByTestId("ask-option")
+        .last()
+        .evaluate((el: HTMLElement) => el.click());
+      await expect
+        .poll(async () => {
+          const now = await read(card);
+          return now.cue === now.hidden;
+        }, "after choosing the last option")
+        .toBe(true);
     });
 
 test("an approval on a phone on its side says there is more before and after choosing", async ({

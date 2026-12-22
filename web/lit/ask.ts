@@ -334,7 +334,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
         card.scrollTop > 1 &&
         !(row && row.top < top + band && row.bottom > top),
     );
-    const below = more > 1 && card.scrollTop < more - 1;
+    // The last 12 px are no more than the card's padding.
+    const below = more > 1 && card.scrollTop < more - 12;
     card.dataset.more = String(below);
     card.dataset.fadeBottom = String(
       below && !(row && row.bottom > bottom - band && row.top < bottom),

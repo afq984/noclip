@@ -13,7 +13,8 @@ const fields = "textarea, input:not([type=radio], [type=checkbox]), .composer";
  * or a card that grew, has moved something under the finger. Android counts a double tap up to
  * 300 ms from lift to touch, which this covers for a finger that stayed down 200 ms. After a press
  * on a text field or the bare page the wait is twice as long, so that the third tap of a triple
- * tap is still inside it. */
+ * tap is still inside it. A finger drifts between two taps and a mouse hardly does, so "near" is
+ * much nearer for a mouse. */
 const soon = 500;
 const near = 32;
 
@@ -81,7 +82,8 @@ function start(event: PointerEvent) {
   second =
     !!last &&
     at - last.at < (last.on ? soon : 2 * soon) &&
-    Math.hypot(x - last.x, y - last.y) < near &&
+    Math.hypot(x - last.x, y - last.y) <
+      (event.pointerType === "mouse" ? 8 : near) &&
     last.on !== on;
   // A refused press changes nothing: the wait counts from the last one taken, so a button pressed
   // again and again gets through. A tap on bare page moves nothing, unless it takes the focus from
