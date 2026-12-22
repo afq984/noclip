@@ -309,6 +309,11 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		if agent == "" {
 			return nil
 		}
+		if process == 0 {
+			if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+				return err
+			}
+		}
 		return changeOne(ctx, c, `UPDATE box_drivers SET disposition=?
 			WHERE box=? AND agent=? AND job=? AND harness=? AND disposition='starting'`,
 			disposition, k.Box, agent, k.Job, harness)

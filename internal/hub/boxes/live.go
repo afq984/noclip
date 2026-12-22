@@ -162,7 +162,29 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.m.agents.Changed(a.AgentRun)
 		}
 	}
+	if err == nil {
+		err = x.deliver(ctx) // once for each agent, and only now that its closed input is known
+	}
 	return busy, err
+}
+
+// deliver sends each agent its oldest held message, once it can take one. What
+// the pass read may have made room, so it's judged after each. A message that
+// can't go yet, or whose turn is taken, stays held for the next pass.
+func (x *liveLoop) deliver(ctx context.Context) error {
+	db := records{x.local.db}
+	if err := db.dropHolds(ctx, x.local.id); err != nil {
+		return err
+	}
+	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
+	for _, w := range heads {
+		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			if w, err := x.dispatchPrompt(ctx, w, claude.Eligible); err == nil && w.Outcome != "" && ctx.Err() == nil {
+				x.m.Wake(x.local.id) // for the next one
+			}
+		})
+	}
+	return err
 }
 
 // tend does what a pass showed of one agent.

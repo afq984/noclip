@@ -145,7 +145,8 @@ func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibili
 func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligible eligibility) (bool, error) {
 	var head uint64
 	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held
-		WHERE box=? AND job=? AND state='held'`, w.Box, w.Job).Scan(&head)
+		WHERE box=?1 AND job=?2 AND state='held' AND NOT EXISTS
+		(SELECT 1 FROM devices WHERE id=?3 AND revoked_at IS NOT NULL)`, w.Box, w.Job, w.Source).Scan(&head)
 	if err != nil || head != w.HubID {
 		return false, err
 	}

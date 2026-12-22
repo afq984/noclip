@@ -110,6 +110,9 @@ saves what it wrote, and then does what the pass showed:
 - An agent whose input stopped, or whose close is still owed, gets its input closed.
 - An agent that never had an Initialize gets one. That runs beside the loop, so an agent that
   doesn't read holds up nobody.
+- An agent's oldest held message goes in, beside the loop, once `claude.Eligible` says that
+  Claude Code can take it. Saving a message wakes the loop. Held messages whose run ended or
+  is suspended, or whose device was unpaired, are discarded with that reason.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
 

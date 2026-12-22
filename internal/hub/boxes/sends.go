@@ -139,7 +139,85 @@ const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_requ
 	WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND i.outcome='pending' AND r.kind='message'
 	AND i.request_key GLOB 'send/*')`
 
-// send admits a box.send. Nothing is dispatched here.
+// sendChanged gives an app's message a new version in the transaction that
+// changed its state, so that the app reads it again. Only a discarded one has a
+// reason. Other requests have no such record.
+func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error {
+	if !strings.HasPrefix(w.Key, "send/") {
+		return nil
+	}
+	version, err := store.Version(ctx, c)
+	if err != nil {
+		return err
+	}
+	return changeOne(ctx, c, `UPDATE box_sends SET reason=nullif(?1,''),at=?2,version=?3 WHERE box=?4 AND hub_id=?5
+		AND (?1<>'')=EXISTS (SELECT 1 FROM box_requests WHERE box=?4 AND hub_id=?5 AND state='discarded')`,
+		reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
+}
+
+// endSends gives the app's messages to runs that are gone their last state, in
+// the transaction that ends the runs: all of an instance, or the one of a job
+// whose start failed. One still held is discarded, and reads not_written if its
+// run never had a process. Of one being written nobody can tell whether it
+// arrived. The caller saves that.
+func endSends(ctx context.Context, c *sql.Conn, id, instance, job string) error {
+	rows, err := c.QueryContext(ctx, `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN ''
+			WHEN s.process IS NULL THEN 'not_written' ELSE 'agent_gone' END
+		FROM box_requests r JOIN box_starts s USING(box,job) LEFT JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=? AND s.instance=? AND ? IN ('',s.job) AND r.request_key GLOB 'send/*'
+		AND (r.state='held' OR i.outcome='pending') ORDER BY r.hub_id`, id, instance, job)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type ending struct {
+		input
+		reason string
+	}
+	var all []ending
+	for rows.Next() {
+		var w ending
+		w.Box = id
+		if err := rows.Scan(&w.Key, &w.HubID, &w.reason); err != nil {
+			return err
+		}
+		all = append(all, w)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, w := range all {
+		if w.reason != "" {
+			if err := changeOne(ctx, c, "UPDATE box_requests SET state='discarded',body=NULL WHERE box=? AND hub_id=?", id, w.HubID); err != nil {
+				return err
+			}
+		}
+		if err := sendChanged(ctx, c, w.input, w.reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropHolds discards the messages that no agent will take any more: its run
+// has ended or is suspended, or the device that sent it was unpaired.
+func (r records) dropHolds(ctx context.Context, box string) error {
+	old, err := r.oldHolds(ctx, box)
+	for _, w := range old {
+		var reason string
+		if err := r.db.DB.QueryRowContext(ctx, `SELECT CASE WHEN `+revokedHold+` THEN 'device_revoked'
+			WHEN `+holdRuns+` THEN 'agent_suspended' ELSE 'agent_gone' END
+			FROM box_requests r JOIN box_starts s USING(box,job) WHERE r.box=? AND r.hub_id=?`, w.Box, w.HubID).Scan(&reason); err != nil {
+			return err
+		}
+		if err := r.discardHeld(ctx, w, reason); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
+// send admits a box.send, and wakes the live loop, which sends it.
 func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
 	m.mu.Lock()
 	db, r := m.store, m.routers[s.Box]
@@ -156,6 +234,7 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 			ctx, open = call, true
 		}
 	}
+	defer m.Wake(s.Box)
 	return records{db}.admit(ctx, s, open, limits)
 }
 

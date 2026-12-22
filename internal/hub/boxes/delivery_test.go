@@ -1,0 +1,342 @@
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/store"
+)
+
+const deliveryCut = "NOCLIP_TEST_DELIVERY"
+
+// takes is a Claude Code that writes down each line it's sent, says that it's
+// queued and started, and works on it for a moment.
+func takes(box, name string) string {
+	return `sid=` + claude.LineID(box, "session", name) + `
+	life() { printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"%s"}\n' "$id" "$1" "$sid"; }
+	while read -r line; do
+		printf '%s\n' "$line" >>"$dir/in"
+		id=${line##*\"uuid\":\"}; id=${id%%\"*}
+		life queued; life started
+		printf '{"type":"system","subtype":"init","session_id":"%s","capabilities":["msg_lifecycle_v1"]}\n' "$sid"
+		say 1; sleep .01; say 2
+		echo '{"type":"result","subtype":"success","is_error":false}'
+	done`
+}
+
+// took lists the messages an agent was sent, in order.
+func took(t *testing.T, dir string) (lines []string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in"))
+	check(t, err)
+	for line := range strings.Lines(string(data)) {
+		if _, id, ok := strings.Cut(line, `"uuid":"`); ok {
+			lines = append(lines, id[:36])
+		}
+	}
+	return lines
+}
+
+// message sends an agent one from the app.
+func (f *fleet) message(t *testing.T, device, box, agent, text string) uint64 {
+	t.Helper()
+	var run string
+	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=?", box, agent).Scan(&run))
+	out, err := f.m.send(t.Context(), boxSend{Device: device, RID: randomRID(), Box: box, Agent: agent, Kind: "text", Run: run, Text: text},
+		sendLimits{Text: 1 << 20, PerAgent: 8})
+	check(t, err)
+	if out.HubID == 0 {
+		t.Fatal("refused:", out.Reason)
+	}
+	return out.HubID
+}
+
+func randomRID() string {
+	var b [32]byte
+	for i := range b {
+		b[i] = byte(rand.Int())
+	}
+	return "b" + hex.EncodeToString(b[:])
+}
+
+// says is what the records say of a message.
+func (f *fleet) says(t *testing.T, box string, id uint64) (got string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow(`SELECT r.state||' '||coalesce(i.outcome,'-')||' '||coalesce(m.reason,'-') FROM box_requests r
+		JOIN box_sends m USING(box,hub_id) LEFT JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=? AND r.hub_id=?`, box, id).Scan(&got))
+	return got
+}
+
+// The steps of delivery that a killed hub can leave behind.
+var deliverySteps = map[string]string{
+	"held":     "SELECT count(*) FROM box_requests WHERE state='held'",
+	"writing":  "SELECT count(*) FROM box_inputs WHERE outcome='pending' AND request_key GLOB 'send/*'",
+	"written":  "SELECT count(*) FROM box_inputs WHERE outcome='written' AND request_key GLOB 'send/*'",
+	"receipts": "SELECT count(*) FROM box_events WHERE kind='receipt'",
+}
+
+// deliveryWorker is a hub that sends messages, and kills itself as soon as a
+// step is reached once more.
+func deliveryWorker(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(os.Getenv(superviseCut+"_DIR"), "hub.db")+"?mode=ro&_pragma=busy_timeout(5000)")
+	check(t, err)
+	var steps []string
+	for step := range deliverySteps {
+		steps = append(steps, step, "writing") // the shortest one
+	}
+	step := deliverySteps[steps[rand.IntN(len(steps))]]
+	var die sync.Once
+	superviseWorker(t, func(m *Manager, id string, _ Setup) {
+		go die.Do(func() {
+			time.Sleep(rand.N(300 * time.Millisecond))
+			for was, n := 1<<30, 0; ; was = n {
+				if db.QueryRow(step).Scan(&n) == nil && n > was {
+					time.Sleep(rand.N(200 * time.Microsecond))
+					syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				}
+			}
+		})
+		s := boxSend{Device: "device", RID: randomRID(), Box: id, Kind: "text", Text: "hello"}
+		if db.QueryRow("SELECT agent,job FROM box_drivers WHERE box=? ORDER BY random() LIMIT 1", id).Scan(&s.Agent, &s.Run) == nil {
+			m.send(context.Background(), s, limits)
+		}
+	})
+}
+
+// Kill the hub at every step of delivery. The boxes and their agents live on, so
+// each saved message arrives, once and in order.
+func TestDeliveryKilledHub(t *testing.T) {
+	if os.Getenv(superviseCut) != "" {
+		deliveryWorker(t)
+		return
+	}
+	f := liveFleet(t, 3)
+	f.paired(t, "device")
+	dirs := make(map[string]string)
+	for _, id := range f.ids {
+		for _, name := range []string{"a", "b"} {
+			dirs[id+" "+name] = f.agent(t, id, name, takes(id, name))
+		}
+	}
+	for _, id := range f.ids {
+		until(t, "the agents", func() bool {
+			return f.run(t, id, "a") == "ready open - kept live" && f.run(t, id, "b") == "ready open - kept live"
+		})
+	}
+	type look struct {
+		version int64
+		says    string
+	}
+	seen, cuts, steps := map[string]look{}, map[string]map[int64]bool{}, map[string]int{}
+	f.killed(t, func(hubs int) time.Duration {
+		time.Sleep(30 * time.Millisecond) // for the agents to read what they have
+		rows, err := f.db.DB.Query(`SELECT m.rid,m.version,r.state||' '||coalesce(i.outcome,'')||' '||coalesce(m.reason,''),
+			coalesce(i.input_id,0),r.line_id,r.box||' '||m.agent
+			FROM box_sends m JOIN box_requests r USING(box,hub_id) LEFT JOIN box_inputs i USING(box,source,request_key)`)
+		check(t, err)
+		defer rows.Close()
+		versions, here := map[int64]bool{}, map[string]bool{}
+		for rows.Next() {
+			var rid, line, agent string
+			var now look
+			var input int64
+			check(t, rows.Scan(&rid, &now.version, &now.says, &input, &line, &agent))
+			if was := seen[rid]; versions[now.version] || now.version < was.version || now.version == was.version && now != was {
+				t.Errorf("%s says %+v, and said %+v", rid, now, was)
+			}
+			seen[rid], versions[now.version] = now, true
+			step := now.says
+			if strings.HasPrefix(step, "dispatched pending") {
+				step = "saved and written"
+				if !strings.Contains(strings.Join(took(t, dirs[agent]), " "), line) {
+					step = "saved, not written"
+					if cuts[rid] == nil {
+						cuts[rid] = map[int64]bool{}
+					}
+					cuts[rid][input] = true
+				}
+			}
+			here[step] = true
+		}
+		check(t, rows.Err())
+		for step := range here {
+			steps[step]++
+		}
+		if hubs == 200 || hubs >= 40 && steps["saved, not written"] > 2 && steps["saved and written"] > 2 {
+			return 0
+		}
+		return 1500 * time.Millisecond // most kill themselves before
+	})
+	f.hub(t)
+	until(t, "every message to go", func() bool {
+		var n int
+		check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_requests LEFT JOIN box_inputs USING(box,source,request_key)
+			WHERE state='held' OR outcome='pending'`).Scan(&n))
+		return n == 0
+	})
+	all := 0
+	for agent, dir := range dirs {
+		box, name, _ := strings.Cut(agent, " ")
+		var want []string
+		rows, err := f.db.DB.Query(`SELECT m.rid,r.line_id,r.state||' '||coalesce(i.outcome,'')||' '||coalesce(m.reason,'')
+			FROM box_sends m JOIN box_requests r USING(box,hub_id) LEFT JOIN box_inputs i USING(box,source,request_key)
+			WHERE m.box=? AND m.agent=? ORDER BY m.hub_id`, box, name)
+		check(t, err)
+		for rows.Next() {
+			var rid, line, says string
+			check(t, rows.Scan(&rid, &line, &says))
+			switch {
+			case says == "dispatched written ":
+				want = append(want, line)
+			case says != "dispatched notWritten " || len(cuts[rid]) == 0:
+				t.Errorf("%s reads %q, cut %d times", rid, says, len(cuts[rid]))
+			}
+		}
+		check(t, rows.Err())
+		until(t, "the last message", func() bool { return len(took(t, dir)) >= len(want) })
+		if got := took(t, dir); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s was sent %d messages, want %d:\n%q\n%q", agent, len(got), len(want), got, want)
+		}
+		all += len(want)
+	}
+	t.Logf("%d messages, killed after %v", all, steps)
+	for _, step := range []string{"held  ", "saved, not written", "saved and written", "dispatched written "} {
+		if steps[step] == 0 {
+			t.Errorf("never killed after %q", step)
+		}
+	}
+	if all < 30 {
+		t.Errorf("only %d messages", all)
+	}
+}
+
+// A run that ends while a message is being written leaves nobody waiting: that
+// one may have arrived in part, and those behind it never went.
+func TestDeliveryRunEnds(t *testing.T) {
+	for _, end := range []string{"stop", "box"} {
+		t.Run(end, func(t *testing.T) {
+			f := liveFleet(t, 1)
+			f.paired(t, "device")
+			id := f.ids[0]
+			dir := f.agent(t, id, "a", "wait quit")
+			until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+			open := f.message(t, "device", id, "a", strings.Repeat("x", 100<<10)) // more than a pipe holds
+			until(t, "the write", func() bool { return f.says(t, id, open) == "dispatched pending -" })
+			held := f.message(t, "device", id, "a", "behind")
+			time.Sleep(200 * time.Millisecond)
+			if got := f.says(t, id, held); got != "held - -" {
+				t.Fatal("the next one reads", got)
+			}
+			if end == "box" {
+				check(t, f.m.SetRunning(t.Context(), id, f.s, false))
+			} else {
+				d, err := f.loadDriver(t.Context(), id, "a")
+				check(t, err)
+				_, err = f.opened(t, id).stopInput(t.Context(), child{d.startKey, d.Process}, endRequest("stop"))
+				check(t, err)
+			}
+			until(t, "the messages to end", func() bool {
+				return f.says(t, id, open) == "dispatched unknown -" && f.says(t, id, held) == "discarded - agent_gone"
+			})
+			if got := took(t, dir); len(got) != 0 {
+				t.Error("was sent", got)
+			}
+		})
+	}
+}
+
+// A message that waits for a new run ends with it when the run never starts,
+// also when nobody can tell. None is dropped while the start is pending.
+func TestDeliveryStartFails(t *testing.T) {
+	for _, end := range []string{"notStarted", "unknown", "box"} {
+		f, ctx := newFixture(t), t.Context()
+		f.paired(t, "device")
+		b := f.live(t, "i")
+		i := startIntent{Source: "device", Key: "start", Kind: "agent", Agent: "one", Harness: "claude", Operation: "create"}
+		s := f.plan(t, b, i, 1)
+		s.Session, s.Starter, s.SnapshotPolicy, s.StockVersion = firstLine, "owner", "default", 1
+		s.Resolved = startChoices{Folder: "/work", Mode: "mode", Model: "default"}
+		check(t, f.saveStart(ctx, s, s.Pending))
+		check(t, f.db.Tx(ctx, func(c *sql.Conn) error {
+			w := input{child: child{startKey: s.startKey}, request: request{Source: "device", Key: "send/" + rid, Kind: "message"},
+				inputLine: inputLine{LineID: firstLine, LineVersion: "v", Body: []byte("{}\n")}, LineBytes: 3, State: "held", digest: promptDigest(nil)}
+			if err := insertRequest(ctx, c, &w); err != nil {
+				return err
+			}
+			version, err := store.Version(ctx, c)
+			if err != nil {
+				return err
+			}
+			_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,accepted_at,at,version)
+				VALUES('device',?,?,?,'one','message',?,1,1,?)`, rid, w.digest, b.ID, w.HubID, version)
+			return err
+		}))
+		reads := func(want string) {
+			t.Helper()
+			var got string
+			check(t, f.db.DB.QueryRow(`SELECT state||' '||coalesce(reason,'-')||' '||(body IS NOT NULL)||' '||(version>1)
+				FROM box_sends JOIN box_requests USING(box,hub_id)`).Scan(&got))
+			if got != want {
+				t.Fatalf("%s reads %q, want %q", end, got, want)
+			}
+		}
+		check(t, f.dropHolds(ctx, b.ID))
+		reads("held - 1 0")
+		if end == "box" {
+			check(t, f.ended(ctx, b, "exited", false))
+		} else {
+			check(t, f.settleStart(ctx, s.startKey, end, 0))
+		}
+		reads("discarded not_written 0 1")
+	}
+}
+
+// A message waits until the agent has said it has the one before. One from a
+// device that was unpaired never goes, nor does one to an agent that noclip
+// can't follow any more.
+func TestDeliveryDrops(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.paired(t, "device")
+	f.paired(t, "gone")
+	a := f.agent(t, id, "a", "wait go; "+takes(id, "a"))
+	b := f.agent(t, id, "b", "wait go; echo nonsense; wait quit")
+	until(t, "the agents", func() bool {
+		return f.run(t, id, "a") == "ready open - kept live" && f.run(t, id, "b") == "ready open - kept live"
+	})
+	first, second := f.message(t, "device", id, "a", "1"), f.message(t, "device", id, "a", "2")
+	third, fourth := f.message(t, "gone", id, "a", "3"), f.message(t, "device", id, "a", "4")
+	d, err := f.loadDriver(t.Context(), id, "a")
+	check(t, err)
+	_, err = f.opened(t, id).holdPrompt(t.Context(), child{d.startKey, d.Process}, request{Source: "agent:b", Key: "1", Kind: "message"}, blocks())
+	check(t, err) // no device sent this one
+	other, lost := f.message(t, "device", id, "b", "1"), f.message(t, "device", id, "b", "2")
+	f.exec(t, "UPDATE devices SET revoked_at=1 WHERE id='gone'")
+	reads := func(id uint64, want string) {
+		t.Helper()
+		until(t, want, func() bool { return f.says(t, f.ids[0], id) == want })
+	}
+	reads(first, "dispatched written -")
+	reads(other, "dispatched written -")
+	reads(third, "discarded - device_revoked")
+	reads(second, "held - -")
+	reads(lost, "held - -")
+	check(t, os.WriteFile(filepath.Join(a, "go"), nil, 0600))
+	check(t, os.WriteFile(filepath.Join(b, "go"), nil, 0600))
+	reads(second, "dispatched written -")
+	reads(fourth, "dispatched written -")
+	reads(lost, "discarded - agent_suspended")
+	until(t, "four messages", func() bool { return len(took(t, a)) == 4 })
+}

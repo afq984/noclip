@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -146,7 +147,13 @@ func TestLiveEnds(t *testing.T) {
 	ch := attempt(func() error { return p.m.live(p.r, prev, nil) })
 	listed(t, startPeer(t, p.l, p.b.Instance), proc)
 	_, line := initBytes(t, p.k)
-	inputFrame(t, startPeer(t, p.l, p.b.Instance), "write", p.k, 1, line) // it gets no answer
+	var q wire.Request
+	for q.Op != "write" { // the wait for news can come first
+		check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q)) // it gets no answer
+	}
+	if q.Process != p.k.Process || q.ID != 1 || !bytes.Equal(q.Data, line) {
+		t.Fatalf("wrote %+v", q)
+	}
 	p.r.pause()
 	refused(t, "the loop of a closed box", receive(t, ch))
 	p.r.mu.Lock()
