@@ -680,3 +680,32 @@ func TestBoxAgents(t *testing.T) {
 	r.BoxAgents("b-1", []hub.Agent{unread})
 	next("box ")
 }
+
+// Boxes keep their places: the oldest first, by ID where two are as old, however
+// they were told of. The app adds a new one at the end.
+func TestBoxesAreListedOldestFirst(t *testing.T) {
+	r := state.New(hubtest.Store(t))
+	box := func(id string, created int64, label string) hub.Box {
+		return hub.Box{Box: id, Label: label, Harnesses: []string{}, Phase: "running", Created: created}
+	}
+	for _, b := range []hub.Box{box("b-m", 20, "m"), box("b-z", 10, "z"), box("b-a", 30, "a"), box("b-k", 20, "k")} {
+		r.Box(b)
+	}
+	r.Box(box("b-z", 10, "renamed"))
+	got := []string{}
+	for _, b := range r.Catchup("", 0)[0].(state.Snapshot).Boxes {
+		got = append(got, b.Box+" "+b.Label)
+	}
+	if want := []string{"b-z renamed", "b-k k", "b-m m", "b-a a"}; !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	for _, id := range []string{"b-z", "b-k", "b-m", "b-a"} {
+		if b, ok := r.ListedBox(id); !ok || b.Box != id {
+			t.Fatal("not found:", id, b)
+		}
+		r.BoxAgents(id, []hub.Agent{{M: "box:" + id, Term: "a-" + id}})
+	}
+	if _, ok := r.ListedBox("b-none"); ok || len(r.All()) != 4 {
+		t.Fatal(ok, r.All())
+	}
+}

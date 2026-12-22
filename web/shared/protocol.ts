@@ -873,7 +873,7 @@ export type HubMessage =
       epoch: string;
       v: number;
       machines: Machine[];
-      /** Every box, in a stable order. */
+      /** Every box, oldest first: by creation time, then ID. */
       boxes?: Box[];
       agents: Agent[];
       approvalDefaults?: ApprovalDefault[];

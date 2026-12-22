@@ -25,7 +25,7 @@ func TestListedAfterRestart(t *testing.T) {
 		if harnesses == nil {
 			harnesses = []string{"codex", "agy"} // as configured
 		}
-		want[b.ID] = hub.Box{Box: b.ID, Label: b.Label, Harnesses: harnesses, Phase: phase, Router: router, Reason: reason}
+		want[b.ID] = hub.Box{Box: b.ID, Label: b.Label, Harnesses: harnesses, Phase: phase, Router: router, Reason: reason, Created: b.CreatedAt}
 	}
 
 	creating, _, err := f.create(ctx, CreateRequest{"device", "creating", "label", []string{"codex", "claude"}}, paths)
@@ -95,9 +95,9 @@ func TestListedDamagedRecord(t *testing.T) {
 	got, err := Listed(t.Context(), f.db)
 	check(t, err)
 	want := map[string]hub.Box{
-		good.ID:    {Box: good.ID, Label: "label", Harnesses: []string{"codex", "agy"}, Phase: "running", Router: "recovering"},
-		unbound.ID: {Box: unbound.ID, Label: "label", Harnesses: []string{}, Phase: "running", Reason: "closed"},
-		numbers.ID: {Box: numbers.ID, Label: "odd", Harnesses: []string{}, Phase: "creating", Reason: "closed"},
+		good.ID:    {Box: good.ID, Label: "label", Harnesses: []string{"codex", "agy"}, Phase: "running", Router: "recovering", Created: good.CreatedAt},
+		unbound.ID: {Box: unbound.ID, Label: "label", Harnesses: []string{}, Phase: "running", Reason: "closed", Created: unbound.CreatedAt},
+		numbers.ID: {Box: numbers.ID, Label: "odd", Harnesses: []string{}, Phase: "creating", Reason: "closed", Created: numbers.CreatedAt},
 	}
 	if len(got) != len(want) {
 		t.Fatal(got)

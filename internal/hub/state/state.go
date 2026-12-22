@@ -2,6 +2,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -53,6 +54,7 @@ type Snapshot struct {
 	Machines         []hub.Machine         `json:"machines"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 	Boxes            []hub.Box             `json:"boxes,omitempty"`
+	More             bool                  `json:"more,omitempty"` // further pages follow
 }
 type managerAbsence struct {
 	since time.Time
@@ -215,19 +217,27 @@ func (r *Registry) Catchup(epoch string, v int64) []any {
 func (r *Registry) ListedBox(id string) (hub.Box, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, found := slices.BinarySearchFunc(r.boxes, id, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !found {
+	i := r.boxAt(id)
+	if i < 0 {
 		return hub.Box{}, false
 	}
 	return r.boxes[i], true
 }
 
-// Box records a box as the app should now see it, and publishes a change.
+func (r *Registry) boxAt(id string) int {
+	return slices.IndexFunc(r.boxes, func(b hub.Box) bool { return b.Box == id })
+}
+
+// Box records a box as the app should now see it, and publishes a change. Boxes
+// are listed oldest first, and by ID where two are as old (api.md §2.9).
 func (r *Registry) Box(b hub.Box) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, found := slices.BinarySearchFunc(r.boxes, b.Box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !found {
+	i := r.boxAt(b.Box)
+	if i < 0 {
+		i, _ = slices.BinarySearchFunc(r.boxes, b, func(x, y hub.Box) int {
+			return cmp.Or(cmp.Compare(x.Created, y.Created), strings.Compare(x.Box, y.Box))
+		})
 		r.boxes = slices.Insert(r.boxes, i, b)
 	} else if reflect.DeepEqual(r.boxes[i], b) {
 		return
@@ -257,8 +267,8 @@ func unseen(a hub.Agent, b hub.Box) bool {
 func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, known := slices.BinarySearchFunc(r.boxes, box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !known {
+	i := r.boxAt(box)
+	if i < 0 {
 		return
 	}
 	m, d, listed := "box:"+box, Delta{}, map[string]bool{}

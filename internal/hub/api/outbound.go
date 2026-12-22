@@ -54,7 +54,7 @@ func (o *outbound) push(v any, priority int) bool {
 	switch typ {
 	case "welcome":
 		limit = 1024
-	case "agents.snapshot":
+	case "agents.snapshot", "agents.page":
 		limit = 128 << 10
 	case "agents.delta":
 		limit = 128 << 10
@@ -90,6 +90,11 @@ func (o *outbound) push(v any, priority int) bool {
 		}
 	}
 	return o.add(item{priority: priority, data: b, size: len(b)})
+}
+func (o *outbound) queued() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.bytes
 }
 func (o *outbound) screen(m, t string, f hub.Frame, full bool, reply string) {
 	b, _ := json.Marshal(f)
