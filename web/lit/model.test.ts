@@ -1334,3 +1334,115 @@ test("a finished attempt is preferred to one still sending", () => {
   });
   model.dispose();
 });
+
+/** A store with one conversation open, its agent in a turn, and what it keeps of its page. */
+function writing() {
+  const model = new HubStore();
+  const stored: string[] = [];
+  model.storage.set = async (key, value) => {
+    if (key.startsWith("page:")) stored.push((value as Page).cursor);
+  };
+  model.route = "/a/local/builder";
+  const to = { m: "local", key: "claude/builder" };
+  const agent = {
+    m: "local",
+    term: "builder",
+    name: "builder",
+    status: "working",
+    conv: { key: to.key, liveness: "live" },
+  } as Agent;
+  model.agents = [agent];
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  receive({
+    t: "conv.page",
+    ...to,
+    stream: { key: to.key, gen: "g", pv: "p" },
+    liveness: { state: "live" },
+    events: [{ id: "10:0", kind: "text", text: "Start" }],
+    start: "k:g:10",
+    cursor: "page",
+    fromStart: true,
+    more: false,
+  });
+  const write = (cursor: string, id = "20:0") =>
+    receive({
+      t: "conv.events",
+      ...to,
+      events: [{ id, kind: "text", text: cursor }],
+      cursor,
+    });
+  return { model, stored, write, receive, agent };
+}
+
+test("a page that grows is stored at most every 2 s, and at once when it matters", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
+  const { model, stored, write, receive, agent } = writing();
+  t.after(() => model.dispose());
+  const since = () => stored.splice(0);
+  assert.deepEqual(since(), ["page"]);
+  write("a");
+  assert.deepEqual(since(), ["a"]);
+  write("b");
+  t.mock.timers.tick(1999);
+  write("c");
+  assert.deepEqual(since(), []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(since(), ["c"]);
+
+  write("turn");
+  receive({
+    t: "agents.delta",
+    epoch: "e",
+    v: 2,
+    upsert: [{ ...agent, status: "idle" }],
+  });
+  assert.deepEqual(since(), ["turn"]);
+  model.agents = [agent];
+
+  write("left");
+  model.route = "/";
+  model.openRoute();
+  assert.deepEqual(since(), ["left"]);
+
+  write("hidden");
+  const global = globalThis as { document?: object };
+  global.document = { visibilityState: "hidden" };
+  try {
+    model["visibility"]();
+    assert.deepEqual(since(), ["hidden"]);
+    write("while hidden");
+    assert.deepEqual(since(), ["while hidden"]);
+  } finally {
+    delete global.document;
+  }
+
+  write("closing");
+  model.dispose();
+  assert.deepEqual(since(), ["closing"]);
+  // Nothing is left to store: an erased device stays erased.
+  write("x");
+  model.clearLocal();
+  since();
+  t.mock.timers.tick(5000);
+  assert.deepEqual(since(), []);
+});
+
+test("text that arrives for an earlier entry still lands in its place", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
+  const { model, write } = writing();
+  t.after(() => model.dispose());
+  write("last", "30:0");
+  write("between", "20:0");
+  write("last, longer", "30:0");
+  assert.deepEqual(
+    model.pages
+      .get("local/claude/builder")!
+      .events.map((e) => [e.id, "text" in e ? e.text : ""]),
+    [
+      ["10:0", "Start"],
+      ["20:0", "between"],
+      ["30:0", "last, longer"],
+    ],
+  );
+});

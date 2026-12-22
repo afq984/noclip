@@ -87,6 +87,18 @@ export function mergeEvents(
   return [...map.values()].sort((a, b) => compareEventIDs(a.id, b.id));
 }
 
+/** `mergeEvents` for what arrives while text is written: the page is in order already, and each
+ * event grows its last entry or follows it, so nothing is sorted. */
+function growEvents(events: TranscriptEvent[], incoming: TranscriptEvent[]) {
+  const next = events.slice();
+  for (const event of incoming) {
+    const last = next.at(-1);
+    if (last?.id === event.id) next[next.length - 1] = event;
+    else if (!last || compareEventIDs(event.id, last.id) > 0) next.push(event);
+    else return mergeEvents(events, incoming);
+  }
+  return next;
+}
 function mergePeerChat(
   previous: Page | undefined,
   events: TranscriptEvent[],
@@ -294,7 +306,43 @@ export class HubStore extends HubState {
         : "transcript";
     this.openRoute();
   };
-  private visibility = () => this.syncScreen();
+  private visibility = () => {
+    // A hidden app may be closed without another word.
+    if (document.visibilityState === "hidden") this.savePages();
+    this.syncScreen();
+  };
+  /** Pages with text the device's copy hasn't got yet. */
+  private unsaved = new Map<string, Page>();
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private savedAt = 0;
+  private storePage(id: string, page: Page) {
+    this.unsaved.delete(id);
+    void this.storage.set(`page:${id}`, page);
+  }
+  /** Storing copies the whole page, so while text arrives it is done at most every 2 s. */
+  private storeGrowingPage(id: string, page: Page) {
+    this.unsaved.set(id, page);
+    const wait = this.savedAt + 2000 - Date.now();
+    if (wait <= 0 || globalThis.document?.visibilityState === "hidden")
+      this.savePages();
+    else this.saveTimer ??= setTimeout(() => this.savePages(), wait);
+  }
+  private savePages() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    if (!this.unsaved.size) return;
+    this.savedAt = Date.now();
+    for (const [id, page] of this.unsaved) this.storePage(id, page);
+  }
+  /** How many unsaved pages belong to an agent in a turn. */
+  private writing() {
+    return [...this.unsaved.values()].filter((page) =>
+      this.agents.some(
+        (a) =>
+          a.m === page.m && a.conv?.key === page.key && a.status === "working",
+      ),
+    ).length;
+  }
   // A request ID is at most 16 characters (api.md, Envelope) and unique per connection. The outbox
   // outlives a page load and replays its requests under their old IDs, so a new load must not
   // reuse one: an error names the exact attempt it answers. An ID is eight hex characters chosen
@@ -382,6 +430,7 @@ export class HubStore extends HubState {
     }
   }
   dispose() {
+    this.savePages();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -474,8 +523,11 @@ export class HubStore extends HubState {
     });
   }
   private receive(m: HubMessage) {
+    const writing = this.writing();
     this.receiveMessage(m);
     this.dropStaleNote();
+    // A turn has ended: its page is whole.
+    if (this.writing() < writing) this.savePages();
   }
   private receiveMessage(m: HubMessage) {
     if (this.chat.receive(m)) return;
@@ -667,7 +719,7 @@ export class HubStore extends HubState {
             : mergeEvents(previous?.events ?? [], m.events),
         };
         this.pages = new Map(this.pages).set(id, page);
-        void this.storage.set(`page:${id}`, page);
+        this.storePage(id, page);
         this.chat.syncPage(page);
         if (id === this.draftKey) {
           void this.chat.loadAllHistory();
@@ -684,14 +736,14 @@ export class HubStore extends HubState {
           const next = {
             ...page,
             stream: m.stream ?? page.stream,
-            events: mergeEvents(page.events, m.events),
+            events: growEvents(page.events, m.events),
             cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
             ...mergePeerChat(page, m.events, m.peerChat, omitted),
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
-          void this.storage.set(`page:${id}`, next);
+          this.storeGrowingPage(id, next);
           this.chat.syncPage(next);
           if (id === this.draftKey) {
             void this.chat.loadAllHistory();
@@ -994,7 +1046,7 @@ export class HubStore extends HubState {
         ),
       };
       this.pages = new Map(this.pages).set(id, next);
-      void this.storage.set(`page:${id}`, next);
+      this.storePage(id, next);
       void this.loadPeerChat();
     } else {
       this.peerChatRetry = setTimeout(() => {
@@ -1075,6 +1127,8 @@ export class HubStore extends HubState {
     }
   }
   openRoute() {
+    // The conversation that was open may be left here.
+    this.savePages();
     if (this.agent?.box && super.view === "screen") {
       this.setView("transcript");
       return;
@@ -1162,6 +1216,9 @@ export class HubStore extends HubState {
   }
   clearLocal() {
     clearTimeout(this.persistTimer);
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    this.unsaved.clear();
     this.stopPeerChat();
     this.agentsCursor = undefined;
     this.sendsSince = 0;

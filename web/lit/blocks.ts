@@ -3,6 +3,7 @@ import { html } from "lit";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
+import { guard } from "lit/directives/guard.js";
 import { groupEvents } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
@@ -34,7 +35,7 @@ export function blocks(
       const cards = chat?.cards.get(id);
       return cards?.length === 1 ? cards[0]! : id;
     },
-    (chunk) => {
+    kept(model, chat, (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);
       if (cards?.length) {
@@ -117,6 +118,21 @@ export function blocks(
         : steps || chunk.some((e) => e.kind === "result")
           ? html`<div class="steps">${render()}</div>`
           : render();
-    },
+    }),
   );
+}
+
+/** A chunk is built again only when one of its events is another: what else it shows, each
+ * `hub-event` reads for itself. One with a chat message is built every time. */
+function kept(
+  model: HubStore,
+  chat: ChatSlots | undefined,
+  build: (chunk: TranscriptEvent[]) => unknown,
+) {
+  return (chunk: TranscriptEvent[]) => {
+    const id = chunk[0]!.id;
+    return chat?.cards.has(id) || chat?.result.has(id)
+      ? build(chunk)
+      : guard([model, ...chunk], () => build(chunk));
+  };
 }
