@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { MockHub } from "./mockhub.ts";
 import { boxMachine } from "./box-address.ts";
@@ -55,13 +55,15 @@ async function setup(scenario?: keyof typeof boxScenarios | "old-hub") {
   const box = (id: string) => hub.boxes.boxes.find((b) => b.box === id)!;
   return { hub, transport, messages, connect, welcome, snapshot, request, result, agent, box };
 }
-const prompt = (a: Agent, rid: string, text = "go"): Without<BoxSend> => ({
-  t: "box.send", rid, box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "text",
-  aim: { conv: a.conv!.key }, payload: { text },
+/** A box rid for a readable name. */
+const rid = (name: string) => "b" + createHash("sha256").update(name).digest("hex");
+const prompt = (a: Agent, name: string, text = "go"): Without<BoxSend> => ({
+  t: "box.send", rid: rid(name), box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "text",
+  aim: { run: a.driver!.run }, payload: { text },
 });
-const interrupt = (a: Agent, rid: string, turn = ""): Without<BoxSend> => ({
-  t: "box.send", rid, box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "interrupt",
-  aim: { turn }, payload: { key: "Escape" },
+const interrupt = (a: Agent, name: string, turn = ""): Without<BoxSend> => ({
+  t: "box.send", rid: rid(name), box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "interrupt",
+  aim: { run: a.driver!.run, turn }, payload: { key: "Escape" },
 });
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 
@@ -293,17 +295,17 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   assert.equal(await result(interrupt(agent(id), "intr-0001", "t-old")), "turn_changed");
   assert.equal(await result(interrupt(agent(id), "intr-0002")), "turn_changed");
 
-  const stop = { t: "agent.stop", key: "x1", box: ref } as const;
+  const stop = { t: "agent.stop", key: "x1", box: ref, run: agent(id).driver!.run } as const;
   assert.equal(await result({ t: "agent.resume", key: "u0", run: agent(id).driver!.run, box: ref }), "agent_state");
   assert.equal(await result(stop), "ok");
   assert.equal(await result(stop), "ok");
   assert.equal(await result({ ...stop, key: "x2" }), "agent_state");
   assert.deepEqual([agent(id).driver!.state, agent(id).outcome, agent(id).turn], ["stopped", "unknown", undefined]);
   // The held prompt was never written.
-  assert.equal(hub.inspect().sends.find((s) => s.request.rid === "prompt-02")!.state.state, "done");
-  assert.equal(await result({ t: "send.query", rids: ["prompt-02"] }), "agent_gone");
+  assert.equal(hub.inspect().sends.find((s) => s.request.rid === rid("prompt-02"))!.state.state, "done");
+  assert.equal(await result({ t: "send.query", rids: [rid("prompt-02")] }), "agent_gone");
   assert.equal(await result(prompt(agent(id), "prompt-03")), "agent_gone");
-  assert.equal(await result({ t: "send.verify", rid: "prompt-01" }), "not_supported");
+  assert.equal(await result({ t: "send.verify", rid: rid("prompt-01") }), "not_supported");
 
   const resume = { t: "agent.resume", key: "u1", run: agent(id).driver!.run, box: ref } as const;
   assert.equal(await result({ ...resume, run: "j-old" }), "agent_state");
@@ -332,7 +334,7 @@ test("a box that isn't taking work refuses, but still stops its agents", async (
   assert.equal(await result({ t: "agent.start", key: "s1", box: a.box!.box, harness: "claude" }), "box_unavailable");
   assert.equal(await result({ ...prompt(a, "keys-0001"), kind: "keys", aim: { stable: "" },
     payload: { keys: ["Enter"], count: 1 } } as unknown as Without<BoxSend>), "not_supported");
-  assert.equal(await result({ t: "agent.stop", key: "x1", box: a.box! }), "ok");
+  assert.equal(await result({ t: "agent.stop", key: "x1", box: a.box!, run: a.driver!.run }), "ok");
 });
 
 test("each driver state takes only what the hub could save for it", async () => {
@@ -350,7 +352,7 @@ test("each driver state takes only what the hub could save for it", async () => 
     const { result, agent } = await setup(name as keyof typeof takes);
     const a = agent("a-scenario");
     assert.deepEqual([await result(prompt(a, "prompt-01")), await result(interrupt(a, "intr-0001", a.turn)),
-      await result({ t: "agent.stop", key: "x1", box: a.box! })], want, name);
+      await result({ t: "agent.stop", key: "x1", box: a.box!, run: a.driver!.run })], want, name);
     assert.equal(!!driverNote(a.driver!), !!a.driver!.reason, name);
   }
 });
@@ -365,7 +367,7 @@ test("Resume needs an attempt that was once ready, and no session move in the bo
   };
   const resume = (id: string, key: string) => result({ t: "agent.resume", key, run: agent(id).driver!.run,
     box: agent(id).box! });
-  const stop = (id: string, key: string) => result({ t: "agent.stop", key, box: agent(id).box! });
+  const stop = (id: string, key: string) => result({ t: "agent.stop", key, box: agent(id).box!, run: agent(id).driver!.run });
   // A first start that never became ready has nothing to resume, after a box stop too.
   const never = [await start("s1", "init_failed"), await start("s2", "start_unconfirmed"),
     await start("s3", "init_silent")];
@@ -445,7 +447,7 @@ test("a late repeat gets its own reply before the hub looks at the current state
   const started = await request(start);
   assert.ok(started.t === "ok" && started.agent);
   const id = started.agent, box = agent(id).box!;
-  const stop = { t: "agent.stop", key: "x1", box } as const;
+  const stop = { t: "agent.stop", key: "x1", box, run: agent(id).driver!.run } as const;
   assert.equal(await result(stop), "ok");
   const resume = { t: "agent.resume", key: "u1", run: agent(id).driver!.run, box } as const;
   assert.equal(await result(resume), "ok");
@@ -500,12 +502,12 @@ test("a restarted hub keeps what it saved and nothing of the old epoch", async (
   await flush();
   const next = messages.find((m) => m.t === "agents.snapshot") as Snapshot;
   assert.ok(next && next.epoch !== snapshot.epoch);
-  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [["prompt-02", "queued"]]);
+  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [[rid("prompt-02"), "queued"]]);
   assert.equal(box("b-scenario").router, "recovering");
   assert.equal(await result(prompt(agent(id), "prompt-03")), "box_unavailable");
   hub.boxes.recover();
   hub.setStatus(agent(id).m, id, "idle");
-  const held = hub.inspect().sends.find((s) => s.request.rid === "prompt-02")!.state;
+  const held = hub.inspect().sends.find((s) => s.request.rid === rid("prompt-02"))!.state;
   assert.ok(held.state === "done" && held.outcome === "delivered" && held.version > version);
   await connect();
 });
@@ -557,8 +559,8 @@ test("box and terminal sends page together in version order", async () => {
   const base = { clientAt: 0, heldMs: 1, kind: "keys", aim: { stable: "" }, payload: { keys: ["Enter"], count: 1 } };
   for (let i = 0; i < 260; i++) {
     transport.send({ ...base, t: "send", id: "t", rid: `terminal-${i}`, m: "local", term: "claude" } as ClientMessage);
-    transport.send({ t: "box.send", id: "b", rid: `boxed-${1000 + i}`, box: "b-scenario", agent: "a-none", clientAt: 0,
-      heldMs: 0, kind: "text", aim: { conv: "c" }, payload: { text: "go" } });
+    transport.send({ t: "box.send", id: "b", rid: rid(`boxed-${i}`), box: "b-scenario", agent: "a-none", clientAt: 0,
+      heldMs: 0, kind: "text", aim: { run: "j-none" }, payload: { text: "go" } });
   }
   await flush();
   const page = async (since: number) => {
@@ -613,7 +615,7 @@ test("questions are read-only, several at once, until withdrawn or the turn ends
   const id = "a-scenario", open = () => agent(id).questions?.map((q) => q.parts[0]!.question);
   assert.deepEqual(open(), ["Which generator?", "Which theme?"]);
   assert.deepEqual([snapshot.agents.find((a) => a.term === id)!.status, agent(id).ask], ["blocked", undefined]);
-  assert.equal(await result({ t: "box.send", rid: "answer-01", box: "b-scenario", agent: id, clientAt: 0, heldMs: 0,
+  assert.equal(await result({ t: "box.send", rid: rid("answer-01"), box: "b-scenario", agent: id, clientAt: 0, heldMs: 0,
     kind: "ask", aim: { question: "q-scenario-0" }, payload: { option: "1" } } as unknown as Without<BoxSend>),
     "not_supported");
   hub.boxes.question(id, { withdraw: "q-scenario-0" });
@@ -642,7 +644,7 @@ test("a box address never reaches a terminal", async () => {
   for (const [i, more] of others.entries()) {
     // Neither as a terminal send naming the box nor as a box send.
     assert.equal(await result({ ...input, rid: `other-0${i}`, ...more } as Without<Send>), "not_supported");
-    assert.equal(await result({ ...named, rid: `boxed-0${i}`, ...more } as unknown as Without<BoxSend>),
+    assert.equal(await result({ ...named, rid: rid(`boxed-0${i}`), ...more } as unknown as Without<BoxSend>),
       "not_supported");
   }
   assert.equal(await result({ ...prompt(a, "mixed-001"), m: "local" } as unknown as Without<BoxSend>),
@@ -662,8 +664,9 @@ test("a box address never reaches a terminal", async () => {
   assert.equal(await result({ t: "approvals.set", m: a.m, term: a.term, hold: true }), "not_supported");
   assert.equal(await result({ t: "agent.manage", m: "local", term: "claude", managed: true,
     by: { m: a.m, term: a.term } }), "not_supported");
-  assert.equal(await result({ t: "send.verify", rid: "boxed-00" }), "not_supported");
+  assert.equal(await result({ t: "send.verify", rid: rid("boxed-00") }), "not_supported");
   assert.equal(messages.some((m) => m.t === "screen.frame"), false);
+  hub.boxes.scene("a-scenario", { driver: { state: "live", run: a.driver!.run }, status: "idle" });
   const state = await request(prompt(agent("a-scenario"), "prompt-01"));
   assert.ok(state.t === "send.state");
   assert.equal(messages.some((m) => m.t === "send.state" && ("m" in m || "term" in m)), false);
@@ -697,6 +700,42 @@ test("an agent's liveness and staleness follow its driver and its box", async ()
   hub.setStatus(held.m, held.term, "working");
   assert.deepEqual([agent("a-scenario").stale, agent("a-scenario").asOf], [true, held.asOf]);
   assert.ok(held.asOf > before);
+});
+
+test("a passing refusal saves nothing; a lasting one is final for its rid", async () => {
+  const { hub, request, result, agent } = await setup("agent-question");
+  const a = agent("a-scenario");
+  hub.setStatus(a.m, a.term, "idle");
+  const box = hub.boxes.boxes[0]!;
+  box.router = "recovering";
+  const wait = await request(prompt(a, "offline"));
+  assert.ok(wait.t === "err" && wait.code === "box_unavailable" && wait.retry);
+  delete box.router;
+  assert.equal(hub.inspect().sends.length, 0);
+  // The same message, later, under the same rid. Nothing reports it as merely accepted.
+  const state = await request(prompt(a, "offline"));
+  assert.ok(state.t === "send.state" && state.state === "sending", state.t);
+  assert.equal(await result(prompt(a, "offline")), "delivered");
+  const old = { ...prompt(a, "stale-run"), aim: { run: "j-earlier" } } as Without<BoxSend>;
+  assert.equal(await result(old), "run_changed");
+  assert.equal(await result(old), "run_changed");
+  assert.equal(await result({ ...prompt(a, "offline"), rid: "prompt-01" } as Without<BoxSend>), "bad_request");
+});
+
+test("held prompts are bounded, cancelled once for all, and dropped unsent", async () => {
+  const { hub, request, result, agent } = await setup("agent-question");
+  const a = agent("a-scenario");
+  for (let i = 0; i < 8; i++) assert.equal(await result(prompt(a, `held-${i}`)), "queued");
+  assert.equal(await result(prompt(a, "held-8")), "queue_full");
+  const cancel = { t: "send.cancel", rid: rid("held-0") } as const;
+  assert.equal(await result(cancel), "cancelled");
+  assert.equal(await result(cancel), "cancelled");
+  hub.boxes.scene(a.term, { driver: { ...a.driver!, reason: "stalled" } });
+  assert.equal(await result(prompt(a, "held-1")), "agent_suspended");
+  const stop = { t: "agent.stop", box: a.box!, key: "x1" } as const;
+  const stale = await request({ ...stop, run: "j-earlier" });
+  assert.ok(stale.t === "err" && stale.detail?.reason === "run_changed");
+  assert.equal(await result({ ...stop, key: "x2", run: a.driver!.run }), "ok");
 });
 
 test("a hub without boxes says nothing about them and refuses their messages", async () => {

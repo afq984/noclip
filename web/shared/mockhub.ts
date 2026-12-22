@@ -2,7 +2,7 @@ import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
-import { boxMachine, isBoxTarget } from "./box-address.ts";
+import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
@@ -44,6 +44,8 @@ export interface Fixtures {
 }
 type Listener = (message: HubMessage) => void;
 type RecordSend = {
+  /** The request a box send's first state answers. */
+  reply?: string;
   device: string;
   connection: MockTransport;
   request: Send;
@@ -302,13 +304,14 @@ export class MockHub {
   private boxAgentChanged(a: Agent) {
     this.delta(a);
     const state = a.driver?.state;
-    if (state === "live" || state === "starting" || state === "initializing") {
+    const running = state === "live" || state === "starting" || state === "initializing";
+    if (running && !a.driver?.reason) {
       if (a.status === "idle") this.settled.set(agentID(a), this.clock);
       return;
     }
     for (const r of this.sends.values())
       if (r.state.state === "queued" && agentID(r.request) === agentID(a))
-        this.finish(r, "refused", "agent_gone");
+        this.finish(r, "refused", running ? "agent_suspended" : "agent_gone");
   }
   private fixtureAgent(term: string) {
     const agent = this.agents.find((entry) => entry.term === term);
@@ -934,10 +937,18 @@ export class MockHub {
     // Checked before any lookup: its m and term may be a real terminal's (api.md §2.9).
     if (q.t === "send" && ("box" in q || "agent" in q)) { err("bad_request"); return; }
     if (q.t === "box.send") {
-      if (!this.boxes.harnesses || "m" in q || "term" in q) { err("bad_request"); return; }
+      if (!this.boxes.harnesses || "m" in q || "term" in q || !isBoxRid(q.rid)
+        || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run) { err("bad_request"); return; }
       // Queued and reported like any send, under the box address.
-      const { box, agent, ...input } = q;
-      this.accept(c, { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send);
+      const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
+      // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
+      const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.state.state !== "done");
+      const full = open.filter((s) => agentID(s.request) === agentID(send)).length >= 8
+        || open.filter((s) => s.device === c.device).length >= 32;
+      const wait = !this.sends.has(`${c.device}/${q.rid}`)
+        && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
+      if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
+      this.accept(c, send);
       return;
     }
     const boxReply = this.boxes.handle(c.device, q);
@@ -1356,6 +1367,10 @@ export class MockHub {
           err("not_found");
           break;
         }
+        if (isBoxTarget(r.request.m) && r.state.state === "done" && r.state.outcome === "cancelled") {
+          this.emit(c, { ...r.state, re });
+          break;
+        }
         if (r.state.state !== "queued" && r.state.state !== "accepted") {
           err("too_late");
           break;
@@ -1431,7 +1446,8 @@ export class MockHub {
           ...(re && c === r.connection ? { re } : {}),
         });
   }
-  private transition(r: RecordSend, state: SendState, re?: string) {
+  private transition(r: RecordSend, state: SendState, re = r.reply) {
+    delete r.reply;
     r.state = { ...state, version: ++this.sendVersion, at: this.clock };
     this.publish(r, re);
     this.countQueue(r.request);
@@ -1511,8 +1527,7 @@ export class MockHub {
       invalid ||
       // Only a box agent's Interrupt names a turn.
       !isBoxTarget(q.m) && ("turn" in q.aim || "blocks" in q.payload) ||
-      q.rid.length < 8 ||
-      q.rid.length > 64 ||
+      !isBoxTarget(q.m) && (q.rid.length < 8 || q.rid.length > 64) ||
       (q.kind === "keys" &&
         (q.payload.count < 1 ||
           q.payload.count > 20 ||
@@ -1545,7 +1560,9 @@ export class MockHub {
       },
     };
     this.sends.set(key, r);
-    this.transition(r, r.state, q.id);
+    // A box send has no accepted state: its first one answers the request.
+    if (isBoxTarget(q.m)) r.reply = q.id;
+    else this.transition(r, r.state, q.id);
     if (isBoxTarget(q.m) && q.kind !== "text" && q.kind !== "interrupt") {
       this.finish(r, "refused", "not_supported");
       return;
@@ -1568,8 +1585,9 @@ export class MockHub {
       this.finish(r, "refused", "too_large");
       return;
     }
+    // Box sends are counted apart, before anything is saved.
     const open = [...this.sends.values()].filter(
-      (s) => s !== r && s.state.state !== "done",
+      (s) => s !== r && s.state.state !== "done" && isBoxTarget(s.request.m) === isBoxTarget(q.m),
     );
     if (
       open.filter((s) => agentID(s.request) === agentID(q)).length >= 8 ||
@@ -1606,10 +1624,6 @@ export class MockHub {
       if (!releasing || refusal !== "box_unavailable") this.finish(r, "refused", refusal);
       return;
     }
-    if (q.kind === "text" && q.aim.conv !== a.conv?.key) {
-      this.finish(r, "refused", "session_changed", { key: a.conv?.key ?? "" });
-      return;
-    }
     // Room left in the type: images aren't taken in the first trial.
     if (q.kind === "text" && "blocks" in q.payload) {
       this.finish(r, "refused", "not_supported");
@@ -1630,7 +1644,7 @@ export class MockHub {
     }
     this.transition(r, { ...r.state, state: "sending" });
     if (q.kind === "text") {
-      r.state = { ...r.state, promptId: this.append(q.m, q.aim.conv, q.payload.text, r.device) };
+      r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");

@@ -13,7 +13,8 @@ export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
-  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder";
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder"
+  | "busy";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -72,7 +73,7 @@ export const boxScenarios = {
 
 const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: string }): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
-const ok = (result: { box?: string; agent?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
+const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
 
 /** A string's size on the wire, without its quotes. */
 const size = (v: string) => encodedBytes(v) - 2;
@@ -98,7 +99,7 @@ export class MockBoxes {
     { kind: "codex", name: "Codex", agents: false },
   ];
   private host: BoxHost;
-  private keys = new Map<string, { sig: string; box: string; agent?: string }>();
+  private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
   private discarded = new Set<string>();
   /** Agents with an attempt that was once ready, so Resume has a target. */
   private ready = new Set<string>();
@@ -207,16 +208,24 @@ export class MockBoxes {
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}) };
     this.host.changed(a);
   }
-  /** Why a box agent can't take this input. */
+  /** Why a box agent can't take this input, for good or for now. */
   refusal(a: Agent, q: Send): Reason | undefined {
     const box = this.boxes.find((b) => b.box === a.box?.box);
-    if (box?.phase !== "running" || box.router) return "box_unavailable";
     const state = a.driver?.state ?? "live";
+    if (state !== "live" && state !== "initializing" && state !== "starting") return "agent_gone";
+    if ((q.aim as { run?: string }).run !== a.driver?.run) return "run_changed";
+    if (box?.phase !== "running" || box.router) return "box_unavailable";
     if (state === "starting") return "agent_starting";
-    if (state !== "live" && state !== "initializing") return "agent_gone";
     if (a.driver?.reason) return "agent_suspended";
     if (q.kind === "interrupt" && (!a.turn || (q.aim as { turn?: string }).turn !== a.turn)) return "turn_changed";
     return;
+  }
+  /** The passing refusals: nothing is saved for these. */
+  notNow(a: Agent | undefined, q: Send, full: boolean): ErrorCode | undefined {
+    const why = a && this.refusal(a, q);
+    if (why === "box_unavailable" || why === "agent_starting") return why;
+    if (why) return;
+    return full ? "queue_full" : this.take("busy") && "busy";
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
     if (!/^(box\.(create|start|stop)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
@@ -338,7 +347,7 @@ export class MockBoxes {
     const key = `${device}/start/${q.box}/${q.key}`;
     const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);
     const old = this.keys.get(key);
-    if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent! }) : fail("rid_conflict");
+    if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
     if (!box.harnesses.includes(q.harness) || !this.harnesses!.some((h) => h.kind === q.harness && h.agents))
@@ -346,10 +355,11 @@ export class MockBoxes {
     const term = `a-mock${++this.n}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
-    this.keys.set(key, { sig, box: q.box, agent: term });
+    const { run } = a.driver;
+    this.keys.set(key, { sig, box: q.box, agent: term, run });
     this.host.add(a);
     this.launch(a);
-    return ok({ box: q.box, agent: term });
+    return ok({ box: q.box, agent: term, run });
   }
   /** A new attempt goes from reserved to ready at once, unless a failure is staged. */
   private launch(a: Agent) {
@@ -378,7 +388,10 @@ export class MockBoxes {
       ? `${device}/${q.t === "agent.stop" ? "stop" : "start"}/${id}/${q.key}` : undefined;
     const sig = JSON.stringify([q.t, agent, ...(q.t === "agent.resume" ? [q.run, q.acceptIncompleteScan] : [])]);
     const old = key ? this.keys.get(key) : undefined;
-    if (old) return old.sig === sig ? ok() : fail("rid_conflict");
+    if (old) return old.sig === sig ? ok(q.t === "agent.resume" ? { run: old.run! } : {}) : fail("rid_conflict");
+    // The hub needs both. The preview app's Resume has neither yet, and its older box agents have no run to name.
+    const bare = q.t === "agent.resume" && !q.run && !q.key;
+    if (a.driver && q.t !== "agent.discard" && !bare && (!q.run || !q.key)) return fail("bad_request");
     // Stop and discard stay open while the box is recovering.
     if (box.phase !== "running" || q.t === "agent.resume" && box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
@@ -394,6 +407,7 @@ export class MockBoxes {
       return ok();
     }
     if (q.t === "agent.stop") {
+      if (q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });
       // With no process yet there is no input to close: stopping the box is the way.
       if (state !== "live" && state !== "initializing") return refused();
       this.keys.set(key!, { sig, box: id });
@@ -413,11 +427,12 @@ export class MockBoxes {
     const failure = this.take("session_held", "scan_failed")
       ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
     if (failure) return fail(failure);
-    if (key) this.keys.set(key, { sig, box: id });
+    const run = `j-mock${++this.n}`;
+    if (key) this.keys.set(key, { sig, box: id, run });
     this.ready.add(a.term);
-    a.driver = { state: "starting", run: `j-mock${++this.n}` };
+    a.driver = { state: "starting", run };
     this.launch(a);
     if (a.driver.state === "live") this.host.resumed(a);
-    return ok();
+    return ok({ run });
   }
 }

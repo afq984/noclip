@@ -68,6 +68,7 @@ The app can't be proven against these on the mock. Each names the hub part whose
 | Requests for one box running in turn, and a Stop cancelling a start that waits or runs | box lifecycle |
 | A check finding a running box's process gone, and starting it again | box lifecycle |
 | New protected paths taken at the next start; moved hub folders failing `setup` | box lifecycle |
+| A Resume without `key` and `run` is refused. The mock takes one with neither, as the preview app still sends it | box lifecycle |
 | Which folders a box can use: `failNextBox("folder")` stages the refusal | start admission |
 | Pages of machines and boxes, deltas held behind a snapshot's pages, a delta split in several | hub API publisher |
 | Hard limits on records other than questions, and the outbound queue's size | hub API publisher |

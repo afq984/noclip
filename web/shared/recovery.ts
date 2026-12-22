@@ -58,6 +58,7 @@ export function recoveryText(s: SendState): string {
   const reasons: Record<Reason, string> = {
     box_unavailable: "the box isn’t taking new work.",
     turn_changed: "that turn already ended.",
+    run_changed: "the agent was restarted since you wrote this.",
     dialog_open: "a prompt is open on the agent. Review it before sending.",
     conversation_moved: "a new prompt arrived from another device.",
     session_changed: "a new session started in this pane.",

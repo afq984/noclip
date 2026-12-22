@@ -904,9 +904,13 @@ hub without these messages answers them with `bad_request`.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
-  and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`.
+  and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`. In a box,
+  `agent.start` and `agent.resume` share one scope of keys and `agent.stop` has its own. A repeat is answered from what
+  was saved, before the current run is looked at. `scan_failed`, `scan_incomplete` and `session_held` save nothing, so the
+  same key may be sent again.
 - **The stream is the truth.** `ok` and `err` aren't replayed after a reconnect; snapshots and deltas show the state.
-  With no reply, the app may resend any request that has a `key` or `rid`, and `agent.discard`, unchanged. It never
+  With no reply, the app may resend any request that has a `key` or `rid`, and `agent.discard`, unchanged, but not an
+  Interrupt. It never
   resends `box.start` or `box.stop` by itself: they act on the box as it is when they arrive.
 - **Unknown is said.** `outcome_unknown`, a `..._unconfirmed` reason and an unknown loss are neither success nor
   failure.
@@ -981,9 +985,9 @@ show as unknown, and output the hub hasn't read may be lost.
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
-| `agent.stop{key,box}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok` once saved | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, `loss` from `driver.loss.id` | `ok` once recorded | `box_unavailable`, `agent_state` (nothing to discard), `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1056,24 +1060,51 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
   box agent has no screen (`screen.view` sends no frame), Hold, dialog or delivery verification (`send.verify`).
 - A terminal send with `aim.turn` is `bad_request`, as today (`internal/hub/sendq/sendq.go:154–167`).
 
-**Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,payload}`. Its `send.state`, without `m` or `term`,
-and `send.query`, `send.cancel` and `resume.sends` work as in §2.5, with `version` from the same counter as other
-sends. Repeating a `rid` returns its state, a refusal included, or `rid_conflict` if changed.
+**Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
+device and `rid`, apart from the terminal queue. Its `send.state` has no `m` or `term`.
+
+- **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
+  posted. A terminal's is 8–64 bytes, so the two never meet, and `send.query`, `send.cancel` and `resume.sends` cover
+  both. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
+- **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt.
+  `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later run.
+- **A retry is the identical message.** The hub looks up the `rid` before the agent: the same message gets the saved
+  state, whatever has happened since, and a changed one `rid_conflict`.
+- **Prompt:** `kind: "text"`, `payload: {text}`. An agent that is initializing or busy takes a hold, which also waits
+  through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
+- **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
 bound, a batch included. It checks the stored values when it opens the store, after an older hub has run too, and doesn't
 serve with one past the bound. A `since` outside the range is `bad_request`.
 
-- **Prompt:** `kind: "text"`, `aim: {conv}` with the Agent's `conv.key`, `payload: {text}`. `queued` means noclip holds
-  it (the agent is initializing or busy, and on while its box recovers), `sending` that it was written, `done: delivered`
-  that the harness acknowledged it.
-  `send.cancel` drops a held one; later it is `too_late`. If the run ends before the write it is refused `agent_gone`
-  (not sent). Written without an acknowledgement, it ends `unknown` and is never resent.
-- **Interrupt:** `kind: "interrupt"`, `aim: {turn}` from the Agent, `payload: {key: "Escape"}`. `delivered` means the
-  harness acknowledged the request; the turn's own result follows.
-- **Refusals:** `box_unavailable`, `agent_starting`, `agent_suspended`, `agent_gone` (ended), `session_changed`,
-  `turn_changed`, `too_large`, `queue_full`.
+**Refused for good, or not now.** A lasting refusal is saved and answered as `send.state` `done`: the message is
+finished, and a new try needs a new `rid`. A passing one saves nothing and is `err{code, retry: true}`: the app keeps a
+prompt in its outbox and posts it again, unchanged, when the agent's or box's record changes or after a reconnect. So a
+prompt written offline survives a hub restart under its `rid`.
+
+| Saved refusal | `outcome` · `reason` |
+|---|---|
+| `heldMs` over 30 minutes; queued over 24 hours (configurable) | expired · held_too_long; expired · queued_too_long |
+| No such agent, or its run ended | refused · agent_gone |
+| Another run has replaced the one aimed at | refused · run_changed |
+| The agent is suspended | refused · agent_suspended |
+| The Interrupt's turn isn't the open one | refused · turn_changed |
+| Too large, or content the harness can't take | refused · too_large, not_supported |
+
+| Not saved | `code` |
+|---|---|
+| The box is recovering or reconnecting | `box_unavailable` |
+| No answer yet about the agent's process | `agent_starting` |
+| A limit below is full | `queue_full` |
+| Over the rate of §2.7 | `rate_limited` |
+| Another write holds the slot an Interrupt needs | `busy` |
+
+Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
+prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all.
+
+A held prompt is `queued` at `queuePos`, `sending` once its write is committed, then `done`.
 
 **Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
 from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,

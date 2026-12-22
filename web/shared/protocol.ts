@@ -537,6 +537,8 @@ export type Reason =
   | "verification_pending"
   | "verification_required"
   | "box_unavailable"
+  /** A box send's run was replaced by another. */
+  | "run_changed"
   | "turn_changed";
 export type Verification = "pending" | "not_found" | "exhausted" | "failed";
 export interface SendDetail {
@@ -631,7 +633,7 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
-  | "not_supported" | "session_held" | "scan_incomplete" | "scan_failed";
+  | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed";
 export interface Meta {
   hubId: string;
   version: string | number;
@@ -680,7 +682,7 @@ export type ClientMessage =
       model?: string;
     }
   | BoxSend
-  | { t: "agent.stop"; id: string; key: string; box: BoxRef }
+  | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }
   /** A hub requires `key` and `run`; they are optional until the app sends them. */
   | {
       t: "agent.resume";
@@ -775,14 +777,16 @@ export type ClientMessage =
 export type BoxSend = {
   t: "box.send";
   id: string;
+  /** `b` and 64 lowercase hex digits (boxRid), made at the tap. A retry posts the identical message. */
   rid: string;
   box: string;
   agent: string;
   clientAt: number;
   heldMs: number;
 } & (
-  | { kind: "text"; aim: { conv: string }; payload: { text: string; blocks?: PromptBlock[] } }
-  | { kind: "interrupt"; aim: { turn: string }; payload: { key: "Escape" } }
+  /** `run` is the agent's driver.run as the app saw it at the tap. */
+  | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[] } }
+  | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
 );
 export type HubMessage =
   | AskDetail
@@ -812,7 +816,7 @@ export type HubMessage =
       retry?: boolean;
     }
   /** `box`, `agent` and `noLogin` answer box.create and agent.start. */
-  | { t: "ok"; re: string; box?: string; agent?: string; noLogin?: string[] }
+  | { t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[] }
   | {
       t: "agents.snapshot";
       epoch: string;
