@@ -65,7 +65,7 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
       [["user", "Make the site header collapse on phones."], ["text", "Done: the header collapses below 600 px, and the menu opens from a button."]]),
     agent("web", "docs", claude, "idle", "Last seen: Edit docs/getting-started.md",
       [["user", "Write a getting-started page."], ["text", "Writing the page now."], ["edit", "docs/getting-started.md"]],
-      { outcome: "unknown", since: now - 6 * min }),
+      { outcome: "unknown", since: now - 6 * min, driver: { state: "stopped", run: "j-web-docs", resume: true } }),
     agent("data", "etl", codex, "working", "Running make import",
       [["user", "Import last night's export."], ["text", "Running the import."]], stale(4)),
     agent("infra", "plan", claude, "idle", "Plan: 3 to add, 0 to change.",

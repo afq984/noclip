@@ -1,6 +1,7 @@
 import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
+import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
@@ -181,6 +182,7 @@ export class MockHub {
   }
 
   readonly fixtures: Fixtures;
+  readonly boxes: MockBoxes;
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement
    * establishes delivery. */
@@ -190,6 +192,14 @@ export class MockHub {
     this.agents = clone(fixtures.agents.agents);
     this.approvalDefaults = clone(fixtures.agents.approvalDefaults ?? []);
     for (const approval of this.approvalDefaults) this.applyApprovalDefault(approval);
+    this.boxes = new MockBoxes({
+      agents: () => this.agents,
+      now: () => this.clock,
+      add: (a) => this.addBoxAgent(a),
+      changed: (a) => this.boxAgentChanged(a),
+      boxChanged: (box) => this.agentDelta({ upsert: [], boxUpsert: [box] }),
+      resumed: (a) => this.afterDelivery?.(a),
+    }, clone(fixtures.agents.boxes ?? []));
     // Conversations are identified by (machine, stream), even when fixtures reuse a key.
     this.pages = new Map(
       fixtures.agents.machines.flatMap((machine) =>
@@ -241,6 +251,27 @@ export class MockHub {
       delete agent.approvals;
     }
     this.agents.push(agent);
+  }
+  private addBoxAgent(a: Agent) {
+    const key = a.conv!.key, identity = `${a.m}/${key}`;
+    const page = { ...this.fixtures.claude, m: a.m, key, stream: { ...this.fixtures.claude.stream, key }, events: [] };
+    this.pages.set(identity, page);
+    this.cursors.set(identity, new Map([[page.cursor, 0]]));
+    this.prompts.set(identity, []);
+    this.agents.push(a);
+    this.delta(a);
+  }
+  /** What noclip holds for a run that can't take it was never sent. */
+  private boxAgentChanged(a: Agent) {
+    this.delta(a);
+    const state = a.driver?.state;
+    if (state === "live" || state === "starting") {
+      if (a.status === "idle") this.settled.set(agentID(a), this.clock);
+      return;
+    }
+    for (const r of this.sends.values())
+      if (r.state.state === "queued" && agentID(r.request) === agentID(a))
+        this.finish(r, "refused", "agent_gone");
   }
   private fixtureAgent(term: string) {
     const agent = this.agents.find((entry) => entry.term === term);
@@ -606,7 +637,7 @@ export class MockHub {
     this.agentDelta({ upsert: [a], ...(machines ? { machines } : {}) });
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
-    "upsert" | "machines" | "approvalDefaults">) {
+    "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
     const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
       t: "agents.delta",
       epoch: this.epoch,
@@ -632,6 +663,7 @@ export class MockHub {
       a.ask.id = `dlg_mock_${++this.nextDialog}_${m}_${term}`;
     }
     if (status !== "blocked") delete a.ask;
+    if (status !== "working" && status !== "blocked") delete a.turn;
     if (status === "done" || status === "idle") {
       a.completionSeq = completionSeq ?? a.completionSeq + 1;
       a.settledAt = this.clock;
@@ -830,6 +862,7 @@ export class MockHub {
         settings: {
           delays: { needsYouS: 20 },
         },
+        ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses } } : {}),
       });
       return;
     }
@@ -837,6 +870,8 @@ export class MockHub {
       err("bad_request");
       return;
     }
+    const boxReply = this.boxes.handle(c.device, q);
+    if (boxReply) { this.emit(c, { ...boxReply, re }); return; }
     switch (q.t) {
       case "approvals.set": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
@@ -927,7 +962,7 @@ export class MockHub {
             epoch: this.epoch,
             v: this.version,
             machines: clone(this.fixtures.agents.machines),
-            ...(this.fixtures.agents.boxes ? { boxes: clone(this.fixtures.agents.boxes) } : {}),
+            ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
             agents: this.agents,
             approvalDefaults: this.approvalDefaults,
           });
@@ -1275,12 +1310,10 @@ export class MockHub {
           ],
         });
         break;
-      case "agent.resume": {
-        const a = this.agents.find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
-        if (!a?.outcome) { err("not_found"); break; }
-        delete a.outcome;
-        this.emit(c, { t: "ok", re });
-        this.afterDelivery?.(a);
+      case "send.verify": {
+        const sent = this.sends.get(`${c.device}/${q.rid}`);
+        if (sent && this.agents.find((a) => agentID(a) === agentID(sent.request))?.box) err("not_supported");
+        else this.emit(c, { t: "ok", re });
         break;
       }
       case "history.query":
@@ -1490,6 +1523,12 @@ export class MockHub {
       refuse("agent_gone");
       return;
     }
+    const boxRefusal = a.box ? this.boxes.refusal(a, q) : undefined;
+    if (boxRefusal) {
+      // A held prompt stays held while its box recovers.
+      if (!releasing || boxRefusal !== "box_unavailable") refuse(boxRefusal);
+      return;
+    }
     if (a.stale) {
       refuse("machine_unreachable");
       return;
@@ -1505,8 +1544,9 @@ export class MockHub {
       }
     }
     if (q.kind === "text") {
+      // noclip is a box session's only writer: no dialog or moved-on aim there.
       if (
-        a.status === "blocked" &&
+        !a.box && a.status === "blocked" &&
         (q.aim.confirmMoved || q.aim.dialog !== a.ask?.id)
       ) {
         refuse("dialog_open", { dialog: a.ask?.id ?? "" });
@@ -1521,6 +1561,7 @@ export class MockHub {
       if (
         a.status === "working" ||
         a.status === "blocked" ||
+        a.driver?.state === "starting" ||
         (!releasing && (queue || this.awaitsWorking.has(agentID(q))))
       ) {
         r.queuedCompletion ??= a.completionSeq;
@@ -1539,7 +1580,7 @@ export class MockHub {
       const foreign = prompts
         .slice(index + 1)
         .filter((p) => p.device !== r.device);
-      if (foreign.length && !q.aim.confirmMoved) {
+      if (!a.box && foreign.length && !q.aim.confirmMoved) {
         refuse("conversation_moved", {
           prompts: foreign.length,
           from: [
@@ -1649,6 +1690,14 @@ export class MockHub {
       r.state = { ...r.state, promptId };
       this.finish(r, "delivered");
     } else this.finish(r, "delivered");
+    // A box run's turn opens on a prompt and ends on its interrupt.
+    if (a.driver && q.kind === "text") {
+      a.turn = `t-${r.request.rid}`;
+      this.setStatus(q.m, q.term, "working");
+    } else if (a.driver && q.kind === "interrupt") {
+      delete a.turn;
+      this.setStatus(q.m, q.term, "idle");
+    }
     this.afterDelivery?.(a, q);
   }
   private release() {
@@ -1842,6 +1891,7 @@ type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
 type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
 
 export interface MockControl {
+  failNextBox(failure: BoxFailure): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
@@ -1949,6 +1999,7 @@ export async function createMockTransport(): Promise<Transport> {
       scenario === "scroll-growing",
     );
   const hub = new MockHub(fixtures);
+  if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
   if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained", "chat-long-toggle", "chat-open-fails", "chat-no-transcript-paged", "chat-unreadable-scoped", "chat-empty-live"].includes(scenario ?? "")) hub.enableChat();
@@ -1992,6 +2043,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
+    failNextBox: (failure) => hub.boxes.failNext(failure),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),

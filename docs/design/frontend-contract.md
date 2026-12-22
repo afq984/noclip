@@ -39,6 +39,17 @@ Offline holds stay in the client until reconnect; preserve the original rid/aim.
 `inspect().viewingScreens` exposes active server subscriptions.
 The test suite creates a fresh page/hub per test; it never relies on test order.
 
+## Boxes
+
+Messages and states: [api.md §2.9](api.md#29-boxes). Show a box's status and its sentence from `boxStatus` in
+`shared/box-status.ts`. Apply `boxUpsert` from each delta by box ID, a new box last. Offer box actions only when
+`welcome.boxes` is present, and harnesses only from its list.
+
+`?mock=1&scenario=box-<name>` adds one box in the state `<name>` of `boxScenarios` (`shared/mock-box-hub.ts`); an
+`agent-` name adds an agent in that state too. `box-old-hub` is a hub without boxes. `failNextBox(failure)` on
+`window.__mockHub` makes the next box request end as an incomplete or pending creation, a failed or unconfirmed
+start or stop, missing logins, or a refused resume. The mock runs nothing: its transitions are immediate.
+
 ## DOM surface
 
 Use `data-testid` below exactly. IDs are repeatable where rows are repeated.
