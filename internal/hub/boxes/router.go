@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -394,6 +395,15 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 		}
 		if err != nil {
 			return err
+		}
+		// The host's folders are where the hub is now: it keeps nothing in
+		// them that a new start needs, and it can't be made anew.
+		if now := (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}); on && s.Unboxed && b.Phase == "stopped" && b.roots != now {
+			if err = r.moveHost(ctx, b, now, s.Settings.Program); err != nil {
+				return err
+			}
+			log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
+			continue
 		}
 		// A Stop needs only the runtime folder and the box's ID.
 		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen || b.RuntimeDir != s.RuntimeDir ||

@@ -143,6 +143,10 @@ func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool)
 func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error) {
 	return func(ctx context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
 		m, setup, err := h.ready(serving, q.Box)
+		if err != nil && q.Box != launch.HostID && h.off != nil {
+			// As with no host: boxes that are off look nothing up.
+			return boxes.StartedAgent{}, api.BoxesOff(h.off.Error())
+		}
 		if err != nil { // an earlier request with this key may have saved its agent
 			return boxes.StartedAgent{}, fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
@@ -204,23 +208,27 @@ func (h *hubBoxes) supervise(ctx context.Context, serving hubServing) {
 		return
 	}
 	setup, err := h.setups(serving)
+	if err != nil && h.off == nil { // startup has said why it keeps boxes off
+		fmt.Fprintln(os.Stderr, "noclip: boxes can't be opened:", err)
+	}
+	// Neither a fault of the host's nor one of the boxes' stops the other.
+	if setup.Host == nil && err != nil {
+		return
+	}
 	if setup.Host != nil {
-		if err != nil && h.off == nil { // startup has said why it keeps boxes off
-			fmt.Fprintln(os.Stderr, "noclip: boxes can't be opened:", err)
-		}
-		err = h.manager.RecordHost(ctx, *setup.Host)
-		if err == nil {
+		if err := h.manager.RecordHost(ctx, *setup.Host); err != nil {
+			fmt.Fprintln(os.Stderr, "noclip: the host can't be recorded:", err)
+			setup.Host = nil
+		} else {
+			started := setup
 			go func() {
-				if err := h.manager.SetRunning(context.Background(), launch.HostID, setup, true); err != nil {
+				if err := h.manager.SetRunning(context.Background(), launch.HostID, started, true); err != nil {
 					fmt.Fprintln(os.Stderr, "noclip: the host didn't start:", err)
 				}
 			}()
 		}
 	}
-	if err == nil {
-		err = h.manager.Supervise(ctx, setup)
-	}
-	if err != nil {
+	if err := h.manager.Supervise(ctx, setup); err != nil {
 		fmt.Fprintln(os.Stderr, "noclip: boxes can't be opened:", err)
 	}
 }

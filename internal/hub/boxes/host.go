@@ -66,6 +66,24 @@ func (m *Manager) RecordHost(ctx context.Context, s Setup) error {
 	return err
 }
 
+// moveHost gives the host's record, stopped, the folders the hub has now, with
+// settings that name its state folder.
+func (r records) moveHost(ctx context.Context, b box, now roots, program string) error {
+	if b.ID != launch.HostID {
+		return errStale
+	}
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		if _, err := c.ExecContext(ctx, `INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+			SELECT box,revision+1,?,harnesses,picks,?,protect FROM box_settings WHERE box=? AND revision=?`,
+			program, now.StateDir, b.ID, b.Desired); err != nil {
+			return err
+		}
+		return changeOne(ctx, c, `UPDATE boxes SET home=?,config_home=?,data_home=?,runtime_dir=?,state_dir=?,desired_revision=?
+			WHERE id=? AND phase='stopped' AND desired_revision=?`,
+			now.Home, now.ConfigHome, now.DataHome, now.RuntimeDir, now.StateDir, b.Desired+1, b.ID, b.Desired)
+	})
+}
+
 // HostMayRun reports whether the records leave the host's unit running.
 func HostMayRun(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row

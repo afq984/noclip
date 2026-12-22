@@ -16,6 +16,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -260,5 +261,89 @@ func TestServeHost(t *testing.T) {
 	}
 	if out := s.stop(); !strings.Contains(out, "systemctl --user stop noclip-host.service") {
 		t.Fatalf("the log doesn't name the unit: %q", out)
+	}
+}
+
+// With the host on and boxes off, a box's agent.start saves nothing and says so.
+func TestHostStartAgentWithBoxesOff(t *testing.T) {
+	e := createEnv(t)
+	h := &hubBoxes{db: e.db, hostAgents: true, off: errors.New("the hub listens on TCP")}
+	e.close()
+	db, err := store.OpenWithBoxes(e.h.State)
+	createCheck(t, err)
+	defer db.Close()
+	h.db = db
+	defer h.close()
+	_, err = h.start(e.h)(t.Context(), boxes.AgentStart{Box: "b-one", Device: "dev_phone", Key: "k", Harness: "claude"})
+	if why, ok := errors.AsType[api.BoxesOff](err); !ok || why != "the hub listens on TCP" || errors.Is(err, boxes.ErrUnknown) {
+		t.Fatal(err)
+	}
+}
+
+// The host's folders follow the hub's, so it starts after they moved.
+func TestHostFollowsItsFolders(t *testing.T) {
+	e := createEnv(t)
+	var units unitCalls
+	s := e.hostSetups(t, &units)
+	createCheck(t, e.m.RecordHost(t.Context(), *s.Host))
+	for _, name := range []string{"home2", "cfg2", "data2"} {
+		createCheck(t, os.Mkdir(e.root+"/"+name, 0700))
+	}
+	s.Host.Home, s.Host.ConfigHome, s.Host.DataHome = e.root+"/home2", e.root+"/cfg2", e.root+"/data2"
+	s.Host.Settings.State = e.root + "/state2"
+	t.Setenv("HOME", e.root+"/home2")
+	t.Setenv("XDG_CONFIG_HOME", e.root+"/cfg2")
+	t.Setenv("XDG_DATA_HOME", e.root+"/data2")
+	moved := e.h
+	moved.State = e.root + "/state2"
+	host, err := moved.hostSetup()
+	createCheck(t, err)
+	host.Unit = s.Host.Unit
+	s.Host = &host
+	if err := e.m.SetRunning(t.Context(), launch.HostID, s, true); err == nil {
+		t.Fatal(err, units.all())
+	}
+	if !slices.Contains(units.all(), "start") {
+		t.Fatal("never asked to start: ", units.all())
+	}
+	got, err := launch.ReadHostSettings(e.root + "/cfg2")
+	createCheck(t, err)
+	if got.State != e.root+"/state2" {
+		t.Fatal(got)
+	}
+	var home, state string
+	createCheck(t, e.db.DB.QueryRow("SELECT home,state_dir FROM boxes WHERE id='host'").Scan(&home, &state))
+	if home != e.root+"/home2" || state != e.root+"/state2" {
+		t.Fatal(home, state)
+	}
+}
+
+// A host that can't be recorded leaves the boxes open.
+func TestServeHostFaultLeavesBoxes(t *testing.T) {
+	e := createEnv(t)
+	gone := e.starting(t, "gone")
+	// Another record has what the host's would: it can't be saved.
+	_, err := e.db.DB.Exec("UPDATE boxes SET create_device='host',create_key='host' WHERE id=?", gone)
+	createCheck(t, err)
+	e.close()
+	s := serveAt(t, e.root)
+	configured, err := os.ReadFile(e.root + "/cfg/noclip/noclip.toml")
+	createCheck(t, err)
+	putTestFile(t, e.root+"/cfg/noclip/noclip.toml", string(configured)+"host_agents = true\n")
+	s.unit(gone, "dead")
+	s.up()
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		_, snapshot := s.app(t)
+		var listed []hub.Box
+		createCheck(t, json.Unmarshal(snapshot["boxes"], &listed))
+		if len(listed) == 1 && listed[0].Box == gone && listed[0].Phase == "stopped" {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("the box was left: %+v", listed)
+		}
+	}
+	if out := s.stop(); !strings.Contains(out, "the host can't be recorded") {
+		t.Fatalf("%q", out)
 	}
 }

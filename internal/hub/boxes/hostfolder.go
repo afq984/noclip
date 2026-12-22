@@ -109,8 +109,9 @@ func resolved(path string) string {
 }
 
 // boxOwned says whose home or journals hold dir, and where in them. It goes by
-// the folders themselves, not their names, up from dir, so that no link or
-// second mount hides one.
+// the folders themselves, not their names, up from dir, so that no link and no
+// mount of a whole one hides it. A bind mount of a folder inside one is not
+// seen; only the user can make such a mount, not a box.
 func (r records) boxOwned(ctx context.Context, s Setup, dir string) (id, rest string, journal bool, err error) {
 	// A box's folders stay where its record has them, whatever the hub uses now.
 	data, states := map[string]bool{s.DataHome: true}, map[string]bool{s.Settings.State: true}

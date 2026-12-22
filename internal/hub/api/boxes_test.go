@@ -118,6 +118,7 @@ func TestAgentStart(t *testing.T) {
 			`{"code":"bad_request","detail":{"box":"b-1","boxFolder":"~/src/web","folder":"~/s/web","from":"~/web","reason":"folder","why":"box_home"},"t":"err"}`},
 		{&boxes.FolderError{Why: "missing", Folder: "~/gone"}, `{"code":"bad_request","detail":{"folder":"~/gone","reason":"folder","why":"missing"},"t":"err"}`},
 		{boxes.ErrNotOffered, `{"code":"not_supported","t":"err"}`},
+		{BoxesOff("the hub listens on TCP"), `{"code":"box_unavailable","detail":{"reason":"failed"},"t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
 	} {
