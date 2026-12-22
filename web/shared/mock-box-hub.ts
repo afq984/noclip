@@ -73,6 +73,19 @@ const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: 
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
 const ok = (result: { box?: string; agent?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
 
+const size = (v: string) => new TextEncoder().encode(v).length;
+/** The start choices the hub would refuse, whatever the box's state. */
+function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
+  const { folder, mode, model } = q;
+  // Relative to the box's home, with nothing that could climb out of it.
+  if (folder !== undefined && (size(folder) > 256 || /[\x00-\x1f\x7f]/.test(folder)
+    || folder.split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
+  if (model !== undefined && (!model || size(model) > 128 || /^-|[\x00-\x1f\x7f]/.test(model))) return fail("bad_request");
+  // The hub starts every agent in the mode that doesn't ask.
+  if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") return fail("not_supported");
+  return;
+}
+
 export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
@@ -255,6 +268,14 @@ export class MockBoxes {
       if (box.reason === "check_failed" || box.reason === "settings_changed") this.set(box, "running");
       return ok();
     }
+    if (box.phase === "stopping") {
+      // Never a second writer: the old run has to be gone before a new one starts.
+      if (this.take("stop_unconfirmed")) {
+        this.set(box, "stopping", "stop_unconfirmed");
+        return failed("stop_unconfirmed");
+      }
+      this.endAll(box);
+    }
     if (box.reason === "pending_install" && this.take("pending_install")) return failed("pending_install");
     this.set(box, "starting");
     const failure = this.take("start_failed", "start_unconfirmed", "incompatible", "cancelled");
@@ -275,14 +296,20 @@ export class MockBoxes {
       this.set(box, "stopping", "stop_unconfirmed");
       return fail("outcome_unknown");
     }
+    this.endAll(box);
+    return ok();
+  }
+  /** The box is confirmed gone, with every run in it. */
+  private endAll(box: Box) {
     for (const a of this.host.agents())
       if (a.box?.box === box.box && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a);
     this.set(box, "stopped");
-    return ok();
   }
   private start(device: string, q: Extract<Request, { t: "agent.start" }>): BoxReply {
     const box = this.boxes.find((b) => b.box === q.box);
     if (!box) return fail("not_found");
+    const bad = badChoices(q);
+    if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
     const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);
     const old = this.keys.get(key);

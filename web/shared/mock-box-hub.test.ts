@@ -199,7 +199,7 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   assert.ok(started.t === "ok" && started.agent);
   const id = started.agent, ref = { box: "b-scenario", agent: id };
   assert.deepEqual(await request(start), { ...started, re: "q4" });
-  assert.equal(await result({ ...start, mode: "plan" }), "rid_conflict");
+  assert.equal(await result({ ...start, folder: "src" }), "rid_conflict");
 
   assert.equal(await result(prompt(agent(id), "prompt-01")), "delivered");
   const turn = agent(id).turn!;
@@ -320,6 +320,59 @@ test("a suspended agent keeps its open turn and reads unknown", async () => {
   hub.boxes.scene("a-scenario", { driver: { state: "initializing", run: "j-scenario", reason: "stalled" } });
   const a = agent("a-scenario");
   assert.deepEqual([a.status, a.turn, a.questions!.length, a.conv!.liveness], ["unknown", "t-scenario", 2, "pending"]);
+});
+
+test("start choices the hub would refuse are refused", async () => {
+  const { result } = await setup("running");
+  const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
+  const bad = ["../etc", "/etc", "a/../b", "a//b", ".", "a\nb", "x".repeat(257)];
+  for (const [i, folder] of bad.entries())
+    assert.equal(await result({ ...start, key: `f${i}`, folder }), "bad_request", folder);
+  for (const [i, model] of ["", "-x", "a\0b", "m".repeat(129)].entries())
+    assert.equal(await result({ ...start, key: `m${i}`, model }), "bad_request");
+  assert.equal(await result({ ...start, key: "p1", mode: "plan" }), "not_supported");
+  assert.equal(await result({ ...start, key: "ok1", folder: "src/api", mode: "default" }), "ok");
+});
+
+test("a start after an unconfirmed stop ends the old runs first", async () => {
+  const { hub, request, result, agent, box } = await setup("running");
+  const started = await request({ t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" });
+  assert.ok(started.t === "ok" && started.agent);
+  const id = started.agent, start = { t: "box.start", box: "b-scenario" } as const;
+  hub.boxes.failNext("stop_unconfirmed");
+  assert.equal(await result({ ...start, t: "box.stop" }), "outcome_unknown");
+  hub.boxes.failNext("stop_unconfirmed");
+  assert.equal(await result(start), "box_failed");
+  assert.equal(box("b-scenario").phase, "stopping");
+  assert.equal(await result(start), "ok");
+  assert.deepEqual([agent(id).driver!.state, agent(id).driver!.resume], ["stopped", true]);
+  assert.equal(await result(prompt(agent(id), "prompt-01")), "agent_gone");
+});
+
+test("a late repeat gets its own reply before the hub looks at the current state", async () => {
+  const { request, result, agent } = await setup("running");
+  const start = { t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" } as const;
+  const started = await request(start);
+  assert.ok(started.t === "ok" && started.agent);
+  const id = started.agent, box = agent(id).box!;
+  const stop = { t: "agent.stop", key: "x1", box } as const;
+  assert.equal(await result(stop), "ok");
+  const resume = { t: "agent.resume", key: "u1", run: agent(id).driver!.run, box } as const;
+  assert.equal(await result(resume), "ok");
+  const run = agent(id).driver!.run;
+  assert.equal(await result({ t: "box.stop", box: box.box }), "ok");
+  assert.deepEqual(await request(start), { ...started, re: "q6" });
+  assert.equal(await result(stop), "ok");
+  assert.equal(await result(resume), "ok");
+  assert.deepEqual([agent(id).driver!.state, agent(id).driver!.run], ["stopped", run]);
+});
+
+test("one suspended agent leaves its neighbor working", async () => {
+  const { request, result, agent } = await setup("agent-suspended");
+  const started = await request({ t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" });
+  assert.ok(started.t === "ok" && started.agent);
+  assert.equal(await result(prompt(agent(started.agent), "prompt-01")), "delivered");
+  assert.equal(await result(prompt(agent("a-scenario"), "prompt-02")), "agent_suspended");
 });
 
 test("discard approves the loss it was shown, on both streams", async () => {

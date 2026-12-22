@@ -258,6 +258,9 @@ export interface BoxHarness {
   kind: string;
   name: string;
   agents: boolean;
+  /** The start choices the hub reports. Absent: offer none and send none. */
+  modes?: string[];
+  models?: string[];
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the

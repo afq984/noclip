@@ -931,7 +931,7 @@ hub without these messages answers them with `bad_request`.
 | running | running (check_failed, settings_changed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
 | recovering | running · recovering (stalled, check_failed, settings_changed) | as running | stops |
 | restart | running · restart, or starting · · incompatible | `incompatible` | stops |
-| stopping | stopping (stop_unconfirmed) | finishes the stop, then starts; `unit_active` while the old run is there | tries again |
+| stopping | stopping (stop_unconfirmed) | finishes the stop, then starts; `stop_unconfirmed` while the old run is there | tries again |
 | deleting | deleting | `box_unavailable` | `box_unavailable` |
 
 Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
@@ -990,8 +990,15 @@ show as unknown, and output the hub hasn't read may be lost.
   again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
   process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
   and leaves the session running.
-- **agent.start.** The hub picks the agent's ID. `folder` is relative to the box's home. Omitted choices mean the home,
-  the harness's mode that doesn't ask, and its default model.
+- **agent.start.** The hub picks the agent's ID. Omitted choices mean the home, the harness's mode that doesn't ask, and
+  its default model. The app offers only the modes and models `welcome.boxes` reports, which in the first trial are none
+  (the team's proposal; the owner's decision has the user choose them), and never reads a choice off an earlier run.
+  Refused whatever the box's state:
+  - `folder`: relative to the box's home, at most 256 bytes, with no control character and no empty, `.` or `..`
+    part, else `bad_request`. The hub's code today joins any path (`internal/hub/boxes/claude.go`), so this is a check
+    it has to add.
+  - `model`: at most 128 bytes, no control character, not starting `-`, else `bad_request`.
+  - `mode`: anything but `default` or `bypassPermissions` is `not_supported` (`boxes/claude/command.go:69–74`).
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **agent.discard** approves the loss on both streams at once. `driver.loss` names `stdout` and `stderr`, each in bytes,
   0 or `"unknown"`; the app shows both before asking. It appears once the process has ended (the driver stays
