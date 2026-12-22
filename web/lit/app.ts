@@ -22,7 +22,7 @@ import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
-import { newAgent } from "./agent-start.ts";
+import { newAgent, shownFolder } from "./agent-start.ts";
 import { canStartAgents } from "./new-agent.ts";
 import {
   bySince,
@@ -174,14 +174,17 @@ export class HubApp extends SignalWatcher(LitElement) {
       )?.focus();
       return;
     }
-    // By the key's place: on a Mac Alt+A types another letter.
+    // By the key's place: on a Mac Option+A types a letter, so there it's left to a field.
     if (
       e.altKey &&
       e.code === "KeyA" &&
       !e.ctrlKey &&
       !e.metaKey &&
       canStartAgents(this.hub) &&
-      !(e.target as HTMLElement).closest("input, textarea, [contenteditable]")
+      !(
+        navigator.platform.startsWith("Mac") &&
+        (e.target as HTMLElement).closest("input, textarea, [contenteditable]")
+      )
     ) {
       e.preventDefault();
       this.navigate(newAgent);
@@ -531,7 +534,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
+            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : a.box && a.name.length > 24 ? "Message the agent…" : `Message ${a.label || a.name}…`}
             rows="1"
             enterkeyhint="enter"
             @input=${(e: Event) => {
@@ -704,7 +707,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
-    const rest = `· ${a?.kind ?? "History"}${a?.cwd ? ` · ${a.cwd}` : ""}`;
+    // A box's folder is written from its home, as where it was chosen.
+    const cwd = a?.cwd && box ? shownFolder(a.cwd) : a?.cwd;
+    const rest = `· ${a?.kind ?? "History"}${cwd ? ` · ${cwd}` : ""}`;
     if (!box)
       return html`<span class="where"
         >·

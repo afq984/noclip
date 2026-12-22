@@ -1739,10 +1739,18 @@ for (const size of sizes)
     await expect(start).toBeDisabled();
     const sentence = screen.getByText("without asking");
     await expect(sentence).toBeHidden();
+    const choose = screen.getByText("Choose where it should run.");
+    await expect(choose).toBeVisible();
+    // A line, not the icon at its own size.
+    const line = await screen.locator(".host-note").boundingBox();
+    expect(line!.height).toBeLessThan(50);
     const home = screen.getByRole("button", { name: /Home/ });
     const before = await home.boundingBox();
     await home.click();
     await expect(sentence).toBeVisible();
+    await expect(choose).toBeHidden();
+    // The cursor stays in the message, and a phone's keyboard up.
+    await expect(field).toBeFocused();
     // Saying it moves nothing under the finger.
     expect(await home.boundingBox()).toEqual(before);
     await start.click();
@@ -1753,6 +1761,13 @@ for (const size of sizes)
     await expect(page.getByTestId("transcript")).toContainText(
       "Fix the login redirect",
     );
+    if (size.width >= 900) {
+      // At a desk the cursor is in the new agent's message, and Alt+A works from there.
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      await page.keyboard.press("Alt+a");
+      await expect(screen).toBeVisible();
+      await page.goBack();
+    }
     // The screen has become the conversation: Back doesn't return to it.
     await page.goBack();
     await expect(page.getByTestId("agents-list")).toBeVisible();
@@ -1795,8 +1810,8 @@ for (const size of sizes)
     const places = screen.locator(".place");
     await screen.getByRole("button", { name: "Another folder…" }).click();
     const sheet = page.getByRole("dialog", { name: "Where" });
-    await expect(sheet.getByLabel("Folder, from its home")).toBeFocused();
-    await sheet.getByLabel("Folder, from its home").fill("~/d/noclip/");
+    await expect(sheet.getByLabel("Folder", { exact: true })).toBeFocused();
+    await sheet.getByLabel("Folder", { exact: true }).fill("~/d/noclip/");
     await page.waitForTimeout(650);
     await sheet.getByRole("button", { name: "Use ~/d/noclip" }).click();
     await expect(sheet).toHaveCount(0);
@@ -1817,3 +1832,17 @@ for (const size of sizes)
     );
     expect(await home.boundingBox()).toEqual(before);
   });
+
+test("the ticked place stays in sight when little height is left", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=boxes");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  // The last box's home, below the others.
+  const last = screen.locator(".place:not(.place--more)").last();
+  await last.click();
+  await page.setViewportSize({ width: 375, height: 390 });
+  await expect(last).toBeInViewport({ ratio: 1 });
+});

@@ -5,6 +5,7 @@ import { SignalWatcher } from "@lit-labs/signals";
 import {
   picks,
   places,
+  shownFolder,
   takesAgents,
   tooLong,
   type Place,
@@ -13,10 +14,6 @@ import { boxName, boxNote } from "./boxes.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
-
-/** A folder as the user reads it. */
-const shown = (folder: string) =>
-  !folder ? "~" : folder.startsWith("/") ? folder : `~/${folder}`;
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -29,8 +26,37 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  private ticked = "";
+  private resized = new ResizeObserver(() => this.reveal());
   protected firstUpdated() {
     this.querySelector("textarea")?.focus();
+    // With a keyboard up there's room for few places.
+    this.resized.observe(this.querySelector(".places")!);
+  }
+  /** The ticked place is never out of sight: an agent would start in the wrong project. */
+  private reveal() {
+    this.querySelector('.place[aria-pressed="true"]')?.scrollIntoView({
+      block: "nearest",
+    });
+  }
+  protected updated() {
+    const ticked = JSON.stringify(this.model.agentStart.place(this.model));
+    if (ticked !== this.ticked) this.reveal();
+    this.ticked = ticked;
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.resized.disconnect();
+    // At a desk, what's typed next goes to the new agent.
+    if (
+      this.model.agentStart.takeArrival() &&
+      matchMedia("(min-width: 900px) and (pointer: fine)").matches
+    )
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>("[data-testid=composer-input]")
+          ?.focus(),
+      );
   }
   private submit() {
     void this.model.agentStart.press(this.model, this.model.draft);
@@ -57,7 +83,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <span class="place-name">${name}</span>
       <span class="place-where"
         >${boxName(box)} ·
-        ${shown(place.folder)}${note ? ` · ${note}` : ""}</span
+        ${shownFolder(place.folder)}${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;
@@ -87,7 +113,13 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         </button>
         <h1>New agent</h1>
       </header>
-      <div class="places">
+      <div
+        class="places"
+        @mousedown=${
+          // A tap on a place leaves the cursor in the message, and a phone's keyboard up.
+          (event: Event) => event.preventDefault()
+        }
+      >
         <div class="places-list" role="group" aria-labelledby="where">
           <h2 class="places-h" id="where">Where</h2>
           ${places(m, this.typed, start.choice.place).map((p) => this.placeRow(p))}
@@ -103,17 +135,20 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       </div>
       <div class="dock">
         <div class="dock-inner">
-          ${
-            // Its line is there before the host is ticked, so that no place moves under the tap.
-            m.boxes.some((b) => b.kind === "host")
-              ? html`<p class="host-note" ?data-unsaid=${box?.kind !== "host"}>
-                  ${icon("host")}<span
-                    ><b>Host.</b> It can do anything you can, without
-                    asking.</span
-                  >
-                </p>`
-              : nothing
-          }
+          <p class="host-note">
+            ${
+              // Both are there whatever is ticked, so that no place moves under the tap.
+              m.boxes.some((b) => b.kind === "host")
+                ? html`<span ?data-unsaid=${box?.kind !== "host"}
+                    >${icon("host")}<span
+                      ><b>Host.</b> It can do anything you can, without
+                      asking.</span
+                    ></span
+                  >`
+                : nothing
+            }
+            <span ?data-unsaid=${!!place}>Choose where it should run.</span>
+          </p>
           ${start.failure ? html`<p class="box-notice" role="alert">${start.failure}</p>` : nothing}
           ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
           ${
@@ -192,7 +227,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               .model=${m}
               .targets=${targets}
               .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
-              @close=${() => (this.folder = false)}
+              @close=${async () => {
+                this.folder = false;
+                await this.updateComplete;
+                this.querySelector("textarea")?.focus();
+              }}
               @place=${(event: CustomEvent<Place>) => {
                 this.typed = event.detail;
                 start.choose(m, { place: event.detail });

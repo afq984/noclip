@@ -30,19 +30,23 @@ const textBytes = 16384;
 export const tooLong = (text: string) =>
   new TextEncoder().encode(text).length > textBytes;
 
-/** What the list calls an agent the user started: the message's first words. */
+/** What the list calls an agent the user started: the message's first words, with "…" where
+ * its first line is cut. */
 export function firstWords(text: string) {
   let name = "";
   for (const word of text.trim().split("\n")[0]!.split(/\s+/)) {
     const next = name ? `${name} ${word}` : word;
-    // 64 B as Go encodes it, as a box's label, and short enough for a row.
-    if ([...next].length > 40 || encodedBytes(next) - 2 > 64)
-      return name || [...word].slice(0, 16).join("");
+    // With the "…", 64 B as Go encodes it, as a box's label, and short enough for a row.
+    if ([...next].length > 39 || encodedBytes(next) - 2 > 61)
+      return `${name || [...word].slice(0, 16).join("")}…`;
     name = next;
   }
   return name;
 }
 
+/** A folder as the user reads it: "" is home, and a relative one starts there. */
+export const shownFolder = (folder: string) =>
+  !folder ? "~" : /^[/~]/.test(folder) ? folder : `~/${folder}`;
 /** A folder as the app sends it, from how it's listed: relative to home without the `~`. */
 export const homeRelative = (folder: string) =>
   folder === "~" ? "" : folder.startsWith("~/") ? folder.slice(2) : folder;
@@ -108,7 +112,14 @@ export class AgentStart {
     { box: string; agent: string; text: string } | undefined
   >(undefined);
   private sent = 0;
+  private arrived = false;
 
+  /** Once, after a start became its agent's conversation. */
+  takeArrival() {
+    const arrived = this.arrived;
+    this.arrived = false;
+    return arrived;
+  }
   /** The start that still has to be answered. */
   private get asking() {
     const record = this.record.get();
@@ -253,8 +264,9 @@ export class AgentStart {
     )
       return;
     this.made.set(undefined);
-    if (model.route === newAgent)
-      model.navigate(`/a/${boxMachine(made.box)}/${made.agent}`, true);
+    if (model.route !== newAgent) return;
+    this.arrived = true;
+    model.navigate(`/a/${boxMachine(made.box)}/${made.agent}`, true);
   }
   /** The phone is a new device: a start the old one saved is never asked again. */
   elsewhere(model: HubStore) {

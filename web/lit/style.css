@@ -541,10 +541,10 @@ hub-new-agent {
   color: inherit;
 }
 .place[aria-pressed="true"] {
-  background: var(--surface-2);
+  background: var(--bg-hover);
 }
 .place > svg,
-.host-note > svg {
+.host-note svg {
   width: 1.25rem;
   height: 1.25rem;
   color: var(--text-muted);
@@ -573,9 +573,7 @@ hub-new-agent {
   color: var(--accent);
 }
 .host-note {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  display: grid;
   margin: 0 var(--space-1) var(--space-2);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -588,7 +586,7 @@ hub-new-agent {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-bottom: var(--space-3);
+  margin: var(--space-3) 0;
 }
 .target {
   display: inline-flex;
@@ -600,16 +598,31 @@ hub-new-agent {
   height: 1.25rem;
 }
 .target[aria-pressed="true"] {
-  background: var(--surface-2);
+  border-color: var(--text);
+  background: var(--bg-hover);
   font-weight: var(--weight-medium);
 }
-.folder-use {
+.new-box-form .folder-use {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.host-note[data-unsaid] {
+/* One line for both sentences, as high as the taller: saying either moves nothing. */
+.host-note > span {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--space-2);
+}
+.host-note > [data-unsaid] {
   visibility: hidden;
+}
+@media (pointer: coarse) {
+  .new-composer .pick {
+    min-height: var(--target);
+  }
 }
 .new-composer {
   display: flex;

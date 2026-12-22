@@ -53,13 +53,13 @@ export class HubFolderSheet extends SheetElement {
             : nothing
         }
         <form class="new-box-form" @submit=${(event: Event) => this.use(event)}>
-          <label class="label" for="folder">Folder, from its home</label>
+          <label class="label" for="folder">Folder</label>
           <input
             id="folder"
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
-            placeholder="d/project"
+            placeholder="~/d/project"
             @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
           />
           <button class="btn box-sheet-act folder-use" type="submit">
