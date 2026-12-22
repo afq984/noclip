@@ -420,3 +420,250 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await expect(stop).toHaveText("Stop");
   expect(hub.sent.length).toBe(2);
 });
+
+const blocked =
+  "Still deleting saved data. Close any other noclip tab or window.";
+const failed = "Couldn't delete saved data. Close noclip and open it again.";
+/** What the phone holds: the database's entries and the draft journal. */
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const names = (await indexedDB.databases()).map((db) => db.name);
+    let entries: IDBValidKey[] = [];
+    if (names.includes("hub-lit-v1"))
+      entries = await new Promise((resolve) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onsuccess = () => {
+          const all = open.result
+            .transaction("data")
+            .objectStore("data")
+            .getAllKeys();
+          all.onsuccess = () => {
+            open.result.close();
+            resolve(all.result);
+          };
+        };
+      });
+    return {
+      entries,
+      journal: localStorage.getItem("hub-lit-draft-recovery"),
+    };
+  });
+const nothing = { entries: [], journal: null };
+async function unpair(page: Page, prepare?: () => Promise<void>) {
+  await page.goto("/settings");
+  await prepare?.();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Unpair this device" }).click();
+}
+
+test("unpairing closes notifications and stops the other pages", async ({
+  context,
+  page,
+}) => {
+  await context.grantPermissions(["notifications"]);
+  const hub = fakeHub();
+  await hub.serve(page);
+  await page.goto("/");
+  await pair(page);
+  await page.goto("/a/devbox/question");
+  await input(page).fill("draft");
+  const other = await context.newPage();
+  await hub.serve(other);
+  await other.goto("/a/devbox/question");
+  await expect(input(other)).toHaveValue("draft");
+  const shown = () =>
+    page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      return (await registration?.getNotifications())?.length;
+    });
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js");
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification("api needs you", { body: "go test" });
+  });
+  await expect.poll(shown).toBe(1);
+  await unpair(page);
+  await expect(page.getByRole("alert")).toContainText(
+    "This device was unpaired",
+  );
+  await expect(other.getByTestId("pairing")).toBeVisible();
+  await expect.poll(() => stored(page)).toEqual(nothing);
+  expect((await shown()) ?? 0).toBe(0);
+});
+
+test("a deletion that failed is finished before anything is paired", async ({
+  page,
+}) => {
+  const hub = fakeHub();
+  await hub.serve(page);
+  await page.goto("/");
+  await pair(page);
+  await unsent(page, hub);
+  const breakDeleting = () => {
+    const real = IDBFactory.prototype.deleteDatabase;
+    IDBFactory.prototype.deleteDatabase = function (name: string) {
+      if (name !== "hub-lit-v1") return real.call(this, name);
+      const request = {} as IDBOpenDBRequest;
+      setTimeout(() => request.onerror?.(new Event("error")));
+      return request;
+    };
+  };
+  await unpair(page, () => page.evaluate(breakDeleting));
+  await expect(page.getByRole("alert")).toHaveText(failed);
+  // It still fails when the app opens again, so there is one more thing to say.
+  await page.addInitScript(
+    `if (!sessionStorage.getItem("works")) (${breakDeleting})()`,
+  );
+  await page.goto("/");
+  const stuck = `${failed} If that doesn't help, clear this site's data in your browser's settings.`;
+  await expect(page.getByRole("alert")).toHaveText(stuck);
+  await page.getByLabel("Code", { exact: true }).fill("K7QF-3MZD");
+  await page.getByLabel("Device name").fill("Test phone");
+  await page.getByRole("button", { name: "Pair", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pair" })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveText(stuck);
+  // The app opens again, where deleting works.
+  await page.evaluate(() => sessionStorage.setItem("works", "1"));
+  hub.id = "hub-b";
+  hub.mode = "up";
+  await page.goto("/a/devbox/question");
+  await pair(page);
+  await expect(input(page)).toHaveValue("");
+  expect(hub.sent).toEqual([]);
+});
+
+test("a deletion that waits for another page says so, and finishes", async ({
+  context,
+  page,
+}) => {
+  const hub = fakeHub();
+  await hub.serve(page);
+  // A page that isn't the app, loaded before the service worker would answer for it.
+  const holder = await context.newPage();
+  await holder.route("**/holder", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await holder.goto("/holder");
+  await page.goto("/");
+  await pair(page);
+  await unsent(page, hub);
+  hub.mode = "up";
+  // A connection that doesn't close when asked to.
+  await holder.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onsuccess = () => {
+          Object.assign(window, { held: open.result });
+          resolve();
+        };
+      }),
+  );
+  await unpair(page);
+  await expect(page.getByRole("alert")).toHaveText(blocked);
+  await holder.close();
+  await expect(page.getByRole("alert")).toContainText(
+    "This device was unpaired",
+  );
+  await expect.poll(() => stored(page)).toEqual(nothing);
+});
+test("a page that missed the end sends nothing it held", async ({
+  context,
+  page,
+}) => {
+  await page.addInitScript(() =>
+    addEventListener("storage", (e) => e.stopImmediatePropagation(), true),
+  );
+  const first = fakeHub(),
+    second = fakeHub();
+  await first.serve(page);
+  await page.goto("/");
+  await pair(page);
+  const other = await context.newPage();
+  await second.serve(other);
+  await unsent(page, first);
+  // The second page unpairs without a connection, so it sends nothing of the first's.
+  second.mode = "gone";
+  await unpair(other);
+  await expect.poll(() => stored(other)).toEqual(nothing);
+  // The same hub again, so only the end tells the first page apart.
+  second.mode = "up";
+  await pair(other);
+  await page.evaluate(() => Object.assign(window, { before: true }));
+  first.mode = "up";
+  await page.waitForFunction(() => !("before" in window), undefined, {
+    timeout: 40_000,
+  });
+  await expect(input(page)).toHaveValue("");
+  expect([...first.sent, ...second.sent]).toEqual([]);
+});
+
+test("a browser call that never answers doesn't stop unpairing or pairing", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const never = () => new Promise<never>(() => {});
+    ServiceWorkerRegistration.prototype.getNotifications = never;
+    PushManager.prototype.getSubscription = never;
+  });
+  const hub = fakeHub();
+  await hub.serve(page);
+  await page.goto("/");
+  await pair(page);
+  await unsent(page, hub);
+  hub.id = "hub-b";
+  hub.mode = "up";
+  await expect(page.getByTestId("pairing")).toBeVisible({ timeout: 40_000 });
+  await pair(page, notice);
+  await unpair(page);
+  await expect(page.getByRole("alert")).toContainText(
+    "This device was unpaired",
+  );
+  await expect.poll(() => stored(page)).toEqual(nothing);
+  await pair(page);
+});
+
+test("unpairing lets a page that couldn't save pair again", async ({
+  page,
+}) => {
+  const hub = fakeHub();
+  await hub.serve(page);
+  await page.goto("/");
+  await pair(page);
+  // Data from before the hub was recorded, and storage that is full at the start.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("data", "readwrite");
+          tx.objectStore("data").delete("hub");
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    let full = true;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (key === "hub" && full) {
+        full = false;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  const warning = page.getByText("Couldn't save on this device.");
+  await unpair(page, () => expect(warning).toBeVisible());
+  await expect(page.getByRole("alert")).toContainText(
+    "This device was unpaired",
+  );
+  await expect.poll(() => stored(page)).toEqual(nothing);
+  await pair(page);
+
+  await expect(warning).toHaveCount(0);
+});

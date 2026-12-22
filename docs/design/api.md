@@ -382,7 +382,8 @@ order after each commit, so a device never sees version N+1 before N.
 - `events` is capped at 50 MB and evicts whole streams, least recently opened first.
 - Never evicted: `cred`, unfinished `sends` and `drafts`.
 - Screen frames are never persisted.
-- Unpair deletes the database.
+- Unpair and revocation delete the database, the notifications shown and the push subscription.
+  One that is cut off is finished before the phone pairs again, and other open pages stop first.
 - The database records its hub's ID. A phone paired with a hub that has another ID deletes what is
   stored before any of it is read or sent.
 

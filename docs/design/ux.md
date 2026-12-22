@@ -359,12 +359,16 @@ and appear read-only as "Set on the hub".
 Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
 (iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
 deletes drafts, held messages and the cache on this device.") then clears IndexedDB, the push
-subscription and the credential. Pairing with a different hub deletes the previous one's data and
-says what was unsent: "Deleted your drafts and 2 unsent messages for the old hub." With drafts or
-unsent messages stored, the pairing screen says beforehand, unless the hub is the same one:
-"Pairing with a different hub deletes your drafts and 2 unsent messages."
-After pairing the same hub again, what was sent but not confirmed isn't sent again by itself. **Revoke**
-confirms ("Revoke Work laptop? It loses access until paired again."). Laptop: one column, ≤ 640 px.
+subscription and the credential, and closes the notifications; a revoked device does the same. While
+another open page still holds the data, Pairing says "Still deleting saved data. Close any other
+noclip tab or window." If deleting fails it says "Couldn't delete saved data. Close noclip and open
+it again.", and if that deletion was already unfinished at the start, "If that doesn't help, clear
+this site's data in your browser's settings." Pairing with a different hub deletes the previous
+one's data and says what was unsent: "Deleted your drafts and 2 unsent messages for the old hub."
+With drafts or unsent messages stored, the pairing screen says beforehand, unless the hub is the
+same one: "Pairing with a different hub deletes your drafts and 2 unsent messages." After pairing
+the same hub again, what was sent but not confirmed isn't sent again by itself. **Revoke** confirms
+("Revoke Work laptop? It loses access until paired again."). Laptop: one column, ≤ 640 px.
 
 ### 4.6 Entry from a push notification
 

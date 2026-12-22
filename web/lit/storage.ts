@@ -1,5 +1,25 @@
 import { boxPreview } from "../shared/preview.ts";
 
+/** In localStorage, which every page of the app sees. ENDED changes when pages opened before must
+ * stop: the pairing ended, or the data went to another hub. WIPING stays while it is deleted. */
+export const ENDED = "hub-lit-ended";
+const WIPING = "hub-lit-wiping";
+function read(key: string) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+function write(key: string, value?: string) {
+  try {
+    if (value === undefined) globalThis.localStorage?.removeItem(key);
+    else globalThis.localStorage?.setItem(key, value);
+  } catch {
+    // Without localStorage, only this page knows.
+  }
+}
+
 /** Durable, device-local data. Screen frames deliberately never enter this store.
  * The boxes preview keeps its own copy so Reset never touches anything else. */
 /** Said when the store can't be told whose its data is: only a new start with room helps. */
@@ -13,8 +33,38 @@ export class LocalData {
   warning = "";
   /** Set while erasing and after it succeeds: nothing is read or written. */
   private erasing = false;
+  private since = read(ENDED);
+  private get gone() {
+    return this.erasing || this.unfinished || read(ENDED) !== this.since;
+  }
+  /** A pairing's data is still to be deleted. */
+  get unfinished() {
+    return read(WIPING) !== null;
+  }
+  /** Another page has ended the pairing, or given the phone away, since this one loaded. */
+  get stale() {
+    return !this.unfinished && read(ENDED) !== this.since;
+  }
+  /** Stops the pages opened before, and keeps this one going. */
+  private announce() {
+    write(ENDED, `${Date.now()} ${Math.random()}`);
+    this.since = read(ENDED);
+  }
+  /** Starts a pairing's end: nothing is read or written until ended(). */
+  end() {
+    // To finish an end that was begun, the others have been told.
+    if (!this.unfinished) this.announce();
+    write(WIPING, "1");
+    write(this.journal);
+  }
+  ended() {
+    write(WIPING);
+    // Nothing is left to protect.
+    this.erasing = false;
+    this.warning = "";
+  }
   private database() {
-    if (this.erasing) return Promise.resolve(undefined);
+    if (this.gone) return Promise.resolve(undefined);
     return (this.db ??=
       typeof indexedDB === "undefined"
         ? Promise.resolve(undefined)
@@ -36,7 +86,7 @@ export class LocalData {
           }));
   }
   draftJournal(): Record<string, string> | undefined {
-    if (this.erasing) return undefined;
+    if (this.gone) return undefined;
     try {
       if (typeof localStorage === "undefined") return undefined;
       const raw = localStorage.getItem(this.journal);
@@ -55,7 +105,7 @@ export class LocalData {
   }
   journalDrafts(drafts: Record<string, string>) {
     try {
-      if (!this.erasing && typeof localStorage !== "undefined")
+      if (!this.gone && typeof localStorage !== "undefined")
         localStorage.setItem(this.journal, JSON.stringify(drafts));
     } catch {
       this.warning =
@@ -109,6 +159,7 @@ export class LocalData {
     const lost = await this.unsent();
     const db = await this.database();
     if (!db) return "";
+    this.announce();
     this.journalDrafts({});
     // One transaction, so that the data never passes to the new hub in part.
     const done = await new Promise<boolean>((resolve) => {
@@ -174,7 +225,8 @@ export class LocalData {
   /** False if the database is there and didn't take the write. */
   async set(key: string, value: unknown): Promise<boolean> {
     const db = await this.database();
-    if (!db) return true;
+    // The end may have come while the database opened.
+    if (!db || this.gone) return true;
     return new Promise((resolve) => {
       const tx = db.transaction("data", "readwrite");
       tx.objectStore("data").put(value, key);
