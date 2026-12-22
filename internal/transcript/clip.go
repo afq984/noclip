@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 )
 
@@ -43,12 +44,62 @@ func lineTail(s string, n, cap int) string {
 	return s
 }
 
+// Copy returns events that Trim can cut without changing the ones given. Texts
+// are shared.
+func Copy(events []Event) []Event {
+	v := reflect.ValueOf(&events).Elem()
+	copyValue(v)
+	return events
+}
+
+func copyValue(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			p := reflect.New(v.Type().Elem())
+			p.Elem().Set(v.Elem())
+			copyValue(p.Elem())
+			v.Set(p)
+		}
+	case reflect.Slice:
+		if v.Len() > 0 {
+			s := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			reflect.Copy(s, v)
+			for i := range s.Len() {
+				if s.Index(i).Kind() == reflect.String {
+					break
+				}
+				copyValue(s.Index(i))
+			}
+			v.Set(s)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				copyValue(v.Field(i))
+			}
+		}
+	}
+}
+
 // Trim is applied only after all mapping. The original row remains
 // the sole source for fetch, so previews never mutate a previously emitted event.
 func Trim(events []Event, key, gen string) {
+	TrimWith(events, Handles(key, gen))
+}
+
+// Handles names the texts that previews cut, by their row's place.
+func Handles(key, gen string) func(EventID, string) string {
+	return func(id EventID, field string) string {
+		return (Handle{Pos{KeyHash(key), gen, id.Off}, id.N, field}).String()
+	}
+}
+
+// TrimWith is Trim for a caller whose handles say more.
+func TrimWith(events []Event, handle func(EventID, string) string) {
 	for i := range events {
 		e := &events[i]
-		h := func(field string) string { return (Handle{Pos{KeyHash(key), gen, e.ID.Off}, e.ID.N, field}).String() }
+		h := func(field string) string { return handle(e.ID, field) }
 		if e.User != nil {
 			clipBytes(&e.User.Clip, 16<<10, 4<<10, h("text"))
 		}

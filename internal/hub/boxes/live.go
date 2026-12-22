@@ -144,6 +144,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+		x.m.convs.live(by[k].AgentRun, l) // before Changed
 		if x.m.agents.Live != nil {
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
@@ -158,8 +159,11 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		if err == nil {
 			err = x.tend(ctx, a, before[a.child], *pass)
 		}
-		if a.changed && x.m.agents.Changed != nil {
-			x.m.agents.Changed(a.AgentRun)
+		if a.changed {
+			x.m.convs.changed(a.AgentRun)
+			if x.m.agents.Changed != nil {
+				x.m.agents.Changed(a.AgentRun)
+			}
 		}
 	}
 	return busy, err
@@ -196,8 +200,11 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
-		if a.changed = true; err == nil && x.m.agents.Ended != nil {
-			x.m.agents.Ended(a.AgentRun)
+		if a.changed = true; err == nil {
+			x.m.convs.ended(a.AgentRun)
+			if x.m.agents.Ended != nil {
+				x.m.agents.Ended(a.AgentRun)
+			}
 		}
 		return err
 	}

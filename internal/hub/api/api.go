@@ -246,6 +246,7 @@ type connection struct {
 	av, sv       int64
 	unsent       []state.Snapshot // pages of the list not yet queued; no delta goes before them
 	watches      map[string]context.CancelFunc
+	boxConvs     map[string]*boxConversation // by the same keys, under mu
 	order        []string
 	screenStops  map[string]func()
 	ids          map[string]bool

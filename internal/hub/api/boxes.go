@@ -26,6 +26,8 @@ type Boxes struct {
 	Power func(ctx context.Context, box string, on bool) error
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
+	// Converse opens a box agent's conversation; without it there is none.
+	Converse func(box, agent string) (Conversation, error)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing

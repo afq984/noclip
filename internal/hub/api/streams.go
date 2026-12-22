@@ -8,6 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,10 @@ func randomNonce() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func (x *connection) conversation(t, id, m string, req map[string]json.RawMessage) {
+	if strings.HasPrefix(m, "box:") {
+		x.boxConversation(t, id, m, req)
+		return
+	}
 	key := get[string](req, "key")
 	watchKey := m + "\x00" + key
 	if t == "conv.close" {
@@ -171,8 +176,11 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	}
 	return x.out.push(page, 2)
 }
-func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
-	x.mu.Lock()
+
+// watch registers an open conversation under watchKey, closing an earlier one
+// of that key and, past eight, the one opened longest ago. The caller holds
+// x.mu.
+func (x *connection) watch(watchKey string) context.Context {
 	if stop := x.watches[watchKey]; stop != nil {
 		stop()
 		delete(x.watches, watchKey)
@@ -197,6 +205,12 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 	ctx, cancel := context.WithCancel(x.ctx)
 	x.watches[watchKey] = cancel
 	x.order = append(x.order, watchKey)
+	return ctx
+}
+
+func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
+	x.mu.Lock()
+	ctx := x.watch(watchKey)
 	x.mu.Unlock()
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")

@@ -606,6 +606,7 @@ func run() error {
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		web.handler.Boxes.Start = host.start(serving)
+		web.handler.Boxes.Converse = host.converse
 		host.supervise(ctx, serving)              // once the app's list is filled
 		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
 	}

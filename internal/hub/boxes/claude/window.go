@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
@@ -37,10 +38,15 @@ func notice(off int64, code string) Row {
 type Window struct {
 	Rows       []Row
 	Unfinished bool
+	cut        bool  // the file may go on before Rows
 	read       bool  // even if there was no file
 	end        int64 // after the last whole row
 	last       int64 // its last message, or end
 }
+
+// parsing lets one View at a time parse what a box wrote, as that can take much
+// memory. It's taken after a View's own locks.
+var parsing sync.Mutex
 
 // ErrNoFile reports a session without a file.
 var ErrNoFile = errors.New("claude: the session has no file")
@@ -81,7 +87,7 @@ func (w Window) Next(ctx context.Context, read func(off, n int64) (Range, error)
 			return next, nil
 		}
 		if try == 0 && w.last == w.end { // w looked further back, and found no message.
-			next.Rows = w.Rows
+			next.Rows, next.cut = w.Rows, len(w.Rows) == 0 || w.Rows[0].Off > 0
 			return next, nil
 		}
 		try, start = 2, max(0, size-RowBound)
@@ -93,6 +99,8 @@ func (w Window) Next(ctx context.Context, read func(off, n int64) (Range, error)
 // At valueBound the window just starts later, as older pages have the rest. If
 // nothing shows, a notice stands for a row that is over a bound by itself.
 func parseWindow(ctx context.Context, data []byte, off int64, inside bool) (Window, error) {
+	parsing.Lock()
+	defer parsing.Unlock()
 	var out []Row
 	from := 0
 	if inside {
@@ -104,16 +112,17 @@ func parseWindow(ctx context.Context, data []byte, off int64, inside bool) (Wind
 		}
 	}
 	to := max(from, bytes.LastIndexByte(data, '\n')+1)
-	w := Window{read: true, end: off + int64(to), last: off + int64(to)}
+	w := Window{cut: inside, read: true, end: off + int64(to), last: off + int64(to)}
 	for left := valueBound; to > from && ctx.Err() == nil; {
 		start := from + bytes.LastIndexByte(data[from:to-1], '\n') + 1
 		row, at := data[start:to], off+int64(start)
 		n := values(row)
 		if left -= n; left < 0 && len(out) > 0 {
+			w.cut = true
 			break
 		}
 		if n > valueBound {
-			out = append(out, notice(at, "row-too-large"))
+			w.cut, out = w.cut || start > from, append(out, notice(at, "row-too-large"))
 			break
 		}
 		if v, err := transcript.Decode(row); err == nil {

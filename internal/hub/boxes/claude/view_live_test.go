@@ -82,7 +82,7 @@ func (s *answers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		text(3)
 		for i := range 2 {
 			send(map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", n, i), "name": "Bash", "input": map[string]any{}},
-				map[string]any{"type": "input_json_delta", "partial_json": fmt.Sprintf(`{"command":"sleep 0.5; echo out %d.%d",`, n, i)},
+				map[string]any{"type": "input_json_delta", "partial_json": fmt.Sprintf(`{"command":"sleep %.1f; echo out %d.%d",`, 0.8-0.6*float64(i), n, i)},
 				map[string]any{"type": "input_json_delta", "partial_json": `"description":"probe"}`})
 		}
 	case last == "@slow":
@@ -140,7 +140,8 @@ func isPart(x, y string) bool {
 // goes away, though it can grow, and all is in the order of the file. In the
 // end the file has replaced every live message. Resume must repeat no message:
 // a View takes a repeat for a new message where it's seen, and would put
-// waiting ones too early.
+// waiting ones too early. Of two tools that run at once, the second is done
+// first. Readers follow each view.
 func TestViewLive(t *testing.T) {
 	if os.Getenv("NOCLIP_CLAUDE_INSIDE") != "1" {
 		sandbox(t)
@@ -171,7 +172,7 @@ func TestViewLive(t *testing.T) {
 		said  []string
 	}
 	views := map[string]*View{"every frame": NewView(), "every turn": NewView(), "never": NewView()}
-	steps := map[string][]step{}
+	steps, asking := map[string][]step{}, map[string]*readers{}
 	key := 0
 	run := func(op Operation, talk func(c *cli, prompt func(...Block) Line, text func(string) Line)) {
 		t.Helper()
@@ -215,6 +216,10 @@ func TestViewLive(t *testing.T) {
 				if name == "every frame" {
 					refresh(v)
 				}
+				if asking[name] == nil {
+					asking[name] = follow(t, v)
+				}
+				asking[name].look(name)
 				steps[name] = append(steps[name], step{fmt.Sprintf("%s, %.300s", op, line), said(v.Items())})
 			}
 		}
@@ -277,7 +282,13 @@ func TestViewLive(t *testing.T) {
 			t.Errorf("the final file has no %q", s)
 		}
 	}
+	results := slices.DeleteFunc(slices.Clone(whole), func(s string) bool { return !strings.HasPrefix(s, "result:") })
+	if want := []string{"result:toolu_1_1", "result:toolu_1_0"}; !slices.Equal(results[:2], want) { // two at once
+		t.Errorf("the first results are %q, want %q", results[:2], want)
+	}
 	for name, v := range views {
+		asking[name].look(name)
+		t.Logf("%s: a reader started over %d times in %d steps", name, asking[name].all[0].wholes-1, len(steps[name]))
 		twice, grew, notices := 0, 0, 0
 		var last []string
 		for _, s := range steps[name] {

@@ -113,6 +113,22 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 	}
 }
 
+// converse opens a box agent's conversation for the app. It turns nothing on: an
+// agent in the list means that boxes already are.
+func (h *hubBoxes) converse(box, agent string) (api.Conversation, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return nil, errors.New("boxes are off")
+	}
+	r, err := m.Converse(box, agent)
+	if err != nil {
+		return nil, err // and not a nil reader in a Conversation that isn't nil
+	}
+	return r, nil
+}
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {
