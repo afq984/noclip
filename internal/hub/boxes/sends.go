@@ -12,9 +12,12 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // A box.send. Device is the authenticated one. Run is the agent's run as the
@@ -118,4 +121,116 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 		reason = "not_supported"
 	}
 	return k, reason, err
+}
+
+// welcome.limits, which box messages count apart from terminal sends.
+type sendLimits struct{ Text, PerAgent int }
+
+// A message held on the device for longer than this has expired (api.md §2.9).
+const sendMaxHeld = 30 * 60 * 1000 // ms
+
+var errRevoked = errors.New("device revoked")
+
+// An agent's open messages from the app: those held for its run, and one being
+// written. A send's request key begins "send/".
+const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
+	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*') + (SELECT count(*) FROM box_inputs i
+	JOIN box_requests r USING(box,source,request_key)
+	WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND i.outcome='pending' AND r.kind='message'
+	AND i.request_key GLOB 'send/*')`
+
+// send admits a box.send. Nothing is dispatched here.
+func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
+	m.mu.Lock()
+	db, r := m.store, m.routers[s.Box]
+	m.mu.Unlock()
+	if db == nil {
+		return sendRecord{}, errStale
+	}
+	// A box takes work once its router has recovered. Registering the call
+	// makes shutdown wait for it.
+	open := false
+	if r != nil {
+		if call, done, err := r.begin(ctx, true); err == nil {
+			defer done()
+			ctx, open = call, true
+		}
+	}
+	return records{db}.admit(ctx, s, open, limits)
+}
+
+// admit saves a message in one transaction, as refused for good or as a hold
+// for the run it names. With an error nothing is saved. The order of answers is
+// the mock hub's (web/shared/mockhub.ts, accept and decideBox).
+func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLimits) (out sendRecord, err error) {
+	if !s.valid() {
+		return out, sendError("bad_request")
+	}
+	if s.Kind == "interrupt" { // Its write is allocated with its record, by dispatch.
+		return out, sendError("not_supported")
+	}
+	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: "message"}
+	var line inputLine
+	// Encode before taking the store's only connection.
+	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 {
+		line, err = claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
+		if err != nil {
+			return out, err
+		}
+	}
+	err = r.db.Tx(ctx, func(c *sql.Conn) error {
+		var device string
+		err := c.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=? AND revoked_at IS NULL", s.Device).Scan(&device)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errRevoked
+		} else if err != nil {
+			return err
+		}
+		var found bool
+		if out, found, err = savedSend(ctx, c, s); err != nil || found {
+			return err
+		}
+		k, reason, err := target(ctx, c, s, open)
+		if err != nil {
+			return err
+		}
+		if reason == "" {
+			var n int
+			if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process).Scan(&n); err != nil {
+				return err
+			}
+			if n >= limits.PerAgent {
+				return sendError("queue_full")
+			}
+		}
+		// The message's own faults come before the target's, blocks after.
+		switch {
+		case s.HeldMS > sendMaxHeld:
+			reason = "held_too_long"
+		case len(s.Text) > limits.Text:
+			reason = "too_large"
+		case reason == "" && len(s.Blocks) > 0:
+			reason = "not_supported"
+		}
+		if reason == "" {
+			w := input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), State: "held",
+				digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
+			if err := insertRequest(ctx, c, &w); err != nil {
+				return err
+			}
+			out.HubID = w.HubID
+		}
+		out.Reason, out.At = reason, time.Now().UnixMilli()
+		if out.Version, err = store.Version(ctx, c); err != nil {
+			return err
+		}
+		_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
+			VALUES(?,?,?,?,?,'message',nullif(?,0),nullif(?,''),?,?,?)`,
+			s.Device, s.RID, s.digest(), s.Box, s.Agent, out.HubID, out.Reason, out.At, out.At, out.Version)
+		return err
+	})
+	if err != nil {
+		return sendRecord{}, err
+	}
+	return out, nil
 }

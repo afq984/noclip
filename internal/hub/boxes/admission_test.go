@@ -200,7 +200,7 @@ func TestAdmissionInitialize(t *testing.T) {
 				}
 				_, err = p.r.dispatchPrompt(ctx, held, claude.Eligible)
 				refused(t, "missing control reply", err)
-				check(t, p.discardHeld(ctx, held))
+				check(t, p.discardHeld(ctx, held, "cancelled"))
 				stdout = reply
 				check(t, serveOpen(t, frames, openOne(ctx, p.m, p.records), answer).err)
 			}
@@ -365,7 +365,7 @@ func verifyHolds(t *testing.T, p *releasePeer, b box, r *router, left input, nex
 			t.Fatalf("obsolete holds %+v", old)
 		}
 		if want.HubID == one.HubID {
-			check(t, p.discardHeld(ctx, one))
+			check(t, p.discardHeld(ctx, one, "cancelled"))
 		}
 	}
 	_, err = r.dispatchPrompt(ctx, left, claude.Eligible)
@@ -374,7 +374,7 @@ func verifyHolds(t *testing.T, p *releasePeer, b box, r *router, left input, nex
 	forged.child = next
 	_, err = r.dispatchPrompt(ctx, forged, claude.Eligible)
 	refused(t, "retarget obsolete hold", err)
-	check(t, p.discardHeld(ctx, left))
+	check(t, p.discardHeld(ctx, left, "cancelled"))
 	old, err := p.oldHolds(ctx, b.ID)
 	check(t, err)
 	if len(old) != 0 {

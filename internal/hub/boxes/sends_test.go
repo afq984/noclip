@@ -1,11 +1,18 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/store"
 )
 
 var rid = "b" + strings.Repeat("0", 64)
@@ -211,5 +218,416 @@ func TestBoxSendTarget(t *testing.T) {
 		if _, reason, err := f.target(t, s, false); reason != gone || err != nil {
 			t.Fatalf("%+v: reason %q, error %v", s, reason, err)
 		}
+	}
+}
+
+var limits = sendLimits{Text: 16 << 10, PerAgent: 8}
+
+func (f *fixture) paired(t *testing.T, device string) {
+	t.Helper()
+	f.exec(t, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES(?,'d',x'00',?,1,1)`, device, device)
+}
+
+func testRID(n int) string { return fmt.Sprintf("b%064x", n) }
+
+func (f *fixture) admitted(t *testing.T, s boxSend) sendRecord {
+	t.Helper()
+	out, err := f.admit(t.Context(), s, true, limits)
+	check(t, err)
+	if out.Version == 0 || out.At == 0 || (out.HubID == 0) == (out.Reason == "") {
+		t.Fatalf("record %+v", out)
+	}
+	return out
+}
+
+// Records, requests and the two counters.
+func (f *fixture) sendState(t *testing.T) (state string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_sends)||' records, '||(SELECT count(*) FROM box_requests)||
+		' requests, version '||(SELECT v FROM meta WHERE k='send_version')||', request '||
+		coalesce((SELECT max(last_request_id) FROM boxes),0)`).Scan(&state))
+	return state
+}
+
+func TestBoxSendHeld(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	f.paired(t, "second")
+	b, k := f.claudeAgent(t)
+	s := prompt(b, k)
+	out := f.admitted(t, s)
+	// The link passes the loader's checks, also after a restart.
+	f.reopen(t)
+	q := request{Source: "device", Key: "send/" + rid, Kind: "message"}
+	w, err := loadInput(ctx, f.db.DB, k, q)
+	check(t, err)
+	line, err := claudeLine(claude.PromptLine(claude.LineID(b.ID, q.Source, q.Key), []claude.Block{{Text: "hello"}}))
+	check(t, err)
+	if w.State != "held" || w.HubID != out.HubID || !bytes.Equal(w.Body, line.Body) || w.LineID != line.LineID ||
+		!bytes.Equal(w.digest, promptDigest([]promptBlock{{Kind: "text", Data: []byte("hello")}})) {
+		t.Fatalf("hold %+v", w)
+	}
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	heads, err := f.holdHeads(ctx, f.want(t, b.ID, "running", 1, 1, "i"))
+	check(t, err)
+	if len(heads) != 1 || heads[0].HubID != out.HubID {
+		t.Fatalf("heads %+v", heads)
+	}
+	// The same message gets the saved record, also once the run has ended.
+	before := f.sendState(t)
+	retry := s
+	retry.HeldMS = sendMaxHeld + 1
+	if again := f.admitted(t, retry); again != out {
+		t.Fatalf("retry %+v, want %+v", again, out)
+	}
+	check(t, f.ended(ctx, f.want(t, b.ID, "running", 1, 1, "i"), "lost", false))
+	f.reopen(t)
+	before = f.sendState(t)
+	if again, err := f.admit(ctx, retry, false, limits); err != nil || again != out {
+		t.Fatalf("retry after the run: %+v %v", again, err)
+	}
+	changed := s
+	changed.Text = "other"
+	if _, err := f.admit(ctx, changed, true, limits); err != sendError("rid_conflict") {
+		t.Fatal(err)
+	}
+	if after := f.sendState(t); after != before {
+		t.Fatalf("retries wrote: %s, was %s", after, before)
+	}
+	// The hold stays with its run, to be discarded.
+	old, err := f.oldHolds(ctx, b.ID)
+	check(t, err)
+	if len(old) != 1 || old[0].Job != k.Job || old[0].HubID != out.HubID {
+		t.Fatalf("old holds %+v", old)
+	}
+	other := s
+	other.Device = "second"
+	if second := f.admitted(t, other); second.Reason != "agent_gone" || second.Version <= out.Version {
+		t.Fatalf("another device: %+v", second)
+	}
+}
+
+func TestBoxSendRefused(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	big := strings.Repeat("x", limits.Text+1)
+	images := []promptBlock{{Kind: "image", MediaType: "image/png", Data: []byte("p")}}
+	var last int64
+	for n, tc := range []struct {
+		reason string
+		change func(*boxSend)
+	}{
+		{"held_too_long", func(s *boxSend) { s.HeldMS = sendMaxHeld + 1 }},
+		{"too_large", func(s *boxSend) { s.Text = big }},
+		{"not_supported", func(s *boxSend) { s.Blocks = images }},
+		{"agent_gone", func(s *boxSend) { s.Agent = "nobody" }},
+		{"agent_gone", func(s *boxSend) { s.Box = "b-none" }},
+		{"run_changed", func(s *boxSend) { s.Run = "j-earlier" }},
+		// The message's age and size come before the target, its blocks after.
+		{"held_too_long", func(s *boxSend) { s.HeldMS, s.Text, s.Agent = sendMaxHeld+1, big, "nobody" }},
+		{"too_large", func(s *boxSend) { s.Text, s.Run = big, "j-earlier" }},
+		{"run_changed", func(s *boxSend) { s.Blocks, s.Run = images, "j-earlier" }},
+	} {
+		s := prompt(b, k)
+		s.RID = testRID(n)
+		tc.change(&s)
+		out := f.admitted(t, s)
+		if out.Reason != tc.reason || out.HubID != 0 || out.Version <= last {
+			t.Errorf("%d: %+v, want %s", n, out, tc.reason)
+		}
+		last = out.Version
+		if again, err := f.admit(ctx, s, false, limits); err != nil || again != out {
+			t.Errorf("%d: retry %+v %v", n, again, err)
+		}
+	}
+	if got := f.sendState(t); !strings.HasPrefix(got, "9 records, 0 requests,") {
+		t.Fatal(got)
+	}
+	s := prompt(b, k)
+	s.RID, s.Text = testRID(100), big[1:]
+	s.HeldMS = sendMaxHeld
+	if out := f.admitted(t, s); out.Reason != "" {
+		t.Fatalf("at both limits: %+v", out)
+	}
+}
+
+// "Not now" and errors leave nothing behind, so the rid can be admitted later.
+func TestBoxSendNotSaved(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	f.paired(t, "revoked")
+	b, k := f.claudeAgent(t)
+	s := prompt(b, k)
+	s.RID = testRID(1)
+	f.admitted(t, s)
+	f.exec(t, "UPDATE devices SET revoked_at=1 WHERE id='revoked'")
+	before := f.sendState(t)
+	for name, tc := range map[string]struct {
+		change func(*boxSend)
+		closed bool
+		want   error
+	}{
+		"recovering":          {func(*boxSend) {}, true, sendError("box_unavailable")},
+		"recovering, expired": {func(s *boxSend) { s.HeldMS = sendMaxHeld + 1 }, true, sendError("box_unavailable")},
+		"interrupt":           {func(s *boxSend) { s.Kind, s.Turn, s.Text = "interrupt", "t", "" }, false, sendError("not_supported")},
+		"malformed":           {func(s *boxSend) { s.Text = "" }, false, sendError("bad_request")},
+		"revoked":             {func(s *boxSend) { s.Device = "revoked" }, false, errRevoked},
+		"unknown device":      {func(s *boxSend) { s.Device = "nobody" }, false, errRevoked},
+		"revoked retry":       {func(s *boxSend) { s.Device, s.RID = "revoked", testRID(1) }, false, errRevoked},
+	} {
+		s := prompt(b, k)
+		tc.change(&s)
+		if out, err := f.admit(ctx, s, !tc.closed, limits); !errors.Is(err, tc.want) || out != (sendRecord{}) {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
+	}
+	if after := f.sendState(t); after != before {
+		t.Fatalf("saved something: %s, was %s", after, before)
+	}
+	if out := f.admitted(t, prompt(b, k)); out.Reason != "" {
+		t.Fatalf("after recovery: %+v", out)
+	}
+}
+
+func TestBoxSendLimit(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	send := func(n int) boxSend {
+		s := prompt(b, k)
+		s.RID = testRID(n)
+		return s
+	}
+	full := func(when string) {
+		t.Helper()
+		s := send(99)
+		s.HeldMS = sendMaxHeld + 1 // the limit is looked at first
+		if _, err := f.admit(ctx, s, true, limits); err != sendError("queue_full") {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	f.hold(t, k, "the hub's own", firstLine) // not counted
+	for n := range 8 {
+		f.admitted(t, send(n))
+	}
+	full("eight held")
+	// One being written is still open.
+	heads, err := f.holdHeads(ctx, f.want(t, b.ID, "running", 1, 1, "i"))
+	check(t, err)
+	own, _, err := f.dispatchHeld(ctx, heads[0])
+	check(t, err)
+	check(t, f.settleInput(ctx, own, client.Written))
+	heads, err = f.holdHeads(ctx, f.want(t, b.ID, "running", 1, 1, "i"))
+	check(t, err)
+	w, written, err := f.dispatchHeld(ctx, heads[0])
+	check(t, err)
+	if !written {
+		t.Fatalf("not dispatched: %+v", w)
+	}
+	full("seven held and one being written")
+	check(t, f.settleInput(ctx, w, client.Written))
+	f.admitted(t, send(8))
+	full("eight held again")
+	old, err := loadInput(ctx, f.db.DB, k, request{Source: "device", Key: "send/" + testRID(1), Kind: "message"})
+	check(t, err)
+	check(t, f.discardHeld(ctx, old, "cancelled"))
+	f.admitted(t, send(9))
+	// A message refused for good needs no room.
+	gone := send(10)
+	gone.Run = "j-earlier"
+	if out := f.admitted(t, gone); out.Reason != "run_changed" {
+		t.Fatal(out)
+	}
+}
+
+func TestBoxSendAtOnce(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		f := newFixture(t)
+		f.paired(t, "device")
+		b, k := f.claudeAgent(t)
+		type result struct {
+			sendRecord
+			error
+		}
+		results := make(chan result)
+		for n := range 8 {
+			s := prompt(b, k)
+			if !same {
+				s.Text = fmt.Sprint(n)
+			}
+			go func() {
+				out, err := f.admit(context.Background(), s, true, limits)
+				results <- result{out, err}
+			}()
+		}
+		saved, conflicts := map[sendRecord]int{}, 0
+		for range 8 {
+			switch r := <-results; r.error {
+			case nil:
+				saved[r.sendRecord]++
+			case sendError("rid_conflict"):
+				conflicts++
+			default:
+				t.Fatal(r.error)
+			}
+		}
+		if len(saved) != 1 || same && conflicts != 0 || !same && conflicts != 7 {
+			t.Fatalf("same=%t: %v, %d conflicts", same, saved, conflicts)
+		}
+		if got := f.sendState(t); !strings.HasPrefix(got, "1 records, 1 requests,") {
+			t.Fatal(got)
+		}
+	}
+}
+
+// The run ends right before or right after a message is saved, never between
+// the look at the run and the save. The admission and the end both wait for the
+// store's one connection, and the next one to get it is picked at random, so the
+// rounds take both orders.
+func TestBoxSendOneTransaction(t *testing.T) {
+	for range 30 {
+		f, ctx := newFixture(t), t.Context()
+		f.paired(t, "device")
+		b, k := f.claudeAgent(t)
+		result, ended := make(chan sendRecord, 1), make(chan int, 1)
+		waits := func(n int64) {
+			for f.db.DB.Stats().WaitCount < n {
+				runtime.Gosched()
+			}
+		}
+		check(t, f.db.Tx(ctx, func(*sql.Conn) error {
+			n := f.db.DB.Stats().WaitCount
+			go func() {
+				out, err := f.admit(context.Background(), prompt(b, k), true, limits)
+				if err != nil {
+					t.Error(err)
+				}
+				result <- out
+			}()
+			waits(n + 1)
+			go func() {
+				saved := 0
+				err := f.db.Tx(context.Background(), func(c *sql.Conn) error {
+					if err := c.QueryRowContext(ctx, "SELECT count(*) FROM box_sends").Scan(&saved); err != nil {
+						return err
+					}
+					_, err := c.ExecContext(ctx, "UPDATE box_drivers SET disposition='ended'")
+					return err
+				})
+				if err != nil {
+					t.Error(err)
+				}
+				ended <- saved
+			}()
+			waits(n + 2)
+			return nil
+		}))
+		out, saved := <-result, <-ended
+		if (saved == 1) != (out.Reason == "") {
+			t.Fatalf("the run ended with %d messages saved, and then %+v was", saved, out)
+		}
+	}
+}
+
+// A failed write at any step rolls all of it back.
+func TestBoxSendFailedWrite(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	before := f.sendState(t)
+	for _, step := range []string{"UPDATE ON main.meta", "UPDATE ON main.boxes", "INSERT ON main.box_requests", "INSERT ON main.box_sends"} {
+		f.exec(t, "CREATE TEMP TRIGGER stop BEFORE "+step+" BEGIN SELECT RAISE(ABORT,'stop'); END")
+		if out, err := f.admit(ctx, prompt(b, k), true, limits); err == nil || out != (sendRecord{}) {
+			t.Fatalf("%s: %+v %v", step, out, err)
+		}
+		f.exec(t, "DROP TRIGGER stop")
+		if after := f.sendState(t); after != before {
+			t.Fatalf("%s left %s, was %s", step, after, before)
+		}
+	}
+	out := f.admitted(t, prompt(b, k))
+	// The discard and its reason are saved together.
+	w, err := loadInput(ctx, f.db.DB, k, request{Source: "device", Key: "send/" + rid, Kind: "message"})
+	check(t, err)
+	held := f.sendState(t)
+	for _, step := range []string{"UPDATE ON main.meta", "UPDATE ON main.box_sends"} {
+		f.exec(t, "CREATE TEMP TRIGGER stop BEFORE "+step+" BEGIN SELECT RAISE(ABORT,'stop'); END")
+		if err := f.discardHeld(ctx, w, "cancelled"); err == nil {
+			t.Fatal(step, " didn't fail")
+		}
+		f.exec(t, "DROP TRIGGER stop")
+	}
+	if err := f.discardHeld(ctx, w, ""); err == nil {
+		t.Fatal("discarded without a reason")
+	}
+	if got, err := loadInput(ctx, f.db.DB, k, w.request); err != nil || got.State != "held" || f.sendState(t) != held {
+		t.Fatalf("part of a discard was saved: %+v %v", got, err)
+	}
+	check(t, f.discardHeld(ctx, w, "cancelled"))
+	f.reopen(t)
+	got, err := loadInput(ctx, f.db.DB, k, w.request)
+	check(t, err)
+	again, err := f.admit(ctx, prompt(b, k), true, limits)
+	check(t, err)
+	if got.State != "discarded" || again.Reason != "cancelled" || again.HubID != out.HubID || again.Version <= out.Version {
+		t.Fatalf("discarded: %+v, record %+v", got, again)
+	}
+}
+
+// The hub from before boxes uses the terminal tables and the same version
+// counter, and leaves box records alone.
+func TestBoxSendOlderProgram(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	out := f.admitted(t, prompt(b, k))
+	check(t, f.db.Close())
+	old, err := store.Open(f.dir)
+	check(t, err)
+	var version int64
+	check(t, old.Tx(ctx, func(c *sql.Conn) (err error) {
+		version, err = store.Version(ctx, c)
+		return err
+	}))
+	check(t, old.Close())
+	f.db = nil
+	f.reopen(t)
+	if again := f.admitted(t, prompt(b, k)); again != out {
+		t.Fatalf("%+v, want %+v", again, out)
+	}
+	s := prompt(b, k)
+	s.RID = testRID(1)
+	if next := f.admitted(t, s); version <= out.Version || next.Version <= version {
+		t.Fatalf("versions %d, %d, %d", out.Version, version, next.Version)
+	}
+}
+
+// A box takes messages only through a router that has recovered. A lasting
+// refusal needs none.
+func TestBoxSendManager(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	r := &router{ctx: ctx, recovering: make(chan struct{}), active: map[chan struct{}]struct{}{}}
+	m := &Manager{store: f.db}
+	for _, routers := range []map[string]*router{nil, {b.ID: r}} {
+		m.routers = routers
+		if _, err := m.send(ctx, prompt(b, k), limits); err != sendError("box_unavailable") {
+			t.Fatal(err)
+		}
+		gone := prompt(b, k)
+		gone.RID, gone.Agent = testRID(len(routers)+1), "nobody"
+		if out, err := m.send(ctx, gone, limits); err != nil || out.Reason != "agent_gone" {
+			t.Fatal(out, err)
+		}
+	}
+	r.recovering = nil
+	if out, err := m.send(ctx, prompt(b, k), limits); err != nil || out.HubID == 0 {
+		t.Fatal(out, err)
+	}
+	if len(r.active) != 0 {
+		t.Fatal("call left registered")
 	}
 }
