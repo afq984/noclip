@@ -198,9 +198,36 @@ CREATE TABLE box_requests (
   FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX box_request_job ON box_requests(box, job);
+CREATE INDEX box_request_held ON box_requests(box, job) WHERE state = 'held';
 CREATE UNIQUE INDEX box_question_claim ON box_requests(box, job, turn, question) WHERE claimed = 1;
 CREATE UNIQUE INDEX box_request_line ON box_requests(box, job, line_id) WHERE line_id IS NOT NULL;
 CREATE UNIQUE INDEX box_final_interrupt ON box_requests(box, job) WHERE kind='stop' AND state='dispatched';
+
+CREATE TABLE box_sends (
+  device_id TEXT NOT NULL CHECK (device_id <> ''),
+  rid TEXT NOT NULL CHECK (length(CAST(rid AS BLOB))=65 AND rid GLOB 'b*'
+    AND instr(rid,char(0))=0 AND substr(rid,2) NOT GLOB '*[^0-9a-f]*'),
+  req_sha BLOB,
+  box TEXT,
+  agent TEXT,
+  kind TEXT,
+  hub_id INTEGER CHECK (hub_id > 0),
+  reason TEXT CHECK (length(CAST(reason AS BLOB)) BETWEEN 1 AND 64),
+  accepted_at INTEGER,
+  at INTEGER NOT NULL,
+  version INTEGER NOT NULL CHECK (version > 0),
+  PRIMARY KEY (device_id, rid),
+  UNIQUE (box, hub_id),
+  -- Without a box the row is a spent key. Without a request it was refused.
+  CHECK (CASE WHEN box IS NULL THEN
+    req_sha IS NULL AND agent IS NULL AND kind IS NULL AND hub_id IS NULL AND reason IS NULL AND accepted_at IS NULL
+  ELSE
+    length(req_sha)=32 AND box <> '' AND agent <> '' AND kind <> '' AND accepted_at IS NOT NULL
+    AND (hub_id IS NOT NULL OR reason IS NOT NULL)
+  END IS TRUE),
+  FOREIGN KEY (box, hub_id) REFERENCES box_requests(box, hub_id)
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX box_send_sync ON box_sends(device_id, version) WHERE box IS NOT NULL;
 
 CREATE TABLE box_inputs (
   box TEXT NOT NULL,

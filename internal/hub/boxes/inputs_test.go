@@ -82,6 +82,62 @@ func (f *fixture) open(t *testing.T, b box, want ...input) {
 	}
 }
 
+func TestBoxSendLink(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "i")
+	k := f.worker(t, b, "one", 1, 3)
+	link := func(w input) {
+		t.Helper()
+		f.exec(t, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,accepted_at,at,version)
+			VALUES('device',?,zeroblob(32),?,'one','message',?,1,1,?)`, w.Key[len("send/"):], b.ID, w.HubID, w.HubID)
+	}
+	q := message("send/b" + string(bytes.Repeat([]byte("a"), 64)))
+	held, _, err := f.saveInput(ctx, k, q, []byte("held"), true)
+	check(t, err)
+	if _, err := f.openInputs(ctx, b); !errors.Is(err, errStale) {
+		t.Fatalf("app request without its send: %v", err)
+	}
+	link(held)
+	f.reopen(t)
+	f.open(t, b, held)
+	// The composite foreign key alone permits all these mismatches.
+	for _, change := range []string{
+		"device_id='other'", "rid=printf('b%064x',1)", "agent='other'", "kind='interrupt'", "reason='expired'",
+	} {
+		f.exec(t, "UPDATE box_sends SET "+change)
+		if _, err := f.openInputs(ctx, b); !errors.Is(err, errStale) {
+			t.Fatalf("recovery with %s: %v", change, err)
+		}
+		if _, send, err := f.dispatchHeld(ctx, held); send || !errors.Is(err, errStale) {
+			t.Fatalf("promotion with %s: send=%v, err=%v", change, send, err)
+		}
+		f.exec(t, "DELETE FROM box_sends")
+		link(held)
+	}
+	check(t, f.discardHeld(ctx, held))
+	if _, err := loadInput(ctx, f.db.DB, k, q); !errors.Is(err, errStale) {
+		t.Fatalf("discard without a reason: %v", err)
+	}
+	f.exec(t, "UPDATE box_sends SET reason='cancelled'")
+	got, err := loadInput(ctx, f.db.DB, k, q)
+	check(t, err)
+	if got.State != "discarded" || got.Body != nil {
+		t.Fatalf("discarded input: %+v", got)
+	}
+
+	w := f.send(t, k, message("send/b"+string(bytes.Repeat([]byte("b"), 64))), []byte("pending"), 1)
+	link(w)
+	f.reopen(t)
+	f.open(t, b, w)
+	check(t, f.ended(ctx, b, "lost", false))
+	f.reopen(t)
+	got, err = loadInput(ctx, f.db.DB, k, w.request)
+	check(t, err)
+	if got.Outcome != client.Unknown || got.Body != nil || got.InputID != w.InputID {
+		t.Fatalf("retired input: %+v", got)
+	}
+}
+
 func TestInputJob(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")

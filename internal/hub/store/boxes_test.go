@@ -10,7 +10,7 @@ import (
 )
 
 const boxTables = `('boxes','box_folders','box_settings','box_instances','box_starts','box_processes',
-	'box_requests','box_inputs','box_events','box_drivers','box_stream_ranges')`
+	'box_requests','box_sends','box_inputs','box_events','box_drivers','box_stream_ranges')`
 
 const createBox = `INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
 	create_device,create_key,create_label,create_harnesses)
@@ -26,8 +26,8 @@ func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 func checkBoxSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	const want = "box_active_instance,box_event_match,box_expected_job,box_final_interrupt,box_origin_job,box_pending_input," +
-		"box_pending_start,box_question_claim,box_request_job,box_request_line,box_resume_job,box_session_driver," +
-		"box_drivers,box_events,box_folders,box_inputs,box_instances,box_processes,box_requests,box_settings,box_starts,box_stream_ranges,boxes"
+		"box_pending_start,box_question_claim,box_request_held,box_request_job,box_request_line,box_resume_job,box_send_sync,box_session_driver," +
+		"box_drivers,box_events,box_folders,box_inputs,box_instances,box_processes,box_requests,box_sends,box_settings,box_starts,box_stream_ranges,boxes"
 	var base int
 	var marker, names string
 	err := db.QueryRow(`SELECT user_version, (SELECT quote(v) FROM meta WHERE k='box_schema'),
@@ -264,6 +264,81 @@ func TestBoxMigrationNeedsEmptyNamespace(t *testing.T) {
 				t.Fatalf("created %d box objects: %v", count, err)
 			}
 		})
+	}
+}
+
+func TestBoxSendRecords(t *testing.T) {
+	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
+	db, err := s.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Rollback()
+	reject := func(query, want string) {
+		t.Helper()
+		if _, err := db.Exec(query); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: want %q, got %v", query, want, err)
+		}
+	}
+	// A refusal has an address but need not have a parent. Future kinds fit.
+	if _, err := db.Exec(`UPDATE box_sends SET kind='answer' WHERE box='missing'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		"device_id=''", "rid=substr(rid,1,64)", "rid=rid||'0'", "rid='c'||substr(rid,2)",
+		"rid=substr(rid,1,64)||'F'", "rid=substr(rid,1,63)||char(0)||'1'",
+		"req_sha=NULL", "req_sha=zeroblob(31)", "box=''", "box=NULL", "agent=NULL", "agent=''",
+		"kind=NULL", "kind=''", "reason=NULL", "reason=''", "reason=printf('%065d',0)",
+		"accepted_at=NULL", "version=0",
+	} {
+		reject("UPDATE box_sends SET "+change+" WHERE box='missing'", "CHECK constraint failed")
+	}
+	for _, change := range []string{
+		"req_sha=zeroblob(32)", "agent='a'", "kind='answer'", "reason='expired'", "accepted_at=1",
+	} {
+		reject("UPDATE box_sends SET "+change+" WHERE box IS NULL", "CHECK constraint failed")
+	}
+	reject(`UPDATE box_sends SET device_id='device' WHERE device_id='phone'`, "UNIQUE constraint failed: box_sends.device_id, box_sends.rid")
+	reject(`UPDATE box_sends SET hub_id=1 WHERE hub_id=3`, "UNIQUE constraint failed: box_sends.box, box_sends.hub_id")
+	reject(`UPDATE box_sends SET box='c' WHERE hub_id=3`, "FOREIGN KEY constraint failed")
+	reject(`DELETE FROM boxes WHERE id='b'`, "FOREIGN KEY constraint failed")
+	// Deletion can keep the keys without keeping the box or any send details.
+	if _, err := db.Exec(`UPDATE box_sends SET box=NULL,agent=NULL,kind=NULL,req_sha=NULL,hub_id=NULL,
+		reason=NULL,accepted_at=NULL WHERE box='b';
+		DELETE FROM boxes WHERE id='b'`); err != nil {
+		t.Fatal(err)
+	}
+	var spent int
+	if err := db.QueryRow("SELECT count(*) FROM box_sends WHERE box IS NULL").Scan(&spent); err != nil || spent != 3 {
+		t.Fatalf("spent keys after deletion: %d, %v", spent, err)
+	}
+	reject(`INSERT INTO box_sends(device_id,rid,at,version) VALUES('device',printf('b%064x',3),10,5)`,
+		"UNIQUE constraint failed: box_sends.device_id, box_sends.rid")
+}
+
+func TestBoxSendFallback(t *testing.T) {
+	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
+	ctx := t.Context()
+	var next int64
+	if err := s.Tx(ctx, func(c *sql.Conn) error {
+		var err error
+		next, err = Version(ctx, c)
+		return err
+	}); err != nil || next != 5 {
+		t.Fatalf("next version after box sends: %d, %v", next, err)
+	}
+	execSQL(t, s.DB, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
+		VALUES('device','owner',x'01',x'02',1,2)`)
+	const terminal = `INSERT INTO sends(device_id,rid,req_sha,machine,terminal,kind,aim,state,client_at,accepted_at,version)
+		VALUES('device',?,zeroblob(32),'local','t','text','{}','queued',1,2,?)`
+	rid := "b" + strings.Repeat("0", 63) + "1"
+	if _, err := s.DB.Exec(terminal, rid, next); err == nil || !strings.Contains(err.Error(), "CHECK constraint failed: length(rid)") {
+		t.Fatalf("terminal queue accepted a box RID or failed for another reason: %v", err)
+	}
+	execSQL(t, s.DB, terminal, rid[:64], next)
+	var open int
+	if err := s.DB.QueryRow("SELECT count(*) FROM sends WHERE state<>'done'").Scan(&open); err != nil || open != 1 {
+		t.Fatalf("fallback sees %d open sends, %v", open, err)
 	}
 }
 

@@ -83,7 +83,7 @@ func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibili
 // or foreign input must fail the scan, never silently return queue space.
 func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligible eligibility) (bool, error) {
 	var head uint64
-	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_job
+	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held
 		WHERE box=? AND job=? AND state='held'`, w.Box, w.Job).Scan(&head)
 	if err != nil || head != w.HubID {
 		return false, err

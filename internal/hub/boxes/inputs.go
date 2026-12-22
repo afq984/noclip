@@ -60,26 +60,32 @@ type input struct {
 	digest         []byte
 }
 
-// Recover the owner through the job, including for messages still on hold.
+// Check a linked send against the original job even after a Resume.
+// A broken link must fail the scan so recovery sees the error.
 const selectInput = `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source,r.request_key,r.kind,
 	coalesce(r.turn,''),coalesce(r.question,''),CASE WHEN i.instance=s.instance AND i.process=s.process THEN i.input_id ELSE 0 END,
 	r.state,coalesce(i.outcome,''),r.body,r.body_sha,r.hub_id,
 	coalesce(r.line_id,''),coalesce(r.line_version,''),coalesce(r.line_bytes,0),coalesce(r.cancel_queued,0),
-	s.kind='agent' AND s.harness='claude'
+	s.kind='agent' AND s.harness='claude',
+	CASE WHEN m.device_id IS NULL THEN r.request_key NOT GLOB 'send/*'
+		ELSE m.device_id=r.source AND r.request_key='send/'||m.rid
+		AND m.kind=r.kind AND s.kind='agent' AND m.agent IS s.agent
+		AND r.state<>'local' AND (r.state='discarded')=(m.reason IS NOT NULL) END
 	FROM box_requests r JOIN box_starts s USING(box,job)
+	LEFT JOIN box_sends m ON m.box=r.box AND m.hub_id=r.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key`
 
 func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	var w input
-	var cli bool
+	var cli, validSend bool
 	err := row.Scan(&w.Box, &w.Job, &w.Instance, &w.ID, &w.Process, &w.Source, &w.Key, &w.Kind, &w.Turn, &w.Question,
 		&w.InputID, &w.State, &w.Outcome, &w.Body, &w.digest, &w.HubID,
-		&w.LineID, &w.LineVersion, &w.LineBytes, &w.CancelQueued, &cli)
+		&w.LineID, &w.LineVersion, &w.LineBytes, &w.CancelQueued, &cli, &validSend)
 	if err != nil {
 		return input{}, err
 	}
 	// A foreign child projects a zero ID but still has an outcome.
-	if (w.State == "dispatched") != (w.InputID != 0) || (w.InputID != 0) != (w.Outcome != "") ||
+	if !validSend || (w.State == "dispatched") != (w.InputID != 0) || (w.InputID != 0) != (w.Outcome != "") ||
 		cli != (w.State == "local" || w.LineID != "") ||
 		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending") {
 		return input{}, errStale

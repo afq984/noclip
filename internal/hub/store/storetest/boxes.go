@@ -51,19 +51,25 @@ func PopulateBoxes(t testing.TB, db *sql.DB) func(*sql.DB) {
 		INSERT INTO box_processes(box,instance,process,stdout_consumed,stdout_eof,stderr_eof,input_state,exit_code,forget_state,startup)
 			VALUES('b','i',8,28,0,0,'closed',1,'forgotten','ready'),('b','i',10,0,1,1,'closed',1,'forgotten','failed');
 		INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body,body_sha,line_id,line_version,line_bytes,cancel_queued)
-		VALUES('b',1,'device','send','run','message','dispatched',NULL,zeroblob(32),
+		VALUES('b',1,'device',printf('send/b%064x',1),'run','message','dispatched',NULL,zeroblob(32),
 			'd2ae018c-2008-5e33-846d-34e9d6734ae1','noclip-claude-line/1',21,NULL),
 			('b',2,'device','stop','run','stop','dispatched',x'7b7d0a',NULL,
 			'6ecd3fae-aa63-562b-8125-2e95cd4f28f3','noclip-claude-line/1',3,1),
-			('b',3,'device','hold','origin','message','held',CAST('{"text":"hi"}'||char(10) AS BLOB),
+			('b',3,'device',printf('send/b%064x',3),'origin','message','held',CAST('{"text":"hi"}'||char(10) AS BLOB),
 			x'b1a739316043aecb96e630c172b66971a034131c4fa19ae5c2dbe56bd75696e1',
 			'a45720ca-41de-59b1-8a21-2df5f700fb1b','noclip-claude-line/1',14,NULL),
 			('b',4,'device','drain','origin','drain','local',NULL,NULL,NULL,NULL,NULL,NULL),
 			('b',5,'hub','init:boot','boot','initialize','dispatched',x'7b7d0a',NULL,
 			'e2c66760-556e-5d5e-b048-90be88be6822','noclip-claude-line/1',3,NULL);
 		INSERT INTO box_inputs(box,instance,process,input_id,source,request_key,outcome)
-		VALUES('b','i',7,1,'device','send','written'),('b','i',7,2,'device','stop','pending'),
+		VALUES('b','i',7,1,'device',printf('send/b%064x',1),'written'),('b','i',7,2,'device','stop','pending'),
 			('b','i',9,1,'hub','init:boot','pending');
+		INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
+		VALUES('device',printf('b%064x',1),zeroblob(32),'b','a','message',1,NULL,5,6,1),
+			('device',printf('b%064x',3),zeroblob(32),'b','z','message',3,NULL,7,7,2),
+			('device',printf('b%064x',4),zeroblob(32),'missing','z','interrupt',NULL,'no_box',8,8,3),
+			('phone',printf('b%064x',1),NULL,NULL,NULL,NULL,NULL,NULL,NULL,9,4);
+		UPDATE meta SET v='4' WHERE k='send_version';
 		INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,version,payload,decision,correlation,matched_hub_id)
 		VALUES('b','i',7,'stdout',42,0,'turn','t',1,x'01','applied',NULL,NULL),
 			('b','i',7,'stdout',42,1,'listed','t',1,x'02','applied','d2ae018c-2008-5e33-846d-34e9d6734ae1',1),
@@ -102,7 +108,8 @@ func snapshot(t testing.TB, db *sql.DB) map[string][][]any {
 	result := make(map[string][][]any)
 	for _, table := range []string{"boxes ORDER BY id", "box_folders ORDER BY box,role", "box_settings", "box_instances", "box_starts ORDER BY start_id",
 		"box_drivers ORDER BY agent", "box_processes ORDER BY process", "box_events ORDER BY process,stream,end_offset,ordinal",
-		"box_requests ORDER BY hub_id", "box_inputs ORDER BY process,input_id", "box_stream_ranges ORDER BY process,stream,kind"} {
+		"box_requests ORDER BY hub_id", "box_sends ORDER BY device_id,rid", "box_inputs ORDER BY process,input_id",
+		"box_stream_ranges ORDER BY process,stream,kind"} {
 		rows, err := db.Query("SELECT * FROM " + table)
 		if err != nil {
 			t.Fatal(err)
