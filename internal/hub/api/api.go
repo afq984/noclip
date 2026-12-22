@@ -495,7 +495,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.sendPaused = false
 		x.resumeChat(req)
 		x.resumed = true
-		x.catchup()
+		x.catchup(x.s.State.Resume)
 		x.mu.Unlock()
 		if p, ok := req["presence"]; ok {
 			var presence notify.Presence
@@ -712,7 +712,7 @@ func (x *connection) publisher() {
 		case <-ticker.C:
 			x.mu.Lock()
 			if x.resumed {
-				x.catchup()
+				x.catchup(x.s.State.Catchup)
 			}
 			x.mu.Unlock()
 		}
@@ -721,10 +721,10 @@ func (x *connection) publisher() {
 
 // Subscribe-before-read is provided by the publisher's serialized cursor: any
 // state committed during catch-up is included by this read or the next read.
-func (x *connection) catchup() {
+func (x *connection) catchup(agents func(epoch string, v int64) []any) {
 	x.catchupChat()
 	if len(x.unsent) == 0 {
-		for _, v := range x.s.State.Catchup(x.epoch, x.av) {
+		for _, v := range agents(x.epoch, x.av) {
 			x.pushState(v)
 		}
 	}

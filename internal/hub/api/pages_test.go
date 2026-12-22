@@ -257,3 +257,60 @@ func TestResumeAmongPages(t *testing.T) {
 		break
 	}
 }
+
+// A change too big for one delta would close the socket, and again at every new
+// connection that was owed it. The list goes instead, in pages.
+func TestBigChangeSendsTheList(t *testing.T) {
+	f := newAPI(t)
+	box := hub.Box{Box: "b-0", Harnesses: []string{}, Phase: "running"}
+	f.s.State.Box(box)
+	agents, want := []hub.Agent{}, map[string]bool{"t1": true}
+	for i := range 500 {
+		a := boxAgent("b-0", i, false)
+		agents, want[a.Term] = append(agents, a), true
+	}
+	f.s.State.BoxAgents("b-0", agents)
+	open := func(resume map[string]any) *app {
+		a := &app{c: connect(t, f, websocket.CompressionDisabled)}
+		a.c.SetReadLimit(128 << 10)
+		send(t, a.c, resume)
+		return a
+	}
+	a := open(map[string]any{"t": "resume", "id": "r"})
+	a.whole(t, want)
+	old := a.v
+
+	box.Phase = "stopped"
+	f.s.State.Box(box) // lost: every agent goes stale
+	a.whole(t, want)
+	if a.v != old+1 || a.pages < 2 {
+		t.Fatal("v", a.v, "after", old, "in", a.pages, "pages")
+	}
+	b := open(map[string]any{"t": "resume", "id": "r", "agents": map[string]any{"epoch": f.s.State.Epoch, "v": old}})
+	b.whole(t, want)
+}
+
+// An app that comes back owed more deltas than the list is long gets the list.
+func TestResumeOwedMoreThanTheList(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-0", Harnesses: []string{}, Phase: "running"})
+	agents := []hub.Agent{}
+	for i := range 100 {
+		agents = append(agents, boxAgent("b-0", i, false))
+	}
+	f.s.State.BoxAgents("b-0", agents[:30])
+	f.s.State.BoxAgents("b-0", agents[:60])
+	f.s.State.BoxAgents("b-0", agents[:90])
+	f.s.State.BoxAgents("b-0", agents)
+	v := f.s.State.Catchup("", 0)[0].(state.Snapshot).V
+	for range 120 {
+		agents[0].Since++
+		f.s.State.BoxAgents("b-0", agents)
+	}
+	c := connect(t, f, websocket.CompressionDisabled)
+	c.SetReadLimit(128 << 10)
+	send(t, c, map[string]any{"t": "resume", "id": "r", "agents": map[string]any{"epoch": f.s.State.Epoch, "v": v}})
+	if m := read(t, c); get[string](m, "t") != "agents.snapshot" {
+		t.Fatal(get[string](m, "t"))
+	}
+}
