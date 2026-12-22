@@ -68,3 +68,9 @@ web_test(
     dist = "//web/lit:dist",
     mode = "acceptance",
 )
+
+web_test(
+    name = "keys_test",
+    dist = "//web/lit:dist",
+    mode = "keys",
+)

@@ -471,7 +471,7 @@ test("a dialog replaced while shown flashes the prompt changed notice", async ({
   expect(await sends(page)).toHaveLength(0);
 });
 
-test("Ask keyboard selects only within the card and Enter sends", async ({
+test("Ask keyboard selects only within the card; Enter on an option never sends", async ({
   page,
 }) => {
   await open(page, "permission", "devbox");
@@ -486,6 +486,10 @@ test("Ask keyboard selects only within the card and Enter sends", async ({
   );
   expect(await sends(page)).toHaveLength(0);
   await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  expect(await sends(page)).toHaveLength(0);
+  // Activating Send sends.
+  await page.getByTestId("ask-send").press("Enter");
   await expect.poll(async () => (await sends(page)).length).toBe(1);
 });
 

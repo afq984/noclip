@@ -69,7 +69,7 @@ try {
   process.env.APP_DIR = app;
   cpSync(source, work, { recursive: true, dereference: true,
     filter: path => !["node_modules", "dist", "results", "test-results"].includes(basename(path)) });
-  if (mode === "acceptance" || mode === "server") {
+  if (mode === "acceptance" || mode === "keys" || mode === "server") {
     const policy = "internal/hub/api/csp.txt";
     mkdirSync(join(scratch, dirname(policy)), { recursive: true });
     writeFileSync(join(scratch, policy), readFileSync(policy));
@@ -129,13 +129,15 @@ try {
       await run("scripts/test.mjs");
       break;
     case "server": await run("scripts/server.test.mjs", []); break;
-    case "acceptance": {
+    case "acceptance":
+    case "keys": {
       // Keep the listener until Playwright exits; PORT can reserve a workspace port.
       const { serve } = await import(join(work, "scripts/server.mjs"));
       // The acceptance server opts in to the boxes preview, as its own server does.
       const server = await serve(join(work, app, "dist"), Number(process.env.PORT ?? 0), { preview: true });
       process.env.NOCLIP_WEB_URL = server.url;
       process.env.APP_DIR = `${app}/dist`;
+      process.env.NOCLIP_SUITE = mode;
       try { await run("node_modules/@playwright/test/cli.js", ["test"]); }
       finally { await server.close(); }
       break;

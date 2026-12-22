@@ -730,8 +730,13 @@ multiselect, plan feedback, permission amend notes and Codex free-text fields us
 Every option belongs to a single-select radio group. One tap selects; **Send** confirms every
 choice, including permission widening (`approve_always`). Send is disabled until a choice is selected.
 While expanded, an unmodified digit selects and focuses that numbered option inside the card, outside text
-fields. Enter sends from the selected radio or Send; on another radio it selects first. Enter
-on Show screen or another control performs that control’s own action. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+fields. **Enter and Space on an option only choose or toggle it,** on every card, approvals included; a
+second Enter never sends. What sends is activating Send, or a fresh plain Enter in the selected
+answer's text field (the typed answer, or a deny reason) on a complete card. Enter on Show screen or
+another control performs that control’s own action. A held key never both chooses and sends: a
+repeating Enter does nothing; a Space release counts only on the control where the press began, in
+the same card; a repeating Space, digit or letter only types, and only in the field where the press
+began. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed

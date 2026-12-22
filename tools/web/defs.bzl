@@ -5,7 +5,7 @@ load("@aspect_rules_js//js:defs.bzl", "js_test")
 def web_test(name, mode, dist = None, hub = None, lit_dist = None):
     data = ["//web:sources", "//web:node_modules"]
     env = {"JS_BINARY__PATCH_NODE_FS": "0"}
-    if mode in ["acceptance", "server"]:
+    if mode in ["acceptance", "keys", "server"]:
         data += ["//internal/hub/api:csp"]
     if mode == "unit":
         data += ["//web/client:signature_verifier"]
@@ -34,5 +34,5 @@ def web_test(name, mode, dist = None, hub = None, lit_dist = None):
         tags = ["browser"] if dist else [],
         size = "medium" if dist else "small",
         # The two scroll viewports each allow several minutes of native wheel input.
-        timeout = "long" if mode == "acceptance" else None,
+        timeout = "long" if mode in ["acceptance", "keys"] else None,
     )

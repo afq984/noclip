@@ -221,6 +221,7 @@ also fingerprints this package-extension configuration.
 | `//web/lit:unit_test` | Unit runner, restricted to Lit, including signal-store and push-reconciliation tests. |
 | `//web:server_test` | Static server MIME types, SPA fallback and path/symlink containment. |
 | `//web:acceptance_test` | Playwright scenarios against `//web/lit:dist`, including pairing, push entry, hostile markup, clipped output, hidden tabs, collapsible Ask cards, Stop, Screen Keys and 44 px touch targets. |
+| `//web:keys_test` | The keyboard matrix (`web/acceptance/*.keys.spec.ts`): every control of the question and approval cards against every key. The acceptance target leaves these files out. |
 | `//web/client:e2e_test` | Client browser cases against `//cmd/noclip`, including real pairing, signatures, push, worker navigation and renewal. |
 | `//tools/web:lock_test` | npm manifest/lock consistency and SHA-256 fingerprints of both lockfiles; reports the sync command on drift. |
 
@@ -258,7 +259,7 @@ The command accepts package names and specs after `install` or `uninstall`.
 For changes such as moving a package to `devDependencies`, edit the manifest and run
 the sync target without arguments.
 
-Run `bazel test //web:acceptance_test //web/client:e2e_test` for the browser
+Run `bazel test //web:acceptance_test //web:keys_test //web/client:e2e_test` for the browser
 suites. Bazel builds the apps and supplies the pinned Chromium.
 
 ### Chromium host requirements

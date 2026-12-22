@@ -179,13 +179,15 @@ Check the URL and your network.").
 |---|---|---|
 | 1–9 or y/p/n | Ask card visible, focus not in a field | select that option (does not send) |
 | ↑ / ↓ | radiogroup | move the selection |
-| Enter | Ask card with a choice | Send; with no choice it announces "Choose an option" |
+| Enter, Space | an option | choose or toggle it; never sends |
+| Enter | Send | send |
+| Enter, Space held | anywhere on the card | a repeating Enter does nothing; a Space release counts only where the press began |
 | Enter | typed-answer field | Send answer (Shift+Enter does nothing: one line) |
 | Esc | Ask card, focus not in the typed field | collapse it; focus goes to its head row (the **Esc button** sends Escape to the agent) |
 | Ctrl/⌘+Enter | composer | Send or Queue |
 | / · Alt+↑/↓ · Alt+N · Ctrl/⌘+. | anywhere | focus composer · previous/next agent · next needing you · Transcript/Screen |
 
-Keycaps and ↵ hints appear only under `pointer: fine`.
+Keycaps appear only under `pointer: fine`.
 
 ## Accessibility
 

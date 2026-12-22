@@ -71,6 +71,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
   @state() accessor prompt: { question: number; text: string } | undefined;
   @state() accessor inertUntil = 0;
   private feedbackRID = "";
+  /** The keys down since a press on the card, with where each press began. */
+  private held = new Map<
+    string,
+    { target: EventTarget | null; dialog: string }
+  >();
   private entryVersion = -1;
   private awaitingSuccessor = false;
   private wizardStep = false;
@@ -84,8 +89,19 @@ export class HubAsk extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  connectedCallback() {
+    super.connectedCallback();
+    // Capture: the guard runs before the fields' own handlers and the browser's defaults.
+    this.addEventListener("keydown", this.guardKeydown, true);
+    this.addEventListener("keyup", this.guardKeyup, true);
+    this.addEventListener("focusout", this.forgetHeld);
+  }
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.removeEventListener("keydown", this.guardKeydown, true);
+    this.removeEventListener("keyup", this.guardKeyup, true);
+    this.removeEventListener("focusout", this.forgetHeld);
+    this.held.clear();
     clearTimeout(this.inertTimer);
     this.resize?.disconnect();
     this.fit?.disconnect();
@@ -603,6 +619,43 @@ export class HubAsk extends SignalWatcher(LitElement) {
         this.requestUpdate();
       });
   }
+  /** A key answers only by the press that made it, on the control it began on (council session
+   * 029): no held key both chooses and sends. A repeating Enter does nothing. A repeating space,
+   * digit or letter only types, and only in the text field where the press began. */
+  private guardKeydown = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
+    if (!event.repeat) {
+      this.held.set(event.code, { target: event.target, dialog: this.dialog });
+      return;
+    }
+    const types =
+      event.key.length === 1 &&
+      this.began(event) &&
+      (event.target as Element).matches("textarea");
+    if (event.key === "Enter" || (event.key.length === 1 && !types)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  /** Space activates a button, radio or box when released: only the one its press began on, in
+   * the same card. */
+  private guardKeyup = (event: KeyboardEvent) => {
+    if (event.key === " " && !this.began(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    this.held.delete(event.code);
+  };
+  private began(event: KeyboardEvent) {
+    const press = this.held.get(event.code);
+    return (
+      !!press && press.target === event.target && press.dialog === this.dialog
+    );
+  }
+  /** A press that leaves the card is over for it, wherever it is released. */
+  private forgetHeld = (event: FocusEvent) => {
+    if (!this.contains(event.relatedTarget as Node | null)) this.held.clear();
+  };
   private keydown(event: KeyboardEvent, ask: Ask) {
     // A modified Enter never chooses and never sends, on any control of the card: cancelling it
     // also stops a button's own click. The deny reason keeps Shift+Enter for a new line.
@@ -613,6 +666,15 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }
     if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing)
       return;
+    // Enter on an option only chooses or toggles it, as Space does: it never sends.
+    const box = (event.target as HTMLElement).closest<HTMLInputElement>(
+      'input[type="radio"], input[type="checkbox"]',
+    );
+    if (event.key === "Enter" && box) {
+      event.preventDefault();
+      box.click();
+      return;
+    }
     if (
       (event.target as HTMLElement).closest(
         "input, textarea, [contenteditable]",
@@ -664,7 +726,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
       const focused = (event.target as HTMLElement).closest<HTMLElement>(
         '[role="radio"]',
       );
-      if (focused && focused.dataset.option !== this.selected) {
+      // Enter on an option only chooses it; on Send it activates Send.
+      if (focused) {
         const row = ask.options.find((o) => o.n === focused.dataset.option);
         if (row) this.choose(ask, row);
       } else this.submit(ask);
@@ -1003,7 +1066,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 <span class="spacer"></span>
                 ${ask.hold && !unknown && state !== "sending" && state !== "held" ? html`<button class="btn btn-quiet ask-release" data-testid="ask-release" ?disabled=${!m.online || locked} @click=${() => void this.release(ask)}>Answer at the terminal</button>` : nothing}
                 ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
-                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}${exactQuestions ? nothing : html`<kbd class="hint-fine">↵</kbd>`}</button>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}

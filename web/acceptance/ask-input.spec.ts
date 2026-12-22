@@ -59,9 +59,7 @@ test("phone whitespace is trimmed before Send", async ({ page }) => {
   });
 });
 
-test("Enter on an unselected radio selects it before confirming", async ({
-  page,
-}) => {
+test("Enter on an option only selects it; Send confirms", async ({ page }) => {
   await open(page);
   await page.getByTestId("ask-option").nth(1).click();
   await page.getByTestId("ask-option").first().focus();
@@ -71,7 +69,11 @@ test("Enter on an unselected radio selects it before confirming", async ({
     "true",
   );
   expect(await sends(page)).toHaveLength(0);
+  // A second Enter on the chosen option sends nothing either (council session 029).
   await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  expect(await sends(page)).toHaveLength(0);
+  await page.getByTestId("ask-send").click();
   await expect.poll(async () => (await sends(page)).length).toBe(1);
   expect((await sends(page))[0]!.request.payload).toEqual({ option: "1" });
 });

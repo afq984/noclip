@@ -5,8 +5,12 @@ if (!executablePath)
 const baseURL = process.env.NOCLIP_WEB_URL;
 if (!baseURL)
   throw Error("The Bazel acceptance server URL is missing.");
+// The keyboard matrix (*.keys.spec.ts) is its own Bazel target, //web:keys_test.
+const keys = process.env.NOCLIP_SUITE === "keys";
 export default defineConfig({
   testDir: "./acceptance",
+  testMatch: keys ? "**/*.keys.spec.ts" : "**/*.spec.ts",
+  testIgnore: keys ? [] : "**/*.keys.spec.ts",
   fullyParallel: true,
   forbidOnly: true,
   retries: 0,

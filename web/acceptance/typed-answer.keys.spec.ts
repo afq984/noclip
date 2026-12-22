@@ -44,7 +44,7 @@ interface State {
 interface Outcome extends State {
   sent: object[];
   /** What pressing Send then delivers; a word when there is nothing to press. */
-  next: object | "sent" | "disabled" | "no Send";
+  next: object[] | "sent" | "disabled" | "no Send";
 }
 
 const targets = {
@@ -140,10 +140,9 @@ function expected(
     if (target === "field1") return start.q1.includes("typed") ? send() : same;
     if (target === "send") return send();
     if (target === "escape") return { state: start, sent: [escapeSend] };
-    // Pinned: Enter on the single card's radios chooses an unchecked one and sends a checked one;
-    // the native radios and boxes of the several card ignore it.
-    if (kind === "single" && isQ0(target))
-      return start.q0 === target ? send() : choose(target);
+    // Enter on an option only chooses or toggles it, as Space does (council session 029).
+    if (isQ0(target)) return choose(target);
+    if (isBox) return toggle(box);
     return same;
   }
   if (key === "Space" || key === "Shift+Space") {
@@ -164,7 +163,7 @@ function expected(
       };
     if (target === "send") return send();
     if (target === "escape") return { state: start, sent: [escapeSend] };
-    // Activating a control's own choice. Shift+Space doing the same is pinned.
+    // Activating a control's own choice; Shift+Space acts like Space.
     if (isQ0(target)) return choose(target);
     if (isBox) return toggle(box);
     return same;
@@ -299,18 +298,13 @@ async function press(
       el.setSelectionRange(el.value.length, el.value.length),
     );
   const want = expected(kind, target, key, start);
+  // Hold delivery, so the choices are read as they were when the key sent.
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
   await page.keyboard.press(key);
-  // A send is written to the outbox before it goes: wait for the ones expected, then a moment more
-  // for any that should not be there.
-  if (want.sent.length)
-    await expect
-      .poll(async () => (await sends(page)).length)
-      .toBeGreaterThanOrEqual(want.sent.length)
-      .catch(() => {});
   await page.waitForTimeout(150);
   const card = page.getByTestId("ask-card");
   const gone = !(await card.count());
-  const sent = await sends(page);
+  const state = gone ? ({} as State) : await read(page);
   const focus = await page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null;
     if (el instanceof HTMLInputElement) {
@@ -321,7 +315,16 @@ async function press(
     }
     return el?.dataset.option === "3" ? "typed radio 0" : "";
   });
-  const state = gone ? want.state : await read(page);
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  // A send is written to the outbox before it goes: wait for the ones expected, then a moment more
+  // for any that should not be there.
+  if (want.sent.length)
+    await expect
+      .poll(async () => (await sends(page)).length)
+      .toBeGreaterThanOrEqual(want.sent.length)
+      .catch(() => {});
+  await page.waitForTimeout(150);
+  const sent = await sends(page);
   let next: Outcome["next"] = "sent";
   if (!sent.some(isAnswer)) {
     const send = card.locator(".ask-actions .btn-primary");
@@ -339,7 +342,8 @@ async function press(
         .poll(async () => (await sends(page)).length)
         .toBeGreaterThan(before)
         .catch(() => {});
-      next = (await sends(page))[before] ?? "disabled";
+      await page.waitForTimeout(150);
+      next = (await sends(page)).slice(before);
     }
   }
   const activates = key === "Enter" || key.endsWith("Space");
@@ -357,9 +361,12 @@ async function press(
       },
       focus,
     };
+  const delivers = payload(kind, want.state);
   const after = want.sent.some(isAnswer)
     ? "sent"
-    : (payload(kind, want.state) ?? "disabled");
+    : delivers
+      ? [delivers]
+      : "disabled";
   return {
     got: { ...state, sent, next },
     want: { ...want.state, sent: want.sent, next: after },
@@ -416,6 +423,90 @@ test.describe("keyboard matrix", () => {
         if (inside === "left") break;
         expect(inside).toBe("listed");
         await page.keyboard.press("Tab");
+      }
+    });
+
+  // Controls that only some states show: none of them chooses or sends an answer. Retry (a push
+  // waiting to be confirmed) needs a push the mock hub cannot produce here; the card's key guard
+  // covers it as it does any control, and it is not in this traversal.
+  const conditional = [
+    {
+      name: "Cancel",
+      reach: async (page: Page) => {
+        await page.evaluate(() => window.__mockHub!.online(false));
+        await page
+          .getByTestId("ask-option")
+          .filter({ hasText: "Approve once" })
+          .click();
+        await page.getByTestId("ask-send").click();
+        return page
+          .getByTestId("ask-card")
+          .getByRole("button", { name: "Cancel" });
+      },
+    },
+    {
+      name: "Dismiss",
+      reach: async (page: Page) => {
+        await page.evaluate(() =>
+          window.__mockHub!.inputFailure("screen_changed"),
+        );
+        await page
+          .getByTestId("ask-card")
+          .getByRole("button", { name: /^Send Escape/ })
+          .click();
+        return page
+          .getByTestId("ask-card")
+          .getByRole("button", { name: "Dismiss" });
+      },
+    },
+    {
+      name: "Keys",
+      reach: async (page: Page) => {
+        await page.evaluate(() =>
+          window.__mockHub!.patchAsk({ parsed: false }, "devbox", "approval"),
+        );
+        return page
+          .getByTestId("ask-card")
+          .getByRole("button", { name: /^Keys/ });
+      },
+    },
+  ];
+  for (const c of conditional)
+    test(`${c.name}: its keys never choose or send an answer`, async ({
+      newPage,
+    }) => {
+      test.setTimeout(120_000);
+      for (const key of [
+        "Enter",
+        "Shift+Enter",
+        "Control+Enter",
+        "Alt+Enter",
+        "Meta+Enter",
+        "Space",
+        "Shift+Space",
+      ]) {
+        // A fresh page: a held answer is kept in the outbox across loads.
+        const page = await newPage({ viewport: { width: 1440, height: 900 } });
+        await page.goto("/a/devbox/approval?mock=1");
+        const answers = async () => (await sends(page)).filter(isAnswer);
+        await expect(page.getByTestId("ask-card")).toBeVisible();
+        const control = await c.reach(page);
+        await expect(control).toBeVisible();
+        const before = await answers();
+        const marks = () =>
+          page
+            .getByTestId("ask-option")
+            .evaluateAll((els) =>
+              els.map((el) => el.getAttribute("aria-checked")),
+            );
+        const chosen = await marks();
+        await control.focus();
+        await page.keyboard.press(key);
+        await page.waitForTimeout(150);
+        expect(await answers(), key).toEqual(before);
+        if (await page.getByTestId("ask-option").count())
+          expect(await marks(), key).toEqual(chosen);
+        await page.context().close();
       }
     });
 });

@@ -83,8 +83,11 @@ Agent/event text is rendered via text bindings, never HTML insertion.
 
 Use the actual protocol discriminants; never infer widening from label text.
 Every option selects first; Send confirms it, including `approve_always`.
-Unmodified digits select/focus only while expanded inside the card, outside text fields. Enter confirms
-the selected radio or Send; Enter on other controls performs their own action. Answer options and Send lock while sending or held. Stale Ask answers refuse
+Unmodified digits select/focus only while expanded inside the card, outside text fields. Enter and Space
+on an option only choose or toggle it; activating Send, or a fresh plain Enter in the selected answer's
+text field on a complete card, sends. Enter on other controls performs their own action. A repeating
+Enter does nothing; a Space release counts only on the control where the press began, in the same card;
+a repeating Space, digit or letter only types, in the field where the press began. Answer options and Send lock while sending or held. Stale Ask answers refuse
 without applying a second answer; preserve unrelated drafts. Transcript sends
 local-echo, queue on the hub while working, and retain refused/held text.
 
