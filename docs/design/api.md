@@ -891,6 +891,98 @@ matters less than live traffic (owner, review comment C11).
 | First Chat page of 500 messages with attachments | 30,583 | 3,717 | 4,460 | `TestChatHistoryLoadBudget` |
 | Same-epoch resume after an hour, 50 agent changes and 200 finished sends | 71,695 | 17,391 | 20,869 | `TestReconnectLoadBudget` |
 
+### 2.9 Boxes
+
+Create, start and stop a box; start an agent, prompt it, Interrupt, Stop, Resume and discard unreadable output.
+Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
+[Boxes in the hub](box-hub.md).
+
+**Versions.** `welcome.boxes` lists the harnesses a box can be given, and whether the hub can start their agents.
+Without it the app offers nothing about boxes. The change that first serves boxes moves `proto` to 3 on both ends. An
+older app then gets 4426 and updates. A newer app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A
+hub without these messages answers them with `bad_request`.
+
+**Rules.**
+- **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
+  and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`.
+- **The stream is the truth.** `ok` and `err` aren't replayed after a reconnect; snapshots and deltas show the state.
+  With no reply, the app may resend any request that has a `key` or `rid`, and `agent.discard`, unchanged. It never
+  resends `box.start` or `box.stop` by itself: they act on the box as it is when they arrive.
+- **Unknown is said.** `outcome_unknown`, a `..._unconfirmed` reason and an unknown loss are neither success nor
+  failure.
+- **Hub's words only.** The hub chooses box statuses, driver states, reasons, IDs and `turn`; no text from a box's
+  output goes into them. A loss amount rests on the box's report and is for display only.
+- **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
+  that prepared the home. Its absence says nothing, and no message says an agent is logged in.
+
+**Box status.** A delta carries each changed box whole, in `boxUpsert`.
+
+| Status | `phase` · `router` · `reason` | `box.start` | `box.stop` |
+|---|---|---|---|
+| preparing | creating | `box_unavailable` | `box_unavailable` |
+| incomplete | creating · · incomplete | `box_unavailable` | `box_unavailable` |
+| pending installation | stopped · · pending_install | installs, starts | `ok` |
+| stopped | stopped | starts | `ok` |
+| failed | stopped · · start_failed or exited | starts | `ok` |
+| starting | starting (start_unconfirmed) | waits for that start | cancels it, stops |
+| running | running | `ok` | stops |
+| recovering | running · recovering (stalled) | `ok` | stops |
+| restart | running · restart | `ok` | stops |
+| stopping | stopping (stop_unconfirmed) | starts once the old run is confirmed gone | tries again |
+| deleting | deleting | `box_unavailable` | `box_unavailable` |
+
+`failed` is the hub's memory of the last run; after a hub restart such a box reads `stopped`.
+
+**Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the box's
+status, and of `agent_state` the driver's state.
+
+| Request | Success | Refusals | Repeated | After a reconnect |
+|---|---|---|---|---|
+| `box.create{key,label,harnesses}`; label 1–64 bytes | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed{box,reason}`: incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
+| `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{reason: start_failed}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
+| `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
+| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, then live, failed or unconfirmed |
+| `agent.stop{key,box}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok` once saved | `box_unavailable`, `agent_state` (not offered, or `run` isn't the latest), `session_held`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.discard{box,loss}`, `loss` from `driver.loss.id` | `ok` once recorded | `box_unavailable`, `agent_state` (nothing to discard), `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
+
+- **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
+  and Resume is offered. Stopping one agent does the same to that agent, and works while its box is recovering.
+- **agent.start.** The hub picks the agent's ID. `folder` is relative to the box's home. Omitted choices mean the home,
+  the harness's mode that doesn't ask, and its default model.
+- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
+- **agent.discard** approves the loss on both streams at once. `driver.loss` names `stdout` and `stderr`, each in bytes,
+  0 or `"unknown"`; the app shows both before asking. It appears once the process has ended (the driver stays
+  `stopping`), so a stalled live agent is stopped first. It works while the box is recovering.
+
+**Prompts and Interrupt** are `send`, with `m` the box's ID and `term` the agent's, so `rid`, `send.state`,
+`send.query` and `resume.sends` work as in §2.5, with `version` from the same counter as other sends. Repeating a `rid`
+returns its state, a refusal included, or `rid_conflict` if changed.
+
+- **Prompt:** `kind: "text"`, aimed at `conv.key`; the hub ignores `lastPrompt` and `dialog`. `queued` means noclip holds
+  it (the agent is starting or busy, and on while its box recovers), `sending` that it was written, `done: delivered`
+  that the harness acknowledged it.
+  `send.cancel` drops a held one; later it is `too_late`. If the run ends before the write it is refused `agent_gone`
+  (not sent). Written without an acknowledgement, it ends `unknown` and is never resent. `send.verify` gets
+  `not_supported`.
+- **Interrupt:** `kind: "interrupt"`, `aim: {turn}` from the Agent, `payload: {key: "Escape"}`. `delivered` means the
+  harness acknowledged the request; the turn's own result follows.
+- **Refusals:** `box_unavailable`, `agent_gone` (not live, or outcome unknown), `session_changed`, `turn_changed`,
+  `too_large`, `queue_full`.
+- **Other input:** `ask`, `keys` and `raw` sends to a box agent are refused `not_supported`, and it has no screen or
+  Hold. Its question is shown; answering it isn't defined yet (the mock's preview still simulates an answer).
+
+**Budgets** (uncompressed): a box ≤ 250 B in a snapshot; a delta of one box ≤ 400 B; `driver` and `turn` add ≤ 200 B to
+an agent. The agents stream's caps in §2.8 still hold.
+
+**Not here, and how each is added:**
+- **Deletion:** `box.delete{box}` after the app asks, the `deleting` phase, `boxRemove` in the delta, and the paths of any
+  folder the hub leaves in place.
+- **Older pages:** `conv.before` with the box's ID as `m`. Until then the app says where the history stops.
+- **Answering approvals from a box:** `agent.ask` and `send{kind:"ask"}` aimed at its dialog; the hub claims a question
+  once.
+- **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
+
 ## 3. Pairing and auth
 
 ### 3.1 Pairing

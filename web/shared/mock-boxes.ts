@@ -13,11 +13,11 @@ export const boxIDs = {
   sandbox: "b-p4a2sflvu5dwr74n73xnofnvie",
 } as const;
 const boxes: Box[] = [
-  { box: boxIDs.api, label: "api", phase: "running" },
-  { box: boxIDs.web, label: "web", phase: "running" },
-  { box: boxIDs.data, label: "data", phase: "running", router: "recovering" },
-  { box: boxIDs.infra, label: "infra", phase: "running", router: "restart" },
-  { box: boxIDs.sandbox, label: "sandbox", phase: "starting" },
+  { box: boxIDs.api, label: "api", harnesses: ["claude", "codex"], phase: "running" },
+  { box: boxIDs.web, label: "web", harnesses: ["claude", "codex"], phase: "running" },
+  { box: boxIDs.data, label: "data", harnesses: ["claude", "codex"], phase: "running", router: "recovering" },
+  { box: boxIDs.infra, label: "infra", harnesses: ["claude", "codex"], phase: "running", router: "restart" },
+  { box: boxIDs.sandbox, label: "sandbox", harnesses: ["claude", "codex"], phase: "starting" },
 ];
 type Line = [kind: "user" | "text" | "edit", text: string];
 const sites = [["Astro", "Islands, Markdown and MDX"], ["Hugo", "One binary, fast builds"]] as const;

@@ -210,17 +210,24 @@ export interface Machine {
   error?: string;
 }
 export type AgentRef = { m: string; term: string };
-/**
- * Draft, unstable: a box as the app shows it. Only the mock hub sends boxes
- * today; M2-2 part 13 settles the contract (docs/design/box-hub.md).
- */
+/** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
+export type BoxReason =
+  | "incomplete"
+  | "pending_install"
+  | "start_failed"
+  | "exited"
+  | "start_unconfirmed"
+  | "stop_unconfirmed"
+  | "stalled";
 export interface Box {
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
-   * digits and hyphens). Not a machine ID: a box runs on the hub's host.
+   * digits and hyphens). Not a machine: a box runs on the hub's host.
    */
   box: string;
   label: string;
+  /** The harness kinds chosen for the box. */
+  harnesses: string[];
   /** The lifecycle phase the hub records for the box. */
   phase:
     | "creating"
@@ -230,21 +237,39 @@ export interface Box {
     | "stopping"
     | "deleting";
   /**
-   * While running, why the hub can't take new work for the box: recovering
-   * means it is reconnecting or catching up, and restart means the box speaks
-   * an incompatible protocol, so the user has to restart it. It is kept apart
-   * from phase; part 13 may add a distinct value for a stalled recovery.
+   * While running, why the hub can't take new work: recovering means it is
+   * reconnecting or catching up, and restart means the box speaks an
+   * incompatible protocol, so the user has to stop and start it.
    */
   router?: "recovering" | "restart";
+  reason?: BoxReason;
+}
+/** A harness a box can be given. `agents` says whether the hub can start its agents. */
+export interface BoxHarness {
+  kind: string;
+  name: string;
+  agents: boolean;
 }
 /**
- * Draft, unstable: a box agent's identity, the box's permanent ID and the
- * agent's stable ID within it. Labels can change. Part 13 carries this through
- * routes, deltas, managers, sends and Resume, and scopes session keys by box
- * and harness; until then the preview also gives box agents a machine and
- * terminal, which real box agents must not share with terminal agents.
+ * A box agent's identity: the box's ID and the agent's ID within it, for the
+ * life of the box. Its Agent record has `m` = `box` and `term` = `agent`, so
+ * routes, deltas, sends and conversations address it like any agent. (The
+ * preview's older fixtures still put box agents on the machine `local`.)
  */
 export type BoxRef = { box: string; agent: string };
+/** Bytes of one output stream the hub can't deliver; 0 is none. */
+export type LostBytes = number | "unknown";
+/** The hub's process for a box agent's session. */
+export interface Driver {
+  state: "starting" | "live" | "stopping" | "stopped" | "failed" | "unconfirmed";
+  /** The latest start attempt, opaque. agent.resume echoes it. */
+  run: string;
+  reason?: "start_failed" | "start_unconfirmed" | "stalled" | "session_moved" | "exit_unknown";
+  /** The hub offers agent.resume. */
+  resume?: true;
+  /** Output the hub can't read. agent.discard approves exactly this, named by id. */
+  loss?: { id: string; stdout: LostBytes; stderr: LostBytes };
+}
 export interface Agent extends ChatAgent {
   harnessName?: string;
   capabilities?: {
@@ -259,14 +284,13 @@ export interface Agent extends ChatAgent {
     processUnavailable?: boolean;
   };
   managed?: { by?: AgentRef; away?: boolean };
-  /** Draft, unstable: the box holding this agent; absent outside boxes. */
+  /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
-  /**
-   * Draft, unstable: the agent's current turn has no result because its
-   * driver ended, so the app offers Resume (agent.resume). Part 13 records
-   * outcomes on turns, keeps earlier unknown turns after Resume, and projects
-   * only the current unresolved one onto the agent.
-   */
+  /** Box agents only; absent in the preview's older fixtures. */
+  driver?: Driver;
+  /** A box agent's open turn, opaque. Interrupt names it. */
+  turn?: string;
+  /** The agent's current turn has no result because its driver ended. */
   outcome?: "unknown";
   m: string;
   term: string;
@@ -411,7 +435,8 @@ export type SendInput =
     }
   | {
       kind: "interrupt";
-      aim: { conv?: string };
+      /** `turn` is required for a box agent, which ignores `key`. */
+      aim: { conv?: string; turn?: string };
       payload: { key: "Escape" | "ctrl+c" };
     };
 export type Send = {
@@ -465,7 +490,9 @@ export type Reason =
   | "lock_timeout"
   | "timeout_before_typing"
   | "verification_pending"
-  | "verification_required";
+  | "verification_required"
+  | "box_unavailable"
+  | "turn_changed";
 export type Verification = "pending" | "not_found" | "exhausted" | "failed";
 export interface SendDetail {
   verification?: Verification;
@@ -556,7 +583,9 @@ export type ErrorCode =
   | "unknown_manager"
   | "cycle"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
-  | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict";
+  | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
+  | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
+  | "not_supported" | "session_held" | "scan_incomplete";
 export interface Meta {
   hubId: string;
   version: string | number;
@@ -590,13 +619,30 @@ export type ClientMessage =
   | ChatRequest
   | ({ t: "agent.manage"; id: string } & AgentRef &
       ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
-  /**
-   * Draft, unstable: resume an agent's session through its harness. Part 13
-   * may make this a start of the existing session with a durable request key
-   * and expected target, once the old driver has ended; the mock just clears
-   * the outcome.
-   */
-  | { t: "agent.resume"; id: string; box: BoxRef }
+  /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
+  | { t: "box.create"; id: string; key: string; label: string; harnesses: string[] }
+  | { t: "box.start" | "box.stop"; id: string; box: string }
+  | {
+      t: "agent.start";
+      id: string;
+      key: string;
+      box: string;
+      harness: string;
+      folder?: string;
+      mode?: string;
+      model?: string;
+    }
+  | { t: "agent.stop"; id: string; key: string; box: BoxRef }
+  /** A hub requires `key` and `run`; they are optional until the app sends them. */
+  | {
+      t: "agent.resume";
+      id: string;
+      box: BoxRef;
+      key?: string;
+      run?: string;
+      acceptIncompleteScan?: boolean;
+    }
+  | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
   | {
       t: "resume";
@@ -687,6 +733,8 @@ export type HubMessage =
       settings: {
         delays: { needsYouS: number };
       };
+      /** Absent when this hub can't run boxes: offer nothing about them. */
+      boxes?: { harnesses: BoxHarness[] };
     }
   | { t: "pong"; re?: string; now: number }
   | {
@@ -694,16 +742,17 @@ export type HubMessage =
       re?: string;
       code: ErrorCode;
       msg: string;
-      detail?: { code?: string; reason?: string };
+      detail?: { code?: string; reason?: string; box?: string };
       retry?: boolean;
     }
-  | { t: "ok"; re: string }
+  /** `box`, `agent` and `noLogin` answer box.create and agent.start. */
+  | { t: "ok"; re: string; box?: string; agent?: string; noLogin?: string[] }
   | {
       t: "agents.snapshot";
       epoch: string;
       v: number;
       machines: Machine[];
-      /** Draft, unstable: every box, in a stable order. */
+      /** Every box, in a stable order. */
       boxes?: Box[];
       agents: Agent[];
       approvalDefaults?: ApprovalDefault[];
@@ -715,7 +764,9 @@ export type HubMessage =
       upsert: Agent[];
       remove: { m: string; term: string; at: number }[];
       machines?: Machine[];
-      /** Draft, unstable: when present, replaces the whole box list. */
+      /** Each changed box, whole. A new box goes last. */
+      boxUpsert?: Box[];
+      /** No hub sends this. The app still reads it; drop both with the box screens. */
       boxes?: Box[];
       approvalDefaults?: ApprovalDefault[];
     }

@@ -56,6 +56,8 @@ export function recoveryText(s: SendState): string {
   if (s.reason === "verification_required")
     return "Not sent: check the original message's delivery before an explicit resend.";
   const reasons: Record<Reason, string> = {
+    box_unavailable: "the box isn’t taking new work.",
+    turn_changed: "that turn already ended.",
     dialog_open: "a prompt is open on the agent. Review it before sending.",
     conversation_moved: "a new prompt arrived from another device.",
     session_changed: "a new session started in this pane.",
