@@ -18,18 +18,27 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
-// Wait for the owner to finish using the store, including on error.
+// openOne makes one whole attempt at the only box.
 func openOne(ctx context.Context, m *Manager, db records) <-chan recoveryResult {
 	ch := make(chan recoveryResult, 1)
 	go func() {
-		var result recoveryResult
-		err := db.openBoxes(ctx, m, func(id string, b box, p outputPass, err error) {
-			result = recoveryResult{id, b, p, err}
-		})
-		result.err = errors.Join(result.err, err)
-		ch <- result
+		var x recoveryResult
+		x.err = db.db.DB.QueryRowContext(ctx, "SELECT id FROM boxes").Scan(&x.id)
+		if x.err == nil {
+			x.pass, x.err = m.openBox(ctx, x.id, running(m))
+		}
+		x.b, _ = db.load(context.WithoutCancel(ctx), x.id)
+		ch <- x
 	}()
 	return ch
+}
+
+// opens answers for the box during one attempt, which makes a new router.
+func (p *outputPeer) opens(t *testing.T, ctx context.Context, frames <-chan recoveryFrame, reply func(recoveryFrame) wire.Reply) recoveryResult {
+	t.Helper()
+	x := serveOpen(t, frames, openOne(ctx, p.m, p.records), reply)
+	p.r = getRouter(t, p.m, p.b)
+	return x
 }
 
 func serveOpen(t *testing.T, frames <-chan recoveryFrame, opened <-chan recoveryResult, reply func(recoveryFrame) wire.Reply) recoveryResult {
@@ -182,7 +191,7 @@ func TestAdmissionInitialize(t *testing.T) {
 				t.Fatalf("unexpected frame %+v", q.Request)
 				return wire.Reply{}
 			}
-			result := serveOpen(t, frames, openOne(ctx, p.m, p.records), answer)
+			result := p.opens(t, ctx, frames, answer)
 			check(t, result.err)
 			if result.pass.owner != p.r || result.b != p.b {
 				t.Fatal("wrong handoff")
@@ -202,7 +211,7 @@ func TestAdmissionInitialize(t *testing.T) {
 				refused(t, "missing control reply", err)
 				check(t, p.discardHeld(ctx, held))
 				stdout = reply
-				check(t, serveOpen(t, frames, openOne(ctx, p.m, p.records), answer).err)
+				check(t, p.opens(t, ctx, frames, answer).err)
 			}
 			if writes != map[string]int{"missing": 1}[mode] || queries != map[string]int{"lost": 1, "never": 1, "unknown": 1}[mode] ||
 				closes != map[string]int{"ended": 1, "unknown": 1, "never": 1, "stopped": 1}[mode] || forgotten != (mode == "ended") {
@@ -249,7 +258,7 @@ func firstWatch(t *testing.T, l *net.UnixListener, instance string) {
 func TestAdmissionFirst(t *testing.T) {
 	m, f := manager(t)
 	b := f.stopped(t)
-	f.exec(t, "UPDATE boxes SET runtime_dir=?", m.runtime)
+	f.install(t, m, b.ID)
 	b = f.want(t, b.ID, "stopped", 1, 0, "")
 	check(t, f.starting(t.Context(), b))
 	l := listen(t, m.runtime, b.ID)
@@ -294,9 +303,11 @@ func TestAdmissionReplacement(t *testing.T) {
 		refused(t, "unknown start still owns its claims", p.saveStart(ctx, s, s.Pending))
 	}
 	// Loss of the connection alone cannot free either claim.
-	_, _, err = p.records.reopen(ctx, p.m, b, outputPass{}, net.ErrClosed)
-	refused(t, "transport failure", err)
+	failed := openOne(ctx, p.m, p.records)
+	check(t, startPeer(t, p.l, b.Instance).Close())
+	refused(t, "transport failure", receive(t, failed).err)
 	p.wantDriver(t, lost, "unknown", "uncertain", 0)
+	p.r = getRouter(t, p.m, b)
 	barred(t, p.r)
 
 	// A compatible Hello from the new instance is different evidence.
@@ -340,7 +351,7 @@ func TestAdmissionReplacedJob(t *testing.T) {
 	check(t, p.settleStart(t.Context(), s.startKey, "started", 2))
 	p.exec(t, "UPDATE box_processes SET startup='ready' WHERE process=2")
 	frames := recoveryFrames(t, p.l, p.b)
-	x := serveOpen(t, frames, openOne(t.Context(), p.m, p.records), idleBox(t, wire.Process{Number: 2}))
+	x := p.opens(t, t.Context(), frames, idleBox(t, wire.Process{Number: 2}))
 	check(t, x.err)
 	verifyHolds(t, p, x.b, x.pass.owner, left, child{s.startKey, 2}, frames)
 }
@@ -406,7 +417,7 @@ func TestAdmissionStall(t *testing.T) {
 			p.restart(t)
 			frames := recoveryFrames(t, p.l, p.b)
 			healthy := wire.Process{Number: 2}
-			x := serveOpen(t, frames, openOne(ctx, p.m, p.records), func(q recoveryFrame) wire.Reply {
+			x := p.opens(t, ctx, frames, func(q recoveryFrame) wire.Reply {
 				if q.Op == "read" && q.Process == 1 && q.Stream == "stdout" {
 					if capped {
 						t.Fatal("reread capped stream")
@@ -440,7 +451,7 @@ func TestAdmissionStall(t *testing.T) {
 				}
 				check(t, wire.Write(q.c, wire.Reply{}))
 				check(t, receive(t, ch))
-				check(t, serveOpen(t, frames, openOne(ctx, p.m, p.records), idleBox(t, healthy)).err)
+				check(t, p.opens(t, ctx, frames, idleBox(t, healthy)).err)
 			}
 			sendAfterOpen(t, p.r, neighbor, frames, "after", 1)
 		})
@@ -452,11 +463,11 @@ func TestAdmissionFence(t *testing.T) {
 	const identity = "its launch, session and Initialize can't be confirmed"
 	agent := map[string]string{"stdout": "its saved output or exit changed", "stderr": "its saved output or exit changed", "exit": "its saved output or exit changed",
 		"last": "the box took a write that isn't saved", "closing": "its input isn't closed",
-		"suffix": process, "gap": process, "unknown": process, "session": identity, "job": identity, "waiting": identity}
+		"gap": process, "unknown": process, "session": identity, "job": identity, "waiting": identity}
 	whole := map[string]string{"missing": "its processes can't be matched to the saved ones", "extra": "its processes can't be matched to the saved ones",
 		"replacement": "its socket moved", "start": "its launch, starts and writes can't be confirmed",
 		"write": "its launch, starts and writes can't be confirmed", "retired": "its launch, starts and writes can't be confirmed"}
-	for _, mode := range []string{"pause", "cancel", "failed", "replacement", "job", "session", "missing", "start", "write", "stdout", "stderr", "exit", "suffix", "gap", "last", "unknown", "extra", "stopped", "closing", "retired", "waiting", "retire"} {
+	for _, mode := range []string{"pause", "cancel", "lost", "replacement", "job", "session", "missing", "start", "write", "stdout", "stderr", "exit", "suffix", "ended", "gap", "last", "unknown", "extra", "stopped", "closing", "retired", "waiting", "retire"} {
 		t.Run(mode, func(t *testing.T) {
 			p := readyPeer(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -464,18 +475,14 @@ func TestAdmissionFence(t *testing.T) {
 			frames := recoveryFrames(t, p.l, p.b)
 			proc := wire.Process{Number: 1}
 			pass := driveRecovery(t, frames, p.reconnectAsync(ctx, p.m, p.b), idleBox(t, proc))
-			var cause error
-			if mode == "failed" {
-				cause = errReleaseWaiting
-			}
 			if mode == "cancel" {
 				cancel()
 			}
 			ch := attempt(func() error {
-				_, _, err := p.records.reopen(ctx, p.m, p.b, pass, cause)
+				_, _, err := p.records.reopen(ctx, p.m, p.b, pass)
 				return err
 			})
-			if mode != "cancel" && mode != "failed" {
+			if mode != "cancel" {
 				q := receive(t, frames)
 				if q.Op != "list" {
 					t.Fatalf("expected final watch, got %+v", q.Request)
@@ -484,6 +491,17 @@ func TestAdmissionFence(t *testing.T) {
 				switch mode {
 				case "pause":
 					p.r.pause()
+				case "lost":
+					check(t, errors.Join(p.l.Close(), q.c.Close()))
+					err := receive(t, ch)
+					if _, named := errors.AsType[*notOpen](err); named {
+						t.Fatal(err)
+					}
+					if now := p.finding(ctx, pass, err); (*now != found{Reason: "check_failed"}) {
+						t.Fatalf("told %+v after %v", now, err)
+					}
+					barred(t, p.r)
+					return
 				case "replacement":
 					path := launch.SocketPath(p.m.runtime, p.b.ID)
 					check(t, os.Rename(path, path+".old"))
@@ -502,8 +520,14 @@ func TestAdmissionFence(t *testing.T) {
 					p.exec(t, "UPDATE box_processes SET "+mode+"_consumed=3")
 				case "exit":
 					procs[0].Exit = new(1)
-				case "suffix":
+				case "suffix", "ended":
+					// The next pass reads what came since.
 					procs[0].Stdout.End = 1
+					procs[0].Stdout.EOF = mode == "ended"
+					check(t, wire.Write(q.c, wire.Reply{Processes: procs}))
+					check(t, receive(t, ch))
+					sendAfterOpen(t, p.r, p.k, frames, "after", 1)
+					return
 				case "gap":
 					procs[0].Stderr.Gap = true
 				case "last":
@@ -563,7 +587,11 @@ func TestAdmissionFence(t *testing.T) {
 			}
 			err := receive(t, ch)
 			refused(t, mode, err)
+			now := p.finding(context.WithoutCancel(ctx), pass, err)
 			if want := agent[mode]; want != "" {
+				if (*now != found{"recovery_failed", firstLine}) {
+					t.Fatalf("told %+v", now)
+				}
 				wantReason(t, err, firstLine, want)
 			} else if want := whole[mode]; want != "" {
 				wantReason(t, err, "", want)
@@ -571,21 +599,21 @@ func TestAdmissionFence(t *testing.T) {
 			barred(t, p.r)
 			refusedPrompt(t, p.r, p.k)
 			if mode == "replacement" {
-				next := recoveryFrames(t, p.l, p.b)
-				x := serveOpen(t, next, openOne(t.Context(), p.m, p.records), idleBox(t, proc))
+				old, next := p.r, recoveryFrames(t, p.l, p.b)
+				x := p.opens(t, t.Context(), next, idleBox(t, proc))
 				check(t, x.err)
-				if x.pass.owner == p.r {
+				if x.pass.owner == old {
 					t.Fatal("reused moved socket")
 				}
 				sendAfterOpen(t, x.pass.owner, p.k, next, "retry", 1)
 			}
-			if mode == "pause" || mode == "cancel" || mode == "failed" {
+			if mode == "pause" || mode == "cancel" {
 				// Only a new catch-up may open after the interruption.
 				if mode == "pause" {
-					_, _, err := p.records.reopen(t.Context(), p.m, p.b, pass, nil)
+					_, _, err := p.records.reopen(t.Context(), p.m, p.b, pass)
 					refused(t, "stale recovery", err)
 				}
-				check(t, serveOpen(t, frames, openOne(t.Context(), p.m, p.records), idleBox(t, proc)).err)
+				check(t, p.opens(t, t.Context(), frames, idleBox(t, proc)).err)
 				sendAfterOpen(t, p.r, p.k, frames, "retry", 1)
 			}
 		})
@@ -622,7 +650,7 @@ func TestAdmissionLostInit(t *testing.T) {
 	p.restart(t)
 	queried := false
 	proc.LastID = 1
-	again := serveOpen(t, frames, openOne(ctx, p.m, p.records), func(q recoveryFrame) wire.Reply {
+	again := p.opens(t, ctx, frames, func(q recoveryFrame) wire.Reply {
 		switch q.Op {
 		case "query":
 			if queried || q.ID != 1 || q.Process != 1 {
@@ -661,14 +689,14 @@ func TestAdmissionPartial(t *testing.T) {
 		return idleBox(t, proc)(q)
 	}
 	ctx := t.Context()
-	x := serveOpen(t, frames, openOne(ctx, p.m, p.records), answer)
+	x := p.opens(t, ctx, frames, answer)
 	check(t, x.err)
 	if got := x.pass.seen[p.k]; !got.Partial || got.savedOut != 0 || got.Stdout.End != 1 {
 		t.Fatalf("lost partial %+v", got)
 	}
 	partial = streamMore
 	proc.Stdout.End = int64(len(streamMore))
-	check(t, serveOpen(t, frames, openOne(ctx, p.m, p.records), answer).err)
+	check(t, p.opens(t, ctx, frames, answer).err)
 	if p.point(t, p.k).Stdout != proc.Stdout.End {
 		t.Fatal("missed completion")
 	}
@@ -690,7 +718,7 @@ func TestAdmissionInitWait(t *testing.T) {
 			free := sync.OnceFunc(func() { <-slot.turn; release() })
 			defer free()
 			ch := attempt(func() error {
-				_, _, err := p.records.reopen(ctx, p.m, p.b, pass, nil)
+				_, _, err := p.records.reopen(ctx, p.m, p.b, pass)
 				return err
 			})
 			q := receive(t, frames)
@@ -721,7 +749,7 @@ func TestAdmissionInitWait(t *testing.T) {
 			refusedPrompt(t, p.r, p.k)
 			if mode == "stop" {
 				proc.Stopped = true
-				check(t, serveOpen(t, frames, openOne(t.Context(), p.m, p.records), idleBox(t, proc)).err)
+				check(t, p.opens(t, t.Context(), frames, idleBox(t, proc)).err)
 				p.status(t, p.k, "failed/closed")
 				refusedPrompt(t, p.r, p.k)
 			}

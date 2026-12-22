@@ -385,7 +385,8 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 				continue
 			}
 			if !exited {
-				if err == nil {
+				// An answer doesn't show that its agents can be read.
+				if err == nil && !m.last(id, "stalled", "recovery_failed") {
 					now = &found{}
 				}
 				return err
@@ -457,7 +458,8 @@ func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want
 		return false, err
 	}
 	got, readErr := launch.ReadSettings(b.ConfigHome, b.ID)
-	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || !m.pinned(owner) || b.Instance == "" && len(snap.Processes) > 0 {
+	moved, walk := m.replaced(owner)
+	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || moved || walk != nil || b.Instance == "" && len(snap.Processes) > 0 {
 		err = errors.New("box launch changed or unexpected processes")
 	} else if b.Instance == "" {
 		err = r.running(ctx, b, owner.client.Instance(), wire.Version)
@@ -475,16 +477,6 @@ func (m *Manager) drop(id string) {
 	if r != nil {
 		m.detach(r)
 	}
-}
-
-func (m *Manager) pinned(r *router) bool {
-	fd, err := m.socket(r.local.id)
-	if err != nil {
-		return false
-	}
-	defer unix.Close(fd)
-	var a, b unix.Stat_t
-	return unix.Fstat(fd, &a) == nil && unix.Fstat(r.socket, &b) == nil && a.Dev == b.Dev && a.Ino == b.Ino
 }
 
 func (m *Manager) socket(id string) (int, error) {

@@ -30,7 +30,7 @@ func admissionWorker(t *testing.T, cut string) {
 	b, pass, err := f.reconnect(ctx, m, b)
 	check(t, err)
 	if cut != "caught" {
-		_, pass, err = f.records.reopen(ctx, m, b, pass, err)
+		_, pass, err = f.records.reopen(ctx, m, b, pass)
 		if cut == "reply" {
 			refused(t, "uncommitted Initialize", err)
 			barred(t, pass.owner)
@@ -196,7 +196,7 @@ func TestAdmissionCrash(t *testing.T) {
 			}
 			frames := recoveryFrames(t, p.l, p.b)
 			var queried, written bool
-			result := serveOpen(t, frames, openOne(t.Context(), p.m, p.records), func(q recoveryFrame) wire.Reply {
+			result := p.opens(t, t.Context(), frames, func(q recoveryFrame) wire.Reply {
 				switch q.Op {
 				case "list":
 					return wire.Reply{Processes: []wire.Process{proc}}

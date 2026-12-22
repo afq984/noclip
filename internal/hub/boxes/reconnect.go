@@ -6,39 +6,10 @@ import (
 	"errors"
 	"io"
 	"net"
-	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-// Enumerate only keys here. The lifecycle owner gets each result as it
-// arrives, including interrupted launches and damaged records. It owns
-// the store through the last callback and serializes retries per box.
-func (db records) recoverBoxes(ctx context.Context, m *Manager, report func(string, box, outputPass, error)) error {
-	rows, err := db.db.DB.QueryContext(ctx, "SELECT id FROM boxes")
-	if err != nil {
-		return err
-	}
-	var group sync.WaitGroup
-	defer group.Wait()
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		group.Go(func() {
-			b, err := db.load(ctx, id)
-			var pass outputPass
-			if err == nil && b.Phase == "running" {
-				b, pass, err = db.reconnect(ctx, m, b)
-			}
-			report(id, b, pass, err)
-		})
-	}
-	return rows.Err()
-}
 
 // A label or desired settings change can race a confirmed observation.
 // Retry it only against the very same launch, including its retirement count.
@@ -51,9 +22,14 @@ func (db records) refresh(ctx context.Context, old box) (box, error) {
 	return b, err
 }
 
-// The caller holds a registration on r until both stats finish. Close
-// cannot release either the socket pin or its trusted root in that time.
+// Registered, so Close can release neither the socket pin nor its trusted
+// root before both stats finish.
 func (m *Manager) replaced(r *router) (bool, error) {
+	_, done, err := r.begin(m.ctx, false)
+	if err != nil {
+		return false, err
+	}
+	defer done()
 	fd, err := m.socket(r.local.id)
 	if err != nil {
 		return false, err
@@ -126,6 +102,7 @@ func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, output
 			return current, pass, nil
 		}
 		_, transport := errors.AsType[net.Error](err)
+		transport = transport && !errors.Is(err, context.DeadlineExceeded)
 		if attempt != 0 || !changed && !transport && !errors.Is(err, io.EOF) && !errors.Is(err, errStale) {
 			return b, pass, err
 		}

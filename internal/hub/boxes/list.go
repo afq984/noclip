@@ -71,7 +71,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		v.Router = "recovering"
 	}
 	if last != nil {
-		v.Reason = last.Reason
+		v.Reason, v.Agent = last.Reason, last.Agent
 		return v, nil
 	}
 	switch b.Phase {

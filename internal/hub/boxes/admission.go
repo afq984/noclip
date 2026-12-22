@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 )
 
@@ -25,17 +24,6 @@ func refuse(k child, check string, err error) error {
 		return nil
 	}
 	return &notOpen{child: k, Check: check, cause: err}
-}
-
-// Use the same handoff for a single retry after cleanup. Other lifecycle
-// phases go back to the owner without opening a router.
-func (db records) openBoxes(ctx context.Context, m *Manager, report func(string, box, outputPass, error)) error {
-	return db.recoverBoxes(ctx, m, func(id string, b box, p outputPass, err error) {
-		if b.Phase == "running" || b.Phase == "starting" {
-			b, p, err = db.reopen(ctx, m, b, p, err)
-		}
-		report(id, b, p, err)
-	})
 }
 
 // Only a confirmed unit exit or a verified replacement permits retirement.
@@ -59,56 +47,17 @@ func (db records) retire(ctx context.Context, m *Manager, b box, reason string, 
 	return db.ended(ctx, current, reason, replaced)
 }
 
-func (db records) bind(ctx context.Context, m *Manager, b box) (box, error) {
-	r, err := m.router(ctx, b.ID)
-	if err != nil || r.local.db != db.db || b.RuntimeDir != m.runtime {
-		return b, cmp.Or(err, errStale)
-	}
-	call, done, err := r.begin(ctx, false)
-	if err != nil {
-		return b, err
-	}
-	list, err := r.watch(call, 0, 0)
-	if err == nil {
-		if changed, walk := m.replaced(r); changed || walk != nil || len(list.Processes) != 0 {
-			err = cmp.Or(walk, errStale)
-		} else {
-			err = db.running(call, b, r.client.Instance(), wire.Version)
-		}
-	}
-	done()
-	if err != nil {
-		m.detach(r)
-		return b, err
-	}
-	return db.load(ctx, b.ID)
-}
-
-func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass, err error) (_ box, _ outputPass, failed error) {
-	defer func() {
-		if e, ok := errors.AsType[*notOpen](failed); ok {
-			db.db.DB.QueryRowContext(context.WithoutCancel(ctx), `SELECT agent FROM box_starts WHERE box=? AND job=?`, e.Box, e.Job).Scan(&e.Agent)
-		}
-	}()
+// reopen opens the box that reconnect caught up with, once each agent has its
+// Initialize.
+func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass) (box, outputPass, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if mismatch, ok := errors.AsType[*client.InstanceError](err); ok && mismatch.Want == b.Instance && b.Instance != "" && mismatch.Got != "" && mismatch.Got != b.Instance {
-		if err = db.retire(ctx, m, b, "replacement", true); err != nil {
-			return b, outputPass{}, err
-		}
-		b, err = db.load(ctx, b.ID)
-	}
-	if err == nil && b.Phase == "starting" {
-		if b, err = db.bind(ctx, m, b); err == nil {
-			b, p, err = db.reconnect(ctx, m, b)
-		}
-	}
 	r := p.owner
 	m.mu.Lock()
 	owned := m.routers[b.ID] == r
 	m.mu.Unlock()
-	if err != nil || !owned || r == nil || r.local.db != db.db || b.ID != r.local.id || p.epoch == 0 {
-		return b, p, cmp.Or(err, errStale)
+	if !owned || r == nil || r.local.db != db.db || b.ID != r.local.id || p.epoch == 0 {
+		return b, p, errStale
 	}
 	call, done, err := r.begin(ctx, false)
 	if err != nil {
@@ -117,7 +66,7 @@ func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass, e
 	defer done()
 	epoch := p.epoch
 	for {
-		if b.Instance != r.client.Instance() || b.Phase != "running" || b.RuntimeDir != m.runtime || p.owner != r || p.blocked || p.More {
+		if b.Instance != r.client.Instance() || b.Phase != "running" || b.RuntimeDir != m.runtime || p.owner != r || p.blocked {
 			return b, p, errStale
 		}
 		missing, err := r.admission(call, m, b, p, epoch)
@@ -154,17 +103,26 @@ func (r *router) gate(ctx context.Context, epoch uint64, open bool) error {
 	return nil
 }
 
+// reaches says the box still has all that was read, with no gap since.
+func (s streamProgress) reaches(w wire.Stream) bool {
+	return s.Stalled || s.End <= w.End && (!s.EOF || w.EOF) && !w.Gap
+}
+
 // Recheck the watch against the durable prefixes. A partial line can end
-// past the saved position. Keep the store's single connection through the
-// gate change so no close, release or lifecycle write can slip between.
+// past the saved position, and output that came since is the next pass's.
+// Keep the store's single connection through the gate change so no close,
+// release or lifecycle write can slip between.
 // Nil means open. Otherwise initialize these children and check again.
 func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPass, epoch uint64) ([]child, error) {
 	if err := r.gate(ctx, epoch, false); err != nil {
 		return nil, err
 	}
 	w, err := r.watch(ctx, 0, 0)
-	if err != nil || len(w.Processes) != len(pass.seen) {
-		return nil, refuse(child{}, "its processes can't be matched to the saved ones", cmp.Or(err, errStale))
+	if err != nil {
+		return nil, err
+	}
+	if len(w.Processes) != len(pass.seen) {
+		return nil, refuse(child{}, "its processes can't be matched to the saved ones", errStale)
 	}
 	if changed, walk := m.replaced(r); changed || walk != nil {
 		return nil, refuse(child{}, "its socket moved", cmp.Or(walk, errStale))
@@ -192,7 +150,7 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 	var missing []child
 	for k, got := range pass.seen {
 		proc, ok := list[k.Process]
-		if !ok || k.Box != b.ID || k.Instance != b.Instance || !got.Stdout.current(proc.Stdout) || !got.Stderr.current(proc.Stderr) ||
+		if !ok || k.Box != b.ID || k.Instance != b.Instance || !got.Stdout.reaches(proc.Stdout) || !got.Stderr.reaches(proc.Stderr) ||
 			!got.Capped && proc.Stdout.Full && (got.Partial || got.Stdout.Stalled || got.Stderr.Stalled) {
 			return nil, refuse(k, "its process or output changed since the last read", errStale)
 		}

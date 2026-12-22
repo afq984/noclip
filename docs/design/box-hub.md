@@ -87,6 +87,10 @@ the box record and show the user the path. Delete records only after cleanup.
    confirm them even on idle streams. Admit work only after recovery is durable. If a
    driver or box died without a turn result, show **Outcome unknown** and offer **Resume**
    through the harness. Never run two drivers on the same session.
+5. **Caught up** means read as far as the box had come when a pass began, so a box opens
+   while its agents write. What they wrote since is read next, without waiting for news.
+   A full output journal still needs a pass that finds nothing new, since only that tells
+   a stall. So an agent that prints without any pause keeps its box closed: a known limit.
 
 ## Migration rule
 
@@ -486,8 +490,8 @@ inputs**. A settled unknown write remains unknown.
 
 On restart enumerate boxes independently. Verify the instance, reconcile pending
 starts and writes and drain concurrently. Restore startup, barriers, turns and
-holds. Reconfirm both committed positions. Catch up to a fresh complete watch,
-including rereading any unconfirmed suffix. A failed or cancelled recovery never
+holds. Reconfirm both committed positions. Catch up to a complete watch taken when
+the last pass began, including rereading any unconfirmed suffix. A failed or cancelled recovery never
 opens admission. Require the same client and instance, verified bindings, no
 pending start or write and durable catch-up. Then issue a missing first
 initialization only to the same eligible child with no such request.

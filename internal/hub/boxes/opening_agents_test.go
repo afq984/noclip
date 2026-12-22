@@ -1,0 +1,277 @@
+package boxes
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+// flood is a box whose agent has always printed two more lines than were read.
+func flood(t *testing.T, other func(recoveryFrame) wire.Reply) func(recoveryFrame) wire.Reply {
+	line := int64(len(streamMore))
+	var read int64
+	return func(q recoveryFrame) wire.Reply {
+		switch {
+		case q.Op == "list":
+			return wire.Reply{Processes: []wire.Process{{Number: 1, LastID: 1, Stdout: wire.Stream{End: read + 2*line}}}}
+		case q.Op == "read" && q.Stream == "stdout":
+			read = max(read, q.Offset+line)
+			return wire.Reply{Data: []byte(streamMore), First: q.Consumed}
+		case q.Op == "read":
+			return wire.Reply{First: q.Consumed}
+		}
+		return other(q)
+	}
+}
+
+// An agent that never pauses holds up neither its box nor a write to be
+// settled. The pass says that more is waiting.
+func TestOpenBusy(t *testing.T) {
+	p := readyPeer(t)
+	pendingPrompt(t, p, p.k, "sent", firstLine)
+	p.restart(t)
+	var queried bool
+	x := p.opens(t, t.Context(), recoveryFrames(t, p.l, p.b), flood(t, func(q recoveryFrame) wire.Reply {
+		if q.Op != "query" || q.ID != 1 {
+			t.Fatalf("unexpected action %+v", q.Request)
+		}
+		queried = true
+		return wire.Reply{Outcome: "written"}
+	}))
+	check(t, x.err)
+	if !queried || !x.pass.More {
+		t.Fatalf("queried %v, more %v", queried, x.pass.More)
+	}
+	_, done, err := p.r.begin(t.Context(), true)
+	check(t, err)
+	done()
+}
+
+// A write that never settles keeps the box closed. The app is told whose it is,
+// so that the user can stop that agent.
+func TestOpenStuckWrite(t *testing.T) {
+	if settleTimeout >= 30*time.Second {
+		t.Fatalf("%v is no less than a whole catch-up", settleTimeout)
+	}
+	defer func(d time.Duration) { settleTimeout = d }(settleTimeout)
+	settleTimeout = time.Second
+	p := readyPeer(t)
+	pendingPrompt(t, p, p.k, "stuck", firstLine)
+	p.restart(t)
+	var last hub.Box
+	p.m.OnChange(func(b hub.Box) { last = b })
+	// A second try would run into the end of the catch-up, and name nobody.
+	ctx, cancel := context.WithTimeout(t.Context(), 18*settleTimeout/10)
+	defer cancel()
+	lists := 0
+	x := p.opens(t, ctx, recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
+		if q.Op == "list" {
+			lists++
+		}
+		if q.Op == "query" {
+			return wire.Reply{Outcome: "pending"}
+		}
+		return idleBox(t, wire.Process{Number: 1, LastID: 1})(q)
+	})
+	refused(t, "a stuck write", x.err)
+	if last.Reason != "recovery_failed" || last.Agent != firstLine {
+		t.Fatalf("told %+v", last)
+	}
+	if lists > 20 {
+		t.Fatalf("asked %d times while it waited", lists)
+	}
+	barred(t, p.r)
+}
+
+// A full disk, or a box that dies, is no agent's fault.
+func TestOpenBlamesNoAgent(t *testing.T) {
+	for _, mode := range []string{"unsaved outcome", "box dies during a close"} {
+		t.Run(mode, func(t *testing.T) {
+			p := readyPeer(t)
+			if mode == "unsaved outcome" {
+				pendingPrompt(t, p, p.k, "sent", firstLine)
+			} else {
+				p.exec(t, "UPDATE box_processes SET input_state='closing'")
+			}
+			p.restart(t)
+			p.exec(t, "CREATE TEMP TRIGGER cut BEFORE UPDATE OF outcome ON box_inputs BEGIN SELECT RAISE(ABORT,'database or disk is full'); END")
+			var last hub.Box
+			p.m.OnChange(func(b hub.Box) { last = b })
+			frames, opened := recoveryFrames(t, p.l, p.b), openOne(t.Context(), p.m, p.records)
+			for done := false; !done; {
+				select {
+				case x := <-opened:
+					refused(t, mode, x.err)
+					done = true
+				case q := <-frames:
+					switch q.Op {
+					case "query":
+						check(t, wire.Write(q.c, wire.Reply{Outcome: "written"}))
+					case "close":
+						check(t, errors.Join(p.l.Close(), q.c.Close()))
+					default:
+						check(t, wire.Write(q.c, idleBox(t, wire.Process{Number: 1, LastID: 1})(q)))
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the opening doesn't end")
+				}
+			}
+			if last.Reason != "check_failed" || last.Agent != "" || last.Router != "recovering" {
+				t.Fatalf("told %+v", last)
+			}
+		})
+	}
+}
+
+// A backlog that takes many passes is read to its end before the box opens.
+func TestOpenBacklog(t *testing.T) {
+	for _, stream := range []string{"stdout", "stderr"} {
+		t.Run(stream, func(t *testing.T) {
+			p := readyPeer(t)
+			line := []byte(streamMore)
+			end := int64(100 * len(line))
+			proc := wire.Process{Number: 1}
+			if stream == "stdout" {
+				proc.Stdout.End = end
+			} else {
+				proc.Stderr.End = end
+			}
+			x := p.opens(t, t.Context(), recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
+				if q.Op == "read" && q.Stream == stream && q.Offset < end {
+					return wire.Reply{Data: line, First: q.Consumed}
+				}
+				return idleBox(t, proc)(q)
+			})
+			check(t, x.err)
+			at := p.point(t, p.k)
+			if at.Stdout+at.Stderr != end || x.pass.More {
+				t.Fatalf("read %+v of %d, more %v", at, end, x.pass.More)
+			}
+		})
+	}
+}
+
+// The box may have more than was read, but never less.
+func TestReaches(t *testing.T) {
+	for _, c := range []struct {
+		read streamProgress
+		box  wire.Stream
+		want bool
+	}{
+		{streamProgress{End: 5}, wire.Stream{End: 5}, true},
+		{streamProgress{End: 5}, wire.Stream{End: 9, EOF: true}, true},
+		{streamProgress{End: 5}, wire.Stream{End: 4}, false},
+		{streamProgress{End: 5, EOF: true}, wire.Stream{End: 5}, false},
+		{streamProgress{End: 5}, wire.Stream{End: 9, Gap: true}, false},
+		{streamProgress{End: 5, Stalled: true}, wire.Stream{End: 4, Gap: true}, true},
+	} {
+		if got := c.read.reaches(c.box); got != c.want {
+			t.Errorf("read %+v, box %+v: %v", c.read, c.box, got)
+		}
+	}
+}
+
+// An agent that ends just before the box opens only needs another look, at
+// once. What stays wrong is told with its agent.
+func TestOpenAgentChanges(t *testing.T) {
+	for _, mode := range []string{"ends", "closed by the user", "stays wrong"} {
+		t.Run(mode, func(t *testing.T) {
+			p := readyPeer(t)
+			var log told
+			p.m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
+			var lists, closes, forgets int
+			var closing <-chan writeResult
+			proc := wire.Process{Number: 1}
+			x := p.opens(t, t.Context(), recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
+				switch q.Op {
+				case "list":
+					// The hello, the start of the catch-up, its pass, then the last look.
+					if lists++; lists == 4 {
+						switch mode {
+						case "ends":
+							proc.Exit, proc.Stdout.EOF, proc.Stderr.EOF = new(0), true, true
+						case "closed by the user":
+							closing = endAsync(t.Context(), getRouter(t, p.m, p.b), p.k, endRequest("drain"))
+							for state := ""; state != "closing"; time.Sleep(time.Millisecond) {
+								check(t, p.db.DB.QueryRow("SELECT input_state FROM box_processes").Scan(&state))
+							}
+						default:
+							proc.LastID = 1 // a write that no record has
+						}
+					}
+					if forgets != 0 {
+						return wire.Reply{}
+					}
+					return wire.Reply{Processes: []wire.Process{proc}}
+				case "read":
+					return wire.Reply{First: q.Consumed, EOF: proc.Stdout.EOF}
+				case "close":
+					closes++
+					return wire.Reply{}
+				case "forget":
+					forgets++
+					return wire.Reply{}
+				}
+				t.Fatalf("unexpected action %+v", q.Request)
+				return wire.Reply{}
+			})
+			last := log.boxes[len(log.boxes)-1]
+			if mode == "stays wrong" {
+				refused(t, mode, x.err)
+				if last.Reason != "recovery_failed" || last.Agent != firstLine || last.Router != "recovering" {
+					t.Fatalf("told %+v", last)
+				}
+				return
+			}
+			check(t, x.err)
+			if last.Router != "" || last.Reason != "" || len(log.boxes) != 2 {
+				t.Fatalf("told %+v", log.boxes)
+			}
+			if mode == "ends" {
+				if lists == 4 || forgets != 1 {
+					t.Fatalf("%d lists, %d releases", lists, forgets)
+				}
+				return
+			}
+			receive(t, closing)
+			if closes == 0 {
+				t.Fatal("input not closed")
+			}
+			p.status(t, p.k, "ready/closed")
+		})
+	}
+}
+
+// An opening leaves the router that was there before, so a write that hangs on
+// it can't hold up the new one. The box may have moved to another socket.
+func TestOpenLeavesOldRouter(t *testing.T) {
+	p := readyPeer(t)
+	admit(p.r)
+	old := p.r
+	var log told
+	p.m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
+	frames := recoveryFrames(t, p.l, p.b)
+	hold, err := old.holdPrompt(t.Context(), p.k, message("hangs"), blocks())
+	check(t, err)
+	sent := dispatchAsync(t.Context(), old, hold, allowPrompt)
+	if q := receive(t, frames); q.Op != "write" {
+		t.Fatalf("got %+v", q.Request)
+	}
+	proc := wire.Process{Number: 1, LastID: 1}
+	x := p.opens(t, t.Context(), frames, func(q recoveryFrame) wire.Reply {
+		if q.Op == "query" {
+			return wire.Reply{Outcome: "written"}
+		}
+		return idleBox(t, proc)(q)
+	})
+	check(t, x.err)
+	if x.pass.owner == old || old.ctx.Err() == nil {
+		t.Fatal("kept the old router")
+	}
+	wantTold(t, &log, "running recovering ", "running  ")
+	receive(t, sent)
+}
