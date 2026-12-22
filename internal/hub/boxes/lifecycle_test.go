@@ -44,15 +44,7 @@ func testUnit(t *testing.T) *unitTest {
 			t.Error("published to live unit")
 		}
 		u.installs++
-		path := filepath.Join(root, "noclip/boxes", id+".json")
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
-		b, err := json.Marshal(want)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(path, b, 0600)
+		return publish(root, id, want)
 	}
 	s.Publish = func(id string, want launch.Settings, first bool) error { return s.Republish(id, want, nil) }
 	b, err := m.Create(t.Context(), creation(), s)
@@ -97,6 +89,7 @@ func testUnit(t *testing.T) *unitTest {
 		return "", nil
 	}
 	u.s = s
+	u.alone()
 	return u
 }
 
@@ -105,7 +98,12 @@ func (u *unitTest) restart(t *testing.T) {
 	u.reopen(t)
 	u.m = lockRoot(t, u.s.RuntimeDir)
 	check(t, u.m.Attach(u.db))
+	u.alone()
 }
+
+// alone keeps supervisors away from a box that the test answers for: its wakes
+// go to a channel that nobody reads.
+func (u *unitTest) alone() { u.m.wakes[u.id] = make(chan struct{}, 1) }
 
 func (u *unitTest) state(token string, err error) {
 	u.mu.Lock()

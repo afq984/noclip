@@ -109,6 +109,32 @@ func reachable(state string, protect []string) (bool, error) {
 	return false, err
 }
 
+// supervise keeps the recorded boxes open from now on. Without boxes it does
+// nothing.
+func (h *hubBoxes) supervise(ctx context.Context, serving hubServing) {
+	if h.manager == nil {
+		return
+	}
+	setup, err := serving.boxSetup()
+	if err == nil {
+		err = h.manager.Supervise(ctx, setup)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "noclip: boxes can't be opened:", err)
+	}
+}
+
+// bar refuses box calls from now on and ends the supervisors, before the
+// connections close.
+func (h *hubBoxes) bar() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if h.manager != nil {
+		h.manager.Bar()
+	}
+}
+
 // close leaves the store open if a box call is stuck. The process then ends.
 func (h *hubBoxes) close() {
 	h.mu.Lock()

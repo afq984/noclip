@@ -38,7 +38,8 @@ type Manager struct {
 	store     *store.Store
 	routers   map[string]*router
 	output    chan struct{}
-	joined    bool // Close saw every box call return
+	joined    bool                     // Close saw every box call return
+	wakes     map[string]chan struct{} // under mu, one for each supervisor
 	telling   sync.Mutex
 	tell      func(hub.Box)
 	found     map[string]*found // under telling
@@ -104,7 +105,7 @@ func LockRuntime(root string) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
 	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
-		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), output: make(chan struct{}, maxVisits)}, nil
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}, nil
 }
 
 // Attach borrows the hub's store until Close returns.
@@ -151,15 +152,19 @@ type unitRequest struct {
 }
 
 // Under m.mu, order requests before even looking up the creation key.
-// Stop cancels every earlier start. Later starts wait for that stop.
+// Stop cancels every earlier start and opening. Later starts wait for that stop.
+// A start cancels only openings, and its supervisor then opens the box again.
 func (m *Manager) enqueue(id string, start context.CancelCauseFunc) (<-chan struct{}, func()) {
 	if id == "" {
 		return nil, m.actions.Done
 	}
-	q := m.requests[id]
+	q, why := m.requests[id], errStopped
+	if start != nil {
+		why = errStarted
+	}
 	for _, prior := range q {
-		if start == nil && prior.start != nil {
-			prior.start(errStopped)
+		if prior.start != nil {
+			prior.start(why)
 		}
 	}
 	req := &unitRequest{make(chan struct{}), start}
@@ -334,12 +339,17 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 	defer stop(nil)
 	var start context.CancelCauseFunc
 	if on {
-		start = stop
+		start = func(why error) {
+			if why != errStarted {
+				stop(why)
+			}
+		}
 	}
 	r, done, err := m.acquire(ctx, s, CreateRequest{}, id, start)
 	if err != nil {
 		return unlocked(ctx, on, err)
 	}
+	defer m.supervise(id, s) // it takes over from here
 	defer done()
 	var now *found // nil keeps the last reason
 	var b box
@@ -635,6 +645,10 @@ func (m *Manager) detach(r *router) {
 		delete(m.routers, r.local.id)
 	}
 }
+
+// Bar refuses box calls from now on, and cancels those under way. Only a creation
+// may still finish its save. Close waits for them all.
+func (m *Manager) Bar() { m.cancel() }
 
 // Close cancels outstanding calls and joins all routers before unlocking. It
 // reports whether every box call returned in time.

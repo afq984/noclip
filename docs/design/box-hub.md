@@ -91,6 +91,13 @@ the box record and show the user the path. Delete records only after cleanup.
    while its agents write. What they wrote since is read next, without waiting for news.
    A full output journal still needs a pass that finds nothing new, since only that tells
    a stall. So an agent that prints without any pause keeps its box closed: a known limit.
+6. **One supervisor for each box that may run**, so that no box waits for another. It
+   opens the box, and after any trouble opens it again: at once, then after 1, 2, 4 … 60 s.
+   A Start or Stop wakes it, which doesn't disturb an open box, and cuts short an opening
+   under way. After a Stop it checks that the unit is gone. It ends with its box, while
+   holding the mutex that a wake takes, so that no Start is missed. At shutdown the hub
+   first refuses box calls and ends the supervisors, then lets HTTP drain, then waits for
+   the box calls still under way.
 
 ## Migration rule
 

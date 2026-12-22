@@ -269,12 +269,16 @@ func boxUnit(ctx context.Context, id, op, root string) (string, error) {
 	if op == "start" || op == "stop" {
 		return setupCommand(ctx, "systemctl", "--user", op, name)
 	}
-	out, err := setupCommand(ctx, "systemctl", "--user", "show", "--all", "-p", "Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID", name)
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--all", "-p", "Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID", name).Output()
 	if err != nil {
-		return "", err
+		// The hub asks again and again. Whoever logs the error does so once.
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return "", fmt.Errorf("systemctl show: %w", err)
 	}
 	fields := make(map[string]string)
-	for line := range strings.SplitSeq(out, "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
 			fields[k] = v
 		}

@@ -19,6 +19,7 @@ func TestUnitStatus(t *testing.T) {
 	createCheck(t, os.WriteFile(e.root+"/systemctl", []byte(`#!/bin/sh
 printf '%s' "$*" > "$HOME/args"
 printf '%s\n' "$PROPS"
+test "$STATUS" = 0 || echo 'no bus' >&2
 exit "$STATUS"
 `), 0700))
 	t.Setenv("STATUS", "0")
@@ -78,6 +79,9 @@ exit "$STATUS"
 			got, err := boxUnit(ctx, id, "show", root)
 			if (err != nil) != (tc.want == "error") || err == nil && got != tc.want {
 				t.Fatal(got, err)
+			}
+			if tc.desc == "bus error" && !strings.Contains(err.Error(), "no bus") {
+				t.Fatal("systemctl's own words are lost:", err)
 			}
 			wantTestFile(t, e.root+"/home/args", "--user show --all -p Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID "+name)
 		})

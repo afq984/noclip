@@ -76,11 +76,14 @@ func (f *fixture) install(t *testing.T, m *Manager, id string) {
 	check(t, err)
 	want, err := f.records.settings(t.Context(), id, b.Desired)
 	check(t, err)
+	check(t, publish(m.runtime, id, want))
+}
+
+// publish writes the settings that the unit reads.
+func publish(root, id string, want launch.Settings) error {
 	data, err := json.Marshal(want)
-	check(t, err)
-	dir := filepath.Join(m.runtime, "noclip/boxes")
-	check(t, os.MkdirAll(dir, 0700))
-	check(t, os.WriteFile(filepath.Join(dir, id+".json"), data, 0600))
+	dir := filepath.Join(root, "noclip/boxes")
+	return errors.Join(err, os.MkdirAll(dir, 0700), os.WriteFile(filepath.Join(dir, id+".json"), data, 0600))
 }
 
 // running is a service manager that says every unit runs.

@@ -588,6 +588,7 @@ func run() error {
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
+		host.supervise(ctx, serving) // once the app's list is filled
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
@@ -688,6 +689,7 @@ func run() error {
 			return e
 		}
 	}
+	host.bar()
 	web.closeClients()
 	shutdown, stopShutdown := context.WithTimeout(context.Background(), 12*time.Second)
 	defer stopShutdown()
