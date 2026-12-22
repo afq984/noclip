@@ -11,6 +11,7 @@ export type BoxReply =
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
+  | "init_failed" | "init_silent" | "scan_failed"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled";
 export interface BoxHost {
   agents(): Agent[];
@@ -52,13 +53,19 @@ export const boxScenarios = {
     questions: ["Which generator?", "Which theme?"].map((question, i) =>
       ({ id: `q-scenario-${i}`, since: 0, parts: [{ question, options: [{ label: "One" }, { label: "Two" }] }] })) } },
   "agent-starting": { box: running, agent: driver("starting") },
+  "agent-initializing": { box: running, agent: driver("initializing") },
+  "agent-init-failed": { box: running, agent: driver("failed", { reason: "init_failed" }) },
+  "agent-resume-failed": { box: running,
+    agent: { ...driver("failed", { reason: "start_failed", resume: true }), outcome: "unknown" } },
+  "agent-suspended": { box: running,
+    agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "start_failed" }) },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
-  "agent-session-moved": { box: running, agent: { status: "idle", ...driver("live", { reason: "session_moved" }) } },
-  "agent-stalled": { box: { ...running, router: "recovering", reason: "stalled" }, agent: driver("live", { reason: "stalled" }) },
+  "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
+  "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
   "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: 4096, stderr: "unknown" } }) },
 } satisfies Record<string, Scene>;
 
@@ -76,6 +83,10 @@ export class MockBoxes {
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string }>();
   private discarded = new Set<string>();
+  /** Agents with an attempt that was once ready, so Resume has a target. */
+  private ready = new Set<string>();
+  /** Agents that may be on another session, kept once their shown reason changes. */
+  private moved = new Set<string>();
   private failure: BoxFailure | undefined;
   private n = 0;
   constructor(host: BoxHost, boxes: Box[]) {
@@ -86,10 +97,9 @@ export class MockBoxes {
   failNext(failure: BoxFailure) {
     this.failure = failure;
   }
-  private take(...wanted: BoxFailure[]) {
-    const failure = this.failure;
-    if (!failure || !wanted.includes(failure)) return;
-    this.failure = undefined;
+  private take<F extends BoxFailure>(...wanted: F[]): F | undefined {
+    const failure = wanted.find((f) => f === this.failure);
+    if (failure) this.failure = undefined;
     return failure;
   }
   load(name: keyof typeof boxScenarios | "old-hub") {
@@ -101,7 +111,11 @@ export class MockBoxes {
     const box: Box = { box: "b-scenario", label: name, harnesses: ["claude"], ...scene.box };
     this.boxes.push(box);
     this.host.boxChanged(box);
-    if (scene.agent) this.host.add({ ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent });
+    if (!scene.agent) return;
+    const driver = scene.agent.driver;
+    if (driver?.state === "live" || driver?.state === "stopping" || driver?.reason === "exit_unknown")
+      this.ready.add("a-scenario");
+    this.host.add({ ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent });
   }
   private agent(box: string, term: string, kind: string): Agent {
     const now = this.host.now();
@@ -136,13 +150,22 @@ export class MockBoxes {
     a.status = questions.length ? "blocked" : "working";
     this.host.changed(a);
   }
-  /** A run ends. An open turn gets no result, and the session can be resumed. */
+  /** Changes a box agent as the hub would on seeing something, for tests. */
+  scene(term: string, change: Partial<Agent>) {
+    const a = this.host.agents().find((a) => a.box?.agent === term)!;
+    Object.assign(a, change);
+    this.host.changed(a);
+  }
+  /** A run ends. An open turn gets no result. */
   private end(a: Agent) {
+    // Only an attempt that became ready leaves Resume a target; how the run ended says nothing.
+    const resumable = this.ready.has(a.term) || !!a.driver?.resume;
+    this.moved.delete(a.term);
     if (a.turn || a.status === "working" || a.status === "blocked") a.outcome = "unknown";
     delete a.turn;
     delete a.questions;
     a.status = "unknown";
-    a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, resume: true };
+    a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}) };
     this.host.changed(a);
   }
   /** Why a box agent can't take this input. */
@@ -150,7 +173,9 @@ export class MockBoxes {
     const box = this.boxes.find((b) => b.box === a.box?.box);
     if (box?.phase !== "running" || box.router) return "box_unavailable";
     const state = a.driver?.state ?? "live";
-    if (a.outcome === "unknown" || state !== "live" && state !== "starting") return "agent_gone";
+    if (state === "starting") return "agent_starting";
+    if (state !== "live" && state !== "initializing") return "agent_gone";
+    if (a.driver?.reason) return "agent_suspended";
     if (q.kind === "interrupt" && (!a.turn || (q.aim as { turn?: string }).turn !== a.turn)) return "turn_changed";
     return;
   }
@@ -271,16 +296,25 @@ export class MockBoxes {
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     this.keys.set(key, { sig, box: q.box, agent: term });
     this.host.add(a);
-    const failure = this.take("start_failed", "start_unconfirmed");
-    if (failure) {
-      a.driver.state = failure === "start_failed" ? "failed" : "unconfirmed";
-      a.driver.reason = failure === "start_failed" ? "start_failed" : "start_unconfirmed";
-    } else {
-      a.driver.state = "live";
+    this.launch(a);
+    return ok({ box: q.box, agent: term });
+  }
+  /** A new attempt goes from reserved to ready at once, unless a failure is staged. */
+  private launch(a: Agent) {
+    const failure = this.take("start_failed", "init_failed", "start_unconfirmed", "init_silent");
+    const { run } = a.driver!;
+    // A failed or unfinished attempt leaves any earlier Resume target and unknown turn as they were.
+    const target = this.ready.has(a.term) ? { resume: true as const } : {};
+    if (failure === "init_silent") a.driver = { state: "initializing", run };
+    else if (failure === "start_unconfirmed") a.driver = { state: "unconfirmed", run, reason: failure };
+    else if (failure) a.driver = { state: "failed", run, reason: failure, ...target };
+    else {
+      this.ready.add(a.term);
+      a.driver = { state: "live", run };
       a.status = "idle";
+      delete a.outcome;
     }
     this.host.changed(a);
-    return ok({ box: q.box, agent: term });
   }
   private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" | "agent.discard" }>): BoxReply {
     const { box: id, agent } = q.box;
@@ -308,8 +342,10 @@ export class MockBoxes {
       return ok();
     }
     if (q.t === "agent.stop") {
-      if (state !== "live" && state !== "starting") return refused();
+      // With no process yet there is no input to close: stopping the box is the way.
+      if (state !== "live" && state !== "initializing") return refused();
       this.keys.set(key!, { sig, box: id });
+      if (a.driver?.reason === "session_moved") this.moved.add(a.term);
       a.driver = { state: "stopping", run: a.driver?.run ?? `j-${a.term}` };
       this.host.changed(a);
       if (this.take("stop_unconfirmed")) {
@@ -319,14 +355,17 @@ export class MockBoxes {
       return ok();
     }
     if (!a.driver?.resume || q.run !== undefined && q.run !== a.driver.run) return refused();
-    const failure = this.take("session_held") ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
-    if (failure) return fail(failure as "session_held" | "scan_incomplete");
+    // A driver that may be on another session blocks every Resume in its box.
+    if (this.host.agents().some((other) => other.box?.box === id && other.driver?.state !== "stopped"
+      && (this.moved.has(other.term) || other.driver?.reason === "session_moved"))) return fail("agent_state", { reason: "session_move" });
+    const failure = this.take("session_held", "scan_failed")
+      ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
+    if (failure) return fail(failure);
     if (key) this.keys.set(key, { sig, box: id });
-    a.driver = { state: "live", run: `j-mock${++this.n}` };
-    a.status = "idle";
-    delete a.outcome;
-    this.host.changed(a);
-    this.host.resumed(a);
+    this.ready.add(a.term);
+    a.driver = { state: "starting", run: `j-mock${++this.n}` };
+    this.launch(a);
+    if (a.driver.state === "live") this.host.resumed(a);
     return ok();
   }
 }

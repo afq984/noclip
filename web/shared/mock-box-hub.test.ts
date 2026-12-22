@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { MockHub } from "./mockhub.ts";
 import { boxMachine } from "./box-address.ts";
 import { boxScenarios } from "./mock-box-hub.ts";
-import { boxStatus, type BoxStatus } from "./box-status.ts";
+import { boxStatus, driverNote, type BoxStatus } from "./box-status.ts";
 import type { Fixtures } from "./mockhub.ts";
 import type { Agent, Box, BoxSend, ClientMessage, HubMessage, Send } from "./protocol.ts";
 
@@ -240,13 +240,86 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
 });
 
 test("a box that isn't taking work refuses, but still stops its agents", async () => {
-  const { result, agent } = await setup("agent-stalled");
+  const { hub, result, agent } = await setup("agent-stalled");
   const a = agent("a-scenario");
+  hub.boxes.boxes[0]!.router = "recovering";
   assert.equal(await result(prompt(a, "prompt-01")), "box_unavailable");
   assert.equal(await result({ t: "agent.start", key: "s1", box: a.box!.box, harness: "claude" }), "box_unavailable");
   assert.equal(await result({ ...prompt(a, "keys-0001"), kind: "keys", aim: { stable: "" },
     payload: { keys: ["Enter"], count: 1 } } as unknown as Without<BoxSend>), "not_supported");
   assert.equal(await result({ t: "agent.stop", key: "x1", box: a.box! }), "ok");
+});
+
+test("each driver state takes only what the hub could save for it", async () => {
+  // [prompt, Interrupt, agent.stop]
+  const takes = {
+    "agent-starting": ["agent_starting", "agent_starting", "agent_state"],
+    "agent-initializing": ["queued", "turn_changed", "ok"],
+    "agent-suspended": ["agent_suspended", "agent_suspended", "ok"],
+    "agent-stalled": ["agent_suspended", "agent_suspended", "ok"],
+    "agent-init-failed": ["agent_gone", "agent_gone", "agent_state"],
+    "agent-unconfirmed": ["agent_gone", "agent_gone", "agent_state"],
+    "agent-stopping": ["agent_gone", "agent_gone", "agent_state"],
+  } as const;
+  for (const [name, want] of Object.entries(takes)) {
+    const { result, agent } = await setup(name as keyof typeof takes);
+    const a = agent("a-scenario");
+    assert.deepEqual([await result(prompt(a, "prompt-01")), await result(interrupt(a, "intr-0001", a.turn)),
+      await result({ t: "agent.stop", key: "x1", box: a.box! })], want, name);
+    assert.equal(!!driverNote(a.driver!), !!a.driver!.reason, name);
+  }
+});
+
+test("Resume needs an attempt that was once ready, and no session move in the box", async () => {
+  const { hub, request, result, agent } = await setup("running");
+  const start = async (key: string, failure?: Parameters<typeof hub.boxes.failNext>[0]) => {
+    if (failure) hub.boxes.failNext(failure);
+    const r = await request({ t: "agent.start", key, box: "b-scenario", harness: "claude" });
+    assert.ok(r.t === "ok" && r.agent);
+    return r.agent;
+  };
+  const resume = (id: string, key: string) => result({ t: "agent.resume", key, run: agent(id).driver!.run,
+    box: agent(id).box! });
+  const stop = (id: string, key: string) => result({ t: "agent.stop", key, box: agent(id).box! });
+  // A first start that never became ready has nothing to resume, after a box stop too.
+  const never = [await start("s1", "init_failed"), await start("s2", "start_unconfirmed"),
+    await start("s3", "init_silent")];
+  assert.deepEqual(never.map((id) => [agent(id).driver!.state, agent(id).driver!.resume]),
+    [["failed", undefined], ["unconfirmed", undefined], ["initializing", undefined]]);
+  const good = await start("s4");
+  assert.equal(await stop(good, "x1"), "ok");
+  // A failed Resume keeps the earlier target and its unknown turn.
+  hub.boxes.failNext("scan_failed");
+  assert.equal(await resume(good, "u1"), "scan_failed");
+  hub.boxes.failNext("start_failed");
+  assert.equal(await resume(good, "u2"), "ok");
+  assert.deepEqual([agent(good).driver!.state, agent(good).driver!.resume], ["failed", true]);
+  const moved = await start("s5");
+  hub.boxes.scene(moved, { driver: { ...agent(moved).driver!, reason: "session_moved" } });
+  const refused = await request({ t: "agent.resume", key: "u3", run: agent(good).driver!.run, box: agent(good).box! });
+  assert.ok(refused.t === "err" && refused.detail?.reason === "session_move");
+  assert.equal(await stop(moved, "x2"), "ok");
+  assert.equal(await resume(good, "u4"), "ok");
+  // An unknown exit takes the shown reason's place: the bar stays, and no target appears.
+  assert.equal(await stop(good, "x3"), "ok");
+  const mover = await start("s6");
+  hub.boxes.scene(mover, { driver: { ...agent(mover).driver!, reason: "session_moved" } });
+  for (const [i, id] of [mover, never[2]!].entries()) {
+    hub.boxes.failNext("stop_unconfirmed");
+    assert.equal(await stop(id, `x${i + 4}`), "ok");
+    assert.equal(agent(id).driver!.reason, "exit_unknown");
+  }
+  const barred = await request({ t: "agent.resume", key: "u5", run: agent(good).driver!.run, box: agent(good).box! });
+  assert.ok(barred.t === "err" && barred.detail?.reason === "session_move");
+  assert.equal(await result({ t: "box.stop", box: "b-scenario" }), "ok");
+  assert.deepEqual(never.map((id) => agent(id).driver!.resume), [undefined, undefined, undefined]);
+});
+
+test("a suspended agent keeps its open turn and reads unknown", async () => {
+  const { hub, agent } = await setup("agent-question");
+  hub.boxes.scene("a-scenario", { driver: { state: "initializing", run: "j-scenario", reason: "stalled" } });
+  const a = agent("a-scenario");
+  assert.deepEqual([a.status, a.turn, a.questions!.length, a.conv!.liveness], ["unknown", "t-scenario", 2, "pending"]);
 });
 
 test("discard approves the loss it was shown, on both streams", async () => {

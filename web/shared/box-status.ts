@@ -1,4 +1,4 @@
-import type { Box, BoxReason } from "./protocol.ts";
+import type { Box, BoxReason, Driver } from "./protocol.ts";
 
 /** The one status a box shows, from its phase, router and reason (api.md §2.9). */
 export type BoxStatus =
@@ -54,4 +54,19 @@ export function boxStatus(box: Box): Shown {
   if (box.reason) return reasons[box.reason];
   if (box.router) return { status: "recovering", why: "Reconnecting to the box." };
   return phases[box.phase];
+}
+
+const suspended = "noclip can't follow this agent any further and sends it nothing. Work it already had may still run. Stop it. If it had become ready, you can then Resume it.";
+const drivers: Record<NonNullable<Driver["reason"]>, string> = {
+  start_failed: "The agent didn't start.",
+  init_failed: "The agent started but didn't become ready.",
+  start_unconfirmed: "Can't tell whether the agent started. Its name and session stay reserved; stopping the box ends it.",
+  stalled: suspended,
+  session_moved: suspended,
+  output_unusable: suspended,
+  exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
+};
+/** What the app says about a box agent's driver, or "" when there's nothing to add. */
+export function driverNote(driver: Driver): string {
+  return driver.reason ? drivers[driver.reason] : "";
 }

@@ -290,11 +290,18 @@ export interface BoxQuestion {
 export type PromptBlock = { type: "text"; text: string } | { type: "image"; blob: string };
 /** The hub's process for a box agent's session. */
 export interface Driver {
-  state: "starting" | "live" | "stopping" | "stopped" | "failed" | "unconfirmed";
+  /**
+   * starting: reserved, with no process yet. initializing: a process the hub
+   * holds prompts for until the harness is ready. failed: the latest attempt
+   * never became ready. unconfirmed: the hub can't tell what the process did.
+   */
+  state: "starting" | "initializing" | "live" | "stopping" | "stopped" | "failed" | "unconfirmed";
   /** The latest start attempt, opaque. agent.resume echoes it. */
   run: string;
-  reason?: "start_failed" | "start_unconfirmed" | "stalled" | "session_moved" | "exit_unknown";
-  /** The hub offers agent.resume. */
+  /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
+  reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
+    | "output_unusable" | "exit_unknown";
+  /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /** Output the hub can't read. agent.discard approves exactly this, named by id. */
   loss?: { id: string; stdout: LostBytes; stderr: LostBytes };
@@ -501,6 +508,8 @@ export type Reason =
   | "screen_changed"
   | "input_busy"
   | "status_unknown"
+  | "agent_starting"
+  | "agent_suspended"
   | "no_session"
   | "machine_unreachable"
   | "queue_full"
@@ -619,7 +628,7 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
-  | "not_supported" | "session_held" | "scan_incomplete";
+  | "not_supported" | "session_held" | "scan_incomplete" | "scan_failed";
 export interface Meta {
   hubId: string;
   version: string | number;

@@ -976,19 +976,57 @@ show as unknown, and output the hub hasn't read may be lost.
 | `box.create{key,label,harnesses}`; label 1–64 bytes | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok` once saved | `box_unavailable`, `agent_state` (not offered, or `run` isn't the latest), `session_held`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok` once saved | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, `loss` from `driver.loss.id` | `ok` once recorded | `box_unavailable`, `agent_state` (nothing to discard), `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
   and Resume is offered. Stopping one agent does the same to that agent, and works while its box is recovering.
+- **agent.stop** is the hub's Stop, not its drain: it saves that the agent's input is to be closed, and bars every later
+  write. `ok` means saved and promises no more. The hub also sends one Interrupt if it can at that moment: the agent
+  ready and unfaulted, no write waiting for its outcome, the box not recovering, and the harness able to take it.
+  Otherwise it only closes. A close that failed or timed out stays owed, and is sent once the hub reaches the same process
+  again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
+  process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
+  and leaves the session running.
 - **agent.start.** The hub picks the agent's ID. `folder` is relative to the box's home. Omitted choices mean the home,
   the harness's mode that doesn't ask, and its default model.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **agent.discard** approves the loss on both streams at once. `driver.loss` names `stdout` and `stderr`, each in bytes,
   0 or `"unknown"`; the app shows both before asking. It appears once the process has ended (the driver stays
-  `stopping`), so a stalled live agent is stopped first. It works while the box is recovering.
+  `stopping`), so a suspended agent is stopped first. It works while the box is recovering.
+
+**Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
+refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no
+longer lists `unconfirmed`), never an internal error.
+
+| `state` · `reason` | Meaning | Prompt | Interrupt | `agent.stop` |
+|---|---|---|---|---|
+| starting | Reserved, with no answer yet about its process; a lost query is asked again. | `agent_starting` | `agent_starting` | `agent_state`: stop the box |
+| initializing | A process, not yet ready. Silence stays here. | held | `turn_changed` | `ok` |
+| live | Ready. | held or written | the open turn | `ok` |
+| live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. | `agent_suspended` | `agent_suspended` | `ok` |
+| stopping (with `loss`) | A close is saved, or cleanup is due. The process may still run. | `agent_gone` | `agent_gone` | `agent_state` |
+| stopped | Ended. | `agent_gone` | `agent_gone` | `agent_state` |
+| failed · start_failed, init_failed | The latest attempt never became ready. | `agent_gone` | `agent_gone` | `agent_state` |
+| unconfirmed · start_unconfirmed | The box answered that it can't tell. The agent's name and session stay reserved. | `agent_gone` | `agent_gone` | `agent_state` |
+| unconfirmed · exit_unknown | The exit can't be learned. | `agent_gone` | `agent_gone` | `agent_state` |
+
+- A box's `stalled` reason is different: output shared by all its agents can't be read, so the box takes no work. One
+  agent's stall leaves the box and its other agents working.
+- `resume: true` only on an ended driver with an attempt that was once ready; a Stop or an exit, known or not, makes no
+  target. A first start that failed or was suspended before it was ready has nothing to resume. A failed Resume keeps the
+  earlier target and `outcome: "unknown"`.
+- While any agent in a box may have moved to another session, every Resume in that box is refused `agent_state` with
+  reason `session_move`, until that agent is `stopped`. A Stop, or another reason taking the shown one's place, doesn't
+  lift it.
+- `scan_failed`: the hub couldn't scan for another process on the session, and nothing can be accepted. `scan_incomplete`:
+  the scan ran in part, and the user may accept it.
+
+Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`inputs.go:262–300`); ready needs the
+Initialize written and answered (`inputs.go:371–410`); Resume's target moves only for a ready driver (`starts.go:350–355`);
+the session-move bar (`starts.go:222–240`); the two scan outcomes (`claude.go:29–37,84–98`).
 
 **Addresses.** A box agent's `m` is `box:<box ID>` and its `term` the agent's ID. `:` is outside the alphabet of
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
@@ -1015,14 +1053,14 @@ bound, a batch included. It checks the stored values when it opens the store, af
 serve with one past the bound. A `since` outside the range is `bad_request`.
 
 - **Prompt:** `kind: "text"`, `aim: {conv}` with the Agent's `conv.key`, `payload: {text}`. `queued` means noclip holds
-  it (the agent is starting or busy, and on while its box recovers), `sending` that it was written, `done: delivered`
+  it (the agent is initializing or busy, and on while its box recovers), `sending` that it was written, `done: delivered`
   that the harness acknowledged it.
   `send.cancel` drops a held one; later it is `too_late`. If the run ends before the write it is refused `agent_gone`
   (not sent). Written without an acknowledgement, it ends `unknown` and is never resent.
 - **Interrupt:** `kind: "interrupt"`, `aim: {turn}` from the Agent, `payload: {key: "Escape"}`. `delivered` means the
   harness acknowledged the request; the turn's own result follows.
-- **Refusals:** `box_unavailable`, `agent_gone` (not live, or outcome unknown), `session_changed`, `turn_changed`,
-  `too_large`, `queue_full`.
+- **Refusals:** `box_unavailable`, `agent_starting`, `agent_suspended`, `agent_gone` (ended), `session_changed`,
+  `turn_changed`, `too_large`, `queue_full`.
 
 **Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
 from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,
