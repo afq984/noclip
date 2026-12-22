@@ -17,6 +17,7 @@ function fakeHub() {
           id: string;
           rid?: string;
           rids?: string[];
+          device?: string;
         }) => object | undefined)
       | undefined,
     socket: undefined as WebSocketRoute | undefined,
@@ -616,8 +617,10 @@ test("a browser call that never answers doesn't stop unpairing or pairing", asyn
   await expect(page.getByTestId("pairing")).toBeVisible({ timeout: 40_000 });
   await pair(page, notice);
   await unpair(page);
+  // Three seconds for the browser and two for this hub, which says nothing.
   await expect(page.getByRole("alert")).toContainText(
     "This device was unpaired",
+    { timeout: 10_000 },
   );
   await expect.poll(() => stored(page)).toEqual(nothing);
   await pair(page);
@@ -666,4 +669,128 @@ test("unpairing lets a page that couldn't save pair again", async ({
   await pair(page);
 
   await expect(warning).toHaveCount(0);
+});
+
+for (const answers of [true, false])
+  test(`unpairing tells the hub, ${answers ? "and its answer starts no second deletion" : "and goes on if it says nothing"}`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const remove = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name: string) {
+        if (name === "hub-lit-v1")
+          sessionStorage.setItem(
+            "deletions",
+            `${sessionStorage.getItem("deletions") ?? ""}x`,
+          );
+        return remove.call(this, name);
+      };
+      // Slow, so that a deletion begun by the hub's close would be over before Unpair's own.
+      const keys = CacheStorage.prototype.keys;
+      CacheStorage.prototype.keys = async function () {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return keys.call(this);
+      };
+    });
+    const hub = fakeHub();
+    const revoked: string[] = [];
+    hub.answer = (m) => {
+      if (m.t !== "devices.revoke") return;
+      revoked.push(m.device!);
+      if (!answers) return;
+      // As the hub does: it answers, revokes and closes.
+      setTimeout(() => void hub.socket!.close({ code: 4403 }), 50);
+      return { t: "ok", re: m.id };
+    };
+    await hub.serve(page);
+    await page.goto("/");
+    await pair(page);
+    await unpair(page);
+    await expect(page.getByRole("alert")).toContainText(
+      "This device was unpaired",
+    );
+    await expect.poll(() => stored(page)).toEqual(nothing);
+    expect(revoked).toEqual(["test-phone"]);
+    // Past Unpair's own deletion, which the slowed cache call holds back by a second.
+    await page.waitForTimeout(2000);
+    expect(await page.evaluate(() => sessionStorage.getItem("deletions"))).toBe(
+      "x",
+    );
+    hub.answer = undefined;
+    await pair(page);
+  });
+
+for (const hangs of [false, true])
+  test(`unpairing goes on when the credential read ${hangs ? "never answers" : "fails"}`, async ({
+    page,
+  }) => {
+    const hub = fakeHub();
+    const revoked: string[] = [];
+    hub.answer = (m) => {
+      if (m.t === "devices.revoke") revoked.push(m.device!);
+      return undefined;
+    };
+    await hub.serve(page);
+    await page.goto("/");
+    await pair(page);
+    const connected = hub.resumed.length;
+    await unpair(page, async () => {
+      // The app reads the credential to connect: break it only after that.
+      await expect.poll(() => hub.resumed.length).toBeGreaterThan(connected);
+      await page.evaluate((hangs) => {
+        const real = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function (name: string, version?: number) {
+          if (name !== "hub-client") return real.call(this, name, version);
+          const request = {} as IDBOpenDBRequest;
+          if (!hangs) setTimeout(() => request.onerror?.(new Event("error")));
+          return request;
+        };
+      }, hangs);
+    });
+    await expect(page.getByRole("alert")).toContainText(
+      "This device was unpaired",
+      { timeout: 15_000 },
+    );
+    await expect.poll(() => stored(page)).toEqual(nothing);
+    // Without its ID there is nothing to tell the hub.
+    expect(revoked).toEqual([]);
+  });
+
+test("Unpair in a page that missed the end leaves the newer pairing alone", async ({
+  context,
+  page,
+}) => {
+  await page.addInitScript(() =>
+    addEventListener("storage", (e) => e.stopImmediatePropagation(), true),
+  );
+  const first = fakeHub(),
+    second = fakeHub();
+  const revoked: string[] = [];
+  first.answer = (m) => {
+    if (m.t === "devices.revoke") revoked.push(m.device!);
+    return undefined;
+  };
+  await first.serve(page);
+  await page.goto("/");
+  await pair(page);
+  await page.goto("/settings");
+  // Another page unpairs, pairs with a different hub and holds a message for it.
+  const other = await context.newPage();
+  await second.serve(other);
+  await other.goto("/");
+  await unpair(other);
+  await expect.poll(() => stored(other)).toEqual(nothing);
+  second.id = "hub-b";
+  second.device = "test-phone-2";
+  await pair(other);
+  await unsent(other, second);
+  await expect.poll(() => kept(other)).toContain("held");
+  first.id = "hub-b";
+  await page.evaluate(() => Object.assign(window, { before: true }));
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Unpair this device" }).click();
+  await page.waitForFunction(() => !("before" in window));
+  expect(await kept(other)).toContain("held");
+  expect(await kept(other)).toContain("draft");
+  expect(revoked).toEqual([]);
 });

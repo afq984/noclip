@@ -19,8 +19,8 @@ import { ENDED } from "./storage.ts";
 
 const unpaired = "This device was unpaired. Pair again to continue.";
 /** A browser call that never answers mustn't stop an unpair, or every later pairing. */
-const within = (work: Promise<unknown>) =>
-  Promise.race([work, new Promise((resolve) => setTimeout(resolve, 3000))]);
+const within = (work: Promise<unknown>, ms = 3000) =>
+  Promise.race([work, new Promise((resolve) => setTimeout(resolve, ms))]);
 /** What the browser holds for a pairing outside its databases. */
 const forget = () => within(release());
 async function release() {
@@ -53,6 +53,8 @@ export class Connection {
   /** The hub that what this page holds in memory belongs to. */
   private hub: string | undefined;
   private wiping: Promise<void> | undefined;
+  /** This page is unpairing: the hub's answer mustn't start a deletion of its own. */
+  private unpairing = false;
   /** A deletion was already unfinished when the app started. */
   private stuck = false;
   private store: HubStore;
@@ -141,7 +143,7 @@ export class Connection {
     const raw = this.mock
       ? await createMockTransport()
       : (this.raw = new RealTransport({
-          clear: () => this.end(),
+          clear: () => (this.unpairing ? Promise.resolve() : this.end()),
         }));
     if (this.raw)
       this.cleanup.push(
@@ -307,10 +309,37 @@ export class Connection {
     }
     this.pushState.set(false);
   }
+  /** Tells the hub, which forgets this device and its push subscription and then closes the
+   * connection. Without a connection it isn't told. */
+  private async revoke(device: string) {
+    let off: (() => void) | undefined;
+    await within(
+      new Promise<void>((closed) => {
+        off = this.session?.onConnection((online) => online || closed());
+        this.store.send({ t: "devices.revoke", id: this.store.id(), device });
+      }),
+      2000,
+    ).catch(() => {});
+    off?.();
+  }
   async unpair() {
     // Not reaching the hub must not keep the data: end() drops the subscription too.
     await within(this.notificationsOff()).catch(() => {});
+    // Read before the pages that reload below delete it.
+    let device: string | undefined;
+    if (!this.mock)
+      await within(
+        credentials.load().then((c) => (device = c?.deviceId)),
+      ).catch(() => {});
+    // Another page ended the pairing this one shows: a newer one isn't this page's to end.
+    if (this.store.storage.stale) return location.reload();
+    // The pairing is over from here: other pages reload, and after a close the next start
+    // finishes the deletion.
+    this.store.storage.end();
+    this.unpairing = true;
+    if (device && this.store.online) await this.revoke(device);
     this.session?.close();
+    this.unpairing = false;
     if ("caches" in window)
       for (const key of await caches.keys()) await caches.delete(key);
     await this.end();
