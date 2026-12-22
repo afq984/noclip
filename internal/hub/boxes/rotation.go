@@ -37,6 +37,7 @@ func (r *router) reserveLine(ctx context.Context) error {
 type outputPass struct {
 	owner   *router
 	seen    map[child]readProgress
+	status  map[child]wire.Process
 	Counter uint64
 	More    bool
 	Stalled []child
@@ -50,20 +51,35 @@ func (s streamProgress) current(w wire.Stream) bool {
 // release space on another pipe. Require a fresh, idle watch before
 // reporting a stall, even if the last read still saw a full journal.
 func (r *router) readBox(ctx context.Context, known []child, prev outputPass, commit commitOutput, publish func(child, claude.Live)) (outputPass, error) {
-	snap, err := r.watch(ctx, 0, 0)
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return outputPass{}, err
+	}
+	defer done()
+	snap, err := r.client.Watch(ctx, 0, 0)
 	if err != nil {
 		r.pause()
 		return outputPass{}, err
 	}
-	pass := outputPass{owner: r, Counter: snap.Counter, seen: make(map[child]readProgress)}
+	pass := outputPass{owner: r, Counter: snap.Counter, seen: make(map[child]readProgress), status: make(map[child]wire.Process)}
 	var full, visited bool
 	for _, k := range known {
 		i, ok := slices.BinarySearchFunc(snap.Processes, k.Process, func(p wire.Process, n int) int { return p.Number - n })
-		if !ok {
+		if !ok || k.Instance != r.client.Instance() {
 			r.pause()
 			return outputPass{}, errStale
 		}
 		p := snap.Processes[i]
+		pass.status[k] = p
+		last := prev.status[k]
+		sameExit := p.ExitUnknown == last.ExitUnknown && (p.Exit == last.Exit ||
+			p.Exit != nil && last.Exit != nil && *p.Exit == *last.Exit)
+		if (p.Exit != nil || p.ExitUnknown) && (prev.owner != r || !sameExit) {
+			if err := r.local.saveExit(ctx, k, p, false); err != nil {
+				r.pause()
+				return outputPass{}, err
+			}
+		}
 		full = full || p.Stdout.Full || p.Stderr.Full
 		old, seen := prev.seen[k]
 		var unchanged int64

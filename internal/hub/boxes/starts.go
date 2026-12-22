@@ -347,13 +347,25 @@ func claimSession(ctx context.Context, c *sql.Conn, k startKey, session string) 
 		k.Box, k.Instance, k.ID, k.Job, session)
 }
 
-// Release after draining a confirmed exit, or after establishing that an
-// uncertain driver belonged to a retired instance. A lost socket is no proof.
+// Only a ready attempt replaces an outstanding Resume target.
+const finishDriver = `UPDATE box_drivers AS d SET disposition='ended',
+	resume_job=CASE WHEN p.startup='ready' THEN d.job ELSE d.resume_job END,
+	resume_turn=CASE WHEN p.startup='ready' THEN d.turn ELSE d.resume_turn END
+	FROM box_starts s JOIN box_instances i USING(box,instance)
+	LEFT JOIN box_processes p USING(box,instance,process)
+	WHERE s.box=?1 AND s.instance=?2 AND d.box=s.box AND d.job=s.job AND d.agent=s.agent AND d.harness=s.harness
+	AND d.disposition IN ('live','unknown')`
+
 func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
-	return changeOne(ctx, c, `UPDATE box_drivers SET disposition='ended' WHERE box=?1 AND job=?4
-		AND disposition IN ('live','unknown') AND EXISTS
-		(SELECT 1 FROM box_starts s JOIN box_instances i USING(box,instance)
-		 LEFT JOIN box_processes p USING(box,instance,process)
-		 WHERE s.box=?1 AND s.instance=?2 AND s.start_id=?3 AND s.job=?4
-		 AND (i.retired_at IS NOT NULL OR p.exit_code IS NOT NULL))`, k.Box, k.Instance, k.ID, k.Job)
+	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
+		(p.exit_code IS NOT NULL AND p.forget_state<>'kept'
+		AND (s.harness<>'claude' OR d.session=s.session)
+		AND NOT EXISTS (SELECT 1 FROM box_inputs w WHERE w.box=p.box AND w.instance=p.instance
+			AND w.process=p.process AND w.outcome='pending')
+		AND (p.stdout_eof OR p.stdout_gap) AND (p.stderr_eof OR p.stderr_gap)
+		AND (p.forget_state='forgotten' OR NOT (p.stdout_gap OR p.stderr_gap))
+		AND NOT EXISTS (SELECT 1 FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
+			AND f.process=p.process AND NOT CASE f.stream WHEN 'stdout' THEN p.stdout_gap ELSE p.stderr_gap END)
+		AND p.stdout_gap+p.stderr_gap=(SELECT count(*) FROM box_stream_ranges f
+			WHERE f.box=p.box AND f.instance=p.instance AND f.process=p.process AND f.kind='loss')))`, k.Box, k.Instance, k.ID, k.Job)
 }

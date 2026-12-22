@@ -36,7 +36,13 @@ func resumeIntent(origin start, key, turn string) startIntent {
 
 func (f *fixture) exit(t *testing.T, s start, process int) {
 	t.Helper()
-	f.exec(t, "UPDATE box_processes SET exit_code=1 WHERE box=? AND instance=? AND process=?", s.Box, s.Instance, process)
+	// Supply the drain and, for a suspended job, the approved loss and completed cleanup.
+	f.exec(t, `INSERT INTO box_stream_ranges SELECT box,instance,process,stream,'loss',start_offset,NULL,'discard',''
+		FROM box_stream_ranges WHERE box=? AND instance=? AND process=? AND kind='fault'`, s.Box, s.Instance, process)
+	f.exec(t, `UPDATE box_processes SET exit_code=1,stdout_eof=1,stderr_eof=1,forget_state='forgotten',
+		stdout_gap=EXISTS(SELECT 1 FROM box_stream_ranges WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stdout'),
+		stderr_gap=EXISTS(SELECT 1 FROM box_stream_ranges WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stderr')
+		WHERE box=?1 AND instance=?2 AND process=?3`, s.Box, s.Instance, process)
 	check(t, f.end(t, s.startKey))
 }
 
@@ -214,7 +220,7 @@ func TestResumeScope(t *testing.T) {
 	// Same job, agent, session and instance in two boxes.
 	for _, current := range []box{b, z} {
 		k := f.claude(t, current, "a", 1)
-		f.exec(t, "UPDATE box_processes SET exit_code=0 WHERE box=?", current.ID)
+		f.exec(t, "UPDATE box_processes SET exit_code=0,stdout_eof=1,stderr_eof=1,forget_state='pending' WHERE box=?", current.ID)
 		check(t, f.end(t, k.startKey))
 	}
 	f.exec(t, "UPDATE box_drivers SET resume_job=job")

@@ -357,9 +357,10 @@ func TestRotationFull(t *testing.T) {
 	}
 	ch := p.pass(t, outputPass{}, k, other)
 	watch := startPeer(t, p.l, p.b.Instance)
+	var exit *int
 	list := func() {
 		t.Helper()
-		listed(t, watch, wire.Process{Number: k.Process, Stdout: part.Status(), Stderr: empty.Status()},
+		listed(t, watch, wire.Process{Number: k.Process, Exit: exit, Stdout: part.Status(), Stderr: empty.Status()},
 			wire.Process{Number: other.Process, Stdout: out.Status(), Stderr: diag.Status()})
 	}
 	list()
@@ -458,24 +459,14 @@ func TestRotationFull(t *testing.T) {
 	if !part.Status().Full {
 		t.Fatal("stop discarded unread output")
 	}
-	// Stand in for the release transaction after exit. A descendant
-	// can still have the pipe open. Only explicit discard loses data.
-	p.exec(t, "UPDATE box_processes SET exit_code=-15 WHERE process=?", k.Process)
+	// A descendant can still have the pipe open after exit.
+	exit = new(-15)
+	ch = p.pass(t, prev, k, other)
+	list()
+	prev = finishPass(t, ch, false)
 	discard := attempt(func() error {
 		return prev.cleanup(ctx, k, func(ctx context.Context, k child) error {
-			err := p.db.Tx(ctx, func(c *sql.Conn) error {
-				for _, stream := range []string{"stdout", "stderr"} {
-					if err := saveRange(ctx, c, k, "loss", streamRange{Stream: stream, Code: "discard"}); err != nil {
-						return err
-					}
-				}
-				return changeOne(ctx, c, `UPDATE box_processes SET forget_state='pending'
-					WHERE box=? AND instance=? AND process=? AND exit_code IS NOT NULL AND last_input_id=0`, k.Box, k.Instance, k.Process)
-			})
-			if err != nil {
-				return err
-			}
-			return p.r.client.Forget(ctx, k.Process)
+			return p.r.release(ctx, k, prev, true)
 		})
 	})
 	inputFrame(t, p.c, "forget", k, 0, nil)

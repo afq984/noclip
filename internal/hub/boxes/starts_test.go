@@ -400,7 +400,7 @@ func TestStartScopes(t *testing.T) {
 	f.saved(t, b, other, "pending", 0)
 	f.wantDriver(t, other, "starting", "session", 0)
 	check(t, f.settleStart(ctx, other.startKey, "started", 3))
-	f.exec(t, "UPDATE box_processes SET exit_code=0 WHERE box=?", a.ID)
+	f.exec(t, "UPDATE box_processes SET exit_code=0,stdout_eof=1,stderr_eof=1,forget_state='pending' WHERE box=?", a.ID)
 	wrong := s.startKey
 	wrong.Instance = "other"
 	refused(t, "wrong instance exit", f.end(t, wrong))
@@ -497,7 +497,7 @@ func TestDriverReservation(t *testing.T) {
 	refused(t, "session in doubt", f.saveStart(ctx, conflict, conflict.Pending))
 	conflict = f.plan(t, b, agentIntent("takeover", "three", "other"), 4)
 	refused(t, "agent in doubt", f.saveStart(ctx, conflict, conflict.Pending))
-	f.exec(t, `UPDATE box_processes SET exit_code=0 WHERE process=1`)
+	f.exec(t, `UPDATE box_processes SET exit_code=0,stdout_eof=1,stderr_eof=1,forget_state='pending' WHERE process=1`)
 	f.exec(t, `UPDATE box_drivers SET turn='old' WHERE agent='one'`)
 	check(t, f.end(t, s.startKey))
 	refused(t, "duplicate release", f.end(t, s.startKey))
@@ -539,7 +539,7 @@ func TestDriverLearnedSession(t *testing.T) {
 	check(t, f.settleStart(ctx, reserved.startKey, "notStarted", 0))
 	f.exec(t, "UPDATE box_processes SET exit_unknown=1 WHERE process=1")
 	refused(t, "unconfirmed exit", f.end(t, a.startKey))
-	f.exec(t, "UPDATE box_processes SET exit_unknown=0,exit_code=1 WHERE process=1")
+	f.exec(t, "UPDATE box_processes SET exit_unknown=0,exit_code=1,stdout_eof=1,stderr_eof=1,forget_state='pending' WHERE process=1")
 	check(t, f.end(t, a.startKey))
 	check(t, f.claim(t, z.startKey, "s"))
 	f.wantDriver(t, z, "live", "s", 2)

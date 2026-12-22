@@ -1,0 +1,180 @@
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/wire"
+)
+
+// Pending forget can outlive the driver. Identify its process by the
+// immutable start even after Resume has installed a different job.
+const processBinding = ` FROM box_processes p JOIN box_starts s USING(box,instance,process)
+	JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
+	WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5
+	AND b.runtime_dir=?6 AND b.phase='running' AND i.retired_at IS NULL
+	AND i.revision=b.launch_revision AND s.revision=i.revision AND s.outcome='started'`
+
+const agentBinding = processBinding + ` AND s.kind='agent' AND s.harness='claude'`
+
+// Watch reports exit independently of the pipes. A failed wait can
+// authorize cleanup but can never become proof of a known exit.
+func (l localRecords) saveExit(ctx context.Context, k child, p wire.Process, helper bool) error {
+	if k.Box != l.id || k.Process != p.Number || (p.Exit != nil) == p.ExitUnknown {
+		return errStale
+	}
+	return l.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := changeOne(ctx, c, `UPDATE box_processes SET exit_code=?7,exit_unknown=?8
+			WHERE box=?1 AND instance=?2 AND process=?3 AND forget_state='kept'
+			AND ((exit_code IS NULL AND exit_unknown=0) OR (exit_code IS ?7 AND exit_unknown=?8))
+			AND EXISTS (SELECT 1`+processBinding+` AND CASE WHEN ?9 THEN s.agent IS NULL AND s.kind<>'agent'
+				ELSE s.kind='agent' AND s.harness='claude' END)`,
+			k.Box, k.Instance, k.Process, k.Job, k.ID, l.runtime, p.Exit, p.ExitUnknown, helper); err != nil {
+			return err
+		}
+		if helper {
+			return changeOne(ctx, c, `UPDATE box_processes SET stdout_eof=1,stderr_eof=1,forget_state='pending'
+				WHERE box=? AND instance=? AND process=?`, k.Box, k.Instance, k.Process)
+		}
+		return checkStartup(ctx, c, k)
+	})
+}
+
+var errReleaseWaiting = errors.New("waiting for exit, input settlement or confirmed output")
+
+// A fault can precede the last consumed byte. An open pipe can grow
+// beyond every observed end, even after the child has exited.
+func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard bool) (bool, error) {
+	if got.End < saved || got.EOF && got.End != saved {
+		return false, errStale
+	}
+	var start sql.NullInt64
+	if err := c.QueryRowContext(ctx, `SELECT (SELECT start_offset FROM box_stream_ranges
+		WHERE box=? AND instance=? AND process=? AND stream=? AND kind='fault')`,
+		k.Box, k.Instance, k.Process, stream).Scan(&start); err != nil {
+		return false, err
+	}
+	if got.EOF && !start.Valid {
+		return false, nil
+	}
+	if !discard {
+		return false, errReleaseWaiting
+	}
+	span := streamRange{Stream: stream, Code: "discard", Start: saved}
+	if start.Valid {
+		span.Start = min(saved, start.Int64)
+	}
+	if got.EOF {
+		span.End = &saved
+	} else if watch.EOF && !watch.Gap && watch.End >= saved {
+		span.End = &watch.End
+	}
+	return true, saveRange(ctx, c, k, "loss", span)
+}
+
+// With complete output, end the driver in the same commit that records
+// the two confirmations. Loss defers that step until Forget succeeds.
+func prepareRelease(ctx context.Context, c *sql.Conn, k child, args []any, pass outputPass, discard, known bool) error {
+	got, ok := pass.seen[k]
+	if !ok || pass.owner == nil {
+		return errStale
+	}
+	var out, diag int64
+	if err := c.QueryRowContext(ctx, `SELECT p.stdout_consumed,p.stderr_consumed`+agentInput+
+		` AND p.stdout_gap=0 AND p.stderr_gap=0 AND NOT EXISTS
+		(SELECT 1 FROM box_stream_ranges WHERE box=?1 AND instance=?2 AND process=?3 AND kind='loss')`, args...).Scan(&out, &diag); err != nil {
+		return err
+	}
+	watch := pass.status[k]
+	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard)
+	if err != nil {
+		return err
+	}
+	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard)
+	if err != nil {
+		return err
+	}
+	if err := changeOne(ctx, c, `UPDATE box_processes SET stdout_eof=?,stderr_eof=?,stdout_gap=?,stderr_gap=?,forget_state='pending'
+		WHERE box=? AND instance=? AND process=? AND forget_state='kept'`,
+		got.Stdout.EOF, got.Stderr.EOF, lostOut, lostErr, k.Box, k.Instance, k.Process); err != nil {
+		return err
+	}
+	if known && !lostOut && !lostErr {
+		return endDriver(ctx, c, k.startKey)
+	}
+	return nil
+}
+
+// Pass an empty pass to recover a pending forget. Only explicit user
+// discard may abandon a stream. Serialize through the last reply with
+// readers and other approvals, including retries after a lost commit.
+func (r *router) release(ctx context.Context, k child, pass outputPass, discard bool) (err error) {
+	ctx, done, err := r.begin(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if k.Box != r.local.id || k.Instance != r.client.Instance() || pass.owner != nil && pass.owner != r {
+		return errStale
+	}
+	unlock, err := r.readTurn(ctx, k.Process)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var forgetting bool
+	defer func() {
+		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) {
+			r.pause()
+		}
+	}()
+	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
+	var state string
+	err = r.local.db.Tx(ctx, func(c *sql.Conn) error {
+		var known, unknown, pending bool
+		if err := c.QueryRowContext(ctx, `SELECT p.forget_state,p.exit_code IS NOT NULL,p.exit_unknown,
+			EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')`+
+			agentBinding, args...).Scan(&state, &known, &unknown, &pending); err != nil {
+			return err
+		}
+		if pending || !known && !unknown {
+			return errReleaseWaiting
+		}
+		if state == "kept" {
+			return prepareRelease(ctx, c, k, args, pass, discard, known)
+		}
+		return nil
+	})
+	if err != nil || state == "forgotten" {
+		return err
+	}
+	forgetting = true
+	if err := r.forget(ctx, k); err != nil {
+		return err
+	}
+	return r.local.db.Tx(ctx, func(c *sql.Conn) error {
+		var release bool
+		if err := c.QueryRowContext(ctx, `UPDATE box_processes SET forget_state='forgotten'
+			WHERE box=?1 AND instance=?2 AND process=?3 AND forget_state='pending'
+			AND EXISTS (SELECT 1`+agentBinding+`)
+			RETURNING exit_code IS NOT NULL AND (stdout_gap OR stderr_gap)`, args...).Scan(&release); err != nil {
+			return err
+		}
+		if release {
+			return endDriver(ctx, c, k.startKey)
+		}
+		return nil
+	})
+}
+
+// Only a durable pending forget makes absence a successful reply.
+func (r *router) forget(ctx context.Context, k child) error {
+	if err := r.client.Forget(ctx, k.Process); err != nil {
+		if reply, ok := errors.AsType[*client.ReplyError](err); !ok || reply.Message != "unknown process" {
+			return errors.New("box forget incomplete")
+		}
+	}
+	return nil
+}

@@ -240,18 +240,12 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 		if index < 0 {
 			return errHelperWaiting
 		}
-		p := list.Processes[index]
-		err = db.QueryRowContext(ctx, `UPDATE box_processes SET exit_code=?4,exit_unknown=?5,
-			stdout_eof=1,stderr_eof=1,forget_state='pending'`+target+` AND forget_state='kept' RETURNING forget_state`,
-			k.Box, k.Instance, k.Process, p.Exit, p.ExitUnknown).Scan(&state)
-		if err != nil {
+		if err := r.local.saveExit(ctx, k, list.Processes[index], true); err != nil {
 			return err
 		}
 	}
-	if err := r.client.Forget(ctx, k.Process); err != nil {
-		if reply, ok := errors.AsType[*client.ReplyError](err); !ok || reply.Message != "unknown process" {
-			return err
-		}
+	if err := r.forget(ctx, k); err != nil {
+		return err
 	}
 	return db.QueryRowContext(ctx, `UPDATE box_processes SET forget_state='forgotten'`+target+`
 		AND forget_state='pending' RETURNING forget_state`, k.Box, k.Instance, k.Process).Scan(&state)
