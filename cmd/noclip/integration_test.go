@@ -187,6 +187,7 @@ type phone struct {
 	messages chan map[string]json.RawMessage
 	errors   chan error
 	agents   map[string]hub.Agent
+	machines map[string]hub.Machine
 	sends    map[string]map[string]json.RawMessage
 	last     map[string]map[string]json.RawMessage
 	id       int
@@ -236,6 +237,11 @@ func (p *phone) until(t *testing.T, predicate func() bool) {
 					}
 				} else {
 					clear(p.agents)
+					clear(p.machines)
+				}
+				// A delta carries only the machines that changed.
+				for _, machine := range value[[]hub.Machine](m, "machines") {
+					p.machines[machine.M] = machine
 				}
 				for _, a := range value[[]hub.Agent](m, field) {
 					p.agents[a.M+"/"+a.Term] = a
@@ -287,7 +293,7 @@ func connectPhoneObserved(t *testing.T, base, origin, code string, client *http.
 	}
 	c.SetReadLimit(64 << 10)
 	t.Cleanup(func() { c.CloseNow() })
-	p := &phone{c: c, messages: make(chan map[string]json.RawMessage, 512), errors: make(chan error, 1), agents: map[string]hub.Agent{}, sends: map[string]map[string]json.RawMessage{}, last: map[string]map[string]json.RawMessage{}}
+	p := &phone{c: c, messages: make(chan map[string]json.RawMessage, 512), errors: make(chan error, 1), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, sends: map[string]map[string]json.RawMessage{}, last: map[string]map[string]json.RawMessage{}}
 	go func() {
 		for {
 			_, b, e := c.Read(context.Background())
@@ -407,13 +413,13 @@ func TestRealHubCoordinatorTwoMachines(t *testing.T) {
 	p := connectPhone(t, base, "http://127.0.0.1:8787", pair["code"], http.DefaultClient, nil)
 	lk := "local/" + local.Terminal
 	vk := "vm/" + vm.Terminal
-	p.until(t, func() bool { return p.agents[lk].Conv != nil && p.agents[vk].Conv != nil })
+	// The phone can connect before the hub has registered a machine, and then
+	// hears of both the machines and their agents in deltas.
+	p.until(t, func() bool {
+		return len(p.machines) == 2 && p.agents[lk].Conv != nil && p.agents[vk].Conv != nil
+	})
 	if p.agents[lk].Conv.Key == p.agents[vk].Conv.Key {
 		t.Fatal("machine identities collapsed")
-	}
-	machines := value[[]hub.Machine](p.last["agents.snapshot"], "machines")
-	if len(machines) != 2 {
-		t.Fatal("missing Local/VM", machines)
 	}
 	p.send(t, map[string]any{"t": "conv.open", "m": "local", "key": p.agents[lk].Conv.Key})
 	p.until(t, func() bool { return p.last["conv.page"] != nil })
