@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
@@ -42,6 +43,8 @@ type Manager struct {
 	wakes     map[string]chan struct{} // under mu, one for each supervisor
 	telling   sync.Mutex
 	tell      func(hub.Box)
+	agents    AgentEvents
+	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
 }
 
@@ -707,6 +710,7 @@ type router struct {
 	waiting    chan struct{}
 	workers    sync.WaitGroup
 	joined     sync.Once
+	shut       context.CancelFunc // under mu, ends the live loop
 }
 
 func (r *router) stop() {

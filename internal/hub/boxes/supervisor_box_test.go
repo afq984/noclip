@@ -38,6 +38,7 @@ type fleet struct {
 	units map[string]*exec.Cmd // the ones that run
 	count int
 	last  map[string]hub.Box // what the app was told
+	heard []string           // and of agents
 }
 
 func newFleet(t *testing.T, n int) *fleet {
@@ -224,8 +225,9 @@ func TestSuperviseMany(t *testing.T) {
 
 const superviseCut = "NOCLIP_TEST_SUPERVISE"
 
-// superviseWorker is one life of a hub. The test's process keeps the units.
-func superviseWorker(t *testing.T) {
+// superviseWorker is one life of a hub, which does act again and again. The
+// test's process keeps the units.
+func superviseWorker(t *testing.T, act func(m *Manager, id string, s Setup)) {
 	root := os.Getenv(superviseCut + "_ROOT")
 	s := Setup{Home: root, RuntimeDir: root, ConfigHome: root, DataHome: root}
 	check(t, json.Unmarshal([]byte(os.Getenv(superviseCut)), &s.Settings))
@@ -253,7 +255,7 @@ func superviseWorker(t *testing.T) {
 	for {
 		var id string
 		check(t, db.DB.QueryRow("SELECT id FROM boxes WHERE id<>? ORDER BY random()", os.Getenv(superviseCut+"_DEAF")).Scan(&id))
-		go m.SetRunning(t.Context(), id, s, rand.IntN(5) < 3)
+		go act(m, id, s)
 		time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
 	}
 }
@@ -262,17 +264,43 @@ func superviseWorker(t *testing.T) {
 // one settles each box, and starts none twice.
 func TestSuperviseKilledHub(t *testing.T) {
 	if os.Getenv(superviseCut) != "" {
-		superviseWorker(t)
+		superviseWorker(t, func(m *Manager, id string, s Setup) { m.SetRunning(t.Context(), id, s, rand.IntN(5) < 3) })
 		return
 	}
 	f := newFleet(t, 7)
 	f.deaf(t, f.ids[0])
 	well := f.ids[1:]
+	cut := 0
+	f.killed(t, func(hubs int) time.Duration {
+		var n int
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM boxes WHERE phase IN ('starting','stopping')").Scan(&n))
+		cut += n
+		if hubs == 30 {
+			return 0
+		}
+		return 200 * time.Millisecond
+	})
+	if t.Logf("%d boxes started, %d starts or stops cut off", f.count, cut); cut == 0 {
+		t.Error("killed no hub during a start or stop")
+	}
+	f.hub(t)
+	f.settle(t, well...)
+	for _, id := range well { // each one still starts and stops
+		check(t, f.m.SetRunning(t.Context(), id, f.s, false))
+		check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	}
+	f.settle(t, well...)
+}
+
+// killed runs this test's worker as the hub and kills it, again and again. The
+// first box is left to itself. After each hub next looks at the store, and says
+// how long the next one may live at most. Zero ends it.
+func (f *fleet) killed(t *testing.T, next func(hubs int) time.Duration) {
+	t.Helper()
 	f.m.Close()
 	f.m = nil
 	check(t, f.db.Close())
 	f.db = nil
-	cut := 0
 	path := filepath.Join(f.s.RuntimeDir, "units")
 	l, err := net.Listen("unix", path)
 	check(t, err)
@@ -301,8 +329,8 @@ func TestSuperviseKilledHub(t *testing.T) {
 	check(t, err)
 	self, err := os.Executable()
 	check(t, err)
-	for range 30 {
-		cmd := mortal(exec.Command(self, "-test.run=^TestSuperviseKilledHub$"))
+	for hubs, life := 1, 200*time.Millisecond; life > 0; hubs++ {
+		cmd := mortal(exec.Command(self, "-test.run=^"+t.Name()+"$"))
 		cmd.Env = append(os.Environ(), superviseCut+"="+string(set), superviseCut+"_ROOT="+f.s.RuntimeDir, superviseCut+"_DIR="+f.dir, superviseCut+"_UNITS="+path, superviseCut+"_DEAF="+f.ids[0])
 		cmd.Stderr = os.Stderr
 		out, err := cmd.StdoutPipe()
@@ -310,31 +338,19 @@ func TestSuperviseKilledHub(t *testing.T) {
 		check(t, cmd.Start())
 		_, err = bufio.NewReader(out).ReadString('\n')
 		check(t, err)
-		time.Sleep(time.Duration(rand.IntN(200)) * time.Millisecond)
+		time.Sleep(rand.N(life))
 		check(t, cmd.Process.Kill())
 		if cmd.Wait(); cmd.ProcessState.Exited() {
 			t.Fatal("a hub ended by itself")
 		}
 		c, err := net.Dial("unix", path) // wait for what it asked last
 		check(t, err)
-		fmt.Fprintln(c, well[0], "show")
+		fmt.Fprintln(c, f.ids[1], "show")
 		bufio.NewReader(c).ReadString('\n')
 		c.Close()
 		f.reopen(t)
-		var n int
-		check(t, f.db.DB.QueryRow("SELECT count(*) FROM boxes WHERE phase IN ('starting','stopping')").Scan(&n))
-		cut += n
+		life = next(hubs)
 		check(t, f.db.Close())
 		f.db = nil
 	}
-	if t.Logf("%d boxes started, %d starts or stops cut off", f.count, cut); cut == 0 {
-		t.Error("killed no hub during a start or stop")
-	}
-	f.hub(t)
-	f.settle(t, well...)
-	for _, id := range well { // each one still starts and stops
-		check(t, f.m.SetRunning(t.Context(), id, f.s, false))
-		check(t, f.m.SetRunning(t.Context(), id, f.s, true))
-	}
-	f.settle(t, well...)
 }
