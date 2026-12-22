@@ -332,7 +332,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 				return err
 			}
 			moved := !slices.Equal(want.Protect, s.Settings.Protect)
-			if want.State != s.Settings.State || unit != "" && moved {
+			if want.State != s.Settings.State {
 				return errors.New("box protection changed")
 			}
 			if unit == "" {

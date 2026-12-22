@@ -106,7 +106,11 @@ func beneath(table []mountPoint, path string) []mountPoint {
 
 // resolve follows every symbolic link in p, a dangling one too: the part of
 // the path that doesn't exist is kept below the link's target.
-func resolve(p string) (string, error) {
+func resolve(p string) (string, error) { return follow(p, func(string) {}) }
+
+// follow is resolve that also tells passed every step of the way. Whoever can
+// replace one, a link or a folder that ".." leaves, chooses what p names.
+func follow(p string, passed func(string)) (string, error) {
 	done, rest, links := "/", strings.Split(strings.TrimPrefix(p, "/"), "/"), 0
 	for len(rest) > 0 {
 		part := rest[0]
@@ -119,6 +123,7 @@ func resolve(p string) (string, error) {
 			continue
 		}
 		next := filepath.Join(done, part)
+		passed(next)
 		info, err := os.Lstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
 			return filepath.Join(append([]string{next}, rest...)...), nil
@@ -149,6 +154,7 @@ func resolve(p string) (string, error) {
 // filesystem, and by every mount below it.
 type protected struct {
 	names []string
+	way   []string // every step that leads there
 	fs    []fsName
 	info  os.FileInfo // nil if the path does not exist
 }
@@ -159,15 +165,18 @@ type guard struct {
 	runtime, homes, states *protected // the user's runtime folder; the roots of every box's homes and journals
 }
 
+// On failure p stays listed, with the part of the way that was followed.
 func (g *guard) add(p string) (*protected, error) {
 	if err := cleanAbs("protected path", p); err != nil {
 		return nil, err
 	}
-	r, err := resolve(p)
+	e := &protected{names: []string{p, p}}
+	g.paths = append(g.paths, e)
+	r, err := follow(p, func(q string) { e.way = append(e.way, q) })
 	if err != nil {
 		return nil, err
 	}
-	e := &protected{names: []string{p, r}}
+	e.names[1] = r
 	e.info, _ = os.Stat(r)
 	// Name the longest existing part by its filesystem; the rest follows.
 	existing := r
@@ -191,7 +200,6 @@ func (g *guard) add(p string) (*protected, error) {
 	for _, m := range beneath(g.table, r) {
 		e.fs = append(e.fs, fsName{m.dev, m.root})
 	}
-	g.paths = append(g.paths, e)
 	return e, nil
 }
 
@@ -208,6 +216,11 @@ func (g *guard) check(names []string, fsn fsName, info os.FileInfo, root *protec
 				if within(name, q) && p != root {
 					return fmt.Errorf("mount %s is inside protected %s", names[0], q)
 				}
+			}
+		}
+		for _, q := range p.way {
+			if slices.ContainsFunc(names, func(name string) bool { return within(q, name) }) {
+				return fmt.Errorf("mount %s would reach %s, on the way to protected %s", names[0], q, p.names[0])
 			}
 		}
 		for _, q := range p.fs {

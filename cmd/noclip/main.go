@@ -532,6 +532,10 @@ func run() error {
 	if *coord != "" {
 		cfg.Coordinator = *coord
 	}
+	// Boxes are looked at before the store, the coordinators and any listener.
+	if _, _, e := startupBoxes(ctx, hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg}); e != nil {
+		return e
+	}
 	db, e := store.Open(*dir)
 	if e != nil {
 		return e

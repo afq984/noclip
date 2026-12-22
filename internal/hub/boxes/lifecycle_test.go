@@ -400,7 +400,7 @@ func TestUnitProtection(t *testing.T) {
 	old, err := u.settings(ctx, u.id, 1)
 	check(t, err)
 	u.s.Settings.Protect = []string{u.s.Home + "/new.sock"}
-	refused(t, "active protection change", u.set(ctx, true))
+	check(t, u.set(ctx, true)) // a stale list leaves a running box in use
 	u.want(t, u.id, "running", 1, 1, "live")
 	if u.installs != 2 || u.starts != 1 {
 		t.Fatal("changed an active unit")

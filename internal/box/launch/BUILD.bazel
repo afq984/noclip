@@ -10,6 +10,7 @@ go_library(
         "launch.go",
         "network.go",
         "private.go",
+        "reach.go",
         "settings.go",
         "unit.go",
     ],
@@ -29,6 +30,7 @@ go_test(
         "launch_test.go",
         "network_test.go",
         "private_test.go",
+        "reach_test.go",
     ],
     data = [
         "noclip-box@.service",

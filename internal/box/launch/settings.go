@@ -116,6 +116,8 @@ func ReadSettings(configHome, id string) (Settings, error) {
 		return s, fmt.Errorf("%s: %w", path, err)
 	}
 	if len(s.Picks) > 0 {
+		// Allowing them needs a startup check of what a running box really has
+		// mounted: the hub now compares only the mounts that every box shares.
 		return s, fmt.Errorf("%s: picked folders are not yet implemented", path)
 	}
 	return s, nil
