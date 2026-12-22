@@ -66,6 +66,8 @@ const drivers: Record<NonNullable<Driver["reason"]>, string> = {
   output_unusable: suspended,
   exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
 };
+/** What a question's card says while a box's questions can't be answered from the app. */
+export const answerNote = "This can’t be answered here yet. Interrupt, then write your answer.";
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
   if (driver.loss) return "Some of this agent’s output can’t be read. Stopping its box ends it.";

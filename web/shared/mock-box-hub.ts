@@ -81,14 +81,12 @@ const size = (v: string) => encodedBytes(v) - 2;
 const control = /\p{Cc}/u;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
-  const { folder, mode, model } = q;
+  const { folder, model } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
   if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
     return fail("bad_request");
-  // The hub starts every agent in the mode that doesn't ask.
-  if (mode !== undefined && mode !== "default" && mode !== "bypassPermissions") return fail("not_supported");
   return;
 }
 
@@ -96,7 +94,8 @@ export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
   harnesses: BoxHarness[] | undefined = [
-    { kind: "claude", name: "Claude Code", agents: true },
+    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"],
+      models: ["default", "mock-large", "mock-small"] },
     { kind: "codex", name: "Codex", agents: false },
   ];
   private host: BoxHost;
@@ -356,8 +355,9 @@ export class MockBoxes {
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
-    if (!box.harnesses.includes(q.harness) || !this.harnesses!.some((h) => h.kind === q.harness && h.agents))
-      return fail("not_supported");
+    const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
+    if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
+      || q.model !== undefined && !h.models!.includes(q.model)) return fail("not_supported");
     const term = `a-mock${++this.n}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };

@@ -999,16 +999,20 @@ show as unknown, and output the hub hasn't read may be lost.
   again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
   process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
   and leaves the session running.
-- **agent.start.** The hub picks the agent's ID. Omitted choices mean the home, the harness's mode that doesn't ask, and
-  its default model. The app offers only the modes and models `welcome.boxes` reports, which in the first trial are none
-  (the team's proposal; the owner's decision has the user choose them), and never reads a choice off an earlier run.
+- **agent.start.** The hub picks the agent's ID. The user chooses harness, folder, mode and model
+  (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists `modes` and `models`, the
+  default first, and the app offers those, sends one as `mode` or `model` or leaves it out for the default, and never
+  reads a choice off an earlier run. Resume keeps both. In the first trial only modes that don't ask are listed (council
+  session 033): for Claude Code `["bypassPermissions"]`. `models` begins with `default`, the harness's own choice; where
+  the hub gets the other names is open. An omitted folder means the home.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
     The hub's code today takes any path (`internal/hub/boxes/claude.go:119–120`), so it has to add both checks.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
-  - `mode`: anything but `default` or `bypassPermissions` is `not_supported` (`boxes/claude/command.go:69–74`).
+  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which the hub's
+    code now takes for the mode that doesn't ask (`boxes/claude.go:123–125`) and Claude Code uses for one that asks.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
@@ -1161,7 +1165,8 @@ box's own. They are bounded and only displayed.
 withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has
 the fields a terminal answer is aimed with. **Read-only in the first trial** (the team's proposal, not the owner's
 decision, which is that "the user answers an agent's questions from the agent's view"): answering would be
-`box.send{kind:"ask"}` aimed at the `id`, claimed once per question.
+`box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
+interrupt, then write your answer (`answerNote`, council session 033).
 
 **Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
 "images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.

@@ -419,13 +419,18 @@ test("start choices the hub would refuse are refused", async () => {
     assert.equal(await result({ ...start, key: `f${i}`, folder }), "bad_request", folder);
   for (const [i, model] of ["", "-x", "a\0b", "m".repeat(129)].entries())
     assert.equal(await result({ ...start, key: `m${i}`, model }), "bad_request");
-  assert.equal(await result({ ...start, key: "p1", mode: "plan" }), "not_supported");
+  // Only the listed choices, the first of each being what omitting it means.
+  const listed = hub.boxes.harnesses!.find((h) => h.kind === "claude")!;
+  assert.deepEqual([listed.modes, listed.models![0]], [["bypassPermissions"], "default"]);
+  for (const [i, choice] of [{ mode: "plan" }, { mode: "default" }, { model: "unlisted" }].entries())
+    assert.equal(await result({ ...start, key: `p${i}`, ...choice }), "not_supported");
   hub.boxes.failNext("folder");
   const outside = await request({ ...start, key: "f-out", folder: "/root" });
   assert.ok(outside.t === "err" && outside.detail?.reason === "folder");
   // A picked host folder is as good as one in the box's home.
   for (const [i, folder] of ["src/api", "/srv/shared", "/"].entries())
-    assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: "default" }), "ok", folder);
+    assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: listed.modes![0]!, model: listed.models![i]! }),
+      "ok", folder);
 });
 
 test("a start after an unconfirmed stop ends the old runs first", async () => {

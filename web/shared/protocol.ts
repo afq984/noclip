@@ -258,7 +258,10 @@ export interface BoxHarness {
   kind: string;
   name: string;
   agents: boolean;
-  /** The start choices the hub reports. Absent: offer none and send none. */
+  /**
+   * The start choices, the default first; present when `agents` is. The app sends
+   * only listed values. `modes` are ones that don't ask for permission.
+   */
   modes?: string[];
   models?: string[];
 }
