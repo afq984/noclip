@@ -112,12 +112,14 @@ func TestViewRecorded(t *testing.T) {
 		play := func(what string, from int, steps []bool) {
 			t.Helper()
 			f := newFeed()
+			f.readers = follow(t, f.View)
 			to, filed, data := from, 0, ""
 			for _, frame := range steps {
 				if frame {
 					to++
 					if l, ok := live[to]; ok {
 						f.Live("child", l)
+						f.look(what)
 					}
 				} else {
 					data += string(rows[filed])
@@ -217,6 +219,7 @@ func TestViewTakeover(t *testing.T) {
 		}
 		row, echo := userRow(uuid(n), extra, whole(rowPart)...), whole(echoPart)
 		f := newFeed()
+		f.readers = follow(t, f.View)
 		if slices.Index(order, "row") < restart {
 			f.refresh(t, row)
 		}
@@ -335,6 +338,7 @@ func TestViewOrder(t *testing.T) {
 			return out
 		}
 		f := newFeed()
+		f.readers = follow(t, f.View)
 		f.refresh(t, rows(had))
 		var waiting []string
 		for i, x := range live[restart:] {
@@ -369,7 +373,11 @@ func TestViewOrder(t *testing.T) {
 			}
 		}
 		cut := 1 + rnd.IntN(len(file)-1)
-		f.window.Rows, f.dirty = f.window.Rows[cut:], true
+		f.window.Rows, f.window.cut, f.dirty = f.window.Rows[cut:], true, true
+		wholes := f.all[0].wholes
+		if f.look("after the window slid"); f.all[0].wholes != wholes {
+			fail("a reader who had all got it again")
+		}
 		if !slices.Equal(f.screen(), slices.DeleteFunc(slices.Clone(shown), func(x string) bool { return slices.Contains(file[:cut], x) })) {
 			fail("moved when the window slid")
 		}
