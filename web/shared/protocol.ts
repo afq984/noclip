@@ -835,8 +835,7 @@ export type BoxSend = {
 export type HubMessage =
   | AskDetail
   | ChatReply
-  /** 2 while the hub still takes older apps beside 3 (api.md §2.9, the interim). */
-  | { t: "hello"; proto: 2 | 3; hubId: string; nonce: string; now: number }
+  | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
       device: { id: string; name: string };

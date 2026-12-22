@@ -239,7 +239,6 @@ type connection struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	device       string
-	proto        int // the hub↔client protocol the app speaks
 	id           string
 	mu           sync.Mutex
 	resumed      bool
@@ -278,7 +277,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	s.connMu.Unlock()
 	defer func() { cancel(); s.connMu.Lock(); delete(s.conns, c); s.connMu.Unlock(); s.connWG.Done() }()
 	nonce := randomNonce()
-	if e = writeWS(ctx, c, map[string]any{"t": "hello", "proto": 2, "hubId": s.Auth.Info().HubID, "nonce": nonce, "now": time.Now().UnixMilli()}); e != nil {
+	if e = writeWS(ctx, c, map[string]any{"t": "hello", "proto": 3, "hubId": s.Auth.Info().HubID, "nonce": nonce, "now": time.Now().UnixMilli()}); e != nil {
 		return
 	}
 	authTimeout := s.authTimeout
@@ -305,7 +304,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusCode(4401), "authentication required")
 		return
 	}
-	if a.Proto != 2 && a.Proto != 3 { // 2 until the web app speaks 3
+	if a.Proto != 3 {
 		c.Close(websocket.StatusCode(4426), "protocol version")
 		return
 	}
@@ -319,7 +318,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, proto: a.Proto, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
@@ -336,7 +335,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		limits["attach"] = s.Chat.Chat().AttachmentLimits()
 	}
 	welcome := map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}
-	if x.proto == 3 && s.Boxes != nil {
+	if s.Boxes != nil {
 		s.welcomeBoxes(ctx, d.ID, welcome)
 	}
 	if e = writeWS(ctx, c, welcome); e != nil {

@@ -21,7 +21,7 @@ func TestBoxCreateReplies(t *testing.T) {
 		asked = q
 		return made, fail
 	}}
-	c, _ := connect3(t, f)
+	c, _ := connectWelcome(t, f)
 	stored := errors.New("sql: no rows in result set")
 	for i, tc := range []struct {
 		made boxes.Creation
@@ -83,7 +83,7 @@ func TestBoxCreateOutlivesTheConnection(t *testing.T) {
 		ended <- ctx.Err()
 		return boxes.Creation{ID: "b-1"}, nil
 	}}
-	c, _ := connect3(t, f)
+	c, _ := connectWelcome(t, f)
 	send(t, c, map[string]any{"t": "box.create", "id": "1", "key": "k", "label": "one"})
 	<-entered
 	send(t, c, map[string]any{"t": "ping", "id": "2"})

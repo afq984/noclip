@@ -106,11 +106,11 @@ func dialFixture(t *testing.T, f *apiFixture, compression websocket.CompressionM
 func authenticateFixture(t *testing.T, f *apiFixture, c *websocket.Conn) {
 	t.Helper()
 	hello := read(t, c)
-	if get[int](hello, "proto") != 2 {
+	if get[int](hello, "proto") != 3 {
 		t.Fatalf("hub protocol: %s", hello["proto"])
 	}
 	sig := signFixtureHello(t, f, hello)
-	send(t, c, map[string]any{"t": "auth", "proto": 2, "device": f.device.ID, "sig": sig})
+	send(t, c, map[string]any{"t": "auth", "proto": 3, "device": f.device.ID, "sig": sig})
 }
 
 func signFixtureHello(t *testing.T, f *apiFixture, hello map[string]json.RawMessage) string {
@@ -128,7 +128,7 @@ func TestOldPhoneProtocolClosesForShellUpdate(t *testing.T) {
 	f := newAPI(t)
 	c := dialFixture(t, f, websocket.CompressionDisabled)
 	sig := signFixtureHello(t, f, read(t, c))
-	send(t, c, map[string]any{"t": "auth", "proto": 1, "device": f.device.ID, "sig": sig})
+	send(t, c, map[string]any{"t": "auth", "proto": 2, "device": f.device.ID, "sig": sig})
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	_, msg, err := c.Read(ctx)

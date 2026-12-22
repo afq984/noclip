@@ -332,8 +332,8 @@ socket with 4408.
 ### 2.2 Connect, streams, resume, client cache
 
 ```
-hub → {"t":"hello","proto":2,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
-cli → {"t":"auth","proto":2,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
+hub → {"t":"hello","proto":3,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
+cli → {"t":"auth","proto":3,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
 hub → {"t":"welcome","device":{"id":"dev_…","name":"Sam's iPhone"},"epoch":"e_…","now":…,"vapidKey":"…",
        "limits":{"textBytes":16384,"queuePerAgent":8},"settings":{"delays":{"needsYouS":20}}}
 cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"since":88231},
@@ -343,7 +343,7 @@ cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"sin
 **Before `welcome`** the hub accepts only `auth`, and explicitly closes with 4400 (`auth timeout`)
 after 10 s, so a slow valid device reconnects rather than being sent to Pairing. Invalid credentials
 still close with 4401. `proto` is the
-hub↔client protocol version (2), independent of the coordinator protocol (3, §5). A version
+hub↔client protocol version (3), independent of the coordinator protocol (3, §5). A version
 mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
 so older shells can reach that update path.
 
@@ -904,14 +904,11 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 [Boxes in the hub](box-hub.md).
 
 **Versions.** `welcome.boxes` lists the harnesses a box can be given, and whether the hub can start their agents.
-Without it the app offers nothing about boxes. The change that first serves boxes moves `proto` to 3 on both ends. An
-older app then gets 4426 and updates. A newer app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A
-hub without these messages answers them with `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes
-are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
+Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
+app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
+`bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
-**The interim.** Until the web app speaks 3, the hub also takes `proto` 2 and sends such an app what it did before
-boxes: no `welcome.boxes`, no boxes in the list, and `bad_request` for their messages. `hello` still says 2. Then the
-hub drops 2, as above. Until 13b.2, a version 3 snapshot is one message.
+Until 13b.2, a snapshot is one message.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key

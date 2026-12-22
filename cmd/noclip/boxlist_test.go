@@ -92,7 +92,7 @@ func TestStartupBoxesNeverUsed(t *testing.T) {
 	}
 }
 
-// What a version 3 app is told by `noclip serve` itself.
+// What the app is told by `noclip serve` itself.
 func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	for _, tc := range []struct {
 		name, off       string
@@ -156,7 +156,7 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	}
 }
 
-// app is what a version 3 app is sent when it connects.
+// app is what the app is sent when it connects.
 func (s *serveEnv) app(t *testing.T) (welcome, snapshot map[string]json.RawMessage) {
 	t.Helper()
 	p := s.phone(t)
@@ -165,7 +165,7 @@ func (s *serveEnv) app(t *testing.T) (welcome, snapshot map[string]json.RawMessa
 	return welcome, snapshot
 }
 
-// phone pairs a version 3 app with the running hub and connects it.
+// phone pairs an app with the running hub and connects it.
 func (s *serveEnv) phone(t *testing.T) *phone {
 	t.Helper()
 	call := func(method string) map[string]any {
@@ -186,7 +186,7 @@ func (s *serveEnv) phone(t *testing.T) *phone {
 	}}
 	t.Cleanup(transport.CloseIdleConnections)
 	origin := defaults().PublicURL
-	p := connectPhoneAs(t, 3, origin, origin, call("pair")["code"].(string), &http.Client{Transport: transport, Timeout: 4 * time.Second}, nil, nil)
+	p := connectPhoneObserved(t, origin, origin, call("pair")["code"].(string), &http.Client{Transport: transport, Timeout: 4 * time.Second}, nil, nil)
 	p.until(t, func() bool { return p.last["agents.snapshot"] != nil })
 	return p
 }

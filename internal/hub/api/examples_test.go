@@ -251,7 +251,7 @@ func TestSharedBoxExamples(t *testing.T) {
 				tablet := *f
 				tablet.device, tablet.key = tabletDevice, tabletKey
 				for i, as := range []*apiFixture{&tablet, f} { // the phone last: its answers are kept
-					c, w := connect3(t, as)
+					c, w := connectWelcome(t, as)
 					conns[1-i] = c
 					send(t, c, map[string]any{"t": "resume", "id": "r"})
 					welcome, snapshot = w, read(t, c)
@@ -364,8 +364,8 @@ func same(t *testing.T, what string, got json.RawMessage, want any) {
 	}
 }
 
-// connect3 is an app that speaks version 3.
-func connect3(t *testing.T, f *apiFixture) (*websocket.Conn, map[string]json.RawMessage) {
+// connectWelcome is connect, returning the welcome.
+func connectWelcome(t *testing.T, f *apiFixture) (*websocket.Conn, map[string]json.RawMessage) {
 	t.Helper()
 	c := dialFixture(t, f, websocket.CompressionDisabled)
 	sig := signFixtureHello(t, f, read(t, c))

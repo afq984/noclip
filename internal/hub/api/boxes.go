@@ -16,7 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
-// Boxes is what a version 3 app is told about boxes, and what it can ask.
+// Boxes is what an app is told about boxes, and what it can ask.
 type Boxes struct {
 	Off string // why boxes are off, or ""
 	// Create runs box.create, turning boxes on for the first box.
@@ -31,7 +31,7 @@ func (e NotSetUp) Error() string { return string(e) }
 // boxRequest answers a box request, refusing in the mock's order.
 func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
-	case x.proto != 3 || x.s.Boxes == nil:
+	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
 	case t == "box.delete" || t == "agent.discard" || t == "box.send": // box.send has its own answers
 		x.err(id, "not_supported")
@@ -101,7 +101,7 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 // Agents in boxes aren't served yet, so no harness offers to start one.
 var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": false}, {"kind": "codex", "name": "Codex", "agents": false}}
 
-// welcomeBoxes adds what a version 3 app is told about boxes. Box records that
+// welcomeBoxes adds what an app is told about boxes. Box records that
 // can't be read turn boxes off for it, and nothing else.
 func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[string]any) {
 	why := s.Boxes.Off
@@ -139,20 +139,14 @@ func fitOff(why string, fits func(string) bool) string {
 	return string(r) + "… and more"
 }
 
-// pushState sends one registry message in the form the connection's app knows.
-// Version 2 predates boxes: delete its two branches with it.
+// pushState sends one registry message.
 func (x *connection) pushState(v any) {
 	switch d := v.(type) {
 	case state.Delta:
 		x.epoch, x.av = d.Epoch, d.V
-		if x.proto != 2 || d.BoxUpsert == nil {
-			x.out.push(d, 1)
-		}
+		x.out.push(d, 1)
 	case state.Snapshot:
 		x.epoch, x.av = d.Epoch, d.V
-		if x.proto == 2 {
-			d.Boxes = nil
-		}
 		x.out.push(d, 1)
 	}
 }

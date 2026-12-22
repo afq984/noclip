@@ -17,7 +17,7 @@ func TestBoxChangesReachTheApp(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	f.s.State.Box(hub.Box{Box: "b-2", Label: "two", Harnesses: []string{}, Phase: "stopped"})
-	c, welcome := connect3(t, f)
+	c, welcome := connectWelcome(t, f)
 	if got := get[map[string]json.RawMessage](welcome, "boxes"); string(got["sendVersion"]) != "0" || got["off"] != nil {
 		t.Fatalf("welcome.boxes: %s", welcome["boxes"])
 	}
@@ -40,7 +40,7 @@ func TestBoxChangesReachTheApp(t *testing.T) {
 	box.Phase = "stopped"
 	change(box)
 	// A new connection gets both, in ID order.
-	c, _ = connect3(t, f)
+	c, _ = connectWelcome(t, f)
 	send(t, c, map[string]any{"t": "resume", "id": "r"})
 	if got := get[[]hub.Box](read(t, c), "boxes"); len(got) != 2 || got[0].Box != "b-1" || got[1].Box != "b-2" {
 		t.Fatal(got)
@@ -50,7 +50,7 @@ func TestBoxChangesReachTheApp(t *testing.T) {
 func TestBoxRequestsAreNotServedYet(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
-	c, _ := connect3(t, f)
+	c, _ := connectWelcome(t, f)
 	for i, q := range []string{"box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard"} {
 		id := fmt.Sprint(i)
 		send(t, c, map[string]any{"t": q, "id": id})
@@ -61,41 +61,37 @@ func TestBoxRequestsAreNotServedYet(t *testing.T) {
 }
 
 // A send naming a box or an agent reaches neither a terminal nor the send log,
-// whichever version the app speaks. Without either member it is accepted.
+// Without either member it is accepted.
 func TestSendNamingABoxIsNeverTyped(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
-	old := connect(t, f, websocket.CompressionDisabled)
-	boxed, _ := connect3(t, f)
+	c, _ := connectWelcome(t, f)
 	message := func(id string) map[string]any {
 		return map[string]any{"t": "send", "id": id, "rid": "rid-0000" + id, "m": "local", "term": "t1", "kind": "text",
 			"aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "hi"}}
 	}
-	for n, c := range []*websocket.Conn{old, boxed} {
-		control := fmt.Sprint("c", n)
-		send(t, c, message(control))
-		if r := until(t, c, "send.state"); get[string](r, "re") != control {
-			t.Fatal("the message without a box:", r)
-		}
-		for i, member := range []string{"box", "agent"} {
-			for j, value := range []any{"b-1", "", nil, map[string]string{"box": "b-1"}} {
-				id := fmt.Sprint(n, i, j)
-				q := message(id)
-				q[member] = value
-				send(t, c, q)
-				r := read(t, c)
-				for get[string](r, "re") != id { // the accepted send's own progress
-					r = read(t, c)
-				}
-				if get[string](r, "code") != "bad_request" {
-					t.Fatal(member, value, r)
-				}
+	send(t, c, message("c"))
+	if r := until(t, c, "send.state"); get[string](r, "re") != "c" {
+		t.Fatal("the message without a box:", r)
+	}
+	for i, member := range []string{"box", "agent"} {
+		for j, value := range []any{"b-1", "", nil, map[string]string{"box": "b-1"}} {
+			id := fmt.Sprint(i, j)
+			q := message(id)
+			q[member] = value
+			send(t, c, q)
+			r := read(t, c)
+			for get[string](r, "re") != id { // the accepted send's own progress
+				r = read(t, c)
+			}
+			if get[string](r, "code") != "bad_request" {
+				t.Fatal(member, value, r)
 			}
 		}
 	}
 	var saved int
-	if err := f.s.Store.DB.QueryRow("SELECT count(*) FROM sends").Scan(&saved); err != nil || saved != 2 {
-		t.Fatal("only the two without a box are saved:", saved, err)
+	if err := f.s.Store.DB.QueryRow("SELECT count(*) FROM sends").Scan(&saved); err != nil || saved != 1 {
+		t.Fatal("only the one without a box is saved:", saved, err)
 	}
 }
 
@@ -109,13 +105,13 @@ func TestWelcomeSendVersion(t *testing.T) {
 		VALUES(?,?,zeroblob(32),'b-1','a','prompt','no',1,1,5)`, f.device.ID, "b"+strings.Repeat("0", 64)); err != nil {
 		t.Fatal(err)
 	}
-	_, welcome := connect3(t, f)
+	_, welcome := connectWelcome(t, f)
 	if got := get[map[string]json.RawMessage](welcome, "boxes"); string(got["sendVersion"]) != "5" {
 		t.Fatalf("welcome.boxes: %s", welcome["boxes"])
 	}
 }
 
-// A version 3 app keeps its terminals when the box messages can't be read.
+// An app keeps its terminals when the box messages can't be read.
 func TestUnreadableBoxMessages(t *testing.T) {
 	for _, tc := range []struct{ off, says string }{
 		{"", "the hub can't read its box messages; its log says why"},
@@ -129,7 +125,7 @@ func TestUnreadableBoxMessages(t *testing.T) {
 		if _, err := f.s.Store.DB.Exec("DROP TABLE box_sends"); err != nil {
 			t.Fatal(err)
 		}
-		c, welcome := connect3(t, f)
+		c, welcome := connectWelcome(t, f)
 		got := get[map[string]json.RawMessage](welcome, "boxes")
 		if get[string](got, "off") != tc.says || string(got["sendVersion"]) != "0" {
 			t.Fatalf("welcome.boxes: %s", welcome["boxes"])
