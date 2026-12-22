@@ -1003,6 +1003,8 @@ func exactTwoPushes(t *testing.T) {
 		})
 		submitApproval(t, p, m, ask, "answer-push-"+strconv.Itoa(i), map[string]any{"option": "allow"}, "delivered", "")
 	}
+	// The second answer sends one more request. Ending first cuts it off, and the stub counts it as unexpected.
+	realWait(t, "second approval result", func() bool { return stub.results()["toolu_second"] != nil })
 }
 
 func approvalInputString(ask *hub.Dialog, field string) string {
