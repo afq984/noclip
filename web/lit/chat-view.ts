@@ -15,6 +15,7 @@ import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { icon } from "./icons.ts";
+import { guardPresses } from "./press-guard.ts";
 import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
 import type { FileSelection } from "./file-view.ts";
 import { time } from "./presentation.ts";
@@ -217,6 +218,15 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
   @state() private accessor sending = false;
   @state() private accessor answerError = "";
   private observer: IntersectionObserver | undefined;
+  constructor() {
+    super();
+    // The question card's controls only; the message's other buttons work as any button.
+    guardPresses(
+      this,
+      () => JSON.stringify([this.msg, this.choices, this.answerText]),
+      ".chat-options",
+    );
+  }
 
   protected createRenderRoot() {
     return this;
@@ -313,6 +323,7 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
       class="chat-options"
       @keydown=${(event: KeyboardEvent) => {
         if (
+          event.repeat ||
           this.sending ||
           (event.target as HTMLElement).matches("textarea") ||
           event.altKey ||

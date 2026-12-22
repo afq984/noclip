@@ -134,7 +134,10 @@ Enter does nothing; a Space release counts only on the control where the press b
 a repeating Space, digit, letter, Backspace or Delete only writes, in the field where the press began.
 A pointer click counts only if its press began on the same control, enabled, with the same dialog and
 answer, and until the click the control stayed enabled and in place. Clicks with `detail` 0 (keyboard,
-scripts) are not checked; Chromium's accessibility action sends a press and a click with `detail` 1. Answer options and Send lock while sending or held. Stale Ask answers refuse
+scripts) are not checked; Chromium's accessibility action sends a press and a click with `detail` 1. A press
+that begins within 500 ms and 32 px of the last one on another control or field is not counted; positions
+are taken less the visual viewport's offset, so a pan under a held finger voids the press as a scroll does. `lit/press-guard.ts` holds the rule for the
+approval card and the transcript's question card. Answer options and Send lock while sending or held. Stale Ask answers refuse
 without applying a second answer; preserve unrelated drafts. Transcript sends
 local-echo, queue on the hub while working, and retain refused/held text.
 

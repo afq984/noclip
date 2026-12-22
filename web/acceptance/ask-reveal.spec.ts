@@ -139,6 +139,9 @@ for (const width of [360, 375, 390, 1280])
       await page.evaluate(() => document.fonts.ready);
       await card.getByRole("checkbox", { name: /Search/ }).check();
       const hugo = card.getByRole("radio", { name: /Hugo/ });
+      // The automation scrolls to Hugo at once and may tap where Search was. A finger would have
+      // to swipe there; a second tap this soon is a double tap (lit/press-guard.ts).
+      await page.waitForTimeout(500);
       await hugo.check();
       // The row of actions as it is before the hint, to compare with.
       const layout = () =>

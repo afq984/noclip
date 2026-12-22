@@ -496,30 +496,24 @@ test("the accessibility action chooses and sends", async ({ newPage }) => {
   });
 });
 
-test("a press keeps nothing once it is clicked or cancelled", async ({
+test("a press serves one click, and a cancelled one none", async ({
   newPage,
 }) => {
-  const { page, card } = await open(newPage, "mouse", approval);
-  const holds = () =>
-    page.evaluate(() => {
-      const host = document.querySelector("hub-ask") as unknown as {
-        press?: { control?: Element };
-      };
-      return !!host.press?.control;
-    });
-  const reject = option(card, "Reject");
-  await reject.click();
-  await expect.poll(holds).toBe(false);
-  const at = await middle(reject);
+  const { page, card } = await open(newPage, "mouse", several);
+  const search = card.getByRole("checkbox", { name: /Search/ });
+  await search.click();
+  await expect(search).toBeChecked();
+  // A second click with no new press would uncheck the box.
+  await page.waitForTimeout(50);
+  await search.dispatchEvent("click", { detail: 1 });
+  await expect(search).toBeChecked();
+  const at = await middle(search);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
-  expect(await holds()).toBe(true);
   await page.evaluate(() =>
     window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })),
   );
-  expect(await holds()).toBe(false);
-  // A click that still comes from the cancelled press does nothing.
-  await option(card, "Approve once").dispatchEvent("click", { detail: 1 });
   await page.mouse.up();
-  await expect(reject).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(100);
+  await expect(search).toBeChecked();
 });

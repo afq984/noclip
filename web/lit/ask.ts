@@ -4,6 +4,7 @@ import { recoveryText } from "../shared/recovery.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { inputNotice } from "./input-notice.ts";
+import { guardPresses } from "./press-guard.ts";
 import { icon } from "./icons.ts";
 import { askBinding } from "./push-entry.ts";
 import {
@@ -32,19 +33,19 @@ export class HubAsk extends SignalWatcher(LitElement) {
   @state() accessor collapsed = false;
   @state() accessor promptChanged = false;
   private collapseStates = new Map<string, boolean>();
-  /** The last pointer press on the page. `control` is what it began on, while a click may still
-   * act on it. */
-  private press:
-    | {
-        id: number;
-        down: boolean;
-        control: Element | undefined;
-        clicked: boolean;
-        answer: string;
-        x: number;
-        y: number;
-      }
-    | undefined;
+  constructor() {
+    super();
+    guardPresses(this, () =>
+      JSON.stringify([
+        this.dialog,
+        this.inputSha,
+        this.selected,
+        this.text,
+        this.reason,
+        this.choices,
+      ]),
+    );
+  }
   collapse() {
     if (this.dialog) {
       this.collapsed = true;
@@ -114,21 +115,12 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.addEventListener("keydown", this.guardKeydown, true);
     this.addEventListener("keyup", this.guardKeyup, true);
     this.addEventListener("focusout", this.forgetHeld);
-    this.addEventListener("click", this.guardClick, true);
-    window.addEventListener("pointerdown", this.startPress, true);
-    window.addEventListener("pointerup", this.endPress, true);
-    window.addEventListener("pointercancel", this.endPress, true);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     this.removeEventListener("keydown", this.guardKeydown, true);
     this.removeEventListener("keyup", this.guardKeyup, true);
     this.removeEventListener("focusout", this.forgetHeld);
-    this.removeEventListener("click", this.guardClick, true);
-    window.removeEventListener("pointerdown", this.startPress, true);
-    window.removeEventListener("pointerup", this.endPress, true);
-    window.removeEventListener("pointercancel", this.endPress, true);
-    this.press = undefined;
     this.held.clear();
     clearTimeout(this.inertTimer);
     this.resize?.disconnect();
@@ -247,85 +239,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (ask) this.wizardStep = !!ask.multi && ask.multi[0] < ask.multi[1];
     this.ready = this.model.ready;
   }
-  /** The card and the answer that a press on Send would confirm. */
-  private answer() {
-    return JSON.stringify([
-      this.dialog,
-      this.inputSha,
-      this.selected,
-      this.text,
-      this.reason,
-      this.choices,
-    ]);
-  }
-  private controlOf(target: EventTarget | null) {
-    const control = (target as Element | null)?.closest?.(
-      "button, label.opt, label.opt-pick",
-    );
-    return control && this.contains(control) ? control : undefined;
-  }
-  private startPress = (event: PointerEvent) => {
-    const control = this.controlOf(event.target);
-    const box = control?.getBoundingClientRect();
-    this.press = {
-      id: event.pointerId,
-      down: true,
-      control,
-      clicked: false,
-      answer: this.answer(),
-      x: box?.x ?? 0,
-      y: box?.y ?? 0,
-    };
-    this.watchPress();
-  };
-  private endPress = (event: PointerEvent) => {
-    if (event.pointerId !== this.press?.id) return;
-    this.press.down = false;
-    if (event.type === "pointercancel") this.press.control = undefined;
-  };
-  /** Voids the press for good once its control has been disabled or has moved, or the card or the
-   * answer has changed, even if it all comes back before the release. */
-  private checkPress() {
-    const press = this.press;
-    if (!press?.control || press.clicked) return;
-    const box = press.control.getBoundingClientRect();
-    if (
-      press.control.matches(":disabled, :has(input:disabled)") ||
-      press.answer !== this.answer() ||
-      Math.abs(box.x - press.x) > 2 ||
-      Math.abs(box.y - press.y) > 2
-    )
-      press.control = undefined;
-  }
-  /** Looks each frame while the pointer is down: a scroll or a resize redraws nothing here. */
-  private watchPress = () => {
-    this.checkPress();
-    if (this.press?.down && this.press.control)
-      requestAnimationFrame(this.watchPress);
-  };
-  /** A pointer acts only by a press that began on the same control, usable, with the same card and
-   * the same answer, and the control still where it was: the pointer's form of the Space rule
-   * (council session 029). A key pressed while a finger or button is down, a card that redraws or
-   * scrolls, or one that arrives under a resting finger, cancels it. Keyboard activation and
-   * scripts (`detail` 0) start with no press and pass. */
-  private guardClick = (event: MouseEvent) => {
-    const control = this.controlOf(event.target);
-    if (!event.detail || !control) return;
-    this.checkPress();
-    const press = this.press;
-    const id = (event as Partial<PointerEvent>).pointerId;
-    if (press?.control === control && (id === undefined || id === press.id)) {
-      // Judged once. A label then focuses its input, which may scroll, and forwards the click to
-      // it; that runs before the timeout, which retires the press.
-      press.clicked = true;
-      setTimeout(() => (press.control = undefined));
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-  };
   protected updated() {
-    this.checkPress();
     this.resize ??= new ResizeObserver(() => this.measure());
     const clips = [...this.querySelectorAll(".xs .clip")];
     if (

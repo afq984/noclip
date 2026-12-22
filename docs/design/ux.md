@@ -754,7 +754,12 @@ or the card, the control disabled or moved, or a pointer cancel voids the press,
 back before the release; so does a card that arrives under a resting finger. A click from the keyboard or
 a script has no press and is not checked. An assistive technology's activation may arrive with one
 (Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
-ordinary press does. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+ordinary press does. A press that begins within 500 ms and 32 px of the last one, on something else, is
+the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
+under the finger. A tap on bare page does not start such a pair unless it takes the focus from a text
+field; a swipe or a turn of the wheel between two presses leaves them no pair. A change of viewport alone
+refuses nothing. The same pointer rule holds for an agent's question card in the
+transcript. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed
