@@ -541,7 +541,8 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	host := &hubBoxes{db: db, off: off}
+	registry := state.New(db)
+	host := &hubBoxes{db: db, off: off, tell: registry.Box} // before anything changes a box
 	defer host.close()
 	if used && off == nil {
 		if _, e := host.on(); e != nil {
@@ -549,7 +550,6 @@ func run() error {
 			off = e
 		}
 	}
-	registry := state.New(db)
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {
 		return e

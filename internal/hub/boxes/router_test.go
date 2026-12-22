@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"golang.org/x/sys/unix"
 )
 
@@ -42,6 +43,7 @@ func manager(t *testing.T) (*Manager, *fixture) {
 	f := newFixture(t)
 	m := lockRoot(t, runtimeRoot(t))
 	check(t, m.Attach(f.db))
+	m.OnChange(func(hub.Box) {}) // so that a call inside a transaction locks up its test
 	return m, f
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"golang.org/x/sys/unix"
 )
@@ -38,6 +39,9 @@ type Manager struct {
 	routers   map[string]*router
 	output    chan struct{}
 	joined    bool // Close saw every box call return
+	telling   sync.Mutex
+	tell      func(hub.Box)
+	found     map[string]*found // under telling
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -100,7 +104,7 @@ func LockRuntime(root string) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
 	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
-		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), output: make(chan struct{}, maxVisits)}, nil
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), output: make(chan struct{}, maxVisits)}, nil
 }
 
 // Attach borrows the hub's store until Close returns.
@@ -128,6 +132,16 @@ type Creation struct {
 	ID, Label, Phase    string
 	Missing             []string
 	Incomplete, Pending bool // abandoned preparation, or committed settings awaiting publication
+}
+
+// Failure is the contract's reason for a box that a creation left unfinished.
+func (c Creation) Failure() string {
+	if c.Incomplete {
+		return "incomplete"
+	} else if c.Pending {
+		return "pending_install"
+	}
+	return ""
 }
 
 type unitRequest struct {
@@ -254,6 +268,17 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 		return out, nil
 	}
 	out.Incomplete, out.Pending = b.Phase == "creating", b.Phase == "stopped"
+	tried := first // Else the last attempt's reason stands until this one publishes.
+	if first {
+		m.changed(b.ID, &found{}) // the app shows it while the home is made
+	}
+	defer func() {
+		if tried {
+			m.changed(b.ID, &found{Reason: out.Failure()})
+		} else {
+			m.changed(b.ID, nil)
+		}
+	}()
 	if out.Incomplete && !first {
 		return out, errors.New("box creation incomplete")
 	}
@@ -283,7 +308,7 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 		return out, errors.New("box installation settings changed")
 	}
 	err = s.Publish(b.ID, saved, first)
-	out.Pending = err != nil
+	out.Pending, tried = err != nil, true
 	return out, err
 }
 
@@ -305,6 +330,8 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 		return err
 	}
 	defer done()
+	var now *found // nil keeps the last reason
+	defer func() { m.changed(id, now) }()
 	var frozen int64
 	for ctx.Err() == nil {
 		b, err := r.load(ctx, id)
@@ -342,6 +369,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 					err = r.configure(ctx, b, want)
 				} else if err = s.Republish(id, want, r.saveFolder(ctx, id)); err == nil {
 					if err = r.starting(ctx, b); err == nil {
+						m.changed(id, &found{})
 						frozen = b.Desired
 						s.Unit(ctx, id, "start")
 					}
@@ -357,6 +385,9 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 				continue
 			}
 			if !exited {
+				if err == nil {
+					now = &found{}
+				}
 				return err
 			}
 		}
@@ -365,8 +396,12 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) e
 		if err == errStale {
 			continue
 		}
-		if err != nil || !on {
+		if err != nil {
 			return err
+		}
+		now = &found{}
+		if !on {
+			return nil
 		}
 		if frozen != 0 {
 			return errors.New("box exited during start")
@@ -382,6 +417,7 @@ func (m *Manager) finishUnit(ctx context.Context, r records, b box, s Setup, sto
 			return err
 		}
 		b.Phase = "stopping"
+		m.changed(b.ID, &found{})
 	}
 	m.drop(b.ID)
 	if stop {

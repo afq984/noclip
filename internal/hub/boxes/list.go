@@ -12,65 +12,85 @@ import (
 
 // Listed is every recorded box, in ID order, as a hub that has just started
 // knows it: a creation, start or stop that was under way was cut off, and a
-// running box has yet to be reconnected. A box whose record can't be read is
-// closed, and the log says why.
+// running box has yet to be reconnected.
 func Listed(ctx context.Context, db *store.Store) ([]hub.Box, error) {
 	if installed, err := hasTables(ctx, db); !installed {
 		return nil, err
 	}
-	rows, err := db.DB.QueryContext(ctx, "SELECT id,label,phase FROM boxes ORDER BY id")
+	rows, err := db.DB.QueryContext(ctx, "SELECT id FROM boxes ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []hub.Box
+	var ids []string
 	for rows.Next() {
-		v := hub.Box{Harnesses: []string{}, Reason: "closed"}
-		if err := rows.Scan(&v.Box, &v.Label, &v.Phase); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out = append(out, v)
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	rows.Close() // the store has one connection
-	r := records{db}
-	for i, closed := range out {
-		b, err := r.load(ctx, closed.Box)
-		v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase}
-		if err == nil && (b.Desired == 0 || b.Phase == "deleting") {
-			err = json.Unmarshal([]byte(b.initialHarnesses), &v.Harnesses)
-		} else if err == nil {
-			var s launch.Settings
-			s, err = r.settings(ctx, b.ID, b.Desired)
-			v.Harnesses = s.Harnesses
+	out := make([]hub.Box, len(ids))
+	for i, id := range ids {
+		if out[i], err = (records{db}).view(ctx, id, nil); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop noclip-box@%[1]s.service)", closed.Box, err)
-			continue
-		}
-		switch b.Phase {
-		case "creating":
-			v.Reason = "incomplete"
-		case "starting":
-			v.Reason = "start_unconfirmed"
-		case "stopping":
-			v.Reason = "stop_unconfirmed"
-		case "running":
-			v.Router = "recovering"
-		case "stopped":
-			// Never launched, and its settings aren't readable where the unit looks.
-			if b.Desired == 1 && b.retired == 0 {
-				if _, err := launch.ReadSettings(b.ConfigHome, b.ID); err != nil {
-					log.Printf("box %s is not installed: %v", b.ID, err)
-					v.Reason = "pending_install"
-				}
-			}
-		}
-		out[i] = v
 	}
 	return out, ctx.Err()
+}
+
+// view is one box as the app shows it. last is what the last attempt found;
+// with none since the hub started, the record says what was cut off. A box whose
+// record can't be read is closed, and the log says why.
+func (r records) view(ctx context.Context, id string, last *found) (hub.Box, error) {
+	b, err := r.load(ctx, id)
+	v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase}
+	if err == nil && (b.Desired == 0 || b.Phase == "deleting") {
+		err = json.Unmarshal([]byte(b.initialHarnesses), &v.Harnesses)
+	} else if err == nil {
+		var s launch.Settings
+		s, err = r.settings(ctx, b.ID, b.Desired)
+		v.Harnesses = s.Harnesses
+	}
+	if err != nil {
+		if now, again := r.load(ctx, id); again == nil && now != b {
+			return r.view(ctx, id, last) // it changed between the two reads
+		}
+		closed := hub.Box{Box: id, Harnesses: []string{}, Reason: "closed"}
+		if err := r.db.DB.QueryRowContext(ctx, "SELECT label,phase FROM boxes WHERE id=?", id).Scan(&closed.Label, &closed.Phase); err != nil {
+			return closed, err
+		}
+		log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop noclip-box@%[1]s.service)", id, err)
+		return closed, nil
+	}
+	if b.Phase == "running" {
+		v.Router = "recovering"
+	}
+	if last != nil {
+		v.Reason = last.Reason
+		return v, nil
+	}
+	switch b.Phase {
+	case "creating":
+		v.Reason = "incomplete"
+	case "starting":
+		v.Reason = "start_unconfirmed"
+	case "stopping":
+		v.Reason = "stop_unconfirmed"
+	case "stopped":
+		// Never launched, and its settings aren't readable where the unit looks.
+		if b.Desired == 1 && b.retired == 0 {
+			if _, err := launch.ReadSettings(b.ConfigHome, b.ID); err != nil {
+				log.Printf("box %s is not installed: %v", b.ID, err)
+				v.Reason = "pending_install"
+			}
+		}
+	}
+	return v, nil
 }
 
 // SendVersion is the highest version of a device's box messages, 0 with none.

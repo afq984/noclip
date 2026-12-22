@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -25,6 +26,7 @@ type hubBoxes struct {
 	mu      sync.Mutex
 	manager *boxes.Manager // nil while boxes are off
 	closed  bool
+	tell    func(hub.Box) // told of each box that changes
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -51,6 +53,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		m.Close()
 		return nil, fmt.Errorf("%w: %w", errBoxRecords, err)
 	}
+	m.OnChange(h.tell)
 	h.manager = m
 	return m, nil
 }
