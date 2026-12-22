@@ -202,6 +202,11 @@ export class HubStore extends HubState {
       );
     };
     this.device = device;
+    // The hub keeps a Create's key per device: sent again by a new one, it makes a second box.
+    if (before && before !== device) {
+      this.boxCreate.reset();
+      void this.storage.set("boxCreate", undefined);
+    }
     if (before === device && !this.pending.some(elsewhere)) return;
     this.sendsSince = 0;
     // No answer comes for these any more.

@@ -1778,6 +1778,24 @@ test("a saved Create that fails in a later run keeps its name and ticks", async 
   assert.deepEqual(model.boxCreate.picked(model), ["codex"]);
 });
 
+test("a phone paired again doesn't send the Create its old device saved", async (t) => {
+  const hub = new MockHub(fixtures);
+  const saved = { key: "k1", label: "api", harnesses: ["claude"] };
+  const { model, boxSent, storage } = await creator(
+    t,
+    hub,
+    new Map<string, unknown>([
+      ["device", "dev_before"],
+      ["boxCreate", saved],
+    ]),
+  );
+  await settle();
+  assert.deepEqual(boxSent(), []);
+  assert.equal(hub.boxes.boxes.length, 0);
+  assert.equal(model.boxCreate.waiting, undefined);
+  assert.equal(storage.get("boxCreate"), undefined);
+});
+
 test("a box is started once after its Create, and a hub that starts no agents ticks nothing", async (t) => {
   const hub = new MockHub(fixtures);
   const { model, boxSent } = await creator(t, hub);
