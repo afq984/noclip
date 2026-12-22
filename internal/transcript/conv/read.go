@@ -39,6 +39,7 @@ type Reply struct {
 	Start          transcript.Pos       `json:"start"`
 	Cursor         transcript.Cursor    `json:"cursor"`
 	FromStart      bool                 `json:"fromStart"`
+	Stops          bool                 `json:"stops,omitempty"` // boxes: earlier messages exist, and can't be shown yet
 	More           bool                 `json:"more"`
 	Reset          *Reset               `json:"reset,omitempty"`
 	ChatTimes      *[2]int64            `json:"chatTimes,omitempty"`
