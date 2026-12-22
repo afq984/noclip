@@ -6,6 +6,7 @@ go_library(
         "ask.go",
         "chat.go",
         "filelinks.go",
+        "name.go",
         "wire.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentwire",
@@ -15,6 +16,9 @@ go_library(
 
 go_test(
     name = "agentwire_test",
-    srcs = ["ask_test.go"],
+    srcs = [
+        "ask_test.go",
+        "name_test.go",
+    ],
     embed = [":agentwire"],
 )

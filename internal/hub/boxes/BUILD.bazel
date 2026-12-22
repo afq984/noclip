@@ -22,6 +22,7 @@ go_library(
         "reader.go",
         "reconcile.go",
         "reconnect.go",
+        "refuse.go",
         "records.go",
         "release.go",
         "rotation.go",
@@ -34,6 +35,7 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/boxes",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentwire",
         "//internal/box/client",
         "//internal/box/launch",
         "//internal/box/wire",
@@ -80,6 +82,7 @@ go_test(
         "reconcile_test.go",
         "reconnect_test.go",
         "records_test.go",
+        "refuse_test.go",
         "registry_test.go",
         "release_test.go",
         "requests_test.go",

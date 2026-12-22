@@ -48,6 +48,13 @@ func TestStartAgent(t *testing.T) {
 		refuses(ErrFolder, func(q *AgentStart) { q.Folder = outside })
 	}
 
+	// An agent that starts one doesn't come through the app's API.
+	hidden, before := ask, saved()
+	hidden.Key, hidden.Name = "hidden", "a\u202eb"
+	if got, err := start(hidden); err == nil || got != (StartedAgent{}) || saved() != before {
+		t.Fatal(got, err, saved()-before)
+	}
+
 	var same [4]StartedAgent
 	var calls sync.WaitGroup
 	for i := range same {

@@ -1046,7 +1046,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
-  - `name`: a label for the new agent. Within its budget, not empty, with no control character, else `bad_request`.
+  - `name`: a label for the new agent. Within its budget, with something visible in it, and with no control,
+    invisible, direction or line-breaking character, else `bad_request`. Zero-width joiners and variation selectors may
+    follow something visible, as emoji and some scripts need them. The app cleans the words it takes from a message.
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
@@ -1233,6 +1235,10 @@ the fields a terminal answer is aimed with. **Read-only in the first trial** (th
 decision, which is that "the user answers an agent's questions from the agent's view"): answering would be
 `box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
 interrupt, then write your answer (`answerNote`, council session 033).
+
+**Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
+the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
+Code's reason ([adapter](adapter-claude.md), "Refusing").
 
 **Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
 "images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.

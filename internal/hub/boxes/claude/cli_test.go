@@ -283,6 +283,9 @@ type stub struct {
 	image  bool
 	stocks []string
 	tool   string
+
+	results map[string]string // tool results by tool use ID, for TestCLIRefusal
+	tried   map[string]bool
 }
 
 func (s *stub) sawImage() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.image }
@@ -296,10 +299,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Model    string
 		Stream   bool
 		System   json.RawMessage
-		Messages []struct {
-			Role    string
-			Content json.RawMessage
-		}
+		Messages []stubMessage
 	}
 	if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, "/v1/messages") || json.NewDecoder(io.LimitReader(r.Body, 64<<20)).Decode(&req) != nil {
 		http.Error(w, "unexpected request", http.StatusNotFound)
@@ -352,6 +352,18 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	event("message_start", map[string]any{"message": map[string]any{"id": "msg_stub", "type": "message", "role": "assistant",
 		"model": req.Model, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 0}}})
+	if tool, mark, input := s.asks(req.Messages); tool != "" {
+		if mark == "sub" {
+			time.Sleep(3 * time.Second) // the main turn ends first
+		}
+		args, _ := json.Marshal(input)
+		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_" + mark, "name": tool, "input": map[string]any{}}})
+		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": string(args)}})
+		event("content_block_stop", map[string]any{"index": 0})
+		event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]int{"output_tokens": 1}})
+		event("message_stop", map[string]any{})
+		return
+	}
 	if strings.Contains(last, "@env") && !strings.Contains(last, "tool_result") {
 		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_env", "name": "Bash", "input": map[string]any{}}})
 		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env","description":"environment"}`}})
@@ -375,6 +387,156 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	event("content_block_stop", map[string]any{"index": 0})
 	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})
 	event("message_stop", map[string]any{})
+}
+
+type stubMessage = struct {
+	Role    string
+	Content json.RawMessage
+}
+
+// asks keeps each tool's result, and gives the tool call that the newest
+// prompt of TestCLIRefusal makes the model try, once. The CLI merges and
+// surrounds prompts with messages of its own.
+func (s *stub) asks(messages []stubMessage) (tool, mark string, input map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.results == nil {
+		s.results, s.tried = map[string]string{}, map[string]bool{}
+	}
+	for _, m := range messages {
+		var blocks []struct {
+			Type, Text string
+			ID         string `json:"tool_use_id"`
+			Content    any
+		}
+		if m.Role != "user" || json.Unmarshal(m.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				s.results[b.ID] = fmt.Sprint(b.Content)
+			} else if rest, ok := strings.CutPrefix(b.Text, "@"); ok && strings.HasSuffix(rest, " now") {
+				mark = strings.TrimSuffix(rest, " now")
+			}
+		}
+	}
+	command, ok := map[string]string{"rule": "touch ruled", "hook": "echo hooked", "sub": "echo hooked too",
+		"rm": "rm -rf $NOCLIP_UNSET/$NOCLIP_UNSET_TOO", "background": ""}[mark]
+	if !ok || s.tried[mark] {
+		return "", "", nil
+	}
+	s.tried[mark] = true
+	if command == "" {
+		return "Agent", mark, map[string]any{"description": "background", "prompt": "@sub now", "subagent_type": "general-purpose",
+			"run_in_background": true}
+	}
+	return "Bash", mark, map[string]any{"command": command, "description": mark}
+}
+
+func (s *stub) result(mark string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.results["toolu_"+mark]
+}
+
+// TestCLIRefusal has the pinned Claude Code, in the mode that doesn't ask, ask
+// for each of the three causes, in the main turn and from a subagent after the
+// turn's end. Each is refused with the line built from the decoder's finding,
+// and the refused step's result is that text.
+func TestCLIRefusal(t *testing.T) {
+	if os.Getenv("NOCLIP_CLAUDE_INSIDE") != "1" {
+		sandbox(t)
+		return
+	}
+	loopbackOnly(t)
+	stub := &stub{}
+	api := httptest.NewServer(stub)
+	defer api.Close()
+	const home, box = "/home/probe", "b-0123456789abcdef"
+	folder := home + "/project"
+	for _, dir := range []string{folder, home + "/.claude"} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := `case "$(cat)" in *hooked*) echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"the hook says so"}}';; esac`
+	settings, _ := json.Marshal(map[string]any{"permissions": map[string]any{"ask": []string{"Bash(touch:*)"}},
+		"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "Bash",
+			"hooks": []any{map[string]string{"type": "command", "command": hook}}}}}})
+	if err := os.WriteFile(home+"/.claude/settings.json", settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := Command(home, Start{Operation: Create, Session: session, Folder: folder, Mode: ModeNoAsk,
+		StockText: "Stock text j-1.", Snapshot: SnapshotDefault})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := startCLI(t, cmd, api.URL)
+	init := must(t)(InitializeLine(LineID(box, "hub", "init:j-1")))
+	c.write(init)
+	c.await(func(f frame) bool { return f.Type == "control_response" && f.Response.RequestID == init.ID })
+	var refused []string
+	ended := false
+	c.saw = func(raw []byte) {
+		var f struct {
+			Type    string
+			Request struct {
+				ToolName string `json:"tool_name"`
+			}
+		}
+		if json.Unmarshal(raw, &f) != nil || f.Type != "control_request" {
+			return
+		}
+		t.Logf("asked: %s", raw)
+		o, err := Decode(Input{Session: session, Stdout: raw})
+		if err != nil || len(o.Observations) != 1 || o.Observations[0].Kind != "permission" {
+			t.Fatalf("not a permission request: %v %+v", err, o.Observations)
+		}
+		var p struct {
+			Reason string `json:"decision_reason"`
+		}
+		json.Unmarshal(o.Observations[0].Payload, &p)
+		request := o.Observations[0].Question
+		no := must(t)(RefuseLine(LineID(box, "hub", "refuse:"+request), request, p.Reason))
+		if _, err := c.in.Write(no.Bytes); err != nil {
+			t.Fatal(err)
+		}
+		refused = append(refused, f.Request.ToolName)
+	}
+	for _, mark := range []string{"@rule", "@hook", "@rm", "@background"} {
+		p := must(t)(PromptLine(LineID(box, "device:d-1", mark), []Block{{Text: mark + " now"}}))
+		c.write(p)
+		before := len(refused)
+		c.await(func(f frame) bool { return f.Type == "result" })
+		if mark == "@background" {
+			if ended = len(refused) == before; !ended {
+				t.Error("the subagent asked before the turn ended")
+			}
+			c.await(func(frame) bool { return len(refused) > before })
+		} else if len(refused) != before+1 {
+			t.Fatalf("%s: asked %d times", mark, len(refused)-before)
+		}
+		tried := strings.TrimPrefix(mark, "@")
+		if mark == "@background" {
+			tried = "sub"
+		}
+		// The result reaches the model in its next request, which may follow the turn's end.
+		for deadline := time.Now().Add(20 * time.Second); stub.result(tried) == "" && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+		}
+		out := stub.result(tried)
+		t.Logf("%s: the step's result: %q", mark, out)
+		if !strings.Contains(out, "noclip refused this") {
+			t.Errorf("%s: the refused step says %q", mark, out)
+		}
+	}
+	if _, err := os.Stat(folder + "/ruled"); err == nil {
+		t.Error("the refused command ran")
+	}
 }
 
 // sandbox reruns this test inside bubblewrap: a fresh home with the pinned

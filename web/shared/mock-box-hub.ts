@@ -85,6 +85,21 @@ const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: stri
 /** A string's size on the wire, without its quotes. */
 const size = (v: string) => encodedBytes(v) - 2;
 const control = /\p{Cc}/u;
+// The hub's rule: something to see, nothing that hides, reorders or breaks the line. Joiners and
+// variation selectors may follow something visible.
+const shaping = /[\p{Join_Control}\p{Variation_Selector}]/u;
+const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+function validName(name: string): boolean {
+  let seen = false;
+  for (const c of name) {
+    if (shaping.test(c)) {
+      if (!seen) return false;
+    } else if (hidden.test(c)) return false;
+    else seen ||= /[\p{L}\p{N}\p{P}\p{S}]/u.test(c);
+  }
+  return seen;
+}
+
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
   const { folder, model, name } = q;
@@ -93,7 +108,7 @@ function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undef
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
     return fail("bad_request");
-  if (name !== undefined && (!name || size(name) > boxLimits.name || control.test(name))) return fail("bad_request");
+  if (name !== undefined && (size(name) > boxLimits.name || !validName(name))) return fail("bad_request");
   return;
 }
 
