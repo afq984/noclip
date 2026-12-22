@@ -668,3 +668,49 @@ func TestReleaseWatch(t *testing.T) {
 	p.forgotten(t, p.releaseRequest(t, last, false), wire.Reply{})
 	p.tryResume(t, "", true)
 }
+
+func TestReleaseWaitsForTurn(t *testing.T) {
+	p := readyPeer(t)
+	p.feed(t, "bad\n")
+	pass := p.confirm(t, drainedProcess())
+	// Hold the owner's socket reply. Only a contender waiting in
+	// readTurn can receive on this unbuffered channel. Wake it twice
+	// to check that it sees the turn is still taken and waits again.
+	contend := func() <-chan error {
+		t.Helper()
+		p.r.mu.Lock()
+		wait := p.r.readers[p.k.Process]
+		p.r.mu.Unlock()
+		if wait == nil {
+			t.Fatal("no owner of the reader turn")
+		}
+		result := attempt(func() error { return p.r.release(t.Context(), p.k, pass, true) })
+		for range 2 {
+			select {
+			case wait <- struct{}{}:
+			case err := <-result:
+				t.Fatalf("release returned while the turn was taken: %v", err)
+			case <-time.After(time.Second):
+				t.Fatal("release never waited for the reader turn")
+			}
+		}
+		return result
+	}
+
+	read := p.run(t)
+	p.wantRead(t, "stdout", 4, 4)
+	first := contend()
+	p.state(t, "0/0/00/00/kept")
+	check(t, wire.Write(p.c, wire.Reply{First: 4, EOF: true}))
+	p.reply(t, "stderr", 0, 0, "", true)
+	drained(t, read, 4, 0)
+
+	inputFrame(t, p.c, "forget", p.k, 0, nil)
+	second := contend()
+	p.state(t, "0/0/11/10/pending")
+	p.tryResume(t, "", false)
+	p.forgotten(t, first, wire.Reply{})
+	check(t, receive(t, second))
+	p.state(t, "0/0/11/10/forgotten")
+	p.tryResume(t, "", true)
+}
