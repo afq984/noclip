@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MockHub } from "./mockhub.ts";
+import { boxMachine } from "./box-address.ts";
 import { boxScenarios } from "./mock-box-hub.ts";
 import { boxStatus, type BoxStatus } from "./box-status.ts";
 import type { Fixtures } from "./mockhub.ts";
-import type { Agent, Box, ClientMessage, HubMessage, Send } from "./protocol.ts";
+import type { Agent, Box, BoxSend, ClientMessage, HubMessage, Send } from "./protocol.ts";
 
 const read = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -51,13 +52,13 @@ async function setup(scenario?: keyof typeof boxScenarios | "old-hub") {
   const box = (id: string) => hub.boxes.boxes.find((b) => b.box === id)!;
   return { hub, transport, messages, connect, welcome, snapshot, request, result, agent, box };
 }
-const prompt = (a: Agent, rid: string, text = "go"): Without<Send> => ({
-  t: "send", rid, m: a.m, term: a.term, clientAt: 0, heldMs: 0, kind: "text",
-  aim: { conv: a.conv!.key, lastPrompt: null, dialog: null }, payload: { text },
+const prompt = (a: Agent, rid: string, text = "go"): Without<BoxSend> => ({
+  t: "box.send", rid, box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "text",
+  aim: { conv: a.conv!.key }, payload: { text },
 });
-const interrupt = (a: Agent, rid: string, turn?: string): Without<Send> => ({
-  t: "send", rid, m: a.m, term: a.term, clientAt: 0, heldMs: 0, kind: "interrupt",
-  aim: turn ? { turn } : {}, payload: { key: "Escape" },
+const interrupt = (a: Agent, rid: string, turn = ""): Without<BoxSend> => ({
+  t: "box.send", rid, box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0, kind: "interrupt",
+  aim: { turn }, payload: { key: "Escape" },
 });
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 
@@ -75,7 +76,7 @@ test("every box status has a scenario, a reason where it needs one, and fits its
     const a = snapshot.agents.find((a) => a.box?.box === box!.box);
     assert.equal(!!a, name.startsWith("agent-"), name);
     if (a) {
-      assert.deepEqual([a.m, a.term], [a.box!.box, a.box!.agent]);
+      assert.deepEqual([a.m, a.term], [boxMachine(a.box!.box), a.box!.agent]);
       assert.ok(bytes({ driver: a.driver, turn: a.turn }) <= 200, name);
     }
   }
@@ -186,7 +187,7 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   // A turn that ends by itself closes too.
   assert.equal(await result(prompt(agent(id), "prompt-05")), "delivered");
   assert.ok(agent(id).turn);
-  hub.setStatus("b-scenario", id, "idle");
+  hub.setStatus(boxMachine("b-scenario"), id, "idle");
   assert.equal(agent(id).turn, undefined);
 });
 
@@ -194,9 +195,9 @@ test("a box that isn't taking work refuses, but still stops its agents", async (
   const { result, agent } = await setup("agent-stalled");
   const a = agent("a-scenario");
   assert.equal(await result(prompt(a, "prompt-01")), "box_unavailable");
-  assert.equal(await result({ t: "agent.start", key: "s1", box: a.m, harness: "claude" }), "box_unavailable");
+  assert.equal(await result({ t: "agent.start", key: "s1", box: a.box!.box, harness: "claude" }), "box_unavailable");
   assert.equal(await result({ ...prompt(a, "keys-0001"), kind: "keys", aim: { stable: "" },
-    payload: { keys: ["Enter"], count: 1 } } as Without<Send>), "not_supported");
+    payload: { keys: ["Enter"], count: 1 } } as unknown as Without<BoxSend>), "not_supported");
   assert.equal(await result({ t: "agent.stop", key: "x1", box: a.box! }), "ok");
 });
 
@@ -209,6 +210,56 @@ test("discard approves the loss it was shown, on both streams", async () => {
   assert.equal(await result({ t: "agent.discard", box, loss: "l-scenario" }), "ok");
   assert.equal(await result({ t: "agent.discard", box, loss: "l-other" }), "agent_state");
   assert.deepEqual([agent("a-scenario").driver!.loss, agent("a-scenario").driver!.resume], [undefined, true]);
+});
+
+test("a box address never reaches a terminal", async () => {
+  const { hub, result, request, agent, messages } = await setup("agent-starting");
+  const a = agent("a-scenario");
+  assert.equal(a.m, "box:b-scenario");
+  // A terminal whose machine is named like the box takes none of the box's input.
+  assert.notEqual(a.m, a.box!.box);
+  const input = { t: "send", m: a.m, term: a.term, clientAt: 0, heldMs: 0 } as const;
+  const others = [
+    { kind: "keys", aim: { stable: "" }, payload: { keys: ["Enter"], count: 1 } },
+    { kind: "raw", aim: { stable: "" }, payload: { text: "y" } },
+    { kind: "ask", aim: { dialog: "d", hash: "h" }, payload: { option: "1" } },
+  ];
+  const named = { t: "box.send", box: a.box!.box, agent: a.term, clientAt: 0, heldMs: 0 } as const;
+  for (const [i, more] of others.entries()) {
+    // Neither as a terminal send naming the box nor as a box send.
+    assert.equal(await result({ ...input, rid: `other-0${i}`, ...more } as Without<Send>), "not_supported");
+    assert.equal(await result({ ...named, rid: `boxed-0${i}`, ...more } as unknown as Without<BoxSend>),
+      "not_supported");
+  }
+  assert.equal(await result({ ...prompt(a, "mixed-001"), m: "local" } as unknown as Without<BoxSend>),
+    "bad_request");
+  assert.equal(await result({ t: "screen.refresh", m: a.m, term: a.term }), "not_supported");
+  assert.equal(messages.some((m) => m.t === "screen.frame"), false);
+  assert.equal(await result({ t: "history.summaries", items: [{ m: a.m, key: a.conv!.key }] }), "not_supported");
+  assert.equal(await result({ t: "chat.get", msgs: [], peer: { m: a.m, key: a.conv!.key } }), "not_supported");
+  // A send that names a box never reaches the terminal its m and term point at.
+  const real = hub.inspect().agents.find((t) => !t.box && t.conv)!, sent = hub.inspect().sends.length;
+  for (const [i, more] of [{ box: a.box!.box }, { agent: a.term }, { box: undefined }].entries())
+    assert.equal(await result({ t: "send", rid: `named-0${i}`, m: real.m, term: real.term, clientAt: 0, heldMs: 0,
+      kind: "text", aim: { conv: real.conv!.key }, payload: { text: "leak" }, ...more } as unknown as Without<Send>), "bad_request");
+  assert.equal(hub.inspect().sends.length, sent);
+  // A terminal on a machine named like the box is a terminal, and the box's input isn't its.
+  hub["addFixtureAgent"]({ ...real, m: a.box!.box, term: a.term });
+  assert.equal(await result({ t: "approvals.set", m: a.m, term: a.term, hold: true }), "not_supported");
+  assert.equal(await result({ t: "agent.manage", m: "local", term: "claude", managed: true,
+    by: { m: a.m, term: a.term } }), "not_supported");
+  assert.equal(await result({ t: "send.verify", rid: "boxed-00" }), "not_supported");
+  assert.equal(messages.some((m) => m.t === "screen.frame"), false);
+  const state = await request(prompt(agent("a-scenario"), "prompt-01"));
+  assert.ok(state.t === "send.state");
+  assert.equal(messages.some((m) => m.t === "send.state" && ("m" in m || "term" in m)), false);
+  // A status change gives it no dialog to answer.
+  hub.setStatus(a.m, a.term, "blocked");
+  assert.equal(agent("a-scenario").ask, undefined);
+  // And a terminal send can't name a turn.
+  const terminal = await request({ t: "send", rid: "intr-0001", m: "local", term: "claude", clientAt: 0,
+    heldMs: 0, kind: "interrupt", aim: { turn: "t-1" }, payload: { key: "Escape" } } as unknown as Without<Send>);
+  assert.ok(terminal.t === "err" && terminal.code === "bad_request");
 });
 
 test("a hub without boxes says nothing about them and refuses their messages", async () => {

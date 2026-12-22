@@ -1,3 +1,4 @@
+import { boxMachine } from "./box-address.ts";
 import type {
   Agent, Box, BoxHarness, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
 } from "./protocol.ts";
@@ -18,7 +19,8 @@ export interface BoxHost {
   boxChanged(box: Box): void;
   resumed(agent: Agent): void;
 }
-type Request = Extract<ClientMessage, { t: `box.${string}` | "agent.start" | "agent.stop" | "agent.resume" | "agent.discard" }>;
+type Request = Extract<ClientMessage,
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.discard" }>;
 type Scene = { box: Pick<Box, "phase" | "router" | "reason">; agent?: Partial<Agent> };
 
 const running = { phase: "running" } as const;
@@ -95,7 +97,7 @@ export class MockBoxes {
   private agent(box: string, term: string, kind: string): Agent {
     const now = this.host.now();
     return {
-      m: box, term, box: { box, agent: term }, kind, name: term,
+      m: boxMachine(box), term, box: { box, agent: term }, kind, name: term,
       harnessName: this.harnesses?.find((h) => h.kind === kind)?.name ?? kind,
       conv: { key: `${kind}/${term}`, liveness: "live" },
       status: "unknown", since: now, completionSeq: 0, queued: 0, stale: false, asOf: now,
@@ -119,17 +121,15 @@ export class MockBoxes {
   }
   /** Why a box agent can't take this input. */
   refusal(a: Agent, q: Send): Reason | undefined {
-    if (q.kind === "keys" || q.kind === "raw") return "not_supported";
     const box = this.boxes.find((b) => b.box === a.box?.box);
     if (box?.phase !== "running" || box.router) return "box_unavailable";
     const state = a.driver?.state ?? "live";
     if (a.outcome === "unknown" || state !== "live" && state !== "starting") return "agent_gone";
-    // The preview's older agents have no turn to name.
-    if (q.kind === "interrupt" && (a.driver && !a.turn || q.aim.turn !== a.turn)) return "turn_changed";
+    if (q.kind === "interrupt" && (!a.turn || (q.aim as { turn?: string }).turn !== a.turn)) return "turn_changed";
     return;
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.|agent\.(start|stop|resume|discard)$)/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     const r = q as Request;

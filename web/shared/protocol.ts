@@ -252,11 +252,12 @@ export interface BoxHarness {
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
- * life of the box. Its Agent record has `m` = `box` and `term` = `agent`, so
- * routes, deltas, sends and conversations address it like any agent. (The
- * preview's older fixtures still put box agents on the machine `local`.)
+ * life of the box. Its Agent record has `m` = `box:<box>` and `term` = `agent`,
+ * an address no terminal can have. (The preview's older fixtures still put
+ * box agents on the machine `local`, and behave as terminals there.)
  */
 export type BoxRef = { box: string; agent: string };
+export type BoxMachine = `box:${string}`;
 /** Bytes of one output stream the hub can't deliver; 0 is none. */
 export type LostBytes = number | "unknown";
 /** The hub's process for a box agent's session. */
@@ -436,7 +437,7 @@ export type SendInput =
   | {
       kind: "interrupt";
       /** `turn` is required for a box agent, which ignores `key`. */
-      aim: { conv?: string; turn?: string };
+      aim: { conv?: string };
       payload: { key: "Escape" | "ctrl+c" };
     };
 export type Send = {
@@ -517,6 +518,7 @@ export type SendState = {
   m?: string;
   term?: string;
   kind?: SendInput["kind"];
+  /** An integer from 0 to Number.MAX_SAFE_INTEGER, as is `since`. */
   version: number;
   at: number;
   detail?: SendDetail;
@@ -632,6 +634,7 @@ export type ClientMessage =
       mode?: string;
       model?: string;
     }
+  | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef }
   /** A hub requires `key` and `run`; they are optional until the app sends them. */
   | {
@@ -719,6 +722,23 @@ export type ClientMessage =
   | { t: "push.test"; id: string }
   | { t: "devices.list"; id: string }
   | { t: "devices.revoke"; id: string; device: string };
+/**
+ * A prompt or Interrupt for a box agent. It has no `m` or `term`, so nothing
+ * that handles a terminal's send can read it. Its state comes back as
+ * `send.state`, and `send.query`, `send.cancel` and `resume.sends` cover it.
+ */
+export type BoxSend = {
+  t: "box.send";
+  id: string;
+  rid: string;
+  box: string;
+  agent: string;
+  clientAt: number;
+  heldMs: number;
+} & (
+  | { kind: "text"; aim: { conv: string }; payload: { text: string } }
+  | { kind: "interrupt"; aim: { turn: string }; payload: { key: "Escape" } }
+);
 export type HubMessage =
   | AskDetail
   | ChatReply

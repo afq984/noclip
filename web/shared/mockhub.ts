@@ -2,12 +2,14 @@ import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
+import { boxMachine, isBoxTarget } from "./box-address.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
   Agent,
   ApprovalDefault,
   Ask,
+  BoxSend,
   ClientMessage,
   Frame,
   Diff,
@@ -49,6 +51,11 @@ type RecordSend = {
   queuedCompletion?: number;
 };
 const clone = <T>(v: T): T => structuredClone(v);
+/** A send.state names its terminal. A box send's has none. */
+const address = (q: { m: string; term: string }) => isBoxTarget(q.m) ? {} : { m: q.m, term: q.term };
+/** The messages with an `m` that a box address takes. */
+const boxMessages = new Set<ClientMessage["t"]>(["presence", "conv.open", "conv.more",
+  "conv.before", "conv.fetch", "conv.close"]);
 const agentID = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 const antigravity = {
   kind: "agy", harnessName: "Antigravity",
@@ -129,7 +136,7 @@ export class MockHub {
     if (!hold) for (const r of this.sends.values()) if (r.request.kind === "ask" && r.state.state === "done") this.publish(r);
   }
   private pausedSends = false;
-  private waitingSends: { c: MockTransport; q: Send }[] = [];
+  private waitingSends: { c: MockTransport; q: Send | BoxSend }[] = [];
   holdSendRequests(hold: boolean) {
     this.pausedSends = hold;
     if (!hold) for (const {c,q} of this.waitingSends.splice(0)) this.request(c,q);
@@ -658,7 +665,8 @@ export class MockHub {
       this.awaitsWorking.delete(agentID(a));
       this.settled.delete(agentID(a));
     }
-    if (status === "blocked" && !a.ask) {
+    // A box agent has no dialog anyone can answer.
+    if (status === "blocked" && !a.ask && !isBoxTarget(m)) {
       a.ask = clone(this.fixtures.asks.permission);
       a.ask.id = `dlg_mock_${++this.nextDialog}_${m}_${term}`;
     }
@@ -841,7 +849,7 @@ export class MockHub {
     });
   }
   request(c: MockTransport, q: ClientMessage) {
-    if (q.t === "send" && this.pausedSends) { this.waitingSends.push({c,q:clone(q)}); return; }
+    if ((q.t === "send" || q.t === "box.send") && this.pausedSends) { this.waitingSends.push({c,q:clone(q)}); return; }
     const re = "id" in q ? q.id : "";
     const err = (code: Extract<HubMessage, { t: "err" }>["code"], msg = code) =>
       this.emit(c, { t: "err", re, code, msg });
@@ -870,8 +878,24 @@ export class MockHub {
       err("bad_request");
       return;
     }
+    // Checked before any lookup: its m and term may be a real terminal's (api.md §2.9).
+    if (q.t === "send" && ("box" in q || "agent" in q)) { err("bad_request"); return; }
+    if (q.t === "box.send") {
+      if (!this.boxes.harnesses || "m" in q || "term" in q) { err("bad_request"); return; }
+      // Queued and reported like any send, under the box address.
+      const { box, agent, ...input } = q;
+      this.accept(c, { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send);
+      return;
+    }
     const boxReply = this.boxes.handle(c.device, q);
     if (boxReply) { this.emit(c, { ...boxReply, re }); return; }
+    // A box address never reaches a handler written for terminals.
+    const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
+      "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
+    if (!boxMessages.has(q.t) && targets.some((m) => m && isBoxTarget(m))) {
+      if (re) err("not_supported");
+      return;
+    }
     switch (q.t) {
       case "approvals.set": {
         const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
@@ -1312,7 +1336,7 @@ export class MockHub {
         break;
       case "send.verify": {
         const sent = this.sends.get(`${c.device}/${q.rid}`);
-        if (sent && this.agents.find((a) => agentID(a) === agentID(sent.request))?.box) err("not_supported");
+        if (sent && isBoxTarget(sent.request.m)) err("not_supported");
         else this.emit(c, { t: "ok", re });
         break;
       }
@@ -1371,8 +1395,7 @@ export class MockHub {
       {
         t: "send.state",
         rid: r.request.rid,
-        m: r.request.m,
-        term: r.request.term,
+        ...address(r.request),
         kind: r.request.kind,
         ...(r.state.promptId ? { promptId: r.state.promptId } : {}),
         version: 0,
@@ -1433,6 +1456,8 @@ export class MockHub {
         (q.kind === "ask" && (q.payload.text !== q.payload.text.trim() || /[\r\n]/.test(q.payload.text))));
     if (
       invalid ||
+      // Only a box agent's Interrupt names a turn.
+      !isBoxTarget(q.m) && "turn" in q.aim ||
       q.rid.length < 8 ||
       q.rid.length > 64 ||
       (q.kind === "keys" &&
@@ -1459,8 +1484,7 @@ export class MockHub {
       state: {
         t: "send.state",
         rid: q.rid,
-        m: q.m,
-        term: q.term,
+        ...address(q),
         kind: q.kind,
         state: "accepted",
         version: 0,
@@ -1469,6 +1493,10 @@ export class MockHub {
     };
     this.sends.set(key, r);
     this.transition(r, r.state, q.id);
+    if (isBoxTarget(q.m) && q.kind !== "text" && q.kind !== "interrupt") {
+      this.finish(r, "refused", "not_supported");
+      return;
+    }
     if (
       q.heldMs > (q.kind === "ask" ? 5 : 30) * 60000 &&
       (q.kind === "text" || q.kind === "raw" || q.kind === "ask")
@@ -1511,8 +1539,56 @@ export class MockHub {
     }
     this.decide(r);
   }
+  /** A box agent's prompts and Interrupts. No screen, dialog or other writer to weigh. */
+  private decideBox(r: RecordSend, releasing: boolean) {
+    const q = r.request;
+    const a = this.agents.find((a) => agentID(a) === agentID(q));
+    if (!a) {
+      this.finish(r, "refused", "agent_gone");
+      return;
+    }
+    const refusal = this.boxes.refusal(a, q);
+    if (refusal) {
+      // A held prompt stays held while its box recovers.
+      if (!releasing || refusal !== "box_unavailable") this.finish(r, "refused", refusal);
+      return;
+    }
+    if (q.kind === "text" && q.aim.conv !== a.conv?.key) {
+      this.finish(r, "refused", "session_changed", { key: a.conv?.key ?? "" });
+      return;
+    }
+    if (q.kind === "text") {
+      const behind = !releasing && [...this.sends.values()].some(
+        (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
+      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "starting") {
+        r.queuedCompletion ??= a.completionSeq;
+        this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
+        return;
+      }
+      if (a.status === "unknown") {
+        this.finish(r, "refused", "status_unknown");
+        return;
+      }
+    }
+    this.transition(r, { ...r.state, state: "sending" });
+    if (q.kind === "text") {
+      r.state = { ...r.state, promptId: this.append(q.m, q.aim.conv, q.payload.text, r.device) };
+      this.finish(r, "delivered");
+      a.turn = `t-${r.request.rid}`;
+      this.setStatus(q.m, q.term, "working");
+    } else {
+      this.finish(r, "delivered");
+      delete a.turn;
+      this.setStatus(q.m, q.term, "idle");
+    }
+    this.afterDelivery?.(a, q);
+  }
   private decide(r: RecordSend, releasing = false) {
     const q = r.request;
+    if (isBoxTarget(q.m)) {
+      this.decideBox(r, releasing);
+      return;
+    }
     const a = this.agents.find((a) => agentID(a) === agentID(q));
     const refuse = (reason: Reason, detail?: SendDetail) =>
       this.finish(r, "refused", reason, detail);
@@ -1521,12 +1597,6 @@ export class MockHub {
     }
     if (!a) {
       refuse("agent_gone");
-      return;
-    }
-    const boxRefusal = a.box ? this.boxes.refusal(a, q) : undefined;
-    if (boxRefusal) {
-      // A held prompt stays held while its box recovers.
-      if (!releasing || boxRefusal !== "box_unavailable") refuse(boxRefusal);
       return;
     }
     if (a.stale) {
@@ -1544,9 +1614,8 @@ export class MockHub {
       }
     }
     if (q.kind === "text") {
-      // noclip is a box session's only writer: no dialog or moved-on aim there.
       if (
-        !a.box && a.status === "blocked" &&
+        a.status === "blocked" &&
         (q.aim.confirmMoved || q.aim.dialog !== a.ask?.id)
       ) {
         refuse("dialog_open", { dialog: a.ask?.id ?? "" });
@@ -1561,7 +1630,6 @@ export class MockHub {
       if (
         a.status === "working" ||
         a.status === "blocked" ||
-        a.driver?.state === "starting" ||
         (!releasing && (queue || this.awaitsWorking.has(agentID(q))))
       ) {
         r.queuedCompletion ??= a.completionSeq;
@@ -1580,7 +1648,7 @@ export class MockHub {
       const foreign = prompts
         .slice(index + 1)
         .filter((p) => p.device !== r.device);
-      if (!a.box && foreign.length && !q.aim.confirmMoved) {
+      if (foreign.length && !q.aim.confirmMoved) {
         refuse("conversation_moved", {
           prompts: foreign.length,
           from: [
@@ -1690,14 +1758,6 @@ export class MockHub {
       r.state = { ...r.state, promptId };
       this.finish(r, "delivered");
     } else this.finish(r, "delivered");
-    // A box run's turn opens on a prompt and ends on its interrupt.
-    if (a.driver && q.kind === "text") {
-      a.turn = `t-${r.request.rid}`;
-      this.setStatus(q.m, q.term, "working");
-    } else if (a.driver && q.kind === "interrupt") {
-      delete a.turn;
-      this.setStatus(q.m, q.term, "idle");
-    }
     this.afterDelivery?.(a, q);
   }
   private release() {

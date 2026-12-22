@@ -45,6 +45,14 @@ Messages and states: [api.md §2.9](api.md#29-boxes). Show a box's status and it
 `shared/box-status.ts`. Apply `boxUpsert` from each delta by box ID, a new box last. Offer box actions only when
 `welcome.boxes` is present, and harnesses only from its list.
 
+A box agent's `m` is `box:<box ID>`. What the app keeps about boxes has its own storage, apart from the terminal keys
+an earlier shell reads (`pending`, `agents`, `page:`), so a rolled-back shell never queries or reposts a box send:
+
+- unfinished box sends, saved creation and start keys, and cached box agents and pages;
+- each scoped to the hub's ID and the paired device. After pairing again, never resend a creation or start saved for
+  another device: it would make a second box or agent.
+- Without `welcome.boxes`, keep them and send nothing.
+
 `?mock=1&scenario=box-<name>` adds one box in the state `<name>` of `boxScenarios` (`shared/mock-box-hub.ts`); an
 `agent-` name adds an agent in that state too. `box-old-hub` is a hub without boxes. `failNextBox(failure)` on
 `window.__mockHub` makes the next box request end as an incomplete or pending creation, a failed or unconfirmed

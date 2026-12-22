@@ -955,22 +955,39 @@ status, and of `agent_state` the driver's state.
   0 or `"unknown"`; the app shows both before asking. It appears once the process has ended (the driver stays
   `stopping`), so a stalled live agent is stopped first. It works while the box is recovering.
 
-**Prompts and Interrupt** are `send`, with `m` the box's ID and `term` the agent's, so `rid`, `send.state`,
-`send.query` and `resume.sends` work as in §2.5, with `version` from the same counter as other sends. Repeating a `rid`
-returns its state, a refusal included, or `rid_conflict` if changed.
+**Addresses.** A box agent's `m` is `box:<box ID>` and its `term` the agent's ID. `:` is outside the alphabet of
+machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
+presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
 
-- **Prompt:** `kind: "text"`, aimed at `conv.key`; the hub ignores `lastPrompt` and `dialog`. `queued` means noclip holds
+- The hub dispatches on `box.send`, and on the `box:` prefix, before it looks up or validates anything as a terminal.
+  A box request that fails is refused; it is never retried as a terminal's.
+- `box.send` with an `m` or `term` is `bad_request`.
+- A `send` with a `box` or `agent` member, whatever its value, is `bad_request`, checked before anything is looked up:
+  its `m` and `term` may be a real terminal's, which would otherwise get the input. The hub decodes requests leniently
+  (`internal/hub/api/api.go`, `handle`), so it has to look for the two members itself.
+- A box address takes `presence` and the `conv.*` messages. Any other message naming one anywhere (`m`, `by.m`,
+  `peer.m`, `items[].m`), a `send` included, is refused `not_supported`. A
+  box agent has no screen (`screen.view` sends no frame), Hold, dialog or delivery verification (`send.verify`).
+- A terminal send with `aim.turn` is `bad_request`, as today (`internal/hub/sendq/sendq.go:154–167`).
+
+**Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,payload}`. Its `send.state`, without `m` or `term`,
+and `send.query`, `send.cancel` and `resume.sends` work as in §2.5, with `version` from the same counter as other
+sends. Repeating a `rid` returns its state, a refusal included, or `rid_conflict` if changed.
+
+`version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
+takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
+bound, a batch included. It checks the stored values when it opens the store, after an older hub has run too, and doesn't
+serve with one past the bound. A `since` outside the range is `bad_request`.
+
+- **Prompt:** `kind: "text"`, `aim: {conv}` with the Agent's `conv.key`, `payload: {text}`. `queued` means noclip holds
   it (the agent is starting or busy, and on while its box recovers), `sending` that it was written, `done: delivered`
   that the harness acknowledged it.
   `send.cancel` drops a held one; later it is `too_late`. If the run ends before the write it is refused `agent_gone`
-  (not sent). Written without an acknowledgement, it ends `unknown` and is never resent. `send.verify` gets
-  `not_supported`.
+  (not sent). Written without an acknowledgement, it ends `unknown` and is never resent.
 - **Interrupt:** `kind: "interrupt"`, `aim: {turn}` from the Agent, `payload: {key: "Escape"}`. `delivered` means the
   harness acknowledged the request; the turn's own result follows.
 - **Refusals:** `box_unavailable`, `agent_gone` (not live, or outcome unknown), `session_changed`, `turn_changed`,
   `too_large`, `queue_full`.
-- **Other input:** `ask`, `keys` and `raw` sends to a box agent are refused `not_supported`, and it has no screen or
-  Hold. Its question is shown; answering it isn't defined yet (the mock's preview still simulates an answer).
 
 **Budgets** (uncompressed): a box ≤ 250 B in a snapshot; a delta of one box ≤ 400 B; `driver` and `turn` add ≤ 200 B to
 an agent. The agents stream's caps in §2.8 still hold.
@@ -978,8 +995,8 @@ an agent. The agents stream's caps in §2.8 still hold.
 **Not here, and how each is added:**
 - **Deletion:** `box.delete{box}` after the app asks, the `deleting` phase, `boxRemove` in the delta, and the paths of any
   folder the hub leaves in place.
-- **Older pages:** `conv.before` with the box's ID as `m`. Until then the app says where the history stops.
-- **Answering approvals from a box:** `agent.ask` and `send{kind:"ask"}` aimed at its dialog; the hub claims a question
+- **Older pages:** `conv.before` with the box's address as `m`. Until then the app says where the history stops.
+- **Answering approvals from a box:** `agent.ask` and `box.send{kind:"ask"}` aimed at its dialog; the hub claims a question
   once.
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
 
