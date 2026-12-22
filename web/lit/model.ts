@@ -511,7 +511,16 @@ export class HubStore extends HubState {
           if (!this.agents.some((b) => identity(a) === identity(b)))
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
-        if (m.machines) this.machines = m.machines;
+        if (m.machines) {
+          // Only the ones that changed (api.md §2.3).
+          const machines = new Map(this.machines.map((x) => [x.m, x]));
+          const known = machines.size;
+          for (const machine of m.machines) machines.set(machine.m, machine);
+          this.machines = [...machines.values()];
+          // A snapshot lists them by ID: a new one goes to its place there.
+          if (machines.size > known)
+            this.machines.sort((a, b) => (a.m < b.m ? -1 : 1));
+        }
         if (m.boxUpsert) {
           // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));

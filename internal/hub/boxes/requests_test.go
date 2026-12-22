@@ -124,7 +124,7 @@ func TestPromptRetry(t *testing.T) {
 	stale.HubID++
 	_, _, err := f.dispatchHeld(ctx, stale)
 	refused(t, "wrong hub ID", err)
-	refused(t, "wrong discard ID", f.discardHeld(ctx, stale))
+	refused(t, "wrong discard ID", f.discardHeld(ctx, stale, "cancelled"))
 	f.exec(t, "CREATE TRIGGER interrupt BEFORE UPDATE ON box_requests BEGIN SELECT RAISE(IGNORE); END")
 	_, _, err = f.dispatchHeld(ctx, held)
 	refused(t, "partial promotion", err)
@@ -166,7 +166,7 @@ func TestPromptRetry(t *testing.T) {
 	if h.HubID != 2 {
 		t.Fatal("retry or failed save spent an ID")
 	}
-	check(t, f.discardHeld(ctx, h))
+	check(t, f.discardHeld(ctx, h, "cancelled"))
 	h.State, h.Body = "discarded", nil
 	retry(h)
 	f.open(t, b)

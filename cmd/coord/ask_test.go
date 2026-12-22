@@ -83,7 +83,7 @@ func TestClaudeHeldScreenRequiresDebouncedDismissal(t *testing.T) {
 	check(holdScreenDismissing)
 	w.missingSince = time.Now().Add(-holdScreenDebounce)
 	check(holdScreenAnswered)
-	if err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
+	if _, err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
 		t.Fatalf("terminal dismissal must block a phone decision: %v", err)
 	}
 }
@@ -97,11 +97,122 @@ func TestClaudeHeldScreenUnknownAllowsPhone(t *testing.T) {
 			return holdScreenSample{}
 		}}
 		start := time.Now()
-		if err := w.checkDecision(t.Context()); err != nil {
+		if shown, err := w.checkDecision(t.Context()); shown || err != nil {
 			t.Fatalf("unreadable screen refused the phone decision: %v", err)
 		}
-		if elapsed := time.Since(start); elapsed > 2*holdScreenReadTimeout {
+		if elapsed := time.Since(start); elapsed > holdScreenDecisionLimit+holdScreenReadTimeout {
 			t.Fatalf("unknown screen used %v of the frame budget", elapsed)
+		}
+	}
+}
+
+// A command approved at the terminal can start while a failed read, or a newer
+// read by the watcher, hides the cleared screen from the last check.
+func TestClaudeHeldScreenLooksAgainAfterInconclusiveRead(t *testing.T) {
+	size := [2]int{24, 80}
+	clear := holdScreenSample{clear: true, size: size}
+	for _, first := range []string{"failed", "overtaken"} {
+		t.Run(first, func(t *testing.T) {
+			reads := 0
+			w := &claudeHoldScreen{matchedSize: size}
+			w.read = func(context.Context) holdScreenSample {
+				reads++
+				if reads == 1 && first == "failed" {
+					return holdScreenSample{}
+				} else if reads == 1 {
+					w.mu.Lock()
+					w.sampled = time.Now()
+					w.mu.Unlock()
+				}
+				return clear
+			}
+			if _, err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
+				t.Fatalf("a phone answer passed after %d reads: %v", reads, err)
+			}
+		})
+	}
+}
+
+func TestClaudeHeldScreenAfterDecision(t *testing.T) {
+	size := [2]int{24, 80}
+	sample := holdScreenSample{size: size, dialog: &coordapi.Dialog{Parsed: true, Kind: "permission",
+		ApprovalMatch: &coordapi.ApprovalMatch{Family: "file", Lines: []string{"file.txt"}}}}
+	w := &claudeHoldScreen{
+		open: agentwire.AskOpen{Tool: agentwire.Tool{Kind: "edit"}, Targets: []string{"/project/file.txt"}},
+		read: func(context.Context) holdScreenSample { return sample },
+	}
+	if shown, err := w.checkDecision(t.Context()); !shown || err != nil {
+		t.Fatalf("an open dialog: shown=%v %v", shown, err)
+	}
+	// The phone's own decision clears the dialog too.
+	sample = holdScreenSample{clear: true, size: size}
+	for range 2 {
+		if got := w.observe(t.Context()); got != holdScreenUnknown {
+			t.Fatalf("the phone's decision looked like a terminal answer: %d", got)
+		}
+		w.lastClear, w.missingSince = time.Now(), time.Now().Add(-holdScreenDebounce)
+	}
+}
+
+// Claude shows a subagent's dialog only after its hooks end, so there is nothing
+// to wait for unless the dialog has been seen.
+func TestClaudeHeldScreenOfASubagent(t *testing.T) {
+	size := [2]int{24, 80}
+	sample := holdScreenSample{clear: true, size: size}
+	w := &claudeHoldScreen{hidden: true,
+		open: agentwire.AskOpen{Tool: agentwire.Tool{Kind: "edit"}, Targets: []string{"/project/file.txt"}},
+		read: func(context.Context) holdScreenSample { return sample },
+	}
+	start := time.Now()
+	if shown, err := w.checkDecision(t.Context()); !shown || err != nil || time.Since(start) > holdScreenDecisionLimit/2 {
+		t.Fatalf("a hidden dialog: shown=%v %v after %v", shown, err, time.Since(start))
+	}
+	w.decided = false
+	sample.dialog = &coordapi.Dialog{Parsed: true, Kind: "permission",
+		ApprovalMatch: &coordapi.ApprovalMatch{Family: "file", Lines: []string{"file.txt"}}}
+	if got := w.observe(t.Context()); got != holdScreenVisible {
+		t.Fatalf("screen state %d", got)
+	}
+	sample.dialog = nil
+	if _, err := w.checkDecision(t.Context()); !errors.Is(err, agentsock.ErrApprovalAnswered) {
+		t.Fatalf("an answer at the terminal went unnoticed: %v", err)
+	}
+}
+
+// The rows are cut from a transcript that Claude 2.1.332 wrote.
+func TestClaudeAskWatcherReadsASubagentsTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-ad04de8419e987d17.jsonl")
+	appendAskRows(t, path,
+		`{"isSidechain":true,"agentId":"ad04de8419e987d17","message":{"content":[{"id":"toolu_sub","input":{"command":"touch approval.started"},"name":"Bash","type":"tool_use"}],"role":"assistant"},"type":"assistant"}`,
+		`{"isSidechain":true,"agentId":"ad04de8419e987d17","type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Denied by the owner from noclip.","is_error":true,"tool_use_id":"toolu_sub"}]},"toolUseResult":"Error: Denied by the owner from noclip.","toolDenialKind":"permission-rule","permissionDecision":{"decision":"reject","source":"hook","reasonType":"hook","reasonCode":"hook:PermissionRequest"}}`)
+	request := agentwire.AskRequest{SessionID: "s", AgentID: "ad04de8419e987d17", ToolName: "Bash"}
+	request.InputSHA = agentwire.AskHash("Bash", json.RawMessage(`{"command":"touch approval.started"}`))
+	scan := func() *agentwire.AskResult {
+		w := claudeAskWatcher{early: map[string]int64{}}
+		return w.scan(t.Context(), conv.Service{Path: path}, request)
+	}
+	if got := scan(); got == nil || got.CallID != "toolu_sub" || got.Source != "hook" || got.SessionID != "s" {
+		t.Fatalf("the subagent's result: %+v", got)
+	}
+	request.AgentID = ""
+	if got := scan(); got != nil {
+		t.Fatalf("a subagent's row settled the main agent's question: %+v", got)
+	}
+}
+
+// The rows are cut from transcripts that Claude 2.1.332 wrote.
+func TestClaudeAskResultNamesWhoAnswered(t *testing.T) {
+	const row = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"x","tool_use_id":"call"}]}%s}`
+	for fields, want := range map[string]string{
+		`,"toolUseResult":"Error: Denied by the owner from noclip.","toolDenialKind":"permission-rule","permissionDecision":{"decision":"reject","source":"hook","reasonType":"hook","reasonCode":"hook:PermissionRequest"}`: "hook",
+		`,"toolUseResult":{"stdout":"finished"},"permissionDecision":{"decision":"accept","source":"user_temporary","grantScope":"once","reasonCode":"unknown"}`:                                                             "user_temporary",
+		`,"toolUseResult":"User rejected tool use","toolDenialKind":"user-rejected"`:                                                                                                                                         "", // Esc while it ran.
+		`,"toolUseResult":"User rejected tool use","toolDenialKind":"user-rejected","toolDenialBeforeRun":true`:                                                                                                              "user",
+		`,"toolUseResult":"Error: Denied by the owner from noclip.","toolDenialKind":"permission-rule"`:                                                                                                                      "",
+	} {
+		got := claudeAskResults(jsonl.Row{Data: []byte(fmt.Sprintf(row, fields))}, agentwire.AskRequest{SessionID: "s"})
+		if len(got) != 1 || got[0].CallID != "call" || got[0].Source != want {
+			t.Errorf("%s\n got %+v, want source %q", fields, got, want)
 		}
 	}
 }
@@ -172,7 +283,7 @@ func appendAskRows(t *testing.T, path string, rows ...string) {
 func TestClaudeAskResultsKeepTokenShapedAnswers(t *testing.T) {
 	token := "sk-" + strings.Repeat("a", 40)
 	data := fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"answered"}]},"toolUseResult":{"answers":{"Key?":%q}}}`, token)
-	results := claudeAskResults(jsonl.Row{Data: []byte(data)}, "s")
+	results := claudeAskResults(jsonl.Row{Data: []byte(data)}, agentwire.AskRequest{SessionID: "s"})
 	if len(results) != 1 || results[0].CallID != "c" || results[0].Answers["Key?"] != token {
 		t.Fatalf("results: %+v", results)
 	}

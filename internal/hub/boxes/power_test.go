@@ -39,6 +39,7 @@ func powerUnit(t *testing.T) (*unitTest, *told) {
 func TestPowerChecks(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		u, log := powerUnit(t)
+		u.unsaved = true // a stopped box's Stop saves nothing
 		u.state("", errors.New("no user manager"))
 		powerFailed(t, u.set(t.Context(), on), "box_failed", "check_failed")
 		wantTold(t, log, "stopped  check_failed")
@@ -46,12 +47,126 @@ func TestPowerChecks(t *testing.T) {
 		check(t, u.set(t.Context(), false))
 		wantTold(t, log, "stopped  ")
 
-		u.state("another", nil)
-		powerFailed(t, u.set(t.Context(), on), "box_failed", "unit_active")
-		wantTold(t, log, "stopped  unit_active")
-		u.state("", nil)
-		check(t, u.set(t.Context(), false))
-		wantTold(t, log, "stopped  ")
+	}
+}
+
+// A unit under a stopped box isn't one the hub knows of: a Start leaves it
+// alone, and a Stop stops it.
+func TestPowerStopUnitActive(t *testing.T) {
+	u, log := powerUnit(t)
+	u.unsaved = true // nothing to save: the box is stopped already
+	u.state("another", nil)
+	powerFailed(t, u.set(t.Context(), true), "box_failed", "unit_active")
+	wantTold(t, log, "stopped  unit_active")
+	unit := u.s.Unit
+	u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "stop" {
+			return "", errors.New("Job timed out")
+		}
+		return unit(ctx, id, op)
+	}
+	powerFailed(t, u.set(t.Context(), false), "box_failed", "unit_active")
+	wantTold(t, log, "stopped  unit_active")
+	u.state("another", errors.New("no user manager"))
+	powerFailed(t, u.set(t.Context(), false), "box_failed", "check_failed")
+	wantTold(t, log, "stopped  check_failed")
+	u.s.Unit = unit
+	u.state("another", nil)
+	check(t, u.set(t.Context(), false))
+	wantTold(t, log, "stopped  ")
+	if u.stops != 1 || u.active != "" || u.starts != 0 {
+		t.Fatal(u.stops, u.active, u.starts)
+	}
+}
+
+// A Stop of a stopped box whose first look fails stops the unit all the same. It
+// says ok only once that unit is seen gone, and else the check failed.
+func TestPowerStopUnseen(t *testing.T) {
+	for name, c := range map[string]struct {
+		looks int // how many looks fail
+		stuck bool
+		want  string // the box's reason
+	}{
+		"gone":             {looks: 1},
+		"can't look again": {looks: 2, want: "check_failed"},
+		"the unit stays":   {looks: 1, stuck: true, want: "check_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, log := powerUnit(t)
+			u.unsaved = true
+			u.state("another", nil)
+			unit := u.s.Unit
+			u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+				if op == "show" && c.looks > 0 {
+					c.looks--
+					return "", errors.New("no user manager")
+				}
+				if op == "stop" && c.stuck {
+					return "", errors.New("Job timed out")
+				}
+				return unit(ctx, id, op)
+			}
+			err := u.set(t.Context(), false)
+			if c.want == "" {
+				check(t, err)
+				wantTold(t, log, "stopped  ")
+			} else {
+				powerFailed(t, err, "box_failed", c.want)
+				wantTold(t, log, "stopped  "+c.want)
+			}
+			if (u.active != "") != c.stuck {
+				t.Fatal("unit", u.active)
+			}
+		})
+	}
+}
+
+// A closed box's Stop says ok only once its unit is gone. It changes no record,
+// so the box stays closed and is never retired.
+func TestPowerStopClosed(t *testing.T) {
+	for name, damage := range map[string]string{
+		"unreadable settings": "UPDATE box_settings SET harnesses='[1]'",
+		"unreadable record":   "UPDATE boxes SET phase='stopped'", // with an instance still running
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, log := powerUnit(t)
+			u.up(t, "one", 1)
+			u.unsaved = true // no Stop of a closed box saves anything
+			u.exec(t, damage)
+			u.m.changed(u.id, nil)
+			log.take()
+			saved := func() (s string) {
+				check(t, u.db.DB.QueryRow(`SELECT phase || coalesce(launch_revision,0) || (SELECT count(*) FROM box_instances
+					WHERE retired_at IS NULL) FROM boxes`).Scan(&s))
+				return s
+			}
+			before, unit := saved(), u.s.Unit
+			u.state("up", errors.New("no user manager"))
+			powerFailed(t, u.set(t.Context(), false), "outcome_unknown", "stop_unconfirmed")
+			u.state("up", nil)
+			u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+				if op == "stop" {
+					return "", errors.New("Job timed out")
+				}
+				return unit(ctx, id, op)
+			}
+			powerFailed(t, u.set(t.Context(), false), "outcome_unknown", "stop_unconfirmed")
+			u.s.Unit = unit
+			for range 2 {
+				check(t, u.set(t.Context(), false))
+				if u.active != "" {
+					t.Fatal("ok with the unit still there")
+				}
+			}
+			for _, told := range log.take() {
+				if !strings.HasSuffix(told, " closed") {
+					t.Error("told", told)
+				}
+			}
+			if after := saved(); after != before {
+				t.Fatal("records changed:", before, after)
+			}
+		})
 	}
 }
 

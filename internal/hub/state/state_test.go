@@ -8,6 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -601,4 +602,66 @@ func TestFirstObservedConversationAssignsUnboundChatOnce(t *testing.T) {
 		Scan(&recorded); err != nil || recorded {
 		t.Fatalf("terminal gone: active conversation recorded=%t, %v", recorded, err)
 	}
+}
+
+// A box's agents follow the box: told after it, stale while it can't be watched,
+// and removed with their records.
+func TestBoxAgents(t *testing.T) {
+	r := state.New(hubtest.Store(t))
+	agent := func(term, driver string) hub.Agent {
+		return hub.Agent{M: "box:b-1", Term: term, Box: &hub.BoxRef{Box: "b-1", Agent: term}, Driver: &hub.Driver{State: driver, Run: "j"}}
+	}
+	box := func(router, reason string) hub.Box {
+		return hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running", Router: router, Reason: reason}
+	}
+	r.BoxAgents("b-1", []hub.Agent{agent("a-1", "live")})
+	if all := r.All(); len(all) != 0 {
+		t.Fatal("an agent without a box", all)
+	}
+	at := r.Catchup("", 0)[0].(state.Snapshot)
+	epoch, v := at.Epoch, at.V
+	next := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, m := range r.Catchup(epoch, v) {
+			d := m.(state.Delta)
+			v = d.V
+			told := ""
+			slices.SortFunc(d.Upsert, func(a, b hub.Agent) int { return strings.Compare(a.Term, b.Term) })
+			for _, b := range d.BoxUpsert {
+				told += "box " + b.Router + "; "
+			}
+			for _, a := range d.Upsert {
+				told += fmt.Sprintf("%s %s %v; ", a.Term, a.Driver.State, a.Stale)
+			}
+			for _, a := range d.Remove {
+				told += "-" + a.Term + "; "
+			}
+			got = append(got, strings.TrimSuffix(told, "; "))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("told %q, want %q", got, want)
+		}
+	}
+	two := []hub.Agent{agent("a-1", "live"), agent("a-2", "stopped")}
+	r.Box(box("recovering", ""))
+	r.BoxAgents("b-1", two)
+	next("box recovering", "a-1 live true; a-2 stopped true")
+	r.Box(box("recovering", ""))
+	r.BoxAgents("b-1", two)
+	next()
+	r.Box(box("", ""))
+	next("box ; a-1 live false; a-2 stopped false")
+	r.BoxAgents("b-1", two)
+	next()
+	r.BoxAgents("b-1", []hub.Agent{agent("a-2", "live")})
+	next("a-2 live false; -a-1")
+	stopping := box("", "")
+	stopping.Phase = "stopping"
+	r.Box(stopping)
+	next("box ; a-2 live true")
+	r.Box(box("", "closed"))
+	next("box ")
+	r.BoxAgents("b-1", nil)
+	next("-a-2")
 }

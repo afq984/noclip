@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -207,7 +208,8 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	if err := n.State.CleanupManaged(ctx, now); err != nil {
 		return err
 	}
-	agents := n.State.All()
+	// Pushes for boxed agents aren't designed: their times and blocked periods aren't what a terminal's are.
+	agents := slices.DeleteFunc(n.State.All(), func(a hub.Agent) bool { return a.Box != nil })
 	badge, resolved := attentionSummary(agents)
 	if e := n.summaries(ctx, now, badge); e != nil {
 		return e

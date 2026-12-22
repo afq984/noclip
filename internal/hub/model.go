@@ -190,8 +190,26 @@ type ChatQuestion struct {
 	Text string `json:"text"`
 	At   int64  `json:"at"`
 }
+
+// BoxRef names a box's agent. Its M is "box:" + Box and its Term is Agent.
+type BoxRef struct {
+	Box   string `json:"box"`
+	Agent string `json:"agent"`
+}
+
+// Driver is the latest attempt to run a box's agent (docs/design/api.md §2.9).
+type Driver struct {
+	State  string `json:"state"`
+	Run    string `json:"run"`
+	Reason string `json:"reason,omitempty"`
+	Resume bool   `json:"resume,omitempty"`
+}
+
 type Agent struct {
 	Process coordapi.AgentProcess `json:"-"`
+	Box     *BoxRef               `json:"box,omitempty"`
+	Driver  *Driver               `json:"driver,omitempty"`
+	Outcome string                `json:"outcome,omitempty"` // "unknown": the turn has no result
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -215,7 +233,7 @@ type Agent struct {
 	Status        string           `json:"status"`
 	StateSeq      int64            `json:"stateSeq"`
 	CompletionSeq int64            `json:"completionSeq"`
-	Since         int64            `json:"since"`
+	Since         int64            `json:"since,omitempty"` // left out when unknown, as asOf is
 	TurnStartedAt int64            `json:"turnStartedAt,omitempty"`
 	SettledAt     int64            `json:"settledAt,omitempty"`
 	Conv          *Conv            `json:"conv,omitempty"`
@@ -228,7 +246,7 @@ type Agent struct {
 	Line2         json.RawMessage  `json:"line2,omitempty"`
 	Queued        int              `json:"queued"`
 	Stale         bool             `json:"stale"`
-	AsOf          int64            `json:"asOf"`
+	AsOf          int64            `json:"asOf,omitempty"`
 }
 
 // Box is a box as the app is told it (docs/design/api.md §2.9).

@@ -545,16 +545,13 @@ func run() error {
 		return e
 	}
 	registry := state.New(db)
-	host := &hubBoxes{db: db, off: off, tell: registry.Box} // before anything changes a box
+	host := &hubBoxes{db: db, off: off, tell: tellBox(db, registry)} // before anything changes a box
 	defer host.close()
 	if used && off == nil {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
 		}
-	}
-	if used && off != nil {
-		logRunningBoxes(ctx)
 	}
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {
@@ -574,6 +571,7 @@ func run() error {
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
 	var web *webHub
+	unstoppable := off != nil // the app can't stop a box
 	if !*headless {
 		approvalService = approvals.New(db, registry, cfg.HoldDuration)
 		approvalService.CheckProcess = manager.ApprovalProcess
@@ -588,7 +586,15 @@ func run() error {
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
-		host.supervise(ctx, serving) // once the app's list is filled
+		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		host.supervise(ctx, serving)              // once the app's list is filled
+	}
+	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
+		logCtx, stopLog := context.WithCancel(ctx)
+		var logged sync.WaitGroup
+		defer logged.Wait()
+		defer stopLog()
+		logged.Go(func() { logRunningBoxes(logCtx) })
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
@@ -610,7 +616,7 @@ func run() error {
 		case "integrations.codex_modes":
 			modes := []agentcli.CodexMode{}
 			for _, agent := range registry.All() {
-				if agent.Kind != "codex" || agent.Stale {
+				if agent.Kind != "codex" || agent.Stale || agent.Box != nil {
 					continue
 				}
 				mode := agent.CodexMode

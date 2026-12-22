@@ -131,14 +131,20 @@ try {
     case "server": await run("scripts/server.test.mjs", []); break;
     case "acceptance":
     case "keys": {
-      // Keep the listener until Playwright exits; PORT can reserve a workspace port.
+      // Keep the listener until Playwright exits. PORT can reserve a workspace port, and then
+      // one more for each further shard.
       const { serve } = await import(join(work, "scripts/server.mjs"));
       // The acceptance server opts in to the boxes preview, as its own server does.
-      const server = await serve(join(work, app, "dist"), Number(process.env.PORT ?? 0), { preview: true });
+      // A sharded Bazel test is several of these processes at once. Each runs its share of the
+      // cases, and touches the status file to tell Bazel that it does.
+      const shards = Number(process.env.TEST_TOTAL_SHARDS ?? 1), shard = Number(process.env.TEST_SHARD_INDEX ?? 0);
+      if (shards > 1) writeFileSync(process.env.TEST_SHARD_STATUS_FILE, "");
+      const port = process.env.PORT ? Number(process.env.PORT) + shard : 0;
+      const server = await serve(join(work, app, "dist"), port, { preview: true });
       process.env.NOCLIP_WEB_URL = server.url;
       process.env.APP_DIR = `${app}/dist`;
       process.env.NOCLIP_SUITE = mode;
-      try { await run("node_modules/@playwright/test/cli.js", ["test"]); }
+      try { await run("node_modules/@playwright/test/cli.js", ["test", ...(shards > 1 ? [`--shard=${shard + 1}/${shards}`] : [])]); }
       finally { await server.close(); }
       break;
     }

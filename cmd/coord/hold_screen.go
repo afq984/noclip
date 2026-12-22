@@ -47,6 +47,8 @@ type claudeHoldScreen struct {
 	lastClear    time.Time
 	missingSince time.Time
 	answered     bool
+	decided      bool
+	hidden       bool // Claude shows a subagent's dialog only after its hooks end.
 }
 
 func (s *server) claudeHoldScreen(hook context.Context, who agentwire.Attribution, open agentwire.AskOpen) *claudeHoldScreen {
@@ -126,7 +128,8 @@ func (w *claudeHoldScreen) observe(ctx context.Context) holdScreenState {
 	if w.answered {
 		return holdScreenAnswered
 	}
-	if started.Before(w.sampled) {
+	// A used decision also clears the dialog.
+	if w.decided || started.Before(w.sampled) {
 		return holdScreenUnknown
 	}
 	w.sampled = started
@@ -136,8 +139,11 @@ func (w *claudeHoldScreen) observe(ctx context.Context) holdScreenState {
 		w.matchedSize = [2]int{}
 	}
 	if matches {
+		w.hidden = false
 		w.matchedSize = sample.size
 		w.missingSince = time.Time{}
+	}
+	if matches || w.hidden { // Nobody can have answered a hidden dialog.
 		return holdScreenVisible
 	}
 	if dialog != nil || !sample.clear || w.matchedSize == [2]int{} {
@@ -155,26 +161,30 @@ func (w *claudeHoldScreen) observe(ctx context.Context) holdScreenState {
 	return holdScreenAnswered
 }
 
-func (w *claudeHoldScreen) checkDecision(ctx context.Context) error {
+// checkDecision reports whether the dialog was still open. It looks again after
+// an inconclusive read, and lets the decision through when time runs out.
+func (w *claudeHoldScreen) checkDecision(ctx context.Context) (bool, error) {
 	// Leave at least 700 ms of the hub's frame budget for transport and
 	// writing to the hook. Watcher reads run without holding the state lock.
 	ctx, cancel := context.WithTimeout(ctx, holdScreenDecisionLimit)
 	defer cancel()
 	ticker := time.NewTicker(holdScreenDebounce / 4)
 	defer ticker.Stop()
+	state := holdScreenUnknown
 	for ctx.Err() == nil {
-		switch w.observe(ctx) {
-		case holdScreenAnswered:
-			return agentsock.ErrApprovalAnswered
-		case holdScreenDismissing:
-			// Only a positively clear sample can justify waiting to debounce.
-		default:
-			return nil
+		if state = w.observe(ctx); state == holdScreenVisible || state == holdScreenAnswered {
+			break
 		}
 		select {
 		case <-ctx.Done():
 		case <-ticker.C:
 		}
 	}
-	return nil
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.answered {
+		return false, agentsock.ErrApprovalAnswered
+	}
+	w.decided = true
+	return state == holdScreenVisible, nil
 }

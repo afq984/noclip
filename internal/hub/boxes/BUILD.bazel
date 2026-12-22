@@ -4,6 +4,7 @@ go_library(
     name = "boxes",
     srcs = [
         "admission.go",
+        "agents.go",
         "changed.go",
         "claude.go",
         "controls.go",
@@ -23,6 +24,7 @@ go_library(
         "release.go",
         "rotation.go",
         "router.go",
+        "sends.go",
         "starts.go",
         "supervisor.go",
         "writer.go",
@@ -45,6 +47,7 @@ go_test(
     srcs = [
         "admission_crash_test.go",
         "admission_test.go",
+        "agents_test.go",
         "bad_output_test.go",
         "changed_test.go",
         "claude_test.go",
@@ -73,6 +76,7 @@ go_test(
         "resume_test.go",
         "rotation_test.go",
         "router_test.go",
+        "sends_test.go",
         "starts_test.go",
         "startup_test.go",
         "stopped_input_test.go",

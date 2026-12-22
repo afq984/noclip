@@ -18,6 +18,7 @@ type AskRequest struct {
 	TurnID         string          `json:"turn_id,omitempty"`
 	Cwd            string          `json:"cwd,omitempty"`
 	PermissionMode string          `json:"permission_mode,omitempty"`
+	AgentID        string          `json:"agent_id,omitempty"` // the subagent that asks
 	ToolName       string          `json:"tool_name"`
 	Raw            json.RawMessage `json:"tool_input"`
 	InputSHA       string          `json:"inputSha"`
@@ -152,9 +153,18 @@ func QuestionAnswers(questions []Question, answers []Answer) (map[string]string,
 	return values, len(values) == len(questions)
 }
 
+// AskAck says that the hook wrote the decision. Shown means that the coordinator
+// saw the dialog still open just before.
+type AskAck struct {
+	Shown bool `json:"shown,omitempty"`
+}
+
 type AskResult struct {
 	SessionID string            `json:"session_id"`
 	CallID    string            `json:"callId,omitempty"`
 	Answers   map[string]string `json:"answers,omitempty"`
 	Terminal  bool              `json:"terminal,omitempty"`
+	// Source is whose decision Claude used: "hook", or another word for the terminal.
+	// It is empty when the transcript doesn't say.
+	Source string `json:"source,omitempty"`
 }

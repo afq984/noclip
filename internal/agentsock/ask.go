@@ -22,7 +22,7 @@ var ErrApprovalAnswered = errors.New("approval answered at the terminal")
 type AskObservation struct {
 	CallID        string
 	Watch         func(context.Context) *agentwire.AskResult
-	CheckDecision func(context.Context) error
+	CheckDecision func(context.Context) (shown bool, err error)
 }
 
 type FindAskCall func(context.Context, agentwire.Attribution, agentwire.AskRequest, agentwire.AskOpen) AskObservation

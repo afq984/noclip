@@ -65,7 +65,7 @@ func testUnit(t *testing.T) *unitTest {
 			return u.active, nil
 		case "start", "stop":
 			row, err := u.load(ctx, id)
-			if err != nil {
+			if err != nil && !u.unsaved {
 				return "", err
 			}
 			if op == "start" {
@@ -571,9 +571,14 @@ func TestUnitUncertain(t *testing.T) {
 					u.state("stray", nil)
 				}
 				refused(t, "start", u.set(ctx, true))
-				refused(t, "stop", u.set(ctx, false))
-				if u.starts+u.stops != 0 || u.installs != 1 {
-					t.Fatal("side effects on unknown unit")
+				u.unsaved = true    // the box is stopped: a Stop has nothing to save
+				if fault == "bus" { // it tries all the same, and can't prove it
+					refused(t, "stop", u.set(ctx, false))
+				} else { // a Stop ends a unit the hub didn't start
+					check(t, u.set(ctx, false))
+				}
+				if u.starts != 0 || u.stops != 1 || u.installs != 1 {
+					t.Fatal("side effects on unknown unit", u.starts, u.stops, u.installs)
 				}
 				u.state("", nil)
 			case "stop refused", "stop lost reply":

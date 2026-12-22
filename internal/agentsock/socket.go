@@ -51,7 +51,8 @@ type peerConn struct {
 	mu            sync.Mutex
 	pending       uint64
 	onHold        func()
-	checkDecision func(context.Context) error
+	checkDecision func(context.Context) (bool, error)
+	shown         bool
 	term          string
 }
 
@@ -412,6 +413,10 @@ func (s *Server) peer(parent context.Context, conn *peerConn, id uint64, pid, fd
 				exact = agentwire.AskOpen{Event: exact.Event, SessionID: exact.SessionID, InputSHA: exact.InputSHA, Clipped: true}
 				event.Params, _ = json.Marshal(exact)
 			}
+		case "ask.ack":
+			conn.mu.Lock()
+			event.Params, _ = json.Marshal(agentwire.AskAck{Shown: conn.shown})
+			conn.mu.Unlock()
 		case "hook":
 			var p agentwire.Hook
 			if json.Unmarshal(req.Params, &p) != nil {
@@ -474,7 +479,8 @@ func (s *Server) Reply(ctx context.Context, relay agentwire.Relay) error {
 		return errors.New("stale agent socket reply")
 	}
 	if relay.Push == "decide" && conn.checkDecision != nil {
-		if err := conn.checkDecision(ctx); err != nil {
+		var err error
+		if conn.shown, err = conn.checkDecision(ctx); err != nil {
 			return err
 		}
 	}

@@ -244,7 +244,11 @@ test("each way a start, stop or creation can be refused names its reason", async
   assert.deepEqual(await why("setup"), ["setup", "stopped", undefined, undefined]);
   assert.deepEqual(await why("check_failed"), ["check_failed", "stopped", undefined, "check_failed"]);
   assert.deepEqual(await why("cancelled"), ["cancelled", "stopped", undefined, undefined]);
-  assert.deepEqual(await why("check_failed", stop), ["check_failed", "stopped", undefined, "check_failed"]);
+  // A Stop goes on after a failed look, and says ok only if it can prove that no unit is left.
+  hub.boxes.failNext("check_failed");
+  assert.equal(await result(stop), "ok");
+  assert.equal(box("b-scenario").reason, undefined);
+  assert.deepEqual(await why("stop_unconfirmed", stop), ["check_failed", "stopped", undefined, "check_failed"]);
   assert.deepEqual(await why("incompatible"), ["incompatible", "starting", undefined, "incompatible"]);
   assert.equal(boxStatus(box("b-scenario")).status, "restart");
   assert.equal(await result(stop), "ok");
@@ -258,9 +262,10 @@ test("each way a start, stop or creation can be refused names its reason", async
   assert.equal(boxStatus(box("b-scenario")).status, "running");
   assert.deepEqual(await why("incompatible"), ["incompatible", "running", "restart", "settings_changed"]);
   assert.equal(await result(stop), "ok");
-  // Even Stop leaves alone a process noclip didn't start.
-  assert.deepEqual(await why("unit_active", stop), ["unit_active", "stopped", undefined, "unit_active"]);
-  assert.equal(await result(start), "box_failed");
+  // A Start leaves alone a process noclip didn't start. A Stop ends it.
+  assert.deepEqual(await why("unit_active", start), ["unit_active", "stopped", undefined, "unit_active"]);
+  assert.equal(await result(stop), "ok");
+  assert.equal(box("b-scenario").reason, undefined);
 
   const create = { t: "box.create", key: "k1", label: "api", harnesses: ["codex"] } as const;
   hub.boxes.failNext("setup");

@@ -49,6 +49,7 @@
         { "re": "3", "code": "bad_request" }
       ]
     },
+    {"name": "a box agent's address reaches no terminal handler", "welcome": {"sendVersion": 0}, "send": [{"t": "approvals.set", "id": "1", "m": "box:b-1", "term": "a-1", "hold": true}, {"t": "agent.manage", "id": "2", "m": "box:b-1", "term": "a-1", "managed": true}, {"t": "agent.manage", "id": "3", "m": "local", "term": "claude", "managed": true, "by": {"m": "box:b-1", "term": "a-1"}}, {"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "1", "code": "not_supported"}, {"re": "2", "code": "not_supported"}, {"re": "3", "code": "not_supported"}, {"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
     {
       "name": "a terminal send is accepted, and refused once it names a box or an agent",
       "welcome": { "sendVersion": 0 },
@@ -200,7 +201,7 @@
       "upserts": ["b-1 starting", "b-1 running", "b-1 stopping", "b-1 stopped"]
     },
     {
-      "name": "a start or stop of a box that can't have one is refused at once",
+      "name": "a box that can't have a start or stop is refused at once, but a closed one can be stopped",
       "recorded": [
         { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating" },
         { "box": "b-2", "label": "damaged", "harnesses": [], "phase": "stopped", "reason": "closed" }
@@ -216,7 +217,8 @@
         { "t": "box.start", "id": "3", "box": "b-1" },
         { "t": "box.stop", "id": "4", "box": "b-1" },
         { "t": "box.start", "id": "5", "box": "b-2" },
-        { "t": "box.stop", "id": "6", "box": "b-2" }
+        { "t": "box.stop", "id": "6", "box": "b-2" },
+        { "t": "box.stop", "id": "7", "box": "b-2" }
       ],
       "replies": [
         { "re": "1", "code": "not_found" },
@@ -224,7 +226,8 @@
         { "re": "3", "code": "box_unavailable", "reason": "incomplete" },
         { "re": "4", "code": "box_unavailable", "reason": "incomplete" },
         { "re": "5", "code": "box_unavailable", "reason": "failed" },
-        { "re": "6", "code": "box_unavailable", "reason": "failed" }
+        { "re": "6", "t": "ok" },
+        { "re": "7", "t": "ok" }
       ]
     },
     {
@@ -297,7 +300,7 @@
       "upserts": ["b-6 stopping", "b-6 stopping stop_unconfirmed", "b-6 stopped", "b-6 starting", "b-6 running"]
     },
     {
-      "name": "what a look at the unit finds is the box's reason until a stop finds nothing",
+      "name": "a failed look is the box's reason until a Stop, which goes on without one",
       "recorded": [
         { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
       ],
@@ -316,13 +319,13 @@
       "replies": [
         { "re": "1", "code": "box_failed", "box": "b-1", "reason": "check_failed" },
         { "re": "2", "t": "ok" },
-        { "re": "3", "code": "box_failed", "box": "b-1", "reason": "check_failed" },
+        { "re": "3", "t": "ok" },
         { "re": "4", "t": "ok" }
       ],
-      "upserts": ["b-1 stopped check_failed", "b-1 stopped", "b-1 stopped check_failed", "b-1 starting", "b-1 running"]
+      "upserts": ["b-1 stopped check_failed", "b-1 stopped", "b-1 starting", "b-1 running"]
     },
     {
-      "name": "a unit that isn't the hub's stops both",
+      "name": "a unit that isn't the hub's blocks a start, and a stop ends it",
       "recorded": [
         { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
       ],
@@ -339,9 +342,9 @@
       "replies": [
         { "re": "1", "code": "box_failed", "box": "b-1", "reason": "unit_active" },
         { "re": "2", "code": "box_failed", "box": "b-1", "reason": "unit_active" },
-        { "re": "3", "code": "box_failed", "box": "b-1", "reason": "unit_active" }
+        { "re": "3", "t": "ok" }
       ],
-      "upserts": ["b-1 stopped unit_active"]
+      "upserts": ["b-1 stopped unit_active", "b-1 stopped"]
     },
     {
       "name": "a running box that reaches a protected path is refused and keeps running",

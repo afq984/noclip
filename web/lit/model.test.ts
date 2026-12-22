@@ -440,6 +440,73 @@ test("boxUpsert adds a box last and replaces one in its place", async (t) => {
   );
 });
 
+// The mock's own lists, and the delta it sends when something changes. The hub
+// puts only the changed machine in one.
+type MockLists = {
+  agents: Fixtures["agents"]["agents"];
+  agentDelta(changes: {
+    upsert: Fixtures["agents"]["agents"];
+    machines?: Fixtures["agents"]["machines"];
+  }): void;
+};
+async function machineList(t: { after: (fn: () => void) => void }) {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  const lists = hub as unknown as MockLists;
+  const ids = () => model.machines.map((machine) => machine.m);
+  assert.ok(ids().length > 2);
+  return { own, hub, model, lists, ids };
+}
+
+test("a delta with one machine keeps the others, in their order", async (t) => {
+  const { own, model, lists, ids } = await machineList(t);
+  const before = ids();
+  const changed = { ...own.agents.machines[1]!, state: "down" as const };
+  lists.agentDelta({ upsert: [], machines: [changed] });
+  await settle();
+  assert.deepEqual(ids(), before);
+  assert.deepEqual(model.machines[1], changed);
+});
+
+test("a snapshot drops a machine it no longer names", async (t) => {
+  const { own, hub, ids } = await machineList(t);
+  const gone = own.agents.machines.pop()!.m;
+  hub.restart();
+  hub.online(true);
+  await settle();
+  assert.deepEqual(
+    ids(),
+    own.agents.machines.map((machine) => machine.m),
+  );
+  assert.ok(!ids().includes(gone));
+});
+
+test("a restarted hub's machines, one delta each, all reach the list", async (t) => {
+  const { own, hub, model, lists, ids } = await machineList(t);
+  // The app is back before the hub has registered any machine.
+  const machines = own.agents.machines.splice(0);
+  const agents = lists.agents;
+  lists.agents = [];
+  hub.restart();
+  hub.online(true);
+  await settle();
+  assert.deepEqual([ids(), model.agents], [[], []]);
+  for (const machine of machines) {
+    const own = agents.filter((a) => a.m === machine.m);
+    lists.agents.push(...own);
+    lists.agentDelta({ upsert: own, machines: [machine] });
+  }
+  await settle();
+  // In the order of a snapshot from the real hub, which lists them by ID.
+  assert.deepEqual(ids(), machines.map((machine) => machine.m).sort());
+  assert.equal(model.agents.length, agents.length);
+});
+
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
   hub.pageBytes = 600;

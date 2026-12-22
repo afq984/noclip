@@ -403,6 +403,10 @@ Agent = {"m":"devbox","term":"t7","kind":"claude","name":"api-refactor","label":
 
 **Machines and deltas.**
 - **Machine `state`:** `up | connecting | down | incompatible`.
+- **`machines`:** a snapshot lists the machines the hub has registered by then, possibly none, ordered
+  by `m` and over all its pages (§2.9), and replaces the app's list. `agents.delta` has only the
+  machines that changed, each whole: the app replaces or adds by `m` and keeps the others. A delta
+  never removes one.
 - **`remove`:** the pane is gone ("Ended", ux §4.1).
 - **Deltas** carry whole records. Status and Ask changes go at once; other changes are coalesced to
   at most one per agent per second.
@@ -940,13 +944,13 @@ boxes as recovering until the hub has caught up, and held prompts stay held. A c
 |---|---|---|---|
 | preparing | creating | `box_unavailable` | `box_unavailable` |
 | incomplete | creating · · incomplete | `box_unavailable` | `box_unavailable` |
-| pending installation | stopped · · pending_install | installs and starts, or `pending_install` again | `ok`, `unit_active` or `check_failed` |
-| stopped | stopped | starts, or fails with a reason below | `ok`, `unit_active` or `check_failed` |
+| pending installation | stopped · · pending_install | installs and starts, or `pending_install` again | `ok` or `check_failed`; stops a unit that runs under it, else `unit_active` |
+| stopped | stopped | starts, or fails with a reason below | `ok` or `check_failed`; stops a unit that runs under it, else `unit_active` |
 | failed | stopped · · start_failed or exited | as stopped | as stopped |
-| failed | stopped · · unit_active | `unit_active` while that process runs | the same |
+| failed | stopped · · unit_active | `unit_active` while that process runs | stops it: `ok`, else `unit_active` |
 | starting | starting (start_unconfirmed, check_failed, settings_changed) | waits for that start, or checks it again | cancels it, stops |
-| running | running (check_failed, settings_changed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
-| recovering | running · recovering (stalled, check_failed, settings_changed) | as running | stops |
+| running | running (check_failed, settings_changed, stop_unconfirmed) | checks the box again: `ok`, `check_failed`, `settings_changed` or `incompatible` | stops |
+| recovering | running · recovering (stalled, check_failed, settings_changed, stop_unconfirmed) | as running | stops |
 | restart | running · restart, or starting · · incompatible | `incompatible` | stops |
 | stopping | stopping (stop_unconfirmed) | finishes the stop, then starts; `stop_unconfirmed` while the old run is there | tries again |
 | deleting | deleting | `box_unavailable` | `box_unavailable` |
@@ -977,12 +981,12 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `exited` | The box is confirmed gone without a Stop. | Start again. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
 | `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
-| `unit_active` | An unexpected box process is running; noclip can't tell its origin and leaves it alone. | On the hub's host, `systemctl --user stop noclip-box@<box>.service`. |
+| `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
 | `settings_changed` | The box, still up, mounts a path the hub now protects. | Stop, then Start. |
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
 | `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
 | `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
-| `closed` | The hub won't serve this box, as when it can't read the box's record; every request for it is refused. Other boxes aren't affected. | See the hub's log, which says why and how to stop it. |
+| `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
@@ -1016,7 +1020,9 @@ show as unknown, and output the hub hasn't read may be lost.
   again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
   process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
   and leaves the session running.
-- **agent.start.** The hub picks the agent's ID. The user chooses harness, folder, mode and model
+- **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
+  gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
+  order of a box's agents, new ones last. The user chooses harness, folder, mode and model
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists `modes` and `models`, the
   default first, and the app offers those, sends one as `mode` or `model` or leaves it out for the default, and never
   reads a choice off an earlier run. Resume keeps both. In the first trial only modes that don't ask are listed (council
@@ -1198,9 +1204,9 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
-| `since`, `asOf` | The hub's clock, when it committed the fact. |
+| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |
-| `stale` | True while the hub can't watch the box (recovering or out of reach); `asOf` is its last contact. |
+| `stale` | True while the hub can't watch the box (`router` set, stopping or closed); `asOf` is its last contact. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
 | Who sent a prompt | The saved request's device, never an echo. |
 

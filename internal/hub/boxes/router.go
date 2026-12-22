@@ -370,6 +370,15 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 	}()
 	for ctx.Err() == nil {
 		b, err = r.load(ctx, id)
+		// A closed box's records can't be trusted: only its unit is stopped, and it is never retired.
+		if v, _ := r.view(ctx, id, nil); !on && v.Reason == "closed" {
+			if err = m.stopUnit(ctx, s, id); err != nil {
+				why = "stop_unconfirmed"
+				return err
+			}
+			now = &found{} // and it stays closed
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -389,11 +398,19 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				why = "check_failed"
 			}
 			if unit, err = s.Unit(ctx, id, "show"); err != nil {
-				return err
+				if on || m.stopUnit(ctx, s, id) != nil { // a Stop doesn't need the look
+					return err
+				}
+				unit = ""
 			}
-			if unit != "" && b.Launch == 0 {
+			if unit != "" && b.Launch == 0 { // not one the hub knows of
 				why = "unit_active"
-				return errNotStopped
+				if on {
+					return errNotStopped
+				}
+				if err = m.stopUnit(ctx, s, id); err != nil {
+					return err
+				}
 			}
 			if unit != "" && b.Phase == "stopping" {
 				return errNotStopped
@@ -507,16 +524,24 @@ func (m *Manager) finishUnit(ctx context.Context, r records, b box, s Setup, sto
 	if stop { // else the box has already exited
 		m.changed(b.ID, &found{})
 	}
-	m.drop(b.ID)
-	if stop {
-		s.Unit(ctx, b.ID, "stop")
-		if unit, err := s.Unit(ctx, b.ID, "show"); err != nil {
-			return errors.Join(errNotStopped, err)
-		} else if unit != "" {
-			return errNotStopped
-		}
+	if !stop {
+		m.drop(b.ID)
+	} else if err := m.stopUnit(ctx, s, b.ID); err != nil {
+		return err
 	}
 	return r.ended(ctx, b, "unit exited", false)
+}
+
+// stopUnit closes the box's router, stops its unit and proves it gone.
+func (m *Manager) stopUnit(ctx context.Context, s Setup, id string) error {
+	m.drop(id)
+	s.Unit(ctx, id, "stop")
+	if unit, err := s.Unit(ctx, id, "show"); err != nil {
+		return errors.Join(errNotStopped, err)
+	} else if unit != "" {
+		return errNotStopped
+	}
+	return nil
 }
 
 func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want launch.Settings, unit string) (exited bool, err error) {
