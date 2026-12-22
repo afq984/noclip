@@ -7,11 +7,17 @@ import type {
   Diff,
   Frame,
   HistoryRow,
+  HubMessage,
   Machine,
   Page,
   Rules,
 } from "../shared/protocol.ts";
 import type { Pending, InputNotice } from "./model.ts";
+
+/** What a hub that runs boxes says of them in its welcome. */
+export type BoxSupport = NonNullable<
+  Extract<HubMessage, { t: "welcome" }>["boxes"]
+>;
 
 /** Observable values only: no DOM, timers, transport or persistence. */
 export class HubState {
@@ -49,6 +55,14 @@ export class HubState {
   }
   set machines(value: Machine[]) {
     this._machines.set(value);
+  }
+  /** From the last welcome; absent when the hub can't run boxes. */
+  private _boxSupport = new Signal.State<BoxSupport | undefined>(undefined);
+  get boxSupport() {
+    return this._boxSupport.get();
+  }
+  set boxSupport(value: BoxSupport | undefined) {
+    this._boxSupport.set(value);
   }
   private _boxes = new Signal.State<Box[]>([]);
   get boxes() {

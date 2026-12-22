@@ -735,7 +735,7 @@ export type ClientMessage =
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   /** After the first trial. */
   | { t: "box.delete"; id: string; box: string }
-  | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
+  | { t: "auth"; proto: 3; device: string; sig: string; shell: string }
   | {
       t: "resume";
       id: string;
@@ -835,7 +835,8 @@ export type BoxSend = {
 export type HubMessage =
   | AskDetail
   | ChatReply
-  | { t: "hello"; proto: 2; hubId: string; nonce: string; now: number }
+  /** 2 while the hub still takes older apps beside 3 (api.md §2.9, the interim). */
+  | { t: "hello"; proto: 2 | 3; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
       device: { id: string; name: string };

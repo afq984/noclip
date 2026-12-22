@@ -36,6 +36,7 @@ import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxNote, boxOf } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
+import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 
 @customElement("hub-app")
@@ -386,12 +387,17 @@ export class HubApp extends SignalWatcher(LitElement) {
                   <b>Outcome unknown.</b> No result reported. Nothing was
                   re-sent.
                 </p>
-                <button
-                  class="btn btn-primary"
-                  @click=${() => m.resumeAgent(a)}
-                >
-                  Resume
-                </button>
+                ${
+                  // Not sent for a box's agent yet (api.md §2.9, agent.resume).
+                  isBoxTarget(a.m)
+                    ? nothing
+                    : html`<button
+                        class="btn btn-primary"
+                        @click=${() => m.resumeAgent(a)}
+                      >
+                        Resume
+                      </button>`
+                }
               </div>`
             : nothing
         }

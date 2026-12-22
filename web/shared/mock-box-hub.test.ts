@@ -29,7 +29,7 @@ async function setup(scenario?: keyof typeof boxScenarios | "old-hub" | "off") {
   transport.subscribe((m) => messages.push(m));
   let n = 0;
   const connect = async () => {
-    transport.send({ t: "auth", proto: 2, device: "dev_phone", sig: "mock", shell: "test" });
+    transport.send({ t: "auth", proto: 3, device: "dev_phone", sig: "mock", shell: "test" });
     transport.send({ t: "resume", id: `r${++n}` });
     await flush();
   };
@@ -481,13 +481,11 @@ test("a restart drops what was in flight and leaves no creation preparing", asyn
   transport.send({ ...prompt(agent("a-scenario"), "prompt-01"), id: "p1" } as ClientMessage);
   hub.setStatus(agent("a-scenario").m, "a-scenario", "working");
   messages.length = 0;
-  hub.proto = 3;
   hub.restart();
   transport.setOnline(true);
   await flush();
   assert.deepEqual(messages.map((m) => m.t === "hello" ? m.proto : m.t), [3]);
   // The request held before the restart stays gone, though the client is back and the box takes work.
-  hub.proto = 2;
   await connect();
   hub.boxes.recover();
   hub.holdSendRequests(false);
@@ -508,7 +506,7 @@ test("a restarted hub keeps what it saved and nothing of the old epoch", async (
   assert.equal(transport.online, false);
   messages.length = 0;
   transport.setOnline(true);
-  transport.send({ t: "auth", proto: 2, device: "dev_phone", sig: "mock", shell: "test" });
+  transport.send({ t: "auth", proto: 3, device: "dev_phone", sig: "mock", shell: "test" });
   transport.send({ t: "resume", id: "again", agents: { epoch: snapshot.epoch, v: snapshot.v },
     boxSends: { since: version - 1 } });
   await flush();
@@ -549,7 +547,7 @@ test("a reply lost after the hub committed is answered again, not done again", a
   // Paired again, the same key is another device's: the app must not send it.
   const paired = hub.transport("dev_new");
   paired.connect();
-  paired.send({ t: "auth", proto: 2, device: "dev_new", sig: "mock", shell: "test" });
+  paired.send({ t: "auth", proto: 3, device: "dev_new", sig: "mock", shell: "test" });
   paired.send({ ...create, id: "n1" } as ClientMessage);
   await flush();
   assert.equal(hub.boxes.boxes.length, 3);
@@ -557,11 +555,10 @@ test("a reply lost after the hub committed is answered again, not done again", a
 
 test("a shell of the old protocol is closed with 4426 before anything else", async () => {
   const { hub } = await setup();
-  hub.proto = 3;
   const old = hub.transport("dev_old"), seen: HubMessage["t"][] = [];
   old.subscribe((m) => seen.push(m.t));
   old.connect();
-  old.send({ t: "auth", proto: 2, device: "dev_old", sig: "mock", shell: "test" });
+  old.send({ t: "auth", proto: 2 as 3, device: "dev_old", sig: "mock", shell: "test" });
   await flush();
   assert.deepEqual([old.closed, old.online, seen.includes("welcome")], [4426, false, false]);
 });
@@ -620,7 +617,7 @@ test("a turn's handle is the hub's own, so an old Interrupt can't hit a later tu
   // The same rid from another device opens another turn under another handle.
   const laptop = hub.transport("dev_laptop");
   laptop.connect();
-  laptop.send({ t: "auth", proto: 2, device: "dev_laptop", sig: "mock", shell: "test" });
+  laptop.send({ t: "auth", proto: 3, device: "dev_laptop", sig: "mock", shell: "test" });
   laptop.send({ ...prompt(agent(id), "same-rid"), id: "l1" } as ClientMessage);
   await flush();
   assert.ok(agent(id).turn);

@@ -1,3 +1,4 @@
+import { isBoxTarget } from "../shared/box-address.ts";
 import type { Agent, Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
@@ -24,6 +25,9 @@ export function boxNote(box: Box) {
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
+  // The app sends no box message yet, and the hub refuses a terminal send that names a box
+  // (api.md §2.9).
+  if (isBoxTarget(a.m)) return "Can't send to agents in boxes yet";
   if (!box) return "Can't send: this agent's box is gone";
   const note = boxNote(box);
   if (note) return `Can't send yet: box ${box.label} · ${note}`;

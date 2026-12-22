@@ -886,3 +886,36 @@ test("Reset survives unavailable and blocked storage", async ({ page }) => {
   await expect(page).toHaveURL(/\/\?mock=1&scenario=boxes$/);
   await expect(page.getByTestId("box-group")).toHaveCount(5);
 });
+
+// A hub's box agents have the address `box:<box>`, which takes no terminal message (api.md §2.9).
+test("an agent at a box's address offers no terminal Send, Stop or Resume", async ({
+  page,
+}) => {
+  const open = async (scenario: string) => {
+    await page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.getByTestId("composer-input").fill("Go on");
+  };
+  const send = page.getByTestId("composer-send");
+  const refused = async () => {
+    await expect(send).toBeDisabled();
+    await expect(page.locator("#composer-hint")).toHaveText(
+      "Can't send to agents in boxes yet",
+    );
+    await page.getByTestId("composer-input").press("Control+Enter");
+    expect(
+      await page.evaluate(() => window.__mockHub!.inspect().sends),
+    ).toEqual([]);
+  };
+
+  // While a Resume is under way the outcome is still unknown, and the card shows.
+  await open("box-agent-resuming");
+  await expect(page.getByTestId("outcome-unknown")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
+  await refused();
+
+  await open("box-agent-working");
+  await expect(page.locator(".working-row")).toBeVisible();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await refused();
+});

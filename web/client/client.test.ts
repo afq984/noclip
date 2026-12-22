@@ -195,7 +195,7 @@ test("stale auth resolves while the replacement socket is still open", async t =
   const s = setup();
   const resolvers: (() => void)[] = [];
   const session = new Session(s.transport, h => new Promise(resolve => resolvers.push(() => resolve({
-    t: "auth", proto: 2, device: "d", sig: `sig-for-${h.nonce}`, shell: "test",
+    t: "auth", proto: 3, device: "d", sig: `sig-for-${h.nonce}`, shell: "test",
   }))));
   t.after(() => session.close()); session.connect();
   s.sockets[0]!.message({ ...hello, nonce: "A" });

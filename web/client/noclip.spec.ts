@@ -143,13 +143,20 @@ test("real hub upsert-only delta updates the agent list without page errors", as
 }) => {
   const errors: Error[] = [];
   const deltas: unknown[] = [];
+  const welcomes: unknown[] = [];
+  const auths: unknown[] = [];
   page.on("pageerror", (error) => errors.push(error));
-  page.on("websocket", (ws) =>
+  page.on("websocket", (ws) => {
     ws.on("framereceived", (frame) => {
       const message = JSON.parse(String(frame.payload));
       if (message.t === "agents.delta") deltas.push(message);
-    }),
-  );
+      if (message.t === "welcome") welcomes.push(message);
+    });
+    ws.on("framesent", (frame) => {
+      const message = JSON.parse(String(frame.payload));
+      if (message.t === "auth") auths.push(message);
+    });
+  });
   try {
     const [script] = await Promise.all([
       page.waitForResponse(response => response.request().resourceType() === "script"),
@@ -163,6 +170,11 @@ test("real hub upsert-only delta updates the agent list without page errors", as
       .getByTestId("agent-row")
       .filter({ hasText: "Regression agent" });
     await expect(row).toContainText("Idle");
+    // This hub listens on TCP, so it runs no boxes and says why (api.md §2.9).
+    expect(auths.at(-1)).toMatchObject({ proto: 3 });
+    expect(welcomes.at(-1)).toMatchObject({
+      boxes: { sendVersion: 0, off: expect.stringContaining("unix: socket") },
+    });
     // Existing installs must reopen the databases used by the previous shell.
     expect(await page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name).sort())).toEqual([
       "hub-client",

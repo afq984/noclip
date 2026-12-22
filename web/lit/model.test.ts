@@ -459,6 +459,41 @@ test("a list the hub cuts into pages reaches the model as one", async (t) => {
   assert.equal(model.agents.length, fixtures.agents.agents.length);
 });
 
+test("what the welcome says of boxes is there on the next load, with no connection", async (t) => {
+  const storage = new Map<string, unknown>();
+  async function start(hub: MockHub, online: boolean) {
+    const model = new HubStore();
+    model.route = "/";
+    model.storage.set = async (key, data) => {
+      storage.set(key, structuredClone(data));
+    };
+    model.storage.get = async <T>(key: string) => storage.get(key) as T;
+    const transport = hub.transport();
+    if (!online) transport.connect = () => {};
+    t.after(() => model.dispose());
+    await model.start(new Session(transport, mockAuth, model.resume));
+    await settle();
+    return model;
+  }
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("off");
+  const connected = await start(hub, true);
+  const told = connected.boxSupport;
+  assert.ok(told?.off && told.harnesses.length);
+  const reloaded = await start(new MockHub(fixtures), false);
+  assert.equal(reloaded.online, false);
+  assert.deepEqual(reloaded.boxSupport, told);
+
+  // A hub that can't run boxes says nothing of them, and the last answer goes.
+  const without = new MockHub(fixtures);
+  without.boxes.load("old-hub");
+  assert.equal((await start(without, true)).boxSupport, undefined);
+  assert.equal(
+    (await start(new MockHub(fixtures), false)).boxSupport,
+    undefined,
+  );
+});
+
 test("offline sends retain their rid and original aim across reconnect", async (t) => {
   const { model, hub } = await setup(t);
   hub.online(false);

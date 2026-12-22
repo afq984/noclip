@@ -24,7 +24,6 @@ const { harnesses, examples } = read("./testdata/box-examples.json") as { harnes
 for (const e of examples)
   test(`box example: ${e.name}`, async () => {
     const hub = new MockHub(fixtures);
-    hub.proto = 3;
     hub.boxes.harnesses = e.unsupported ? undefined : harnesses;
     if (e.off) hub.boxes.off = e.off;
     hub.boxes.boxes.splice(0, Infinity, ...(e.recorded ?? []).map(({ pendingInstall, ...box }) =>
@@ -33,7 +32,7 @@ for (const e of examples)
     const transport = hub.transport("dev_phone"), got: HubMessage[] = [];
     transport.subscribe((m) => got.push(m));
     transport.connect();
-    for (const q of [{ t: "auth", proto: 3 as 2, device: "dev_phone", sig: "mock", shell: "test" },
+    for (const q of [{ t: "auth", proto: 3, device: "dev_phone", sig: "mock", shell: "test" },
       { t: "resume", id: "r" }, ...(e.send ?? [])] as ClientMessage[]) transport.send(q);
     await new Promise<void>((r) => setImmediate(r));
     const welcome = got.find((m) => m.t === "welcome")!, snapshot = got.find((m) => m.t === "agents.snapshot")!;
