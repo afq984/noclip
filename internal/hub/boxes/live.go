@@ -25,7 +25,9 @@ type AgentRun struct{ Box, Agent, Run string }
 //
 // They cover open boxes only. OnChange tells of a box that opened before its
 // first event, and nothing from before it closed comes later. What was read in
-// between isn't told, so read records and conversations again then.
+// between isn't told, so read records and conversations again then. An agent
+// whose output is faulted isn't released, so it gets no Ended when it exits:
+// Changed comes, and its record says so.
 type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
 	Ended   func(AgentRun)              // its process is gone, and all its frames were given
@@ -182,13 +184,15 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		return x.recoverClose(ctx, a.child) // the next pass finds it changed
 	case a.silent && a.input == "open" && !exited:
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			x.initialize(ctx, a.child) // it sends only one, however often it's called
-			if ctx.Err() == nil {      // else the box is opened again after a delay
+			// It sends only one, however often it's called. Faulted output refuses it for good.
+			if _, err := x.initialize(ctx, a.child); err == nil && ctx.Err() == nil { // else the next pass can wait
 				x.m.Wake(x.local.id)
 			}
 		})
 	case exited && got.Stdout.EOF && got.Stderr.EOF:
-		err := x.release(ctx, a.child, pass, false)
+		call, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		err := x.release(call, a.child, pass, false)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}

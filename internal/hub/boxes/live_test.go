@@ -77,12 +77,16 @@ func (f *fleet) agent(t *testing.T, id, name, script string) string {
 }
 
 func startAgent(ctx context.Context, r *router, name, script, dir string) error {
+	return startScript(ctx, r, name, answers+script, dir)
+}
+
+func startScript(ctx context.Context, r *router, name, script, dir string) error {
 	i := agentIntent(name, name, "")
 	i.Harness, i.Operation = "claude", "create"
 	_, err := r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		s.Session, s.Starter, s.StockVersion, s.SnapshotPolicy = claude.LineID(s.Box, "session", name), "owner", 1, "default"
 		s.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
-		return client.Command{Args: []string{"/bin/sh", "-c", answers + script, "agent", dir}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: "/"}, nil
+		return client.Command{Args: []string{"/bin/sh", "-c", script, "agent", dir}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: "/"}, nil
 	})
 	return err
 }
@@ -176,6 +180,41 @@ func TestLiveChanged(t *testing.T) {
 	// Without an Initialize there's nothing to send to a closed input, nor to wake for.
 	f.exec(t, "UPDATE box_processes SET last_input_id=0")
 	f.quiet(id, "a")
+	f.m.mu.Lock()
+	wake := f.m.wakes[id]
+	f.m.mu.Unlock()
+	for range 100 {
+		if len(wake) != 0 {
+			t.Fatal("it wakes itself for nothing")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// An agent that writes nonsense before its Initialize is saved never gets one, and
+// the loop doesn't try without a pause.
+func TestLiveFaultFirst(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	r := f.opened(t, id)
+	next := 1 // its process number
+	hold, err := r.readTurn(t.Context(), next)
+	check(t, err)
+	check(t, startScript(t.Context(), r, "a", "echo nonsense; exec cat >/dev/null", ""))
+	until(t, "the nonsense", func() bool {
+		list, err := r.client.Watch(t.Context(), 0, 0)
+		check(t, err)
+		return list.Processes[0].Number == next && list.Processes[0].Stdout.End > 0
+	})
+	hold() // now the loop may read it
+	until(t, "the fault", func() (found bool) {
+		check(t, f.db.DB.QueryRow("SELECT count(*)>0 FROM box_stream_ranges WHERE kind='fault'").Scan(&found))
+		return found
+	})
+	f.quiet(id, "a")
+	if got := f.run(t, id, "a"); got != "waiting open - kept live" {
+		t.Fatal("reads", got)
+	}
 	f.m.mu.Lock()
 	wake := f.m.wakes[id]
 	f.m.mu.Unlock()

@@ -105,7 +105,8 @@ the box record and show the user the path. Delete records only after cleanup.
 While a box is open, its supervisor runs the **live loop**. One pass visits each agent once,
 saves what it wrote, and then does what the pass showed:
 
-- An agent that ended and is read to the end is released.
+- An agent that ended and is read to the end is released. One whose output is faulted isn't,
+  while its box stays open.
 - An agent whose input stopped, or whose close is still owed, gets its input closed.
 - An agent that never had an Initialize gets one. That runs beside the loop, so an agent that
   doesn't read holds up nobody.
