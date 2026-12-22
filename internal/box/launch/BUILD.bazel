@@ -1,12 +1,16 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
-exports_files(["noclip-box@.service"])
+exports_files([
+    "noclip-box@.service",
+    "noclip-host.service",
+])
 
 go_library(
     name = "launch",
     srcs = [
         "exec.go",
         "guard.go",
+        "host.go",
         "launch.go",
         "network.go",
         "private.go",
@@ -14,7 +18,10 @@ go_library(
         "settings.go",
         "unit.go",
     ],
-    embedsrcs = ["noclip-box@.service"],
+    embedsrcs = [
+        "noclip-box@.service",
+        "noclip-host.service",
+    ],
     importpath = "github.com/afq984/noclip/internal/box/launch",
     visibility = ["//:__subpackages__"],
     deps = [

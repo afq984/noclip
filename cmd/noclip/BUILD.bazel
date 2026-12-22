@@ -30,6 +30,7 @@ go_library(
         "coordinators.go",
         "coordinators_bazel.go",
         "coordinators_plain.go",
+        "host.go",
         "listen.go",
         "main.go",
         "setup.go",
@@ -155,6 +156,7 @@ go_test(
         "boxsettings_test.go",
         "boxsupervise_test.go",
         "boxunit_test.go",
+        "host_test.go",
         "integration_test.go",
         "listen_test.go",
         "main_test.go",
@@ -165,6 +167,7 @@ go_test(
         ":noclip",
         "//cmd/noclip-box",
         "//internal/box/launch:noclip-box@.service",
+        "//internal/box/launch:noclip-host.service",
         "//testdata/collie:screens",
         "@herdr_linux_amd64//file",
     ],  # keep
@@ -173,9 +176,11 @@ go_test(
         "NOCLIP_BIN": "$(rootpath :noclip)",
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
+        "NOCLIP_HOST_UNIT": "$(rootpath //internal/box/launch:noclip-host.service)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [
+        "//internal/box/client",
         "//internal/box/creds",
         "//internal/box/launch",
         "//internal/box/wire",

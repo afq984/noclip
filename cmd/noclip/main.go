@@ -383,6 +383,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
 	}
+	// `noclip host start` replaces this process with the host box, before any
+	// of the hub's setup runs. It takes no argument, so it can start no other.
+	if len(os.Args) > 1 && os.Args[1] == "host" {
+		err := errors.New("usage: noclip host start")
+		if len(os.Args) == 3 && os.Args[2] == "start" {
+			err = launch.HostReexec(hostStage)
+		}
+		fmt.Fprintln(os.Stderr, "noclip host:", err)
+		os.Exit(1)
+	}
+	if len(os.Args) == 2 && os.Args[1] == hostStage {
+		c, err := hostConfig(os.Getenv)
+		if err == nil {
+			err = launch.Host(c)
+		}
+		fmt.Fprintln(os.Stderr, "noclip host:", err)
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{
@@ -491,8 +509,8 @@ func run() error {
 			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
 				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
 				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
-			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; resolver: %s\n",
-				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.Resolver)
+			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; noclip-host.service %s; resolver: %s\n",
+				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.HostUnit, v.Setup.Resolver)
 		} else {
 			fmt.Println(string(out))
 		}
