@@ -493,6 +493,27 @@ kbd {
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
 }
+.new-box-form {
+  display: grid;
+  gap: var(--space-3);
+}
+.new-box-form > p {
+  margin-block: 0;
+}
+.new-box-form input:not([type="checkbox"]) {
+  width: 100%;
+}
+.box-harnesses {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.new-box-form .box-sheet-act {
+  justify-self: start;
+}
+.new-box-form .box-sheet-act .spinner {
+  margin-right: var(--space-2);
+}
 .box-sheet-title {
   overflow-wrap: anywhere;
 }

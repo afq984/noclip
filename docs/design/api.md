@@ -987,8 +987,8 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the next start or stop finds what is wrong
 again. `check_failed` never replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
-keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
+**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: the logins for the chosen harnesses are copied in,
+and a box can't be deleted yet (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
 may be lost; files stay. Where no agent can have unfinished work, only that files stay.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
