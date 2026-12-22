@@ -39,6 +39,7 @@ go_library(
     embedsrcs = [
         ":box_asset",
         ":coordinator_assets",
+        ":msg_asset",
         "noclip.service",
     ],  # keep
     importpath = "github.com/afq984/noclip/cmd/noclip",
@@ -207,6 +208,13 @@ case "$$src" in
   */linux_arm64) cp "$$src" "$(location :coordinators/coord-linux-arm64)" ;;
 esac
 done""",
+)
+
+genrule(
+    name = "msg_asset",
+    srcs = ["//cmd/noclip-msg"],
+    outs = ["box/noclip-msg"],
+    cmd = "cp $(location //cmd/noclip-msg) $@",
 )
 
 genrule(

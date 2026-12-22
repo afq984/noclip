@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed box/noclip-box
 var embeddedBox []byte
+
+// embeddedMsg is noclip-msg, copied by the msg_asset rule.
+//
+//go:embed box/noclip-msg
+var embeddedMsg []byte

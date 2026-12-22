@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -585,6 +586,9 @@ func run() error {
 			return e
 		}
 		defer web.close()
+		if host.runKey, e = base64.RawURLEncoding.DecodeString(web.auth.Info().HMACKey); e != nil {
+			return e
+		}
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		web.handler.Boxes.Start = host.start(serving)

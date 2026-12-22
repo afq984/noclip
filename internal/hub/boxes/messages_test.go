@@ -1,0 +1,67 @@
+package boxes
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+func TestRunToken(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	token := RunToken(key, "j-abc")
+	if job, ok := TokenRun(key, token); !ok || job != "j-abc" {
+		t.Fatal(token, job, ok)
+	}
+	for _, bad := range []string{"", "j-abc", "j-abc.", token + "x", token[:len(token)-1], "j-abd" + token[5:],
+		strings.Replace(token, ".", "..", 1), RunToken([]byte("another key"), "j-abc")} {
+		if job, ok := TokenRun(key, bad); ok {
+			t.Errorf("%q gives %q", bad, job)
+		}
+	}
+	if _, ok := TokenRun(nil, RunToken(nil, "j-abc")); ok {
+		t.Error("a token without a key")
+	}
+}
+
+// Only the host box gets the socket, the token and the text that tells of them.
+func TestMessagingByBox(t *testing.T) {
+	key := []byte("key")
+	m := messaging{key, "/home/u/.local/share"}
+	env := m.env("host", "j-1", "/home/u/.local/state/noclip")
+	want := []string{"NOCLIP_MSG_SOCKET=/home/u/.local/state/noclip/boxes/host/msg.sock", "NOCLIP_MSG_TOKEN=" + RunToken(key, "j-1")}
+	if !slices.Equal(env, want) {
+		t.Errorf("%q", env)
+	}
+	if env := m.env("b-1", "j-1", "/s"); env != nil || msgSocket("b-1", "/s") != "/run/noclip/state/msg.sock" {
+		t.Errorf("a box got %q", env)
+	}
+	if env := (messaging{}).env("host", "j-1", "/s"); env != nil {
+		t.Errorf("no key, but %q", env)
+	}
+	if m.programs("b-1") != launch.ProgramsDir || m.programs("host") != "/home/u/.local/share/noclip/box-programs" {
+		t.Error(m.programs("b-1"), m.programs("host"))
+	}
+	for box, version := range map[string]int64{"host": 2, "b-1": 1} {
+		s := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine}
+		cmd, err := claudeCommand("/home/u", &s, m, "/state")
+		check(t, err)
+		token := msgwire.TokenEnv + "=" + RunToken(key, "j-1")
+		if slices.Contains(cmd.Env, token) != (version == 2) {
+			t.Errorf("%s: env %q", box, cmd.Env)
+		}
+		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-msg start")
+		if s.StockVersion != version || told != (version == 2) {
+			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
+		}
+		// A resume keeps its origin's version.
+		s.Operation = "resume"
+		again, err := claudeCommand("/home/u", &s, m, "/state")
+		check(t, err)
+		if s.StockVersion != version || strings.Contains(strings.Join(again.Args, " "), "noclip-msg start") != told {
+			t.Errorf("%s resumed: %q", box, again.Args)
+		}
+	}
+}

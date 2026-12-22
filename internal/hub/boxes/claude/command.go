@@ -48,6 +48,7 @@ type Start struct {
 	Model     string // empty for the CLI's default
 	StockText string // the stock start-up text, naming the original starter
 	Snapshot  Snapshot
+	Programs  string // a folder of noclip's programs for PATH, or empty
 }
 
 // ErrStart reports a start the command can't be built for.
@@ -70,7 +71,8 @@ func Command(home string, s Start) (client.Command, error) {
 	h, ok := harness.Lookup(harness.ClaudeCode)
 	if !ok || !path.IsAbs(home) || path.Clean(home) != home || !validUUID(s.Session) ||
 		!path.IsAbs(s.Folder) || path.Clean(s.Folder) != s.Folder || s.Mode != ModeNoAsk ||
-		!argument(s.Model, true) || !argument(s.StockText, false) {
+		!argument(s.Model, true) || !argument(s.StockText, false) ||
+		s.Programs != "" && (!path.IsAbs(s.Programs) || strings.ContainsAny(s.Programs, ":\x00")) {
 		return client.Command{}, ErrStart
 	}
 	var target []string
@@ -91,7 +93,11 @@ func Command(home string, s Start) (client.Command, error) {
 		args = append(args, "--model", s.Model)
 	}
 	args = append(append(args, "--append-system-prompt", s.StockText), target...)
-	env := []string{"HOME=" + home, "PATH=" + path.Join(home, ".local/bin") + ":" + boxPath,
+	search := path.Join(home, ".local/bin") + ":" + boxPath
+	if s.Programs != "" {
+		search = s.Programs + ":" + search
+	}
+	env := []string{"HOME=" + home, "PATH=" + search,
 		"LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
 	return client.Command{Args: args, Env: env, Dir: s.Folder}, nil
 }

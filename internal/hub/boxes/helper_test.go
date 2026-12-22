@@ -528,7 +528,7 @@ func (p *releasePeer) releaseAndResume(t *testing.T, cleanWhen string, unknown b
 	}
 
 	admit(p.r)
-	s, err := p.r.startClaude(ctx, resumeIntent(p.origin, "resume", secondLine), scanRegistry)
+	s, err := p.r.startClaude(ctx, resumeIntent(p.origin, "resume", secondLine), scanRegistry, messaging{})
 	check(t, err)
 	p.wantDriver(t, s, "live", firstLine, s.Process)
 	check(t, p.r.release(ctx, p.k, pass, false))

@@ -132,6 +132,7 @@ type Setup struct {
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
+	RunKey                                 []byte // the secret behind each run's message token
 }
 
 type Creation struct {

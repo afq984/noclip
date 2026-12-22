@@ -112,16 +112,18 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
 
 - **Program.** The launcher mounts the user's install at the same path in the box ([boxes.md](boxes.md), Mounts;
   `internal/box/harness`).
-- **Environment,** exactly: `HOME`; `PATH` with `$HOME/.local/bin` first, then the box's default
-  (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`, since the install is
-  read-only in a box and noclip doesn't update harnesses.
+- **Environment,** exactly: `HOME`; `PATH` with noclip's programs folder first (`noclip-msg`), then `$HOME/.local/bin`,
+  then the box's default (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`,
+  since the install is read-only in a box and noclip doesn't update harnesses. Where agents can message each other
+  ([agent-messages.md](agent-messages.md)), also `NOCLIP_MSG_SOCKET` and `NOCLIP_MSG_TOKEN`.
 - **Folder, mode and model** come from the start record's saved choices. The mode is `bypassPermissions`, the one
   that doesn't ask.
 - **By operation,** as the records side's Start intent and Resume defines them:
   - **Create** passes the generated session ID with `--session-id` and default snapshotting.
   - **Attach** passes `--resume` with `--system-prompt-snapshot off`.
   - **Resume** passes `--resume` and inherits the original starter and snapshot policy.
-- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter.
+- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. Its
+  version 2, which tells of `noclip-msg`, is for agents that have it; a Resume keeps its origin's version.
   **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,
   whatever text the resume passes (until compaction, per `--help`). So a Create session keeps the text it recorded,
   even when a later resume passes none. A session the hub didn't create shows the text only on a process started with

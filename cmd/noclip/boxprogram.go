@@ -59,6 +59,33 @@ func installBoxProgram(dataHome string, b []byte) (string, error) {
 	return name, syncDir(dir)
 }
 
+// installMsgProgram publishes b, noclip-msg, as noclip-msg in the programs
+// folder: agents run it by that name. Unlike a box program, a different one
+// replaces it, running boxes' too: it keeps no state, and it speaks to the
+// serving hub.
+func installMsgProgram(dataHome string, b []byte) error {
+	if len(b) == 0 {
+		return errors.New("noclip-msg is missing: build noclip with Bazel")
+	}
+	dir, err := openPrivate(dataHome, "noclip", "box-programs")
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	stage, err := openPrivate(dataHome, "noclip", "box-staging")
+	if err != nil {
+		return err
+	}
+	defer unix.Close(stage)
+	if checkBoxProgram(dir, "noclip-msg", sha256.Sum256(b)) == nil {
+		return syncDir(dir)
+	}
+	if err := publish(stage, dir, "noclip-msg", b, 0700, 0); err != nil {
+		return fmt.Errorf("install noclip-msg: %w", err)
+	}
+	return nil
+}
+
 // checkBoxProgram opens dir/name without following a link and accepts it only
 // if it is a regular file, the user's, on the folder's own mount (no other
 // mount covers it), with one name, mode 0700 and the digest want. A missing

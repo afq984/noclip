@@ -407,6 +407,9 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 			return err
 		}
 		defer unix.Close(fd)
+		if err := installMsgProgram(s.DataHome, embeddedMsg); err != nil {
+			return err
+		}
 		installed, err := installBoxProgram(s.DataHome, embeddedBox)
 		if err != nil {
 			return err

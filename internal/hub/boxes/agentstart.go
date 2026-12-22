@@ -108,7 +108,7 @@ func (m *Manager) StartAgent(ctx context.Context, s Setup, q AgentStart) (Starte
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
-	got, err := open.startClaude(ctx, intent, nil)
+	got, err := open.startClaude(ctx, intent, nil, messaging{s.RunKey, s.DataHome})
 	if got.Outcome == "" {
 		// A save can fail at its commit and still be there. Only what the
 		// records don't have is answered as not started.

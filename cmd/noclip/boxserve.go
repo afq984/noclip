@@ -26,6 +26,7 @@ type hubBoxes struct {
 	mu      sync.Mutex
 	manager *boxes.Manager // nil while boxes are off
 	closed  bool
+	runKey  []byte           // set before serving
 	tell    func(hub.Box)    // told of each box that changes
 	read    func(box string) // puts a box's agents in the app's list again
 }
@@ -107,6 +108,7 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 		if err != nil { // an earlier request with this key may have saved its agent
 			return boxes.StartedAgent{}, fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
+		setup.RunKey = h.runKey
 		made, err := m.StartAgent(ctx, setup, q)
 		h.read(q.Box) // a start with no process may have settled with nothing else to tell of it
 		return made, err
