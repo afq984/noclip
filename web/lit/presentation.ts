@@ -28,19 +28,22 @@ export function statusWord(a: Agent) {
         ? "Outcome unknown"
         : stateWord(a.status);
 }
+/** "as of 09:56" for a last-known state, or "" when the hub gave no time. */
+export const asOf = (a: Agent) =>
+  a.asOf === undefined ? "" : `as of ${time(a.asOf)}`;
+/** Oldest first; an agent the hub gave no time for goes after the others. */
+export const bySince = (a: Agent, b: Agent) =>
+  (a.since ?? Number.MAX_SAFE_INTEGER) - (b.since ?? Number.MAX_SAFE_INTEGER);
 export function status(a: Agent, now = Date.now()) {
   const mark = a.outcome === "unknown" ? "unknown" : a.status;
   // A box agent out of contact keeps its last-known state, dated, not timed.
+  const since = a.turnStartedAt ?? a.since;
   const age =
     a.box && a.stale
-      ? ` · as of ${time(a.asOf)}`
-      : a.status === "working"
+      ? asOf(a) && ` · ${asOf(a)}`
+      : a.status === "working" && since !== undefined
         ? html` ·
-            <hub-age
-              .since=${a.turnStartedAt ?? a.since}
-              .now=${now}
-              precise
-            ></hub-age>`
+            <hub-age .since=${since} .now=${now} precise></hub-age>`
         : nothing;
   return html`<span class=${`status ${a.status}`}
     ><span aria-hidden="true" class=${`mark mark--${mark}`}></span

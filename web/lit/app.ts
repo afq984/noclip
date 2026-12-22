@@ -19,7 +19,13 @@ import {
 import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
-import { stateWord, status, statusWord, time } from "./presentation.ts";
+import {
+  bySince,
+  stateWord,
+  status,
+  statusWord,
+  time,
+} from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -162,9 +168,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const agents = listOrder(this.hub);
     let a: Agent | undefined;
     if (e.key === "n") {
-      a = agents
-        .filter((a) => needsYou(this.hub, a))
-        .sort((a, b) => a.since - b.since)[0];
+      a = agents.filter((a) => needsYou(this.hub, a)).sort(bySince)[0];
     } else {
       const step = e.key === "ArrowUp" ? -1 : 1;
       const current = agents.indexOf(this.hub.agent!);
@@ -682,7 +686,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private emptyConversation() {
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
-      .sort((a, b) => a.since - b.since);
+      .sort(bySince);
     return html`<section class="conv-pane desktop-empty">
       <div class="empty">
         <h2>Pick an agent</h2>

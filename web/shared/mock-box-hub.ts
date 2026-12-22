@@ -26,7 +26,8 @@ export interface BoxHost {
 }
 type Request = Extract<ClientMessage,
   { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" }>;
-type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent> };
+/** `undated`: the agent carries no times. */
+type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
 const running = { phase: "running" } as const;
 const driver = (state: NonNullable<Agent["driver"]>["state"], more: Partial<NonNullable<Agent["driver"]>> = {}) =>
@@ -62,6 +63,8 @@ export const boxScenarios = {
   "agent-resume-failed": { box: running,
     agent: { ...driver("failed", { reason: "start_failed", resume: true }), outcome: "unknown" } },
   "agent-working": { box: running, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
+  // As the real hub lists a box's agent: with no `since` and no `asOf`.
+  "agent-undated": { box: running, undated: true, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
   "agent-suspended": { box: running,
     agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "start_failed" }) },
@@ -172,7 +175,12 @@ export class MockBoxes {
     const driver = scene.agent.driver;
     if (driver?.state === "live" || driver?.state === "stopping" || driver?.reason === "exit_unknown")
       this.ready.add("a-scenario");
-    this.host.add({ ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent });
+    const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent };
+    if (scene.undated) {
+      delete listed.since;
+      delete listed.asOf;
+    }
+    this.host.add(listed);
   }
   private agent(box: string, term: string, kind: string): Agent {
     const now = this.host.now();

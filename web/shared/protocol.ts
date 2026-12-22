@@ -361,7 +361,8 @@ export interface Agent extends ChatAgent {
   title?: string;
   cwd?: string;
   status: Status;
-  since: number;
+  /** `since` and `asOf` can be absent for a box's agent: the hub doesn't store them. */
+  since?: number;
   turnStartedAt?: number;
   settledAt?: number;
   completionSeq: number;
@@ -382,7 +383,7 @@ export interface Agent extends ChatAgent {
   };
   queued: number;
   stale: boolean;
-  asOf: number;
+  asOf?: number;
 }
 export interface Presence {
   m?: string;

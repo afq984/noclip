@@ -13,7 +13,7 @@ import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
 import { inputNotice } from "./input-notice.ts";
-import { time } from "./presentation.ts";
+import { asOf, time } from "./presentation.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
 import { indexAt, offsets, turns } from "./window.ts";
@@ -752,7 +752,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     >`;
   }
   private renderWorking() {
-    const m = this.model;
+    const m = this.model,
+      since = m.agent?.turnStartedAt ?? m.agent?.since;
     return m.agent?.status === "working"
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
@@ -760,14 +761,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             >Working ·
             ${
               m.agent.box && m.agent.stale
-                ? `as of ${time(m.agent.asOf)}`
-                : html`<hub-age
-                    precise
-                    .since=${m.agent.turnStartedAt ?? m.agent.since}
-                    .now=${m.now}
-                  ></hub-age>`
+                ? asOf(m.agent) && `${asOf(m.agent)} ·`
+                : since !== undefined
+                  ? html`<hub-age
+                        precise
+                        .since=${since}
+                        .now=${m.now}
+                      ></hub-age>
+                      ·`
+                  : nothing
             }
-            · ${m.agent.line2?.text ?? "Waiting for output"}</span
+            ${m.agent.line2?.text ?? "Waiting for output"}</span
           >${
             m.online && !boxHold(m, m.agent)
               ? html`<button

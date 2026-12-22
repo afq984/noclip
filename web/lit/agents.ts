@@ -6,7 +6,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { stateWord, time } from "./presentation.ts";
+import { asOf, bySince, stateWord, time } from "./presentation.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
@@ -96,6 +96,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : unknown
             ? "Outcome unknown"
             : stateWord(a.status);
+    // Nothing is counted from a time the hub didn't give.
+    const age = stale
+      ? asOf(a)
+      : a.since === undefined
+        ? ""
+        : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -117,8 +123,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       >
       <span
         class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
-        ><span class="row-word">${word} · </span
-        >${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
+        ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
       ${
         compact
@@ -145,9 +150,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
   protected render() {
     const m = this.model;
     const rows = listOrder(m);
-    const next = m.agents
-      .filter((a) => needsYou(m, a))
-      .sort((a, b) => a.since - b.since);
+    const next = m.agents.filter((a) => needsYou(m, a)).sort(bySince);
     if (Date.now() > this.listBusyUntil || !this.displayedNeeds.length)
       this.displayedNeeds = next;
     else

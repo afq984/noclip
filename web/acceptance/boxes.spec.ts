@@ -1356,3 +1356,16 @@ test("an agent at a box's address is offered no manager and takes no files", asy
   await conversation.dispatchEvent("drop", { dataTransfer });
   await expect(page.locator(".drop-box")).toHaveCount(0);
 });
+
+// The real hub stores no times for a box's agent (hub-13b2): nothing is counted from none.
+test("an agent with no times shows no duration", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-agent-undated");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const row = page.getByTestId("box-group").getByTestId("agent-row");
+  await expect(row.locator(".row-state")).toHaveText("Working");
+  await row.click();
+  await expect(page.locator(".conv-header .status")).toHaveText("Working");
+  await expect(page.locator(".working-text")).toHaveText(
+    "Working · Waiting for output",
+  );
+});
