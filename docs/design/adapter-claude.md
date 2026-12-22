@@ -382,6 +382,12 @@ agent's exit and release go through the records side's Release, and neither clea
   `source_uuid`; the existing reader (`internal/transcript/claude/parse.go`) misses it. Prompts that started together
   after streamed text are one `user` row with the last prompt's UUID and the others in `mergedSendUuids`; the reader
   takes the row but not the extra UUIDs. Review 3 measured a row with 1,799 such aliases.
+- **One read** (`claude.RangeCommand`) prints at most 32 MiB of the file from an offset. The helper opens the file once,
+  prints its device, inode and size and the bytes, then reads the bytes again for a checksum. A rename during the read
+  can't mix two files; a rewrite in place, a short body or an extra byte is an error; an append is neither. A missing
+  file is reported only when every place it could be was looked at: a folder that can't be listed or searched, or a
+  folder link that doesn't resolve, is an error unless the file is found. Two folders holding different files for one
+  session, or a file that isn't regular, is an error.
 - **The turn in progress** comes from live items. Once the file has a turn's rows they replace the live ones, matched
   many to one by row UUID, `source_uuid` or `mergedSendUuids`; a prompt echoed alone and then again in a merged row
   shows once, before the file arrives too. The file is content only: it establishes no sender, delivery or outcome.
@@ -446,7 +452,8 @@ prerequisites are the records side's parts 4b.1–4d, and the router's duties it
 | 4. Receipts, controls, questions and eligibility | 100 | 300 | Recorded output: receipts by `command_uuid`, `listed` entries with ordinals, cancellations before and after start, controls, questions withdrawn by Interrupt, unanswerable requests; the 1,800-prompt reply as bounded observations; the merged traces with lifecycle frames removed and a restart between `init` and `result`, each prompt's space freed once; the eligibility judgement on the records side's Queue after restart cases | Traces now; eligibility once hub part 7b fixes its rows |
 | 5. The registry helper | 70 | 210 | Fixed command, bounded output, entries outside the box's PID domain, dead and reused PIDs, an incomplete scan, a live holder | After hub part 6b |
 | 6. Transcript forms | 60 | 180 | `queued_command` rows and merged rows with many aliases, with images; existing goldens unchanged | Now |
-| 7. Transcript reads and the live view | 90 | 270 | Helper ranges match the file; live items replaced many to one, deduplicated before the file arrives; a lagging file; a partial last row; a replaced file; no helper output stored | After hub parts 8a.1 and 8a.2 |
+| 7a. Transcript ranges | 30 | 90 | Helper ranges match the file; unusual paths and links; the file replaced, rewritten or cut during a read; a damaged report | After hub parts 8a.1 and 8a.2 |
+| 7b. The live view | 60 | 180 | Live items replaced many to one, deduplicated before the file arrives; a lagging file; a partial last row; a replaced file; no helper output stored | After 7a |
 | 8. Gate traces, drift and the early milestone | tests | — | Fresh homes with and without the minimal file; the pinned CLI's frames, flags and capability names, asserted as observations, not exit codes. The early milestone drives the pinned CLI through the real box client and process, with the stub on the box's loopback and a fresh home: one prompt, streamed text, Interrupt and its observed result, with request counts; after hub part 9b, the hub worker killed and restarted mid-turn against the same store and running box, with one submission and the right outcome | Throughout |
 
 About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
