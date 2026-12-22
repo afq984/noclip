@@ -229,18 +229,14 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err := r.drainHelper(ctx, k); err != nil {
+		if err := r.drainHelper(ctx, k, nil); err != nil {
 			return err
 		}
-		list, err := r.client.Watch(ctx, 0, 0)
+		p, err := r.helperExit(ctx, k)
 		if err != nil {
 			return err
 		}
-		index := slices.IndexFunc(list.Processes, func(p wire.Process) bool { return p.Number == k.Process && (p.Exit != nil || p.ExitUnknown) })
-		if index < 0 {
-			return errHelperWaiting
-		}
-		if err := r.local.saveExit(ctx, k, list.Processes[index], true); err != nil {
+		if err := r.local.saveExit(ctx, k, p, true); err != nil {
 			return err
 		}
 	}
@@ -251,7 +247,23 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 		AND forget_state='pending' RETURNING forget_state`, k.Box, k.Instance, k.Process).Scan(&state)
 }
 
-func (r *router) drainHelper(ctx context.Context, k child) error {
+// helperExit reads a helper's exit without recording it. Only cleanHelper
+// records one, through saveExit.
+func (r *router) helperExit(ctx context.Context, k child) (wire.Process, error) {
+	list, err := r.client.Watch(ctx, 0, 0)
+	if err != nil {
+		return wire.Process{}, err
+	}
+	i := slices.IndexFunc(list.Processes, func(p wire.Process) bool { return p.Number == k.Process && (p.Exit != nil || p.ExitUnknown) })
+	if i < 0 {
+		return wire.Process{}, errHelperWaiting
+	}
+	return list.Processes[i], nil
+}
+
+// drainHelper gives take each piece of stdout with its offset, then saves
+// both positions. Only the next read lets the box drop those bytes.
+func (r *router) drainHelper(ctx context.Context, k child, take func(at int64, data []byte) error) error {
 	db := records{r.local.db}
 	for {
 		p, err := position(ctx, db.db.DB, k)
@@ -271,6 +283,11 @@ func (r *router) drainHelper(ctx context.Context, k child) error {
 				return nil
 			}
 			return errHelperWaiting
+		}
+		if take != nil {
+			if err := take(p.Stdout, out.Data); err != nil {
+				return err
+			}
 		}
 		if err := db.observe(ctx, k, p, prefix{Bytes: out.Data}, prefix{Bytes: stderr.Data}, decoder{}); err != nil {
 			return err

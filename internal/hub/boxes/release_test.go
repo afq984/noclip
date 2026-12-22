@@ -20,6 +20,7 @@ type releasePeer struct {
 	*outputPeer
 	origin start
 	watch  net.Conn
+	h      *helperBox
 }
 
 func readyPeer(t *testing.T) *releasePeer {

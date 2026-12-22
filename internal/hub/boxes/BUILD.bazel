@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "claude.go",
         "controls.go",
+        "helper.go",
         "inputs.go",
         "issuer.go",
         "observations.go",
@@ -38,6 +39,7 @@ go_test(
         "controls_test.go",
         "creation_test.go",
         "eligible_test.go",
+        "helper_test.go",
         "inputs_test.go",
         "issuer_test.go",
         "observations_test.go",

@@ -348,8 +348,11 @@ is an error, unless `head -c N -- FILE | base64 -w0` works on known input, and w
   parses. Any other `*.json` is reported as odd.
 
 Entries whose `/proc/<pid>` exists come first, in file name order; other lines follow. A line that doesn't fit is
-left out, the report says so, and every later line that fits still follows. The hub reads only the helper's standard
-output, then its exit.
+left out, the report says so, and every later line that fits still follows. The hub keeps only the helper's standard
+output, in memory, then checks its exit. `runHelper` (`internal/hub/boxes/helper.go`) runs every such helper: it drains
+both pipes, saves each position before the box may drop those bytes, and records its exit and forgets it only through
+`cleanHelper`, so that can finish the job after a restart at any point. A helper that doesn't end is killed first. An
+agent's exit and release go through the records side's Release, and neither cleanup touches the other's process.
 
 - **A holder** is an entry whose `pid` matches its file name, whose `pidDomain` is the helper's, and whose process is
   alive: its `stat` names the same PID, has a state that is one of the kernel's letters and not a zombie (`Z` or `X`),
