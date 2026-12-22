@@ -490,6 +490,7 @@ export class HubStore extends HubState {
         this.reconcileInputStatus();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
+        this.boxAsks.listed(this.boxes);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -529,6 +530,7 @@ export class HubStore extends HubState {
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
           for (const box of m.boxUpsert) boxes.set(box.box, box);
           this.boxes = [...boxes.values()];
+          this.boxAsks.listed(this.boxes);
         }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (

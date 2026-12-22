@@ -1,4 +1,5 @@
 import { Signal } from "signal-polyfill";
+import { boxReason } from "../shared/box-status.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
@@ -14,6 +15,8 @@ export class BoxAsks {
   private failed = new Signal.State(
     new Map<string, { was: Box; text: string }>(),
   );
+  /** Closed boxes a Stop worked on. They stay `closed`, so no state of theirs says it. */
+  private stops = new Signal.State(new Set<string>());
 
   pending(box: Box) {
     const asked = this.asked.get().get(box.box);
@@ -22,6 +25,18 @@ export class BoxAsks {
   failure(box: Box) {
     const failed = this.failed.get().get(box.box);
     return failed?.was === box ? failed.text : "";
+  }
+  /** A closed box this app has stopped. */
+  stopped(box: Box) {
+    return boxReason(box) === "closed" && this.stops.get().has(box.box);
+  }
+  /** Forgets a Stop once the hub lists its box as anything but closed. */
+  listed(boxes: Box[]) {
+    const stops = this.stops.get();
+    const kept = [...stops].filter((id) =>
+      boxes.some((b) => b.box === id && boxReason(b) === "closed"),
+    );
+    if (kept.length < stops.size) this.stops.set(new Set(kept));
   }
   async send(model: HubStore, box: Box, press: BoxPress) {
     // A Stop goes out while a Start waits: it cancels it (api.md §2.9).
@@ -35,6 +50,20 @@ export class BoxAsks {
       id: model.id(),
       box: box.box,
     });
+    if (reply?.t === "ok") {
+      // Only a Stop of a closed box: of any other, the box's own state says what came of it.
+      const closed = (b: Box) => boxReason(b) === "closed";
+      if (
+        press === "stop" &&
+        closed(box) &&
+        model.boxes.some((b) => b.box === box.box && closed(b))
+      )
+        this.stops.set(new Set(this.stops.get()).add(box.box));
+      // The hub's reply can overtake its list. The press shows until the box is listed
+      // differently, which ends `pending` by itself, or this long if it never is.
+      if (model.boxes.includes(box) && !this.stopped(box))
+        await new Promise((done) => setTimeout(done, 5000));
+    }
     if (this.asked.get().get(box.box) === mine)
       this.put(this.asked, box.box, undefined);
     const now = model.boxes.find((b) => b.box === box.box);

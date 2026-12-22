@@ -454,6 +454,19 @@ kbd {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
 }
+.box-head {
+  display: flex;
+  align-items: center;
+}
+.box-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+.box-more {
+  flex: none;
+  width: var(--target);
+  margin-top: var(--space-3);
+}
 /* Its text starts where the rows' names do. */
 .box-act {
   margin: 0 var(--space-2) var(--space-2)
@@ -461,7 +474,8 @@ kbd {
       var(--space-2) + var(--space-0) + 12px + var(--space-2) - var(--space-3)
     );
 }
-.box-act:disabled {
+.box-act:disabled,
+.box-sheet-act:disabled {
   color: var(--text-muted);
   cursor: default;
 }
@@ -475,6 +489,12 @@ kbd {
   min-height: var(--target);
   padding: 0 var(--space-3);
   color: var(--text-muted);
+}
+.box-sheet-title + .box-sheet-act {
+  margin-top: var(--space-4);
+}
+.box-sheet-title {
+  overflow-wrap: anywhere;
 }
 .box-notice {
   margin: 0 var(--space-2) var(--space-2)

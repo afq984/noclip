@@ -988,8 +988,8 @@ attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the 
 again. `check_failed` never replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
-keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished turns
-show as unknown, and output the hub hasn't read may be lost.
+keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
+may be lost; files stay. Where no agent can have unfinished work, only that files stay.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
 `boxStatus` shows for the box, and of `agent_state` the driver's state.

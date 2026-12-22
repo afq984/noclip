@@ -1,5 +1,5 @@
 import { Session, mockAuth } from "../client/index.ts";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
@@ -7,7 +7,7 @@ import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
 import { BoxAsks } from "./box-asks.ts";
-import { boxOffer, listOrder } from "./boxes.ts";
+import { boxOffer, listOrder, stopWarning } from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -1203,6 +1203,36 @@ test("a setup failure says the hub's words, or that its log does", async () => {
   }
 });
 
+// The real hub sends a Stop's ok before it lists the box as stopping.
+test("a press shows until the box is listed differently, past an ok", async () => {
+  const box: Box = {
+    box: "b",
+    label: "b",
+    harnesses: [],
+    phase: "running",
+  };
+  const asks = new BoxAsks();
+  const hub = {
+    online: true,
+    boxes: [box],
+    id: () => "1",
+    askRequest: async () => ({ t: "ok", re: "1" }),
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const sent = asks.send(hub as never, box, "stop");
+    await setImmediate();
+    assert.equal(asks.pending(box), "stop");
+    assert.equal(asks.pending({ ...box, phase: "stopping" }), undefined);
+    // A box that is never listed differently gets its button back.
+    mock.timers.tick(5000);
+    await sent;
+    assert.equal(asks.pending(box), undefined);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test("a request that can't be sent counts as unanswered", async (t) => {
   const hub = new MockHub(fixtures);
   const model = new HubStore();
@@ -1216,4 +1246,54 @@ test("a request that can't be sent counts as unanswered", async (t) => {
     await model.askRequest({ t: "box.stop", id: "x", box: "b" }),
     undefined,
   );
+});
+
+test("only a Stop of a closed box says its processes stopped", async () => {
+  const running: Box = {
+    box: "b",
+    label: "b",
+    harnesses: [],
+    phase: "running",
+  };
+  const closed: Box = { ...running, reason: "closed" };
+  const asks = new BoxAsks();
+  const stop = async (pressed: Box, then: Box) => {
+    const hub = {
+      online: true,
+      boxes: [pressed],
+      id: () => "1",
+      // The list changes before the reply, so nothing is waited for.
+      askRequest: async () => {
+        hub.boxes = [then];
+        return { t: "ok", re: "1" };
+      },
+    };
+    await asks.send(hub as never, pressed, "stop");
+  };
+  await stop(running, { ...running, phase: "stopped" });
+  assert.equal(asks.stopped(closed), false);
+  await stop(closed, { ...closed });
+  assert.equal(asks.stopped(closed), true);
+  asks.listed([running]);
+  assert.equal(asks.stopped(closed), false);
+});
+
+test("a Stop says what would end, of the agents that still run", () => {
+  const box: Box = { box: "b", label: "b", harnesses: [], phase: "running" };
+  const agent = (status: Agent["status"], state = "live") =>
+    ({ status, driver: { state, run: "j" } }) as Agent;
+  const ended = agent("done", "stopped");
+  for (const [agents, says] of [
+    [[ended], "No agents running. Files stay."],
+    [[agent("idle"), ended], "1 agent running. Files stay."],
+    [
+      [agent("working"), agent("blocked"), agent("idle")],
+      "3 agents running, 2 with unfinished work. It may be lost; files stay.",
+    ],
+    [
+      [agent("working"), agent("unknown")],
+      "2 agents with unfinished work. It may be lost; files stay.",
+    ],
+  ] as const)
+    assert.equal(stopWarning(box, [...agents]), says);
 });

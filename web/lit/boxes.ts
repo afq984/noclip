@@ -1,5 +1,10 @@
 import { isBoxTarget } from "../shared/box-address.ts";
-import { boxReason, boxStatus, type BoxStatus } from "../shared/box-status.ts";
+import {
+  boxReason,
+  boxStatus,
+  boxWarnings,
+  type BoxStatus,
+} from "../shared/box-status.ts";
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
 import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
@@ -65,10 +70,19 @@ export function boxNote(box: Box, off = false) {
   const reason = boxReason(box);
   return (reason && reasonWords[reason]) || words[status];
 }
-/** The sentence under a box's heading, for what a word can't say. */
+/** The sentence under a box's heading: only what its word and button don't say. */
 export function boxWhy(box: Box, off = false) {
-  if (unchecked(box, off)) return "Boxes are off, so noclip can't check it.";
-  return boxReason(box) ? boxStatus(box).why : "";
+  if (unchecked(box, off)) return "";
+  switch (boxReason(box)) {
+    case "check_failed":
+      return "Couldn't check this box.";
+    case "incomplete":
+      return "It can't start. Create a new box.";
+    case "start_unconfirmed":
+    case "stop_unconfirmed":
+      return boxStatus(box).why;
+  }
+  return "";
 }
 /** What a box offers (app-boxes-buttons-ux.md §1): the action in its sheet, and the button under
  * its heading, which only a box that waits for the user has. */
@@ -109,6 +123,46 @@ export function boxOffer(box: Box, off = false): BoxOffer | undefined {
   }
   if (box.phase === "stopped") return { press: "start", button: "Start" };
   return up ? stop() : undefined;
+}
+const sheetWhys: Partial<Record<BoxReason, string>> = {
+  unit_active: "A process noclip didn't expect is running.",
+  closed: "The hub's log says why.",
+  check_failed: "Couldn't check this box.",
+};
+/** The sheet's sentence on why the box waits. */
+export function boxSheetWhy(box: Box) {
+  const reason = boxReason(box);
+  if (box.router === "restart") return boxStatus(box).why;
+  if (!reason || reason === "incomplete" || reason === "pending_install")
+    return "";
+  return sheetWhys[reason] ?? boxStatus(box).why;
+}
+/** What Stop would end. */
+export function stopWarning(box: Box, agents: Agent[]) {
+  // Nothing can be running in a box that's just starting.
+  if (box.phase === "starting" && !box.reason && !box.router)
+    return "Files stay.";
+  // Out of touch, the list shows what was last seen, not what runs.
+  const reason = boxReason(box);
+  const known =
+    box.phase === "running" &&
+    !box.router &&
+    reason !== "closed" &&
+    reason !== "stop_unconfirmed";
+  // Those whose process still runs. One that waits for an answer would lose its turn too.
+  const runs = agents.filter(
+    (a) => a.driver?.state !== "stopped" && a.driver?.state !== "failed",
+  );
+  const count = runs.length;
+  const unfinished = runs.filter((a) =>
+    ["working", "blocked", "unknown"].includes(a.status),
+  ).length;
+  if (!known) return `Can't tell what's running. ${boxWarnings.stop}`;
+  if (!count) return "No agents running. Files stay.";
+  const what = `${count} agent${count > 1 ? "s" : ""}`;
+  if (!unfinished) return `${what} running. Files stay.`;
+  const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
+  return `${whose} with unfinished work. It may be lost; files stay.`;
 }
 /** Why the composer can't send to a box agent, or "" when it can. */
 export function boxHold(model: HubStore, a: Agent) {

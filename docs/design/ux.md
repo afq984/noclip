@@ -417,16 +417,29 @@ heading says why the box can't take work; a running box says nothing.
 A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
 restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
 The box's name gives way to the heading's word, which is never cut.
-Where the hub gives a reason ([api.md](api.md) §2.9), its sentence sits under the heading. "No
-agents" is said only when the app can know: not of a box the hub is out of touch with. A phase the
-app doesn't know reads "Unknown", and a reason it doesn't know adds nothing.
+Under the heading there is a sentence only for what the word and the button don't say: a check
+that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
+box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
+know adds nothing.
 
-**Start.** A box that is stopped, failed or not installed has a quiet **Start** under its heading,
-and one whose Start is unconfirmed, or whose check failed, **Check again**, which sends the same
-`box.start`. Neither asks. After a press it reads "Starting…" or "Checking…" until the hub's state
-takes over. A refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start:
-‹the hub's message›", or, where the hub has no words and sends its code as the message, "Couldn't
-start. The hub's log says why." Offline the button is disabled; nothing is held or sent again.
+**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
+no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
+the button it says what would end, counting only agents that still run, one that waits for an answer
+as unfinished: "3 agents running, 2 with unfinished work. It may be lost; files stay.", or "2 agents
+with unfinished work. …" when all are, or "3 agents running. Files stay.", or "No agents running.
+Files stay." Of a box that's just starting it says "Files stay.", and of one the hub is out of touch
+with "Can't tell what's running. Unfinished work may be lost; files stay." A
+box that waits for the user also has a quiet button under its heading: **Start** (stopped, failed, not installed),
+**Stop…**, which opens the sheet with the reason (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again**, which sends a start (an unconfirmed Start, a failed check).
+Start never asks. After a press, Start turns into "Starting…" and Stop closes the sheet with the
+heading at "Stopping…", until the hub's state takes over; its reply can come before its list does. A
+refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start: ‹the hub's
+message›", or, where the hub has no words and sends its code as the message, "Couldn't start. The
+hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disabled. Nothing is held
+or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
+until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
+changes. A Stop works while a Start waits.
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
@@ -454,7 +467,6 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │ ▣ infra              Needs a restart │
 │ ○ plan            Idle · as of 09:40 │
 │ ▣ sandbox                  Starting… │
-│   No agents yet.                     │
 ├──────────────────────────────────────┤
 │ LOCAL                                │
 │ ○ notes                    Idle · 2m │
@@ -463,10 +475,10 @@ can't check it." A hub with no boxes says nothing of them in the list.
 
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
-| Starting | Starting… | none yet; "No agents yet." | — |
+| Starting | Starting… | none yet | — |
 | Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
-| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
-| Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
+| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
+| Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
