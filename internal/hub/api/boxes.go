@@ -148,7 +148,15 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrFolder):
-		return boxError("bad_request", "bad_request", map[string]string{"reason": "folder"})
+		detail := map[string]string{"reason": "folder"}
+		if f, ok := errors.AsType[*boxes.FolderError](err); ok {
+			for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
+				if v != "" {
+					detail[name] = v
+				}
+			}
+		}
+		return boxError("bad_request", "bad_request", detail)
 	case errors.Is(err, boxes.ErrNotOffered):
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):

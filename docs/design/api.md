@@ -1044,6 +1044,13 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+  - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
+    journals: there the box writes what a host agent would trust, hooks included. Links are followed first, and the
+    agent starts in the folder they lead to. A refused folder is `bad_request` with
+    `detail: {reason: "folder", why: "missing" | "not_folder" | "no_access" | "box_home", folder, from?, box?, boxFolder?}`.
+    `folder` is the folder after its links, with the home as `~`; `from` is what was asked, when a link led elsewhere;
+    `box` is the box whose home or journals hold it, and `boxFolder` the same folder as that box sees it (`~/src/web`),
+    both only with `box_home`, and `boxFolder` not for a journal folder.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
   - `name`: a label for the new agent. Within its budget, not empty, with no control character, else `bad_request`.
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.

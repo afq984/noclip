@@ -1,0 +1,183 @@
+package boxes
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"golang.org/x/sys/unix"
+)
+
+// FolderError refuses a folder for a host agent, in the contract's words. It
+// matches ErrFolder.
+type FolderError struct {
+	Why    string // missing, not_folder, no_access or box_home
+	Folder string // with links followed, and the home as ~
+	From   string // what was asked for, if a link led elsewhere
+	// With box_home: whose home or journals hold the folder and, for a home,
+	// the folder as that box sees it.
+	Box, BoxFolder string
+}
+
+func (e *FolderError) Error() string        { return "folder " + e.Folder + ": " + e.Why }
+func (e *FolderError) Is(target error) bool { return target == ErrFolder }
+
+// hostFolder is the folder a host agent starts in, with every link followed:
+// any folder but one in a box's home or journals, where the box writes what a
+// host agent would trust, hooks included. asked is absolute, under the home if
+// relative or ~/, or empty for the home.
+func (r records) hostFolder(ctx context.Context, s Setup, asked string) (string, error) {
+	if asked == "~" {
+		asked = ""
+	}
+	path := strings.TrimPrefix(asked, "~/")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(s.Home, path)
+	}
+	homes := []string{s.Home}
+	if real, err := filepath.EvalSymlinks(s.Home); err == nil && real != s.Home {
+		homes = append(homes, real)
+	}
+	short := func(p string) string {
+		for _, home := range homes {
+			if p == home {
+				return "~"
+			}
+			if rest, ok := strings.CutPrefix(p, home+"/"); ok {
+				return "~/" + rest
+			}
+		}
+		return p
+	}
+	refuse := func(why, real string) *FolderError {
+		e := &FolderError{Why: why, Folder: short(real)}
+		if real != filepath.Clean(path) {
+			e.From = short(filepath.Clean(path))
+		}
+		return e
+	}
+	real, err := filepath.EvalSymlinks(path)
+	var info fs.FileInfo
+	if err == nil {
+		info, err = os.Stat(real)
+	}
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "", refuse("no_access", resolved(path))
+	case errors.Is(err, syscall.ENOTDIR):
+		return "", refuse("not_folder", resolved(path))
+	case err != nil:
+		return "", refuse("missing", resolved(path))
+	case !info.IsDir():
+		return "", refuse("not_folder", real)
+	}
+	owner, rest, journal, err := r.boxOwned(ctx, s, real)
+	if err != nil {
+		return "", err
+	}
+	if owner != "" {
+		e := refuse("box_home", real)
+		if e.Box = owner; !journal {
+			e.BoxFolder = filepath.Join("~", rest)
+		}
+		return "", e
+	}
+	if unix.Access(real, unix.X_OK) != nil {
+		return "", refuse("no_access", real)
+	}
+	return real, nil
+}
+
+// resolved follows the links in as much of path as can be followed.
+func resolved(path string) string {
+	path = filepath.Clean(path)
+	rest := ""
+	for p := path; ; p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if p == filepath.Dir(p) {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
+}
+
+// boxOwned says whose home or journals hold dir, and where in them. It goes by
+// the folders themselves, not their names, up from dir, so that no link or
+// second mount hides one.
+func (r records) boxOwned(ctx context.Context, s Setup, dir string) (id, rest string, journal bool, err error) {
+	// A box's folders stay where its record has them, whatever the hub uses now.
+	data, states := map[string]bool{s.DataHome: true}, map[string]bool{s.Settings.State: true}
+	rows, err := r.db.DB.QueryContext(ctx, "SELECT DISTINCT data_home,state_dir FROM boxes")
+	if err != nil {
+		return "", "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d, st string
+		if err := rows.Scan(&d, &st); err != nil {
+			return "", "", false, err
+		}
+		data[d], states[st] = true, true
+	}
+	if err := rows.Err(); err != nil {
+		return "", "", false, err
+	}
+	type own struct {
+		info    fs.FileInfo
+		id      string
+		journal bool
+	}
+	var all []own
+	add := func(root, below string, journal bool) error {
+		entries, err := os.ReadDir(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		for _, e := range entries {
+			if e.Name() == launch.HostID {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(root, e.Name(), below))
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			all = append(all, own{info, e.Name(), journal})
+		}
+		return err
+	}
+	for d := range data {
+		if err := add(filepath.Join(d, "noclip", "boxes"), "home", false); err != nil {
+			return "", "", false, err
+		}
+	}
+	for st := range states {
+		if err := add(filepath.Join(st, "boxes"), "", true); err != nil {
+			return "", "", false, err
+		}
+	}
+	for p := dir; ; p = filepath.Dir(p) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return "", "", false, err
+		}
+		for _, o := range all {
+			if os.SameFile(info, o.info) {
+				return o.id, rest, o.journal, nil
+			}
+		}
+		if p == filepath.Dir(p) {
+			return "", "", false, nil
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
+}
