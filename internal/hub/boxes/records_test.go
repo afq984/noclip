@@ -70,6 +70,24 @@ func settings(program string) launch.Settings {
 	return launch.Settings{Program: program, Harnesses: []string{"codex", "agy"}, Picks: []string{}, State: paths.StateDir, Protect: []string{"/config", "/some dir/\nagent.sock"}}
 }
 
+// list is every box record, and fails on any bad one.
+func (r records) list(ctx context.Context) ([]box, error) {
+	rows, err := r.db.DB.QueryContext(ctx, selectBox+" ORDER BY b.id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []box
+	for rows.Next() {
+		b, err := scanBox(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, b)
+	}
+	return all, rows.Err()
+}
+
 func (f *fixture) stopped(t *testing.T) box {
 	t.Helper()
 	b, _, err := f.create(t.Context(), CreateRequest{"device", rand.Text(), "label", settings("v1").Harnesses}, paths)

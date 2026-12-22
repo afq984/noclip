@@ -69,24 +69,6 @@ func scanBox(row interface{ Scan(...any) error }) (box, error) {
 	return b, nil
 }
 
-// Include interrupted creation, launch, stop and deletion in recovery.
-func (r records) list(ctx context.Context) ([]box, error) {
-	rows, err := r.db.DB.QueryContext(ctx, selectBox+" ORDER BY b.id")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var all []box
-	for rows.Next() {
-		b, err := scanBox(rows)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, b)
-	}
-	return all, rows.Err()
-}
-
 func (r records) load(ctx context.Context, id string) (box, error) {
 	return scanBox(r.db.DB.QueryRowContext(ctx, selectBox+" WHERE b.id=?", id))
 }

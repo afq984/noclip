@@ -337,10 +337,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	welcome := map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}
 	if x.proto == 3 && s.Boxes != nil {
-		if e = s.welcomeBoxes(ctx, d.ID, welcome); e != nil {
-			c.Close(websocket.StatusInternalError, "box records")
-			return
-		}
+		s.welcomeBoxes(ctx, d.ID, welcome)
 	}
 	if e = writeWS(ctx, c, welcome); e != nil {
 		return

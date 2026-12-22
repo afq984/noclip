@@ -977,7 +977,7 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
 | `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
 | `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
-| `closed` | After the first trial: the hub won't serve this box; every request for it is refused. | See the hub's log. |
+| `closed` | The hub won't serve this box, as when it can't read the box's record; every request for it is refused. Other boxes aren't affected. | See the hub's log, which says why and how to stop it. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
@@ -1164,13 +1164,14 @@ After `unknown` or `unconfirmed` the app says that sending the text again could 
 
 **After the first trial,** though the types and this section have them: `send.cancel` of a box `rid` (the app shows no
 Cancel; stopping the agent drops a held prompt, and an unsaved one can be dropped on the device), the 24-hour limit, the
-32 per device and 4 MiB limits, `queuePos`, the receipts `still_queued` and `conflict`, and the box reason `closed`, which 13a.1 doesn't send.
+32 per device and 4 MiB limits, `queuePos`, and the receipts `still_queued` and `conflict`.
 
 **Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
 
 - `version` is a number from 1 to 9,007,199,254,740,991, and no two box messages of a device share one. A change takes a
   higher version and is sent again; gaps are normal. `welcome.boxes.sendVersion` is the device's highest, 0 with none. A
-  hub that reports less than the app's cursor has lost records, and the app starts again from 0.
+  hub that reports less than the app's cursor has lost records, and the app starts again from 0. With `off`, the app
+  ignores `sendVersion`.
 - `resume.boxSends:{since}` asks for every box message changed since, in version order. A resume without it gets none.
   There are no pages yet: past 100 the hub sends the 100 with the highest versions. The app asks `send.query` (50 `rid`s
   at a time) for each message whose text it still keeps, so only a late refinement of one it let go can be missed.

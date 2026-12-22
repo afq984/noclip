@@ -1,7 +1,9 @@
 package boxes
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +17,9 @@ import (
 
 func TestListedAfterRestart(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
 	want := map[string]hub.Box{}
 	expect := func(b box, phase, router, reason string, harnesses ...string) {
 		if harnesses == nil {
@@ -27,7 +32,8 @@ func TestListedAfterRestart(t *testing.T) {
 	check(t, err)
 	expect(creating, "creating", "", "incomplete", "claude", "codex")
 	// Committed, and its settings never reached the folder the unit reads.
-	expect(f.stopped(t), "stopped", "", "pending_install")
+	missing := f.stopped(t)
+	expect(missing, "stopped", "", "pending_install")
 
 	installed := f.stopped(t)
 	config := t.TempDir()
@@ -63,6 +69,48 @@ func TestListedAfterRestart(t *testing.T) {
 	for _, b := range got {
 		if !reflect.DeepEqual(b, want[b.Box]) {
 			t.Errorf("got %+v, want %+v", b, want[b.Box])
+		}
+	}
+	// Why the settings file can't be used is in the log.
+	if line := "box " + missing.ID + " is not installed: "; !strings.Contains(logged.String(), line) {
+		t.Errorf("log lacks %q:\n%s", line, &logged)
+	}
+}
+
+// One record that can't be read closes its own box and no other, and the log
+// says why.
+func TestListedDamagedRecord(t *testing.T) {
+	f := newFixture(t)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	good := f.live(t, "one")
+	// Running with no instance, and a creation whose harness list isn't one.
+	unbound := f.live(t, "two")
+	f.exec(t, "DELETE FROM box_instances WHERE box=?", unbound.ID)
+	numbers, _, err := f.create(t.Context(), CreateRequest{"device", "numbers", "odd", nil}, paths)
+	check(t, err)
+	f.exec(t, "UPDATE boxes SET create_harnesses='[1]' WHERE id=?", numbers.ID)
+
+	got, err := Listed(t.Context(), f.db)
+	check(t, err)
+	want := map[string]hub.Box{
+		good.ID:    {Box: good.ID, Label: "label", Harnesses: []string{"codex", "agy"}, Phase: "running", Router: "recovering"},
+		unbound.ID: {Box: unbound.ID, Label: "label", Harnesses: []string{}, Phase: "running", Reason: "closed"},
+		numbers.ID: {Box: numbers.ID, Label: "odd", Harnesses: []string{}, Phase: "creating", Reason: "closed"},
+	}
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for _, b := range got {
+		if !reflect.DeepEqual(b, want[b.Box]) {
+			t.Errorf("got %+v, want %+v", b, want[b.Box])
+		}
+	}
+	for _, line := range []string{"box " + unbound.ID + " is closed, its record can't be read: inconsistent box instance",
+		"systemctl --user stop noclip-box@" + unbound.ID + ".service", "box " + numbers.ID + " is closed"} {
+		if !strings.Contains(logged.String(), line) {
+			t.Errorf("log lacks %q:\n%s", line, &logged)
 		}
 	}
 }

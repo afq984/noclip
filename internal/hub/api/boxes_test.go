@@ -115,6 +115,32 @@ func TestWelcomeSendVersion(t *testing.T) {
 	}
 }
 
+// A version 3 app keeps its terminals when the box messages can't be read.
+func TestUnreadableBoxMessages(t *testing.T) {
+	for _, tc := range []struct{ off, says string }{
+		{"", "the hub can't read its box messages; its log says why"},
+		{"startup's reason", "startup's reason"},
+	} {
+		f := newAPI(t)
+		f.s.Boxes = &Boxes{Off: tc.off}
+		if err := f.s.Store.InstallBoxes(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.Store.DB.Exec("DROP TABLE box_sends"); err != nil {
+			t.Fatal(err)
+		}
+		c, welcome := connect3(t, f)
+		got := get[map[string]json.RawMessage](welcome, "boxes")
+		if get[string](got, "off") != tc.says || string(got["sendVersion"]) != "0" {
+			t.Fatalf("welcome.boxes: %s", welcome["boxes"])
+		}
+		send(t, c, map[string]any{"t": "resume", "id": "r"})
+		if agents := get[[]hub.Agent](read(t, c), "agents"); len(agents) != 1 {
+			t.Fatal(agents)
+		}
+	}
+}
+
 // The welcome stays within 1 KiB however long the reason is. The reason is cut
 // after a whole path when one fits, and says there is more.
 func TestLongOffReasonIsCut(t *testing.T) {

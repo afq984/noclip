@@ -1,8 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -17,19 +19,24 @@ type Boxes struct {
 // Agents in boxes aren't served yet, so no harness offers to start one.
 var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": false}, {"kind": "codex", "name": "Codex", "agents": false}}
 
-// welcomeBoxes adds what a version 3 app is told about boxes.
-func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[string]any) error {
+// welcomeBoxes adds what a version 3 app is told about boxes. Box records that
+// can't be read turn boxes off for it, and nothing else.
+func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[string]any) {
+	why := s.Boxes.Off
 	version, err := boxes.SendVersion(ctx, s.Store, device)
+	if err != nil {
+		log.Printf("box messages can't be read: %v", err)
+		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
+	}
 	told := map[string]any{"harnesses": boxHarnesses, "sendVersion": version}
 	welcome["boxes"] = told
-	if s.Boxes.Off != "" {
-		told["off"] = fitOff(s.Boxes.Off, func(off string) bool {
+	if why != "" {
+		told["off"] = fitOff(why, func(off string) bool {
 			told["off"] = off
 			data, _ := json.Marshal(welcome)
 			return len(data) <= 1<<10 // api.md §2.8
 		})
 	}
-	return err
 }
 
 // fitOff cuts why boxes are off until it fits, after a whole path if it can,
