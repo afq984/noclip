@@ -1721,3 +1721,46 @@ test("with boxes off the row says why, and an older hub has no row", async ({
   await expect(page.getByTestId("agent-row").first()).toBeVisible();
   await expect(newBox(page)).toHaveCount(0);
 });
+
+for (const size of sizes)
+  test(`${size.name}: an agent is started from the list, and its screen becomes the conversation`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await page.goto("/?mock=1&scenario=box-host");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.getByRole("button", { name: "New agent" }).click();
+    const screen = page.getByTestId("new-agent");
+    const field = screen.getByRole("textbox", { name: "Message" });
+    const start = screen.getByRole("button", { name: "Start", exact: true });
+    await expect(field).toBeFocused();
+    await field.fill("Fix the login redirect");
+    // The first time nothing is ticked, so Start waits for a place.
+    await expect(start).toBeDisabled();
+    const sentence = screen.getByText("without asking");
+    await expect(sentence).toBeHidden();
+    const home = screen.getByRole("button", { name: /Home/ });
+    const before = await home.boundingBox();
+    await home.click();
+    await expect(sentence).toBeVisible();
+    // Saying it moves nothing under the finger.
+    expect(await home.boundingBox()).toEqual(before);
+    await start.click();
+    await expect(page.getByTestId("conversation")).toHaveAttribute(
+      "data-agent",
+      /^box:host\//,
+    );
+    await expect(page.getByTestId("transcript")).toContainText(
+      "Fix the login redirect",
+    );
+    // The screen has become the conversation: Back doesn't return to it.
+    await page.goBack();
+    await expect(page.getByTestId("agents-list")).toBeVisible();
+    await expect(screen).toHaveCount(0);
+    // The next one starts where the last did.
+    await page.keyboard.press("Alt+a");
+    await expect(screen.getByRole("button", { pressed: true })).toContainText(
+      "Host",
+    );
+    await expect(field).toHaveValue("");
+  });

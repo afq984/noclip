@@ -549,6 +549,21 @@ The connection reads "Simulated" where the wireframe shows the app's "Live". The
 hand-off, and its reply delays say nothing about real latency. Creating and deleting boxes, starting
 agents, and box tools come later.
 
+### 4.8 Starting an agent
+
+**+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
+agent will start. It's there where the hub can start an agent in the host or in a box. The places are
+the folders of the agents the user started, newest first, then the home of each place with none, and
+the first time none is ticked. One quiet choice beside **Start** holds the harness and model, the
+last picked if the box still offers it. With the host ticked, the line above the message says "Host.
+It can do anything you can, without asking."
+
+**Start** (Ctrl+Enter, Cmd+Enter on a Mac) needs a place and a message. It sends one `agent.start`
+with the message inside (api.md §2.9), saved on the device first with its key, and asked again with
+that key until the hub answers, so no second agent is made. The screen then becomes the agent's
+conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
+send what the old one saved: the text stays in the field, as one that may not have started.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys

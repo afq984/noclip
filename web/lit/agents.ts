@@ -11,6 +11,8 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
+import { newAgent } from "./agent-start.ts";
+import { canStartAgents } from "./new-agent.ts";
 import {
   boxNote,
   boxOf,
@@ -203,6 +205,18 @@ export class HubAgents extends SignalWatcher(LitElement) {
         >
           ${this.health}
         </button>
+        ${
+          canStartAgents(m)
+            ? html`<button
+                class="icon-btn"
+                aria-label="New agent"
+                title="New agent (Alt+A)"
+                @click=${() => this.navigate(newAgent)}
+              >
+                ${icon("plus")}
+              </button>`
+            : nothing
+        }
         <button
           class="icon-btn"
           aria-label="History"

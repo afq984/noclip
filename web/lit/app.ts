@@ -21,6 +21,9 @@ import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./new-box.ts";
+import "./new-agent.ts";
+import { newAgent } from "./agent-start.ts";
+import { canStartAgents } from "./new-agent.ts";
 import {
   bySince,
   stateWord,
@@ -169,6 +172,19 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.querySelector<HTMLTextAreaElement>(
         "[data-testid=composer-input]",
       )?.focus();
+      return;
+    }
+    // By the key's place: on a Mac Alt+A types another letter.
+    if (
+      e.altKey &&
+      e.code === "KeyA" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      canStartAgents(this.hub) &&
+      !(e.target as HTMLElement).closest("input, textarea, [contenteditable]")
+    ) {
+      e.preventDefault();
+      this.navigate(newAgent);
       return;
     }
     if (!e.altKey || !["ArrowUp", "ArrowDown", "n"].includes(e.key)) return;
@@ -1061,7 +1077,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   protected render() {
     const m = this.hub,
-      conversation = m.route.startsWith("/a/") || m.route.startsWith("/c/");
+      starting = m.route === newAgent,
+      conversation =
+        starting || m.route.startsWith("/a/") || m.route.startsWith("/c/");
     if (this.connection.phase === "pair" || this.connection.phase === "paired")
       return html`<main class="app-shell">
         <hub-pairing .connection=${this.connection}></hub-pairing>
@@ -1075,7 +1093,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </p>
         <button @click=${() => location.reload()}>Reload</button>
       </main>`;
-    document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : "Agents")}`;
+    document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : starting ? "New agent" : "Agents")}`;
     return html`<main
         class=${`app-shell ${conversation ? "in-conversation" : ""}`}
       >
@@ -1136,7 +1154,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                       }}
                     ></hub-agents>`}
                   </aside>
-                  ${this.conversation()}`
+                  ${
+                    starting
+                      ? html`<hub-new-agent
+                          .model=${m}
+                          .back=${() => this.navigate("/")}
+                        ></hub-new-agent>`
+                      : this.conversation()
+                  }`
               : m.route === "/settings"
                 ? html`<div class="settings-backdrop">
                     <section
