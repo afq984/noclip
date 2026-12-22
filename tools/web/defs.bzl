@@ -2,7 +2,7 @@
 
 load("@aspect_rules_js//js:defs.bzl", "js_test")
 
-def web_test(name, mode, dist = None, hub = None, lit_dist = None):
+def web_test(name, mode, dist = None, hub = None, lit_dist = None, shard_count = None, cpus = None):
     data = ["//web:sources", "//web:node_modules"]
     env = {"JS_BINARY__PATCH_NODE_FS": "0"}
     if mode in ["acceptance", "keys", "server"]:
@@ -31,8 +31,13 @@ def web_test(name, mode, dist = None, hub = None, lit_dist = None):
         include_types = True,
         include_transitive_types = True,
         no_copy_to_bin = ["@chromium_linux_amd64//:files"] if dist else [],
-        tags = ["browser"] if dist else [],
+        # cpus is the number of browsers a shard runs at once, so Bazel doesn't run other
+        # tests on the CPUs they use.
+        tags = (["browser"] if dist else []) + (["cpu:%d" % cpus] if cpus else []),
+        # Each shard is its own run of tools/web/run.mjs, with its own server, directories and
+        # time limit.
+        shard_count = shard_count,
         size = "medium" if dist else "small",
-        # The two scroll viewports each allow several minutes of native wheel input.
+        # The limit is for one shard.
         timeout = "long" if mode in ["acceptance", "keys"] else None,
     )
