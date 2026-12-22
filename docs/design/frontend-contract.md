@@ -114,7 +114,7 @@ Agent/event text is rendered via text bindings, never HTML insertion.
 | ask-toggle | 44 px Ask head row, aria-expanded; toggles expanded/collapsed |
 | ask-bar-status | Collapsed bar status: age, Sending…, Held, Changed, Not sent |
 | screen-keys | Screen footer toggle, aria-pressed; opens keypad in dock |
-| stop | Working and online only; inert 600 ms; sends Esc, pending Stopping… |
+| stop | Working and online only; inert 600 ms; not as the second half of a double tap on something else; sends Esc, pending Stopping… |
 | screen | Visible only in Screen; `data-hash`; styled runs, no persisted frames |
 | screen-run | One per run with text and style applied from the frame's table |
 
@@ -127,14 +127,20 @@ option. Focus stays on the chosen option when its row is redrawn. Enter on an op
 Send ready, shows "Press Send to answer" (a persistent `role=status`, in the place of the answer count,
 drawn for a mouse pointer and only announced on touch). After a
 choice, the hint or the reason field, the chosen row is scrolled whole between the head and the actions, in the card
-only. The actions are always pinned to the card's bottom edge and Send's size does not depend on the choice. Enter and Space
+only. The actions are always pinned to the card's bottom edge and Send's size does not depend on the choice.
+The card has `data-more="true"` while something is below what shows, which draws `.ask-more` (decorative, no
+pointer events) over the actions. Enter and Space
 on an option only choose or toggle it; activating Send, or a fresh plain Enter in the selected answer's
 text field on a complete card, sends. Enter on other controls performs their own action. A repeating
 Enter does nothing; a Space release counts only on the control where the press began, in the same card;
 a repeating Space, digit, letter, Backspace or Delete only writes, in the field where the press began.
 A pointer click counts only if its press began on the same control, enabled, with the same dialog and
 answer, and until the click the control stayed enabled and in place. Clicks with `detail` 0 (keyboard,
-scripts) are not checked; Chromium's accessibility action sends a press and a click with `detail` 1. Answer options and Send lock while sending or held. Stale Ask answers refuse
+scripts) are not checked; Chromium's accessibility action sends a press and a click with `detail` 1. A press
+that begins within 500 ms and 32 px of the last one on another control or field is not counted; positions
+are taken less the visual viewport's offset, so a pan under a held finger voids the press as a scroll does. `lit/press-guard.ts` holds the rule for the
+approval card and the transcript's question card, and applies the double tap part alone to buttons marked
+`data-once`: what can't be undone. Answer options and Send lock while sending or held. Stale Ask answers refuse
 without applying a second answer; preserve unrelated drafts. Transcript sends
 local-echo, queue on the hub while working, and retain refused/held text.
 

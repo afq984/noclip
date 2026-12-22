@@ -403,6 +403,10 @@ Agent = {"m":"devbox","term":"t7","kind":"claude","name":"api-refactor","label":
 
 **Machines and deltas.**
 - **Machine `state`:** `up | connecting | down | incompatible`.
+- **`machines`:** a snapshot lists the machines the hub has registered by then, possibly none, ordered
+  by `m` and over all its pages (§2.9), and replaces the app's list. `agents.delta` has only the
+  machines that changed, each whole: the app replaces or adds by `m` and keeps the others. A delta
+  never removes one.
 - **`remove`:** the pane is gone ("Ended", ux §4.1).
 - **Deltas** carry whole records. Status and Ask changes go at once; other changes are coalesced to
   at most one per agent per second.

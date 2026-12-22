@@ -33,6 +33,14 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** How long an unsent answer stays for an agent the list doesn't have. */
+const answerWait = 24 * 60 * 60 * 1000;
+/** The draft key for what is written on a prompt's card. No conversation's key starts so. */
+export const answerKey = (
+  a: { m: string; term: string },
+  dialog: string,
+  inputSha = "",
+) => `ask:${identity(a)}/${dialog}/${inputSha}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -132,6 +140,8 @@ export interface Pending {
   echoSuperseded?: boolean;
   dismissed?: boolean;
   wasOffline?: boolean;
+  /** An answer whose failure is old news once its card has gone (see retireAnswers). */
+  retired?: boolean;
 }
 export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   if (!pending.echo) return false;
@@ -207,6 +217,32 @@ export class HubStore extends HubState {
       }
     this.inputStatuses = current;
   }
+  /** Marks this device's answers to an agent as old news: something newer has gone to it, or,
+   * with `receipt`, a later prompt was answered. The mark is kept, since the rows and receipts
+   * that showed it was newer do not last. */
+  retireAnswers(to: { m: string; term: string }, receipt?: Agent["answered"]) {
+    let retired = false;
+    this.pending = this.pending.map((p) => {
+      if (
+        p.retired ||
+        p.request.kind !== "ask" ||
+        identity(p.request) !== identity(to) ||
+        (receipt &&
+          !(
+            p.result?.state === "done" &&
+            receipt.at > p.result.at &&
+            receipt.dialog !== p.request.aim.dialog
+          ))
+      )
+        return p;
+      retired = true;
+      return { ...p, retired };
+    });
+    if (retired) void this.persistPending();
+  }
+  private retireAnswered(agents: Agent[]) {
+    for (const a of agents) if (a.answered) this.retireAnswers(a, a.answered);
+  }
   private finishInput(p: Pending, result: SendState) {
     const source = this.inputRequests.get(p.request.rid);
     this.inputRequests.delete(p.request.rid);
@@ -236,7 +272,9 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  private opened: { m: string; key: string; id: string } | undefined;
+  /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
+  private opened:
+    { m: string; key: string; id: string; lost?: boolean } | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
@@ -329,7 +367,9 @@ export class HubStore extends HubState {
       ? "Hold"
       : this.agent?.ask
         ? "Queue"
-        : this.agent?.status === "unknown" || this.terminalInput
+        : // A box agent has no terminal to type into.
+          (this.agent?.status === "unknown" && !this.agent.box) ||
+            this.terminalInput
           ? "Type"
           : this.agent?.status === "working" || this.agent?.status === "blocked"
             ? "Queue"
@@ -476,6 +516,8 @@ export class HubStore extends HubState {
       case "agents.snapshot":
         this.agents = m.agents;
         this.reconcileInputStatus();
+        this.retireAnswered(m.agents);
+        this.dropAnswers();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
         this.approvalDefaults = m.approvalDefaults ?? [];
@@ -484,6 +526,7 @@ export class HubStore extends HubState {
         this.ready = true;
         this.chat.openFromLink();
         this.openRoute();
+        this.reopenOnReturn();
         this.chat.syncAgent();
         this.chat.agentsSnapshot();
         void this.storage
@@ -511,9 +554,20 @@ export class HubStore extends HubState {
           if (!this.agents.some((b) => identity(a) === identity(b)))
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
-        if (m.machines) this.machines = m.machines;
+        this.retireAnswered(upsert);
+        this.dropAnswers(remove);
+        if (m.machines) {
+          // Only the ones that changed (api.md §2.3).
+          const machines = new Map(this.machines.map((x) => [x.m, x]));
+          const known = machines.size;
+          for (const machine of m.machines) machines.set(machine.m, machine);
+          this.machines = [...machines.values()];
+          // A snapshot lists them by ID: a new one goes to its place there.
+          if (machines.size > known)
+            this.machines.sort((a, b) => (a.m < b.m ? -1 : 1));
+        }
         if (m.boxUpsert) {
-          // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
+          // Each comes whole (api.md §2.9) and keeps its place; a new one goes last (protocol.ts).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
           for (const box of m.boxUpsert) boxes.set(box.box, box);
           this.boxes = [...boxes.values()];
@@ -525,6 +579,7 @@ export class HubStore extends HubState {
           this.chat.on !== previousChatOn
         )
           this.openRoute();
+        this.reopenOnReturn();
         this.chat.openFromLink();
         this.chat.syncAgent();
         void this.chat.flushHeld();
@@ -725,6 +780,13 @@ export class HubStore extends HubState {
           this.beforeRequests.delete(m.re);
           this.fetching.delete(m.re);
           if (this.opened?.id === m.re) {
+            // Not for a machine the list still shows up: that would ask at every update. If
+            // the link is gone, the list says so next, and that marks it.
+            if (
+              m.code === "machine_unreachable" &&
+              !this.machineUp(this.opened.m)
+            )
+              this.opened.lost = true;
             this.unavailableTranscript.set(
               conversationID(this.opened.m, this.opened.key),
             );
@@ -998,6 +1060,20 @@ export class HubStore extends HubState {
   setChatContext(key: string | undefined) {
     this.contextKey = key;
   }
+  private machineUp(m: string) {
+    return this.machines.find((x) => x.m === m)?.state === "up";
+  }
+  /** The hub reads a conversation only over a link to its machine, and a lost link ends the
+   * watch without a word: ask again once the machine is back. */
+  private reopenOnReturn() {
+    const opened = this.opened;
+    if (!opened) return;
+    if (!this.machineUp(opened.m)) opened.lost = true;
+    else if (opened.lost) {
+      this.opened = undefined;
+      this.openRoute();
+    }
+  }
   openRoute() {
     if (this.agent?.box && super.view === "screen") {
       this.setView("transcript");
@@ -1117,7 +1193,35 @@ export class HubStore extends HubState {
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
-    this.drafts = { ...this.drafts, [this.draftKey]: text };
+    this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
+  }
+  /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
+  keepAnswer(key: string, written?: object) {
+    const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
+    if (JSON.stringify(kept) === JSON.stringify(written ?? {})) return;
+    const drafts = { ...this.drafts };
+    if (written) drafts[key] = JSON.stringify({ ...written, at: Date.now() });
+    else delete drafts[key];
+    this.writeDrafts(drafts);
+  }
+  /** A prompt that is answered or gone takes what was written on its card with it, as does an
+   * agent that is removed. An agent the list only lacks may be late, as after a hub restart, or
+   * may have ended unseen: its answers wait a day. */
+  private dropAnswers(removed: { m: string; term: string }[] = []) {
+    const all = Object.entries(this.drafts);
+    const kept = all.filter(([key, value]) => {
+      if (!key.startsWith("ask:")) return true;
+      const of = (a: { m: string; term: string }) =>
+        key.startsWith(`ask:${identity(a)}/`);
+      if (removed.some(of)) return false;
+      const agent = this.agents.find(of);
+      if (!agent) return Date.now() - JSON.parse(value).at < answerWait;
+      return !!agent.ask && key.startsWith(answerKey(agent, agent.ask.id));
+    });
+    if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
+  }
+  private writeDrafts(drafts: Record<string, string>) {
+    this.drafts = drafts;
     this.storage.journalDrafts(this.drafts);
     clearTimeout(this.persistTimer);
     this.persistTimer = setTimeout(() => {
@@ -1197,6 +1301,7 @@ export class HubStore extends HubState {
       wasOffline: !this.online || this.push.pending,
       ...(key ? { transcript: { key, ...(gen ? { gen } : {}) } } : {}),
     };
+    this.retireAnswers(request);
     this.pending = [...this.pending, p];
     await this.persistPending();
 

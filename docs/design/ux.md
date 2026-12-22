@@ -237,7 +237,8 @@ closing it keeps Screen open. Leaving Screen closes the pad. Screen replaces Tra
 
 **Interactions.** Tap a tool row to expand it. ⋯ → *Jump to prompt* opens a sheet listing every
 prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-transcripts' index);
-tap to load around it. View switches are instant from the in-memory frame or cache, then refresh.
+tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
+switches are instant from the in-memory frame or cache, then refresh.
 
 **Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
@@ -413,6 +414,16 @@ attention row starts with the box. Then come the box groups in the hub's order, 
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
 user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
 heading says why the box can't take work; a running box says nothing.
+A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
+restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
+The box's name gives way to the heading's word, which is never cut.
+Where the hub gives a reason ([api.md](api.md) §2.9), its sentence sits under the heading. "No
+agents" is said only when the app can know: not of a box the hub is out of touch with. A phase the
+app doesn't know reads "Unknown", and a reason it doesn't know adds nothing.
+
+**Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
+the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
+can't check it." A hub with no boxes says nothing of them in the list.
 
 ```
 ┌──────────────────────────────────────┐
@@ -446,9 +457,10 @@ heading says why the box can't take work; a running box says nothing.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet; "No agents yet." | — |
+| Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
-| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you* | disabled until Resume |
+| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
@@ -669,8 +681,12 @@ the dock, between transcript and composer:
 - Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
   and scrolls within itself; on a short screen only the card gives way, down to its actions and a
   row. While it scrolls, a 1.5 rem fade at each edge with more behind it is the cue (T3 Code's
-  `scrollFade`), with no scroll bar; the fade stays off the chosen row. If even the key pad and the composer can't fit, the dock itself
-  scrolls, so every control stays reachable.
+  `scrollFade`), with no scroll bar; the fade stays off the chosen row. While anything is below, a small
+  chevron also sits on the line over the actions, also when the chosen row has the fade off; it takes
+  no room and no tap. If even the key pad and the composer can't fit, the dock itself scrolls, so every
+  control stays reachable.
+  On a phone Send is at least 88 px wide and "Answer at the terminal" wraps to make room; beside that
+  button, a count of answers or the hint has its own line above them.
   **Choosing an answer never brings Send to a place where it wasn't:** the actions are always pinned
   to the card's bottom edge, Send keeps one size whatever is chosen, and a choice never scrolls the
   dock. So a second tap meant for an option can't confirm it.
@@ -754,7 +770,16 @@ or the card, the control disabled or moved, or a pointer cancel voids the press,
 back before the release; so does a card that arrives under a resting finger. A click from the keyboard or
 a script has no press and is not checked. An assistive technology's activation may arrive with one
 (Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
-ordinary press does. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+ordinary press does. A press that begins within 500 ms and 32 px (with a mouse, 8 px) of the last one, on something else, is
+the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
+under the finger. After a press on a text field or the bare page the wait is 1 s, so that a triple tap
+does nothing either. A press that is not counted starts no new wait, so a button pressed again and
+again gets through, and the key pad is one control, so its keys can be pressed in quick turn. A tap on bare page does not start such a pair unless it takes the focus from a text
+field; a swipe or a turn of the wheel between two presses leaves them no pair. A change of viewport alone
+refuses nothing. The same pointer rule holds for an agent's question card in the transcript. The double tap
+rule alone also holds for what can't be undone outside the cards (Stop, the composer's Send, Cancel, Retry,
+Send anyway, the key pad), so a deliberate press there counts the first time. A composing key's events are
+the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed
@@ -771,7 +796,18 @@ pointer is on the chosen row, then commit with Enter), and waits for the dialog 
 | changed (pre-check failed, no key sent) | card redraws with the new dialog, outlined, "The prompt changed, nothing was pressed"; inert 600 ms so a thumb in flight can't hit a new option |
 | gone | "Already answered at the terminal" (or "from ‹device›" if the send log knows); card folds |
 | mismatch | "The highlight didn't reach your choice, so Enter wasn't sent." Card redraws from a fresh read |
-| unknown | "No proof the answer went. [Show screen]"; the card stays. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+| unknown | "Can't tell if your answer counted. Check the screen."; the card stays, and that line replaces "This prompt may already be answered." unless contact with the machine is lost. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+
+Once the card is gone, a failed answer's line ("Not sent: …" or the unknown one) shows above the
+message field only while nothing newer has gone to that agent and no later prompt has a receipt.
+
+What is written on a card and not sent (the chosen options, a typed answer, a reason) is kept on
+the device for that prompt alone, like a composer draft, and is never sent by itself. It comes back
+after a reload, after a lost connection, and after a hub restart if the prompt keeps its ID. It
+doesn't come back after a hub restart for a prompt that Claude's hook holds: the hook gives up, and
+the card is then a screen card with another key. It is dropped once the prompt is answered or gone
+or its agent is removed. While the list lacks the agent, as just after a hub restart, it is kept
+until a day after the last edit (the day is the team's choice, not the owner's).
 
 A dialog that closes with no send-log entry leaves the receipt "Answered at the terminal". Offline,
 Send is accepted and **held**: the button reads "Held", the others lock, Cancel undoes it, and it

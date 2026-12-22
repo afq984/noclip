@@ -13,7 +13,7 @@ import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
 import { inputNotice } from "./input-notice.ts";
-import { time } from "./presentation.ts";
+import { asOf, time } from "./presentation.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
 import { indexAt, offsets, turns } from "./window.ts";
@@ -52,7 +52,7 @@ function pendingView(p: Pending, model: HubStore) {
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
       ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Held by noclip · goes in when the agent can take it" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
-      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
+      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${
       refused
@@ -73,7 +73,7 @@ function pendingView(p: Pending, model: HubStore) {
                     ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
                 : nothing
             }
-            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
+            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" data-once @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
             <button class="text-button" @click=${() => model.edit(p)}>
               Edit retained text
             </button>
@@ -741,7 +741,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         },
       )}
       ${all ? this.renderWorking() : nothing}
-      ${unlisted.length ? html`<div class="chat-pending" data-testid="chat-pending">${unlisted.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${
+        unlisted.length
+          ? html`<div class="chat-pending" data-testid="chat-pending">
+              ${repeat(
+                unlisted,
+                (row) => row.msg,
+                (row) => chatBlock(row.msg, "", m, true),
+              )}
+            </div>`
+          : nothing
+      }
       ${m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m))}
       ${all ? inputNotice(m, "stop") : nothing}
     </div>`;
@@ -751,8 +761,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
     >`;
   }
+  /** Says why a conversation can't load: its machine is away. Not while the hub connects. */
+  private away() {
+    const m = this.model,
+      machine = m.machines.find((x) => x.m === m.machine);
+    return machine?.state === "down" || machine?.state === "incompatible"
+      ? html`<span role="status">${machine.label} is unreachable</span>`
+      : undefined;
+  }
   private renderWorking() {
-    const m = this.model;
+    const m = this.model,
+      since = m.agent?.turnStartedAt ?? m.agent?.since;
     return m.agent?.status === "working"
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
@@ -760,20 +779,24 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             >Working ·
             ${
               m.agent.box && m.agent.stale
-                ? `as of ${time(m.agent.asOf)}`
-                : html`<hub-age
-                    precise
-                    .since=${m.agent.turnStartedAt ?? m.agent.since}
-                    .now=${m.now}
-                  ></hub-age>`
+                ? asOf(m.agent) && `${asOf(m.agent)} ·`
+                : since !== undefined
+                  ? html`<hub-age
+                        precise
+                        .since=${since}
+                        .now=${m.now}
+                      ></hub-age>
+                      ·`
+                  : nothing
             }
-            · ${m.agent.line2?.text ?? "Waiting for output"}</span
+            ${m.agent.line2?.text ?? "Waiting for output"}</span
           >${
             m.online && !boxHold(m, m.agent)
               ? html`<button
                   type="button"
                   class="btn btn-quiet stop"
                   data-testid="stop"
+                  data-once
                   aria-label="Stop (sends Esc)"
                   title="Stop: sends Esc to the agent"
                   aria-disabled=${m.interruptPending}
@@ -808,7 +831,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         page?.liveness.state === "none");
     if (m.chat.on && !page && !waiting)
       return html`<div class="col">
-        <div class="chat-edge">${this.loadingChat()}</div>
+        <div class="chat-edge">${this.away() ?? this.loadingChat()}</div>
       </div>`;
     const chat = m.chat.on && m.chat.filter !== "log";
     const rows = chat ? m.chat.conversation : [];
@@ -816,7 +839,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${this.away() ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`
@@ -833,14 +856,28 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             `
           : blocks(chatTimeline(events, slots, rows), m, slots)
       }
-      ${m.sends
-        .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
-        .filter((p) => !echoCovered(p, page))
-        .map((p) => pendingView(p, m))}
+      ${repeat(
+        m.sends
+          .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
+          .filter((p) => !echoCovered(p, page)),
+        // Keyed: a row keeps its own Cancel, so the next one up is a different button.
+        (p) => p.request.rid,
+        (p) => pendingView(p, m),
+      )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
-      ${pending.length ? html`<div class="chat-pending" data-testid="chat-pending">${pending.map((row) => chatBlock(row.msg, "", m, true))}</div>` : nothing}
+      ${
+        pending.length
+          ? html`<div class="chat-pending" data-testid="chat-pending">
+              ${repeat(
+                pending,
+                (row) => row.msg,
+                (row) => chatBlock(row.msg, "", m, true),
+              )}
+            </div>`
+          : nothing
+      }
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${inputNotice(m, "stop")}
     </div>`;

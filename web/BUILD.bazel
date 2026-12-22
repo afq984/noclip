@@ -66,12 +66,18 @@ web_test(
 
 web_test(
     name = "acceptance_test",
+    cpus = 2,  # the workers in web/playwright.config.ts
     dist = "//web/lit:dist",
     mode = "acceptance",
+    shard_count = 4,
 )
 
 web_test(
     name = "keys_test",
+    cpus = 4,  # the workers in web/playwright.config.ts
     dist = "//web/lit:dist",
     mode = "keys",
+    # Playwright gives each shard the same number of cases, in file order, and the matrix's slow
+    # cases are last: with two shards the second would take most of the time.
+    shard_count = 3,
 )

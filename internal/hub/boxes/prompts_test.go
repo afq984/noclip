@@ -388,7 +388,7 @@ func TestPromptRecheck(t *testing.T) {
 				check(t, err)
 				want = append(want, w)
 			case "discard":
-				check(t, f.discardHeld(ctx, h))
+				check(t, f.discardHeld(ctx, h, "cancelled"))
 				want = nil
 			case "waiting":
 				f.exec(t, "UPDATE box_processes SET startup='waiting'")

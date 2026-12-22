@@ -422,9 +422,10 @@ every tool call.
 5. The hook resets a 15 s read deadline on every frame. On `decide` it checks `inputSha` (a mismatch
    releases instead), builds a question's `updatedInput` from its own raw input plus `answers`
    (labels by index from the raw options), writes the JSON to stdout, then sends `ask.ack{}`; the
+   coordinator adds `shown` when its screen check saw the dialog open just before the decision. The
    hub replies `ok` with `close`, and the hook exits 0.
 6. **States:** `holding` → `deciding` once `decide` is pushed (release and the time limit no longer
-   apply; 5 s for the ack) → `answered` on `ask.ack`, or `lost` without it (the Ask becomes `unknown`,
+   apply; 5 s for the ack) → `answered` on `ask.ack` (Claude tools: §5.4), or `lost` without it (the Ask becomes `unknown`,
    the send `unknown/coordinator_lost`). `holding` → `released` on any release trigger.
 
 ```json
@@ -508,6 +509,17 @@ Screen-read Asks keep today's numeric `n`.
   `Agent.answered` is set at the ack. For a question, it is set only when the question hold ends,
   from the transcript's `result.answers`: "You chose …" when they equal ours, else "Answered at the
   terminal" (unverified that a hook answer appears in `answers`; V18).
+- **Execute, hold, Claude tools:** Claude ignores the hook's decision once the terminal has answered,
+  so the ack isn't proof. The transcript's `tool_result` names the decision it used in
+  `permissionDecision.source`; a terminal No has `toolDenialKind:"user-rejected"` instead [m 2.1.332].
+  A deny is `delivered` when the source is `hook`, `refused/dialog_gone` for any other source, and
+  `unknown` without one within 4 s. A used allow leaves no proof until the tool ends. It is
+  `delivered` at the ack when `shown` is set, else after 1 s without a rejection. A rejection within
+  about 3 s of the ack changes the receipt to "Answered at the terminal"; the send stays `delivered`.
+  `user-rejected` without `toolDenialBeforeRun` only means that the tool was stopped while it ran. The
+  next question waits up to 500 ms for the result, since an agent has one hold at a time.
+- **A subagent's command:** its rows are in its own transcript, found by the hook's `agent_id`. Claude
+  shows its dialog only after the hooks end [m 2.1.332], so an allow is `delivered` at the ack.
 - **Execute, observe:** today's key path, with the mapped option.
 - **At rest:** `sends.keys` holds only `{option}` or `{answers:[{q, picks}]}`. The `reason` and typed
   answer texts go in `sends.text` (JSON for answers), wiped at `done` with `text_sha` kept (api

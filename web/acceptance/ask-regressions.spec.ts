@@ -364,6 +364,8 @@ test("Stop refusals replace, clear on next input/status, dismiss and never persi
   await expect(notice(page)).toHaveCount(1);
   await notice(page).getByRole("button", { name: "Dismiss" }).click();
   await expect(notice(page)).toHaveCount(0);
+  // Stop moves into Dismiss's place; a click there this soon is a double click on Dismiss.
+  await page.waitForTimeout(500);
   await stop.click();
   await expect(notice(page)).toHaveCount(1);
   await expect.poll(() => storedInputs(page)).toEqual([]);

@@ -106,7 +106,9 @@ type EventBody =
         | "row-too-large"
         | "row-overflow"
         | "channel"
-        | "hook-prompt";
+        | "hook-prompt"
+        /** A view of a box's live messages began partway through one. */
+        | "joined-late";
       target?: string;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
@@ -360,7 +362,7 @@ export interface Agent extends ChatAgent {
   cwd?: string;
   status: Status;
   /** A box agent's `since` and `asOf` are left out while the hub doesn't know them. */
-  since: number;
+  since?: number;
   turnStartedAt?: number;
   settledAt?: number;
   completionSeq: number;
@@ -381,7 +383,7 @@ export interface Agent extends ChatAgent {
   };
   queued: number;
   stale: boolean;
-  asOf: number;
+  asOf?: number;
 }
 export interface Presence {
   m?: string;

@@ -108,3 +108,46 @@ func TestSocketRelaysTokenShapedTextUnchanged(t *testing.T) {
 		t.Fatalf("last text lookup used %q", body)
 	}
 }
+
+// The coordinator, not the hook, says whether the dialog was open before a decision.
+func TestDecisionAckReportsTheCoordinatorsScreenCheck(t *testing.T) {
+	for _, shown := range []bool{true, false} {
+		pid := claudeProcess(t)
+		server, client := socketPair(t)
+		s := New(&fakeAnchors{processes: []herdrsock.Process{{PID: pid, Argv0: "claude", Name: "claude"}}})
+		peer := &peerConn{UnixConn: server, checkDecision: func(context.Context) (bool, error) { return shown, nil }}
+		s.conns[1] = peer
+		events := make(chan agentwire.Event, 8)
+		go s.peer(t.Context(), peer, 1, pid, -1, &attribution{client: s.client}, func(v any) error {
+			if event, ok := v.(agentwire.Event); ok {
+				events <- event
+			}
+			return nil
+		})
+		enc, dec := json.NewEncoder(client), json.NewDecoder(client)
+		var frame agentwire.Frame
+		if err := enc.Encode(agentwire.Request{ID: 1, Op: "hello", Params: []byte(`{"v":1,"client":"hook"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		<-events
+		if err := s.Reply(t.Context(), agentwire.Relay{Conn: 1, Frame: agentwire.Frame{ID: 1, OK: []byte("{}")}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Reply(t.Context(), agentwire.Relay{Conn: 1, Frame: agentwire.Frame{Push: "decide"}}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := dec.Decode(&frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		claim, _ := json.Marshal(agentwire.AskAck{Shown: !shown})
+		if err := enc.Encode(agentwire.Request{ID: 2, Op: "ask.ack", Params: claim}); err != nil {
+			t.Fatal(err)
+		}
+		var ack agentwire.AskAck
+		if event := <-events; event.Op != "ask.ack" || json.Unmarshal(event.Params, &ack) != nil || ack.Shown != shown {
+			t.Fatalf("relayed %+v, want shown=%v", event, shown)
+		}
+	}
+}

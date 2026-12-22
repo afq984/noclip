@@ -726,7 +726,7 @@ test("an agent's liveness and staleness follow its driver and its box", async ()
   hub["clock"] += 1000;
   hub.setStatus(held.m, held.term, "working");
   assert.deepEqual([agent("a-scenario").stale, agent("a-scenario").asOf], [true, held.asOf]);
-  assert.ok(held.asOf > before);
+  assert.ok(held.asOf! > before!);
 });
 
 test("a passing refusal saves nothing; a lasting one is final for its rid", async () => {

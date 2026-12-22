@@ -104,7 +104,7 @@ func TestStreamSuspension(t *testing.T) {
 	f.decisions(t, k, "applied0,refused0,refused0,refused0")
 	_, _, err = f.saveLine(ctx, k, request{Source: "device", Key: "stop", Kind: "stop"}, nil, func() (inputLine, error) { return encoded(secondLine) })
 	refused(t, "final interrupt after fault", err)
-	check(t, f.discardHeld(ctx, held))
+	check(t, f.discardHeld(ctx, held, "cancelled"))
 	_, send, err := f.saveLine(ctx, k, request{Source: "device", Key: "stop", Kind: "stop"}, nil, nil)
 	check(t, err)
 	if send {

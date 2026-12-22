@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "../shared/browser-test.ts";
 
+// A trace's DOM snapshots of this long transcript, taken around every wheel step, cost several
+// times the step. A failure's trace still has its actions, screenshots and console.
+test.use({ trace: { mode: "retain-on-failure", snapshots: false } });
+
 // Wait for native wheel delivery, Lit child updates and ResizeObserver corrections.
 async function settle(page: Page) {
   await page.evaluate(async () => {
@@ -151,10 +155,13 @@ for (const viewport of [
         .evaluate((details) => {
           (details as HTMLDetailsElement).open = true;
         });
-      for (const tool of (await page.getByTestId("tool-toggle").all()).slice(
-        -2,
-      ))
-        await tool.evaluate((button) => (button as HTMLButtonElement).click());
+      // Counted from the end as each is clicked: the window narrows to the turns near the
+      // viewport a moment after opening, so earlier rows leave the page.
+      for (const index of [-2, -1])
+        await page
+          .getByTestId("tool-toggle")
+          .nth(index)
+          .evaluate((button) => (button as HTMLButtonElement).click());
       await settle(page);
       let worst = 0,
         largest = 0,
