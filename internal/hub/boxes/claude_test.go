@@ -348,7 +348,9 @@ func TestClaudeBoundaries(t *testing.T) {
 	}
 	i := attachIntent()
 	r.pause()
-	if _, err := r.startClaude(ctx, i, noScan); !errors.Is(err, errStale) {
+	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer stop()
+	if _, err := r.startClaude(short, i, noScan); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("fresh request during recovery: %v", err)
 	}
 	admit(r)
@@ -436,4 +438,24 @@ func TestRetiredMove(t *testing.T) {
 	f.claude(t, b, "one", 1)
 	f.claude(t, b, "two", 2) // Reuse the suspended process number.
 	f.save(t, b, resumeIntent(target, "resume", ""), 3)
+}
+
+func TestClaudeRecoveryWait(t *testing.T) {
+	_, f, b, l, r := claudePeer(t)
+	i := attachIntent()
+	i.Operation, i.RequestedSession = "create", ""
+	r.pause()
+	ch := launchClaude(t.Context(), r, i, nil)
+	waitingStart(t, ch)
+	admit(r)
+	c := startPeer(t, l, b.Instance)
+	s, _ := finishClaude(t, c, ch, 1)
+	r.pause()
+	again, err := r.startClaude(t.Context(), i, nil)
+	check(t, err)
+	if again.Job != s.Job {
+		t.Fatalf("retry got %q, want %q", again.Job, s.Job)
+	}
+	f.saved(t, b, s, "started", 1)
+	barred(t, r)
 }

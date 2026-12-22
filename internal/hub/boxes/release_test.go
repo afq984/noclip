@@ -714,3 +714,38 @@ func TestReleaseWaitsForTurn(t *testing.T) {
 	p.state(t, "0/0/11/10/forgotten")
 	p.tryResume(t, "", true)
 }
+
+func TestReleaseDuringPass(t *testing.T) {
+	p := readyPeer(t)
+	admit(p.r)
+	proc := drainedProcess()
+	proc.Number = p.k.Process
+	first := p.confirm(t, proc)
+	// Hold the watch across the commit, then use a snapshot from
+	// before Forget, a cached exit and finally an empty list.
+	ch := p.pass(t, outputPass{}, p.k)
+	inputFrame(t, p.watch, "list", child{}, 0, nil)
+	forget := p.releaseRequest(t, first, false)
+	p.state(t, "0/0/11/00/pending")
+	check(t, wire.Write(p.watch, wire.Reply{Processes: []wire.Process{proc}, Counter: 17}))
+	skipped := func(ch <-chan passResult) {
+		t.Helper()
+		pass := finishPass(t, ch, false)
+		if len(pass.seen)+len(pass.status) != 0 {
+			t.Fatal("kept a released child")
+		}
+	}
+	skipped(ch)
+	p.forgotten(t, forget, wire.Reply{})
+	ch = p.pass(t, first, p.k)
+	proc.Stdout.End++
+	listed(t, p.watch, proc)
+	skipped(ch)
+	ch = p.pass(t, outputPass{}, p.k)
+	listed(t, p.watch)
+	skipped(ch)
+	_, done, err := p.r.begin(t.Context(), true)
+	check(t, err)
+	done()
+	p.tryResume(t, "", true)
+}

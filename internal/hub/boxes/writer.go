@@ -195,6 +195,11 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 	if k.Box != r.local.id || k.Instance != r.client.Instance() {
 		return errStale
 	}
+	unlock, err := r.readTurn(ctx, k.Process)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	defer func() {
 		if err != nil && err != errHelperWaiting && !errors.Is(err, sql.ErrNoRows) {
 			r.pause()

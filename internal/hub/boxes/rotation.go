@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 
 	"github.com/afq984/noclip/internal/box/wire"
@@ -47,6 +48,15 @@ func (s streamProgress) current(w wire.Stream) bool {
 	return s.Stalled || s.End == w.End && s.EOF == w.EOF && !w.Gap
 }
 
+// A release can win after enumeration, after Watch or before a read.
+// Only a durable Forget for this exact binding explains a missing child.
+func (r *router) released(ctx context.Context, k child) bool {
+	var released bool
+	return k.Box == r.local.id && k.Instance == r.client.Instance() &&
+		r.local.db.DB.QueryRowContext(ctx, `SELECT p.forget_state<>'kept'`+agentBinding,
+			k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&released) == nil && released
+}
+
 // Visit each known child once. At a full journal, any read could
 // release space on another pipe. Require a fresh, idle watch before
 // reporting a stall, even if the last read still saw a full journal.
@@ -66,20 +76,26 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 	for _, k := range known {
 		i, ok := slices.BinarySearchFunc(snap.Processes, k.Process, func(p wire.Process, n int) int { return p.Number - n })
 		if !ok || k.Instance != r.client.Instance() {
+			if r.released(ctx, k) {
+				continue
+			}
 			r.pause()
 			return outputPass{}, errStale
 		}
 		p := snap.Processes[i]
-		pass.status[k] = p
 		last := prev.status[k]
 		sameExit := p.ExitUnknown == last.ExitUnknown && (p.Exit == last.Exit ||
 			p.Exit != nil && last.Exit != nil && *p.Exit == *last.Exit)
 		if (p.Exit != nil || p.ExitUnknown) && (prev.owner != r || !sameExit) {
 			if err := r.local.saveExit(ctx, k, p, false); err != nil {
+				if err == errStale && r.released(ctx, k) {
+					continue
+				}
 				r.pause()
 				return outputPass{}, err
 			}
 		}
+		pass.status[k] = p
 		full = full || p.Stdout.Full || p.Stderr.Full
 		old, seen := prev.seen[k]
 		var unchanged int64
@@ -96,6 +112,10 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 			}
 		}
 		got, err := r.readOutput(ctx, k, unchanged, commit, func(item claude.Live) { publish(k, item) })
+		if err == sql.ErrNoRows && r.released(ctx, k) {
+			delete(pass.status, k)
+			continue
+		}
 		if err != nil {
 			return outputPass{}, err
 		}

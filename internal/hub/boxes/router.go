@@ -287,7 +287,7 @@ type router struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	mu         sync.Mutex
-	recovering chan struct{} // closed and cleared when recovery commits
+	recovering chan struct{} // wake on start completion, clear on admission
 	startSlot  chan struct{}
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot

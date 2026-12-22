@@ -930,3 +930,37 @@ func TestHelperExitUnknown(t *testing.T) {
 	m.detach(r)
 	startEOF(t, c)
 }
+
+func TestHelperOneCleanup(t *testing.T) {
+	m, f := manager(t)
+	b, l := f.peer(t, m)
+	k := f.worker(t, b, "", 1, 7)
+	r := getRouter(t, m, b)
+	clean := func() error { return r.cleanHelper(t.Context(), k) }
+	first := attempt(clean)
+	c := startPeer(t, l, b.Instance)
+	inputFrame(t, c, "close", k, 0, nil)
+	r.mu.Lock()
+	turn := r.readers[k.Process]
+	r.mu.Unlock()
+	if turn == nil {
+		t.Fatal("cleanup didn't take the reader turn")
+	}
+	second := attempt(clean)
+	select {
+	case turn <- struct{}{}:
+	case <-time.After(time.Second):
+		t.Fatal("second cleanup didn't wait")
+	}
+	check(t, wire.Write(c, wire.Reply{}))
+	helperRead(t, c, k, "stdout", 0, wire.Reply{EOF: true})
+	helperRead(t, c, k, "stderr", 0, wire.Reply{EOF: true})
+	helperStatus(t, l, k, wire.Process{Exit: new(9)})
+	inputFrame(t, c, "forget", k, 0, nil)
+	check(t, wire.Write(c, wire.Reply{}))
+	check(t, receive(t, first))
+	check(t, receive(t, second))
+	f.helperState(t, k, "closed", "forgotten", 0, 0)
+	m.detach(r)
+	startEOF(t, c)
+}

@@ -765,3 +765,38 @@ func TestIssueNoBytesSent(t *testing.T) {
 	barred(t, r)
 	f.saved(t, b, s, "notStarted", 0)
 }
+
+func TestIssueRetryDuringPause(t *testing.T) {
+	m, f := manager(t)
+	b, l := f.peer(t, m)
+	r := getRouter(t, m, b)
+	admit(r)
+	ctx := t.Context()
+	i := helperIntent("retry")
+	entered, resume := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	first := issue(ctx, r, i, func(s *start) (client.Command, error) {
+		close(entered)
+		<-resume
+		return testCommand(s)
+	})
+	receive(t, entered)
+	r.pause()
+	recovery := queryStart(ctx, r)
+	retry := f.queueStart(t, r, i, nil)
+	waitingStart(t, retry)
+	unblock()
+	c := startPeer(t, l, b.Instance)
+	startFrame(t, c, "start", 1)
+	check(t, wire.Write(c, wire.Reply{Outcome: "started", Process: 1}))
+	want := receive(t, first)
+	check(t, want.err)
+	check(t, receive(t, recovery))
+	if got := receive(t, retry); got != want {
+		t.Fatalf("retry %+v, want %+v", got, want)
+	}
+	barred(t, r)
+	m.detach(r)
+	startEOF(t, c)
+}

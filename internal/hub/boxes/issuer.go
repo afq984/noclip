@@ -43,17 +43,6 @@ func (r *router) turn(ctx context.Context, slot chan struct{}, recovery bool) (c
 	}, nil
 }
 
-// A retry can read the saved job even during recovery. Check before any
-// holder scan, then planStart repeats the lookup inside the start slot.
-func (r *router) priorStart(ctx context.Context, intent startIntent) (start, error) {
-	ctx, done, err := r.begin(ctx, false)
-	if err != nil {
-		return start{}, err
-	}
-	defer done()
-	return (records{r.local.db}).savedStart(ctx, r.local.id, intent)
-}
-
 // A nil release means the lookup found a saved operation or failed.
 // Only a fresh request takes the slot. Recheck it again at allocation.
 func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, prior func(context.Context) error) (context.Context, func(), error) {
@@ -86,7 +75,12 @@ func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, 
 				return nil, nil, errStale
 			}
 		}
-		call, done, err = r.turn(ctx, slot.turn, false)
+		if slot == nil {
+			// A holder scan may need the start slot itself.
+			call, done, err = r.begin(ctx, true)
+		} else {
+			call, done, err = r.turn(ctx, slot.turn, false)
+		}
 		if err == errStale && r.ctx.Err() == nil {
 			continue
 		}
@@ -120,6 +114,16 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 		return saved, err
 	}
 	defer done()
+	// Recovery may have barred admission while we held the slot.
+	// Wake retries to find this job without admitting fresh work.
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.recovering != nil {
+			close(r.recovering)
+			r.recovering = make(chan struct{})
+		}
+	}()
 	b := box{ID: r.local.id, Instance: r.client.Instance()}
 	s, err := db.planStart(ctx, b, intent)
 	if err != nil || s.Outcome != "" {

@@ -43,29 +43,33 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	if i.Kind != "agent" || i.Harness != "claude" {
 		return start{}, claude.ErrStart
 	}
-	if s, err := r.priorStart(ctx, i); !errors.Is(err, sql.ErrNoRows) {
-		return s, err
+	db := records{r.local.db}
+	var saved start
+	call, done, err := r.admitTurn(ctx, nil, nil, func(call context.Context) error {
+		var err error
+		saved, err = db.savedStart(call, r.local.id, i)
+		return err
+	})
+	if done == nil {
+		return saved, err
 	}
-	home, err := r.checkClaude(ctx, i, scan)
+	home, err := r.checkClaude(call, i, scan)
 	if err != nil {
 		// A concurrent copy may itself be the holder. On success
 		// issueStart repeats this lookup before and inside the slot.
-		if s, lookup := r.priorStart(ctx, i); !errors.Is(lookup, sql.ErrNoRows) {
+		defer done()
+		if s, lookup := db.savedStart(call, r.local.id, i); !errors.Is(lookup, sql.ErrNoRows) {
 			return s, lookup
 		}
 		return start{}, err
 	}
+	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		return claudeCommand(home, s)
 	})
 }
 
 func (r *router) checkClaude(ctx context.Context, i startIntent, scan registryScan) (string, error) {
-	ctx, done, err := r.begin(ctx, true)
-	if err != nil {
-		return "", err
-	}
-	defer done()
 	db := records{r.local.db}
 	b, err := db.load(ctx, r.local.id)
 	if err != nil {
