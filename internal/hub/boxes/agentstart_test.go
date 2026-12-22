@@ -22,7 +22,7 @@ func TestStartAgent(t *testing.T) {
 	made, err := f.m.Create(t.Context(), q, f.s)
 	check(t, err)
 	f.ids = append(f.ids, made.ID)
-	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude"}
+	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude", Name: "Fix the build"}
 	start := func(q AgentStart) (StartedAgent, error) { return f.m.StartAgent(t.Context(), f.s, q) }
 	saved := func() (n int) {
 		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_drivers").Scan(&n))
@@ -48,6 +48,13 @@ func TestStartAgent(t *testing.T) {
 		refuses(ErrFolder, func(q *AgentStart) { q.Folder = outside })
 	}
 
+	// An agent that starts one doesn't come through the app's API.
+	hidden, before := ask, saved()
+	hidden.Key, hidden.Name = "hidden", "a\u202eb"
+	if got, err := start(hidden); err == nil || got != (StartedAgent{}) || saved() != before {
+		t.Fatal(got, err, saved()-before)
+	}
+
 	var same [4]StartedAgent
 	var calls sync.WaitGroup
 	for i := range same {
@@ -66,10 +73,24 @@ func TestStartAgent(t *testing.T) {
 	}
 	agents, bad, err := Agents(t.Context(), f.db, made.ID, untold)
 	check(t, errors.Join(bad, err))
-	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != f.s.Home || a.Driver.State != "initializing" {
+	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != f.s.Home || a.Driver.State != "initializing" ||
+		a.Name != "Fix the build" || a.StartedBy != "" {
 		t.Fatal(a, *a.Driver)
 	}
+	// The record says who started it, and only an agent is named.
+	_, err = f.db.DB.Exec("UPDATE box_starts SET starter='a-other' WHERE job=?", first.Run)
+	check(t, err)
+	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
+	check(t, err)
+	if by := agents[0].StartedBy; by != "a-other" {
+		t.Fatal(by)
+	}
 	changed := ask
+	changed.Name = "Another"
+	if _, err := start(changed); !errors.Is(err, ErrKeyReused) {
+		t.Fatal(err)
+	}
+	changed = ask
 	changed.Folder = "work"
 	if _, err := start(changed); !errors.Is(err, ErrKeyReused) {
 		t.Fatal(err)
@@ -77,6 +98,7 @@ func TestStartAgent(t *testing.T) {
 
 	// A later agent sorts after an earlier one, also in a folder under the home.
 	changed.Key, changed.Mode, changed.Model = "two", "bypassPermissions", "default"
+	changed.Name = "" // none given, none made up
 	check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
 	second, err := start(changed)
 	check(t, err)
@@ -84,6 +106,11 @@ func TestStartAgent(t *testing.T) {
 		t.Fatal(first.Agent, second.Agent)
 	}
 	// A folder the box doesn't have is a failed agent, which a repeat gives again.
+	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
+	check(t, err)
+	if agents[1].Name != "" {
+		t.Fatal(agents[1].Name)
+	}
 	gone := ask
 	gone.Key, gone.Folder = "three", "/tmp/noclip-no-such-folder"
 	failed, err := start(gone)

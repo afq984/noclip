@@ -186,7 +186,8 @@ an offending frame.
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
-| `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
+| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent or `false`; in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
+| Any other `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
 | `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
 | `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
 | `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
@@ -196,6 +197,13 @@ an offending frame.
 | `stream_event`, `assistant` and `user` frames, the echo of a prompt, task and hook frames | | Yes |
 | Anything unrecognised | Counted in the state | Shown as unrecognised (Capabilities) |
 | Standard error, as bytes | Byte count; the last 4 KiB in the state as display text, a final line without a newline included | |
+
+- **Refusing.** noclip can't pass a request for permission on yet, and Claude Code asks even in the mode that doesn't:
+  for an `ask` rule or a hook in the user's settings, and for its own safety check, from a subagent too, also after the
+  turn has ended. The hub answers each `permission` once with a `deny` and words the agent can act on, which Claude Code
+  makes the step's result. A `refuse` request is saved before it's written; one the box says it didn't write is sent
+  again under a new key, at most five times. A request that was withdrawn gets none. Everything else is left unanswered:
+  the agent's questions to the user, other kinds of request, and ones whose mark or tool name is damaged.
 
 - **Summaries.** A `control` payload holds `subtype` and `error` from the reply, `session_state`, and:
   - `models`: each entry's `value`, and `commands`: each entry's `name`, in order, as long as their encoding fits the

@@ -62,7 +62,7 @@ func TestAgents(t *testing.T) {
 			check(t, errors.Join(bad, err))
 			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
 				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
-			want := hub.Agent{M: "box:" + b.ID, Term: "a", Name: "a", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
+			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
 				Kind: "claude", HarnessName: "Claude Code", Status: "unknown", Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}

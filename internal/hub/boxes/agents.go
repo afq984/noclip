@@ -69,22 +69,25 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 }
 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
-	var job, harness, session string
+	var job, harness, session, starter string
 	var r run
 	var resume, lost bool
-	a := hub.Agent{M: "box:" + box, Term: agent, Name: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
-	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,coalesce(s.session,''),
+	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
+	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,d.name,coalesce(s.starter,''),coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),'')
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &session, &a.Cwd, &r.outcome, &r.startup,
+		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	if starter != "owner" { // else the user started it
+		a.StartedBy = starter
+	}
 	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
 	a.Driver.State, a.Driver.Reason = r.driver()
 	if session != "" {

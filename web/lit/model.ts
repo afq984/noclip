@@ -33,6 +33,15 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** A box agent nobody named goes by its folder, as a terminal agent does (ux.md). */
+const named = (a: Agent) =>
+  a.name
+    ? a
+    : {
+        ...a,
+        name:
+          a.cwd?.split("/").filter(Boolean).pop() ?? a.harnessName ?? a.kind,
+      };
 /** How long an unsent answer stays for an agent the list doesn't have. */
 const answerWait = 24 * 60 * 60 * 1000;
 /** The draft key for what is written on a prompt's card. No conversation's key starts so. */
@@ -514,7 +523,7 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
-        this.agents = m.agents;
+        this.agents = m.agents.map(named);
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
         this.dropAnswers();
@@ -542,7 +551,7 @@ export class HubStore extends HubState {
         void this.flush();
         break;
       case "agents.delta": {
-        const upsert = m.upsert ?? [],
+        const upsert = (m.upsert ?? []).map(named),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,

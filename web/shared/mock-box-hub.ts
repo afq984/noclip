@@ -85,14 +85,30 @@ const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: stri
 /** A string's size on the wire, without its quotes. */
 const size = (v: string) => encodedBytes(v) - 2;
 const control = /\p{Cc}/u;
+// The hub's rule: something to see, nothing that hides, reorders or breaks the line. Joiners and
+// variation selectors may follow something visible.
+const shaping = /[\p{Join_Control}\p{Variation_Selector}]/u;
+const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+function validName(name: string): boolean {
+  let seen = false;
+  for (const c of name) {
+    if (shaping.test(c)) {
+      if (!seen) return false;
+    } else if (hidden.test(c)) return false;
+    else seen ||= /[\p{L}\p{N}\p{P}\p{S}]/u.test(c);
+  }
+  return seen;
+}
+
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
-  const { folder, model } = q;
+  const { folder, model, name } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
   if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
     return fail("bad_request");
+  if (name !== undefined && (size(name) > boxLimits.name || !validName(name))) return fail("bad_request");
   return;
 }
 
@@ -391,7 +407,7 @@ export class MockBoxes {
     const bad = badChoices(q) ?? (this.take("folder") && fail("bad_request", { reason: "folder" }));
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
@@ -401,7 +417,7 @@ export class MockBoxes {
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
-    const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
+    const a: Agent = { ...this.agent(q.box, term, q.harness), name: q.name ?? "", ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });

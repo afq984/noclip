@@ -494,3 +494,32 @@ func TestBoxRevisionHistory(t *testing.T) {
 		}
 	}
 }
+
+// The box host's home is the user's own, so no record may lead to deleting it,
+// filling it or copying a login into it. Every other box may.
+func TestHostBoxRules(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.migrateBoxes(true); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, "PRAGMA foreign_keys=0") // only the rules of one row are under test
+	for _, id := range []string{"host", "b-1"} {
+		execSQL(t, s.DB, createBox, id)
+		for _, q := range []string{
+			`UPDATE boxes SET phase='deleting' WHERE id=?1`,
+			`INSERT INTO box_folders VALUES(?1,'home',1,1,1)`,
+			`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision)
+				VALUES(?1,'i',1,'j','login','dev','k','claude',1)`,
+			`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state) VALUES(?1,1,'dev','k','j','login','held')`,
+		} {
+			_, err := s.DB.Exec(q, id)
+			if refused := err != nil && strings.Contains(err.Error(), "CHECK constraint"); refused != (id == "host") || id != "host" && err != nil {
+				t.Errorf("%s: %s: %v", id, q, err)
+			}
+		}
+	}
+}

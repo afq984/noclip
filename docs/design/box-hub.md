@@ -36,6 +36,10 @@ each child it keeps input IDs and outcomes, separate stdout and stderr positions
 the harness events needed for delivery or recovery. These include pending approvals and
 stop reasons that the harness may omit from its own session record.
 
+An agent's name is a label, kept apart from the request that started it so that the user can
+change it later. The records refuse to mark the box `host` as `deleting`, to record its home as a
+folder noclip made, and to hold a login helper or copy for it: its home is the user's own.
+
 The session belongs to the harness in the box. The hub's session list is a cache.
 Stopping a box preserves its home and records. Only the user can confirm deletion.
 After confirmed unit exit, walk from trusted directory descriptors, child first,
