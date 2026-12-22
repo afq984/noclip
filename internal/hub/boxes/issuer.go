@@ -4,19 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net"
+	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
 )
 
 // Bar new work before releasing an unsettled slot. Only full recovery
 // can reopen admission, even if a later query settles this start.
-func (r *router) pause() {
+func (r *router) pause() []chan struct{} {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.recovering == nil {
 		r.recovering = make(chan struct{})
+		r.prior = slices.Collect(maps.Keys(r.active))
 	}
+	return r.prior
 }
 
 // Agents, helpers and recovery share the slot through the outcome commit.

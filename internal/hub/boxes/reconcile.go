@@ -1,0 +1,152 @@
+package boxes
+
+import (
+	"cmp"
+	"context"
+	"sync"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+type recoveryWork struct {
+	agents []child
+	last   map[child]uint64
+	calls  []func(context.Context) error
+}
+
+// Only saved bindings authorize socket operations. A helper owns its
+// pending input through cleanup. A held prompt has no ID to query.
+func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
+	w := recoveryWork{last: make(map[child]uint64)}
+	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.job,s.start_id,coalesce(s.process,0),s.revision,s.kind,
+		coalesce(p.input_state,''),coalesce(p.forget_state,''),coalesce(p.last_input_id,0),
+		coalesce(i.input_id,0),coalesce(q.hub_id,0),coalesce(q.source,''),coalesce(q.request_key,''),
+		coalesce(q.kind,''),coalesce(q.turn,''),coalesce(q.question,'')
+		FROM box_starts s LEFT JOIN box_processes p USING(box,instance,process)
+		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'
+		LEFT JOIN box_requests q ON (q.box,q.source,q.request_key)=(i.box,i.source,i.request_key) AND q.job=s.job
+		WHERE s.box=? AND s.instance=? AND s.outcome IN ('pending','started') AND p.forget_state IS NOT 'forgotten'
+		ORDER BY s.process`, b.ID, b.Instance)
+	if err != nil {
+		return w, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i input
+		i.Box, i.Instance = b.ID, b.Instance
+		var kind, state, forget string
+		var revision int64
+		var last uint64
+		if err := rows.Scan(&i.Job, &i.ID, &i.Process, &revision, &kind, &state, &forget, &last,
+			&i.InputID, &i.HubID, &i.Source, &i.Key, &i.Kind, &i.Turn, &i.Question); err != nil {
+			return w, err
+		}
+		k := i.child
+		if revision != b.Launch || k.Process != 0 && forget == "" || i.InputID != 0 && (i.InputID != last || i.HubID == 0 || forget != "kept") {
+			return w, errStale
+		}
+		switch {
+		case k.Process == 0:
+			w.calls = append(w.calls, r.recoverStart)
+		case kind != "agent":
+			w.calls = append(w.calls, func(ctx context.Context) error { return r.finishHelper(ctx, k, true) })
+		case forget == "pending":
+			w.calls = append(w.calls, func(ctx context.Context) error { return r.release(ctx, k, outputPass{}, false) })
+		default:
+			w.agents = append(w.agents, k)
+			w.last[k] = last
+			if i.InputID != 0 {
+				w.calls = append(w.calls, func(ctx context.Context) error { return r.recoverInput(ctx, i) })
+			}
+			if state == "closing" {
+				w.calls = append(w.calls, func(ctx context.Context) error { return r.recoverClose(ctx, k) })
+			}
+		}
+	}
+	return w, rows.Err()
+}
+
+func caughtUp(got streamProgress, target wire.Stream) bool {
+	return got.Stalled || got.End >= target.End && (!target.EOF || got.EOF)
+}
+
+// Leave admission closed. Drain even while queries are pending. A child
+// can need journal space before it reads more input. On every pass reload
+// new bindings and closes, including those caused by our own observations.
+func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
+	if r.client.Instance() != b.Instance || b.Instance == "" {
+		return outputPass{}, errStale
+	}
+	if _, err := r.watch(ctx, 0, 0); err != nil {
+		return outputPass{}, err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	var group sync.WaitGroup
+	defer func() { cancel(nil); group.Wait() }()
+	var done chan struct{}
+	var pass outputPass
+	for {
+		w, err := r.work(ctx, b)
+		if err != nil {
+			return outputPass{}, cmp.Or(context.Cause(ctx), err)
+		}
+		if done == nil && len(w.calls) != 0 {
+			for _, call := range w.calls {
+				group.Go(func() {
+					if err := call(ctx); err != nil {
+						cancel(err)
+					}
+				})
+			}
+			done = make(chan struct{})
+			go func() { group.Wait(); close(done) }()
+		}
+		if done == nil && pass.owner != nil && !pass.More {
+			if pass.listed != len(pass.seen) || len(w.agents) != len(pass.seen) {
+				return outputPass{}, errStale
+			}
+			for _, k := range w.agents {
+				p, ok := pass.status[k]
+				got := pass.seen[k]
+				if !ok || p.LastID > w.last[k] || !caughtUp(got.Stdout, p.Stdout) || !caughtUp(got.Stderr, p.Stderr) {
+					return outputPass{}, errStale
+				}
+				if p.Exit != nil || p.ExitUnknown {
+					if err := r.release(ctx, k, pass, false); err == nil {
+						pass.More = true
+					} else if err != errReleaseWaiting {
+						return outputPass{}, err
+					}
+				}
+			}
+			if !pass.More {
+				return pass, ctx.Err()
+			}
+			pass = outputPass{}
+			continue
+		}
+		if done == nil || len(w.agents) != 0 {
+			pass, err = r.readBox(ctx, w.agents, pass, nil, func(child, claude.Live) {})
+			if err != nil {
+				return outputPass{}, cmp.Or(context.Cause(ctx), err)
+			}
+			if pass.blocked {
+				return pass, errReleaseWaiting
+			}
+		}
+		if done != nil && (!pass.More || len(w.agents) == 0) {
+			select {
+			case <-done:
+				// Reconfirm from durable positions against a fresh watch.
+				done, pass = nil, outputPass{}
+			case <-ctx.Done():
+			case <-time.After(100 * time.Millisecond):
+			}
+			if err := context.Cause(ctx); err != nil {
+				return outputPass{}, err
+			}
+		}
+	}
+}

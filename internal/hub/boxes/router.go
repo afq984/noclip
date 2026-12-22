@@ -232,6 +232,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		local: localRecords{m.store, id, m.runtime}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
+		active:  make(map[chan struct{}]struct{}),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
 		readers: make(map[int]chan struct{}), pool: m.output, waiting: make(chan struct{}, 1),
 	}
@@ -288,6 +289,8 @@ type router struct {
 	cancel     context.CancelFunc
 	mu         sync.Mutex
 	recovering chan struct{} // wake on start completion, clear on admission
+	active     map[chan struct{}]struct{}
+	prior      []chan struct{} // registrations in flight when admission closed
 	startSlot  chan struct{}
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot
@@ -320,12 +323,18 @@ func (r *router) begin(ctx context.Context, requireReady bool) (context.Context,
 	if r.ctx.Err() != nil || requireReady && r.recovering != nil {
 		return nil, nil, errStale
 	}
+	finished := make(chan struct{})
+	r.active[finished] = struct{}{}
 	r.workers.Add(1)
 	call, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(r.ctx, cancel)
 	return call, func() {
 		stop()
 		cancel()
+		r.mu.Lock()
+		delete(r.active, finished)
+		close(finished)
+		r.mu.Unlock()
 		r.workers.Done()
 	}, nil
 }

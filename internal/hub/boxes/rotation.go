@@ -40,6 +40,8 @@ type outputPass struct {
 	seen    map[child]readProgress
 	status  map[child]wire.Process
 	Counter uint64
+	listed  int
+	blocked bool // the shared journal stalled after an idle watch
 	More    bool
 	Stalled []child
 }
@@ -71,7 +73,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		r.pause()
 		return outputPass{}, err
 	}
-	pass := outputPass{owner: r, Counter: snap.Counter, seen: make(map[child]readProgress), status: make(map[child]wire.Process)}
+	pass := outputPass{owner: r, Counter: snap.Counter, listed: len(snap.Processes), seen: make(map[child]readProgress), status: make(map[child]wire.Process)}
 	var full, visited bool
 	for _, k := range known {
 		i, ok := slices.BinarySearchFunc(snap.Processes, k.Process, func(p wire.Process, n int) int { return p.Number - n })
@@ -129,6 +131,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		pass.Stalled = nil
 	}
 	if len(pass.Stalled) != 0 {
+		pass.blocked = true
 		r.pause()
 	}
 	for _, k := range known {

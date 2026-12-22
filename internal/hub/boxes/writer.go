@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"syscall"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -186,7 +187,11 @@ func (r *router) finishInput(ctx context.Context, w input, out client.Outcome, e
 
 // cleanHelper takes one step for an abandoned or finished helper. The
 // caller retries on progress or a watch change. Never log helper output.
-func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
+func (r *router) cleanHelper(ctx context.Context, k child) error {
+	return r.finishHelper(ctx, k, false)
+}
+
+func (r *router) finishHelper(ctx context.Context, k child, recovery bool) (err error) {
 	ctx, done, err := r.begin(ctx, false)
 	if err != nil {
 		return err
@@ -200,8 +205,9 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 		return err
 	}
 	defer unlock()
+	var signalErr error
 	defer func() {
-		if err != nil && err != errHelperWaiting && !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && (err != errHelperWaiting || signalErr != nil) && !errors.Is(err, sql.ErrNoRows) {
 			r.pause()
 			err = errors.New("box helper cleanup incomplete")
 		}
@@ -209,15 +215,20 @@ func (r *router) cleanHelper(ctx context.Context, k child) (err error) {
 	db := r.local.db.DB
 	const target = ` WHERE box=?1 AND instance=?2 AND process=?3`
 	var state string
+	var scanOrRead bool
 	err = db.QueryRowContext(ctx, `UPDATE box_processes SET input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END`+target+`
-		AND EXISTS (SELECT 1 FROM box_starts JOIN box_instances USING(box,instance) JOIN boxes ON id=box
-		WHERE box=?1 AND instance=?2 AND process=?3 AND job=?4 AND start_id=?5 AND agent IS NULL AND kind<>'agent'
-		AND retired_at IS NULL AND runtime_dir=?6) RETURNING forget_state`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&state)
+		AND EXISTS (SELECT 1`+processBinding+` AND s.agent IS NULL AND s.kind<>'agent')
+		RETURNING forget_state,(SELECT source='hub' AND harness='claude' AND kind IN ('registry','transcript')
+		FROM box_starts`+target+`)`, k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&state, &scanOrRead)
 	if err != nil || state == "forgotten" {
 		return err
 	}
 	if state == "kept" {
+		if recovery && scanOrRead {
+			// The old runner and its timer are gone. The group may
+			// already be gone too. Only EOF and exit permit Forget.
+			signalErr = r.client.Signal(ctx, k.Process, syscall.SIGKILL, true)
+		}
 		// Close independently of the slot to interrupt a blocked writer.
 		if err := r.client.CloseInput(ctx, k.Process); err != nil {
 			return err
