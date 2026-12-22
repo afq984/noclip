@@ -14,6 +14,7 @@ import { icon } from "./icons.ts";
 import { newAgent } from "./agent-start.ts";
 import { canStartAgents } from "./new-agent.ts";
 import {
+  boxName,
   boxNote,
   boxOf,
   boxOffer,
@@ -160,7 +161,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : html`<span
               class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
               ><span class="row-word">${word} · </span
-              >${needs ? `${box ? `Box ${box.label}` : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
+              >${needs ? `${box ? boxName(box) : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
                 a.chatQuestion
                   ? `Asks in chat: ${a.chatQuestion.text}`
                   : a.unreadChat && a.line2?.src === "chat"
@@ -254,7 +255,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const halted = m.boxAsks.stopped(box);
             const stopping = pending === "stop";
             const note = stopping ? "Stopping…" : boxNote(box, off);
-            const offer = halted || stopping ? undefined : boxOffer(box, off);
+            const host = box.kind === "host";
+            // The app has no Stop for the host.
+            const offer =
+              host || halted || stopping ? undefined : boxOffer(box, off);
             const why = halted
               ? "Its processes have stopped."
               : stopping
@@ -280,8 +284,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
                     @click=${() => m.toggleMachine(`box:${box.box}`)}
                   >
-                    ${icon("box")}<span class="box-name"
-                      ><span class="sr-only">Box </span>${box.label}</span
+                    ${icon(host ? "host" : "box")}<span class="box-name"
+                      >${host ? "Host" : html`<span class="sr-only">Box </span>${box.label}`}</span
                     ><span class="chev" aria-hidden="true">›</span
                     ><span
                       class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}

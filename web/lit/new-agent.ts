@@ -9,7 +9,7 @@ import {
   tooLong,
   type Place,
 } from "./agent-start.ts";
-import { boxNote } from "./boxes.ts";
+import { boxName, boxNote } from "./boxes.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 
@@ -52,7 +52,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       ${icon(host ? "host" : "box")}
       <span class="place-name">${name}</span>
       <span class="place-where"
-        >${host ? "Host" : `Box ${box.label}`} ·
+        >${boxName(box)} ·
         ${shown(place.folder)}${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>

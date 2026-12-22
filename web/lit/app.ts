@@ -45,7 +45,7 @@ import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
-import { boxHold, boxNote, boxOf, listOrder } from "./boxes.ts";
+import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
@@ -713,7 +713,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       >`;
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
-      ><span class="where-label">· Box ${box.label}</span>
+      ><span class="where-label">· ${boxName(box)}</span>
       ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
       <span class="where-rest">${rest}</span></span
     >`;

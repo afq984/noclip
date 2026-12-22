@@ -1764,3 +1764,21 @@ for (const size of sizes)
     );
     await expect(field).toHaveValue("");
   });
+
+test("the host is marked Host, with no actions of a box", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const host = page.locator('[data-testid="box-group"][data-box="host"]');
+  await expect(host.getByRole("heading")).toHaveText(/^\s*Host/);
+  await expect(
+    host.getByRole("button", { name: /actions|Start|Stop/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  await screen.getByRole("button", { name: /Home/ }).click();
+  await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  const header = page.getByTestId("conversation").locator("header");
+  await expect(header).toContainText("Host");
+  await expect(header).not.toContainText("Box Host");
+});

@@ -12,6 +12,9 @@ import type { HubStore } from "./model.ts";
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
 }
+/** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
+export const boxName = (box: Box) =>
+  box.kind === "host" ? "Host" : `Box ${box.label}`;
 /** Agents as the list shows them: box by box, each box's rows by `term`, then the terminals'.
  * A box agent's `term` is its ID, which begins with its creation time (hub-13b2-plan.md), so a
  * new agent goes last and no row moves, whatever order the hub sent them in. */
@@ -181,6 +184,6 @@ export function boxHold(model: HubStore, a: Agent) {
     box.router ||
     boxReason(box) === "closed"
   )
-    return `Can't send yet: box ${box.label} · ${boxNote(box, off)}`;
+    return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
   return a.outcome === "unknown" ? "Resume the agent to send" : "";
 }
