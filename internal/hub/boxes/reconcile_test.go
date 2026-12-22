@@ -360,8 +360,9 @@ func TestReconcileCrash(t *testing.T) {
 				case "prompt", "interrupt":
 					if cut != "before" {
 						var out string
-						check(t, p.db.DB.QueryRow("SELECT outcome FROM box_inputs WHERE process=2 AND input_id=1").Scan(&out))
-						if sent && out != "written" || !sent && out != "notWritten" {
+						check(t, p.db.DB.QueryRow("SELECT coalesce(outcome,state) FROM box_requests LEFT JOIN box_inputs USING(box,source,request_key) WHERE job=? AND kind=?",
+							k.Job, map[string]string{"prompt": "message", "interrupt": op}[op]).Scan(&out))
+						if sent && out != "written" || !sent && out != map[string]string{"prompt": "held", "interrupt": "notWritten"}[op] {
 							t.Fatalf("outcome %q", out)
 						}
 					}

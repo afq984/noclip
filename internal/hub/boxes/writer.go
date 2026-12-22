@@ -185,7 +185,7 @@ func (r *router) finishInput(ctx context.Context, w input, out client.Outcome, e
 		}
 		return w, err
 	}
-	if err := (records{r.local.db}).finishInput(ctx, w, out, missing); err != nil {
+	if err := (records{r.local.db}).finishInput(ctx, w, out, missing, err != nil); err != nil {
 		r.pause()
 		return w, err
 	}

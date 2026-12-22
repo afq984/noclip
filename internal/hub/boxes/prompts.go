@@ -170,7 +170,6 @@ func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligibl
 			AND e.stream='stdout' AND e.decision='applied' AND e.correlation=r.line_id AND e.kind IN ('receipt','listed')
 		LEFT JOIN results ON e.kind='listed' AND e.turn=results.turn
 		WHERE r.box=?1 AND r.job=?4 AND r.kind='message' AND r.state='dispatched'
-			AND i.outcome IS NOT 'notWritten'
 		ORDER BY r.hub_id,e.end_offset,e.ordinal`, w.Box, w.Instance, w.Process, w.Job)
 	if err != nil {
 		return false, err

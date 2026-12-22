@@ -131,6 +131,9 @@ func TestAdmissionStoppedInput(t *testing.T) {
 	if _, got := send(k, "second"); got.Outcome != client.NotWritten {
 		t.Fatalf("second prompt %+v", got)
 	}
+	if w, err := loadInput(ctx, p.db.DB, k, message("second")); err != nil || w.State != "discarded" {
+		t.Fatalf("second prompt %+v %v", w, err)
+	}
 	left, err := p.r.holdPrompt(ctx, k, message("left"), blocks())
 	check(t, err)
 	p.status(t, k, "ready/open")

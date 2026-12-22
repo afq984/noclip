@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -200,7 +201,7 @@ func TestDeliveryKilledHub(t *testing.T) {
 			switch {
 			case says == "dispatched written ":
 				want = append(want, line)
-			case says != "dispatched notWritten " || len(cuts[rid]) == 0:
+			case says != "discarded  not_written" || len(cuts[rid]) < maxCuts:
 				t.Errorf("%s reads %q, cut %d times", rid, says, len(cuts[rid]))
 			}
 		}
@@ -339,4 +340,73 @@ func TestDeliveryDrops(t *testing.T) {
 	reads(fourth, "dispatched written -")
 	reads(lost, "discarded - agent_suspended")
 	until(t, "four messages", func() bool { return len(took(t, a)) == 4 })
+}
+
+// Nothing of a message was written, so it waits again, before the later one.
+// Unless its run takes no more input, or it was cut off too often.
+func TestDeliveryNotWritten(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	b, k := f.claudeAgent(t)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	b = f.want(t, b.ID, "running", 1, 1, "i")
+	send := func(n int) sendRecord {
+		s := prompt(b, k)
+		s.RID = testRID(n)
+		return f.admitted(t, s)
+	}
+	cut := func(id uint64, stopped bool) (state string) {
+		t.Helper()
+		heads, err := f.holdHeads(ctx, b)
+		check(t, err)
+		if len(heads) != 1 || heads[0].HubID != id {
+			t.Fatalf("heads %+v, want %d", heads, id)
+		}
+		w, sent, err := f.dispatchHeld(ctx, heads[0])
+		check(t, err)
+		if !sent {
+			t.Fatal("not sent")
+		}
+		var before, after, accepted, at int64
+		check(t, f.db.DB.QueryRow("SELECT version,accepted_at FROM box_sends WHERE hub_id=?", id).Scan(&before, &accepted))
+		check(t, f.finishInput(ctx, w, client.NotWritten, false, stopped))
+		check(t, f.db.DB.QueryRow(`SELECT state||' '||coalesce(reason,'-')||' '||(body IS NOT NULL),version,accepted_at
+			FROM box_sends JOIN box_requests USING(box,hub_id) WHERE hub_id=?`, id).Scan(&state, &after, &at))
+		if after <= before || at != accepted {
+			t.Errorf("version %d, was %d; accepted at %d, was %d", after, before, at, accepted)
+		}
+		return state
+	}
+	reads := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("reads %q, want %q", got, want)
+		}
+	}
+	first, second := send(1).HubID, send(2).HubID
+	for range maxCuts - 1 {
+		reads(cut(first, false), "held - 1")
+	}
+	heads, err := f.holdHeads(ctx, b)
+	check(t, err)
+	w, _, err := f.dispatchHeld(ctx, heads[0])
+	check(t, err)
+	check(t, f.settleInput(ctx, w, client.Written))
+	for range maxCuts - 1 { // counted anew after one that went
+		reads(cut(second, false), "held - 1")
+	}
+	reads(cut(second, false), "discarded not_written 0")
+	reads(cut(send(3).HubID, true), "discarded agent_gone 0")
+
+	// The user stops the agent, or its output can't be followed, during the write.
+	for i, c := range [][2]string{
+		{"agent_suspended", "INSERT INTO box_stream_ranges SELECT box,instance,process,'stdout','fault',0,NULL,'x','' FROM box_processes"},
+		{"agent_gone", "DELETE FROM box_stream_ranges; UPDATE box_processes SET input_state='closing'"},
+	} {
+		f.exec(t, "DELETE FROM box_stream_ranges")
+		id := send(4 + i).HubID
+		f.exec(t, "CREATE TRIGGER during AFTER INSERT ON box_inputs BEGIN "+c[1]+"; END")
+		reads(cut(id, false), "discarded "+c[0]+" 0")
+		f.exec(t, "DROP TRIGGER during")
+	}
 }

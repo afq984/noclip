@@ -464,10 +464,39 @@ func (r records) discardHeld(ctx context.Context, w input, reason string) error 
 }
 
 func (r records) settleInput(ctx context.Context, w input, outcome client.Outcome) error {
-	return r.finishInput(ctx, w, outcome, false)
+	return r.finishInput(ctx, w, outcome, false, false)
 }
 
-func (r records) finishInput(ctx context.Context, w input, outcome client.Outcome, missing bool) error {
+// maxCuts is how often in a row an agent's writes may be cut off before a
+// message is given up. It may be what ends the hub each time.
+const maxCuts = 3
+
+// takeBack settles a prompt of which the box says that nothing was written, and
+// that nothing will be under its input ID. It goes back on hold, before any later
+// one, while its run takes input. Otherwise it's discarded. stopped says the box
+// doesn't take the agent's input any more. Each cut leaves a gap in the IDs.
+func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
+	if err := changeOne(ctx, c, "DELETE FROM box_inputs WHERE box=? AND instance=? AND process=? AND input_id=? AND outcome='notWritten'",
+		w.Box, w.Instance, w.Process, w.InputID); err != nil {
+		return err
+	}
+	var reason string
+	if err := c.QueryRowContext(ctx, `SELECT CASE WHEN ?3 OR NOT `+holdRuns+` THEN 'agent_gone'
+		WHEN NOT `+currentHold+` THEN 'agent_suspended'
+		WHEN last_input_id-(SELECT coalesce(max(input_id),0) FROM box_inputs i
+			WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process))>=?4 THEN 'not_written' ELSE '' END
+		FROM box_starts s JOIN box_processes USING(box,instance,process) WHERE s.box=?1 AND s.job=?2`,
+		w.Box, w.Job, stopped, maxCuts).Scan(&reason); err != nil {
+		return err
+	}
+	if err := changeOne(ctx, c, `UPDATE box_requests SET state=CASE ?3 WHEN '' THEN 'held' ELSE 'discarded' END,
+		body=CASE ?3 WHEN '' THEN body END WHERE box=?1 AND hub_id=?2 AND state='dispatched'`, w.Box, w.HubID, reason); err != nil {
+		return err
+	}
+	return sendChanged(ctx, c, w, reason)
+}
+
+func (r records) finishInput(ctx context.Context, w input, outcome client.Outcome, missing, stopped bool) error {
 	if outcome != client.Written && outcome != client.NotWritten && outcome != client.Unknown {
 		return errStale
 	}
@@ -506,6 +535,9 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 			if err := checkStartup(ctx, c, w.child); err != nil {
 				return err
 			}
+		}
+		if outcome == client.NotWritten && w.Kind == "message" && w.LineID != "" {
+			return takeBack(ctx, c, w, stopped)
 		}
 		if err := changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
 			WHERE box=? AND source=? AND request_key=? AND job=? AND state='dispatched'`,
