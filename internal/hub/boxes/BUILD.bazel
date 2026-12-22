@@ -35,6 +35,7 @@ go_library(
 go_test(
     name = "boxes_test",
     srcs = [
+        "bad_output_test.go",
         "claude_test.go",
         "controls_test.go",
         "creation_test.go",

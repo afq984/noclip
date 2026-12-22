@@ -227,9 +227,9 @@ func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
 		// A later reset can follow a different first fault on this stream.
 		if err := c.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
-			JOIN box_stream_ranges f USING(box,instance,process)
+			JOIN box_stream_ranges f USING(box,instance,process) JOIN box_processes p USING(box,instance,process)
 			WHERE d.box=? AND d.disposition<>'ended' AND f.kind='fault'
-			AND (f.code IN ('reset','session_change') OR EXISTS (
+			AND (p.bad_move OR f.code IN ('reset','session_change') OR EXISTS (
 				SELECT 1 FROM box_events e WHERE e.box=s.box AND e.instance=s.instance AND e.process=s.process
 				AND e.stream='stdout' AND e.decision='refused'
 				AND (e.kind='reset' OR (e.kind='session' AND e.correlation IS NOT s.session)))))`, s.Box).Scan(&blocked); err != nil {

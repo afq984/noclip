@@ -25,6 +25,7 @@ type streamProgress struct {
 type readProgress struct {
 	Stdout, Stderr streamProgress
 	More, Partial  bool
+	Capped         bool
 }
 
 // Serialize visits through the last confirmation. A waiter must load
@@ -171,9 +172,20 @@ func (x *outputReader) feed(out client.Output) []byte {
 	return line
 }
 
+func (x *outputReader) checkCap(ctx context.Context, l localRecords) error {
+	k := x.k
+	err := l.db.DB.QueryRowContext(ctx, `SELECT suspended_bytes=? FROM box_processes WHERE box=? AND instance=? AND process=?`,
+		suspendedLimit, k.Box, k.Instance, k.Process).Scan(&x.Capped)
+	x.Stdout.Stalled = x.Stdout.Stalled || x.Capped
+	return err
+}
+
 func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) error {
 	c := &x.in.Checkpoint
 	x.Stdout.End, x.Stderr.End = max(c.Stdout, unchanged), c.Stderr
+	if err := x.checkCap(ctx, r.local); err != nil {
+		return err
+	}
 	for round := 1; ; round++ {
 		var faults []streamRange
 		var out client.Output
@@ -244,7 +256,10 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 		if n < 0 || n > d.Stdout || p.Stderr-in.Checkpoint.Stderr != d.Stderr {
 			return errStale
 		}
-		if n < d.Stdout && (n == 0 || in.Stdout[n-1] != '\n') {
+		if err := x.checkCap(ctx, l); err != nil {
+			return err
+		}
+		if !x.Capped && n < d.Stdout && (n == 0 || in.Stdout[n-1] != '\n') {
 			return errStale
 		}
 		for _, item := range d.Live {
@@ -255,7 +270,7 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 		}
 		in.Checkpoint = claude.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
 		in.Stdout, in.Stderr, faults = in.Stdout[n:], nil, nil
-		if x.Stdout.Stalled && n == d.Stdout {
+		if x.Capped || x.Stdout.Stalled && n == d.Stdout {
 			in.Stdout = nil
 		}
 		if n == 0 || len(in.Stdout) == 0 {

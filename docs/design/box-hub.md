@@ -225,6 +225,7 @@ box deletion cascades. Check cross-row conditions on the transaction's connectio
 | `box_processes` | `startup` | For this driver, waiting → ready or failed. Other children have null startup. The ready flag is `startup=ready`. Set it and clear only the matching Resume target together. | 4d |
 | `box_processes` | Reuse `adapter_version` and `adapter_state` | Decoder state alone remembers whether a turn has ever opened. Version 1 includes the current turn, its init status, process advertisements and open question IDs. No extra column. | 4d |
 | `box_processes` | Reuse `input_state` | `closing` means close due for Stop, Drain and uncertain framing. Both closing and closed bar allocation. | 4b.2 |
+| `box_processes` | `suspended_bytes`, `suspended_digest`, `bad_start`, `bad_end`, `bad_count`, `bad_code`, `bad_move` | Charge individual event rows after suspension. Store the last batch digest and one run of later damaged frames. Keep evidence of a session move until release. | Streaming |
 | `box_events` | `decision`, `matched_hub_id` | Require `applied`, `refused` or `recorded` (no effect). Keep decoded fields immutable. Optional `(box, matched_hub_id)` references the unique request. Check its assigned child, job and kind. | 4d |
 | New `box_stream_ranges` | Child, `stream`, `kind`, `start_offset`, `end_offset`, `code`, `reason` | Primary key (child, stream, kind). Child references `box_processes` with cascading deletion. Stream is stdout or stderr. Kind is fault or loss. Require a reason code, bounded detail and nonnegative start. Exclusive end is at least start or null for unknown extent. | 4d |
 
@@ -400,8 +401,8 @@ and the matching turn in `turn`. At commit remove only that question from
 restart. A matching result or a driver leaving live status also closes the display.
 An Interrupt request alone proves no withdrawal. No question can be answered here.
 
-Keep decoded events immutable. Store the router's decision to apply or refuse each
-effect separately under the event key in the same commit. For malformed or
+Keep individual events immutable. Store the router's decision to apply or refuse
+each effect under the event key in the same commit. For malformed or
 truncated output, a session change or another logically refused effect, end the
 batch at the offending frame. Commit its reason and decoder state at that boundary
 with the suspension on the child. Keep the old claim. Suspend
@@ -409,6 +410,34 @@ turn-dependent effects and sends from that frame onward, including the rest of t
 same read. Never let a later result settle the old turn. Replay compares the decoded
 facts and preserves the original refusal. A stale binding or storage failure instead
 rolls back the transaction and requires reload.
+
+Keep the first fault's exact range and reason per stream. After suspension,
+group later malformed or truncated lines, rejected advertisements, resets and
+session changes into one run on the child. Count each damaged frame once,
+including a move with several observations. Record the first reason and the
+range from its first byte through the last damaged frame. Good lines in between
+do not add to the count or split the run. A separate flag remembers any grouped
+session move or reset for the box-wide Attach and Resume check. Keep the other
+frames' facts and decisions, including matched receipts. Commit the run with both
+positions and the decoder state. Compare the last suspended batch's SHA-256
+digest of committed stdout and decoded events on replay without counting again.
+
+Allow 128 KiB of individual event rows per child starting at the first refused
+stdout frame, or from the next batch if another stream suspended the child
+first. For each row, charge the lengths of its fields and payload, two copies
+of the box and instance keys and 256 bytes for fixed fields and index overhead.
+Live text and grouped frames use none of this allowance. The decoder state
+keeps its separate 64 KiB bound. SQLite page allocation and
+the write-ahead log vary independently of these record sizes.
+
+If the next frame would exceed the allowance, leave the whole frame
+uncommitted, even when the frame itself caused suspension.
+Keep that first fault's exact range in either case. On reaching the allowance
+or refusing a frame for space, persist the stall. Stop reading and confirming
+stdout across restarts, continue stderr and expose Stop and explicit discard.
+A capped child stays on the stalled list. The cap alone leaves admission open
+for healthy agents in the same box. Unread bytes can still fill the shared box
+journal. Other boxes keep working.
 
 For a gap, regressing end, oversized line or unusable state, record a fault at the
 last safe position without advancing it. Keep the affected range and reason even

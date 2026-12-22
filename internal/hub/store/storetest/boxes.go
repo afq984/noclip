@@ -69,6 +69,8 @@ func PopulateBoxes(t testing.TB, db *sql.DB) func(*sql.DB) {
 			('b','i',8,'stdout',28,0,'reset','lost',1,x'04','refused',NULL,NULL),
 			('b','i',9,'stdout',17,0,'control_ok',NULL,1,x'05','applied','e2c66760-556e-5d5e-b048-90be88be6822',5),
 			('b','i',7,'stderr',8,0,'diagnostic',NULL,1,x'06','recorded',NULL,NULL);
+		UPDATE box_processes SET suspended_bytes=131072,suspended_digest=zeroblob(32),
+			bad_count=2,bad_start=28,bad_end=40,bad_code='malformed',bad_move=1,stdout_consumed=40 WHERE process=8;
 		INSERT INTO box_stream_ranges VALUES
 			('b','i',8,'stdout','fault',12,28,'reset','session changed'),
 			('b','i',8,'stdout','loss',12,43,'discard','discarded tail'),

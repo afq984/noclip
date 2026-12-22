@@ -97,9 +97,14 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 			if err := batch.prepare(ctx, c, k, current, fresh, safe, &to, &out); err != nil {
 				return err
 			}
+			if to.Stdout > old.Stdout && (!safe || len(batch.faults) != 0) {
+				if err := batch.bound(ctx, c, k, fresh, safe, &to, &out); err != nil {
+					return err
+				}
+			}
 			faults = append(faults, batch.faults...)
 		}
-		replay := progress && reflect.DeepEqual(current, to)
+		replay := progress && !fresh && reflect.DeepEqual(current, to)
 		if !replay && !fresh {
 			return errStale
 		}
@@ -160,7 +165,6 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 	}
 	last, ordinal := from, 0
-	var broken []frameFault
 	for _, e := range events {
 		if e.End <= from || e.End < last || e.End > to || e.Kind == "" || !replay && limit >= 0 && e.End > limit && e.End != to {
 			return errStale
@@ -203,11 +207,6 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && batch.refused[e.End]) {
 			decision = "refused"
 		}
-		if batch != nil && limit < 0 && e.Kind == "fault" && decision == "refused" &&
-			ordinal == 1 && e.Turn == "" && e.Question == "" && e.Correlation == "" {
-			broken = append(broken, frameFault{e.End, string(e.Payload)})
-			continue
-		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,
 			correlation,version,payload,decision,matched_hub_id)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''),?,?)`, append(args, decision, match)...); err != nil {
@@ -219,9 +218,6 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		if err := projectEvent(ctx, c, k, e); err != nil {
 			return err
 		}
-	}
-	if len(broken) > 0 {
-		return insertFrameFaults(ctx, c, k, broken)
 	}
 	return nil
 }

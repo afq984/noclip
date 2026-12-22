@@ -3,6 +3,7 @@ package boxes
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 
@@ -16,6 +17,9 @@ type decodedBatch struct {
 	code    string
 	refused map[int64]bool // all observations of each offending frame
 	faults  []streamRange
+
+	used, runStart int64
+	digest         []byte
 }
 
 // Preserve the decoder's fields. Only a known control outcome can
@@ -74,25 +78,6 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	return (records{l.db}).saveObservation(ctx, k, old, out, prefix{Bytes: in.Stderr}, decoder{d.Version, d.State}, faults, &b)
 }
 
-// One read can contain 65,536 empty lines. Insert their faults together
-// to release the store connection sooner. Pass the encoded
-// payload as a string so SQLite restores its exact bytes for replay.
-type frameFault struct {
-	End     int64
-	Payload string
-}
-
-func insertFrameFaults(ctx context.Context, c *sql.Conn, k child, faults []frameFault) error {
-	body, err := json.Marshal(faults)
-	if err != nil {
-		return err
-	}
-	return changeRows(ctx, c, int64(len(faults)), `INSERT INTO box_events
-		(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
-		SELECT ?,?,?,'stdout',value->>'End',0,'fault',?,CAST(value->>'Payload' AS BLOB),'refused'
-		FROM json_each(?)`, k.Box, k.Instance, k.Process, claude.PayloadVersion, string(body))
-}
-
 type outputDriver struct {
 	agent, live, claimed, origin bool
 	turn, initialize             string
@@ -148,14 +133,14 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn,coalesce(d.turn,''),
 		coalesce((SELECT r.line_id FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE p.startup='waiting' AND i.box=p.box AND i.instance=p.instance AND i.process=p.process
-			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),'')
+			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest
 		FROM box_starts s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
 		WHERE s.box=? AND s.instance=? AND s.process=? AND s.job=? AND s.start_id=? AND b.runtime_dir=?
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
 		AND (s.kind<>'agent' OR (s.harness='claude' AND s.session=? AND d.job IS NOT NULL))`,
 		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session).
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize)
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest)
 	if err != nil {
 		return err
 	}
@@ -164,9 +149,12 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 	switch {
 	case !fresh:
 		// An uncertain commit may have stopped before the proposed end.
-		// Only the original fault can authorize that shorter replay.
-		if current.Stdout <= start || current.Stdout >= to.Stdout {
+		// Only the original fault or a capped read can shorten replay.
+		if current.Stdout < start || current.Stdout >= to.Stdout || current.Stdout == start && b.used != suspendedLimit {
 			return nil
+		}
+		if b.used == suspendedLimit {
+			return b.trim(current.Stdout, to, out)
 		}
 		err := c.QueryRowContext(ctx, `SELECT end_offset FROM box_stream_ranges WHERE box=? AND instance=? AND process=?
 			AND stream='stdout' AND kind='fault' AND end_offset=?`, k.Box, k.Instance, k.Process, current.Stdout).Scan(&end)
@@ -194,31 +182,34 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 			}
 		}
 	}
-	if end == 0 {
+	if end == 0 || fresh && !safe {
 		return nil
 	}
 	n := end - start
 	if fresh {
 		from := start + int64(bytes.LastIndexByte(out.Bytes[:n-1], '\n')+1)
 		span := streamRange{Stream: "stdout", Start: from, End: &end, Code: code}
-		if !safe {
-			// Suspension already bars effects through the whole read. Keep
-			// the first stdout fault even if stderr suspended us first.
-			return saveRange(ctx, c, k, "fault", span)
-		}
 		b.faults = []streamRange{span}
 	}
+	return b.trim(end, to, out)
+}
+
+func (b *decodedBatch) trim(end int64, to *checkpoint, out *prefix) error {
+	n := end - b.in.Checkpoint.Stdout
 	if end < to.Stdout {
 		// The decoder read ahead. Keep all stderr and only the stdout state
 		// through this frame. The reader will decode the suffix again.
-		if out.Bytes[n-1] != '\n' {
+		if n > 0 && out.Bytes[n-1] != '\n' {
 			return errStale
 		}
 		in := b.in
 		in.Stdout = out.Bytes[:n]
-		d, err := claude.Decode(in)
+		d, err := claude.DecodeRead(in)
 		if err != nil || d.Stdout != n || len(d.Faults) > 0 {
 			return errStale
+		}
+		if n == 0 && len(in.Stderr) == 0 {
+			d.Version, d.State = in.Version, in.State
 		}
 		to.Stdout, to.decoder = end, decoder{d.Version, d.State}
 		for len(out.Events) > 0 && out.Events[len(out.Events)-1].End > end {
@@ -226,4 +217,88 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		}
 	}
 	return nil
+}
+
+// Charge the fields and overhead of each retained event row.
+// A frame either fits in full or stays in the box for explicit discard.
+const suspendedLimit = 128 << 10
+
+func (b *decodedBatch) bound(ctx context.Context, c *sql.Conn, k child, fresh, safe bool, to *checkpoint, out *prefix) error {
+	used := b.used
+	start := b.in.Checkpoint.Stdout
+	if fresh {
+		from := start
+		if safe {
+			from = b.faults[0].Start
+		}
+		end := to.Stdout
+		if used == suspendedLimit {
+			end = start
+		}
+		for _, e := range out.Events {
+			if e.End <= from || e.End > end || !safe && b.refused[e.End] {
+				continue
+			}
+			used += int64(256 + 2*(len(k.Box)+len(k.Instance)) + len(e.Kind) + len(e.Turn) + len(e.Question) + len(e.Correlation) + len(e.Payload))
+			if used == suspendedLimit {
+				end = e.End // another event in this frame can still put it over
+			} else if used > suspendedLimit {
+				used = suspendedLimit
+				end = start + int64(bytes.LastIndexByte(out.Bytes[:e.End-start-1], '\n')+1)
+				break
+			}
+		}
+		if end < to.Stdout {
+			if err := b.trim(end, to, out); err != nil {
+				return err
+			}
+			if !safe {
+				b.faults = nil
+			}
+		}
+	} else if b.digest == nil {
+		return nil
+	}
+	// Verify the last commit even when many decoded facts share one row.
+	h := sha256.New()
+	h.Write(out.Bytes[:to.Stdout-start])
+	if err := json.NewEncoder(h).Encode(out.Events); err != nil {
+		return err
+	}
+	var count int64
+	var first, end *int64
+	var moved bool
+	keep := out.Events[:0]
+	// The original refusal keeps its event rows. The run begins
+	// with the first damaged frame after suspension.
+	for _, e := range out.Events {
+		if !b.refused[e.End] || safe || !fresh && (b.runStart < 0 || e.End <= b.runStart) {
+			keep = append(keep, e)
+			continue
+		}
+		moved = moved || e.Kind == "reset" || e.Kind == "session"
+		if end != nil && e.End == *end {
+			continue
+		}
+		if fresh && count == 0 && b.runStart < 0 {
+			at := start + int64(bytes.LastIndexByte(out.Bytes[:e.End-start-1], '\n')+1)
+			first = &at
+			if err := saveRange(ctx, c, k, "fault", streamRange{Stream: "stdout", Code: b.code, Start: at, End: &e.End}); err != nil {
+				return err
+			}
+		}
+		count++
+		end = &e.End
+	}
+	out.Events = keep
+	if !fresh {
+		if !bytes.Equal(h.Sum(nil), b.digest) {
+			return errStale
+		}
+		return nil
+	}
+	return changeOne(ctx, c, `UPDATE box_processes SET suspended_bytes=?,suspended_digest=?,
+		bad_count=bad_count+?,bad_start=coalesce(bad_start,?),bad_end=coalesce(?,bad_end),
+		bad_code=coalesce(bad_code,CASE WHEN ? IS NOT NULL THEN ? END),bad_move=bad_move OR ?
+		WHERE box=? AND instance=? AND process=?`, used, h.Sum(nil), count, first, end, first, b.code, moved, k.Box, k.Instance, k.Process)
 }

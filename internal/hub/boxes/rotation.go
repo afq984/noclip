@@ -86,7 +86,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		if prev.owner == r && seen && old.Stdout.current(p.Stdout) {
 			if !old.More && old.Stderr.current(p.Stderr) {
 				pass.seen[k] = old
-				if p.Stdout.Full && (old.Partial || old.Stdout.Stalled || old.Stderr.Stalled) {
+				if !old.Capped && p.Stdout.Full && (old.Partial || old.Stdout.Stalled || old.Stderr.Stalled) {
 					pass.Stalled = append(pass.Stalled, k)
 				}
 				continue
@@ -107,8 +107,14 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 	if visited && full {
 		pass.More = true
 		pass.Stalled = nil
-	} else if len(pass.Stalled) != 0 {
+	}
+	if len(pass.Stalled) != 0 {
 		r.pause()
+	}
+	for _, k := range known {
+		if pass.seen[k].Capped {
+			pass.Stalled = append(pass.Stalled, k)
+		}
 	}
 	return pass, nil
 }

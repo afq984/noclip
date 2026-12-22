@@ -772,8 +772,8 @@ func TestOutputSuspendedBatch(t *testing.T) {
 	check(t, err)
 	original := in.Checkpoint.Stdout
 	const count = 1000
-	// The move must refuse all its siblings, including the unmatched
-	// listed ID. The unrelated receipt stays recorded.
+	// Group the whole move, including its listed ID. The unrelated
+	// receipt stays recorded and the result still has no effect.
 	in.Stdout = []byte(strings.Repeat("bad\n", count) + resetFrame + sessionFrame(secondLine) + startedFrame + resultFrame)
 	in.Stderr = []byte("xy")
 	commits := 0
@@ -792,7 +792,8 @@ func TestOutputSuspendedBatch(t *testing.T) {
 	}
 	p.faultAt(t, int64(len(startedFrame)), original, "malformed")
 	p.driverTurn(t, secondLine)
-	p.decisions(t, p.k, "applied0,recorded0,refused0,"+strings.Repeat("refused0,", count)+"refused0,refused0,refused0,recorded0,refused0")
+	p.decisions(t, p.k, "applied0,recorded0,refused0,recorded0,refused0")
+	p.runAt(t, original, original+int64(len(in.Stdout)-len(startedFrame+resultFrame)), count+2, "malformed", true)
 	// A later reset at a checkpoint cannot authorize a shorter replay
 	// of another read. Only the first suspension made such a cut.
 	extended, more := p.decode(t, resetFrame+startedFrame, "")
@@ -813,8 +814,8 @@ func TestOutputBatchReplay(t *testing.T) {
 	data := bad + resetFrame + bad + resultFrame + "cut"
 	in, d := p.decode(t, data, "")
 	save := func() error { return p.commit(ctx, k, in, d) }
-	p.exec(t, `CREATE TRIGGER skip_cut BEFORE INSERT ON box_events
-		WHEN NEW.kind='fault' AND json_extract(NEW.payload,'$.code')='truncated'
+	p.exec(t, `CREATE TRIGGER skip_cut BEFORE UPDATE OF bad_count ON box_processes
+		WHEN NEW.bad_count=4
 		BEGIN SELECT RAISE(IGNORE); END`)
 	refused(t, "missing truncated frame", save())
 	p.progress(t, k, old, 2)
@@ -822,9 +823,12 @@ func TestOutputBatchReplay(t *testing.T) {
 	check(t, save())
 	p.restart(t)
 	p.faultAt(t, old.Stdout, old.Stdout+int64(len(bad)), "malformed")
-	p.progress(t, k, checkpoint{old.Stdout + int64(len(data)), 0, decoder{d.Version, d.State}}, 7)
-	check(t, save()) // Compare the payload bytes, including every fault.
-	p.decisions(t, k, "applied0,recorded0,refused0,refused0,refused0,refused0,refused0")
+	p.progress(t, k, checkpoint{old.Stdout + int64(len(data)), 0, decoder{d.Version, d.State}}, 3)
+	check(t, save())
+	p.runAt(t, old.Stdout, old.Stdout+int64(len(data)), 4, "malformed", true)
+	d.Observations[0].Payload = []byte(`{"code":"truncated"}`)
+	refused(t, "changed grouped fact", save())
+	p.decisions(t, k, "applied0,recorded0,refused0")
 	p.driverTurn(t, secondLine)
 	_, _, err := p.saveLine(ctx, k, message("late"), blocks(), func() (inputLine, error) { return encoded(firstLine) })
 	refused(t, "hold after replay", err)
