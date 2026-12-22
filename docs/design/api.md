@@ -1104,7 +1104,25 @@ prompt written offline survives a hub restart under its `rid`.
 Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
 prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all.
 
-A held prompt is `queued` at `queuePos`, `sending` once its write is committed, then `done`.
+**What a saved message says.** A write can't be taken back, and may happen before the hub knows what came of it.
+
+| Last evidence | `state`, `outcome` · `reason` |
+|---|---|
+| Held | `queued` at `queuePos`, counted from 1 |
+| Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
+| The write is committed | `sending` |
+| The box says nothing was written | `done`, refused · not_written |
+| Whether it was written can't be told | `done`, unknown |
+| Written, never acknowledged | `done`, unconfirmed |
+| The harness acknowledged it | `done`, delivered |
+| The harness refused it after the write | `done`, failed |
+
+`receipt` lists what the harness said, apart from the outcome: `acknowledged`, `started`, `still_queued`, `refused`,
+`cancelled`, `discarded`, and `conflict` when two can't both be true. It can arrive while `sending`, and later evidence
+can refine a `done` send under a higher `version`. `delivered` never ends a turn: an Interrupt's answer says only what
+the harness said to the request, and the turn ends with its own result, in the Agent. noclip resends none of these.
+After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
+(`recoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
 **Nothing trusted comes from a box.** "The hub treats everything in a box as untrusted" and "A harness's report comes
 from inside a box, so it is display data, never a security fact" (`docs/decisions.md`). No ID, session change, time,

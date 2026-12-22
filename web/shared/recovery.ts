@@ -1,3 +1,4 @@
+import { isBoxRid } from "./box-address.ts";
 import type { Reason, SendState } from "./protocol.ts";
 
 export function canSendAgain(s: SendState | undefined): boolean {
@@ -16,6 +17,14 @@ export function checkingDelivery(s: SendState | undefined): boolean {
 }
 export function recoveryText(s: SendState): string {
   if (s.state !== "done") return "Sending…";
+  // A box has no screen to check, and noclip can't look for the prompt later.
+  if (isBoxRid(s.rid)) {
+    if (s.outcome === "unknown")
+      return "Can’t tell whether it reached the agent. Sending it again could deliver it twice.";
+    if (s.outcome === "unconfirmed")
+      return "Sent, but the agent never confirmed it. Sending it again could deliver it twice.";
+    if (s.outcome === "failed") return "Sent, and the agent refused it.";
+  }
   if (s.outcome === "unknown") {
     if (s.kind && s.kind !== "text")
       return "No proof the input went. Check the screen before acting again.";
@@ -59,6 +68,8 @@ export function recoveryText(s: SendState): string {
     box_unavailable: "the box isn’t taking new work.",
     turn_changed: "that turn already ended.",
     run_changed: "the agent was restarted since you wrote this.",
+    not_written:
+      "it never reached the agent. Send it again if you still want to.",
     dialog_open: "a prompt is open on the agent. Review it before sending.",
     conversation_moved: "a new prompt arrived from another device.",
     session_changed: "a new session started in this pane.",

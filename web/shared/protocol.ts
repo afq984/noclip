@@ -537,8 +537,8 @@ export type Reason =
   | "verification_pending"
   | "verification_required"
   | "box_unavailable"
-  /** A box send's run was replaced by another. */
-  | "run_changed"
+  /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
+  | "run_changed" | "not_written"
   | "turn_changed";
 export type Verification = "pending" | "not_found" | "exhausted" | "failed";
 export interface SendDetail {
@@ -557,6 +557,9 @@ export interface SendDetail {
   next?: string;
   since?: number;
 }
+/** What a box's harness said about a send, apart from its outcome (api.md §2.9). */
+export type BoxReceipt =
+  | "acknowledged" | "started" | "still_queued" | "refused" | "cancelled" | "discarded" | "conflict";
 export type SendState = {
   t: "send.state";
   re?: string;
@@ -570,6 +573,8 @@ export type SendState = {
   detail?: SendDetail;
   promptId?: EventID;
   verification?: Verification;
+  /** Box sends only. */
+  receipt?: BoxReceipt[];
 } & (
   | { state: "accepted" | "queued" | "sending"; queuePos?: number }
   | { state: "done"; outcome: Outcome; reason?: Reason }

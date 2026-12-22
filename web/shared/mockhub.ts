@@ -1454,7 +1454,7 @@ export class MockHub {
   }
   private finish(
     r: RecordSend,
-    outcome: "delivered" | "refused" | "expired" | "cancelled" | "unconfirmed",
+    outcome: "delivered" | "refused" | "expired" | "cancelled" | "unconfirmed" | "unknown" | "failed",
     reason?: Reason,
     detail?: SendDetail,
     re?: string,
@@ -1467,6 +1467,7 @@ export class MockHub {
         ...address(r.request),
         kind: r.request.kind,
         ...(r.state.promptId ? { promptId: r.state.promptId } : {}),
+        ...(r.state.receipt ? { receipt: r.state.receipt } : {}),
         version: 0,
         at: this.clock,
         state: "done",
@@ -1643,6 +1644,14 @@ export class MockHub {
       }
     }
     this.transition(r, { ...r.state, state: "sending" });
+    const fate = this.boxes.fate();
+    if (fate) {
+      if (fate === "harness_refused") r.state = { ...r.state, receipt: ["refused"] };
+      if (fate === "not_written") this.finish(r, "refused", "not_written");
+      else this.finish(r, fate === "write_unknown" ? "unknown" : fate === "unacknowledged" ? "unconfirmed" : "failed");
+      return;
+    }
+    r.state = { ...r.state, receipt: ["acknowledged"] };
     if (q.kind === "text") {
       r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
       this.finish(r, "delivered");

@@ -8,6 +8,7 @@ import { boxMachine } from "./box-address.ts";
 import { boxLimits, encodedBytes, shownQuestions, snapshotPages } from "./box-budget.ts";
 import { boxScenarios } from "./mock-box-hub.ts";
 import { boxStatus, driverNote, type BoxStatus } from "./box-status.ts";
+import { recoveryText } from "./recovery.ts";
 import type { Fixtures } from "./mockhub.ts";
 import type { Agent, Box, BoxSend, ClientMessage, HubMessage, Send } from "./protocol.ts";
 
@@ -720,6 +721,15 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
   assert.equal(await result(old), "run_changed");
   assert.equal(await result(old), "run_changed");
   assert.equal(await result({ ...prompt(a, "offline"), rid: "prompt-01" } as Without<BoxSend>), "bad_request");
+  for (const [fate, outcome] of [["unacknowledged", "unconfirmed"], ["write_unknown", "unknown"],
+    ["not_written", "not_written"], ["harness_refused", "failed"]] as const) {
+    hub.setStatus(a.m, a.term, "idle");
+    hub.boxes.failNext(fate);
+    assert.equal(await result(prompt(agent("a-scenario"), fate)), outcome);
+  }
+  const unsure = hub.inspect().sends.find((s) => s.request.rid === rid("write_unknown"))!.state;
+  assert.match(recoveryText(unsure), /twice/);
+  assert.ok(encodedBytes(unsure) <= 300);
 });
 
 test("held prompts are bounded, cancelled once for all, and dropped unsent", async () => {
