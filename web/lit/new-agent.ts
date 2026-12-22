@@ -1,5 +1,5 @@
 import { LitElement, html, nothing } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import {
@@ -10,6 +10,7 @@ import {
   type Place,
 } from "./agent-start.ts";
 import { boxName, boxNote } from "./boxes.ts";
+import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 
@@ -22,6 +23,9 @@ const shown = (folder: string) =>
 export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor back!: () => void;
+  @state() private accessor folder = false;
+  /** A place typed on this screen stays listed after another is picked. */
+  @state() private accessor typed: Place | undefined;
   protected createRenderRoot() {
     return this;
   }
@@ -69,6 +73,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       box ?? m.boxes.find((b) => picks(m, b).length > 0),
     );
     const text = start.text ?? m.draft;
+    const targets = m.boxes
+      .filter((b) => takesAgents(m, b) && picks(m, b).length > 0)
+      .map((b) => b.box);
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
       <header class="pane-header">
         <button
@@ -83,7 +90,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <div class="places">
         <div class="places-list" role="group" aria-labelledby="where">
           <h2 class="places-h" id="where">Where</h2>
-          ${places(m, start.choice.place).map((p) => this.placeRow(p))}
+          ${places(m, this.typed, start.choice.place).map((p) => this.placeRow(p))}
+          <button
+            type="button"
+            class="place place--more"
+            ?disabled=${start.waiting || !targets.length}
+            @click=${() => (this.folder = true)}
+          >
+            ${icon("folder")}<span class="place-name">Another folder…</span>
+          </button>
         </div>
       </div>
       <div class="dock">
@@ -171,6 +186,20 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           </form>
         </div>
       </div>
+      ${
+        this.folder
+          ? html`<hub-folder-sheet
+              .model=${m}
+              .targets=${targets}
+              .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
+              @close=${() => (this.folder = false)}
+              @place=${(event: CustomEvent<Place>) => {
+                this.typed = event.detail;
+                start.choose(m, { place: event.detail });
+              }}
+            ></hub-folder-sheet>`
+          : nothing
+      }
     </section>`;
   }
 }

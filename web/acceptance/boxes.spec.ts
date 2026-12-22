@@ -1782,3 +1782,38 @@ test("the host is marked Host, with no actions of a box", async ({ page }) => {
   await expect(header).toContainText("Host");
   await expect(header).not.toContainText("Box Host");
 });
+
+for (const size of sizes)
+  test(`${size.name}: another folder is typed, and picking a place moves no row`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await page.goto("/?mock=1&scenario=box-host");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.getByRole("button", { name: "New agent" }).click();
+    const screen = page.getByTestId("new-agent");
+    const places = screen.locator(".place");
+    await screen.getByRole("button", { name: "Another folder…" }).click();
+    const sheet = page.getByRole("dialog", { name: "Where" });
+    await expect(sheet.getByLabel("Folder, from its home")).toBeFocused();
+    await sheet.getByLabel("Folder, from its home").fill("~/d/noclip/");
+    await page.waitForTimeout(650);
+    await sheet.getByRole("button", { name: "Use ~/d/noclip" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(screen.getByRole("button", { pressed: true })).toContainText(
+      "Host · ~/d/noclip",
+    );
+    const names = await places.allInnerTexts();
+    const home = screen.getByRole("button", { name: /^Home/ });
+    const before = await home.boundingBox();
+    await home.click();
+    await expect(home).toHaveAttribute("aria-pressed", "true");
+    expect(await places.allInnerTexts()).toEqual(
+      names
+        .map((name) => name.replace("\n✓", ""))
+        .map((name) =>
+          name.startsWith("Home") ? expect.stringContaining("Home") : name,
+        ),
+    );
+    expect(await home.boundingBox()).toEqual(before);
+  });

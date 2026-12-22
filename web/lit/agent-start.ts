@@ -49,22 +49,32 @@ export const homeRelative = (folder: string) =>
 const same = (a: Place, b: Place) => a.box === b.box && a.folder === b.folder;
 
 /** The places offered: the folders of agents the user started, newest first, then the home of
- * each box that has none among them. */
-export function places(model: HubStore, last?: Place): Place[] {
+ * each box that has none among them. One `chosen` some other way is put first; choosing one that
+ * is listed moves nothing. */
+export function places(
+  model: HubStore,
+  ...chosen: (Place | undefined)[]
+): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
   const add = (place: Place) => {
     if (boxes.has(place.box) && !recent.some((p) => same(p, place)))
       recent.push(place);
   };
-  if (last) add(last);
   // An agent's ID begins with the time it was made.
   for (const a of [...model.agents].sort((a, b) => (a.term < b.term ? 1 : -1)))
     if (a.box && a.cwd && !a.startedBy && !a.managed && recent.length < 4)
       add({ box: a.box.box, folder: homeRelative(a.cwd) });
   for (const box of boxes)
     if (!recent.some((p) => p.box === box)) add({ box, folder: "" });
-  return recent;
+  const others = chosen.filter(
+    (place): place is Place =>
+      !!place && boxes.has(place.box) && !recent.some((p) => same(p, place)),
+  );
+  return [
+    ...others.filter((p, i) => others.findIndex((q) => same(p, q)) === i),
+    ...recent,
+  ];
 }
 
 /** Whether a box takes an agent now. */

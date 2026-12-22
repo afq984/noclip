@@ -581,6 +581,33 @@ hub-new-agent {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
+.place--more > svg {
+  grid-row: 1;
+}
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.target > svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.target[aria-pressed="true"] {
+  background: var(--surface-2);
+  font-weight: var(--weight-medium);
+}
+.folder-use {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .host-note[data-unsaid] {
   visibility: hidden;
 }

@@ -555,8 +555,13 @@ agents, and box tools come later.
 agent will start. It's there where the hub can start an agent in the host or in a box. The places are
 the folders of the agents the user started, newest first, then the home of each place with none, and
 the first time none is ticked. One quiet choice beside **Start** holds the harness and model, the
-last picked if the box still offers it. With the host ticked, the line above the message says "Host.
+last picked if the box still offers it. **Another folder…** opens a sheet with the host and the
+boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
+Picking a listed place moves no row. With the host ticked, the line above the message says "Host.
 It can do anything you can, without asking."
+
+The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
+name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
 
 **Start** (Ctrl+Enter, Cmd+Enter on a Mac) needs a place and a message. It sends one `agent.start`
 with the message inside (api.md §2.9), saved on the device first with its key, and asked again with
