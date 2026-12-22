@@ -403,6 +403,8 @@ func TestReconcileMixed(t *testing.T) {
 	other := p.claude(t, p.b, secondLine, 2)
 	p.exec(t, "UPDATE box_processes SET startup='ready'")
 	one := pendingPrompt(t, p, p.k, "one", firstLine)
+	one.Kind = "initialize" // recovery waits for it, unlike for a prompt's write
+	p.exec(t, "UPDATE box_requests SET kind=? WHERE hub_id=?", one.Kind, one.HubID)
 	two := pendingPrompt(t, p, other, "two", secondLine)
 	held := p.hold(t, other, "held", "6ecd3fae-aa63-562b-8125-2e95cd4f28f4")
 	p.exec(t, "UPDATE box_processes SET input_state='closing' WHERE process=2")

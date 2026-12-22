@@ -138,6 +138,10 @@ func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (inpu
 
 // Query one saved ID, including after cancellation before the first dial.
 func (r *router) recoverInput(ctx context.Context, w input) error {
+	return r.queryInput(ctx, w, r.client.Query)
+}
+
+func (r *router) queryInput(ctx context.Context, w input, query func(context.Context, int, uint64) (client.Outcome, error)) error {
 	slot, release := r.inputSlot(r.writers, &w)
 	defer release()
 	ctx, done, err := r.turn(ctx, slot.turn, true)
@@ -161,7 +165,10 @@ func (r *router) recoverInput(ctx context.Context, w input) error {
 	if s.Outcome != "pending" {
 		return nil
 	}
-	out, err := r.client.Query(ctx, s.Process, s.InputID)
+	out, err := query(ctx, s.Process, s.InputID)
+	if err == client.ErrPending {
+		return nil
+	}
 	_, err = r.finishInput(ctx, s, out, err)
 	return err
 }

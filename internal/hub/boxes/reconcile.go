@@ -18,6 +18,7 @@ type recoveryWork struct {
 	agents []child
 	last   map[child]uint64
 	calls  []func(context.Context) error
+	asks   []func(context.Context) error // about a write that may stay open, to be made once
 }
 
 // Only saved bindings authorize socket operations. A helper owns its
@@ -51,13 +52,14 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 		if revision != b.Launch || k.Process != 0 && forget == "" || i.InputID != 0 && (i.InputID != last || i.HubID == 0 || forget != "kept") {
 			return w, refuse(k, "its saved records don't agree", errStale)
 		}
-		call := func(check string, f func(context.Context) error) {
-			w.calls = append(w.calls, func(ctx context.Context) error {
+		limited := func(check string, f func(context.Context) error) func(context.Context) error {
+			return func(ctx context.Context) error {
 				ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 				defer cancel()
 				return refuse(k, check, f(ctx))
-			})
+			}
 		}
+		call := func(check string, f func(context.Context) error) { w.calls = append(w.calls, limited(check, f)) }
 		switch {
 		case k.Process == 0:
 			call("its start isn't settled", r.queryStart)
@@ -68,7 +70,16 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 		default:
 			w.agents = append(w.agents, k)
 			w.last[k] = last
-			if i.InputID != 0 {
+			switch {
+			case i.InputID == 0:
+			case i.Kind != "initialize" && state == "open":
+				// An agent that doesn't read leaves a write open for as long as it
+				// likes. The live loop asks about that one again. Nothing comes
+				// before an Initialize, so the pipe has room for it.
+				w.asks = append(w.asks, limited("its last write can't be looked up", func(ctx context.Context) error {
+					return r.queryInput(ctx, i, r.client.QueryNow)
+				}))
+			default:
 				call("its last write isn't settled", func(ctx context.Context) error { return r.recoverInput(ctx, i) })
 			}
 			if state == "closing" {
@@ -111,10 +122,14 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 	defer func() { cancel(nil); group.Wait() }()
 	var done chan struct{}
 	var pass outputPass
+	var asked bool
 	for {
 		w, err := r.work(ctx, b)
 		if err != nil {
 			return outputPass{}, cmp.Or(context.Cause(ctx), err)
+		}
+		if done == nil && !asked {
+			w.calls, asked = append(w.calls, w.asks...), true
 		}
 		if done == nil && len(w.calls) != 0 {
 			for _, call := range w.calls {

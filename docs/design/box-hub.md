@@ -113,6 +113,8 @@ saves what it wrote, and then does what the pass showed:
 - An agent's oldest held message goes in, beside the loop, once `claude.Eligible` says that
   Claude Code can take it. Saving a message wakes the loop. Held messages whose run ended or
   is suspended, or whose device was unpaired, are discarded with that reason.
+- A write that the last hub left open is asked about, beside the loop. Opening the box
+  asks once and doesn't wait, since an agent that doesn't read could keep it closed for all.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
 

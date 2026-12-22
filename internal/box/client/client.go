@@ -562,8 +562,11 @@ func (b *Box) Write(ctx context.Context, process int, id uint64, data []byte) (O
 			return o, err
 		}
 	}
-	return b.query(ctx, process, w, id)
+	return b.query(ctx, process, w, id, true)
 }
+
+// ErrPending is QueryNow's answer for an input whose write is still under way.
+var ErrPending = errors.New("box input pending")
 
 // Query returns the outcome of input id, waiting while a write is in
 // progress. An ID the box never got is reserved by asking, so a delayed write
@@ -573,6 +576,15 @@ func (b *Box) Write(ctx context.Context, process int, id uint64, data []byte) (O
 // Any other takes the child's turn and makes id the open one, so after a
 // restart a failed query still bars newer IDs until one settles it.
 func (b *Box) Query(ctx context.Context, process int, id uint64) (Outcome, error) {
+	return b.ask(ctx, process, id, true)
+}
+
+// QueryNow is Query without the wait. After ErrPending the ID is still open.
+func (b *Box) QueryNow(ctx context.Context, process int, id uint64) (Outcome, error) {
+	return b.ask(ctx, process, id, false)
+}
+
+func (b *Box) ask(ctx context.Context, process int, id uint64, wait bool) (Outcome, error) {
 	w, err := b.writer(ctx, process)
 	if err != nil {
 		return "", err
@@ -595,10 +607,10 @@ func (b *Box) Query(ctx context.Context, process int, id uint64) (Outcome, error
 			return "", fmt.Errorf("%w: input %d", ErrUnresolved, open)
 		}
 	}
-	return b.query(ctx, process, w, id)
+	return b.query(ctx, process, w, id, wait)
 }
 
-func (b *Box) query(ctx context.Context, process int, w *writer, id uint64) (Outcome, error) {
+func (b *Box) query(ctx context.Context, process int, w *writer, id uint64, wait bool) (Outcome, error) {
 	for delay := time.Millisecond; ; delay = min(2*delay, time.Second) {
 		r, err := b.call(ctx, b.ctl, wire.Request{Op: "query", Process: process, ID: id})
 		if err != nil {
@@ -611,6 +623,9 @@ func (b *Box) query(ctx context.Context, process int, w *writer, id uint64) (Out
 				b.settle(process, w, id, err)
 			}
 			return o, err
+		}
+		if !wait {
+			return "", ErrPending
 		}
 		if err := pause(ctx, delay); err != nil {
 			return "", err

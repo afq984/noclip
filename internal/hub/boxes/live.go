@@ -201,6 +201,13 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
+	if a.writing && !x.tended(a.Process) { // by an earlier hub
+		x.beside.Go(func() {
+			if x.settle(ctx, a.child) == nil && ctx.Err() == nil {
+				x.m.Wake(x.local.id)
+			}
+		})
+	}
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:
 		return x.recoverClose(ctx, a.child) // the next pass finds it changed
@@ -224,6 +231,22 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		return err
 	}
 	return nil
+}
+
+// tended says that a call has an agent's write in hand, or waits to.
+func (r *router) tended(process int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.writers[process] != nil
+}
+
+// settle asks the box about an agent's open write, for as long as it takes.
+func (x *liveLoop) settle(ctx context.Context, k child) error {
+	open, err := records{x.local.db}.inputs(ctx, " WHERE r.box=? AND r.job=? AND i.outcome='pending'", k.Box, k.Job)
+	for _, w := range open { // at most one
+		err = x.recoverInput(ctx, w)
+	}
+	return err
 }
 
 // rest leaves the database to others for a moment, and then waits for news

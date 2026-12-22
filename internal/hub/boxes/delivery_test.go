@@ -398,6 +398,16 @@ func TestDeliveryNotWritten(t *testing.T) {
 	reads(cut(second, false), "discarded not_written 0")
 	reads(cut(send(3).HubID, true), "discarded agent_gone 0")
 
+	// Only a message goes back. A refusal, say, is tried again under a new key.
+	refusal := input{child: k, request: request{Source: "hub", Key: "refuse", Kind: "refuse"},
+		inputLine: inputLine{LineID: secondLine, LineVersion: "v", Body: []byte("{}\n")}, LineBytes: 3}
+	refusal, _, err = f.recordInput(ctx, refusal, false)
+	check(t, err)
+	check(t, f.settleInput(ctx, refusal, client.NotWritten))
+	if got, err := loadInput(ctx, f.db.DB, k, refusal.request); err != nil || got.State != "dispatched" || got.Outcome != client.NotWritten || got.Body != nil {
+		t.Fatalf("a refusal that wasn't written: %+v %v", got, err)
+	}
+
 	// The user stops the agent, or its output can't be followed, during the write.
 	for i, c := range [][2]string{
 		{"agent_suspended", "INSERT INTO box_stream_ranges SELECT box,instance,process,'stdout','fault',0,NULL,'x','' FROM box_processes"},
@@ -408,5 +418,55 @@ func TestDeliveryNotWritten(t *testing.T) {
 		f.exec(t, "CREATE TRIGGER during AFTER INSERT ON box_inputs BEGIN "+c[1]+"; END")
 		reads(cut(id, false), "discarded "+c[0]+" 0")
 		f.exec(t, "DROP TRIGGER during")
+	}
+}
+
+// An agent that doesn't read leaves a write open when the hub goes away. The
+// next hub opens the box for the others all the same, and learns of that write
+// when the agent reads again, or ends.
+func TestDeliveryHungAgent(t *testing.T) {
+	for _, end := range []string{"reads", "stop"} {
+		t.Run(end, func(t *testing.T) {
+			f := liveFleet(t, 1)
+			f.paired(t, "device")
+			id := f.ids[0]
+			hung, good := f.agent(t, id, "a", "wait go; "+takes(id, "a")), f.agent(t, id, "b", takes(id, "b"))
+			until(t, "the agents", func() bool {
+				return f.run(t, id, "a") == "ready open - kept live" && f.run(t, id, "b") == "ready open - kept live"
+			})
+			open := f.message(t, "device", id, "a", strings.Repeat("x", 100<<10))
+			until(t, "the write", func() bool { return f.says(t, id, open) == "dispatched pending -" })
+			behind := f.message(t, "device", id, "a", "behind")
+			for range 2 {
+				begun := time.Now()
+				f.hub(t)
+				f.opened(t, id)
+				if took := time.Since(begun); took > 10*time.Second {
+					t.Fatal("opened after", took)
+				}
+				other := f.message(t, "device", id, "b", "hello")
+				until(t, "the other agent's", func() bool { return f.says(t, id, other) == "dispatched written -" })
+			}
+			if got := f.says(t, id, open) + ", " + f.says(t, id, behind); got != "dispatched pending -, held - -" {
+				t.Fatal("reads", got)
+			}
+			want := "dispatched written -, dispatched written -"
+			if end == "stop" {
+				want = "dispatched unknown -, discarded - agent_gone"
+				d, err := f.loadDriver(t.Context(), id, "a")
+				check(t, err)
+				_, err = f.opened(t, id).stopInput(t.Context(), child{d.startKey, d.Process}, endRequest("stop"))
+				check(t, err)
+			} else {
+				check(t, os.WriteFile(filepath.Join(hung, "go"), nil, 0600))
+			}
+			until(t, want, func() bool { return f.says(t, id, open)+", "+f.says(t, id, behind) == want })
+			if end == "reads" {
+				until(t, "both messages", func() bool { return len(took(t, hung)) == 2 })
+			}
+			if n := len(took(t, good)); n != 2 {
+				t.Errorf("the other agent was sent %d messages", n)
+			}
+		})
 	}
 }
