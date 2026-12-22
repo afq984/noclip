@@ -179,8 +179,11 @@ func (h *boxHub) end(id string) {
 
 // unit stands in for the user manager.
 func (h *boxHub) unit(_ context.Context, id, op string) (string, error) {
-	if hold := h.hold; hold != nil && op != "show" {
-		hold(op)
+	h.mu.Lock()
+	hold := h.hold
+	h.mu.Unlock()
+	if hold != nil && op != "show" {
+		hold(op) // without the lock: what is held up holds nothing else up
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
