@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"reflect"
@@ -25,7 +26,7 @@ func (p *outputPeer) decode(t *testing.T, stdout, stderr string) (claude.Input, 
 	t.Helper()
 	old := p.point(t, p.k)
 	in := claude.Input{Checkpoint: claude.Checkpoint{Stdout: old.Stdout, Stderr: old.Stderr, Version: old.Version, State: old.State}, Session: firstLine, Stdout: []byte(stdout), Stderr: []byte(stderr), StdoutEOF: true}
-	d, err := claude.Decode(in)
+	d, err := claude.DecodeRead(in)
 	check(t, err)
 	return in, d
 }
@@ -40,7 +41,7 @@ func (p *outputPeer) faultAt(t *testing.T, start, end int64, code string) {
 	t.Helper()
 	var span streamRange
 	check(t, p.db.DB.QueryRow(`SELECT stream,start_offset,end_offset,code FROM box_stream_ranges
- WHERE box=? AND instance=? AND process=? AND kind='fault'`, p.k.Box, p.k.Instance, p.k.Process).Scan(&span.Stream, &span.Start, &span.End, &span.Code))
+ WHERE box=? AND instance=? AND process=? AND stream='stdout' AND kind='fault'`, p.k.Box, p.k.Instance, p.k.Process).Scan(&span.Stream, &span.Start, &span.End, &span.Code))
 	if span.Stream != "stdout" || span.Start != start || span.End == nil || *span.End != end || span.Code != code {
 		t.Fatalf("wrong fault %+v, want %d..%d %q", span, start, end, code)
 	}
@@ -709,4 +710,71 @@ func TestOutputSessionEvidence(t *testing.T) {
 	p.feed(t, resultFrame)
 	p.driverTurn(t, "")
 	p.decisions(t, p.k, "refused0,refused0,refused0,refused0")
+}
+
+func TestOutputSuspendedBatch(t *testing.T) {
+	p := newOutputPeer(t)
+	p.feed(t, startedFrame+"broken\n")
+	p.restart(t)
+	ctx := t.Context()
+	in, err := p.r.local.outputStart(ctx, p.k)
+	check(t, err)
+	original := in.Checkpoint.Stdout
+	const count = 1000
+	// The move must refuse all its siblings, including the unmatched
+	// listed ID. The unrelated receipt stays recorded.
+	in.Stdout = []byte(strings.Repeat("bad\n", count) + resetFrame + sessionFrame(secondLine) + startedFrame + resultFrame)
+	in.Stderr = []byte("xy")
+	commits := 0
+	x := outputReader{k: p.k, in: in, publish: func(claude.Live) {}}
+	x.commit = func(ctx context.Context, k child, in claude.Input, d claude.Output, spans ...streamRange) error {
+		commits++
+		if commits > 1 {
+			t.Fatalf("suspended read required another commit at %d", in.Checkpoint.Stdout)
+		}
+		return p.commit(ctx, k, in, d, spans...)
+	}
+	check(t, x.consume(ctx, p.r.local, nil))
+	p.restart(t)
+	if c := p.point(t, p.k); commits != 1 || c.Stdout != original+int64(len(in.Stdout)) || c.Stderr != 2 {
+		t.Fatalf("got %d commits at %d/%d", commits, c.Stdout, c.Stderr)
+	}
+	p.faultAt(t, int64(len(startedFrame)), original, "malformed")
+	p.driverTurn(t, secondLine)
+	p.decisions(t, p.k, "applied0,recorded0,refused0,"+strings.Repeat("refused0,", count)+"refused0,refused0,refused0,recorded0,refused0")
+	// A later reset at a checkpoint cannot authorize a shorter replay
+	// of another read. Only the first suspension made such a cut.
+	extended, more := p.decode(t, resetFrame+startedFrame, "")
+	p.feed(t, resetFrame)
+	refused(t, "uncommitted suffix", p.commit(ctx, p.k, extended, more))
+	p.driverTurn(t, secondLine)
+}
+
+func TestOutputBatchReplay(t *testing.T) {
+	p := newOutputPeer(t)
+	ctx, k := t.Context(), p.k
+	p.feed(t, startedFrame)
+	old := p.point(t, k)
+	check(t, p.observe(ctx, k, old, prefix{}, prefix{}, old.decoder, streamRange{Stream: "stderr", Code: "gap"}))
+	// Stderr already suspended this child. The first stdout fault must
+	// still get its own range, even in a batch with later faults.
+	const bad = "bad\n"
+	data := bad + resetFrame + bad + resultFrame + "cut"
+	in, d := p.decode(t, data, "")
+	save := func() error { return p.commit(ctx, k, in, d) }
+	p.exec(t, `CREATE TRIGGER skip_cut BEFORE INSERT ON box_events
+		WHEN NEW.kind='fault' AND json_extract(NEW.payload,'$.code')='truncated'
+		BEGIN SELECT RAISE(IGNORE); END`)
+	refused(t, "missing truncated frame", save())
+	p.progress(t, k, old, 2)
+	p.exec(t, "DROP TRIGGER skip_cut")
+	check(t, save())
+	p.restart(t)
+	p.faultAt(t, old.Stdout, old.Stdout+int64(len(bad)), "malformed")
+	p.progress(t, k, checkpoint{old.Stdout + int64(len(data)), 0, decoder{d.Version, d.State}}, 7)
+	check(t, save()) // Compare the payload bytes, including every fault.
+	p.decisions(t, k, "applied0,recorded0,refused0,refused0,refused0,refused0,refused0")
+	p.driverTurn(t, secondLine)
+	_, _, err := p.saveLine(ctx, k, message("late"), blocks(), func() (inputLine, error) { return encoded(firstLine) })
+	refused(t, "hold after replay", err)
 }

@@ -151,6 +151,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 	}
 	last, ordinal := from, 0
+	var broken []frameFault
 	for _, e := range events {
 		if e.End <= from || e.End < last || e.End > to || e.Kind == "" || !replay && limit >= 0 && e.End > limit && e.End != to {
 			return errStale
@@ -190,8 +191,13 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				decision = "applied"
 			}
 		}
-		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && e.End == batch.end) {
+		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && batch.refused[e.End]) {
 			decision = "refused"
+		}
+		if batch != nil && limit < 0 && e.Kind == "fault" && decision == "refused" &&
+			ordinal == 1 && e.Turn == "" && e.Question == "" && e.Correlation == "" {
+			broken = append(broken, frameFault{e.End, string(e.Payload)})
+			continue
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,
 			correlation,version,payload,decision,matched_hub_id)
@@ -204,6 +210,9 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		if err := projectEvent(ctx, c, k, e); err != nil {
 			return err
 		}
+	}
+	if len(broken) > 0 {
+		return insertFrameFaults(ctx, c, k, broken)
 	}
 	return nil
 }

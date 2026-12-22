@@ -118,6 +118,17 @@ func (f fields) strs(key string) []string {
 // doesn't depend on how the bytes were split. A malformed line, or a cut one
 // at the end of the stream, ends the call with a fault observation.
 func Decode(in Input) (Output, error) {
+	return decode(in, false)
+}
+
+// DecodeRead reads ahead across damaged frames with known boundaries.
+// The router uses Decode on a shorter prefix if this read suspends the
+// child. Once suspended, it can commit the entire prefix in one pass.
+func DecodeRead(in Input) (Output, error) {
+	return decode(in, true)
+}
+
+func decode(in Input, readAhead bool) (Output, error) {
 	c := in.Checkpoint
 	if c.Stdout < 0 || c.Stderr < 0 || (c.Version == 0) != (len(c.State) == 0) {
 		return Output{}, ErrInput
@@ -154,9 +165,10 @@ func Decode(in Input) (Output, error) {
 		var f fields
 		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f.str("type") == "" {
 			d.fault(start, start+int64(n), "malformed")
-			break
+		} else if d.frame(start, start+int64(n), f, rest[:n]) {
+			continue
 		}
-		if !d.frame(start, start+int64(n), f, rest[:n]) {
+		if !readAhead {
 			break
 		}
 	}
@@ -173,7 +185,7 @@ func Decode(in Input) (Output, error) {
 }
 
 // frame decodes one complete line. Frames this slice doesn't keep go live.
-// It reports false when a fault ended the call.
+// It reports false on a frame that ends a single batch.
 func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	typ := f.str("type")
 	if took, ok := d.turnFrame(start, end, typ, f); !ok || took && typ != "result" {
@@ -192,7 +204,7 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	return true
 }
 
-// fault records a frame that can't be decoded, ending the call there.
+// fault records a frame that can't be decoded.
 func (d *decoder) fault(start, end int64, code string) {
 	d.observe(end, "fault", "", "", "", map[string]any{"code": code, "start": start})
 }

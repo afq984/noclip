@@ -216,7 +216,7 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 func (x *outputReader) consume(ctx context.Context, l localRecords, faults []streamRange) error {
 	in := &x.in
 	for {
-		d, err := claude.Decode(*in)
+		d, err := claude.DecodeRead(*in)
 		if err != nil {
 			return err
 		}

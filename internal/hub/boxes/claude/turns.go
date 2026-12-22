@@ -75,8 +75,8 @@ func at(start int64) string { return "at:" + strconv.FormatInt(start, 10) }
 
 // turnFrame decodes the frames that open and close turns, and those that
 // report a session, a reset or a mode, reading only each frame's own fields.
-// It reports whether it took the frame, and !ok when the frame ended the call:
-// a fault, or a session move whose advertisement is over its bound.
+// It reports whether it took the frame. A fault or a session move with
+// an oversized advertisement ends the batch with ok set to false.
 func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bool) {
 	key := func(id string) string {
 		if validUUID(id) {
@@ -170,8 +170,7 @@ func (d *decoder) fits(a *advert) bool {
 	return len(b) <= maxAdvert
 }
 
-// advertise replaces the latest advertisement, unless it is over its bound:
-// then the frame is a fault that ends the call.
+// advertise replaces the latest advertisement or reports a fault if too large.
 func (d *decoder) advertise(start, end int64, a *advert) bool {
 	if !d.fits(a) {
 		d.fault(start, end, "advertisement")

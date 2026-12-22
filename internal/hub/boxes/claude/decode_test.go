@@ -234,3 +234,25 @@ func TestObservationBound(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeRead(t *testing.T) {
+	// A broken envelope and a damaged result both have known boundaries.
+	// Reading across them must agree with restarting at each one.
+	data := frames("", `{"type":"system","subtype":"init","session_id":"`+session+`"}`,
+		`{"type":"result","is_error":"invalid"}`, `{"type":"result"}`)
+	data = append(data, "split"...)
+	for _, eof := range []bool{false, true} {
+		want, end := run(t, data, len(data), eof)
+		got, err := DecodeRead(Input{Session: session, Stdout: data, StdoutEOF: eof})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range got.Live {
+			got.Live[i].Frame = nil
+		}
+		if got.Stdout != end.Stdout || got.Version != end.Version || !bytes.Equal(got.State, end.State) ||
+			!reflect.DeepEqual(got.Observations, want.Observations) || !reflect.DeepEqual(got.Live, want.Live) || len(got.Faults) != 0 {
+			t.Fatalf("read ahead at EOF=%v differs from individual batches: %+v, want %+v at %+v", eof, got, want, end)
+		}
+	}
+}

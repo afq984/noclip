@@ -14,6 +14,7 @@ type decodedBatch struct {
 	runtime string
 	end     int64 // first frame the decoder refuses, or zero
 	code    string
+	refused map[int64]bool // all observations of each offending frame
 	faults  []streamRange
 }
 
@@ -56,18 +57,40 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 				kind = "control_error"
 			}
 		case "fault", "reset", "session":
-			if code, stop := claude.Suspends(o); b.end == 0 {
-				if o.Kind == "session" && o.Correlation != in.Session {
-					code, stop = "session_change", true
-				}
-				if stop {
+			code, stop := claude.Suspends(o)
+			if o.Kind == "session" && o.Correlation != in.Session {
+				code, stop = "session_change", true
+			}
+			if stop {
+				if b.end == 0 {
 					b.end, b.code = o.End, code
+					b.refused = make(map[int64]bool)
 				}
+				b.refused[o.End] = true
 			}
 		}
 		out.Events = append(out.Events, event{o.End, kind, o.Turn, o.Question, o.Correlation, claude.PayloadVersion, o.Payload})
 	}
 	return (records{l.db}).saveObservation(ctx, k, old, out, prefix{Bytes: in.Stderr}, decoder{d.Version, d.State}, faults, &b)
+}
+
+// One read can contain 65,536 empty lines. Insert their faults together
+// to release the store connection sooner. Pass the encoded
+// payload as a string so SQLite restores its exact bytes for replay.
+type frameFault struct {
+	End     int64
+	Payload string
+}
+
+func insertFrameFaults(ctx context.Context, c *sql.Conn, k child, faults []frameFault) error {
+	body, err := json.Marshal(faults)
+	if err != nil {
+		return err
+	}
+	return changeRows(ctx, c, int64(len(faults)), `INSERT INTO box_events
+		(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
+		SELECT ?,?,?,'stdout',value->>'End',0,'fault',?,CAST(value->>'Payload' AS BLOB),'refused'
+		FROM json_each(?)`, k.Box, k.Instance, k.Process, claude.PayloadVersion, string(body))
 }
 
 type outputDriver struct {
@@ -145,12 +168,10 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		if current.Stdout <= start || current.Stdout >= to.Stdout {
 			return nil
 		}
-		if end != current.Stdout {
-			err := c.QueryRowContext(ctx, `SELECT end_offset FROM box_stream_ranges WHERE box=? AND instance=? AND process=?
-				AND stream='stdout' AND kind='fault' AND end_offset=?`, k.Box, k.Instance, k.Process, current.Stdout).Scan(&end)
-			if err != nil {
-				return err
-			}
+		err := c.QueryRowContext(ctx, `SELECT end_offset FROM box_stream_ranges WHERE box=? AND instance=? AND process=?
+			AND stream='stdout' AND kind='fault' AND end_offset=?`, k.Box, k.Instance, k.Process, current.Stdout).Scan(&end)
+		if err != nil {
+			return err
 		}
 	case safe:
 		initial, before := driver.turn, driver.turn
@@ -179,7 +200,13 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 	n := end - start
 	if fresh {
 		from := start + int64(bytes.LastIndexByte(out.Bytes[:n-1], '\n')+1)
-		b.faults = []streamRange{{Stream: "stdout", Start: from, End: &end, Code: code}}
+		span := streamRange{Stream: "stdout", Start: from, End: &end, Code: code}
+		if !safe {
+			// Suspension already bars effects through the whole read. Keep
+			// the first stdout fault even if stderr suspended us first.
+			return saveRange(ctx, c, k, "fault", span)
+		}
+		b.faults = []streamRange{span}
 	}
 	if end < to.Stdout {
 		// The decoder read ahead. Keep all stderr and only the stdout state

@@ -157,12 +157,16 @@ func (r records) pendingStart(ctx context.Context, b box) (start, error) {
 
 // A stale or ignored write must abort the whole transaction.
 func changeOne(ctx context.Context, c *sql.Conn, query string, args ...any) error {
+	return changeRows(ctx, c, 1, query, args...)
+}
+
+func changeRows(ctx context.Context, c *sql.Conn, want int64, query string, args ...any) error {
 	result, err := c.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	n, err := result.RowsAffected()
-	if err == nil && n != 1 {
+	if err == nil && n != want {
 		return errStale
 	}
 	return err
