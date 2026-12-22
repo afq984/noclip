@@ -521,6 +521,7 @@ func exactWrappedClaudeApproval(t *testing.T) {
 		data, err := os.ReadFile(m.Home + "/planner/approval.marker")
 		return err == nil && string(data) == content
 	})
+	lastReply(t, m, "Wrapped approval completed.")
 }
 
 func exactHoldClaude(t *testing.T, mode string) {
@@ -874,10 +875,12 @@ func exactSubagentClaude(t *testing.T, option string) {
 		if started() {
 			t.Fatal("the denied command ran")
 		}
+		lastReply(t, m, "Main finished.")
 		return
 	}
 	exactAnswered(t, p, m, ask, "Yes")
 	realWait(t, "the subagent's command", started)
+	lastReply(t, m, "Main finished.")
 }
 
 // exactStoppedClaude stops a command that the phone allowed. That isn't an
@@ -920,6 +923,14 @@ func exactNextClaude(t *testing.T) {
 	if _, err := os.Stat(m.Home + "/planner/first.started"); err == nil {
 		t.Fatal("the denied command ran")
 	}
+	lastReply(t, m, "Approval completed.")
+}
+
+// lastReply waits for the text of the last scripted reply. A scenario that ends
+// sooner can cut Claude's request off, and the stub counts that as unexpected.
+func lastReply(t *testing.T, m *testherdr.Machine, text string) {
+	t.Helper()
+	realWait(t, "Claude's last reply", func() bool { return strings.Contains(realScreen(m), text) })
 }
 
 func exactCodex(t *testing.T, tool, answer string, hold bool) {
