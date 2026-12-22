@@ -120,8 +120,9 @@ test("box frames stay within their budgets with real IDs and hostile text", asyn
     active: true }) <= 160);
   const worst = realAgent(box.box, { cwd: "d".repeat(boxLimits.folder), turn: real("t-"), outcome: "unknown",
     driver: { state: "unconfirmed", run: real("j-"), reason: "start_unconfirmed", resume: true,
-      loss: { id: "f".repeat(64), stdout: Number.MAX_SAFE_INTEGER, stderr: "unknown" } } });
-  assert.ok(encodedBytes(worst) <= 1024, String(encodedBytes(worst)));
+      loss: { id: "f".repeat(64), stdout: { from: "9".repeat(19), to: "9".repeat(19), damaged: false },
+        stderr: { from: "9".repeat(19), to: null, damaged: false } } } });
+  assert.ok(encodedBytes(worst) <= 1152, String(encodedBytes(worst)));
   assert.ok(encodedBytes(delta({ upsert: [{ ...worst, questions: asked.shown, moreQuestions: asked.more }] })) <= 4608);
 
   const { result } = await setup("running");
@@ -580,15 +581,14 @@ test("box and terminal sends page together in version order", async () => {
   assert.ok(all.some((r) => r.m === "local") && all.some((r) => r.m === undefined));
 });
 
-test("discard approves the loss it was shown, on both streams", async () => {
+test("discarding output and deleting a box are refused, and stopping the box ends the agent", async () => {
   const { result, agent } = await setup("agent-loss");
   const box = agent("a-scenario").box!;
-  assert.deepEqual(agent("a-scenario").driver!.loss, { id: "l-scenario", stdout: 4096, stderr: "unknown" });
-  assert.equal(await result({ t: "agent.discard", box, loss: "l-old" }), "loss_changed");
-  assert.equal(await result({ t: "agent.discard", box, loss: "l-scenario" }), "ok");
-  assert.equal(await result({ t: "agent.discard", box, loss: "l-scenario" }), "ok");
-  assert.equal(await result({ t: "agent.discard", box, loss: "l-other" }), "agent_state");
-  assert.deepEqual([agent("a-scenario").driver!.loss, agent("a-scenario").driver!.resume], [undefined, true]);
+  assert.match(driverNote(agent("a-scenario").driver!), /Stopping its box/);
+  assert.equal(await result({ t: "agent.discard", box, loss: "l-scenario" }), "not_supported");
+  assert.equal(await result({ t: "box.delete", box: box.box }), "not_supported");
+  assert.equal(await result({ t: "box.stop", box: box.box }), "ok");
+  assert.notEqual(agent("a-scenario").driver!.state, "stopping");
 });
 
 test("a turn's handle is the hub's own, so an old Interrupt can't hit a later turn", async () => {

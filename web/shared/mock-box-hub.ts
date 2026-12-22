@@ -25,7 +25,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.discard" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" }>;
 type Scene = { box: Pick<Box, "phase" | "router" | "reason">; agent?: Partial<Agent> };
 
 const running = { phase: "running" } as const;
@@ -68,7 +68,8 @@ export const boxScenarios = {
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
   "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
   "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
-  "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: 4096, stderr: "unknown" } }) },
+  "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: { from: "4096", to: "8192", damaged: true },
+    stderr: { from: "0", to: null, damaged: false } } }) },
 } satisfies Record<string, Scene>;
 
 const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: string }): BoxReply =>
@@ -100,7 +101,6 @@ export class MockBoxes {
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
-  private discarded = new Set<string>();
   /** Agents with an attempt that was once ready, so Resume has a target. */
   private ready = new Set<string>();
   /** Agents that may be on another session, kept once their shown reason changes. */
@@ -232,9 +232,11 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
+    // After the first trial.
+    if (q.t === "box.delete" || q.t === "agent.discard") return fail("not_supported");
     const r = q as Request;
     if ("key" in r && r.key !== undefined && !/^[\w-]{1,64}$/.test(r.key)) return fail("bad_request");
     switch (r.t) {
@@ -382,7 +384,7 @@ export class MockBoxes {
     }
     this.host.changed(a);
   }
-  private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" | "agent.discard" }>): BoxReply {
+  private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" }>): BoxReply {
     const { box: id, agent } = q.box;
     const a = this.host.agents().find((a) => a.box?.box === id && a.box.agent === agent);
     const box = this.boxes.find((b) => b.box === id);
@@ -395,21 +397,12 @@ export class MockBoxes {
     if (old) return old.sig === sig ? ok(q.t === "agent.resume" ? { run: old.run! } : {}) : fail("rid_conflict");
     // The hub needs both. The preview app's Resume has neither yet, and its older box agents have no run to name.
     const bare = q.t === "agent.resume" && !q.run && !q.key;
-    if (a.driver && q.t !== "agent.discard" && !bare && (!q.run || !q.key)) return fail("bad_request");
-    // Stop and discard stay open while the box is recovering.
+    if (a.driver && !bare && (!q.run || !q.key)) return fail("bad_request");
+    // Stop stays open while the box is recovering.
     if (box.phase !== "running" || q.t === "agent.resume" && box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const state = a.driver?.state ?? "live";
     const refused = () => fail("agent_state", { reason: state });
-    if (q.t === "agent.discard") {
-      const loss = a.driver?.loss;
-      const done = `${id}/${agent}/${q.loss}`;
-      if (!loss) return this.discarded.has(done) ? ok() : refused();
-      if (loss.id !== q.loss) return fail("loss_changed");
-      this.discarded.add(done);
-      this.end(a);
-      return ok();
-    }
     if (q.t === "agent.stop") {
       if (q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });
       // With no process yet there is no input to close: stopping the box is the way.

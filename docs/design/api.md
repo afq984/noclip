@@ -893,7 +893,7 @@ matters less than live traffic (owner, review comment C11).
 
 ### 2.9 Boxes
 
-Create, start and stop a box; start an agent, prompt it, Interrupt, Stop, Resume and discard unreadable output.
+Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Resume. Discarding unreadable output and deleting a box are types only, for after the first trial.
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
@@ -988,7 +988,7 @@ show as unknown, and output the hub hasn't read may be lost.
 | `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
-| `agent.discard{box,loss}`, `loss` from `driver.loss.id` | `ok` once recorded | `box_unavailable`, `agent_state` (nothing to discard), `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
+| `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
   and Resume is offered. Stopping one agent does the same to that agent, and works while its box is recovering.
@@ -1010,9 +1010,9 @@ show as unknown, and output the hub hasn't read may be lost.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
   - `mode`: anything but `default` or `bypassPermissions` is `not_supported` (`boxes/claude/command.go:69–74`).
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
-- **agent.discard** approves the loss on both streams at once. `driver.loss` names `stdout` and `stderr`, each in bytes,
-  0 or `"unknown"`; the app shows both before asking. It appears once the process has ended (the driver stays
-  `stopping`), so a suspended agent is stopped first. It works while the box is recovering.
+- **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
+  the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
+  (`boxes/records.go:302–315`, not tested here), and `driverNote` says so.
 
 **Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
 refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no
@@ -1194,7 +1194,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1 KiB with the longest folder and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,152 B with the longest folder and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 
@@ -1219,8 +1219,13 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   per agent.
 
 **Not here, and how each is added:**
-- **Deletion:** `box.delete{box}` after the app asks, the `deleting` phase, `boxRemove` in the delta, and the paths of any
-  folder the hub leaves in place.
+- **Deletion** (after the trial; `not_supported` until then): `box.delete{box}` after the app asks, the `deleting` phase,
+  `boxRemove` in the delta, and the paths of any folder the hub leaves in place. A send to a deleted box answers
+  `send.state` `forgotten`, with no outcome, whatever the app had saved, and its `rid` is never used again.
+- **Discarding output** (after the trial): each of `loss.stdout` and `loss.stderr` is the span of bytes given up, from
+  `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
+  those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
+  `ok`, after a replacement too. It works while the box is recovering.
 - **Older pages:** `conv.before` with the box's address as `m`. Until then the app says where the history stops.
 - **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
   once.

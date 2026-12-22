@@ -68,5 +68,6 @@ const drivers: Record<NonNullable<Driver["reason"]>, string> = {
 };
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
+  if (driver.loss) return "Some of this agent’s output can’t be read. Stopping its box ends it.";
   return driver.reason ? drivers[driver.reason] : "";
 }

@@ -270,8 +270,11 @@ export interface BoxHarness {
  */
 export type BoxRef = { box: string; agent: string };
 export type BoxMachine = `box:${string}`;
-/** Bytes of one output stream the hub can't deliver; 0 is none. */
-export type LostBytes = number | "unknown";
+/**
+ * After the first trial: the bytes of one output stream that a discard gives up,
+ * as decimal offsets. `to` is null when the end is unknown.
+ */
+export type LostSpan = { from: string; to: string | null; damaged: boolean };
 /**
  * A question a box agent's harness has open. In the first trial it is read-only:
  * the team's proposal, not the owner's decision. Answering would be a `box.send`
@@ -306,8 +309,11 @@ export interface Driver {
     | "output_unusable" | "exit_unknown";
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
-  /** Output the hub can't read. agent.discard approves exactly this, named by id. */
-  loss?: { id: string; stdout: LostBytes; stderr: LostBytes };
+  /**
+   * Output the hub can't read. Discarding it is after the first trial: then
+   * agent.discard approves exactly these spans, named by id.
+   */
+  loss?: { id: string; stdout: LostSpan; stderr: LostSpan };
 }
 export interface Agent extends ChatAgent {
   harnessName?: string;
@@ -580,6 +586,8 @@ export type SendState = {
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
+/** After the first trial: what a send to a deleted box answers. It joins SendState when deletion is built. */
+export type ForgottenSend = { t: "send.state"; re?: string; rid: string; version: number; at: number; state: "forgotten" };
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
@@ -697,7 +705,10 @@ export type ClientMessage =
       run?: string;
       acceptIncompleteScan?: boolean;
     }
+  /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
+  /** After the first trial. */
+  | { t: "box.delete"; id: string; box: string }
   | { t: "auth"; proto: 2; device: string; sig: string; shell: string }
   | {
       t: "resume";
