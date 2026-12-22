@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 )
 
@@ -41,6 +42,44 @@ func lineTail(s string, n, cap int) string {
 		s = s[start:]
 	}
 	return s
+}
+
+// Copy returns events that Trim can cut without changing the ones given. Texts
+// are shared.
+func Copy(events []Event) []Event {
+	v := reflect.ValueOf(&events).Elem()
+	copyValue(v)
+	return events
+}
+
+func copyValue(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			p := reflect.New(v.Type().Elem())
+			p.Elem().Set(v.Elem())
+			copyValue(p.Elem())
+			v.Set(p)
+		}
+	case reflect.Slice:
+		if v.Len() > 0 {
+			s := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			reflect.Copy(s, v)
+			for i := range s.Len() {
+				if s.Index(i).Kind() == reflect.String {
+					break
+				}
+				copyValue(s.Index(i))
+			}
+			v.Set(s)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				copyValue(v.Field(i))
+			}
+		}
+	}
 }
 
 // Trim is applied only after all mapping. The original row remains

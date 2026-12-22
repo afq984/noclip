@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -27,6 +28,39 @@ func TestTrimmingLimits(t *testing.T) {
 	r := events[4].Result
 	if r.More == nil || Lines(r.Text) > 20 || Lines(r.More.Tail) > 20 || len(r.Text) > 2048 || len(r.More.Tail) > 2048 {
 		t.Fatal(r)
+	}
+}
+
+// Cutting a copy leaves the original whole, for every kind of event.
+func TestCopy(t *testing.T) {
+	long, exit := strings.Repeat("line\n", 5000), 1
+	diff := func() *Diff {
+		return &Diff{Files: []FileDiff{{Op: "modify", Hunks: []Hunk{{Lines: strings.Split(long, "\n")}, {Lines: []string{"+x"}}}}}}
+	}
+	clip := Clip{Text: long}
+	build := func() []Event {
+		return []Event{
+			{Kind: "user", User: &UserMsg{Clip: clip, Images: []Image{{Bytes: 1}}, Sends: []string{"a"}}},
+			{Kind: "text", Text: &Text{clip}}, {Kind: "thinking", Thinking: &Thinking{Clip: clip}},
+			{Kind: "call", Call: &ToolCall{Command: &Clip{Text: long}, Range: &[2]int{1, 2}, Diff: diff(), Agent: &AgentRef{Prompt: &Clip{Text: long}}}},
+			{Kind: "result", Result: &ToolResult{Clip: Clip{Text: long, More: &More{Bytes: 1}}, Exit: &exit, Diff: diff()}},
+			{Kind: "task", Task: &TaskUpdate{Clip: clip}}, {Kind: "notice", Notice: &Notice{Clip: clip}}, {Kind: "boundary", Boundary: &Boundary{"x"}},
+		}
+	}
+	events := build()
+	copied := Copy(events)
+	if !reflect.DeepEqual(copied, events) {
+		t.Fatal("a copy differs")
+	}
+	Trim(copied, "key", "0123456789abcdef")
+	copied[0].User.Images[0].Bytes, copied[0].User.Sends[0], copied[3].Call.Range[0], *copied[4].Result.Exit = 9, "b", 9, 9
+	for i, want := range build() {
+		if exit != 1 || !reflect.DeepEqual(events[i], want) {
+			t.Errorf("a changed copy changed the %s", want.Kind)
+		}
+		if i < 7 && reflect.DeepEqual(copied[i], want) {
+			t.Errorf("nothing was cut in the %s", want.Kind)
+		}
 	}
 }
 func TestDiffCaps(t *testing.T) {

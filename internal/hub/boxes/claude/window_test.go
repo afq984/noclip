@@ -82,6 +82,23 @@ func text(n int) string {
 	return strings.Replace(row, " ", strings.Repeat(" ", max(1, n)), 1)
 }
 
+// wantCut checks whether the window knows of messages before its first.
+func wantCut(t *testing.T, w Window, data string) {
+	t.Helper()
+	at := int64(strings.LastIndexByte(data, '\n') + 1)
+	if len(w.Rows) > 0 {
+		at = min(at, w.Rows[0].Off)
+	}
+	more := false
+	for _, row := range strings.SplitAfter(data[:at], "\n") {
+		v, err := transcript.Decode([]byte(row))
+		more = more || err == nil && v.Get("type").String() == "user"
+	}
+	if more && !w.cut || at == 0 && w.cut {
+		t.Fatalf("from %d on, messages before it %t, and the window says %t", at, more, w.cut)
+	}
+}
+
 func (s *rowFile) next(t *testing.T, w Window, unfinished bool, want ...string) Window {
 	t.Helper()
 	w, err := w.Next(t.Context(), s.read)
@@ -92,6 +109,7 @@ func (s *rowFile) next(t *testing.T, w Window, unfinished bool, want ...string) 
 	if slices.Contains(want, "row-too-large") {
 		data = ""
 	}
+	wantCut(t, w, s.data)
 	if got := names(t, w, data); !slices.Equal(got, want) || w.Unfinished != unfinished {
 		t.Fatalf("%q, unfinished %t; want %q, %t. Reads: %q", got, w.Unfinished, want, unfinished, s.reads)
 	}
@@ -439,6 +457,7 @@ func TestWindowRandom(t *testing.T) {
 			if got := names(t, next, s.data); !slices.Equal(got, want) || next.Unfinished != unfinished {
 				t.Fatalf("seed %d: %d bytes after %d: %q %t, want %q %t; reads %q", seed, len(s.data), len(before), got, next.Unfinished, want, unfinished, s.reads)
 			}
+			wantCut(t, next, s.data)
 			if grew && seen && len(s.data)-had < 28*mib {
 				for _, r := range wholeRows(s.data) {
 					if r.off >= had && r.name != "" && !slices.Contains(want, r.name) {
