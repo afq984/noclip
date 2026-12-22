@@ -440,7 +440,10 @@ func TestRealCodexLongTurn(t *testing.T) {
 	large := strings.Repeat("Imaginary transcript payload: abcdefghijklmnopqrstuvwxyz 0123456789.\n", 96)
 	write(t, filepath.Join(m.Home, "project", "large.txt"), []byte(large), 0600)
 	realPrompt(t, m, prompt)
-	realWait(t, "sixty tool outputs in the next Responses request", func() bool { return len(s.snapshot()) >= 2 })
+	// A busy machine can take more than realWait's 15 s for sixty commands.
+	if !realAwait(60*time.Second, func() bool { return len(s.snapshot()) >= 2 }) {
+		t.Fatal("timed out: sixty tool outputs in the next Responses request")
+	}
 	r := s.snapshot()
 	if r[0].promptCount(prompt) != 1 {
 		t.Fatalf("first request must contain %q once", prompt)
