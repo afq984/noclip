@@ -236,7 +236,9 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  private opened: { m: string; key: string; id: string } | undefined;
+  /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
+  private opened:
+    { m: string; key: string; id: string; lost?: boolean } | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
@@ -484,6 +486,7 @@ export class HubStore extends HubState {
         this.ready = true;
         this.chat.openFromLink();
         this.openRoute();
+        this.reopenOnReturn();
         this.chat.syncAgent();
         this.chat.agentsSnapshot();
         void this.storage
@@ -534,6 +537,7 @@ export class HubStore extends HubState {
           this.chat.on !== previousChatOn
         )
           this.openRoute();
+        this.reopenOnReturn();
         this.chat.openFromLink();
         this.chat.syncAgent();
         void this.chat.flushHeld();
@@ -734,6 +738,13 @@ export class HubStore extends HubState {
           this.beforeRequests.delete(m.re);
           this.fetching.delete(m.re);
           if (this.opened?.id === m.re) {
+            // Not for a machine the list still shows up: that would ask at every update. If
+            // the link is gone, the list says so next, and that marks it.
+            if (
+              m.code === "machine_unreachable" &&
+              !this.machineUp(this.opened.m)
+            )
+              this.opened.lost = true;
             this.unavailableTranscript.set(
               conversationID(this.opened.m, this.opened.key),
             );
@@ -1006,6 +1017,20 @@ export class HubStore extends HubState {
   }
   setChatContext(key: string | undefined) {
     this.contextKey = key;
+  }
+  private machineUp(m: string) {
+    return this.machines.find((x) => x.m === m)?.state === "up";
+  }
+  /** The hub reads a conversation only over a link to its machine, and a lost link ends the
+   * watch without a word: ask again once the machine is back. */
+  private reopenOnReturn() {
+    const opened = this.opened;
+    if (!opened) return;
+    if (!this.machineUp(opened.m)) opened.lost = true;
+    else if (opened.lost) {
+      this.opened = undefined;
+      this.openRoute();
+    }
   }
   openRoute() {
     if (this.agent?.box && super.view === "screen") {

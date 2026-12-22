@@ -572,6 +572,15 @@ export class MockHub {
     if (stage === "ready" && this.savedChat) agent.chat = this.savedChat;
     this.delta(agent, [machine]);
   }
+  /** The hub's link to a machine comes or goes. Going, it ends the watches without a word. */
+  setMachine(m: string, state: "up" | "connecting" | "down") {
+    const machine = this.fixtures.agents.machines.find((entry) => entry.m === m)!;
+    machine.state = state;
+    if (state !== "up")
+      for (const c of this.clients)
+        for (const watch of c.watches) if (watch.startsWith(`${m}/`)) c.watches.delete(watch);
+    this.agentDelta({ upsert: [], machines: [machine] });
+  }
   setChatIdleWake(idleWake: boolean) {
     const a = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
     a.chat = { ...a.chat!, idleWake };
@@ -1241,6 +1250,11 @@ export class MockHub {
         this.conversationReads++;
         if (q.t === "conv.open" && this.refuseConversation) {
           err("coordinator");
+          break;
+        }
+        // As the hub does: it reads nothing from a machine it has no link to.
+        if (!isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up") {
+          err("machine_unreachable");
           break;
         }
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
@@ -2065,6 +2079,7 @@ export interface MockControl {
   failNextBox(failure: BoxFailure): void;
   pageSnapshots(bytes: number): void;
   restartHub(): void;
+  setMachine(m: string, state: "up" | "connecting" | "down"): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
@@ -2220,6 +2235,7 @@ export async function createMockTransport(): Promise<Transport> {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
+    setMachine: (m, state) => hub.setMachine(m, state),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),

@@ -751,6 +751,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
     >`;
   }
+  /** Says why a conversation can't load: its machine is away. Not while the hub connects. */
+  private away() {
+    const m = this.model,
+      machine = m.machines.find((x) => x.m === m.machine);
+    return machine?.state === "down" || machine?.state === "incompatible"
+      ? html`<span role="status">${machine.label} is unreachable</span>`
+      : undefined;
+  }
   private renderWorking() {
     const m = this.model;
     return m.agent?.status === "working"
@@ -808,7 +816,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         page?.liveness.state === "none");
     if (m.chat.on && !page && !waiting)
       return html`<div class="col">
-        <div class="chat-edge">${this.loadingChat()}</div>
+        <div class="chat-edge">${this.away() ?? this.loadingChat()}</div>
       </div>`;
     const chat = m.chat.on && m.chat.filter !== "log";
     const rows = chat ? m.chat.conversation : [];
@@ -816,7 +824,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">Loading conversation…</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${this.away() ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`
