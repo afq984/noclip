@@ -609,6 +609,10 @@ hub-new-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.start-refused p {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
 /* One line for both sentences, as high as the taller: saying either moves nothing. */
 .host-note > span {
   display: flex;

@@ -1846,3 +1846,34 @@ test("the ticked place stays in sight when little height is left", async ({
   await page.setViewportSize({ width: 375, height: 390 });
   await expect(last).toBeInViewport({ ratio: 1 });
 });
+
+test("a refused folder is named, and a box's home offers its box", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=boxes");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  const field = screen.getByRole("textbox", { name: "Message" });
+  const start = screen.getByRole("button", { name: "Start", exact: true });
+  await screen.locator(".place", { hasText: "Box api" }).first().click();
+  await field.fill("Tidy up");
+  await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
+  await start.click();
+  await expect(screen.getByRole("alert")).toHaveText(/^\s*No such folder: ~/);
+  // Nothing was saved: the text and the choices stay.
+  await expect(field).toHaveValue("Tidy up");
+  await expect(start).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.failNextBox("box_home"));
+  await start.click();
+  const refused = screen.getByRole("alert");
+  await expect(refused).toContainText(
+    "noclip starts no host agents there, since they'd trust whatever the box left in it.",
+  );
+  await refused.getByRole("button", { name: /^Use box / }).click();
+  await expect(refused).toHaveCount(0);
+  await expect(screen.getByRole("button", { pressed: true })).toContainText(
+    "~/src/web",
+  );
+  await expect(field).toHaveValue("Tidy up");
+});

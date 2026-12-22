@@ -13,6 +13,7 @@ import {
 import { boxName, boxNote } from "./boxes.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
+import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
@@ -149,7 +150,14 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
             <span ?data-unsaid=${!!place}>Choose where it should run.</span>
           </p>
-          ${start.failure ? html`<p class="box-notice" role="alert">${start.failure}</p>` : nothing}
+          ${
+            start.refusal
+              ? startRefused(m, start.refusal, (place) => {
+                  this.typed = place;
+                  start.choose(m, { place });
+                })
+              : nothing
+          }
           ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
           ${
             start.unsure

@@ -2,8 +2,8 @@ import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
 import type { Box } from "../shared/protocol.ts";
-import { couldnt } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
+import type { Refusal } from "./start-refused.ts";
 
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
@@ -106,7 +106,7 @@ export function picks(model: HubStore, box: Box | undefined) {
 export class AgentStart {
   private record = new Signal.State<Starting | undefined>(undefined);
   private chosen = new Signal.State<Choice>({});
-  private said = new Signal.State("");
+  private refused = new Signal.State<Refusal | undefined>(undefined);
   /** The agent the hub named, until it's listed. */
   private made = new Signal.State<
     { box: string; agent: string; text: string } | undefined
@@ -136,8 +136,9 @@ export class AgentStart {
   get unsure() {
     return !!this.record.get()?.unsure;
   }
-  get failure() {
-    return this.said.get();
+  /** Why the last start was refused, until the choice changes. */
+  get refusal() {
+    return this.refused.get();
   }
   get choice() {
     return this.chosen.get();
@@ -169,7 +170,7 @@ export class AgentStart {
     );
   }
   choose(model: HubStore, choice: Choice) {
-    this.said.set("");
+    this.refused.set(undefined);
     this.chosen.set({ ...this.chosen.get(), ...choice });
     void model.storage.set("agentChoice", this.chosen.get());
   }
@@ -201,7 +202,7 @@ export class AgentStart {
       name: firstWords(text),
       message: { rid: boxRid(), text },
     };
-    this.said.set("");
+    this.refused.set(undefined);
     this.record.set(record);
     this.choose(model, { place, harness: pick.harness, model: pick.model });
     // Saved before it's sent: however the answer is lost, the same key is asked again.
@@ -248,7 +249,7 @@ export class AgentStart {
     } else {
       this.record.set(undefined);
       // Nothing was saved, so the text and the choices stay.
-      if (reply.t === "err") this.said.set(couldnt("start", reply));
+      if (reply.t === "err") this.refused.set(reply);
     }
     void model.storage.set("agentStart", undefined);
     this.listed(model);
@@ -291,7 +292,7 @@ export class AgentStart {
     this.stop();
     this.record.set(undefined);
     this.chosen.set({});
-    this.said.set("");
+    this.refused.set(undefined);
     this.made.set(undefined);
   }
 }
