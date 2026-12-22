@@ -917,6 +917,14 @@ app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub with
 
 Until 13b.2, a snapshot is one message.
 
+**The host.** With `host_agents = true` in `noclip.toml`, agents can also run on the host itself, outside every box:
+as the user, in the user's real home, with what that reaches. The host is one entry in `boxes`, `box: "host"` with
+`kind: "host"`; `kind` is absent on boxes. It takes the requests below by that ID. The hub starts its unit when the hub
+starts, and for an `agent.start` that finds it stopped. A Stop of it ends what is in the unit: after a crash of its box
+program agents can work on until systemd ends them, and what they started through `systemd-run --user` goes on. Without
+the setting the host isn't listed, its requests are `box_unavailable`, and a unit already running is left to run.
+With the host on, `welcome.boxes.off` isn't sent: a request about a box is `box_unavailable` with the reason why.
+
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
   and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`. In a box,

@@ -21,14 +21,15 @@ import (
 
 // hubBoxes turns boxes on at startup, or when the user creates the first box.
 type hubBoxes struct {
-	db      *store.Store
-	off     error // why startup keeps boxes off
-	mu      sync.Mutex
-	manager *boxes.Manager // nil while boxes are off
-	closed  bool
-	runKey  []byte           // set before serving
-	tell    func(hub.Box)    // told of each box that changes
-	read    func(box string) // puts a box's agents in the app's list again
+	db         *store.Store
+	off        error // why startup keeps boxes off
+	hostAgents bool  // the user turned the host on
+	mu         sync.Mutex
+	manager    *boxes.Manager // nil while boxes are off
+	closed     bool
+	runKey     []byte           // set before serving
+	tell       func(hub.Box)    // told of each box that changes
+	read       func(box string) // puts a box's agents in the app's list again
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -40,8 +41,10 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	switch {
 	case h.closed:
 		return nil, errors.New("the hub is shutting down")
-	case h.off != nil || h.manager != nil:
-		return h.manager, h.off
+	case h.manager != nil:
+		return h.manager, nil
+	case h.off != nil && !h.hostAgents:
+		return nil, h.off
 	}
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	m, err := boxes.LockRuntime(runtime)
@@ -61,13 +64,41 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	return m, nil
 }
 
-// ready turns boxes on if they aren't, and returns what a box call needs. A
-// failure leaves the next call to try again.
-func (h *hubBoxes) ready(serving hubServing) (*boxes.Manager, boxes.Setup, error) {
+// setups is the setup for what is turned on: the boxes', with the host's in it
+// if the user turned the host on. The error is why there is none for boxes. The
+// host has none of the boxes' checks, so it is there whatever keeps them off.
+func (h *hubBoxes) setups(serving hubServing) (boxes.Setup, error) {
+	var setup boxes.Setup
+	err := h.off
+	if err == nil {
+		setup, err = serving.boxSetup()
+	}
+	if !h.hostAgents {
+		return setup, err
+	}
+	host, bad := serving.hostSetup()
+	if bad != nil {
+		fmt.Fprintln(os.Stderr, "noclip: host agents are off:", bad)
+		return setup, err
+	}
+	if err != nil {
+		setup = boxes.Setup{RuntimeDir: host.RuntimeDir, NoBoxes: true}
+	}
+	host.RunKey = h.runKey
+	setup.Host = &host
+	return setup, err
+}
+
+// ready turns boxes on if they aren't, and returns what a call about box id
+// needs; a creation has no ID yet. A failure leaves the next call to try again.
+func (h *hubBoxes) ready(serving hubServing, id string) (*boxes.Manager, boxes.Setup, error) {
 	var setup boxes.Setup
 	m, err := h.on()
 	if err == nil {
-		setup, err = serving.boxSetup()
+		setup, err = h.setups(serving)
+		if id == launch.HostID && setup.Host != nil {
+			err = nil
+		}
 	}
 	if err != nil {
 		why := err.Error()
@@ -79,10 +110,17 @@ func (h *hubBoxes) ready(serving hubServing) (*boxes.Manager, boxes.Setup, error
 	return m, setup, err
 }
 
+// usable reports whether the host can be offered.
+func (h *hubBoxes) usable() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hostAgents && h.manager != nil
+}
+
 // create runs the app's box.create. The first box on this host turns boxes on.
 func (h *hubBoxes) create(serving hubServing) func(context.Context, boxes.CreateRequest) (boxes.Creation, error) {
 	return func(ctx context.Context, q boxes.CreateRequest) (boxes.Creation, error) {
-		m, setup, err := h.ready(serving)
+		m, setup, err := h.ready(serving, "")
 		if err != nil {
 			return boxes.Creation{}, err
 		}
@@ -93,7 +131,7 @@ func (h *hubBoxes) create(serving hubServing) func(context.Context, boxes.Create
 // power runs the app's box.start and box.stop.
 func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool) error {
 	return func(ctx context.Context, id string, on bool) error {
-		m, setup, err := h.ready(serving)
+		m, setup, err := h.ready(serving, id)
 		if err != nil {
 			return err
 		}
@@ -104,7 +142,7 @@ func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool)
 // start runs the app's agent.start.
 func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error) {
 	return func(ctx context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
-		m, setup, err := h.ready(serving)
+		m, setup, err := h.ready(serving, q.Box)
 		if err != nil { // an earlier request with this key may have saved its agent
 			return boxes.StartedAgent{}, fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
@@ -154,12 +192,31 @@ func reachable(state string, protect []string) (bool, error) {
 }
 
 // supervise keeps the recorded boxes open from now on. Without boxes it does
-// nothing.
+// nothing. With the host on, it records it and starts its unit, so that it is
+// there to pick; with it off, it leaves a running one alone and says so.
 func (h *hubBoxes) supervise(ctx context.Context, serving hubServing) {
+	if !h.hostAgents {
+		if may, _ := boxes.HostMayRun(ctx, h.db.DB); may {
+			fmt.Fprintln(os.Stderr, "noclip: host agents are off, and may still be running; stop them with: systemctl --user stop", launch.UnitName(launch.HostID))
+		}
+	}
 	if h.manager == nil {
 		return
 	}
-	setup, err := serving.boxSetup()
+	setup, err := h.setups(serving)
+	if setup.Host != nil {
+		if err != nil && h.off == nil { // startup has said why it keeps boxes off
+			fmt.Fprintln(os.Stderr, "noclip: boxes can't be opened:", err)
+		}
+		err = h.manager.RecordHost(ctx, *setup.Host)
+		if err == nil {
+			go func() {
+				if err := h.manager.SetRunning(context.Background(), launch.HostID, setup, true); err != nil {
+					fmt.Fprintln(os.Stderr, "noclip: the host didn't start:", err)
+				}
+			}()
+		}
+	}
 	if err == nil {
 		err = h.manager.Supervise(ctx, setup)
 	}
@@ -221,7 +278,7 @@ func tellBox(db *store.Store, registry *state.Registry) (box func(hub.Box), agen
 }
 
 // showBoxes puts the recorded boxes in the app's list, and says why boxes are off.
-func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, off error) *api.Boxes {
+func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, off error, host bool) *api.Boxes {
 	all, err := boxes.Listed(ctx, db)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "noclip: boxes can't be listed:", err)
@@ -229,7 +286,9 @@ func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, o
 	}
 	tell, _ := tellBox(db, registry)
 	for _, b := range all {
-		tell(b)
+		if host || b.Box != launch.HostID { // off, the app doesn't mention it
+			tell(b)
+		}
 	}
 	if errors.Is(off, errBoxRecords) {
 		off = errBoxRecords // database text stays in the log
@@ -246,10 +305,12 @@ func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, o
 // and never stops or starts a box.
 func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error) {
 	// Only box use makes these folders. `noclip setup` makes neither.
-	used = slices.ContainsFunc([]string{xdg("XDG_CONFIG_HOME", ".config") + "/noclip/boxes", h.State + "/boxes"}, func(dir string) bool {
-		_, err := os.Lstat(dir)
-		return err == nil
-	})
+	_, e := os.Lstat(xdg("XDG_CONFIG_HOME", ".config") + "/noclip/boxes")
+	used = e == nil
+	if journals, e := os.ReadDir(h.State + "/boxes"); !used && !errors.Is(e, os.ErrNotExist) {
+		// The host alone is not box use: it keeps nothing from a box.
+		used = e != nil || len(journals) == 0 || slices.ContainsFunc(journals, func(d os.DirEntry) bool { return d.Name() != launch.HostID })
+	}
 	h.Cwd, _ = os.Getwd() // the paths below need both, and say so
 	h.Exe, _ = os.Executable()
 	if !used { // Nothing to protect yet, but the app is told why no box could run.

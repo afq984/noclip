@@ -123,8 +123,12 @@ func (m *Manager) Attach(db *store.Store) error {
 	return nil
 }
 
-// Setup comes from the serving hub. Only Prepare may populate the home.
+// Setup comes from the serving hub. Only Prepare may populate the home. The
+// host has a setup of its own, without Ready, Prepare and Publish.
 type Setup struct {
+	Host                                   *Setup   // the host's, or nil while it is off
+	NoBoxes, Unboxed                       bool     // boxes are off; this is the host's
+	Env                                    []string // what host agents get beside a box's environment
 	Home, ConfigHome, DataHome, RuntimeDir string
 	Settings                               launch.Settings
 	Ready                                  func(harnesses []string) error // whether a new box could be made
@@ -257,6 +261,9 @@ func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id stri
 // A retry seeing creating after taking the lock has no preparer left.
 func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creation, error) {
 	var out Creation
+	if s.NoBoxes || s.Unboxed {
+		return out, errStale
+	}
 	r, done, err := m.acquire(ctx, s, q, "", nil)
 	if err != nil {
 		return out, err
@@ -334,7 +341,8 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 // SetRunning handles explicit requests. Admission stays closed for recovery.
 // A command can lose its reply. Only show establishes the unit's state.
 func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (err error) {
-	if !launch.ValidID(id) {
+	s, ok := s.For(id)
+	if !launch.ValidID(id) || !ok {
 		return errStale
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -481,7 +489,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				} else if err != nil && ctx.Err() == nil {
 					why = "check_failed"
 				} else if err == nil {
-					if reason, unsafe := reaches(s); unsafe != nil {
+					if reason, unsafe := s.check(); unsafe != nil {
 						why, err = reason, unsafe
 					}
 				}
@@ -582,9 +590,9 @@ func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want
 		}
 		return false, err
 	}
-	got, readErr := launch.ReadSettings(b.ConfigHome, b.ID)
+	same, readErr := published(b.ConfigHome, b.ID, want)
 	moved, walk := m.replaced(owner)
-	if showErr != nil || unit != current || readErr != nil || !reflect.DeepEqual(want, got) || moved || walk != nil || b.Instance == "" && len(snap.Processes) > 0 {
+	if showErr != nil || unit != current || readErr != nil || !same || moved || walk != nil || b.Instance == "" && len(snap.Processes) > 0 {
 		err = errors.New("box launch changed or unexpected processes")
 	} else if b.Instance == "" {
 		err = r.running(ctx, b, owner.client.Instance(), wire.Version)

@@ -149,6 +149,7 @@ go_test(
     srcs = [
         "box_test.go",
         "boxcreate_test.go",
+        "boxhost_test.go",
         "boxlist_test.go",
         "boxprogram_test.go",
         "boxproof_test.go",

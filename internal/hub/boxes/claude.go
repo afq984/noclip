@@ -51,9 +51,16 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 	})
 }
 
+// startIn is what a host agent's command has beside a box's: the folder with
+// its links followed, and more of the hub's environment.
+type startIn struct {
+	folder string
+	env    []string
+}
+
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
-func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging) (start, error) {
+func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging, host ...startIn) (start, error) {
 	if i.Kind != "agent" || i.Harness != "claude" {
 		return start{}, claude.ErrStart
 	}
@@ -79,7 +86,14 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	}
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
-		return claudeCommand(home, s, msg, state)
+		cmd, err := claudeCommand(home, s, msg, state)
+		for _, in := range host {
+			if in.folder != "" && err == nil {
+				s.Resolved.Folder, cmd.Dir = in.folder, in.folder
+			}
+			cmd.Env = append(cmd.Env, in.env...)
+		}
+		return cmd, err
 	})
 }
 

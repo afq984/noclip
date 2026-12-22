@@ -287,6 +287,66 @@ func boxFolder(dir int, base, name, role string, save boxes.SaveFolder) (int, er
 
 var firstLogins = creds.First
 
+// hostUnit runs and asks about a unit of the user manager's.
+func hostUnit(ctx context.Context, id, op string) (string, error) {
+	return boxUnit(ctx, id, op, "/sys/fs/cgroup")
+}
+
+// hostEnvironment names all that a host agent gets of the hub's environment
+// beside a box's. Nothing else passes, so no HERDR_ variable can: hooks would
+// report a host agent as the agent of that pane.
+var hostEnvironment = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "USER", "SHELL"}
+
+// hostSetup is the host's: its own program and settings file, and none of the
+// boxes' checks, as nothing is mounted.
+func (h hubServing) hostSetup() (boxes.Setup, error) {
+	if len(embeddedBox) == 0 {
+		return boxes.Setup{}, errors.New("the box program is missing: build noclip with Bazel")
+	}
+	state := h.State
+	if !filepath.IsAbs(state) {
+		state = filepath.Join(h.Cwd, state)
+	}
+	s := boxes.Setup{Unboxed: true, Home: os.Getenv("HOME"), RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
+		DataHome: xdg("XDG_DATA_HOME", ".local/share"), ConfigHome: xdg("XDG_CONFIG_HOME", ".config"),
+		Settings: launch.Settings{State: filepath.Clean(state), Protect: []string{}, Picks: []string{},
+			Program: fmt.Sprintf("noclip-box-%x", sha256.Sum256(embeddedBox))},
+		Unit: hostUnit}
+	for _, name := range hostEnvironment {
+		if v, ok := os.LookupEnv(name); ok {
+			s.Env = append(s.Env, name+"="+v)
+		}
+	}
+	// The launcher makes its own folders: only the program and the settings
+	// are the hub's to put there.
+	s.Republish = func(_ string, want launch.Settings, _ boxes.SaveFolder) error {
+		if err := installMsgProgram(s.DataHome, embeddedMsg); err != nil {
+			return unready(err)
+		}
+		installed, err := installBoxProgram(s.DataHome, embeddedBox)
+		if err != nil {
+			return unready(err)
+		}
+		if installed != want.Program {
+			return errors.New("box program changed")
+		}
+		data, err := json.Marshal(launch.HostSettings{Program: want.Program, State: want.State})
+		if err != nil {
+			return err
+		}
+		dir, err := openPrivate(s.ConfigHome, "noclip", "host")
+		if err != nil {
+			return unready(err)
+		}
+		defer unix.Close(dir)
+		if err := publish(dir, dir, "settings.json", data, 0600, 0); err != nil {
+			return unready(err)
+		}
+		return nil
+	}
+	return s, nil
+}
+
 // unready has the app told what the host refused.
 func unready(err error) error { return fmt.Errorf("%w: %w", api.NotSetUp(err.Error()), err) }
 
@@ -302,9 +362,7 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 	s := boxes.Setup{Home: os.Getenv("HOME"), RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
 		DataHome: xdg("XDG_DATA_HOME", ".local/share"), ConfigHome: xdg("XDG_CONFIG_HOME", ".config"),
 		Settings: launch.Settings{State: state, Protect: protect, Picks: []string{}, Program: fmt.Sprintf("noclip-box-%x", sha256.Sum256(embeddedBox))}}
-	s.Unit = func(ctx context.Context, id, op string) (string, error) {
-		return boxUnit(ctx, id, op, "/sys/fs/cgroup")
-	}
+	s.Unit = hostUnit
 	openHome := func(id string, save boxes.SaveFolder) (int, error) {
 		dir, err := openPrivate(s.DataHome, "noclip", "boxes")
 		if err != nil {

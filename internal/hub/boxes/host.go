@@ -1,0 +1,111 @@
+package boxes
+
+// The host: agents on the host, outside every box. It is one more record, under
+// the ID host, with a setup of its own that copies nothing into the home,
+// creates nothing there and checks no mounts.
+
+import (
+	"context"
+	"database/sql"
+	"log"
+	"reflect"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+)
+
+// hostDevice is the creator in the host's record. No paired device has this
+// name, as theirs begin with "dev_", so no box.create can find the record.
+const hostDevice = "host"
+
+// For is the setup for box id, and the one place that chooses it: the host's own
+// for the host, and for a box never that one. It refuses what is turned off.
+// A setup chosen once can be asked again.
+func (s Setup) For(id string) (Setup, bool) {
+	if id == launch.HostID {
+		if s.Unboxed {
+			return s, true
+		}
+		if s.Host == nil {
+			return Setup{}, false
+		}
+		return *s.Host, true
+	}
+	return s, !s.NoBoxes && !s.Unboxed
+}
+
+// RecordHost makes the host's record, stopped, unless there is one. The record
+// is never made by Create, which fills the home of the box it has just
+// inserted: for the host that is the user's real home. s is the host's setup.
+func (m *Manager) RecordHost(ctx context.Context, s Setup) error {
+	if !s.Unboxed {
+		return errStale
+	}
+	const label, harnesses = "Host", `["claude"]`
+	err := m.store.Tx(ctx, func(c *sql.Conn) error {
+		var found int
+		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM boxes WHERE id=?", launch.HostID).Scan(&found); err != nil || found > 0 {
+			return err
+		}
+		// The schema has a new box as creating until its first settings are
+		// there. No one sees it so: this is one transaction.
+		b := box{ID: launch.HostID, Label: label, CreatedAt: time.Now().UnixMilli(), Phase: "creating", initialHarnesses: harnesses,
+			roots: roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}}
+		if err := insertBox(ctx, c, b, CreateRequest{Device: hostDevice, Key: launch.HostID, Label: label}); err != nil {
+			return err
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+			VALUES(?,1,?,?,'[]',?,'[]')`, b.ID, s.Settings.Program, harnesses, s.Settings.State); err != nil {
+			return err
+		}
+		return changeOne(ctx, c, "UPDATE boxes SET phase='stopped',desired_revision=1 WHERE id=?", b.ID)
+	})
+	if err == nil {
+		m.changed(launch.HostID, nil)
+	}
+	return err
+}
+
+// HostMayRun reports whether the records leave the host's unit running.
+func HostMayRun(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (may bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT count(*)>0 FROM boxes WHERE id=? AND phase IN ('starting','running','stopping')`,
+		launch.HostID).Scan(&may)
+	return may, err
+}
+
+// published reads what the unit of box id reads below configHome, and reports
+// whether that is want.
+func published(configHome, id string, want launch.Settings) (same bool, err error) {
+	if id == launch.HostID {
+		got, err := launch.ReadHostSettings(configHome)
+		return got == launch.HostSettings{Program: want.Program, State: want.State}, err
+	}
+	got, err := launch.ReadSettings(configHome, id)
+	return reflect.DeepEqual(want, got), err
+}
+
+// check is reaches for a box. The host has no mounts to reach anything by.
+func (s Setup) check() (reason string, err error) {
+	if s.Unboxed {
+		return "", nil
+	}
+	return reaches(s)
+}
+
+// startHost starts the host for an agent.start, as the app has no Start for it,
+// and waits until it takes work or ctx ends. all is the setup that holds it.
+func (m *Manager) startHost(ctx context.Context, all Setup) {
+	if err := m.SetRunning(ctx, launch.HostID, all, true); err != nil {
+		log.Printf("the host didn't start: %v", err)
+		return
+	}
+	for !m.open(launch.HostID) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}

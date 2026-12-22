@@ -85,6 +85,14 @@ The box program gets only `HOME` and a box's `PATH`, and keeps the user manager'
 namespace: stopping the unit ends its control group, but after a crash of the box program agents can work on
 until systemd ends them, and what they started through `systemd-run --user` is outside the unit and goes on.
 
+In the hub the host is one more box record, under the ID `host`, turned on by `host_agents = true`
+(`internal/hub/boxes/host.go`). Its setup is chosen by that ID alone and has no step that fills a home: the record is
+never made by `Create`, which copies logins into the home of the box it inserts, here the user's own. Its creator is
+the device `host`, a name no paired device has. No mount is checked, and boxes that are off don't turn it off. A host
+agent's command has a box's environment and, of the hub's, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+`SSH_AUTH_SOCK`, `USER` and `SHELL`; never a `HERDR_` variable. Turning the setting off leaves a running host alone:
+`systemctl --user stop noclip-host.service`.
+
 ## Setup
 
 Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip`, and

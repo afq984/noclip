@@ -263,6 +263,7 @@ type Box struct {
 	Router    string   `json:"router,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
+	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
 }
 
 type Machine struct {
