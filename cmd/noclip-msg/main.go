@@ -26,6 +26,7 @@ import (
 const usage = `usage, with the message on standard input:
   noclip-msg start --name NAME [--folder DIR] [--model MODEL] <<'EOF'
   noclip-msg send AGENT-ID|starter <<'EOF'
+  noclip-msg list
 `
 
 // Exit codes.
@@ -62,10 +63,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent.",
 			msgwire.SocketEnv, msgwire.TokenEnv)
 	}
-	if q.Text, err = text(stdin); err != nil {
-		return fail(misused, "%v. Nothing was sent.", err)
+	if q.Op != "list" {
+		if q.Text, err = text(stdin); err != nil {
+			return fail(misused, "%v. Nothing was sent.", err)
+		}
+		q.Key = rand.Text()
 	}
-	q.Key = rand.Text()
 	var line bytes.Buffer
 	enc := json.NewEncoder(&line)
 	enc.SetEscapeHTML(false)
@@ -103,7 +106,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		}
 		time.Sleep(t.pause)
 	}
-	if maybe {
+	if maybe && q.Op != "list" {
 		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q.Op))
 	}
 	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
@@ -112,7 +115,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 
 func mayBeSaved(op string) string {
 	if op == "start" {
-		return "The agent may have started: starting it again may give you two."
+		return "The agent may have started: look with `noclip-msg list` before you start it again."
 	}
 	return "The message may have been saved: sending it again may deliver it twice."
 }
@@ -153,6 +156,10 @@ func parse(args []string) (msgwire.Request, error) {
 			return q, errors.New("send takes one agent's ID or `starter`; the message goes on standard input")
 		}
 		q.To = args[0]
+	case "list":
+		if len(args) != 0 {
+			return q, errors.New("list takes no arguments")
+		}
 	default:
 		return q, fmt.Errorf("unknown command %q", q.Op)
 	}
@@ -218,10 +225,24 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 			name = q.Name
 		}
 		fmt.Fprintf(w, "Started %s (%s). You'll get its last message when its turn ends.\n", name, a.Agent)
-	default:
+	case "send":
 		if name == "" {
 			name = a.Agent
 		}
 		fmt.Fprintf(w, "Saved for %s. It goes in as soon as it can.\n", name)
+	default:
+		if len(a.Agents) == 0 && a.More == 0 {
+			fmt.Fprintln(w, "You haven't started any agent.")
+		}
+		for _, g := range a.Agents {
+			since := ""
+			if g.Since > 0 {
+				since = " for " + max(time.Since(time.UnixMilli(g.Since)), 0).Round(time.Second).String()
+			}
+			fmt.Fprintf(w, "%s  %s  %s%s\n", g.Agent, g.Name, g.State, since)
+		}
+		if a.More > 0 {
+			fmt.Fprintf(w, "%d older ones aren't shown.\n", a.More)
+		}
 	}
 }

@@ -24,7 +24,7 @@ func TestMsgInBox(t *testing.T) {
 	rb := h.startReal(t, "msg", nil)
 	ctx := testContext(t)
 	b := rb.client(t, "")
-	script := fmt.Sprintf(`command -v noclip-msg; noclip-msg send starter </dev/null; echo $?
+	script := fmt.Sprintf(`command -v noclip-msg; noclip-msg list; echo $?
 test -d %[1]s && test -r %[1]s && echo socket-folder`, "/run/noclip/state")
 	p, err := b.Start(ctx, 1, client.Command{Args: []string{"/bin/sh", "-c", script},
 		Env: []string{"PATH=" + launch.ProgramsDir + ":/usr/bin:/bin"}}, nil)

@@ -114,6 +114,26 @@ func TestRequests(t *testing.T) {
 	}
 }
 
+func TestList(t *testing.T) {
+	since := time.Now().Add(-90 * time.Second).UnixMilli()
+	b, _ := json.Marshal(msgwire.Answer{OK: true, More: 2, Agents: []msgwire.Agent{
+		{Agent: "a-2", Name: "ui", State: "working", Since: since}, {Agent: "a-3", Name: "db", State: "idle"}}})
+	h := listen(t, filepath.Join(t.TempDir(), "s"), always(string(b)+"\n"))
+	// The message isn't read: list has none.
+	code, out, errs := command(h.path, "", quick, "list")
+	if code != done || !strings.HasPrefix(out, "a-2  ui  working for 1m3") ||
+		!strings.HasSuffix(out, "\na-3  db  idle\n2 older ones aren't shown.\n") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	if q := h.got()[0]; q != (msgwire.Request{V: 1, Op: "list", Token: "j-1.mac"}) {
+		t.Errorf("%+v", q)
+	}
+	h = listen(t, filepath.Join(t.TempDir(), "s"), always(`{"ok":true}`+"\n"))
+	if _, out, _ := command(h.path, "", quick, "list"); out != "You haven't started any agent.\n" {
+		t.Errorf("%q", out)
+	}
+}
+
 func TestTextLimit(t *testing.T) {
 	h := listen(t, filepath.Join(t.TempDir(), "s"), always(ok))
 	full := strings.Repeat("x", msgwire.MaxText)
@@ -153,6 +173,7 @@ func TestBadInput(t *testing.T) {
 		"name not UTF-8":    {"x", []string{"start", "--name", "\xff"}},
 		"unknown flag":      {"x", []string{"start", "--name", "a", "--mode", "plan"}},
 		"start with a word": {"x", []string{"start", "--name", "a", "word"}},
+		"list with a word":  {"", []string{"list", "all"}},
 		"no text":           {"", []string{"send", "a-2"}},
 		"only white space":  {" \n\t\n", []string{"send", "a-2"}},
 		"text not UTF-8":    {"a\xffb", []string{"send", "a-2"}},
@@ -165,7 +186,7 @@ func TestBadInput(t *testing.T) {
 		t.Errorf("%d requests sent", n)
 	}
 	var errs strings.Builder
-	if code := run([]string{"send", "a-2"}, strings.NewReader("x"), io.Discard, &errs, func(string) string { return "" }, quick); code != misused ||
+	if code := run([]string{"list"}, strings.NewReader(""), io.Discard, &errs, func(string) string { return "" }, quick); code != misused ||
 		!strings.Contains(errs.String(), msgwire.TokenEnv) {
 		t.Errorf("no environment: %d %q", code, errs.String())
 	}
@@ -276,7 +297,8 @@ func TestEnds(t *testing.T) {
 		"refused after busy":        {[]string{refusal("busy"), refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
 		"refused after silence":     {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
 		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "deliver it twice"},
-		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "give you two"},
+		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-msg list"},
+		"never answers a list":      {[]string{""}, []string{"list"}, unreached, "didn't answer"},
 		"busy to the end":           {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
 		"silence, then busy":        {[]string{"", refusal("busy")}, []string{"send", "a-2"}, unsure, "may have been saved"},
 		"silence, then a bad token": {[]string{"", refusal("token")}, []string{"send", "a-2"}, unsure, "may have been saved"},

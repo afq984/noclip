@@ -52,7 +52,7 @@ func TestMessagingByBox(t *testing.T) {
 		if slices.Contains(cmd.Env, token) != (version == 2) {
 			t.Errorf("%s: env %q", box, cmd.Env)
 		}
-		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-msg start")
+		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-msg list")
 		if s.StockVersion != version || told != (version == 2) {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
@@ -60,7 +60,7 @@ func TestMessagingByBox(t *testing.T) {
 		s.Operation = "resume"
 		again, err := claudeCommand("/home/u", &s, m, "/state")
 		check(t, err)
-		if s.StockVersion != version || strings.Contains(strings.Join(again.Args, " "), "noclip-msg start") != told {
+		if s.StockVersion != version || strings.Contains(strings.Join(again.Args, " "), "noclip-msg list") != told {
 			t.Errorf("%s resumed: %q", box, again.Args)
 		}
 	}
