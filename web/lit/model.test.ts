@@ -6,7 +6,8 @@ import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
-import { listOrder } from "./boxes.ts";
+import { BoxAsks } from "./box-asks.ts";
+import { boxOffer, listOrder } from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -1135,4 +1136,84 @@ test("a finished attempt is preferred to one still sending", () => {
     label: "Hugo",
   });
   model.dispose();
+});
+
+test("a box offers what its state allows, and nothing while boxes are off", () => {
+  const offer = (more: object, off = false) => {
+    const found = boxOffer(
+      { box: "b", label: "b", harnesses: [], phase: "running", ...more } as Box,
+      off,
+    );
+    return found ? `${found.press} ${found.button}`.trim() : "";
+  };
+  // app-boxes-buttons-ux.md §1, row by row.
+  for (const more of [{}, { phase: "starting" }, { router: "recovering" }])
+    assert.equal(offer(more), "stop");
+  for (const reason of [undefined, "start_failed", "exited", "pending_install"])
+    assert.equal(offer({ phase: "stopped", reason }), "start Start");
+  for (const more of [
+    { router: "restart" },
+    { phase: "starting", reason: "incompatible" },
+    { router: "recovering", reason: "stalled" },
+    { router: "recovering", reason: "recovery_failed" },
+    { reason: "settings_changed" },
+    { phase: "stopped", reason: "unit_active" },
+    { reason: "closed" },
+    { phase: "stopping", reason: "stop_unconfirmed" },
+  ])
+    assert.equal(offer(more), "stop Stop…", JSON.stringify(more));
+  for (const more of [
+    { phase: "starting", reason: "start_unconfirmed" },
+    { reason: "check_failed" },
+    { phase: "starting", reason: "check_failed" },
+  ])
+    assert.equal(offer(more), "stop Check again", JSON.stringify(more));
+  for (const more of [
+    { phase: "creating" },
+    { phase: "creating", reason: "incomplete" },
+    { phase: "stopping" },
+    { phase: "deleting" },
+    { phase: "new-phase", reason: "stalled" },
+  ])
+    assert.equal(offer(more), "", JSON.stringify(more));
+  assert.equal(offer({}, true), "");
+});
+
+test("a setup failure says the hub's words, or that its log does", async () => {
+  const box: Box = { box: "b", label: "b", harnesses: [], phase: "stopped" };
+  for (const [msg, said] of [
+    ["box_failed", "Couldn't start. The hub's log says why."],
+    ["the hub is shutting down", "Couldn't start: the hub is shutting down"],
+  ]) {
+    const asks = new BoxAsks();
+    const hub = {
+      online: true,
+      boxes: [box],
+      id: () => "1",
+      askRequest: async () => ({
+        t: "err",
+        re: "1",
+        code: "box_failed",
+        msg,
+        detail: { box: "b", reason: "setup" },
+      }),
+    };
+    await asks.send(hub as never, box, "start");
+    assert.equal(asks.failure(box), said);
+  }
+});
+
+test("a request that can't be sent counts as unanswered", async (t) => {
+  const hub = new MockHub(fixtures);
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  model.send = () => {
+    throw new Error("the socket is closing");
+  };
+  assert.equal(
+    await model.askRequest({ t: "box.stop", id: "x", box: "b" }),
+    undefined,
+  );
 });

@@ -1,6 +1,7 @@
 import { isBoxTarget } from "../shared/box-address.ts";
 import { boxReason, boxStatus, type BoxStatus } from "../shared/box-status.ts";
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
+import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
 
 export function boxOf(model: HubStore, a: Agent | undefined) {
@@ -69,6 +70,46 @@ export function boxWhy(box: Box, off = false) {
   if (unchecked(box, off)) return "Boxes are off, so noclip can't check it.";
   return boxReason(box) ? boxStatus(box).why : "";
 }
+/** What a box offers (app-boxes-buttons-ux.md §1): the action in its sheet, and the button under
+ * its heading, which only a box that waits for the user has. */
+export type BoxOffer = {
+  press: BoxPress;
+  button: "" | "Start" | "Stop…" | "Check again";
+};
+export function boxOffer(box: Box, off = false): BoxOffer | undefined {
+  if (
+    off ||
+    !["creating", "stopped", "starting", "running", "stopping"].includes(
+      box.phase,
+    )
+  )
+    return;
+  const stop = (button: BoxOffer["button"] = ""): BoxOffer => ({
+    press: "stop",
+    button,
+  });
+  const reason = boxReason(box);
+  if (box.router === "restart" || reason === "incompatible")
+    return stop("Stop…");
+  const up = box.phase === "running" || box.phase === "starting";
+  switch (reason) {
+    case "incomplete":
+      return;
+    case "stalled":
+    case "recovery_failed":
+    case "settings_changed":
+    case "unit_active":
+    case "closed":
+    case "stop_unconfirmed":
+      return stop("Stop…");
+    case "start_unconfirmed":
+      return stop("Check again");
+    case "check_failed":
+      if (up) return stop("Check again");
+  }
+  if (box.phase === "stopped") return { press: "start", button: "Start" };
+  return up ? stop() : undefined;
+}
 /** Why the composer can't send to a box agent, or "" when it can. */
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
@@ -78,8 +119,14 @@ export function boxHold(model: HubStore, a: Agent) {
   if (isBoxTarget(a.m)) return "Can't send to agents in boxes yet";
   if (!box) return "Can't send: this agent's box is gone";
   const off = !!model.boxSupport?.off;
-  // By the status, not the word: a running box whose settings changed still takes work.
-  if (unchecked(box, off) || boxStatus(box).status !== "running")
+  // Not by the word: a running box whose settings changed still takes work. The router says
+  // whether it does (api.md §2.9), and a closed box refuses everything.
+  if (
+    unchecked(box, off) ||
+    box.phase !== "running" ||
+    box.router ||
+    boxReason(box) === "closed"
+  )
     return `Can't send yet: box ${box.label} · ${boxNote(box, off)}`;
   return a.outcome === "unknown" ? "Resume the agent to send" : "";
 }

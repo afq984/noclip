@@ -705,6 +705,12 @@ export class MockHub {
     if (reason) a.status = "unknown";
     a.stale = !!this.boxes.boxes.find((b) => b.box === a.box!.box)?.router;
   }
+  private heldBoxes: (() => void)[] | undefined;
+  holdBoxRequests(hold: boolean) {
+    const held = this.heldBoxes;
+    this.heldBoxes = hold ? [] : undefined;
+    if (!hold) held?.forEach((request) => request());
+  }
   upsert(upsert: Agent[], boxUpsert: Box[]) {
     this.agentDelta({ upsert, boxUpsert });
   }
@@ -971,6 +977,10 @@ export class MockHub {
         && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
       if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
       this.accept(c, send);
+      return;
+    }
+    if (this.heldBoxes && q.t.startsWith("box.")) {
+      this.heldBoxes.push(() => this.request(c, q));
       return;
     }
     const boxReply = this.boxes.handle(c.device, q);
@@ -2106,6 +2116,8 @@ export interface MockControl {
   inspect(): ReturnType<MockHub["inspect"]>;
   /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
   upsert(agents: object[], boxes: object[]): void;
+  /** Box requests wait, unanswered and undone, until let go. */
+  holdBoxRequests(hold: boolean): void;
 }
 declare global {
   interface Window {
@@ -2264,6 +2276,7 @@ export async function createMockTransport(): Promise<Transport> {
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
+    holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
   };
   return hub.transport();
 }

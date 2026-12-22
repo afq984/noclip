@@ -1186,6 +1186,55 @@ test("a long box label is cut, and the box's state never is", async ({
   }
 });
 
+// app-boxes-buttons-ux.md §1: Start.
+test("Start shows a spinner until the hub says more, and never asks", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-stopped");
+  const group = page.getByTestId("box-group");
+  const start = group.getByRole("button", { name: "Start", exact: true });
+  await expect(start).toBeVisible();
+  const height = (await start.boundingBox())!.height;
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await start.click();
+  const wait = group.locator(".box-wait");
+  await expect(wait).toHaveText("Starting…");
+  await expect(start).toHaveCount(0);
+  // It takes the button's place, so nothing below moves.
+  expect((await wait.boundingBox())!.height).toBe(height);
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+  await expect(group.locator(".box-notice")).toHaveText("No agents.");
+  await expect(group.locator(".note--box")).toHaveText("");
+  await expect(group.locator(".box-act")).toHaveCount(0);
+});
+
+test("a Start the hub can't set up says so under the box", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-stopped");
+  const group = page.getByTestId("box-group");
+  const start = group.getByRole("button", { name: "Start", exact: true });
+  await expect(start).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.failNextBox("setup"));
+  await start.click();
+  // The mock's message is its code.
+  await expect(group.locator(".box-notice")).toHaveText(
+    "Couldn't start. The hub's log says why.",
+  );
+  await expect(start).toBeEnabled();
+});
+
+test("offline, a box's buttons wait for a connection", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-stopped");
+  const group = page.getByTestId("box-group");
+  const start = group.getByRole("button", { name: "Start", exact: true });
+  await expect(start).toBeEnabled();
+  const colour = () => start.evaluate((e) => getComputedStyle(e).color);
+  const enabled = await colour();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(start).toBeDisabled();
+  // It looks disabled too.
+  expect(await colour()).not.toBe(enabled);
+});
+
 // A hub's box agents have the address `box:<box>`, which takes no terminal message (api.md §2.9).
 test("an agent at a box's address offers no terminal Send, Stop or Resume", async ({
   page,

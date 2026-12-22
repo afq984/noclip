@@ -5,6 +5,7 @@ import { canSendAgain } from "../shared/recovery.ts";
 import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
+import { BoxAsks } from "./box-asks.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -417,6 +418,8 @@ export class HubStore extends HubState {
   send(message: ClientMessage) {
     if (this.online) this.transport?.send(message);
   }
+  /** What this app has asked of boxes and not yet seen answered. */
+  readonly boxAsks = new BoxAsks();
   private askReplies = new Map<string, (m?: HubMessage) => void>();
   askRequest(message: ClientMessage & { id: string }) {
     return new Promise<HubMessage | undefined>((resolve) => {
@@ -432,7 +435,14 @@ export class HubStore extends HubState {
         clearTimeout(timeout);
         resolve(response);
       });
-      this.send(message);
+      try {
+        this.send(message);
+      } catch {
+        // A socket that's closing, not yet noticed: as good as no reply.
+        clearTimeout(timeout);
+        this.askReplies.delete(message.id);
+        resolve(undefined);
+      }
     });
   }
   private receive(m: HubMessage) {

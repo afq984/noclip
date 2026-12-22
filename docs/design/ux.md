@@ -421,6 +421,13 @@ Where the hub gives a reason ([api.md](api.md) §2.9), its sentence sits under t
 agents" is said only when the app can know: not of a box the hub is out of touch with. A phase the
 app doesn't know reads "Unknown", and a reason it doesn't know adds nothing.
 
+**Start.** A box that is stopped, failed or not installed has a quiet **Start** under its heading,
+and one whose Start is unconfirmed, or whose check failed, **Check again**, which sends the same
+`box.start`. Neither asks. After a press it reads "Starting…" or "Checking…" until the hub's state
+takes over. A refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start:
+‹the hub's message›", or, where the hub has no words and sends its code as the message, "Couldn't
+start. The hub's log says why." Offline the button is disabled; nothing is held or sent again.
+
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
 can't check it." A hub with no boxes says nothing of them in the list.

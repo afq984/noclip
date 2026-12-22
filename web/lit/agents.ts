@@ -11,7 +11,14 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { boxNote, boxOf, boxWaits, boxWhy, listOrder } from "./boxes.ts";
+import {
+  boxNote,
+  boxOf,
+  boxOffer,
+  boxWaits,
+  boxWhy,
+  listOrder,
+} from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
  * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
 export function turnWaitsForBox(model: HubStore, a: Agent) {
@@ -210,6 +217,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 : box.phase === "creating" || box.phase === "starting"
                   ? "No agents yet."
                   : "";
+            const pending = m.online ? m.boxAsks.pending(box) : undefined;
+            const offer = boxOffer(box, off);
+            const failure = m.boxAsks.failure(box);
             return html`<section
               data-testid="box-group"
               data-box=${box.box}
@@ -232,6 +242,25 @@ export class HubAgents extends SignalWatcher(LitElement) {
               </h2>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
+                ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+                ${
+                  pending === "start"
+                    ? html`<p class="box-act box-wait" role="status">
+                        <span class="spinner"></span
+                        >${offer?.button === "Check again" ? "Checking…" : "Starting…"}
+                      </p>`
+                    : offer?.button === "Start" ||
+                        offer?.button === "Check again"
+                      ? html`<button
+                          class="btn btn-quiet box-act"
+                          data-once
+                          ?disabled=${!m.online}
+                          @click=${() => void m.boxAsks.send(m, box, "start")}
+                        >
+                          ${offer.button}
+                        </button>`
+                      : nothing
+                }
                 ${[
                   ...inBox.filter((a) => !isQuiet(a)),
                   ...inBox.filter(isQuiet),
