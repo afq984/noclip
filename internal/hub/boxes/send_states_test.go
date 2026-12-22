@@ -1,0 +1,148 @@
+package boxes
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/client"
+)
+
+// What the app is told follows the records, and each change has a new version.
+func TestSendStates(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	f.paired(t, "other")
+	b, k := f.claudeAgent(t)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	b = f.want(t, b.ID, "running", 1, 1, "i")
+	var n int
+	var version int64
+	// reads checks the latest message, which has changed since the last look.
+	reads := func(want string) {
+		t.Helper()
+		s, ok, err := ReadSend(ctx, f.db, "device", testRID(n))
+		check(t, err)
+		got := strings.TrimSpace(fmt.Sprintf("%s %s %s %s", s.State, s.Outcome, s.Reason, strings.Join(s.Receipt, " ")))
+		if want = strings.Join(strings.Fields(want), " "); !ok || strings.Join(strings.Fields(got), " ") != want || s.Kind != "text" || s.At == 0 {
+			t.Fatalf("message %d reads %q, want %q: %+v", n, got, want, s)
+		}
+		if s.Version <= version {
+			t.Fatalf("message %d reads %q at version %d, after %d", n, got, s.Version, version)
+		}
+		version = s.Version
+	}
+	send := func() input {
+		t.Helper()
+		n++
+		s := prompt(b, k)
+		s.RID = testRID(n)
+		f.admitted(t, s)
+		reads("queued")
+		heads, err := f.holdHeads(ctx, b)
+		check(t, err)
+		w, sent, err := f.dispatchHeld(ctx, heads[0])
+		check(t, err)
+		if !sent {
+			t.Fatal("not sent")
+		}
+		reads("sending")
+		return w
+	}
+	hear := func(w input, kind, body string) {
+		t.Helper()
+		p := f.point(t, k)
+		e := event{End: p.Stdout + 1, Kind: kind, Correlation: w.LineID, Version: 1, Payload: []byte(body)}
+		check(t, f.observe(ctx, k, p, prefix{[]byte("x"), []event{e}}, prefix{}, p.decoder))
+	}
+	for _, c := range []struct {
+		outcome client.Outcome
+		said    [][2]string // what is heard, and what the message reads then
+	}{
+		{client.Written, [][2]string{{"receipt queued", "done delivered acknowledged"}, {"receipt started", "done delivered acknowledged started"},
+			{"listed user_message_uuids", "done delivered acknowledged started"}}},
+		{client.Written, [][2]string{{"receipt queued", "done delivered acknowledged"}, {"listed cancelled", "done delivered acknowledged cancelled"}}},
+		{client.Written, [][2]string{{"listed still_queued", "sending"}, {"receipt discarded", "done delivered discarded"}}},
+		{client.Written, [][2]string{{"receipt refused", "done failed refused"}}},
+		{client.Unknown, [][2]string{{"receipt queued", "done delivered acknowledged"}}},
+	} {
+		w := send()
+		check(t, f.settleInput(ctx, w, c.outcome))
+		if c.outcome == client.Unknown {
+			reads("done unknown")
+		} else {
+			reads("sending")
+		}
+		for _, said := range c.said {
+			kind, fact, _ := strings.Cut(said[0], " ")
+			key := "state"
+			if kind == "listed" {
+				key = "list"
+			}
+			hear(w, kind, `{"`+key+`":"`+fact+`"}`)
+			reads(said[1])
+		}
+		// Nothing goes after an unknown write. The next one needs an open agent.
+		f.exec(t, "UPDATE box_inputs SET outcome='written'; UPDATE box_processes SET input_state='open',exit_unknown=0")
+	}
+
+	// A receipt can come before the box's answer about the write.
+	w := send()
+	hear(w, "receipt", `{"state":"queued"}`)
+	reads("sending acknowledged")
+	check(t, f.settleInput(ctx, w, client.Written))
+	reads("done delivered acknowledged")
+
+	// Refused at once, and of another device.
+	n++
+	s := prompt(b, k)
+	s.RID, s.Text = testRID(n), strings.Repeat("x", limits.Text+1)
+	f.admitted(t, s)
+	reads("done refused too_large")
+	n++
+	s.RID, s.HeldMS = testRID(n), sendMaxHeld+1
+	f.admitted(t, s)
+	reads("done expired held_too_long")
+	s.Device = "other"
+	f.admitted(t, s)
+
+	// The run ends. Only what was still open changes.
+	quiet := send()
+	check(t, f.settleInput(ctx, quiet, client.Written))
+	reads("sending")
+	before := version
+	n++
+	s = prompt(b, k)
+	s.RID = testRID(n)
+	f.admitted(t, s)
+	reads("queued")
+	since := func(after int64, limit int, want string) {
+		t.Helper()
+		all, err := SendsSince(ctx, f.db, "device", after, limit)
+		check(t, err)
+		var got []string
+		last := after
+		for _, s := range all {
+			if s.Version <= last {
+				t.Fatalf("version %d after %d", s.Version, last)
+			}
+			last = s.Version
+			got = append(got, s.RID[len(s.RID)-1:]+" "+s.State+" "+s.Outcome)
+		}
+		if strings.Join(got, ", ") != want {
+			t.Fatalf("since %d: %q, want %q", after, got, want)
+		}
+	}
+	since(before, 100, "a queued ")
+	check(t, f.ended(ctx, b, "exited", false))
+	reads("done refused agent_gone")
+	n--
+	version = before
+	reads("done unconfirmed")
+	since(before, 100, "9 done unconfirmed, a done refused")
+	since(before, 1, "a done refused")
+	since(1<<40, 100, "")
+	if _, ok, err := ReadSend(ctx, f.db, "other", testRID(1)); ok || err != nil {
+		t.Fatal("another device's message", ok, err)
+	}
+}

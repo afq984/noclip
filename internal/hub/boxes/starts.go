@@ -362,6 +362,9 @@ const finishDriver = `UPDATE box_drivers AS d SET disposition='ended',
 	AND d.disposition IN ('live','unknown')`
 
 func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
+	if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+		return err
+	}
 	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
 		(p.exit_code IS NOT NULL AND p.forget_state<>'kept'
 		AND (s.harness<>'claude' OR d.session=s.session)

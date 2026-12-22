@@ -80,6 +80,18 @@ func (f *fleet) says(t *testing.T, box string, id uint64) (got string) {
 	return got
 }
 
+// appSays is what the app is told about each of a device's messages, by rid.
+func (f *fleet) appSays(t *testing.T, device string) map[string]SendState {
+	t.Helper()
+	all, err := SendsSince(t.Context(), f.db, device, 0, 1<<20)
+	check(t, err)
+	told := make(map[string]SendState)
+	for _, s := range all {
+		told[s.RID] = s
+	}
+	return told
+}
+
 // The steps of delivery that a killed hub can leave behind.
 var deliverySteps = map[string]string{
 	"held":     "SELECT count(*) FROM box_requests WHERE state='held'",
@@ -137,12 +149,13 @@ func TestDeliveryKilledHub(t *testing.T) {
 		})
 	}
 	type look struct {
-		version int64
-		says    string
+		SendState
+		step string
 	}
 	seen, cuts, steps := map[string]look{}, map[string]map[int64]bool{}, map[string]int{}
 	f.killed(t, func(hubs int) time.Duration {
 		time.Sleep(30 * time.Millisecond) // for the agents to read what they have
+		told := f.appSays(t, "device")
 		rows, err := f.db.DB.Query(`SELECT m.rid,m.version,r.state||' '||coalesce(i.outcome,'')||' '||coalesce(m.reason,''),
 			coalesce(i.input_id,0),r.line_id,r.box||' '||m.agent
 			FROM box_sends m JOIN box_requests r USING(box,hub_id) LEFT JOIN box_inputs i USING(box,source,request_key)`)
@@ -152,13 +165,17 @@ func TestDeliveryKilledHub(t *testing.T) {
 		for rows.Next() {
 			var rid, line, agent string
 			var now look
-			var input int64
-			check(t, rows.Scan(&rid, &now.version, &now.says, &input, &line, &agent))
-			if was := seen[rid]; versions[now.version] || now.version < was.version || now.version == was.version && now != was {
+			var input, version int64
+			check(t, rows.Scan(&rid, &version, &now.step, &input, &line, &agent))
+			now.SendState = told[rid]
+			if now.Version != version {
+				t.Errorf("%s has version %d and reads %+v", rid, version, now)
+			}
+			if was := seen[rid]; versions[version] || version < was.Version || version == was.Version && !reflect.DeepEqual(now, was) {
 				t.Errorf("%s says %+v, and said %+v", rid, now, was)
 			}
-			seen[rid], versions[now.version] = now, true
-			step := now.says
+			seen[rid], versions[version] = now, true
+			step := now.step
 			if strings.HasPrefix(step, "dispatched pending") {
 				step = "saved and written"
 				if !strings.Contains(strings.Join(took(t, dirs[agent]), " "), line) {
@@ -212,6 +229,15 @@ func TestDeliveryKilledHub(t *testing.T) {
 		}
 		all += len(want)
 	}
+	until(t, "the app to be told of both receipts", func() bool {
+		n := 0
+		for _, s := range f.appSays(t, "device") {
+			if s.Outcome == "delivered" && reflect.DeepEqual(s.Receipt, []string{"acknowledged", "started"}) {
+				n++
+			}
+		}
+		return n == all
+	})
 	t.Logf("%d messages, killed after %v", all, steps)
 	for _, step := range []string{"held  ", "saved, not written", "saved and written", "dispatched written "} {
 		if steps[step] == 0 {
