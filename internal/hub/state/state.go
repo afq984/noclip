@@ -10,6 +10,8 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +26,7 @@ type Delta struct {
 	Remove           []Removed             `json:"remove"`
 	Machines         []hub.Machine         `json:"machines,omitempty"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
+	BoxUpsert        []hub.Box             `json:"boxUpsert,omitempty"` // published alone
 }
 
 func (d Delta) MarshalJSON() ([]byte, error) {
@@ -49,6 +52,7 @@ type Snapshot struct {
 	Agents           []hub.Agent           `json:"agents"`
 	Machines         []hub.Machine         `json:"machines"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
+	Boxes            []hub.Box             `json:"boxes,omitempty"`
 }
 type managerAbsence struct {
 	since time.Time
@@ -74,6 +78,7 @@ type Registry struct {
 	v                      int64
 	agents                 map[string]hub.Agent
 	machines               map[string]hub.Machine
+	boxes                  []hub.Box // in ID order
 	ready                  map[string]bool
 	journal                []Delta
 	subs                   map[chan struct{}]bool
@@ -202,8 +207,22 @@ func (r *Registry) Catchup(epoch string, v int64) []any {
 	defaults, _ := approvalDefaults(context.Background(), r.Store.DB)
 	return []any{Snapshot{
 		T: "agents.snapshot", Epoch: r.Epoch, V: r.v, Agents: r.all(), Machines: ms,
-		ApprovalDefaults: defaults,
+		ApprovalDefaults: defaults, Boxes: slices.Clone(r.boxes),
 	}}
+}
+
+// Box records a box as the app should now see it, and publishes a change.
+func (r *Registry) Box(b hub.Box) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, found := slices.BinarySearchFunc(r.boxes, b.Box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
+	if !found {
+		r.boxes = slices.Insert(r.boxes, i, b)
+	} else if reflect.DeepEqual(r.boxes[i], b) {
+		return
+	}
+	r.boxes[i] = b
+	r.publish(Delta{BoxUpsert: []hub.Box{b}})
 }
 func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	r.mu.Lock()

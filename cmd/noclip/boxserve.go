@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -23,6 +26,8 @@ type hubBoxes struct {
 	manager *boxes.Manager // nil while boxes are off
 	closed  bool
 }
+
+var errBoxRecords = errors.New("the hub can't set up its box records")
 
 // on locks, installs and attaches, once. A failure leaves boxes off.
 func (h *hubBoxes) on() (*boxes.Manager, error) {
@@ -44,7 +49,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	}
 	if err != nil {
 		m.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errBoxRecords, err)
 	}
 	h.manager = m
 	return m, nil
@@ -60,20 +65,41 @@ func (h *hubBoxes) close() {
 	}
 }
 
+// showBoxes puts the recorded boxes in the app's list, and says why boxes are off.
+func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, off error) *api.Boxes {
+	all, err := boxes.Listed(ctx, db)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "noclip: boxes can't be listed:", err)
+		off = cmp.Or(off, errors.New("the hub can't read its box records; its log says why"))
+	}
+	for _, b := range all {
+		registry.Box(b)
+	}
+	if errors.Is(off, errBoxRecords) {
+		off = errBoxRecords // database text stays in the log
+	}
+	if off != nil {
+		return &api.Boxes{Off: off.Error()}
+	}
+	return &api.Boxes{}
+}
+
 // startupBoxes is the hub's check before it serves. used means a box may exist
 // on this host, and off is why boxes stay off. It fails only when a box's
 // mounts reach a protected path and a box may be running. It changes nothing,
 // and never stops or starts a box.
 func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error) {
 	// Only box use makes these folders. `noclip setup` makes neither.
-	if used = slices.ContainsFunc([]string{xdg("XDG_CONFIG_HOME", ".config") + "/noclip/boxes", h.State + "/boxes"}, func(dir string) bool {
+	used = slices.ContainsFunc([]string{xdg("XDG_CONFIG_HOME", ".config") + "/noclip/boxes", h.State + "/boxes"}, func(dir string) bool {
 		_, err := os.Lstat(dir)
 		return err == nil
-	}); !used {
-		return false, nil, nil
-	}
+	})
 	h.Cwd, _ = os.Getwd() // the paths below need both, and say so
 	h.Exe, _ = os.Executable()
+	if !used { // Nothing to protect yet, but the app is told why no box could run.
+		_, off = h.boxSetup()
+		return false, off, nil
+	}
 	var tcp error
 	if !h.Headless && !strings.HasPrefix(h.Cfg.Listen, "unix:") {
 		_, _, tcp = h.boxPaths()

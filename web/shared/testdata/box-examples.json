@@ -1,0 +1,69 @@
+{
+  "harnesses": [
+    { "kind": "claude", "name": "Claude Code", "agents": false },
+    { "kind": "codex", "name": "Codex", "agents": false }
+  ],
+  "examples": [
+    {
+      "name": "boxes are on and there are none",
+      "welcome": { "sendVersion": 0 }
+    },
+    {
+      "name": "boxes are off, and a recorded box is still listed",
+      "off": "boxes can reach /usr/bin/true",
+      "recorded": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
+      "welcome": { "sendVersion": 0, "off": "boxes can reach /usr/bin/true" },
+      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }]
+    },
+    {
+      "name": "a restarted hub says what it knows of each box",
+      "recorded": [
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating" },
+        { "box": "b-2", "label": "half made", "harnesses": ["codex"], "phase": "stopped", "pendingInstall": true },
+        { "box": "b-3", "label": "idle", "harnesses": ["claude", "codex"], "phase": "stopped" },
+        { "box": "b-4", "label": "coming up", "harnesses": [], "phase": "starting" },
+        { "box": "b-5", "label": "going down", "harnesses": ["claude"], "phase": "stopping" },
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running" }
+      ],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" },
+        { "box": "b-2", "label": "half made", "harnesses": ["codex"], "phase": "stopped", "reason": "pending_install" },
+        { "box": "b-3", "label": "idle", "harnesses": ["claude", "codex"], "phase": "stopped" },
+        { "box": "b-4", "label": "coming up", "harnesses": [], "phase": "starting", "reason": "start_unconfirmed" },
+        { "box": "b-5", "label": "going down", "harnesses": ["claude"], "phase": "stopping", "reason": "stop_unconfirmed" },
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+      ]
+    },
+    {
+      "name": "a hub without box support offers nothing",
+      "unsupported": true,
+      "send": [
+        { "t": "box.create", "id": "1", "key": "k", "label": "one", "harnesses": ["claude"] },
+        { "t": "box.start", "id": "2", "box": "b-1" },
+        { "t": "box.stop", "id": "3", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "bad_request" },
+        { "re": "2", "code": "bad_request" },
+        { "re": "3", "code": "bad_request" }
+      ]
+    },
+    {
+      "name": "a terminal send is accepted, and refused once it names a box or an agent",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "t": "send", "id": "0", "rid": "r-000000", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" } },
+        { "t": "send", "id": "1", "rid": "r-000001", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "box": "b-1" },
+        { "t": "send", "id": "2", "rid": "r-000002", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "agent": "a-1" },
+        { "t": "send", "id": "3", "rid": "r-000003", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "box": null }
+      ],
+      "replies": [
+        { "re": "0", "t": "send.state" },
+        { "re": "1", "code": "bad_request" },
+        { "re": "2", "code": "bad_request" },
+        { "re": "3", "code": "bad_request" }
+      ]
+    }
+  ]
+}

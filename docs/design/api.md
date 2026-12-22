@@ -904,6 +904,10 @@ older app then gets 4426 and updates. A newer app meeting a rolled-back hub gets
 hub without these messages answers them with `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes
 are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
+**The interim.** Until the web app speaks 3, the hub also takes `proto` 2 and sends such an app what it did before
+boxes: no `welcome.boxes`, no boxes in the list, and `bad_request` for their messages. `hello` still says 2. Then the
+hub drops 2, as above. Until 13b.2, a version 3 snapshot is one message.
+
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
   and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`. In a box,

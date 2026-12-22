@@ -259,6 +259,12 @@ func connectPhone(t *testing.T, base, origin, code string, client *http.Client, 
 
 func connectPhoneObserved(t *testing.T, base, origin, code string, client *http.Client, headers http.Header, observe func([]byte)) *phone {
 	t.Helper()
+	return connectPhoneAs(t, 2, base, origin, code, client, headers, observe)
+}
+
+// connectPhoneAs is a phone whose app speaks the given protocol.
+func connectPhoneAs(t *testing.T, proto int, base, origin, code string, client *http.Client, headers http.Header, observe func([]byte)) *phone {
+	t.Helper()
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
 		t.Fatal(e)
@@ -311,7 +317,7 @@ func connectPhoneObserved(t *testing.T, base, origin, code string, client *http.
 	h := sha256.Sum256(auth.Message(paired["hubId"], origin, value[string](hello, "nonce"), paired["deviceId"]))
 	r, s, _ := ecdsa.Sign(rand.Reader, key, h[:])
 	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
-	p.send(t, map[string]any{"t": "auth", "proto": 2, "device": paired["deviceId"], "sig": sig})
+	p.send(t, map[string]any{"t": "auth", "proto": proto, "device": paired["deviceId"], "sig": sig})
 	p.until(t, func() bool { return p.last["welcome"] != nil })
 	p.send(t, map[string]any{"t": "resume", "agents": map[string]any{}, "sends": map[string]any{"since": 0}})
 	return p

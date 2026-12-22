@@ -230,6 +230,17 @@ type Agent struct {
 	Stale         bool             `json:"stale"`
 	AsOf          int64            `json:"asOf"`
 }
+
+// Box is a box as the app is told it (docs/design/api.md §2.9).
+type Box struct {
+	Box       string   `json:"box"`
+	Label     string   `json:"label"`
+	Harnesses []string `json:"harnesses"`
+	Phase     string   `json:"phase"`
+	Router    string   `json:"router,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
+}
+
 type Machine struct {
 	M     string `json:"m"`
 	Label string `json:"label"`

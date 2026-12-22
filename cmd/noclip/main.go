@@ -546,6 +546,7 @@ func run() error {
 	if used && off == nil {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
+			off = e
 		}
 	}
 	registry := state.New(db)
@@ -579,6 +580,7 @@ func run() error {
 			return e
 		}
 		defer web.close()
+		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {

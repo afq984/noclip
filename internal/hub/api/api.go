@@ -48,6 +48,7 @@ type Server struct {
 	TailscaleLogins []string
 	Dev             bool
 	Assets          fs.FS
+	Boxes           *Boxes
 	authTimeout     time.Duration // zero uses the protocol's ten-second authentication window
 	screensMu       sync.Mutex
 	screens         map[string]*screenWatch
@@ -238,6 +239,7 @@ type connection struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	device       string
+	proto        int // the hub↔client protocol the app speaks
 	id           string
 	mu           sync.Mutex
 	resumed      bool
@@ -303,7 +305,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusCode(4401), "authentication required")
 		return
 	}
-	if a.Proto != 2 {
+	if a.Proto != 2 && a.Proto != 3 { // 2 until the web app speaks 3
 		c.Close(websocket.StatusCode(4426), "protocol version")
 		return
 	}
@@ -317,7 +319,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, proto: a.Proto, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
@@ -333,7 +335,14 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	if s.Chat != nil {
 		limits["attach"] = s.Chat.Chat().AttachmentLimits()
 	}
-	if e = writeWS(ctx, c, map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}); e != nil {
+	welcome := map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}
+	if x.proto == 3 && s.Boxes != nil {
+		if e = s.welcomeBoxes(ctx, d.ID, welcome); e != nil {
+			c.Close(websocket.StatusInternalError, "box records")
+			return
+		}
+	}
+	if e = writeWS(ctx, c, welcome); e != nil {
 		return
 	}
 	go func() {
@@ -497,7 +506,20 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.reply(id, map[string]any{"t": "ok"}, 0)
 	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
 		x.asks(id, t, m, term, req)
+	case "box.create", "box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard":
+		// An app that knows nothing of boxes gets what an older hub says.
+		if x.proto == 2 || x.s.Boxes == nil {
+			x.err(id, "bad_request")
+			return
+		}
+		x.err(id, "not_supported")
 	case "send":
+		// A box is prompted with box.send. A send naming one is never typed into a terminal.
+		_, box := req["box"]
+		if _, agent := req["agent"]; box || agent {
+			x.err(id, "bad_request")
+			return
+		}
 		if !x.limit(false) {
 			x.err(id, "rate_limited")
 			return
@@ -692,15 +714,7 @@ func (x *connection) publisher() {
 func (x *connection) catchup() {
 	x.catchupChat()
 	for _, v := range x.s.State.Catchup(x.epoch, x.av) {
-		x.out.push(v, 1)
-		switch d := v.(type) {
-		case state.Delta:
-			x.av = d.V
-			x.epoch = d.Epoch
-		case state.Snapshot:
-			x.av = d.V
-			x.epoch = d.Epoch
-		}
+		x.pushState(v)
 	}
 	if x.sendPaused {
 		return

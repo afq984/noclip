@@ -1,0 +1,186 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/coder/websocket"
+)
+
+func TestBoxChangesReachTheApp(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	f.s.State.Box(hub.Box{Box: "b-2", Label: "two", Harnesses: []string{}, Phase: "stopped"})
+	c, welcome := connect3(t, f)
+	if got := get[map[string]json.RawMessage](welcome, "boxes"); string(got["sendVersion"]) != "0" || got["off"] != nil {
+		t.Fatalf("welcome.boxes: %s", welcome["boxes"])
+	}
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	first := get[int](read(t, c), "v")
+	box := hub.Box{Box: "b-1", Label: "one", Harnesses: []string{"claude"}, Phase: "creating"}
+	change := func(b hub.Box) {
+		t.Helper()
+		f.s.State.Box(b)
+		d := read(t, c)
+		want, _ := json.Marshal([]hub.Box{b})
+		first++
+		if get[string](d, "t") != "agents.delta" || get[int](d, "v") != first || string(d["boxUpsert"]) != string(want) ||
+			string(d["upsert"]) != "[]" || string(d["remove"]) != "[]" {
+			t.Fatalf("delta: %s", d)
+		}
+	}
+	change(box)
+	f.s.State.Box(box) // unchanged: no delta, and v doesn't move
+	box.Phase = "stopped"
+	change(box)
+	// A new connection gets both, in ID order.
+	c, _ = connect3(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	if got := get[[]hub.Box](read(t, c), "boxes"); len(got) != 2 || got[0].Box != "b-1" || got[1].Box != "b-2" {
+		t.Fatal(got)
+	}
+}
+
+func TestBoxRequestsAreNotServedYet(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	c, _ := connect3(t, f)
+	for i, q := range []string{"box.create", "box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard"} {
+		id := fmt.Sprint(i)
+		send(t, c, map[string]any{"t": q, "id": id})
+		if r := read(t, c); get[string](r, "re") != id || get[string](r, "code") != "not_supported" {
+			t.Fatal(q, r)
+		}
+	}
+}
+
+// A send naming a box or an agent reaches neither a terminal nor the send log,
+// whichever version the app speaks. Without either member it is accepted.
+func TestSendNamingABoxIsNeverTyped(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	old := connect(t, f, websocket.CompressionDisabled)
+	boxed, _ := connect3(t, f)
+	message := func(id string) map[string]any {
+		return map[string]any{"t": "send", "id": id, "rid": "rid-0000" + id, "m": "local", "term": "t1", "kind": "text",
+			"aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "hi"}}
+	}
+	for n, c := range []*websocket.Conn{old, boxed} {
+		control := fmt.Sprint("c", n)
+		send(t, c, message(control))
+		if r := until(t, c, "send.state"); get[string](r, "re") != control {
+			t.Fatal("the message without a box:", r)
+		}
+		for i, member := range []string{"box", "agent"} {
+			for j, value := range []any{"b-1", "", nil, map[string]string{"box": "b-1"}} {
+				id := fmt.Sprint(n, i, j)
+				q := message(id)
+				q[member] = value
+				send(t, c, q)
+				r := read(t, c)
+				for get[string](r, "re") != id { // the accepted send's own progress
+					r = read(t, c)
+				}
+				if get[string](r, "code") != "bad_request" {
+					t.Fatal(member, value, r)
+				}
+			}
+		}
+	}
+	var saved int
+	if err := f.s.Store.DB.QueryRow("SELECT count(*) FROM sends").Scan(&saved); err != nil || saved != 2 {
+		t.Fatal("only the two without a box are saved:", saved, err)
+	}
+}
+
+func TestWelcomeSendVersion(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	if err := f.s.Store.InstallBoxes(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Store.DB.Exec(`INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,reason,accepted_at,at,version)
+		VALUES(?,?,zeroblob(32),'b-1','a','prompt','no',1,1,5)`, f.device.ID, "b"+strings.Repeat("0", 64)); err != nil {
+		t.Fatal(err)
+	}
+	_, welcome := connect3(t, f)
+	if got := get[map[string]json.RawMessage](welcome, "boxes"); string(got["sendVersion"]) != "5" {
+		t.Fatalf("welcome.boxes: %s", welcome["boxes"])
+	}
+}
+
+// The welcome stays within 1 KiB however long the reason is. The reason is cut
+// after a whole path when one fits, and says there is more.
+func TestLongOffReasonIsCut(t *testing.T) {
+	paths := func(dir string, n int) string {
+		var all []string
+		for i := range n {
+			all = append(all, fmt.Sprintf("/home/%s/%03d", dir, i))
+		}
+		return "boxes can reach " + strings.Join(all, ", ")
+	}
+	for name, why := range map[string]string{
+		"short":           "boxes can reach /usr/bin/true",
+		"many paths":      paths("me", 200),
+		"not ASCII":       paths("ユーザー/設定-é", 200),
+		"escaped":         paths("<a&b>\u2028\x01\"", 200),
+		"one long path":   "boxes can reach /" + strings.Repeat("長", 2000),
+		"long and broken": "boxes can reach /" + strings.Repeat("\xff<", 2000) + "\nthe hub listens on TCP",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAPI(t)
+			f.s.Boxes = &Boxes{Off: why}
+			c := dialFixture(t, f, websocket.CompressionDisabled)
+			sig := signFixtureHello(t, f, read(t, c))
+			send(t, c, map[string]any{"t": "auth", "proto": 3, "device": f.device.ID, "sig": sig})
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			_, data, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var welcome struct{ Boxes struct{ Off string } }
+			if err := json.Unmarshal(data, &welcome); err != nil {
+				t.Fatal(err)
+			}
+			off := welcome.Boxes.Off
+			t.Logf("%d bytes: %s", len(data), off)
+			if len(data) > 1024 || !utf8.ValidString(off) {
+				t.Fatalf("welcome of %d bytes: %q", len(data), off)
+			}
+			if name == "short" {
+				if off != why {
+					t.Fatal(off)
+				}
+				return
+			}
+			// No more was cut than the limit needs, give or take one path or escaped rune.
+			if len(data) < 960 || !strings.HasSuffix(off, " and more") {
+				t.Fatalf("welcome of %d bytes: %q", len(data), off)
+			}
+			if kept, whole := strings.CutSuffix(off, ", and more"); whole && !strings.HasPrefix(why, kept+", ") {
+				t.Fatalf("not cut after a whole path: %q", off)
+			} else if !whole && name != "one long path" && name != "long and broken" {
+				t.Fatalf("cut inside a path: %q", off)
+			}
+		})
+	}
+}
+
+func TestUnknownProtocolCloses(t *testing.T) {
+	f := newAPI(t)
+	c := dialFixture(t, f, websocket.CompressionDisabled)
+	sig := signFixtureHello(t, f, read(t, c))
+	send(t, c, map[string]any{"t": "auth", "proto": 4, "device": f.device.ID, "sig": sig})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if _, msg, err := c.Read(ctx); websocket.CloseStatus(err) != 4426 {
+		t.Fatalf("got %s, %v", msg, err)
+	}
+}

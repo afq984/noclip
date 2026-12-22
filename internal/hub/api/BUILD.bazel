@@ -13,6 +13,7 @@ go_library(
         "api.go",
         "asks.go",
         "assets.go",
+        "boxes.go",
         "chat.go",
         "filelinks.go",
         "outbound.go",
@@ -26,6 +27,7 @@ go_library(
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/auth",
+        "//internal/hub/boxes",
         "//internal/hub/channel",
         "//internal/hub/notify",
         "//internal/hub/sendq",
@@ -40,21 +42,29 @@ go_test(
     srcs = [
         "api_test.go",
         "assets_budget_test.go",
+        "boxes_test.go",
         "budget_test.go",
         "chat_test.go",
+        "examples_test.go",
         "filelinks_test.go",
         "load_budget_test.go",
+        "proto2_test.go",
         "verification_test.go",
     ],
-    data = ["//web/lit:dist"],  # keep
+    data = [
+        "//web:shared/testdata/box-examples.json",
+        "//web/lit:dist",
+    ],  # keep
     embed = [":api"],
     env = {"NOCLIP_BUDGET_WEB_DIST": "$(rootpath //web/lit:dist)"},  # keep
     deps = [
         "//internal/agentwire",
+        "//internal/box/launch",
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/approvals",
         "//internal/hub/auth",
+        "//internal/hub/boxes",
         "//internal/hub/channel",
         "//internal/hub/hubtest",
         "//internal/hub/notify",
