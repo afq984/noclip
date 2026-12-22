@@ -24,6 +24,7 @@ type Pages struct {
 	gen   string
 	first int64    // the oldest entry the app has, or 0 for none
 	last  int64    // the newest
+	top   bool     // it has all that the hub held then
 	live  Liveness // as last sent
 }
 
@@ -57,7 +58,7 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 	}
 	for _, e := range u.Entries {
 		// The app lacks what is between an older entry and its first one.
-		if e.ID < p.first {
+		if e.ID < p.first && !p.top {
 			continue
 		}
 		events := p.preview(e)
@@ -65,7 +66,7 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 		if size+n > 64<<10-envelope && len(page.Events) > 0 {
 			flush()
 		}
-		if p.first == 0 {
+		if p.first == 0 || e.ID < p.first {
 			p.first = e.ID
 		}
 		p.last = max(p.last, e.ID)
@@ -110,6 +111,7 @@ func (p *Pages) fill(out Reply, entries []Entry, fromStart bool, envelope int) R
 	for j := len(kept) - 1; j >= 0; j-- {
 		out.Events = append(out.Events, kept[j]...)
 	}
+	p.top = i == 0
 	// An empty page, as while the file is read, says nothing of earlier ones.
 	out.FromStart, out.Stops = i == 0 && fromStart, i == 0 && !fromStart && p.first > 0
 	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
@@ -131,15 +133,14 @@ func (p *Pages) cursor(id int64) transcript.Cursor {
 // each with a handle that names the version of its text. e keeps the whole texts.
 func (p *Pages) preview(e Entry) []transcript.Event {
 	noChannel(e.Events)
-	whole, _ := json.Marshal(e.Events)
-	var events []transcript.Event
-	_ = json.Unmarshal(whole, &events) // a copy to cut
+	events := transcript.Copy(e.Events)
 	handle := func(id transcript.EventID, name string) string {
 		text, diff, _ := field(e.Events, id.N, name)
 		return transcript.Handle{Pos: p.pos(e.ID), N: id.N, Field: name}.String() + "@" + version(text, diff)
 	}
 	transcript.TrimWith(events, handle)
 	if !shrink(events, handle, func() int { return replyBytes(events) }) {
+		whole, _ := json.Marshal(e.Events)
 		notice := overflow(e.ID, len(whole), handle(transcript.EventID{Off: e.ID}, "row"))
 		notice.UID, notice.TS = events[0].UID, events[0].TS
 		events = []transcript.Event{notice}
@@ -163,12 +164,10 @@ func field(events []transcript.Event, n int, name string) (string, *transcript.D
 		data, err := json.Marshal(events)
 		return string(data), nil, n == 0 && err == nil
 	}
-	for _, e := range events {
-		if e.ID.N == n {
-			return transcript.Field(e, name)
-		}
+	if n < 0 || n >= len(events) {
+		return "", nil, false
 	}
-	return "", nil, false
+	return transcript.Field(events[n], name)
 }
 
 // Handle gives the entry that a handle of this page's generation names.

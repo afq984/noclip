@@ -241,9 +241,13 @@ func TestPagesKeepAnAppCurrent(t *testing.T) {
 						id = hub[len(hub)-1].ID + 1<<20
 					}
 					hub = append(hub, entry(id, said(text())))
-				case rand.IntN(4) == 0 && at > 0: // one that belongs between two
-					id = (hub[at-1].ID + hub[at].ID) / 2
-					if id == hub[at-1].ID {
+				case rand.IntN(4) == 0: // one that belongs between two, or above all
+					var above int64
+					if at > 0 {
+						above = hub[at-1].ID
+					}
+					id = (above + hub[at].ID) / 2
+					if id == above || id == 0 {
 						continue
 					}
 					hub = slices.Insert(hub, at, entry(id, said(text())))
@@ -316,6 +320,48 @@ func TestPagesDropWhatTheAppLacksAndSayLiveness(t *testing.T) {
 	}
 }
 
+// An app that has all the hub held gets what is filed above its first entry, as
+// when two prompts start together. One that doesn't asks for it.
+func TestPagesSendWhatIsFiledAboveTheFirst(t *testing.T) {
+	p := &Pages{Key: "claude/a"}
+	p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(500, said("second"))}, FromStart: true}, live, "opened", testEnvelope)
+	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(400, said("first")), entry(450, said("between"))}}, live, "", testEnvelope)
+	if len(got) != 1 || len(got[0].Events) != 2 || got[0].Events[0].ID.Off != 400 || got[0].Start.Off != 400 ||
+		got[0].Cursor.Off != 500 || p.First() != 400 {
+		t.Fatalf("filed above the first: %+v, First %d", got, p.First())
+	}
+}
+
+// A new agent's page is empty, and its first messages are then its first.
+func TestPagesCountFromTheFirstMessageAfterAnEmptyPage(t *testing.T) {
+	p := &Pages{Key: "claude/a"}
+	p.Take(Update{Gen: testGen, Whole: true, FromStart: true}, Liveness{State: "none"}, "opened", testEnvelope)
+	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(100, said("one")), entry(200, said("two"))}}, live, "", testEnvelope)
+	if len(got) != 1 || got[0].Start.Off != 100 || p.First() != 100 {
+		t.Fatalf("the first messages: %+v, First %d", got, p.First())
+	}
+}
+
+// conv.events has room for less by what the sender adds to it.
+func TestPagesLeaveRoomForTheEnvelope(t *testing.T) {
+	const envelope = 20 << 10
+	p := &Pages{Key: "claude/a"}
+	p.Take(Update{Gen: testGen, Whole: true, FromStart: true}, live, "opened", envelope)
+	var entries []Entry
+	for i := range 100 {
+		entries = append(entries, entry(int64(i+1), said(strings.Repeat("y", 3000))))
+	}
+	got := p.Take(Update{Gen: testGen, Entries: entries}, live, "", envelope)
+	if len(got) < 2 {
+		t.Fatalf("%d frames", len(got))
+	}
+	for _, r := range got {
+		if n := replyBytes(r) + envelope; n > 64<<10 {
+			t.Fatalf("a frame of %d bytes", n)
+		}
+	}
+}
+
 func TestPagesHandlesNameTheTextTheyCut(t *testing.T) {
 	p := &Pages{Key: "claude/a"}
 	long := strings.Repeat("word ", 5000)
@@ -346,20 +392,31 @@ func TestPagesShowNoAgentMessages(t *testing.T) {
 	call, answer := command("noclip msg"), result("sent")
 	call.Call.Channel = &transcript.ChannelCall{}
 	answer.Result.Channel = &transcript.ChannelResult{}
-	long := result(strings.Repeat("z", 50<<10))
-	long.Result.Channel = &transcript.ChannelResult{}
-	huge := entry(2, slices.Repeat([]transcript.Event{long}, 30)...)
+	// So many results that the entry is one notice, whose rest is all of them.
+	huge := func() Entry {
+		one := result("z")
+		one.Result.Channel = &transcript.ChannelResult{}
+		return entry(2, slices.Repeat([]transcript.Event{one}, 600)...)
+	}
 	p := &Pages{Key: "claude/a"}
-	page := p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(1, call, answer), huge}}, live, "opened", testEnvelope)[0]
+	page := p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(1, call, answer), huge()}}, live, "opened", testEnvelope)[0]
 	data, _ := json.Marshal(page)
 	if strings.Contains(string(data), "channel") || strings.Contains(string(data), "peerChat") {
 		t.Fatalf("%.300s", data)
 	}
+	rows := 0
 	for _, ev := range page.Events {
 		for _, handle := range cuts(t, ev) {
-			if id, _ := p.Handle(handle); id == 2 && strings.Contains(fetched(t, p, huge, handle), `"channel"`) {
-				t.Fatal("the rest of an entry names a channel")
+			// The hub hands out a fresh copy for each fetch, channels and all.
+			if id, _ := p.Handle(handle); id == 2 && strings.Contains(handle, "/row@") {
+				rows++
+				if strings.Contains(fetched(t, p, huge(), handle), `"channel"`) {
+					t.Fatal("the rest of an entry names a channel")
+				}
 			}
 		}
+	}
+	if rows != 1 {
+		t.Fatalf("%d rows to fetch", rows)
 	}
 }

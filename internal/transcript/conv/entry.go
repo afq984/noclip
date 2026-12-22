@@ -6,7 +6,8 @@ import "github.com/afq984/noclip/internal/transcript"
 // no row in the harness's file yet.
 type Entry struct {
 	// ID orders entries as they are shown: above 0, below 2^53, with gaps. It is
-	// the first number of each event's ID.
+	// the first number of each event's ID; the second is the event's place in
+	// Events, by which a handle finds it.
 	ID int64
 	// Events has whole texts, never cut, and at least one event. It is the
 	// receiver's to change.
