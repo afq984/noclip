@@ -1055,8 +1055,8 @@ longer lists `unconfirmed`), never an internal error.
 - `scan_failed`: the hub couldn't scan for another process on the session, and nothing can be accepted. `scan_incomplete`:
   the scan ran in part, and the user may accept it.
 
-Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`inputs.go:262–300`); ready needs the
-Initialize written and answered (`inputs.go:371–410`); Resume's target moves only for a ready driver (`starts.go:350–355`);
+Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`inputs.go:268–306`); ready needs the
+Initialize written and answered (`inputs.go:377–416`); Resume's target moves only for a ready driver (`starts.go:350–355`);
 the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:29–37,88–102`).
 
 **Addresses.** A box agent's `m` is `box:<box ID>` and its `term` the agent's ID. `:` is outside the alphabet of
