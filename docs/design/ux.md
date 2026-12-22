@@ -789,6 +789,14 @@ pointer is on the chosen row, then commit with Enter), and waits for the dialog 
 Once the card is gone, a failed answer's line ("Not sent: …" or the unknown one) shows above the
 message field only while nothing newer has gone to that agent and no later prompt has a receipt.
 
+What is written on a card and not sent (the chosen options, a typed answer, a reason) is kept on
+the device for that prompt alone, like a composer draft, and is never sent by itself. It comes back
+after a reload, after a lost connection, and after a hub restart if the prompt keeps its ID. It
+doesn't come back after a hub restart for a prompt that Claude's hook holds: the hook gives up, and
+the card is then a screen card with another key. It is dropped once the prompt is answered or gone
+or its agent is removed. While the list lacks the agent, as just after a hub restart, it is kept
+until a day after the last edit (the day is the team's choice, not the owner's).
+
 A dialog that closes with no send-log entry leaves the receipt "Answered at the terminal". Offline,
 Send is accepted and **held**: the button reads "Held", the others lock, Cancel undoes it, and it
 expires after 5 min (§5.4). During the deep-link "Checking…" (≤ 3 s) buttons take no taps.

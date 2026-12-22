@@ -440,6 +440,39 @@ test("boxUpsert adds a box last and replaces one in its place", async (t) => {
   );
 });
 
+test("a saved card answer goes with a removed agent, and waits a day for a missing one", async (t) => {
+  const hub = new MockHub(structuredClone(fixtures));
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  const asked = model.agents.find((a) => a.ask)!;
+  const here = `ask:${asked.m}/${asked.term}/${asked.ask!.id}/`;
+  // For an agent that ended while the app was closed: no list has it, no delta removes it.
+  const ended = `ask:${asked.m}/ended/dlg_old/`;
+  model.keepAnswer(here, { text: "half written" });
+  model.keepAnswer(ended, { text: "private words" });
+  const reconnect = async () => {
+    hub.restart();
+    hub.online(true);
+    await settle();
+  };
+  const now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now + 23 * 3_600_000);
+  await reconnect();
+  assert.deepEqual(Object.keys(model.drafts), [here, ended]);
+  clock.mock.mockImplementation(() => now + 25 * 3_600_000);
+  await reconnect();
+  // The listed prompt's answer has no time limit.
+  assert.deepEqual(Object.keys(model.drafts), [here]);
+  // A removal needs no wait.
+  clock.mock.restore();
+  hub.removeAgent(asked.m, asked.term);
+  await settle();
+  assert.deepEqual(model.drafts, {});
+});
+
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
   hub.pageBytes = 600;

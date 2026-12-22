@@ -33,6 +33,14 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** How long an unsent answer stays for an agent the list doesn't have. */
+const answerWait = 24 * 60 * 60 * 1000;
+/** The draft key for what is written on a prompt's card. No conversation's key starts so. */
+export const answerKey = (
+  a: { m: string; term: string },
+  dialog: string,
+  inputSha = "",
+) => `ask:${identity(a)}/${dialog}/${inputSha}`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -500,6 +508,7 @@ export class HubStore extends HubState {
         this.agents = m.agents;
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
+        this.dropAnswers();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
         this.approvalDefaults = m.approvalDefaults ?? [];
@@ -536,6 +545,7 @@ export class HubStore extends HubState {
             this.agents = [...this.agents, a];
         this.reconcileInputStatus();
         this.retireAnswered(upsert);
+        this.dropAnswers(remove);
         if (m.machines) this.machines = m.machines;
         if (m.boxUpsert) {
           // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
@@ -1141,7 +1151,35 @@ export class HubStore extends HubState {
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
-    this.drafts = { ...this.drafts, [this.draftKey]: text };
+    this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
+  }
+  /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
+  keepAnswer(key: string, written?: object) {
+    const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
+    if (JSON.stringify(kept) === JSON.stringify(written ?? {})) return;
+    const drafts = { ...this.drafts };
+    if (written) drafts[key] = JSON.stringify({ ...written, at: Date.now() });
+    else delete drafts[key];
+    this.writeDrafts(drafts);
+  }
+  /** A prompt that is answered or gone takes what was written on its card with it, as does an
+   * agent that is removed. An agent the list only lacks may be late, as after a hub restart, or
+   * may have ended unseen: its answers wait a day. */
+  private dropAnswers(removed: { m: string; term: string }[] = []) {
+    const all = Object.entries(this.drafts);
+    const kept = all.filter(([key, value]) => {
+      if (!key.startsWith("ask:")) return true;
+      const of = (a: { m: string; term: string }) =>
+        key.startsWith(`ask:${identity(a)}/`);
+      if (removed.some(of)) return false;
+      const agent = this.agents.find(of);
+      if (!agent) return Date.now() - JSON.parse(value).at < answerWait;
+      return !!agent.ask && key.startsWith(answerKey(agent, agent.ask.id));
+    });
+    if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
+  }
+  private writeDrafts(drafts: Record<string, string>) {
+    this.drafts = drafts;
     this.storage.journalDrafts(this.drafts);
     clearTimeout(this.persistTimer);
     this.persistTimer = setTimeout(() => {

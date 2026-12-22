@@ -832,6 +832,18 @@ export class MockHub {
   setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
     this.patchAgent(m, term, { conv: { key, liveness } });
   }
+  private unlisted: Agent[] = [];
+  /** The hub restarts, and the app is back before any agent is listed again. */
+  restartEmpty() {
+    this.unlisted = this.agents.splice(0);
+    this.restart();
+  }
+  listAgain() {
+    for (const a of this.unlisted.splice(0)) {
+      this.agents.push(a);
+      this.delta(a);
+    }
+  }
   removeAgent(m: string, term: string) {
     this.agents = this.agents.filter((a) => !(a.m === m && a.term === term));
     const d: Extract<HubMessage, { t: "agents.delta" }> = {
@@ -2073,6 +2085,8 @@ export interface MockControl {
   failNextBox(failure: BoxFailure): void;
   pageSnapshots(bytes: number): void;
   restartHub(): void;
+  restartEmpty(): void;
+  listAgain(): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
@@ -2229,6 +2243,8 @@ export async function createMockTransport(): Promise<Transport> {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
+    restartEmpty: () => hub.restartEmpty(),
+    listAgain: () => hub.listAgain(),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),

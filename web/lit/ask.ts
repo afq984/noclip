@@ -21,7 +21,7 @@ import type {
   AskOption,
   AskQuestion,
 } from "../shared/protocol.ts";
-import type { HubStore } from "./model.ts";
+import { answerKey, type HubStore } from "./model.ts";
 
 const modifiedEnter = (e: KeyboardEvent) =>
   e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
@@ -105,6 +105,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private route = "";
   private dialog = "";
   private hash = "";
+  /** The draft key of the prompt on the card. */
+  private kept = "";
   private inertTimer: ReturnType<typeof setTimeout> | undefined;
   protected createRenderRoot() {
     return this;
@@ -238,8 +240,36 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }
     if (ask) this.wizardStep = !!ask.multi && ask.multi[0] < ask.multi[1];
     this.ready = this.model.ready;
+    this.restore(ask, navigating);
+  }
+  /** Puts back what was written for the prompt now on the card: after a reload, or on coming
+   * back to it. The option chosen returns only if the prompt still reads as it did. */
+  private restore(ask: Ask | undefined, navigating: boolean) {
+    // A card taken off the page goes on updating, with nothing written on it: it must keep nothing.
+    const agent = this.isConnected ? this.model.agent : undefined;
+    const key = ask && agent ? answerKey(agent, ask.id, ask.inputSha) : "";
+    if (!navigating && key === this.kept) return;
+    this.kept = key;
+    const saved = this.model.drafts[key];
+    if (!saved) return;
+    const answer = JSON.parse(saved);
+    if (answer.hash === this.hash) this.selected = answer.selected;
+    this.text = answer.text;
+    this.reason = answer.reason;
+    this.choices = answer.choices;
+  }
+  private keep() {
+    const { model, kept, hash, selected, text, reason, choices } = this;
+    if (!kept) return;
+    const written =
+      selected || text || reason || choices.length
+        ? { hash, selected, text, reason, choices }
+        : undefined;
+    // Outside this update, which watches the drafts that the write changes.
+    queueMicrotask(() => model.keepAnswer(kept, written));
   }
   protected updated() {
+    this.keep();
     this.resize ??= new ResizeObserver(() => this.measure());
     const clips = [...this.querySelectorAll(".xs .clip")];
     if (
