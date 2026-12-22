@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
-import type { Box, Page, TranscriptEvent } from "../shared/protocol.ts";
+import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
+import { listOrder } from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -491,6 +492,33 @@ test("what the welcome says of boxes is there on the next load, with no connecti
   assert.equal(
     (await start(new MockHub(fixtures), false)).boxSupport,
     undefined,
+  );
+});
+
+test("a box's rows go by agent ID, whatever order they came in", () => {
+  const model = new HubStore();
+  const box = (id: string): Box => ({
+    box: id,
+    label: id,
+    harnesses: [],
+    phase: "running",
+  });
+  const agent = (term: string, at?: string): Agent => ({
+    ...fixtures.agents.agents[0]!,
+    term,
+    ...(at ? { box: { box: at, agent: term } } : {}),
+  });
+  model.boxes = [box("b-2"), box("b-1")];
+  model.agents = [
+    agent("t-9"),
+    agent("a-03", "b-1"),
+    agent("a-02", "b-2"),
+    agent("t-1"),
+    agent("a-01", "b-1"),
+  ];
+  assert.deepEqual(
+    listOrder(model).map((a) => a.term),
+    ["a-02", "a-01", "a-03", "t-9", "t-1"],
   );
 });
 

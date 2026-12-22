@@ -12,6 +12,7 @@ import type {
   Agent,
   ApprovalDefault,
   Ask,
+  Box,
   BoxSend,
   ClientMessage,
   CloseCode,
@@ -703,6 +704,9 @@ export class MockHub {
     if (page) page.liveness = { state: liveness };
     if (reason) a.status = "unknown";
     a.stale = !!this.boxes.boxes.find((b) => b.box === a.box!.box)?.router;
+  }
+  upsert(upsert: Agent[], boxUpsert: Box[]) {
+    this.agentDelta({ upsert, boxUpsert });
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
     "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
@@ -2100,6 +2104,8 @@ export interface MockControl {
   typedAnswerFailure(reason?: Reason): void;
   holdAskResults(hold: boolean): void;
   inspect(): ReturnType<MockHub["inspect"]>;
+  /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
+  upsert(agents: object[], boxes: object[]): void;
 }
 declare global {
   interface Window {
@@ -2257,6 +2263,7 @@ export async function createMockTransport(): Promise<Transport> {
     typedAnswerFailure: (reason) => hub.typedAnswerFailure(reason),
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
+    upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
   };
   return hub.transport();
 }

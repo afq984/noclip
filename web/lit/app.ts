@@ -5,12 +5,12 @@ import {
   chatHint,
   chatSwitch,
 } from "./chat-controls.ts";
-import { agentHasNeed, filterBar } from "./chat-view.ts";
+import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import type { FileSelection } from "./file-view.ts";
 import "./file-view.ts";
-import type { Agent, AgentRef } from "../shared/protocol.ts";
+import type { Agent, AgentRef, Box } from "../shared/protocol.ts";
 import {
   agentKey,
   isQuiet,
@@ -18,8 +18,8 @@ import {
 } from "../shared/management.ts";
 import "./screen.ts";
 import "./settings.ts";
-import "./agents.ts";
-import { status, statusWord, statusWords, time } from "./presentation.ts";
+import { needsYou, turnWaitsForBox } from "./agents.ts";
+import { stateWord, status, statusWord, time } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
@@ -34,7 +34,7 @@ import type { HubTranscript } from "./transcript.ts";
 import "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
-import { boxHold, boxNote, boxOf } from "./boxes.ts";
+import { boxHold, boxNote, boxOf, listOrder } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
@@ -159,10 +159,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     }
     if (!e.altKey || !["ArrowUp", "ArrowDown", "n"].includes(e.key)) return;
     e.preventDefault();
-    const agents = this.hub.agents;
+    const agents = listOrder(this.hub);
     let a: Agent | undefined;
     if (e.key === "n") {
-      a = agents.filter(agentHasNeed).sort((a, b) => a.since - b.since)[0];
+      a = agents
+        .filter((a) => needsYou(this.hub, a))
+        .sort((a, b) => a.since - b.since)[0];
     } else {
       const step = e.key === "ArrowUp" ? -1 : 1;
       const current = agents.indexOf(this.hub.agent!);
@@ -291,7 +293,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
     this.dragFiles = false;
-    this.hub.chat.add([...event.dataTransfer.files]);
+    if (!this.hub.agent?.box) this.hub.chat.add([...event.dataTransfer.files]);
   }
   private openChatSwitch = () => {
     this.managerFailed = "";
@@ -382,7 +384,10 @@ export class HubApp extends SignalWatcher(LitElement) {
         ></hub-ask>
         ${
           a.outcome === "unknown"
-            ? html`<div class="outcome-card" data-testid="outcome-unknown">
+            ? html`<div
+                class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
+                data-testid="outcome-unknown"
+              >
                 <p>
                   <b>Outcome unknown.</b> No result reported. Nothing was
                   re-sent.
@@ -498,7 +503,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class="composer-hint" id="composer-hint">${hint}</p>` : nothing}
+          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
           <button
             type="submit"
             class="btn btn-primary send"
@@ -519,7 +524,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   private conversation() {
     const m = this.hub,
       a = m.agent,
-      box = boxOf(m, a);
+      box = boxOf(m, a),
+      note = box ? boxNote(box, !!m.boxSupport?.off) : "";
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
@@ -546,12 +552,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         <div class="conv-title">
           <span class="name">${a?.label || a?.name || "Conversation"}</span>
           <span class="meta"
-            >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}<span
-              class="where"
-              >·
-              ${box ? `Box ${box.label}${boxNote(box) ? ` (${boxNote(box).replace("…", "")})` : ""}` : (m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine)}
-              · ${a?.kind ?? "History"}${a?.cwd ? ` · ${a.cwd}` : ""}</span
-            ></span
+            >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
         </div>
         <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
@@ -606,10 +607,10 @@ export class HubApp extends SignalWatcher(LitElement) {
             ? html`<div class=${`drop ${m.chat.route ? "" : "drop--off"}`}>
                 <div class="drop-box">
                   <b
-                    >${m.chat.route ? "Drop to attach" : `Chat is off for ${a?.label ?? a?.name ?? ""}`}</b
+                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : `Chat is off for ${a?.label ?? a?.name ?? ""}`}</b
                   >
                   <span
-                    >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : "Turn on chat in ⋯ to send files"}</span
+                    >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
                   >
                 </div>
               </div>`
@@ -646,6 +647,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       }
     </section>`;
   }
+  private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
+    const m = this.hub;
+    const rest = `· ${a?.kind ?? "History"}${a?.cwd ? ` · ${a.cwd}` : ""}`;
+    if (!box)
+      return html`<span class="where"
+        >·
+        ${m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine}
+        ${rest}</span
+      >`;
+    // In parts, so that a long label or path is cut and the box's state never is.
+    return html`<span class="where where--box"
+      ><span class="where-label">· Box ${box.label}</span>
+      ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
+      <span class="where-rest">${rest}</span></span
+    >`;
+  }
   private managedMeta(a: Agent) {
     if (a.managed?.away)
       return html`<span class="managed">· manager away</span>`;
@@ -664,7 +681,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private emptyConversation() {
     const needs = this.hub.agents
-      .filter(agentHasNeed)
+      .filter((a) => needsYou(this.hub, a))
       .sort((a, b) => a.since - b.since);
     return html`<section class="conv-pane desktop-empty">
       <div class="empty">
@@ -872,6 +889,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
+    const prompts =
+      m.page?.events.filter(
+        (e) => e.kind === "user" && e.source === "prompt",
+      ) ?? [];
     return html`<div
       class="sheet-backdrop"
       @click=${() => {
@@ -934,23 +955,27 @@ export class HubApp extends SignalWatcher(LitElement) {
             : html`${chatSwitch(m)}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
-                  ${m.page?.events
-                    .filter((e) => e.kind === "user" && e.source === "prompt")
-                    .map((e) => {
-                      const at = Date.parse(e.ts ?? "");
-                      return html`<button
-                        class="prompt-row"
-                        @click=${() => {
-                          this.promptsOpen = false;
-                          void this.querySelector<HubTranscript>(
-                            "hub-transcript",
-                          )?.jumpTo(e.id);
-                        }}
-                      >
-                        <span>${"text" in e ? e.text : "Prompt"}</span>
-                        ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
-                      </button>`;
-                    })}
+                  ${
+                    // Only a page from the conversation's start can say there are none.
+                    m.page?.fromStart && !prompts.length
+                      ? html`<p class="sheet-none">No prompts yet.</p>`
+                      : nothing
+                  }
+                  ${prompts.map((e) => {
+                    const at = Date.parse(e.ts ?? "");
+                    return html`<button
+                      class="prompt-row"
+                      @click=${() => {
+                        this.promptsOpen = false;
+                        void this.querySelector<HubTranscript>(
+                          "hub-transcript",
+                        )?.jumpTo(e.id);
+                      }}
+                    >
+                      <span>${"text" in e ? e.text : "Prompt"}</span>
+                      ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
+                    </button>`;
+                  })}
                 </section>
                 ${
                   // Box agents start in the mode that doesn't ask, and noclip can't answer a box
@@ -990,7 +1015,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                         }`
                     : nothing
                 }
-                ${m.agent ? this.managerPicker(m.agent) : nothing}`
+                ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}`
         }
       </section>
     </div>`;
@@ -1041,7 +1066,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord(m.agent) : statusWords[m.agent.status]}` : `${m.agents.filter(agentHasNeed).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord(m.agent) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

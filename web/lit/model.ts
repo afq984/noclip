@@ -329,7 +329,9 @@ export class HubStore extends HubState {
       ? "Hold"
       : this.agent?.ask
         ? "Queue"
-        : this.agent?.status === "unknown" || this.terminalInput
+        : // A box agent has no terminal to type into.
+          (this.agent?.status === "unknown" && !this.agent.box) ||
+            this.terminalInput
           ? "Type"
           : this.agent?.status === "working" || this.agent?.status === "blocked"
             ? "Queue"
@@ -513,7 +515,7 @@ export class HubStore extends HubState {
         this.reconcileInputStatus();
         if (m.machines) this.machines = m.machines;
         if (m.boxUpsert) {
-          // Each comes whole and keeps its place; a new one goes last (api.md §2.9).
+          // Each comes whole (api.md §2.9) and keeps its place; a new one goes last (protocol.ts).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
           for (const box of m.boxUpsert) boxes.set(box.box, box);
           this.boxes = [...boxes.values()];

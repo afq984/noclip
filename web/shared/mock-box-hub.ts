@@ -143,8 +143,23 @@ export class MockBoxes {
   }
   /** Why boxes are off, when they are. */
   off?: string;
-  load(name: keyof typeof boxScenarios | "old-hub" | "off") {
+  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded") {
     if (name === "off") return void (this.off = "The hub listens on TCP.");
+    if (name === "off-recorded") {
+      // What a hub with boxes off lists of the boxes it recorded (boxes/list.go).
+      this.off = 'boxes need the hub to listen on a unix: socket, not "127.0.0.1:8787"';
+      const recorded: Pick<Box, "phase" | "router" | "reason">[] = [
+        { phase: "running", router: "recovering" },
+        { phase: "starting", reason: "start_unconfirmed" },
+        { phase: "stopped" },
+      ];
+      for (const [i, state] of recorded.entries()) {
+        const box: Box = { box: `b-off-${i}`, label: ["api", "web", "data"][i]!, harnesses: ["claude"], ...state };
+        this.boxes.push(box);
+        this.host.boxChanged(box);
+      }
+      return;
+    }
     if (name === "old-hub") {
       this.harnesses = undefined;
       return;
@@ -367,7 +382,8 @@ export class MockBoxes {
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
-    const term = `a-mock${++this.n}`;
+    // Padded, so that the IDs sort in the order they were made.
+    const term = `a-mock${String(++this.n).padStart(4, "0")}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;

@@ -181,14 +181,20 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
-            : html`<details class="steps">
-                <summary class="step">
-                  <span class="chev" aria-hidden="true">›</span
-                  ><span class="tool">System</span
-                  ><span class="target">${target}</span>
-                </summary>
-                <div class="step-body">${this.clip(e)}</div>
-              </details>`;
+            : e.code === "joined-late"
+              ? // The user has to see this without opening anything.
+                html`<p class="system-note">
+                  Reconnected partway through this message. The rest shows when
+                  it's finished.
+                </p>`
+              : html`<details class="steps">
+                  <summary class="step">
+                    <span class="chev" aria-hidden="true">›</span
+                    ><span class="tool">System</span
+                    ><span class="target">${target}</span>
+                  </summary>
+                  <div class="step-body">${this.clip(e)}</div>
+                </details>`;
         break;
       }
       case "boundary":

@@ -237,7 +237,8 @@ closing it keeps Screen open. Leaving Screen closes the pad. Screen replaces Tra
 
 **Interactions.** Tap a tool row to expand it. ⋯ → *Jump to prompt* opens a sheet listing every
 prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-transcripts' index);
-tap to load around it. View switches are instant from the in-memory frame or cache, then refresh.
+tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
+switches are instant from the in-memory frame or cache, then refresh.
 
 **Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
@@ -413,6 +414,16 @@ attention row starts with the box. Then come the box groups in the hub's order, 
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
 user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
 heading says why the box can't take work; a running box says nothing.
+A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
+restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
+The box's name gives way to the heading's word, which is never cut.
+Where the hub gives a reason ([api.md](api.md) §2.9), its sentence sits under the heading. "No
+agents" is said only when the app can know: not of a box the hub is out of touch with. A phase the
+app doesn't know reads "Unknown", and a reason it doesn't know adds nothing.
+
+**Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
+the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
+can't check it." A hub with no boxes says nothing of them in the list.
 
 ```
 ┌──────────────────────────────────────┐
@@ -446,9 +457,10 @@ heading says why the box can't take work; a running box says nothing.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet; "No agents yet." | — |
+| Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
-| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you* | disabled until Resume |
+| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads

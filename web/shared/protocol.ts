@@ -106,7 +106,9 @@ type EventBody =
         | "row-too-large"
         | "row-overflow"
         | "channel"
-        | "hook-prompt";
+        | "hook-prompt"
+        /** A view of a box's live messages began partway through one. */
+        | "joined-late";
       target?: string;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }

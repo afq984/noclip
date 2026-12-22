@@ -8,6 +8,9 @@ export const statusWords: Record<Status, string> = {
   done: "Done",
   unknown: "Unknown",
 };
+/** A newer hub may send a status this build doesn't know: it reads as Unknown. */
+export const stateWord = (status: Status) =>
+  statusWords[status] ?? statusWords.unknown;
 export const statusMarks: Record<Status, string> = {
   blocked: "▲",
   idle: "○",
@@ -23,7 +26,7 @@ export function statusWord(a: Agent) {
       ? "Needs approval"
       : a.outcome === "unknown"
         ? "Outcome unknown"
-        : statusWords[a.status];
+        : stateWord(a.status);
 }
 export function status(a: Agent, now = Date.now()) {
   const mark = a.outcome === "unknown" ? "unknown" : a.status;
