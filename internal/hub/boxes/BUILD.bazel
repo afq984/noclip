@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "admission.go",
         "agents.go",
+        "agentsend.go",
         "agentstart.go",
         "changed.go",
         "claude.go",
@@ -57,6 +58,7 @@ go_test(
         "admission_crash_test.go",
         "admission_test.go",
         "agents_test.go",
+        "agentsend_test.go",
         "agentstart_cut_test.go",
         "agentstart_test.go",
         "bad_output_test.go",

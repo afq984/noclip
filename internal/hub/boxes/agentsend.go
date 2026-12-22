@@ -1,0 +1,270 @@
+package boxes
+
+// What an agent asks for with noclip-msg: a message to another agent, or a new
+// one with its first message (docs/design/agent-messages.md). Both are saved as
+// held messages, under the asking agent's own keys.
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/afq984/noclip/internal/agentwire"
+)
+
+// AgentRequest is a start or a send. Box, Agent and Run say who asks, from a
+// token the caller has checked, as it has the form of the rest.
+type AgentRequest struct {
+	Box, Agent, Run     string
+	Key                 string // the command's, its own for each request
+	To                  string // send: the receiver's ID; "" for a start
+	Name, Folder, Model string // start
+	Text                string // as the agent wrote it
+}
+
+// asked is what a start that an agent asked for has beside the app's: who asked,
+// noclip's line above the message, and what a repeat is compared by.
+type asked struct {
+	AgentRequest
+	heading, sum string
+}
+
+// Each of these, and ErrNotOpen, ErrNotOffered, ErrFolder and ErrKeyReused, says
+// that nothing is saved. After any other error it may be.
+var (
+	ErrCallerGone = errors.New("your run is over or being stopped, so nothing was saved")
+	ErrStarting   = errors.New("the agent is still starting")
+	ErrNotRunning = errors.New("the agent isn't running, so this wasn't saved")
+	ErrQueueFull  = errors.New("8 messages from agents already wait for that agent, so this one wasn't saved; " +
+		"end your turn instead of sending it again")
+)
+
+// An agent's open messages from other agents, counted apart from the user's.
+// noclip's own notices take a source that is neither, as "noclip:…", so that no
+// full queue loses one.
+const agentQueue = 8
+
+const agentSource = "agent:"
+
+// fromAgent says whether a source is an agent's, which no paired device backs.
+func fromAgent(source string) bool {
+	id, ok := strings.CutPrefix(source, agentSource)
+	return ok && addressable(id)
+}
+
+// The record's rid and the digest of what was asked. Neither holds anything that
+// can change between two tries, such as a run or a name.
+func (q AgentRequest) record() (rid, sum string) {
+	hash := func(fields ...string) []byte {
+		h := sha256.New()
+		for _, field := range fields {
+			h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+			h.Write([]byte(field))
+		}
+		return h.Sum(nil)
+	}
+	return fmt.Sprintf("b%x", hash("noclip-msg/1", q.Box, q.Agent, q.Key)),
+		string(hash("noclip-msg/1", q.To, q.Name, q.Folder, q.Model, q.Text))
+}
+
+// SaveAgentRequest saves a start or a send once for each agent and key, and
+// returns the new agent or the receiver. A saved key is answered first, whatever
+// has changed since. Else allow decides, outside any transaction, and its error
+// comes back as it is. ctx must outlive the asking connection, as in StartAgent.
+func (m *Manager) SaveAgentRequest(ctx context.Context, s Setup, q AgentRequest, allow func() error) (string, error) {
+	m.mu.Lock()
+	if m.ctx.Err() != nil || m.store == nil {
+		m.mu.Unlock()
+		return "", ErrUnknown
+	}
+	db := records{m.store}
+	m.actions.Add(1)
+	m.mu.Unlock()
+	defer m.actions.Done()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	defer context.AfterFunc(m.ctx, cancel)()
+	// A saved key is answered without waiting, also while the call that saved it
+	// still runs. One at a time for an agent otherwise, and looked up again then.
+	rid, sum := q.record()
+	saved := func() (string, error) {
+		var was []byte
+		var agent string
+		err := db.db.DB.QueryRowContext(context.WithoutCancel(ctx), "SELECT req_sha,agent FROM box_sends WHERE device_id=? AND rid=?",
+			agentSource+q.Agent, rid).Scan(&was, &agent)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return "", nil
+		case err != nil:
+			return "", fmt.Errorf("%w: %w", ErrUnknown, err)
+		case string(was) != sum:
+			return "", ErrKeyReused
+		}
+		return agent, nil
+	}
+	if agent, err := saved(); agent != "" || err != nil {
+		return agent, err
+	}
+	lock, _ := m.asking.LoadOrStore(q.Box+"/"+q.Agent, new(sync.Mutex))
+	turn := lock.(*sync.Mutex)
+	turn.Lock()
+	defer turn.Unlock()
+	if agent, err := saved(); agent != "" || err != nil {
+		return agent, err
+	}
+	if err := allow(); err != nil {
+		return "", err
+	}
+	if q.To == "" {
+		return m.saveAgentStart(ctx, s, q, rid, sum)
+	}
+	if err := m.saveAgentSend(ctx, q, rid, sum); err != nil {
+		return "", err
+	}
+	m.Wake(q.Box) // the loop sends what is held
+	return q.To, nil
+}
+
+// callerRuns checks, in the transaction that saves, that the run which asks is
+// still its agent's and takes input: a stopped agent writes nothing more.
+func callerRuns(ctx context.Context, c *sql.Conn, q AgentRequest) error {
+	var runs bool
+	err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_drivers d
+		JOIN box_starts s USING(box,job,agent,harness) JOIN box_processes p USING(box,instance,process)
+		JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=d.box
+		WHERE d.box=? AND d.agent=? AND d.job=? AND d.disposition='live' AND b.phase='running' AND i.retired_at IS NULL
+		AND p.input_state='open' AND p.exit_code IS NULL AND p.exit_unknown=0)`, q.Box, q.Agent, q.Run).Scan(&runs)
+	if err == nil && !runs {
+		return ErrCallerGone
+	}
+	return err
+}
+
+func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum string) error {
+	db, ctx, open, done := m.taking(ctx, q.Box)
+	defer done()
+	if db.db == nil {
+		return ErrNotOpen
+	}
+	msg := boxSend{Device: agentSource + q.Agent, RID: rid, Box: q.Box, Agent: q.To, Kind: "text", Text: q.Text, sum: sum}
+	// The line's heading needs how the two stand to each other, which never changes.
+	var name string
+	if err := db.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(name),'') FROM box_drivers WHERE box=? AND agent=?",
+		q.Box, q.Agent).Scan(&name); err != nil {
+		return err
+	}
+	relation := "another agent"
+	var mine, theirs bool
+	const startedBy = `SELECT EXISTS (SELECT 1 FROM box_starts WHERE box=? AND agent=? AND starter=? AND operation<>'resume')`
+	if err := db.db.DB.QueryRowContext(ctx, startedBy, q.Box, q.Agent, q.To).Scan(&mine); err != nil {
+		return err
+	}
+	if err := db.db.DB.QueryRowContext(ctx, startedBy, q.Box, q.To, q.Agent).Scan(&theirs); err != nil {
+		return err
+	}
+	if mine {
+		relation = "an agent you started"
+	} else if theirs {
+		relation = "the agent that started you"
+	}
+	said := msg
+	said.Text = heading(relation, q.Agent, name) + q.Text
+	line, err := said.line()
+	if err != nil {
+		return err
+	}
+	return db.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := callerRuns(ctx, c, q); err != nil {
+			return err
+		}
+		err := c.QueryRowContext(ctx, "SELECT job FROM box_drivers WHERE box=? AND agent=?", q.Box, q.To).Scan(&msg.Run)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotRunning
+		} else if err != nil {
+			return err
+		}
+		k, reason, err := target(ctx, c, msg, open)
+		switch {
+		case errors.Is(err, sendError("box_unavailable")):
+			return ErrNotOpen
+		case errors.Is(err, sendError("agent_starting")):
+			return ErrStarting
+		case err != nil:
+			return err
+		case reason != "":
+			return ErrNotRunning
+		}
+		var waiting int
+		if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process, agentSource).Scan(&waiting); err != nil {
+			return err
+		}
+		if waiting >= agentQueue {
+			return ErrQueueFull
+		}
+		_, err = saveSend(ctx, c, msg, k, "", line)
+		return err
+	})
+}
+
+// A new agent gets its starter's folder, mode and model. In a box it can't have
+// another folder (docs/decisions.md).
+func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
+	var folder, mode, model, name string
+	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,s.model,d.name FROM box_starts s
+		JOIN box_drivers d USING(box,agent) WHERE s.box=? AND s.job=? AND s.agent=?`,
+		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &model, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrCallerGone
+	} else if err != nil {
+		return "", err
+	}
+	if q.Folder != "" && path.Clean(q.Folder) != folder {
+		if q.Box != "host" {
+			return "", ErrFolder
+		}
+		folder = q.Folder
+	}
+	// The start would refuse it too, but as a fault to try again.
+	if q.Name != "" && !agentwire.ValidName(q.Name) {
+		return "", ErrNotOffered
+	}
+	source := agentSource + q.Agent
+	got, err := m.StartAgent(ctx, s, AgentStart{Device: source, Key: q.Key, Box: q.Box, Harness: "claude",
+		Folder: folder, Mode: mode, Model: cmp.Or(q.Model, model), Name: q.Name,
+		Message: StartMessage{RID: rid, Text: q.Text},
+		asked:   &asked{q, heading("the agent that started you", q.Agent, name), sum}})
+	return got.Agent, err
+}
+
+// heading is noclip's line above an agent's text. An agent chose the name, so it
+// comes last, after all that noclip says, and keeps nothing that could end its
+// quotation, break the line or pass for noclip's tag.
+func heading(relation, id, name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case !unicode.IsGraphic(r):
+			return -1
+		case r == '"':
+			return '\''
+		case r == '[':
+			return '('
+		case r == ']':
+			return ')'
+		}
+		return r
+	}, name)
+	line := "[noclip] Not from the user. From " + relation + ", " + id
+	if name != "" {
+		line += `, named "` + name + `"`
+	}
+	return line + ".\n\n"
+}

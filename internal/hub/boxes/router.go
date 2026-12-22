@@ -28,6 +28,7 @@ import (
 type Manager struct {
 	lifecycle sync.Map
 	naming    sync.Map // box → the lock StartAgent holds
+	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
 	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
 	grace     context.Context
