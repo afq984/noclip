@@ -84,6 +84,11 @@ the base schema and `user_version` at 12. Advance the base version only when the
 good binary can read the new version. Restoring an older database could lose evidence
 of requests already sent and events already acknowledged.
 
+Ordinary `store.Open` leaves a base-only store without box tables or a marker.
+When the hub serves boxes it calls `store.OpenWithBoxes` to install both in one
+transaction. Both paths check an existing extension and refuse partial, conflicting
+or newer definitions without changing the box records.
+
 ## Records for the first Claude Code driver
 
 ### Failures to test first
@@ -162,7 +167,7 @@ calls and reload. Only the caller with a definite fresh allocation may send.
 
 | Step and key | Preconditions | Atomic writes | Observed reply | On restart |
 |---|---|---|---|---|
-| **Install** · store | Base 12, empty extension or exact known definitions | Create all box objects and marker together | Commit or reject the whole change | Retry an absent installation. Preserve and refuse partial or unfamiliar schemas. |
+| **Install** · store | Box service requested, base 12, empty extension or exact known definitions | Create all box objects and marker together | Commit or reject the whole change | Retry an absent installation. Preserve and refuse partial or unfamiliar schemas. |
 | **Reserve** · start request | Check intent first. In the issuer slot check running instance, launch revision, next ID, free session and agent. For Attach and Resume exclude any unreleased session move in this box. | In `Start`'s save callback verify instance and ID. Save intent, job, pending start, counter and starting driver with its claim together. | Failed save sends nothing. A duplicate returns its saved operation. | Query the saved start. Never issue it again. |
 | **Bind** · instance and start ID | Exact pending job | Save outcome. On success bind the child and zero its counters and positions. For this agent set startup to waiting and make the driver live. | `notStarted` releases the claim. `unknown` keeps it reserved. A lost reply leaves the start pending. | `QueryStart` until settled. No higher start while pending. |
 | **Initialize** · hub key `init:<job>` | Bound live child, waiting, input open, no suspension or prior allocation | Save the request and first pending input together. Whichever of Settle and Observe supplies the last readiness fact also marks ready and clears the matching Resume card. | Require both `written` and a committed successful control response for this job's assigned initialize ID while still eligible. | Allocate only if absent after reconciliation. Query if pending. If written, await the receipt. |
@@ -187,7 +192,7 @@ the rollback fixture. Keep base SQL byte-identical to version 12, `user_version`
 at 12 and `meta['box_schema']` at `1`.
 
 Test the pre-box version-12 fallback on one database, one writer at a time.
-Populate the new fields through `Open` fixtures. Exercise the pre-box path with
+Populate the new fields through `OpenWithBoxes` fixtures. Exercise the pre-box path with
 `openBase` and the existing store tests. Run the machine tests on populated
 `StoreWithBoxes` fixtures too. Finish each with a fresh `Open` and compare all
 box records, including pending IDs, claims, events and checkpoints.
@@ -197,7 +202,7 @@ Only for disposable development data, stop the hub and test boxes, back up the
 store, drop the box tables and remove the marker together, then reopen. This
 discards all box history. Never do this on a deployed store.
 
-First deployment freezes these definitions, including indexes. Ship a compatible
+First box-aware deployment freezes these definitions, including indexes. Ship a compatible
 reader before enabling new writes or moving either version. For independent additions
 prefer separately marked `driver_*` tables with box-scoped foreign keys and cascading
 deletion. Keep their indexes off frozen tables. Preserve jobs with missing required

@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// First deployment freezes the version 1 definitions. On reopen we compare the
+// First box-aware deployment freezes the version 1 definitions. On reopen we compare the
 // stored SQL, including the text of each constraint and index predicate.
 // Advance box_schema only when the last good binary can read the new
 // version. Until then, give each additive extension its own marker.
@@ -21,7 +21,7 @@ var boxSchema string
 
 // Run after the base migration on every open, including version 12.
 // A missing marker is safe to initialise only in an empty box namespace.
-func (s *Store) migrateBoxes() error {
+func (s *Store) migrateBoxes(install bool) error {
 	ctx := context.Background()
 	return s.Tx(ctx, func(c *sql.Conn) error {
 		var version any
@@ -44,6 +44,9 @@ func (s *Store) migrateBoxes() error {
 		if fresh {
 			if len(got) != 0 {
 				return errors.New("box objects without a version")
+			}
+			if !install {
+				return nil
 			}
 			if _, err := c.ExecContext(ctx, boxSchema); err != nil {
 				return err

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/afq984/noclip/internal/hub/admin"
@@ -277,11 +278,32 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not stop")
 	}
-	if _, e := os.Stat(filepath.Join(dir, "xdg-state", "noclip", "hub.db")); e != nil {
-		t.Fatal(e)
-	}
+	checkBaseStore(t, filepath.Join(dir, "xdg-state", "noclip", "hub.db"), false)
 	if _, e := os.Lstat(httpSocket); !os.IsNotExist(e) {
 		t.Fatalf("HTTP socket survived process shutdown: %v", e)
+	}
+}
+
+// Inspect the stopped binary's database directly, without running migrations.
+func checkBaseStore(t *testing.T, path string, populated bool) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version, objects, marker int
+	err = db.QueryRow(`SELECT user_version,
+		(SELECT count(*) FROM sqlite_schema WHERE lower(name)='boxes' OR lower(name) GLOB 'box_*'),
+		(SELECT count(*) FROM meta WHERE k='box_schema') FROM pragma_user_version`).Scan(&version, &objects, &marker)
+	if err != nil || version != 12 || objects != 0 || marker != 0 {
+		t.Fatalf("base %d, box objects %d, markers %d: %v", version, objects, marker, err)
+	}
+	if populated {
+		var rows string
+		if err := db.QueryRow("SELECT group_concat(terminal) FROM managed_agents").Scan(&rows); err != nil || rows != "kept" {
+			t.Fatal(rows, err)
+		}
 	}
 }
 
@@ -291,12 +313,40 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "state", "hub.db")
+	runHeadlessServe(t, dir)
+	checkBaseStore(t, path, false)
+
+	// Migration 12 only deletes marks without a manager. Restore one to exercise
+	// the populated version 11 upgrade, then serve the resulting 12 again.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO managed_agents VALUES
+		('local','kept','local','owner',1),('local','obsolete',NULL,NULL,2);
+		PRAGMA user_version=11`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{11, 12} {
+		t.Logf("serving populated base %d", version)
+		runHeadlessServe(t, dir)
+		checkBaseStore(t, path, true)
+	}
+}
+
+func runHeadlessServe(t *testing.T, dir string) {
+	t.Helper()
 	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	settings := filepath.Join(dir, "settings.toml")
 	httpSocket := filepath.Join(dir, "http.sock")
-	if err = os.WriteFile(settings, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \"ignored\"\n[delays]\nfinished_s = 3\n"), 0600); err != nil {
+	if err := os.WriteFile(settings, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \"ignored\"\n[delays]\nfinished_s = 3\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	adminSocket := filepath.Join(dir, "admin.sock")
@@ -305,7 +355,7 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 	cmd.Env = []string{"HOME=" + dir, "PATH=" + dir}
 	var output strings.Builder
 	cmd.Stderr = &output
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
@@ -324,7 +374,7 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 	if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "approvals.release", Params: map[string]string{"all": "true"}}); err != nil || string(got) != `{"released":0}` {
 		t.Fatalf("headless release: %s %v", got, err)
 	}
-	if _, err = os.Lstat(httpSocket); !os.IsNotExist(err) {
+	if _, err := os.Lstat(httpSocket); !os.IsNotExist(err) {
 		t.Fatalf("HTTP socket status: %v", err)
 	}
 	pair := exec.CommandContext(ctx, "/usr/bin/env", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_BIN_PATH", binary, "pair", "--admin", adminSocket)

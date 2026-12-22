@@ -39,11 +39,46 @@ func checkBoxSchema(t *testing.T, db *sql.DB) {
 	}
 }
 
+func TestOpenAcrossBoxDrafts(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	original := boxSchema
+	defer func() { boxSchema = original }()
+	// Neither ordinary open should install its embedded draft. Only
+	// the later draft should reach the store when explicitly requested.
+	for i, draft := range []string{original, original + "\nCREATE TABLE box_later(id INTEGER PRIMARY KEY);"} {
+		boxSchema = draft
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			execSQL(t, s.DB, "INSERT INTO meta VALUES('saved','kept')")
+		}
+		var kept string
+		var count int
+		err = s.DB.QueryRow(`SELECT v, (SELECT count(*) FROM meta WHERE k='box_schema') +
+			(SELECT count(*) FROM sqlite_schema WHERE name='boxes' OR name GLOB 'box_*')
+			FROM meta WHERE k='saved'`).Scan(&kept, &count)
+		if err != nil || kept != "kept" || count != 0 {
+			t.Fatalf("draft %d: %q, %d box objects or markers: %v", i, kept, count, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := OpenWithBoxes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	execSQL(t, s.DB, "INSERT INTO box_later DEFAULT VALUES")
+}
+
 // Exercise the pre-box open path and the original store operations on a
-// database already migrated by Open, including upgrades from older fixtures.
+// database already migrated by OpenWithBoxes, including upgrades from older fixtures.
 func baseWithBoxes(t *testing.T, dir string) *Store {
 	t.Helper()
-	first, err := Open(dir)
+	first, err := OpenWithBoxes(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +123,7 @@ func TestBoxMigrationInterrupted(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Open(dir); err == nil {
+	if got, err := OpenWithBoxes(dir); err == nil {
 		got.Close()
 		t.Fatal("migration ignored the interruption")
 	} else if !strings.Contains(err.Error(), "interrupted") {
@@ -112,7 +147,7 @@ func TestBoxMigrationInterrupted(t *testing.T) {
 	// Retry, then reopen the committed store. No replay or replacement.
 	var generation int
 	for attempt := range 2 {
-		s, err := Open(dir)
+		s, err := OpenWithBoxes(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +191,7 @@ func TestBoxSchemaRefusal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "state")
-			s, err := Open(dir)
+			s, err := OpenWithBoxes(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,13 +210,15 @@ func TestBoxSchemaRefusal(t *testing.T) {
 				return got
 			}
 			before := snapshot(s)
-			if got, err := Open(dir); err == nil {
-				got.Close()
-				t.Fatal("accepted incompatible box schema")
-			} else if name == "future" && !strings.Contains(err.Error(), "version 2 is newer than this hub") {
-				t.Fatalf("missing version in diagnostic: %v", err)
-			} else if !strings.Contains(err.Error(), "box schema") {
-				t.Fatal(err)
+			for _, openStore := range []func(string) (*Store, error){Open, OpenWithBoxes} {
+				if got, err := openStore(dir); err == nil {
+					got.Close()
+					t.Fatal("accepted incompatible box schema")
+				} else if name == "future" && !strings.Contains(err.Error(), "version 2 is newer than this hub") {
+					t.Fatalf("missing version in diagnostic: %v", err)
+				} else if !strings.Contains(err.Error(), "box schema") {
+					t.Fatal(err)
+				}
 			}
 			// The base-only reader can still open the unchanged database.
 			s, err = openBase(dir)
@@ -211,7 +248,7 @@ func TestBoxMigrationNeedsEmptyNamespace(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := Open(dir); err == nil {
+			if got, err := OpenWithBoxes(dir); err == nil {
 				got.Close()
 				t.Fatal("accepted incomplete box schema")
 			} else if !strings.Contains(err.Error(), "box schema") {
@@ -231,7 +268,7 @@ func TestBoxMigrationNeedsEmptyNamespace(t *testing.T) {
 }
 
 func TestBoxRecordsStayLocal(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	s, err := OpenWithBoxes(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +390,7 @@ func TestBoxRecordsStayLocal(t *testing.T) {
 }
 
 func TestBoxRevisionHistory(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "state"))
+	s, err := OpenWithBoxes(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}

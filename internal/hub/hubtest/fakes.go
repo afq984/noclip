@@ -31,7 +31,7 @@ func Store(t testing.TB) *store.Store {
 func StoreWithBoxes(t testing.TB) *store.Store {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "state")
-	first, err := store.Open(dir)
+	first, err := store.OpenWithBoxes(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

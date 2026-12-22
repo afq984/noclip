@@ -40,7 +40,7 @@ func (f *fixture) reopen(t *testing.T) {
 	if f.db != nil {
 		check(t, f.db.Close())
 	}
-	db, err := store.Open(f.dir)
+	db, err := store.OpenWithBoxes(f.dir)
 	check(t, err)
 	f.db = db
 }

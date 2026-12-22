@@ -50,12 +50,22 @@ func PrivateDir(dir string) error {
 	return nil
 }
 
+// Open checks any installed box schema but leaves a base-only store alone.
 func Open(dir string) (*Store, error) {
+	return open(dir, false)
+}
+
+// OpenWithBoxes also installs the box tables. Use it only when serving boxes.
+func OpenWithBoxes(dir string) (*Store, error) {
+	return open(dir, true)
+}
+
+func open(dir string, installBoxes bool) (*Store, error) {
 	s, err := openBase(dir)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.migrateBoxes(); err != nil {
+	if err = s.migrateBoxes(installBoxes); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("box schema: %w", err)
 	}
@@ -63,7 +73,7 @@ func Open(dir string) (*Store, error) {
 }
 
 // Rollback tests rely on this path matching the last good hub's Open.
-// Keep extension migrations in Open above.
+// Keep extension migrations in open above.
 func openBase(dir string) (*Store, error) {
 	if err := PrivateDir(dir); err != nil {
 		return nil, err

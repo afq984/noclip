@@ -99,7 +99,7 @@ func (e *creationEnv) restart(t *testing.T) {
 	var err error
 	e.m, err = boxes.LockRuntime(e.root + "/run")
 	createCheck(t, err)
-	e.db, err = store.Open(e.h.State)
+	e.db, err = store.OpenWithBoxes(e.h.State)
 	createCheck(t, err)
 	createCheck(t, e.m.Attach(e.db))
 }
