@@ -15,8 +15,10 @@ import (
 type message struct {
 	text  string
 	whole int
-	early string // the first of the prompts in it, which was also echoed alone
-	lone  int    // the frame of that echo
+	early string         // the first of the prompts in it, which was also echoed alone
+	lone  int            // the frame of that echo
+	start int            // the first frame of its block, if it streams
+	parts map[int]string // the block's text as of each piece
 }
 
 // recorded are two runs of the pinned CLI, with the rows it wrote to their
@@ -29,16 +31,19 @@ var recorded = []struct {
 }{
 	{"busy-tool", [2]int{0, 5}, 28, []message{
 		{text: "user:@slowbash:sleep_2;echo_A", whole: 6},
-		{text: "call:Bash", whole: 10},
+		{text: "call:Bash", start: 8, whole: 10, parts: map[int]string{8: "Bash"}},
 		{text: "result:A", whole: 15},
 		{text: "user:second prompt", whole: 16},
-		{text: "text:after tool: A | with text: separate conversation turn. Address the message above as you continue this turn.", whole: 22},
+		{text: "text:after tool: A | with text: separate conversation turn. Address the message above as you continue this turn.", start: 20, whole: 22,
+			parts: map[int]string{20: "", 21: "after tool: A | with text: separate conversation turn. Address the message above as you continue this turn."}},
 	}},
 	{"merge", [2]int{5, 9}, 40, []message{
 		{text: "user:@slow:2", whole: 6},
-		{text: "text:slow start more more more more more more more", whole: 19},
+		{text: "text:slow start more more more more more more more", start: 8, whole: 19, parts: map[int]string{8: "", 9: "slow start",
+			10: "slow start more", 13: "slow start more more", 14: "slow start more more more", 15: "slow start more more more more",
+			16: "slow start more more more more more", 17: "slow start more more more more more more", 18: "slow start more more more more more more more"}},
 		{text: "user:queued B\n\nqueued C", whole: 30, early: "user:queued B", lone: 25},
-		{text: "text:ok queued B\n\nqueued C", whole: 34},
+		{text: "text:ok queued B\n\nqueued C", start: 32, whole: 34, parts: map[int]string{32: "", 33: "ok queued B\n\nqueued C"}},
 	}},
 }
 
@@ -55,6 +60,14 @@ func expect(messages []message, filed, from, to int) (out []string) {
 		}
 		if from < m.whole && m.whole <= to {
 			out = append(out, "live "+m.text)
+		}
+		if m.start > from && m.start <= to && to < m.whole {
+			at := to
+			for m.parts[at] == "" && at > m.start {
+				at--
+			}
+			kind, _, _ := strings.Cut(m.text, ":")
+			out = append(out, "live "+kind+":"+m.parts[at])
 		}
 	}
 	return out
@@ -111,7 +124,7 @@ func TestViewRecorded(t *testing.T) {
 					filed++
 					f.refresh(t, data)
 				}
-				wantShown(t, fmt.Sprintf("%s %s: frames %d to %d, %d rows", run.name, what, from+1, to, filed), f.View, expect(run.messages, filed, from, to)...)
+				wantShownLate(t, fmt.Sprintf("%s %s: frames %d to %d, %d rows", run.name, what, from+1, to, filed), f.View, from > 0, expect(run.messages, filed, from, to)...)
 			}
 		}
 		for from := range run.frames {

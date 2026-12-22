@@ -17,7 +17,7 @@ func (r *Row) link(v *transcript.Value) {
 	own, content := v.Get("uuid"), v.Get("message", "content")
 	switch v.Get("type").String() {
 	case "assistant":
-		content = nil
+		r.block, content = blockID(v.Get("message", "id"), v.Get("apiBlockIndex")), nil
 	case "attachment":
 		own, content = v.Get("attachment", "source_uuid"), v.Get("attachment", "prompt")
 	case "user":
@@ -50,6 +50,17 @@ func (r *Row) link(v *transcript.Value) {
 	if results == len(r.blocks) {
 		r.blocks = nil // Tool results aren't a prompt, and their ID is enough.
 	}
+}
+
+// idBound is the longest message ID a View looks at, as it keeps them. Claude
+// Code's have about 30 bytes. A longer one's text shows once it's finished.
+const idBound = 100
+
+func blockID(message, index *transcript.Value) string {
+	if n := len(message.String()); n == 0 || n > idBound || index == nil {
+		return ""
+	}
+	return message.String() + "/" + strconv.Itoa(index.Int())
 }
 
 // The CLI can add a newline to a text.

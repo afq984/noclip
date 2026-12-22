@@ -42,6 +42,7 @@ go_test(
         "view_limits_test.go",
         "view_live_test.go",
         "view_order_test.go",
+        "view_stream_test.go",
         "view_test.go",
         "window_test.go",
     ],

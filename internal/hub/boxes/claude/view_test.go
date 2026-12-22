@@ -104,6 +104,9 @@ func shown(v *View) []string {
 		}
 		offs[x.Off] = true
 		for _, e := range x.Events {
+			if e.Thinking != nil && e.Thinking.Hidden {
+				s += " hidden"
+			}
 			s += " " + string(e.Kind) + ":"
 			switch {
 			case e.User != nil:
@@ -132,7 +135,15 @@ func shown(v *View) []string {
 
 func wantShown(t *testing.T, what string, v *View, want ...string) {
 	t.Helper()
-	if got := shown(v); !slices.Equal(got, want) {
+	wantShownLate(t, what, v, false, want...)
+}
+
+// wantShownLate checks a view that can have joined a message partway. Then it
+// may also say so, which TestViewJoinsLate checks.
+func wantShownLate(t *testing.T, what string, v *View, late bool, want ...string) {
+	t.Helper()
+	got := slices.DeleteFunc(shown(v), func(s string) bool { return late && s == "live notice:joined-late" })
+	if !slices.Equal(got, want) {
 		t.Fatalf("%s:\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
@@ -240,7 +251,7 @@ func TestViewLiveItems(t *testing.T) {
 		{"a subagent's", userRow(uuid(2), `,"parent_tool_use_id":"t"`, x), false},
 		{"the CLI's own text", userRow(uuid(3), `,"isSynthetic":true`, x), false},
 		{"an empty one", userRow(uuid(4), ""), false},
-		{"a piece of a text", `{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text","text":"x"}}}` + "\n", false},
+		{"a piece of no message", `{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text","text":"x"}}}` + "\n", false},
 		{"a list", `{"type":"system","subtype":"init","user_message_uuids":["` + uuid(1) + `"]}` + "\n", false},
 		{"a result", `{"type":"result","subtype":"success"}` + "\n", false},
 		{"broken JSON", `{"type":"user"` + "\n", false},

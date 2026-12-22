@@ -21,6 +21,7 @@ type Row struct {
 	Off    int64
 	Events []transcript.Event
 	id     string   // of the message it holds
+	block  string   // MESSAGE/INDEX of the agent's block it holds
 	merged []string // prompts that it holds before that one
 	blocks []digest // a prompt's content
 }

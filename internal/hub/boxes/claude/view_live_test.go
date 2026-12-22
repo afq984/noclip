@@ -128,13 +128,19 @@ func said(items []Row) (out []string) {
 	return out
 }
 
+// isPart reports whether x is the start of the agent's text y.
+func isPart(x, y string) bool {
+	return (strings.HasPrefix(x, "text:") || strings.HasPrefix(x, "thinking:")) && strings.HasPrefix(y, x)
+}
+
 // TestViewLive reads the pinned CLI's session file with the real helper while
 // the CLI writes it, in the sandbox TestCLIAcceptsLines uses. One view reads
 // the file after every frame, one after each turn and one only in the end.
-// Nothing that a view showed ever goes away, and all is in the order of the
-// file. In the end the file has replaced every live message. Resume must repeat
-// no message: a View takes a repeat for a new message where it's seen, and
-// would put waiting ones too early.
+// One more joins partway through a message. Nothing that a view showed ever
+// goes away, though it can grow, and all is in the order of the file. In the
+// end the file has replaced every live message. Resume must repeat no message:
+// a View takes a repeat for a new message where it's seen, and would put
+// waiting ones too early.
 func TestViewLive(t *testing.T) {
 	if os.Getenv("NOCLIP_CLAUDE_INSIDE") != "1" {
 		sandbox(t)
@@ -233,6 +239,7 @@ func TestViewLive(t *testing.T) {
 		}
 		tools := text("@tools one")
 		streaming("input_json_delta")
+		views["partway"] = NewView()
 		text("@plain joins the turn")
 		done(tools)
 		text("@brief two")
@@ -271,13 +278,22 @@ func TestViewLive(t *testing.T) {
 		}
 	}
 	for name, v := range views {
-		twice := 0
+		twice, grew, notices := 0, 0, 0
 		var last []string
 		for _, s := range steps[name] {
+			if name == "partway" {
+				all := len(s.said)
+				s.said = slices.DeleteFunc(s.said, func(x string) bool { return x == "notice:joined-late" })
+				notices += all - len(s.said)
+			}
 			for _, x := range last {
-				if !slices.Contains(s.said, x) {
+				if slices.Contains(s.said, x) {
+					continue
+				}
+				if !slices.ContainsFunc(s.said, func(y string) bool { return isPart(x, y) }) {
 					t.Fatalf("%s, after %s: %q went away from %q", name, s.after, x, last)
 				}
+				grew++
 			}
 			last = s.said
 			at := 0
@@ -290,7 +306,7 @@ func TestViewLive(t *testing.T) {
 				if slices.Contains(outputs, x) {
 					continue
 				}
-				next := slices.Index(whole[at:], x)
+				next := slices.IndexFunc(whole[at:], func(y string) bool { return x == y || isPart(x, y) })
 				if next < 0 {
 					t.Fatalf("%s, after %s: %q isn't in the final file, or out of order: %q", name, s.after, x, s.said)
 				}
@@ -303,8 +319,11 @@ func TestViewLive(t *testing.T) {
 		if got := shown(v); !slices.Equal(got, want) {
 			t.Errorf("%s, in the end:\n%s", name, strings.Join(got, "\n"))
 		}
-		if !strings.HasPrefix(name, "since") && twice == 0 {
-			t.Errorf("%s: no early echo", name)
+		if !strings.HasPrefix(name, "since") && twice == 0 || grew == 0 {
+			t.Errorf("%s: %d early echoes, and %d times a text grew", name, twice, grew)
+		}
+		if name == "partway" && (notices == 0 || slices.Contains(last, "notice:joined-late")) {
+			t.Errorf("%s: %d notices, in the end %q", name, notices, last)
 		}
 	}
 }

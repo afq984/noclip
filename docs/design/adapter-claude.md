@@ -410,21 +410,41 @@ agent's exit and release go through the records side's Release, and neither clea
   in one message. A queued photo that it shrinks stays twice until the session is opened again.
 - **Order:** rows go in file order. A live message without a row goes before the rows of all messages seen after it, and
   otherwise last. This relies on Claude Code not repeating old messages on Resume, which `TestViewLive` checks.
+- **The agent's text shows as it's written,** one entry for each block, which keeps its `Off` while it grows. The whole block
+  then takes its place, and a row replaces it by the message's ID and the block's index. A block that is never finished goes
+  when its child begins another message, ends its turn or dies. Message IDs must be unique, so a mock API needs new ones for
+  each run. The text of a message whose ID is over 100 bytes shows only once it's finished.
+- **Joining partway:** Claude Code writes a message's rows only when all of it is finished. So a view that first sees a message
+  after its start shows a notice, `joined-late`, until a row of it is there: "Reconnected partway through this message. The
+  rest shows when it's finished."
 - **Looking again:** each refresh says whether live messages still wait for a row and whether the file ends inside one.
+  Unfinished blocks don't count, as they can't have a row yet.
 - **Limits:** a live frame has the window's limit of values, and one ID finds at most 8 live messages. `Held` says about how
-  much the live messages take. Nothing in the view limits that.
+  much the live messages take. Nothing in the view limits that. A growing text is parsed each time the view is shown and
+  not for each piece, so many pieces of a long text cost little.
 
 **What the hub does with a view:**
 
+- **Start a new view** at a committed `reset` or `session_change`, after a hub restart too. What comes later is another
+  conversation.
 - **Refresh** when it opens, after each turn, when a live message arrives, and within a long turn whenever `Held` has risen by
-  4 MiB since the last refresh. Without the last, a turn longer than the window leaves messages waiting for good, and they
-  show twice beside older pages. While a refresh says to look again, repeat it for about two minutes, then stop.
+  4 MiB since the last refresh. At most one refresh runs and one waits for each view, and they start at least 1 s apart. They
+  wait for each other, so one for every message would pile up. Without the refresh at each 4 MiB, a turn longer than the
+  window leaves messages waiting for good, and they show twice beside older pages. While a refresh says to look again, repeat it for about two minutes, then stop.
 - **Give each process its own `child`,** also after Resume. With an old one, new messages are dropped without a word.
+- **Call `Ended`** when a process is gone and all its output was given to `Live`. Otherwise the text it left unfinished, and
+  the notice that the rest shows later, stay for good.
 - **Limit `Held`, and the refreshes that run at once,** for all views together, and tell the user when a view is over the limit.
   A box can print any number of messages that never get a row. 5 MiB of crafted output takes 432 MiB.
-- **Send a phone at most 10 updates a second,** each with only the new text. Claude Code passes on every piece of an answer
-  by itself, over 800 a second at most. For a 7 KiB answer over 5 seconds, that is about 7 KiB, against 211 KiB with the whole
-  text in each update and 135 KiB for the frames as they come.
+- **Show the view again** after any live `user`, `assistant`, `stream_event` or `result`, not only when `Live` reports a new
+  message: a text grew, or something went.
+- **Send whole changes:** when a row replaces a live message its `Off` changes, so the old entry goes and the row comes in one
+  update. Otherwise the message flickers or shows twice.
+- **Send a phone at most 10 updates a second,** each with only the new text: if an entry has the `Off` of one already sent and
+  its text begins with what was sent, send the rest, and otherwise all of it. Claude Code passes on every piece of an answer
+  by itself, as fast as the API sends them: 4,000 in under 0.1 s from a stub without pauses. For a 7 KiB answer over 5
+  seconds, only the new text is about 7 KiB, against about 210 KiB with the whole text in each update and 135 KiB for the
+  frames as they come.
 
 ## Recovery
 
