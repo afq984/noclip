@@ -2,8 +2,10 @@ package boxes
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub"
@@ -25,6 +27,7 @@ func TestAgents(t *testing.T) {
 		state, reason string
 		resume        bool
 		outcome       string
+		live          string
 	}{
 		{name: "not ready yet", queries: []string{process("startup='waiting'")}, state: "initializing"},
 		{name: "ready", queries: []string{ready}, state: "live"},
@@ -55,11 +58,13 @@ func TestAgents(t *testing.T) {
 			for _, q := range c.queries {
 				f.exec(t, q)
 			}
-			got, err := Agents(t.Context(), f.db, b.ID)
-			check(t, err)
+			got, bad, err := Agents(t.Context(), f.db, b.ID, untold)
+			check(t, errors.Join(bad, err))
+			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
+				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", Name: "a", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
 				Kind: "claude", HarnessName: "Claude Code", Status: "unknown", Cwd: "/work", Outcome: c.outcome,
-				Conv:   &hub.Conv{Key: "claude/" + start.Session},
+				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
 			if !reflect.DeepEqual(got, []hub.Agent{want}) {
 				t.Fatalf("got %s, want %s", asJSON(got), asJSON(want))
@@ -73,9 +78,59 @@ func TestAgentsWithoutBoxes(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
 	check(t, err)
 	defer db.Close()
-	if got, err := Agents(t.Context(), db, "b-1"); err != nil || got != nil {
-		t.Fatal(got, err)
+	if got, bad, err := Agents(t.Context(), db, "b-1", untold); err != nil || bad != nil || got != nil {
+		t.Fatal(got, bad, err)
 	}
+}
+
+func untold(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false }
+
+// An ended run isn't read again, and a record that can't be read hides no other
+// agent and takes nothing from what the app has of its own.
+func TestAgentsReadAgain(t *testing.T) {
+	f := newFixture(t)
+	b := f.live(t, "i")
+	f.original(t, b, "a", "create", 1, 7)
+	f.original(t, b, "b", "create", 2, 8)
+	f.exec(t, "UPDATE box_drivers SET disposition='ended' WHERE agent='a'")
+	app := map[string]hub.Agent{}
+	read := func(wantBad string) string {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), f.db, b.ID, func(_, id string) (hub.Agent, bool, bool) { a, ok := app[id]; return a, ok, false })
+		check(t, err)
+		if (bad == nil) != (wantBad == "") || bad != nil && !strings.Contains(bad.Error(), "agent "+wantBad+":") {
+			t.Fatal("bad", bad)
+		}
+		var told []string
+		clear(app)
+		for _, a := range got {
+			app[a.Term] = a
+			told = append(told, a.Term+" "+a.Driver.State+" "+a.Cwd)
+		}
+		return strings.Join(told, ", ")
+	}
+	want := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("told %q, want %q", got, want)
+		}
+	}
+	f.exec(t, "UPDATE box_starts SET folder='/one'")
+	want(read(""), "a failed /one, b initializing /one")
+	f.exec(t, "UPDATE box_starts SET folder='/two'") // no records change like this; it shows which are read
+	want(read(""), "a failed /one, b initializing /two")
+	f.exec(t, "UPDATE box_drivers SET disposition='starting' WHERE agent='a'")
+	want(read(""), "a starting /two, b initializing /two")
+	// One record that doesn't fit, as only a damaged one can.
+	f.exec(t, "PRAGMA ignore_check_constraints=1")
+	f.exec(t, "UPDATE box_processes SET exit_unknown=7 WHERE process=7")
+	f.exec(t, "UPDATE box_starts SET folder='/three'")
+	want(read("a"), "a starting /two, b initializing /three")
+	if !app["a"].Stale || app["b"].Stale {
+		t.Fatal("kept copy", app["a"].Stale, app["b"].Stale)
+	}
+	clear(app)
+	want(read("a"), "b initializing /three")
 }
 
 func asJSON(v any) []byte {

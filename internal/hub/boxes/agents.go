@@ -3,6 +3,8 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -12,46 +14,91 @@ import (
 // records say. A run's status, turn and questions aren't read yet, and since and
 // asOf aren't known. Everything shown comes from the saved start, never from the
 // box's output.
-func Agents(ctx context.Context, db *store.Store, box string) ([]hub.Agent, error) {
+//
+// told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
+// from there while the driver still says so, as none of its records can change
+// before the next run. An agent whose records can't be read stays as told has it,
+// stale unless it had ended, or is left out, and bad says which. err means that no list could be made.
+func Agents(ctx context.Context, db *store.Store, box string, told func(m, term string) (hub.Agent, bool, bool)) (out []hub.Agent, bad, err error) {
 	if installed, err := hasTables(ctx, db); !installed {
+		return nil, nil, err
+	}
+	drivers, err := boxDrivers(ctx, db, box)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range drivers {
+		old, had, _ := told("box:"+box, d.agent)
+		if had && d.disposition == "ended" && old.Driver.Ended() && old.Driver.Run == d.job {
+			out = append(out, old)
+			continue
+		}
+		// One query each, so that other users of the database get their turn in between.
+		a, err := readAgent(ctx, db, box, d.agent)
+		if err != nil {
+			bad = errors.Join(bad, fmt.Errorf("agent %s: %w", d.agent, err))
+			if !had {
+				continue
+			}
+			a = old
+			a.Stale = !a.Driver.Ended()
+		}
+		out = append(out, a)
+	}
+	return out, bad, nil
+}
+
+type boxDriver struct{ agent, job, disposition string }
+
+// boxDrivers is which run each of box's agents has, and how far it got.
+func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, error) {
+	rows, err := db.DB.QueryContext(ctx, "SELECT agent,job,disposition FROM box_drivers WHERE box=? ORDER BY agent", box)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := db.DB.QueryContext(ctx, `SELECT d.agent,d.job,d.harness,d.disposition,coalesce(s.session,''),
+	defer rows.Close()
+	var out []boxDriver
+	for rows.Next() {
+		var d boxDriver
+		if err := rows.Scan(&d.agent, &d.job, &d.disposition); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
+	var job, harness, session string
+	var r run
+	var resume, lost bool
+	a := hub.Agent{M: "box:" + box, Term: agent, Name: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
+	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),'')
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? ORDER BY d.agent`, box)
-	if err != nil {
-		return nil, err
+		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &session, &a.Cwd, &r.outcome, &r.startup,
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault); err != nil {
+		return hub.Agent{}, err
 	}
-	defer rows.Close()
-	var out []hub.Agent
-	for rows.Next() {
-		var agent, job, harness, session string
-		var r run
-		var resume, lost bool
-		a := hub.Agent{M: "box:" + box, Status: "unknown"}
-		if err := rows.Scan(&agent, &job, &harness, &r.disposition, &session, &a.Cwd, &r.outcome, &r.startup,
-			&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault); err != nil {
-			return nil, err
-		}
-		a.Term, a.Name, a.Box = agent, agent, &hub.BoxRef{Box: box, Agent: agent}
-		a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
-		if session != "" {
-			a.Conv = &hub.Conv{Key: harness + "/" + session}
-		}
-		a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
-		a.Driver.State, a.Driver.Reason = r.driver()
-		if lost {
-			a.Outcome = "unknown"
-		}
-		out = append(out, a)
+	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
+	a.Driver.State, a.Driver.Reason = r.driver()
+	if session != "" {
+		a.Conv = &hub.Conv{Key: harness + "/" + session, Liveness: liveness[a.Driver.State]}
 	}
-	return out, rows.Err()
+	if lost {
+		a.Outcome = "unknown"
+	}
+	return a, nil
 }
+
+// liveness is conv.liveness for each driver state (api.md §2.9).
+var liveness = map[string]string{"starting": "pending", "initializing": "pending", "live": "live", "stopping": "live",
+	"stopped": "exited", "failed": "exited", "unconfirmed": "stale"}
 
 // harnessNames are welcome.boxes' names.
 var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}

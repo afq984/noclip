@@ -721,6 +721,7 @@ type router struct {
 	mu         sync.Mutex
 	recovering chan struct{} // wake on start completion, clear on admission
 	epoch      uint64        // every pause invalidates unfinished admission
+	sending    int           // Initializes between their save and their write
 	active     map[chan struct{}]struct{}
 	prior      []chan struct{} // registrations in flight when admission closed
 	startSlot  chan struct{}
@@ -737,7 +738,9 @@ func (r *router) stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cancel()
-	r.client.Close()
+	if r.sending == 0 { // else the last one closes it
+		r.client.Close()
+	}
 }
 
 func (r *router) join() {

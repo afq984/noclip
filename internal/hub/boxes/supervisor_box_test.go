@@ -93,7 +93,7 @@ func (f *fleet) unit(id, op string) (string, error) {
 		l := os.NewFile(uintptr(fd), "box.sock")
 		defer l.Close()
 		f.count++
-		cmd := exec.Command(f.program, "--state", filepath.Join(f.state, strconv.Itoa(f.count)))
+		cmd := mortal(exec.Command(f.program, "--state", filepath.Join(f.state, strconv.Itoa(f.count))))
 		cmd.Env, cmd.Stderr, cmd.ExtraFiles = []string{"PATH=/usr/bin:/bin"}, os.Stderr, []*os.File{l}
 		if err := cmd.Start(); err != nil {
 			return "", err
@@ -113,7 +113,7 @@ func (f *fleet) deaf(t *testing.T, id string) {
 	check(t, err)
 	check(t, f.running(t.Context(), b, "deaf", wire.Version))
 	listen(t, f.s.RuntimeDir, id)
-	cmd := exec.Command("/bin/sleep", "1000")
+	cmd := mortal(exec.Command("/bin/sleep", "1000"))
 	check(t, cmd.Start())
 	f.units[id] = cmd
 }
@@ -302,7 +302,7 @@ func TestSuperviseKilledHub(t *testing.T) {
 	self, err := os.Executable()
 	check(t, err)
 	for range 30 {
-		cmd := exec.Command(self, "-test.run=^TestSuperviseKilledHub$")
+		cmd := mortal(exec.Command(self, "-test.run=^TestSuperviseKilledHub$"))
 		cmd.Env = append(os.Environ(), superviseCut+"="+string(set), superviseCut+"_ROOT="+f.s.RuntimeDir, superviseCut+"_DIR="+f.dir, superviseCut+"_UNITS="+path, superviseCut+"_DEAF="+f.ids[0])
 		cmd.Stderr = os.Stderr
 		out, err := cmd.StdoutPipe()

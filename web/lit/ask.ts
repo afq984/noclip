@@ -4,6 +4,7 @@ import { recoveryText } from "../shared/recovery.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { inputNotice } from "./input-notice.ts";
+import { guardPresses } from "./press-guard.ts";
 import { icon } from "./icons.ts";
 import { askBinding } from "./push-entry.ts";
 import {
@@ -20,7 +21,7 @@ import type {
   AskOption,
   AskQuestion,
 } from "../shared/protocol.ts";
-import type { HubStore } from "./model.ts";
+import { answerKey, type HubStore } from "./model.ts";
 
 const modifiedEnter = (e: KeyboardEvent) =>
   e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
@@ -32,19 +33,19 @@ export class HubAsk extends SignalWatcher(LitElement) {
   @state() accessor collapsed = false;
   @state() accessor promptChanged = false;
   private collapseStates = new Map<string, boolean>();
-  /** The last pointer press on the page. `control` is what it began on, while a click may still
-   * act on it. */
-  private press:
-    | {
-        id: number;
-        down: boolean;
-        control: Element | undefined;
-        clicked: boolean;
-        answer: string;
-        x: number;
-        y: number;
-      }
-    | undefined;
+  constructor() {
+    super();
+    guardPresses(this, () =>
+      JSON.stringify([
+        this.dialog,
+        this.inputSha,
+        this.selected,
+        this.text,
+        this.reason,
+        this.choices,
+      ]),
+    );
+  }
   collapse() {
     if (this.dialog) {
       this.collapsed = true;
@@ -104,6 +105,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private route = "";
   private dialog = "";
   private hash = "";
+  /** The draft key of the prompt on the card. */
+  private kept = "";
   private inertTimer: ReturnType<typeof setTimeout> | undefined;
   protected createRenderRoot() {
     return this;
@@ -114,21 +117,12 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.addEventListener("keydown", this.guardKeydown, true);
     this.addEventListener("keyup", this.guardKeyup, true);
     this.addEventListener("focusout", this.forgetHeld);
-    this.addEventListener("click", this.guardClick, true);
-    window.addEventListener("pointerdown", this.startPress, true);
-    window.addEventListener("pointerup", this.endPress, true);
-    window.addEventListener("pointercancel", this.endPress, true);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     this.removeEventListener("keydown", this.guardKeydown, true);
     this.removeEventListener("keyup", this.guardKeyup, true);
     this.removeEventListener("focusout", this.forgetHeld);
-    this.removeEventListener("click", this.guardClick, true);
-    window.removeEventListener("pointerdown", this.startPress, true);
-    window.removeEventListener("pointerup", this.endPress, true);
-    window.removeEventListener("pointercancel", this.endPress, true);
-    this.press = undefined;
     this.held.clear();
     clearTimeout(this.inertTimer);
     this.resize?.disconnect();
@@ -246,86 +240,36 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }
     if (ask) this.wizardStep = !!ask.multi && ask.multi[0] < ask.multi[1];
     this.ready = this.model.ready;
+    this.restore(ask, navigating);
   }
-  /** The card and the answer that a press on Send would confirm. */
-  private answer() {
-    return JSON.stringify([
-      this.dialog,
-      this.inputSha,
-      this.selected,
-      this.text,
-      this.reason,
-      this.choices,
-    ]);
+  /** Puts back what was written for the prompt now on the card: after a reload, or on coming
+   * back to it. The option chosen returns only if the prompt still reads as it did. */
+  private restore(ask: Ask | undefined, navigating: boolean) {
+    // A card taken off the page goes on updating, with nothing written on it: it must keep nothing.
+    const agent = this.isConnected ? this.model.agent : undefined;
+    const key = ask && agent ? answerKey(agent, ask.id, ask.inputSha) : "";
+    if (!navigating && key === this.kept) return;
+    this.kept = key;
+    const saved = this.model.drafts[key];
+    if (!saved) return;
+    const answer = JSON.parse(saved);
+    if (answer.hash === this.hash) this.selected = answer.selected;
+    this.text = answer.text;
+    this.reason = answer.reason;
+    this.choices = answer.choices;
   }
-  private controlOf(target: EventTarget | null) {
-    const control = (target as Element | null)?.closest?.(
-      "button, label.opt, label.opt-pick",
-    );
-    return control && this.contains(control) ? control : undefined;
+  private keep() {
+    const { model, kept, hash, selected, text, reason, choices } = this;
+    if (!kept) return;
+    const written =
+      selected || text || reason || choices.length
+        ? { hash, selected, text, reason, choices }
+        : undefined;
+    // Outside this update, which watches the drafts that the write changes.
+    queueMicrotask(() => model.keepAnswer(kept, written));
   }
-  private startPress = (event: PointerEvent) => {
-    const control = this.controlOf(event.target);
-    const box = control?.getBoundingClientRect();
-    this.press = {
-      id: event.pointerId,
-      down: true,
-      control,
-      clicked: false,
-      answer: this.answer(),
-      x: box?.x ?? 0,
-      y: box?.y ?? 0,
-    };
-    this.watchPress();
-  };
-  private endPress = (event: PointerEvent) => {
-    if (event.pointerId !== this.press?.id) return;
-    this.press.down = false;
-    if (event.type === "pointercancel") this.press.control = undefined;
-  };
-  /** Voids the press for good once its control has been disabled or has moved, or the card or the
-   * answer has changed, even if it all comes back before the release. */
-  private checkPress() {
-    const press = this.press;
-    if (!press?.control || press.clicked) return;
-    const box = press.control.getBoundingClientRect();
-    if (
-      press.control.matches(":disabled, :has(input:disabled)") ||
-      press.answer !== this.answer() ||
-      Math.abs(box.x - press.x) > 2 ||
-      Math.abs(box.y - press.y) > 2
-    )
-      press.control = undefined;
-  }
-  /** Looks each frame while the pointer is down: a scroll or a resize redraws nothing here. */
-  private watchPress = () => {
-    this.checkPress();
-    if (this.press?.down && this.press.control)
-      requestAnimationFrame(this.watchPress);
-  };
-  /** A pointer acts only by a press that began on the same control, usable, with the same card and
-   * the same answer, and the control still where it was: the pointer's form of the Space rule
-   * (council session 029). A key pressed while a finger or button is down, a card that redraws or
-   * scrolls, or one that arrives under a resting finger, cancels it. Keyboard activation and
-   * scripts (`detail` 0) start with no press and pass. */
-  private guardClick = (event: MouseEvent) => {
-    const control = this.controlOf(event.target);
-    if (!event.detail || !control) return;
-    this.checkPress();
-    const press = this.press;
-    const id = (event as Partial<PointerEvent>).pointerId;
-    if (press?.control === control && (id === undefined || id === press.id)) {
-      // Judged once. A label then focuses its input, which may scroll, and forwards the click to
-      // it; that runs before the timeout, which retires the press.
-      press.clicked = true;
-      setTimeout(() => (press.control = undefined));
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-  };
   protected updated() {
-    this.checkPress();
+    this.keep();
     this.resize ??= new ResizeObserver(() => this.measure());
     const clips = [...this.querySelectorAll(".xs .clip")];
     if (
@@ -376,7 +320,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
   }
   /** Marks the edges of the card that have more behind them, as T3 Code's scroll fade does
    * (its ScrollArea `scrollFade`): the style fades a band at each marked edge. The fade gives way
-   * to the chosen row, which would otherwise have to move out of it. */
+   * to the chosen row, which would otherwise have to move out of it; `data-more`, which draws the
+   * chevron over the actions, does not. */
   private fadeEdges = () => {
     const card = this.card;
     if (!card) return;
@@ -389,10 +334,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
         card.scrollTop > 1 &&
         !(row && row.top < top + band && row.bottom > top),
     );
+    // The last 12 px are no more than the card's padding.
+    const below = more > 1 && card.scrollTop < more - 12;
+    card.dataset.more = String(below);
     card.dataset.fadeBottom = String(
-      more > 1 &&
-        card.scrollTop < more - 1 &&
-        !(row && row.bottom > bottom - band && row.top < bottom),
+      below && !(row && row.bottom > bottom - band && row.top < bottom),
     );
   };
   private fitCard() {
@@ -1131,7 +1077,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 ${exactQuestions ? nothing : exact && !exactPreview ? html`<p class="ask-q" id="ask-title">${exactQuestion(ask)}</p>` : !ask.parsed && (ask.title ?? "").replace(/\.$/, "") === "Can't show this prompt as buttons" ? nothing : html`<p class="ask-q" id="ask-title">${m.push.pending || !ask.parsed ? ask.title : (ask.question ?? ask.title)}</p>`}
                 ${m.push.checking ? html`<p role="status">Checking it’s still waiting…</p>` : nothing}
                 ${exactPreview && ask.subject ? html`<pre class="ask-subject">${exactText(ask.subject)}</pre>` : exact && !exactQuestions && !exactPreview ? exactSubject(ask, this.detail, this.expanded, this.overflow, this.loading, () => void this.showAll(ask)) : !exact && ask.subject && ask.kind !== "question" ? html`<pre class="ask-subject">${ask.subject}</pre>` : nothing}
-                ${unknown ? html`<p class="ask-note ask-note--muted" role="status">${disconnected ? `Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.` : "This prompt may already be answered."}</p>` : nothing}
+                ${unknown && (disconnected || failure?.result?.state !== "done") ? html`<p class="ask-note ask-note--muted" role="status">${disconnected ? `Lost contact with ${machine?.label ?? a?.m} at ${time(machine?.since ?? ask.asOf)}. This prompt may already be answered; it updates when ${machine?.label ?? a?.m} is back.` : "This prompt may already be answered."}</p>` : nothing}
                 ${ask.state === "fallback" ? html`<p class="ask-note ask-note--muted" role="status">The hub lost its direct link to this prompt${ask.fallbackCause ? "" : " (the hook timed out)"}. Answer through the screen now.</p>` : nothing}
                 ${
                   !exact
@@ -1289,6 +1235,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 data-testid="ask-actions"
                 ?hidden=${this.collapsed}
               >
+                <span class="ask-more" aria-hidden="true"
+                  >${icon("chev-down")}</span
+                >
                 ${
                   state === "held"
                     ? html`<button
@@ -1320,7 +1269,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
             </section>`
           : nothing
       }
-      ${!ask && refused && refused.result?.state === "done" ? html`<p class="refusal" role="alert" aria-live="assertive">${recoveryText(refused.result)}</p>` : nothing}
+      ${!ask && !refused?.retired && refused?.result?.state === "done" ? html`<p class="refusal" role="alert" aria-live="assertive">${recoveryText(refused.result)}</p>` : nothing}
     `;
   }
 }

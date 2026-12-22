@@ -168,6 +168,37 @@ func TestSuperviseDeath(t *testing.T) {
 	f.settle(t, id)
 }
 
+// A Stop cuts off an opening, and then its caller leaves before its turn. The box
+// still opens.
+func TestSuperviseStopLeaves(t *testing.T) {
+	f := newFleet(t, 1)
+	id := f.ids[0]
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.opened(t, id)
+	var calls atomic.Int32
+	entered, cut, answer := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{})
+	f.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if calls.Add(1) == 1 {
+			entered <- struct{}{}
+			<-ctx.Done()
+			cut <- struct{}{}
+			<-answer // it still holds the box's lock
+			return "", ctx.Err()
+		}
+		return f.unit(id, op)
+	}
+	f.hub(t)
+	receive(t, entered)
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	stop := attempt(func() error { return f.m.SetRunning(ctx, id, f.s, false) })
+	receive(t, cut)
+	leave()
+	refused(t, "a Stop whose caller left", receive(t, stop))
+	close(answer)
+	f.opened(t, id)
+}
+
 // A Start doesn't wait for an opening that hangs, and doesn't cancel another Start.
 func TestSuperviseStartFirst(t *testing.T) {
 	f := newFleet(t, 1)

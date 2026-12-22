@@ -82,6 +82,30 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	if got := listedAgents(registry.All()); got != "box:b-1 a-1 unconfirmed false" {
 		t.Fatal(got)
 	}
+	// The box stops and the agent's record can't be read: the app keeps what it
+	// had, as stale, and the damage is logged once.
+	for _, q := range []string{"PRAGMA foreign_keys=OFF", "DELETE FROM box_starts"} {
+		_, err = db.DB.Exec(q)
+		createCheck(t, err)
+	}
+	log, err := os.CreateTemp(t.TempDir(), "stderr")
+	createCheck(t, err)
+	stderr := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = stderr }()
+	tell, changed := tellBox(db, registry), changed
+	changed.Phase = "stopped"
+	tell(changed)
+	tell(changed)
+	os.Stderr = stderr
+	if got := listedAgents(registry.All()); got != "box:b-1 a-1 unconfirmed true" {
+		t.Fatal(got)
+	}
+	said, err := os.ReadFile(log.Name())
+	createCheck(t, err)
+	if strings.Count(string(said), "can't be read") != 1 {
+		t.Fatal(string(said))
+	}
 }
 
 var cutOff = hub.Box{Box: "b-1", Label: "one", Harnesses: []string{"claude"}, Phase: "creating", Reason: "incomplete"}

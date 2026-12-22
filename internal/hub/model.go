@@ -205,6 +205,9 @@ type Driver struct {
 	Resume bool   `json:"resume,omitempty"`
 }
 
+// Ended reports whether the run is over: nothing about it changes before the next one.
+func (d *Driver) Ended() bool { return d != nil && (d.State == "stopped" || d.State == "failed") }
+
 type Agent struct {
 	Process coordapi.AgentProcess `json:"-"`
 	Box     *BoxRef               `json:"box,omitempty"`

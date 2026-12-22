@@ -235,8 +235,9 @@ func (r *Registry) Box(b hub.Box) {
 	r.boxes[i] = b
 	d := Delta{BoxUpsert: []hub.Box{b}}
 	for k, a := range r.agents {
-		if a.M == "box:"+b.Box && a.Stale != unwatched(b) {
-			a.Stale = unwatched(b)
+		// Only a reading of the agents themselves shows that one is watched again.
+		if a.M == "box:"+b.Box && !a.Stale && unseen(a, b) {
+			a.Stale = true
 			r.agents[k] = a
 			d.Upsert = append(d.Upsert, a)
 		}
@@ -244,9 +245,11 @@ func (r *Registry) Box(b hub.Box) {
 	r.publish(d)
 }
 
-// unwatched reports whether the hub can't see what the box's agents do now.
-func unwatched(b hub.Box) bool {
-	return b.Router != "" || b.Phase == "stopping" || b.Reason == "closed"
+// unseen reports whether the agent may be doing what the hub can't see, as one
+// can in a box that isn't running and open. An ended one never is, so it isn't
+// sent again each time its box is lost or found.
+func unseen(a hub.Agent, b hub.Box) bool {
+	return !a.Driver.Ended() && (b.Router != "" || b.Phase != "running" || b.Reason == "closed")
 }
 
 // BoxAgents records box's agents, all of them, as the app should now see them,
@@ -260,7 +263,7 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	}
 	m, d, listed := "box:"+box, Delta{}, map[string]bool{}
 	for _, a := range agents {
-		a.Stale = unwatched(r.boxes[i])
+		a.Stale = a.Stale || unseen(a, r.boxes[i]) // a.Stale: its records couldn't be read
 		listed[a.Term] = true
 		if old, ok := r.agents[key(m, a.Term)]; !ok || !reflect.DeepEqual(old, a) {
 			r.agents[key(m, a.Term)] = a

@@ -1,8 +1,10 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -15,6 +17,30 @@ func (w input) saveInit(ctx context.Context, db records) (input, bool, error) {
 	return db.saveLine(ctx, w.child, w.request, nil, func() (inputLine, error) {
 		return claudeLine(claude.InitializeLine(claude.LineID(w.Box, w.Source, w.Key)))
 	})
+}
+
+// whole covers an Initialize from its save until it's written. No later attempt can
+// write a saved one, so a cancel in between would fail the agent. The context ends
+// half a second after ctx does, and the router's connections stay open until then.
+func (r *router) whole(ctx context.Context) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := cmp.Or(r.ctx.Err(), ctx.Err()); err != nil {
+		return nil, nil, err
+	}
+	r.sending++
+	call, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(time.Second/2, cancel) })
+	return call, func() {
+		stop()
+		cancel()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.sending--
+		if r.sending == 0 && r.ctx.Err() != nil {
+			r.client.Close()
+		}
+	}, nil
 }
 
 // Only recovery can allocate the missing first input while admission is
@@ -31,15 +57,17 @@ func (r *router) firstInput(ctx context.Context, k child, epoch uint64) error {
 	if err := r.gate(call, epoch, false); err != nil {
 		return err
 	}
+	call, sent, err := r.whole(call)
+	if err != nil {
+		return err
+	}
+	defer sent()
 	s, send, err := w.saveInit(call, records{r.local.db})
 	if err != nil {
 		return err
 	}
 	if !send {
 		return errStale
-	}
-	if err := r.gate(call, epoch, false); err != nil {
-		return err
 	}
 	_, err = r.writeSaved(call, w, s, nil)
 	return err

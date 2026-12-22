@@ -96,6 +96,26 @@ test("opening a conversation loads its real parser events", async ({
   ).toBeVisible();
 });
 
+test("a conversation that can't load says that its machine is away", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() =>
+    window.__mockHub!.setMachine("devbox", "connecting"),
+  );
+  await page
+    .locator('[data-testid="machine-group"] [data-agent="devbox/question"]')
+    .click();
+  const transcript = page.getByTestId("transcript");
+  const loading = transcript.getByText("Loading conversation…");
+  await expect(loading).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.setMachine("devbox", "down"));
+  await expect(transcript).toContainText("devbox is unreachable");
+  await expect(loading).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.setMachine("devbox", "up"));
+  await expect(transcript.getByTestId("event").first()).toBeVisible();
+});
+
 for (const kind of ["agy", "claude", "codex"] as const) {
   test(`a fresh ${kind} agent shows an empty transcript while running`, async ({
     page,
