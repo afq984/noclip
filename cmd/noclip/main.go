@@ -533,14 +533,21 @@ func run() error {
 		cfg.Coordinator = *coord
 	}
 	// Boxes are looked at before the store, the coordinators and any listener.
-	if _, _, e := startupBoxes(ctx, hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg}); e != nil {
+	used, off, e := startupBoxes(ctx, hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg})
+	if e != nil {
 		return e
 	}
 	db, e := store.Open(*dir)
 	if e != nil {
 		return e
 	}
-	defer db.Close()
+	host := &hubBoxes{db: db, off: off}
+	defer host.close()
+	if used && off == nil {
+		if _, e := host.on(); e != nil {
+			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
+		}
+	}
 	registry := state.New(db)
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
 	if e != nil {

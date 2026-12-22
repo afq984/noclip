@@ -33,7 +33,7 @@ func lockRoot(t *testing.T, root string) *Manager {
 	t.Helper()
 	m, err := LockRuntime(root)
 	check(t, err)
-	t.Cleanup(m.Close)
+	t.Cleanup(func() { m.Close() })
 	return m
 }
 

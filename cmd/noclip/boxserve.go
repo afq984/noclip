@@ -7,10 +7,58 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/store"
 )
+
+// hubBoxes turns boxes on at startup, or when the user creates the first box.
+type hubBoxes struct {
+	db      *store.Store
+	off     error // why startup keeps boxes off
+	mu      sync.Mutex
+	manager *boxes.Manager // nil while boxes are off
+	closed  bool
+}
+
+// on locks, installs and attaches, once. A failure leaves boxes off.
+func (h *hubBoxes) on() (*boxes.Manager, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.closed:
+		return nil, errors.New("the hub is shutting down")
+	case h.off != nil || h.manager != nil:
+		return h.manager, h.off
+	}
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	m, err := boxes.LockRuntime(runtime)
+	if err != nil {
+		return nil, fmt.Errorf("XDG_RUNTIME_DIR %q must be your own 0700 folder, with no symlink or mount in the way, serving one hub: %w", runtime, err)
+	}
+	if err = h.db.InstallBoxes(); err == nil {
+		err = m.Attach(h.db)
+	}
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	h.manager = m
+	return m, nil
+}
+
+// close leaves the store open if a box call is stuck. The process then ends.
+func (h *hubBoxes) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if h.manager == nil || h.manager.Close() {
+		h.db.Close()
+	}
+}
 
 // startupBoxes is the hub's check before it serves. used means a box may exist
 // on this host, and off is why boxes stay off. It fails only when a box's

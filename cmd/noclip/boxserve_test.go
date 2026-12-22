@@ -2,17 +2,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/testherdr"
 )
@@ -211,16 +216,13 @@ func TestServeOrdinary(t *testing.T) {
 	}
 }
 
-// boxHost is a host with one created box, its published settings rewritten to
-// protect what the hub that serveEnv runs uses.
+// boxHost is a host where a box's settings were published, with a store that
+// has no box tables yet.
 func boxHost(t *testing.T) (*serveEnv, string) {
 	t.Helper()
-	e := createEnv(t)
-	b := e.done(t, "")
-	e.close()
-	s := serveAt(t, e.root)
-	s.publish(b.ID, s.settings())
-	return s, b.ID
+	s := newServe(t)
+	s.publish("earlier", s.settings())
+	return s, "earlier"
 }
 
 func (s *serveEnv) settings() launch.Settings {
@@ -318,7 +320,12 @@ func TestServeBoxes(t *testing.T) {
 			s, id := boxHost(t)
 			tc.change(s, id, s.settings())
 			s.unit(id, "running")
-			if out := s.served(); strings.Contains(out, "noclip:") {
+			s.up()
+			s.locked(true)
+			out := s.stop()
+			s.locked(false)
+			s.noUnitChanges()
+			if strings.Contains(out, "noclip:") || !s.boxTables() {
 				t.Fatal(out)
 			}
 			if s.calls() != "" {
@@ -340,6 +347,7 @@ func (s *serveEnv) assets(dir string) string {
 func (s *serveEnv) linkedAssets(id string) string {
 	dist := s.root + "/data/noclip/boxes/" + id + "/home/dist"
 	createCheck(s.t, os.MkdirAll(s.root+"/web/dist", 0700))
+	createCheck(s.t, os.MkdirAll(filepath.Dir(dist), 0700))
 	createCheck(s.t, os.Symlink(s.root+"/web/dist", dist))
 	s.args = []string{"--assets", dist}
 	return dist
@@ -360,7 +368,9 @@ func TestServeBoxRefused(t *testing.T) {
 	}{
 		{"link in a box home", "running", (*serveEnv).linkedAssets},
 		{"link into a box home", "running", func(s *serveEnv, id string) string {
-			createCheck(t, os.Symlink(s.root+"/data/noclip/boxes/"+id+"/home", s.root+"/into"))
+			home := s.root + "/data/noclip/boxes/" + id + "/home"
+			createCheck(t, os.MkdirAll(home, 0700))
+			createCheck(t, os.Symlink(home, s.root+"/into"))
 			return s.assets(s.root + "/into/web")
 		}},
 		{"two links through a box home", "running", func(s *serveEnv, id string) string {
@@ -434,11 +444,180 @@ func TestServeBoxesOff(t *testing.T) {
 				s.unit(id, tc.unit)
 			}
 			s.up() // within 20 s
+			s.locked(false)
 			out := s.stop()
 			s.noUnitChanges()
+			if s.boxTables() {
+				t.Fatal("box tables installed")
+			}
 			if !strings.Contains(out, "noclip: boxes are off: ") || !strings.Contains(out, tc.want) {
 				t.Fatal(out)
 			}
 		})
 	}
+}
+
+// locked checks whether another process holds the box runtime lock.
+func (s *serveEnv) locked(want bool) {
+	s.t.Helper()
+	m, err := boxes.LockRuntime(s.root + "/run")
+	if err == nil {
+		m.Close()
+	}
+	if (err != nil) != want {
+		s.t.Fatal("box lock held:", err != nil, err)
+	}
+}
+
+// A host that used boxes but can't take the runtime lock serves as an ordinary
+// hub, and gets no box tables.
+func TestServeBoxesNoLock(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		change     func(*serveEnv)
+	}{
+		{"no runtime folder", `XDG_RUNTIME_DIR ""`, func(s *serveEnv) { delete(s.env, "XDG_RUNTIME_DIR") }},
+		{"linked runtime folder", "symbolic link", func(s *serveEnv) {
+			createCheck(t, os.Symlink(s.root+"/run", s.root+"/linked"))
+			s.env["XDG_RUNTIME_DIR"] = s.root + "/linked"
+		}},
+		{"another hub", "resource temporarily unavailable", func(s *serveEnv) {
+			m, err := boxes.LockRuntime(s.root + "/run")
+			createCheck(t, err)
+			t.Cleanup(func() { m.Close() })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServe(t)
+			s.publish("earlier", s.settings())
+			tc.change(s)
+			if out := s.served(); !strings.Contains(out, "noclip: boxes can't start:") || !strings.Contains(out, tc.want) {
+				t.Fatal(out)
+			}
+			if s.boxTables() {
+				t.Fatal("box tables installed")
+			}
+		})
+	}
+}
+
+// The first box of an ordinary hub turns boxes on without a restart.
+func TestHubBoxes(t *testing.T) {
+	s := newServe(t)
+	hubEnv(t, s.root+"/home", s.env)
+	db, err := store.Open(s.root + "/state")
+	createCheck(t, err)
+	h := &hubBoxes{db: db}
+	defer h.close()
+	installed := func() (n int) {
+		createCheck(t, db.DB.QueryRow(`SELECT count(*) FROM meta WHERE k='box_schema'`).Scan(&n))
+		return n
+	}
+	failed := func(want string) {
+		t.Helper()
+		if m, err := h.on(); m != nil || err == nil || !strings.Contains(err.Error(), want) || installed() != 0 {
+			t.Fatal(m, err)
+		}
+	}
+	other, err := boxes.LockRuntime(s.root + "/run")
+	createCheck(t, err)
+	failed("serving one hub")
+	other.Close()
+	// Tables that can't be installed release the lock and leave the store in use.
+	_, err = db.DB.Exec("CREATE TABLE box_stray(x)")
+	createCheck(t, err)
+	failed("box objects without a version")
+	s.locked(false)
+	_, err = db.DB.Exec("DROP TABLE box_stray")
+	createCheck(t, err)
+
+	var group sync.WaitGroup
+	got := make([]*boxes.Manager, 4)
+	for i := range got {
+		group.Go(func() {
+			m, err := h.on()
+			if err != nil {
+				t.Error(err)
+			}
+			got[i] = m
+		})
+	}
+	group.Wait()
+	if one := slices.Compact(got); len(one) != 1 || one[0] == nil || one[0] != h.manager || installed() != 1 {
+		t.Fatal(one)
+	}
+	s.locked(true)
+	if h.manager.Attach(db) == nil {
+		t.Fatal("manager left without the store")
+	}
+	h.close()
+	s.locked(false)
+	if _, err := h.on(); err == nil {
+		t.Fatal("turned on after shutdown")
+	}
+	// Startup's reason to keep boxes off holds later too.
+	kept := errors.New("units unlisted")
+	if m, err := (&hubBoxes{off: kept}).on(); m != nil || err != kept {
+		t.Fatal(m, err)
+	}
+}
+
+// Shutdown is bounded while a creation is stuck, and neither closes the store
+// nor frees the lock under it.
+func TestHubBoxesStuckCreation(t *testing.T) {
+	e := createEnv(t)
+	setup := e.setup(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	setup.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
+		close(entered)
+		<-release
+		return nil, nil
+	}
+	h := &hubBoxes{db: e.db, manager: e.m}
+	e.m = nil // closed here
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.manager.Create(context.Background(), e.q, setup)
+		done <- err
+	}()
+	<-entered
+	start := time.Now()
+	h.close()
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatal("shutdown waited", d)
+	}
+	if err := h.db.DB.Ping(); err != nil {
+		t.Fatal("store closed under a box call:", err)
+	}
+	if _, err := boxes.LockRuntime(e.root + "/run"); err == nil {
+		t.Fatal("lock freed under a box call")
+	}
+	free()
+	if err := <-done; err == nil {
+		t.Fatal("a creation finished after shutdown")
+	}
+	// The store stays open for the process to end with. The lock is freed.
+	var m *boxes.Manager
+	for until := time.Now().Add(5 * time.Second); m == nil; time.Sleep(10 * time.Millisecond) {
+		var err error
+		if m, err = boxes.LockRuntime(e.root + "/run"); err != nil && time.Now().After(until) {
+			t.Fatal(err)
+		}
+	}
+	m.Close()
+}
+
+// A listener that can't open ends startup with its cause, and a retry works.
+func TestServeBoxesListenerFails(t *testing.T) {
+	s, id := boxHost(t)
+	s.unit(id, "running")
+	l, err := net.Listen("unix", s.root+"/web.sock")
+	createCheck(t, err)
+	s.refused("another hub is running")
+	s.locked(false)
+	createCheck(t, l.Close())
+	s.up()
+	s.stop()
 }

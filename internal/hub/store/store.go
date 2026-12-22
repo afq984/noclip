@@ -60,6 +60,9 @@ func OpenWithBoxes(dir string) (*Store, error) {
 	return open(dir, true)
 }
 
+// InstallBoxes adds the box tables to an open store. It is safe to repeat.
+func (s *Store) InstallBoxes() error { return s.migrateBoxes(true) }
+
 func open(dir string, installBoxes bool) (*Store, error) {
 	s, err := openBase(dir)
 	if err != nil {

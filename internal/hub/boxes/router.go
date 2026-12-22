@@ -37,6 +37,7 @@ type Manager struct {
 	store     *store.Store
 	routers   map[string]*router
 	output    chan struct{}
+	joined    bool // Close saw every box call return
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -530,8 +531,9 @@ func (m *Manager) detach(r *router) {
 	}
 }
 
-// Close cancels outstanding calls and joins all routers before unlocking.
-func (m *Manager) Close() {
+// Close cancels outstanding calls and joins all routers before unlocking. It
+// reports whether every box call returned in time.
+func (m *Manager) Close() (joined bool) {
 	m.once.Do(func() {
 		if m.cancel == nil {
 			return
@@ -559,9 +561,11 @@ func (m *Manager) Close() {
 		}()
 		select {
 		case <-done:
+			m.joined = true
 		case <-time.After(time.Second):
 		}
 	})
+	return m.joined
 }
 
 type router struct {
