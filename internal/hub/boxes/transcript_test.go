@@ -64,8 +64,8 @@ const (
 	mergedRow, okMerge = "queued B\n\nqueued C", "ok queued B\n\nqueued C"
 )
 
-func windowTexts(w claude.Window) (out []string) {
-	for _, row := range w.Rows {
+func viewTexts(v *claude.View) (out []string) {
+	for _, row := range v.Items() {
 		if e := row.Events[0]; e.User != nil {
 			out = append(out, e.User.Text)
 		} else if e.Text != nil {
@@ -75,49 +75,55 @@ func windowTexts(w claude.Window) (out []string) {
 	return out
 }
 
-func (p *transcriptPeer) read(t *testing.T, w claude.Window, unfinished bool, want ...string) claude.Window {
+func (p *transcriptPeer) read(t *testing.T, v *claude.View, unfinished bool, want ...string) {
 	t.Helper()
-	w, err := readWindow(t.Context(), p.r, firstLine, w)
+	waiting, more, err := refreshView(t.Context(), p.r, firstLine, v)
 	check(t, err)
-	if got := windowTexts(w); !slices.Equal(got, want) || w.Unfinished != unfinished {
-		t.Fatalf("%q, unfinished %t; want %q, %t", got, w.Unfinished, want, unfinished)
+	if got := viewTexts(v); !slices.Equal(got, want) || more != unfinished || waiting {
+		t.Fatalf("%q, unfinished %t, waiting %t; want %q, %t", got, more, waiting, want, unfinished)
 	}
-	return w
 }
 
-// The window follows the file as it's written, over a restart of the hub, in
+// A view follows the file as it's written, over a restart of the hub, in
 // a file longer than the window, and when it's emptied. It leaves nothing of
 // the file in the store.
-func TestReadWindow(t *testing.T) {
-	p := newTranscriptPeer(t)
-	if _, err := readWindow(t.Context(), p.r, firstLine, claude.Window{}); !errors.Is(err, claude.ErrNoFile) {
+func TestRefreshView(t *testing.T) {
+	p, v := newTranscriptPeer(t), claude.NewView()
+	if _, _, err := refreshView(t.Context(), p.r, firstLine, v); !errors.Is(err, claude.ErrNoFile) {
 		t.Fatalf("no file yet: %v", err)
 	}
 	p.write(t, p.rows[0], p.rows[1][:50])
-	w := p.read(t, claude.Window{}, true, slowRow)
+	p.read(t, v, true, slowRow)
 	p.write(t, p.rows[0], p.rows[1])
-	p.read(t, w, false, slowRow, slowText)
+	p.read(t, v, false, slowRow, slowText)
 
 	p.restart(t)
 	admit(p.r)
 	silent := `{"type":"api-request-blob","pad":"` + strings.Repeat("x", 3<<19) + `"}` + "\n"
 	p.write(t, p.rows[0], silent, p.rows[1], p.rows[2])
-	w = p.read(t, claude.Window{}, false, slowText, mergedRow)
+	v = claude.NewView()
+	p.read(t, v, false, slowText, mergedRow)
 	p.write(t, p.rows[0], silent, p.rows[1], p.rows[2], p.rows[3])
-	w = p.read(t, w, false, slowText, mergedRow, okMerge)
+	p.read(t, v, false, slowText, mergedRow, okMerge)
 	p.write(t)
-	p.read(t, w, false)
+	p.read(t, v, false)
 	p.helperForgotten(t, p.b, p.h)
 	noSecret(t, p.fixture, []byte(fileSecret))
 }
 
 // A helper that fails, or reports what can't be used, changes nothing, and
 // its error holds nothing of the file. The next read catches up.
-func TestReadWindowFailure(t *testing.T) {
+func TestRefreshViewFailure(t *testing.T) {
 	p := newTranscriptPeer(t)
 	p.write(t, p.rows[0])
-	w := p.read(t, claude.Window{}, false, slowRow)
-	p.write(t, p.rows[0], p.rows[1])
+	// each failure gets a view of its own, which has read the first row
+	view := func() *claude.View {
+		p.write(t, p.rows[0])
+		v := claude.NewView()
+		p.read(t, v, false, slowRow)
+		p.write(t, p.rows[0], p.rows[1])
+		return v
+	}
 	for name, c := range map[string]struct {
 		change func(*helperRun)
 		want   error
@@ -128,24 +134,26 @@ func TestReadWindowFailure(t *testing.T) {
 		"a byte short": {func(r *helperRun) { r.out = slices.Delete(r.out, 100, 101) }, claude.ErrRange},
 		"a byte more":  {func(r *helperRun) { r.out = slices.Insert(r.out, 100, 'x') }, claude.ErrRange},
 	} {
+		v := view()
 		p.change = c.change
-		got, err := readWindow(t.Context(), p.r, firstLine, w)
-		if !errors.Is(err, c.want) || strings.Contains(err.Error(), fileSecret) || !slices.Equal(windowTexts(got), []string{slowRow}) {
-			t.Fatalf("%s: %q %v, want %v", name, windowTexts(got), err, c.want)
+		_, _, err := refreshView(t.Context(), p.r, firstLine, v)
+		if !errors.Is(err, c.want) || strings.Contains(err.Error(), fileSecret) || !slices.Equal(viewTexts(v), []string{slowRow}) {
+			t.Fatalf("%s: %q %v, want %v", name, viewTexts(v), err, c.want)
 		}
 		p.change = nil
-		p.read(t, got, false, slowRow, slowText)
+		p.read(t, v, false, slowRow, slowText)
 	}
+	v := view()
 	late := &lateCancel{t.Context(), p.h, len(p.h.runs)}
-	if got, err := readWindow(late, p.r, firstLine, w); !errors.Is(err, context.Canceled) || !slices.Equal(windowTexts(got), []string{slowRow}) {
-		t.Fatalf("cancelled after the read: %q %v", windowTexts(got), err)
+	if _, _, err := refreshView(late, p.r, firstLine, v); !errors.Is(err, context.Canceled) || !slices.Equal(viewTexts(v), []string{slowRow}) {
+		t.Fatalf("cancelled after the read: %q %v", viewTexts(v), err)
 	}
 	p.change = func(r *helperRun) { r.out = make([]byte, 1<<20+claude.RangeFrame+1) }
-	if _, err := readWindow(t.Context(), p.r, firstLine, claude.Window{}); !errors.Is(err, errHelperFailed) {
+	if _, _, err := refreshView(t.Context(), p.r, firstLine, claude.NewView()); !errors.Is(err, errHelperFailed) {
 		t.Fatalf("more than the range asked for: %v", err)
 	}
 	starts := len(p.h.runs)
-	if _, err := readWindow(t.Context(), p.r, "../"+firstLine, w); !errors.Is(err, claude.ErrStart) || len(p.h.runs) != starts {
+	if _, _, err := refreshView(t.Context(), p.r, "../"+firstLine, v); !errors.Is(err, claude.ErrStart) || len(p.h.runs) != starts {
 		t.Fatalf("a session that isn't a UUID: %v", err)
 	}
 	noSecret(t, p.fixture, []byte(fileSecret))

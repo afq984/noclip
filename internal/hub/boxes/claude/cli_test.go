@@ -22,6 +22,10 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 )
 
+// pixel is a one-pixel PNG.
+var pixel = []byte("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde" +
+	"\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
+
 // TestCLIAcceptsLines runs the gate's pinned Claude Code against a local
 // Messages stub, inside bubblewrap with no network but loopback and a fresh
 // home. It checks each line this package builds, and each start's command.
@@ -59,10 +63,8 @@ func TestCLIAcceptsLines(t *testing.T) {
 		steps(c)
 		c.close()
 	}
-	png := []byte("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde" +
-		"\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
 	run(Create, SnapshotDefault, "j-1", func(c *cli) {
-		p := must(t)(PromptLine(LineID(box, "device:d-1", "k-1"), []Block{{Text: "hello"}, {MediaType: "image/png", Data: png}}))
+		p := must(t)(PromptLine(LineID(box, "device:d-1", "k-1"), []Block{{Text: "hello"}, {MediaType: "image/png", Data: pixel}}))
 		c.write(p)
 		c.await(lifecycle(p.ID, "completed"))
 		if !stub.sawImage() {
@@ -138,6 +140,7 @@ type frame struct {
 	Type, Subtype, State string
 	SessionID            string `json:"session_id"`
 	CommandUUID          string `json:"command_uuid"`
+	raw                  []byte
 	Response             struct {
 		Subtype   string
 		RequestID string `json:"request_id"`
@@ -150,8 +153,9 @@ type cli struct {
 	in     io.WriteCloser
 	frames chan frame // closed once the child has exited and its output is copied
 	stderr strings.Builder
-	stdout []byte   // every line the child wrote, read only after frames closes
-	wrote  []string // the line IDs of every input written
+	stdout []byte       // every line the child wrote, read only after frames closes
+	wrote  []string     // the line IDs of every input written
+	saw    func([]byte) // each line, as await and close take it
 }
 
 // startCLI runs a start's command as the box process would, adding only the
@@ -180,7 +184,7 @@ func startCLI(t *testing.T, command client.Command, api string) *cli {
 		for {
 			b, err := r.ReadBytes('\n')
 			c.stdout = append(c.stdout, b...)
-			var f frame
+			f := frame{raw: b}
 			if len(b) > 0 && json.Unmarshal(b, &f) == nil {
 				c.frames <- f
 			}
@@ -212,6 +216,9 @@ func (c *cli) await(match func(frame) bool) {
 			if !ok {
 				c.t.Fatalf("the CLI's output ended first; stderr: %s", c.stderr.String())
 			}
+			if c.saw != nil {
+				c.saw(f.raw)
+			}
 			if match(f) {
 				return
 			}
@@ -227,10 +234,13 @@ func (c *cli) close() {
 	deadline := time.After(20 * time.Second)
 	for {
 		select {
-		case _, ok := <-c.frames:
+		case f, ok := <-c.frames:
 			if !ok {
 				c.decoded()
 				return
+			}
+			if c.saw != nil {
+				c.saw(f.raw)
 			}
 		case <-deadline:
 			c.cmd.Process.Kill()

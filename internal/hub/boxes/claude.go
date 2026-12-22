@@ -37,10 +37,10 @@ func scanRegistry(ctx context.Context, r *router) (holderReport, error) {
 	return holderReport{report.Holders, report.Complete}, err
 }
 
-// readWindow returns the window after w of a session's file. Each read is a
+// refreshView reads the end of a session's file into v. Each read is a
 // helper's run.
-func readWindow(ctx context.Context, r *router, session string, w claude.Window) (claude.Window, error) {
-	return w.Next(ctx, func(off, n int64) (claude.Range, error) {
+func refreshView(ctx context.Context, r *router, session string, v *claude.View) (waiting, unfinished bool, err error) {
+	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) {
 		out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
 			return claude.RangeCommand(home, session, off, n)
 		})

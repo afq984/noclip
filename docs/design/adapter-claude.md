@@ -400,9 +400,31 @@ agent's exit and release go through the records side's Release, and neither clea
   don't count, so photos are free.
 - **At that limit the window just starts later,** and older pages have the rest. A "too large" notice is shown only when no
   row is, for a row that is over the limit, or over 32 MiB, by itself.
-- **The turn in progress** comes from live items. Once the file has a turn's rows they replace the live ones, matched
-  many to one by row UUID, `source_uuid` or `mergedSendUuids`; a prompt echoed alone and then again in a merged row
-  shows once, before the file arrives too. The file is content only: it establishes no sender, delivery or outcome.
+- **The turn in progress** comes from live messages. A `claude.View` (`view.go`) keeps the window and an ordered list of
+  them. It says nothing about who sent a prompt, whether it was delivered or how a turn ended.
+- **A row replaces a live message** of the agent's, or a tool's result, by its ID. **For a prompt the ID is never enough:** the
+  row must hold the same content, whole or, for prompts that started together, in the order of `mergedSendUuids`. Texts
+  may differ by new lines at their end, and images must be equal. No other block equals another, as noclip sends none in
+  a prompt. In doubt a prompt shows twice, so none is lost.
+- **Shown twice for a moment:** when several prompts start together, Claude Code echoes all but the last alone, and then all
+  in one message. A queued photo that it shrinks stays twice until the session is opened again.
+- **Order:** rows go in file order. A live message without a row goes before the rows of all messages seen after it, and
+  otherwise last. This relies on Claude Code not repeating old messages on Resume, which `TestViewLive` checks.
+- **Looking again:** each refresh says whether live messages still wait for a row and whether the file ends inside one.
+- **Limits:** a live frame has the window's limit of values, and one ID finds at most 8 live messages. `Held` says about how
+  much the live messages take. Nothing in the view limits that.
+
+**What the hub does with a view:**
+
+- **Refresh** when it opens, after each turn, when a live message arrives, and within a long turn whenever `Held` has risen by
+  4 MiB since the last refresh. Without the last, a turn longer than the window leaves messages waiting for good, and they
+  show twice beside older pages. While a refresh says to look again, repeat it for about two minutes, then stop.
+- **Give each process its own `child`,** also after Resume. With an old one, new messages are dropped without a word.
+- **Limit `Held`, and the refreshes that run at once,** for all views together, and tell the user when a view is over the limit.
+  A box can print any number of messages that never get a row. 5 MiB of crafted output takes 432 MiB.
+- **Send a phone at most 10 updates a second,** each with only the new text. Claude Code passes on every piece of an answer
+  by itself, over 800 a second at most. For a 7 KiB answer over 5 seconds, that is about 7 KiB, against 211 KiB with the whole
+  text in each update and 135 KiB for the frames as they come.
 
 ## Recovery
 
@@ -465,7 +487,7 @@ prerequisites are the records side's parts 4b.1–4d, and the router's duties it
 | 5. The registry helper | 70 | 210 | Fixed command, bounded output, entries outside the box's PID domain, dead and reused PIDs, an incomplete scan, a live holder | After hub part 6b |
 | 6. Transcript forms | 60 | 180 | `queued_command` rows and merged rows with many aliases, with images; existing goldens unchanged | Now |
 | 7a. Transcript ranges | 30 | 90 | Helper ranges match the file; unusual paths and links; the file replaced, rewritten or cut during a read; a damaged report | After hub parts 8a.1 and 8a.2 |
-| 7b. The live view | 60 | 180 | Live items replaced many to one, deduplicated before the file arrives; a lagging file; a partial last row; a replaced file; no helper output stored | After 7a |
+| 7b. The live view | 440 | 900 | Which rows replace which live messages; every arrival order, with restarts and a cut or replaced file; a lagging file; a partial last row; the pinned CLI, with Resume | After 7a |
 | 8. Gate traces, drift and the early milestone | tests | — | Fresh homes with and without the minimal file; the pinned CLI's frames, flags and capability names, asserted as observations, not exit codes. The early milestone drives the pinned CLI through the real box client and process, with the stub on the box's loopback and a fresh home: one prompt, streamed text, Interrupt and its observed result, with request counts; after hub part 9b, the hub worker killed and restarted mid-turn against the same store and running box, with one submission and the right outcome | Throughout |
 
 About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.

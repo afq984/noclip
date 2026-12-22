@@ -20,6 +20,14 @@ const (
 type Row struct {
 	Off    int64
 	Events []transcript.Event
+	id     string   // of the message it holds
+	merged []string // prompts that it holds before that one
+	blocks []digest // a prompt's content
+}
+
+func notice(off int64, code string) Row {
+	id := transcript.EventID{Off: off}
+	return Row{Off: off, Events: []transcript.Event{{ID: id, Kind: "notice", Notice: &transcript.Notice{Code: code}}}}
 }
 
 // Window is the end of a session's file, from one read of it. Unfinished
@@ -85,17 +93,13 @@ func (w Window) Next(ctx context.Context, read func(off, n int64) (Range, error)
 // nothing shows, a notice stands for a row that is over a bound by itself.
 func parseWindow(ctx context.Context, data []byte, off int64, inside bool) (Window, error) {
 	var out []Row
-	tooLarge := func(at int64) {
-		id := transcript.EventID{Off: at}
-		out = append(out, Row{at, []transcript.Event{{ID: id, Kind: "notice", Notice: &transcript.Notice{Code: "row-too-large"}}}})
-	}
 	from := 0
 	if inside {
 		if from = bytes.IndexByte(data, '\n') + 1; from == 0 {
 			from = len(data)
 		}
 		if from == RangeBound { // Even the last row is longer than RowBound.
-			tooLarge(off + 1)
+			out = append(out, notice(off+1, "row-too-large"))
 		}
 	}
 	to := max(from, bytes.LastIndexByte(data, '\n')+1)
@@ -108,12 +112,13 @@ func parseWindow(ctx context.Context, data []byte, off int64, inside bool) (Wind
 			break
 		}
 		if n > valueBound {
-			tooLarge(at)
+			out = append(out, notice(at, "row-too-large"))
 			break
 		}
 		if v, err := transcript.Decode(row); err == nil {
-			if events := rows.Parse(v, transcript.Context{Off: at}); len(events) > 0 {
-				if out = append(out, Row{at, events}); w.last == w.end {
+			r := Row{Off: at, Events: rows.Parse(v, transcript.Context{Off: at})}
+			if r.link(v); len(r.Events) > 0 {
+				if out = append(out, r); w.last == w.end {
 					w.last = at
 				}
 			}
