@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,8 +18,10 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/herdrsock"
+	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
 // hubServing is what the hub serves with once its defaults, settings file and
@@ -163,6 +166,10 @@ const maxBoxSettings = 1 << 20
 // renamed over it. It then reads the file back with launch.ReadSettings and
 // refuses to succeed unless it holds s.
 func publishBoxSettings(configHome, id string, s launch.Settings) error {
+	return publishBoxSettingsAt(configHome, id, s, 0, false)
+}
+
+func publishBoxSettingsAt(configHome, id string, s launch.Settings, flags uint, retry bool) error {
 	if !launch.ValidID(id) {
 		return fmt.Errorf("invalid box ID %q", id)
 	}
@@ -187,15 +194,24 @@ func publishBoxSettings(configHome, id string, s launch.Settings) error {
 	}
 	defer unix.Close(dir)
 	file := id + ".json"
-	var st unix.Stat_t
-	switch err := unix.Fstatat(dir, file, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	var st unix.Statx_t
+	switch err := unix.Statx(dir, file, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS|unix.STATX_MNT_ID, &st); {
 	case err == unix.ENOENT:
 	case err != nil:
 		return err
 	case st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Getuid()) || st.Mode&0777 != 0600:
 		return fmt.Errorf("%s/noclip/boxes/%s must be a regular file, the user's, mode 0600", configHome, file)
 	}
-	if err := publish(dir, dir, file, b, 0600, 0); err != nil {
+	if retry && st.Mode != 0 {
+		// A crash can leave the rename visible before the directory sync.
+		m, err := mountOf(dir)
+		if err != nil || st.Mask&unix.STATX_MNT_ID == 0 || st.Mnt_id != m || st.Nlink != 1 {
+			return errors.New("mounted or linked box settings")
+		}
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+	} else if err := publish(dir, dir, file, b, 0600, flags); err != nil {
 		return err
 	}
 	got, err := launch.ReadSettings(configHome, id)
@@ -206,4 +222,81 @@ func publishBoxSettings(configHome, id string, s launch.Settings) error {
 		return fmt.Errorf("box %s settings as published: %w", id, err)
 	}
 	return nil
+}
+
+var firstLogins = creds.First
+
+// boxSetup uses the serving hub's effective paths and native program.
+func (h hubServing) boxSetup() (boxes.Setup, error) {
+	if len(embeddedBox) == 0 {
+		return boxes.Setup{}, errors.New("the box program is missing: build noclip with Bazel")
+	}
+	state, protect, err := h.boxPaths()
+	if err != nil {
+		return boxes.Setup{}, err
+	}
+	s := boxes.Setup{Home: os.Getenv("HOME"), RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
+		DataHome: xdg("XDG_DATA_HOME", ".local/share"), ConfigHome: xdg("XDG_CONFIG_HOME", ".config"),
+		Settings: launch.Settings{State: state, Protect: protect, Picks: []string{}, Program: fmt.Sprintf("noclip-box-%x", sha256.Sum256(embeddedBox))}}
+	home := func(id string, create int) (int, error) {
+		for _, p := range []struct{ root, dir, entry string }{
+			{state, "boxes", id}, {s.RuntimeDir, "noclip/boxes", id}, {s.ConfigHome, "noclip/boxes", id + ".json"},
+		} {
+			dir, err := openPrivate(p.root, strings.Split(p.dir, "/")...)
+			if err != nil {
+				return -1, err
+			}
+			defer unix.Close(dir)
+			var st unix.Stat_t
+			if (create != 0 || p.entry == id) && unix.Fstatat(dir, p.entry, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+				return -1, errors.New("box path unavailable")
+			}
+		}
+		dir, err := openPrivate(s.DataHome, "noclip", "boxes")
+		if err != nil {
+			return -1, err
+		}
+		return openOwned(dir, s.DataHome+"/noclip/boxes", true, create, id, "home")
+	}
+	s.Prepare = func(id string, names []string) ([]string, error) {
+		fd, err := home(id, unix.O_CREAT|unix.O_EXCL)
+		if err != nil {
+			return nil, err
+		}
+		defer unix.Close(fd)
+		var enabled []creds.Harness
+		for _, name := range names {
+			enabled = append(enabled, creds.Harness(name))
+		}
+		missing, err := firstLogins(s.Home, fmt.Sprintf("/proc/self/fd/%d", fd), enabled)
+		if err != nil {
+			return missing, err
+		}
+		again, err := home(id, 0)
+		if err != nil {
+			return missing, err
+		}
+		defer unix.Close(again)
+		var a, b unix.Stat_t
+		if unix.Fstat(fd, &a) != nil || unix.Fstat(again, &b) != nil || a.Dev != b.Dev || a.Ino != b.Ino {
+			return missing, errors.New("box home changed")
+		}
+		return missing, syncDir(fd)
+	}
+	s.Publish = func(id string, want launch.Settings, first bool) error {
+		fd, err := home(id, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		installed, err := installBoxProgram(s.DataHome, embeddedBox)
+		if err != nil {
+			return err
+		}
+		if installed != want.Program {
+			return errors.New("box program changed")
+		}
+		return publishBoxSettingsAt(s.ConfigHome, id, want, unix.RENAME_NOREPLACE, !first)
+	}
+	return s, nil
 }

@@ -27,6 +27,7 @@ func mountOf(fd int) (uint64, error) {
 var (
 	syncDir = unix.Fsync
 	makeDir = unix.Mkdirat
+	boxUID  = os.Getuid
 	// beforeRename runs in publish with the new file complete and staged.
 	beforeRename = func() error { return nil }
 )
@@ -46,20 +47,26 @@ func openPrivate(root string, names ...string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	return openOwned(fd, root, true, names...)
+	return openOwned(fd, root, true, unix.O_CREAT, names...)
 }
 
 // openOwned takes ownership of fd. Shared installation folders such as
-// ~/.local/bin may be readable by others. Only a private leaf needs 0700.
-func openOwned(fd int, root string, private bool, names ...string) (int, error) {
+// ~/.local/bin may be readable by others. For a box's private tree require
+// 0700 throughout, O_EXCL on first creation and zero for lookup only.
+func openOwned(fd int, root string, private bool, create int, names ...string) (int, error) {
 	mount, err := mountOf(fd)
 	path := root
 	for i := 0; err == nil && i < len(names); i++ {
 		path += "/" + names[i]
 		const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+		if create&unix.O_EXCL != 0 {
+			if err = makeDir(fd, names[i], 0700); err != nil {
+				break
+			}
+		}
 		var next int
 		next, err = unix.Openat(fd, names[i], flags, 0)
-		if err == unix.ENOENT {
+		if err == unix.ENOENT && create == unix.O_CREAT {
 			if err = makeDir(fd, names[i], 0700); err == nil || err == unix.EEXIST {
 				next, err = unix.Openat(fd, names[i], flags, 0)
 			}
@@ -86,7 +93,7 @@ func openOwned(fd int, root string, private bool, names ...string) (int, error) 
 			switch {
 			case merr != nil:
 				err = merr
-			case st.Uid != uint32(os.Getuid()) || st.Mode&0022 != 0 || private && i == len(names)-1 && st.Mode&0777 != 0700:
+			case st.Uid != uint32(boxUID()) || st.Mode&0022 != 0 || private && (create != unix.O_CREAT || i == len(names)-1) && st.Mode&0777 != 0700:
 				err = fmt.Errorf("%s must be the user's own and private", path)
 			case m != mount:
 				err = fmt.Errorf("%s is on another mount than %s", path, root)

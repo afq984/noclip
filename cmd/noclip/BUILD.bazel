@@ -46,6 +46,7 @@ go_library(
         "//internal/agentcli",
         "//internal/agentcli/codexinstall",
         "//internal/agentwire",
+        "//internal/box/creds",
         "//internal/box/launch",
         "//internal/herdrsock",
         "//internal/hub",
@@ -53,6 +54,7 @@ go_library(
         "//internal/hub/api",
         "//internal/hub/approvals",
         "//internal/hub/auth",
+        "//internal/hub/boxes",
         "//internal/hub/channel",
         "//internal/hub/machines",
         "//internal/hub/notify",
@@ -143,6 +145,7 @@ go_test(
     name = "noclip_test",
     srcs = [
         "box_test.go",
+        "boxcreate_test.go",
         "boxprogram_test.go",
         "boxsettings_test.go",
         "integration_test.go",
@@ -166,10 +169,13 @@ go_test(
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [
+        "//internal/box/creds",
         "//internal/box/launch",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/auth",
+        "//internal/hub/boxes",
+        "//internal/hub/store",
         "//internal/proto",
         "//internal/testherdr",
         "//internal/transcript",

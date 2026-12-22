@@ -102,7 +102,7 @@ func setupDir(root string, names ...string) (int, error) {
 			unix.Close(fd)
 			return -1, err
 		}
-		return openOwned(fd, root, false, names...)
+		return openOwned(fd, root, false, unix.O_CREAT, names...)
 	}
 }
 

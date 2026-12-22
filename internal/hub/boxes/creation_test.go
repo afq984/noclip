@@ -10,17 +10,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/store"
 	"golang.org/x/sys/unix"
 )
 
-func creation() createRequest {
-	return createRequest{Device: "dev_phone", Key: "Create-1", Label: "work", Harnesses: []string{"codex", "agy", "codex"}}
+func creation() CreateRequest {
+	return CreateRequest{Device: "dev_phone", Key: "Create-1", Label: "work", Harnesses: []string{"codex", "agy", "codex"}}
 }
 
-func (f *fixture) created(t *testing.T, q createRequest, fresh bool) box {
+func (f *fixture) created(t *testing.T, q CreateRequest, fresh bool) box {
 	t.Helper()
 	b, first, err := f.create(t.Context(), q, paths)
 	check(t, err)
@@ -35,7 +36,7 @@ func (f *fixture) created(t *testing.T, q createRequest, fresh bool) box {
 	return b
 }
 
-func (f *fixture) rejectCreation(t *testing.T, q createRequest) {
+func (f *fixture) rejectCreation(t *testing.T, q CreateRequest) {
 	t.Helper()
 	b, first, err := f.create(t.Context(), q, paths)
 	if err == nil || first || b != (box{}) {
@@ -93,7 +94,7 @@ func TestCreationLifecycle(t *testing.T) {
 func TestCreationKeys(t *testing.T) {
 	f := newFixture(t)
 	q := creation()
-	invalid := func(bad createRequest) {
+	invalid := func(bad CreateRequest) {
 		t.Helper()
 		b, first, err := f.reserveBox(t.Context(), bad, paths, func() string {
 			t.Fatalf("allocated an ID for invalid request %#v", bad)
@@ -370,5 +371,92 @@ func TestCreationRollback(t *testing.T) {
 	b := f.created(t, q, true)
 	if f.created(t, q, false) != b {
 		t.Fatal("retry after rollback")
+	}
+}
+
+func temporaryCreationRoots(t *testing.T) roots {
+	root := runtimeRoot(t)
+	return roots{root, root + "/config", root + "/data", root + "/run", root + "/state"}
+}
+
+func TestCreationCommitFailure(t *testing.T) {
+	f, q, p := newFixture(t), creation(), temporaryCreationRoots(t)
+	// The insert succeeds. The deferred foreign key fails at COMMIT.
+	f.exec(t, `CREATE TABLE witness (id TEXT REFERENCES boxes(id) DEFERRABLE INITIALLY DEFERRED);
+		CREATE TRIGGER late AFTER INSERT ON boxes BEGIN INSERT INTO witness VALUES('absent'); END`)
+	b, first, err := f.create(t.Context(), q, p)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") || first || b != (box{}) {
+		t.Fatal(b, first, err)
+	}
+	f.exec(t, "DROP TRIGGER late")
+	if _, first, err := f.create(t.Context(), q, p); err != nil || !first {
+		t.Fatal(first, err)
+	}
+}
+
+func TestCreationCase(t *testing.T) {
+	f, q, p := newFixture(t), creation(), temporaryCreationRoots(t)
+	create := func(request CreateRequest, fresh bool) box {
+		t.Helper()
+		b, first, err := f.create(t.Context(), request, p)
+		if err != nil || first != fresh {
+			t.Fatal(b, first, err)
+		}
+		return b
+	}
+	a := create(q, true)
+	changed := q
+	changed.Label = strings.ToUpper(q.Label)
+	if b, first, err := f.create(t.Context(), changed, p); err == nil || first || b != (box{}) {
+		t.Fatal(b, first, err)
+	}
+	changed = q
+	changed.Key = strings.ToLower(q.Key)
+	create(changed, true)
+	changed = q
+	changed.Device = strings.ToUpper(q.Device)
+	create(changed, true)
+	if create(q, false) != a {
+		t.Fatal("original box changed")
+	}
+}
+
+func TestCreationShutdown(t *testing.T) {
+	m, f := manager(t)
+	root := m.runtime
+	entered, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	s := Setup{Home: root, ConfigHome: root, DataHome: root, RuntimeDir: root, Settings: settings("test"),
+		Prepare: func(string, []string) ([]string, error) { close(entered); <-release; return nil, nil },
+		Publish: func(string, launch.Settings, bool) error { return nil }}
+	s.Settings.State = f.dir
+	q := creation()
+	done := make(chan error, 1)
+	go func() { _, err := m.Create(t.Context(), q, s); done <- err }()
+	receive(t, entered)
+	if m.lifecycle.TryLock() {
+		m.lifecycle.Unlock()
+		t.Fatal("unserialized preparation")
+	}
+	closed := make(chan struct{})
+	go func() { m.Close(); close(closed) }()
+	receive(t, m.ctx.Done())
+	select {
+	case <-closed:
+		t.Fatal("released a runtime during preparation")
+	case <-time.After(80 * time.Millisecond):
+	}
+	resume()
+	check(t, receive(t, done))
+	receive(t, closed)
+	if _, err := m.Create(t.Context(), q, s); err == nil {
+		t.Fatal("created after close")
+	}
+	next := lockRoot(t, root)
+	check(t, next.Attach(f.db))
+	b, err := next.Create(t.Context(), q, s)
+	if err != nil || b.Phase != "stopped" || b.Pending {
+		t.Fatal(b, err)
 	}
 }

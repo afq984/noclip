@@ -2,10 +2,12 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 
 // Manager owns one runtime root. Only the hub can select a box.
 type Manager struct {
+	lifecycle sync.Mutex
 	mu        sync.Mutex
 	once      sync.Once
 	ctx       context.Context
@@ -99,6 +102,79 @@ func (m *Manager) Attach(db *store.Store) error {
 	}
 	m.store = db
 	return nil
+}
+
+// Setup comes from the serving hub. Only Prepare may populate the home.
+type Setup struct {
+	Home, ConfigHome, DataHome, RuntimeDir string
+	Settings                               launch.Settings
+	Prepare                                func(id string, harnesses []string) ([]string, error)
+	Publish                                func(id string, s launch.Settings, first bool) error
+}
+
+type Creation struct {
+	ID, Label, Phase    string
+	Missing             []string
+	Incomplete, Pending bool // abandoned preparation, or committed settings awaiting publication
+}
+
+// Create serialises with shutdown and other lifecycle calls. A retry that
+// still sees creating after taking this lock has no preparer left to join.
+func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creation, error) {
+	m.lifecycle.Lock()
+	defer m.lifecycle.Unlock()
+	m.mu.Lock()
+	r := records{m.store}
+	m.mu.Unlock()
+	var out Creation
+	if r.db == nil || m.ctx.Err() != nil || s.RuntimeDir != m.runtime {
+		return out, errStale
+	}
+	var locked, current unix.Stat_t
+	if unix.Fstat(m.dir, &locked) != nil || unix.Lstat(m.runtime+"/noclip", &current) != nil || locked.Dev != current.Dev || locked.Ino != current.Ino {
+		return out, errors.New("box runtime directory changed")
+	}
+	want := s.Settings
+	paths := roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, want.State}
+	b, first, err := r.create(ctx, q, paths)
+	if err != nil {
+		return out, err
+	}
+	out.ID, out.Label, out.Phase = b.ID, b.Label, b.Phase
+	if b.Phase == "deleting" {
+		return out, errStale
+	}
+	if b.Phase != "creating" && (b.Phase != "stopped" || b.Desired != 1 || b.retired != 0) {
+		return out, nil
+	}
+	out.Incomplete, out.Pending = b.Phase == "creating", b.Phase == "stopped"
+	if out.Incomplete && !first {
+		return out, errors.New("box creation incomplete")
+	}
+	if err := json.Unmarshal([]byte(b.initialHarnesses), &want.Harnesses); err != nil {
+		return out, err
+	}
+	if first {
+		// Once committed, only this caller can finish, even if the client left.
+		ctx = context.WithoutCancel(ctx)
+		if out.Missing, err = s.Prepare(b.ID, want.Harnesses); err == nil {
+			err = r.configure(ctx, b, want)
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Phase, out.Incomplete, out.Pending = "stopped", false, true
+	}
+	saved, err := r.settings(ctx, b.ID, 1)
+	if err != nil {
+		return out, err
+	}
+	if b.roots != paths || !reflect.DeepEqual(want, saved) {
+		return out, errors.New("box installation settings changed")
+	}
+	err = s.Publish(b.ID, saved, first)
+	out.Pending = err != nil
+	return out, err
 }
 
 func (m *Manager) socket(id string) (int, error) {
@@ -187,6 +263,8 @@ func (m *Manager) Close() {
 			return
 		}
 		m.cancel()
+		m.lifecycle.Lock()
+		defer m.lifecycle.Unlock()
 		m.mu.Lock()
 		all := m.routers
 		m.routers = nil

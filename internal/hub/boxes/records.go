@@ -95,7 +95,7 @@ func validPath(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && utf8.ValidString(p) && !strings.ContainsRune(p, 0)
 }
 
-type createRequest struct {
+type CreateRequest struct {
 	Device, Key, Label string // Device comes from authentication.
 	Harnesses          []string
 }
@@ -104,11 +104,11 @@ func unknownHarness(h string) bool { return h != "claude" && h != "codex" && h !
 
 // Only a committed insert returns true and may prepare a fresh home.
 // A retry returns the current box, even if creation is still incomplete.
-func (r records) create(ctx context.Context, q createRequest, paths roots) (box, bool, error) {
+func (r records) create(ctx context.Context, q CreateRequest, paths roots) (box, bool, error) {
 	return r.reserveBox(ctx, q, paths, func() string { return hub.ID("b-", 16) })
 }
 
-func (r records) reserveBox(ctx context.Context, q createRequest, paths roots, newID func() string) (box, bool, error) {
+func (r records) reserveBox(ctx context.Context, q CreateRequest, paths roots, newID func() string) (box, bool, error) {
 	if q.Device == "" || len(q.Key) > 64 || !localName.MatchString(q.Key) ||
 		!utf8.ValidString(q.Label) || slices.ContainsFunc(q.Harnesses, unknownHarness) {
 		return box{}, false, errors.New("invalid box creation request")
@@ -156,7 +156,7 @@ next:
 	}
 }
 
-func insertBox(ctx context.Context, c *sql.Conn, b box, q createRequest) error {
+func insertBox(ctx context.Context, c *sql.Conn, b box, q CreateRequest) error {
 	return c.QueryRowContext(ctx, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,
 		create_device,create_key,create_label,create_harnesses) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT DO NOTHING RETURNING id`, b.ID, b.Label, b.CreatedAt, b.Home, b.ConfigHome, b.DataHome, b.RuntimeDir, b.StateDir, b.Phase,

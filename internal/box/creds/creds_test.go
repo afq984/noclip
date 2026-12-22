@@ -497,3 +497,52 @@ func TestRefusals(t *testing.T) {
 		})
 	}
 }
+
+// Replace a login after opening the source and before writing any bytes.
+func TestFirstChangingSource(t *testing.T) {
+	host, box := homes(t)
+	path := filepath.Join(host, firstPath)
+	put(t, path, secret)
+	root, err := openRoot(box)
+	must(t, err)
+	defer unix.Close(root)
+	_, err = copyLogins(host, []string{firstPath}, func(name string, src *os.File) error {
+		must(t, os.Rename(path, path+".old"))
+		put(t, path, "new")
+		unread := guard(t, path)
+		err := create(root, name, src)
+		unread()
+		return err
+	})
+	must(t, err)
+	checkFile(t, filepath.Join(box, firstPath), secret)
+	checkFile(t, path, "new")
+}
+
+func TestFirstDelayedFailure(t *testing.T) {
+	for _, at := range []string{deepPath, filepath.Dir(deepPath), ".gemini"} {
+		t.Run(at, func(t *testing.T) {
+			host, box := homes(t)
+			put(t, filepath.Join(host, deepPath), secret)
+			syncLogin = func(fd int) error {
+				var st unix.Stat_t
+				must(t, unix.Fstat(fd, &st))
+				var target unix.Stat_t
+				must(t, unix.Stat(filepath.Join(box, at), &target))
+				if st.Ino == target.Ino && st.Dev == target.Dev {
+					return unix.ENOSPC
+				}
+				return unix.Fsync(fd)
+			}
+			defer func() { syncLogin = unix.Fsync }()
+			_, err := First(host, box, []Harness{"agy"})
+			if !errors.Is(err, unix.ENOSPC) {
+				t.Fatal(err)
+			}
+			checkFile(t, filepath.Join(box, deepPath), secret)
+			syncLogin = unix.Fsync
+			_, err = First(host, box, []Harness{"agy"})
+			refused(t, err)
+		})
+	}
+}

@@ -20,6 +20,7 @@ type Harness string
 // getuid is a variable so tests can simulate a box home owned by
 // someone else without needing a uid map that allows chown.
 var getuid = unix.Getuid
+var syncLogin = unix.Fsync
 
 // selectLogins returns the enabled login paths in table order. An
 // empty list selects nothing. An unknown or duplicate name is an error.
@@ -102,22 +103,24 @@ func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
 	})
 }
 
-func create(dir int, path string, src *os.File) error {
+func create(dir int, path string, src *os.File) (result error) {
 	for name := range strings.SplitSeq(filepath.Dir(path), "/") {
 		if err := unix.Mkdirat(dir, name, 0700); err != nil && err != unix.EEXIST {
 			return err
 		}
-		next, err := openPath(dir, name, unix.O_DIRECTORY)
+		next, err := unix.Openat2(dir, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_CLOEXEC | unix.O_DIRECTORY,
+			Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 		if err != nil {
 			return err
 		}
 		defer unix.Close(next)
+		defer func() { result = errors.Join(result, syncLogin(next)) }()
 		dir = next
 		var st unix.Stat_t
 		if err := unix.Fstat(dir, &st); err != nil {
 			return err
 		}
-		if st.Mode&07777 != 0700 {
+		if st.Mode&07777 != 0700 || st.Uid != uint32(getuid()) {
 			return errors.New("expected private directory (0700)")
 		}
 	}
@@ -130,7 +133,7 @@ func create(dir int, path string, src *os.File) error {
 	if err = dst.Chmod(0600); err == nil {
 		_, err = io.Copy(dst, src)
 	}
-	return errors.Join(err, dst.Close())
+	return errors.Join(err, syncLogin(fd), dst.Close())
 }
 
 func copyLogins(home string, selected []string, put func(string, *os.File) error) (missing []string, err error) {

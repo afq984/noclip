@@ -72,7 +72,7 @@ func settings(program string) launch.Settings {
 
 func (f *fixture) stopped(t *testing.T) box {
 	t.Helper()
-	b, _, err := f.create(t.Context(), createRequest{"device", rand.Text(), "label", settings("v1").Harnesses}, paths)
+	b, _, err := f.create(t.Context(), CreateRequest{"device", rand.Text(), "label", settings("v1").Harnesses}, paths)
 	check(t, err)
 	check(t, f.configure(t.Context(), b, settings("v1")))
 	return f.want(t, b.ID, "stopped", 1, 0, "")
@@ -89,7 +89,7 @@ func (f *fixture) live(t *testing.T, instance string) box {
 
 func TestRevisionSelection(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
-	b, _, err := f.create(ctx, createRequest{Device: "device", Key: rand.Text(), Label: "my box"}, paths)
+	b, _, err := f.create(ctx, CreateRequest{Device: "device", Key: rand.Text(), Label: "my box"}, paths)
 	check(t, err)
 	if !launch.ValidID(b.ID) || !strings.HasPrefix(b.ID, "b-") || b.CreatedAt <= 0 || b.Label != "my box" || b.roots != paths {
 		t.Fatalf("new box %+v", b)
@@ -161,7 +161,7 @@ func TestInvalidSettingsAndTransitions(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	bad := paths
 	bad.Home = "relative"
-	if _, _, err := f.create(ctx, createRequest{Device: "device", Key: rand.Text(), Label: "bad"}, bad); err == nil {
+	if _, _, err := f.create(ctx, CreateRequest{Device: "device", Key: rand.Text(), Label: "bad"}, bad); err == nil {
 		t.Fatal("relative root")
 	}
 	b := f.stopped(t)
@@ -429,7 +429,7 @@ func TestDeleteDuringLaunch(t *testing.T) {
 	}
 	check(t, f.ended(ctx, b, "stopped before handshake", false))
 	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, "")))
-	c, _, err := f.create(ctx, createRequest{Device: "device", Key: rand.Text(), Label: "incomplete"}, paths)
+	c, _, err := f.create(ctx, CreateRequest{Device: "device", Key: rand.Text(), Label: "incomplete"}, paths)
 	check(t, err)
 	check(t, f.deleting(ctx, c))
 	check(t, f.remove(ctx, f.want(t, c.ID, "deleting", 0, 0, "")))
