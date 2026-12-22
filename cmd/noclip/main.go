@@ -545,7 +545,7 @@ func run() error {
 		return e
 	}
 	registry := state.New(db)
-	host := &hubBoxes{db: db, off: off, tell: registry.Box} // before anything changes a box
+	host := &hubBoxes{db: db, off: off, tell: tellBox(db, registry)} // before anything changes a box
 	defer host.close()
 	if used && off == nil {
 		if _, e := host.on(); e != nil {
@@ -615,7 +615,7 @@ func run() error {
 		case "integrations.codex_modes":
 			modes := []agentcli.CodexMode{}
 			for _, agent := range registry.All() {
-				if agent.Kind != "codex" || agent.Stale {
+				if agent.Kind != "codex" || agent.Stale || agent.Box != nil {
 					continue
 				}
 				mode := agent.CodexMode

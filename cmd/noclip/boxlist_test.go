@@ -29,6 +29,61 @@ func recordCutOff(t *testing.T, db *store.Store) {
 	createCheck(t, err)
 }
 
+// recordAgent leaves box b-1 the record of an agent whose start had no answer.
+func recordAgent(t *testing.T, db *store.Store, phase string) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO box_settings VALUES('b-1',1,'program','["codex"]','[]','/s','[]')`,
+		`UPDATE boxes SET desired_revision=1,launch_revision=CASE WHEN '` + phase + `'='running' THEN 1 END,phase='` + phase + `' WHERE id='b-1'`,
+		// A stopped box's instance is over.
+		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,retired_at,retired_reason)
+			VALUES('b-1','i',1,1,1,iif('` + phase + `'='stopped',1,NULL),iif('` + phase + `'='stopped','gone',NULL))`,
+		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision)
+			VALUES('b-1','i',1,'j-1','agent','device','k','a-1','codex',1)`,
+		`INSERT INTO box_drivers(box,agent,job,harness,disposition) VALUES('b-1','a-1','j-1','codex',iif('` + phase + `'='stopped','ended','starting'))`,
+	} {
+		_, err := db.DB.Exec(q)
+		createCheck(t, err)
+	}
+}
+
+// listedAgents is each box agent the app is told of: its name, state and staleness.
+func listedAgents(agents []hub.Agent) string {
+	var out []string
+	for _, a := range agents {
+		if a.Box != nil {
+			out = append(out, fmt.Sprint(a.M, " ", a.Term, " ", a.Driver.State, " ", a.Stale))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// A box's agents are listed with it at the start, and read again when it changes.
+func TestBoxAgentsFollowTheBox(t *testing.T) {
+	db, err := store.OpenWithBoxes(t.TempDir() + "/state")
+	createCheck(t, err)
+	defer db.Close()
+	recordCutOff(t, db)
+	recordAgent(t, db, "running")
+	registry := state.New(db)
+	showBoxes(t.Context(), db, registry, nil)
+	if got := listedAgents(registry.All()); got != "box:b-1 a-1 starting true" { // the hub is still recovering it
+		t.Fatal(got)
+	}
+	_, err = db.DB.Exec("UPDATE box_drivers SET disposition='unknown'")
+	createCheck(t, err)
+	// The hub doesn't know since when, so it says nothing: no "working for 0 s".
+	if data, _ := json.Marshal(registry.All()); strings.Contains(string(data), `"since"`) || strings.Contains(string(data), `"asOf"`) {
+		t.Fatal(string(data))
+	}
+	changed := cutOff
+	changed.Phase, changed.Reason = "running", ""
+	tellBox(db, registry)(changed)
+	if got := listedAgents(registry.All()); got != "box:b-1 a-1 unconfirmed false" {
+		t.Fatal(got)
+	}
+}
+
 var cutOff = hub.Box{Box: "b-1", Label: "one", Harnesses: []string{"claude"}, Phase: "creating", Reason: "incomplete"}
 
 func listed(registry *state.Registry) string {
@@ -98,13 +153,14 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	for _, tc := range []struct {
 		name, off       string
 		tcp, used, held bool
-		reached         bool
+		reached, agent  bool
 	}{
 		{name: "ordinary hub"},
 		{name: "ordinary hub on TCP", tcp: true, off: "unix: socket"},
 		// Nothing is installed yet, and no box may be made.
 		{name: "ordinary hub whose boxes would reach a protected path", reached: true, off: "boxes can reach"},
 		{name: "a host that used boxes", used: true},
+		{name: "a box with an agent", used: true, agent: true},
 		{name: "another hub holds the lock", used: true, held: true, off: "serving one hub"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +172,9 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 				db, err := store.OpenWithBoxes(s.root + "/state")
 				createCheck(t, err)
 				recordCutOff(t, db)
+				if tc.agent {
+					recordAgent(t, db, "stopped")
+				}
 				createCheck(t, db.Close())
 				s.publish("earlier", s.settings())
 			}
@@ -145,7 +204,18 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 					s.locked(true)
 				}
 			}
-			if string(snapshot["boxes"]) != want {
+			if tc.agent {
+				var agents []hub.Agent
+				createCheck(t, json.Unmarshal(snapshot["agents"], &agents))
+				if got := listedAgents(agents); got != "box:b-1 a-1 failed false" {
+					t.Fatalf("agents: %q, boxes: %s", got, snapshot["boxes"])
+				}
+				// Only a terminal's Codex has a mode to report.
+				modes, err := admin.Call(t.Context(), s.env["XDG_RUNTIME_DIR"]+"/noclip/admin.sock", admin.Request{Method: "integrations.codex_modes"})
+				if err != nil || string(modes) != "[]" {
+					t.Fatal(string(modes), err)
+				}
+			} else if string(snapshot["boxes"]) != want {
 				t.Fatalf("boxes: %s", snapshot["boxes"])
 			}
 			s.stop()

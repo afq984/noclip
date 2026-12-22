@@ -7,6 +7,7 @@ import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
+  Box,
   BoxReceipt,
   BoxSendState,
   Agent,
@@ -64,6 +65,8 @@ const address = (q: { m: string; term: string }) => isBoxTarget(q.m) ? {} : { m:
 const boxMessages = new Set<ClientMessage["t"]>(["presence", "conv.open", "conv.more",
   "conv.before", "conv.fetch", "conv.close"]);
 const agentID = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** The hub can't see what a box's agents do now. */
+const unwatched = (box?: Box) => !!box && (!!box.router || box.phase === "stopping" || box.reason === "closed");
 const antigravity = {
   kind: "agy", harnessName: "Antigravity",
   capabilities: { hold: false, typedAnswers: false, holdShowsDialog: false },
@@ -238,7 +241,7 @@ export class MockHub {
       boxChanged: (box) => {
         this.agentDelta({ upsert: [], boxUpsert: [box] });
         for (const a of this.agents)
-          if (a.box?.box === box.box && a.driver && a.stale !== !!box.router) this.delta(a);
+          if (a.box?.box === box.box && a.driver && a.stale !== unwatched(box)) this.delta(a);
       },
       resumed: (a) => this.afterDelivery?.(a),
     }, clone(fixtures.agents.boxes ?? []));
@@ -702,7 +705,7 @@ export class MockHub {
     const page = this.pages.get(`${a.m}/${a.conv.key}`);
     if (page) page.liveness = { state: liveness };
     if (reason) a.status = "unknown";
-    a.stale = !!this.boxes.boxes.find((b) => b.box === a.box!.box)?.router;
+    a.stale = unwatched(this.boxes.boxes.find((b) => b.box === a.box!.box));
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
     "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {

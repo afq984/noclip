@@ -1016,7 +1016,9 @@ show as unknown, and output the hub hasn't read may be lost.
   again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
   process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
   and leaves the session running.
-- **agent.start.** The hub picks the agent's ID. The user chooses harness, folder, mode and model
+- **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
+  gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
+  order of a box's agents, new ones last. The user chooses harness, folder, mode and model
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists `modes` and `models`, the
   default first, and the app offers those, sends one as `mode` or `model` or leaves it out for the default, and never
   reads a choice off an earlier run. Resume keeps both. In the first trial only modes that don't ask are listed (council
@@ -1198,9 +1200,9 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
-| `since`, `asOf` | The hub's clock, when it committed the fact. |
+| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |
-| `stale` | True while the hub can't watch the box (recovering or out of reach); `asOf` is its last contact. |
+| `stale` | True while the hub can't watch the box (`router` set, stopping or closed); `asOf` is its last contact. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
 | Who sent a prompt | The saved request's device, never an echo. |
 

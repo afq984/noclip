@@ -119,6 +119,20 @@ func (h *hubBoxes) close() {
 	}
 }
 
+// tellBox puts a box, and then its agents as the records have them, in the
+// app's list.
+func tellBox(db *store.Store, registry *state.Registry) func(hub.Box) {
+	return func(b hub.Box) {
+		registry.Box(b)
+		agents, err := boxes.Agents(context.Background(), db, b.Box)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "noclip: box %s: its agents can't be listed: %v\n", b.Box, err)
+			return
+		}
+		registry.BoxAgents(b.Box, agents)
+	}
+}
+
 // showBoxes puts the recorded boxes in the app's list, and says why boxes are off.
 func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, off error) *api.Boxes {
 	all, err := boxes.Listed(ctx, db)
@@ -126,8 +140,9 @@ func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, o
 		fmt.Fprintln(os.Stderr, "noclip: boxes can't be listed:", err)
 		off = cmp.Or(off, errors.New("the hub can't read its box records; its log says why"))
 	}
+	tell := tellBox(db, registry)
 	for _, b := range all {
-		registry.Box(b)
+		tell(b)
 	}
 	if errors.Is(off, errBoxRecords) {
 		off = errBoxRecords // database text stays in the log

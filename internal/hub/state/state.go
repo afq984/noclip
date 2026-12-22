@@ -233,7 +233,49 @@ func (r *Registry) Box(b hub.Box) {
 		return
 	}
 	r.boxes[i] = b
-	r.publish(Delta{BoxUpsert: []hub.Box{b}})
+	d := Delta{BoxUpsert: []hub.Box{b}}
+	for k, a := range r.agents {
+		if a.M == "box:"+b.Box && a.Stale != unwatched(b) {
+			a.Stale = unwatched(b)
+			r.agents[k] = a
+			d.Upsert = append(d.Upsert, a)
+		}
+	}
+	r.publish(d)
+}
+
+// unwatched reports whether the hub can't see what the box's agents do now.
+func unwatched(b hub.Box) bool {
+	return b.Router != "" || b.Phase == "stopping" || b.Reason == "closed"
+}
+
+// BoxAgents records box's agents, all of them, as the app should now see them,
+// and publishes what changed. The box has to be told first.
+func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, known := slices.BinarySearchFunc(r.boxes, box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
+	if !known {
+		return
+	}
+	m, d, listed := "box:"+box, Delta{}, map[string]bool{}
+	for _, a := range agents {
+		a.Stale = unwatched(r.boxes[i])
+		listed[a.Term] = true
+		if old, ok := r.agents[key(m, a.Term)]; !ok || !reflect.DeepEqual(old, a) {
+			r.agents[key(m, a.Term)] = a
+			d.Upsert = append(d.Upsert, a)
+		}
+	}
+	for k, a := range r.agents {
+		if a.M == m && !listed[a.Term] {
+			delete(r.agents, k)
+			d.Remove = append(d.Remove, Removed{M: m, Term: a.Term})
+		}
+	}
+	if len(d.Upsert)+len(d.Remove) > 0 {
+		r.publish(d)
+	}
 }
 func (r *Registry) Observe(ctx context.Context, a hub.Agent) error {
 	r.mu.Lock()

@@ -48,6 +48,13 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	}
 }
 
+// namesBox reports whether a message names a box agent's address anywhere.
+func namesBox(req map[string]json.RawMessage) bool {
+	type address struct{ M string }
+	named := append(get[[]address](req, "items"), get[address](req, "by"), get[address](req, "peer"), address{get[string](req, "m")})
+	return slices.ContainsFunc(named, func(a address) bool { return strings.HasPrefix(a.M, "box:") })
+}
+
 var boxKey = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 func (x *connection) createBox(id string, req map[string]json.RawMessage) {

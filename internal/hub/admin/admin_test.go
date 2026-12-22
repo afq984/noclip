@@ -9,6 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/state"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -93,5 +94,25 @@ func TestAgentsCLIOverAdminSocket(t *testing.T) {
 		if _, err := admin.AgentsRequest(args); err == nil {
 			t.Fatal("accepted invalid command", args)
 		}
+	}
+}
+
+// A box's agent has no pane for `noclip agents manage` to claim.
+func TestManageNamingABox(t *testing.T) {
+	registry := state.New(hubtest.Store(t))
+	registry.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running"})
+	registry.BoxAgents("b-1", []hub.Agent{{M: "box:b-1", Term: "a-1"}})
+	socket := filepath.Join(t.TempDir(), "private", "admin.sock")
+	server, err := admin.Listen(socket, func(ctx context.Context, r admin.Request) (any, error) { return admin.Agents(ctx, registry, r) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	request, err := admin.AgentsRequest([]string{"agents", "manage", "a-1", "--by", "a-1", "--machine", "box:b-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Call(t.Context(), socket, request); err == nil || !strings.Contains(err.Error(), "not_supported") {
+		t.Fatal(err)
 	}
 }

@@ -206,3 +206,17 @@ func TestUnknownProtocolCloses(t *testing.T) {
 		t.Fatalf("got %s, %v", msg, err)
 	}
 }
+
+// A message without an id that names a box's agent gets no answer: no frame, and
+// no error to reply to.
+func TestBoxAddressWithoutAnID(t *testing.T) {
+	f := newAPI(t)
+	c, _ := connectWelcome(t, f)
+	for _, kind := range []string{"screen.view", "chat.seen"} {
+		send(t, c, map[string]any{"t": kind, "m": "box:b-1", "term": "a-1", "seq": 1})
+		send(t, c, map[string]any{"t": "ping", "id": kind})
+		if r := read(t, c); get[string](r, "t") != "pong" {
+			t.Fatal(kind, r)
+		}
+	}
+}

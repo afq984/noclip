@@ -444,6 +444,13 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		x.ids[id] = true
 	}
+	// A box's address never reaches a handler written for terminals.
+	if t != "presence" && !strings.HasPrefix(t, "conv.") && namesBox(req) {
+		if id != "" {
+			x.err(id, "not_supported")
+		}
+		return
+	}
 	m, term := get[string](req, "m"), get[string](req, "term")
 	if x.chatRequest(t, id, m, term, req) {
 		return

@@ -359,6 +359,7 @@ export interface Agent extends ChatAgent {
   title?: string;
   cwd?: string;
   status: Status;
+  /** A box agent's `since` and `asOf` are left out while the hub doesn't know them. */
   since: number;
   turnStartedAt?: number;
   settledAt?: number;

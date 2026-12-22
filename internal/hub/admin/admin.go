@@ -97,7 +97,7 @@ func Listen(path string, handler Handler) (*Server, error) {
 }
 func safeError(e error) string {
 	switch e.Error() {
-	case "not_found", "bad_request", "unknown command", "headless", "manager_required", "other_machine", "self", "unknown_manager", "cycle":
+	case "not_found", "not_supported", "bad_request", "unknown command", "headless", "manager_required", "other_machine", "self", "unknown_manager", "cycle":
 		return e.Error()
 	}
 	return "internal"
@@ -185,6 +185,9 @@ func Agents(ctx context.Context, registry *state.Registry, r Request) (any, erro
 	m := r.Params["machine"]
 	if m == "" {
 		m = "local"
+	}
+	if strings.HasPrefix(m, "box:") { // a box's agent has no pane to manage
+		return nil, errors.New("not_supported")
 	}
 	ref, err := registry.Resolve(m, r.Params["target"])
 	if err != nil {
