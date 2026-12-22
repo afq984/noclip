@@ -355,6 +355,7 @@ so nothing commits unseen in between.
 |---|---|---|
 | `agents` | `(epoch, v)`: `epoch` is random per hub process; `v` rises by 1 per change | Same epoch and `v` still in the journal (the last 1024 deltas): the deltas after `v`. Otherwise an `agents.snapshot`, in pages when long (§2.9). |
 | `sends` (own device) | `version` (`meta.send_version`, persistent) | The oldest 500 rows with `version > since`, in order, then `{"t":"sends.more","since":<last>}` if more remain. The client asks again with that value. `since` is the highest version the client has stored. |
+| `boxSends` (own device) | `version` of `box.send.state` | Every box message changed since, up to 500 (§2.9). |
 | `conv` | the transcript `cursor` (`te §3.3`) | `conv.open` with the cached cursor (§2.3) |
 | `screen` | `rev` per agent, in memory | `screen.view` |
 
@@ -920,7 +921,7 @@ hub without these messages answers them with `bad_request`.
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
 **After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,
-so `resume.sends.since` still works, and box and terminal rows page together. Boxes and agents are listed again, running
+so `resume.sends.since` and `resume.boxSends.since` still work. Boxes and agents are listed again, running
 boxes as recovering until the hub has caught up, and held prompts stay held. A creation that was under way is listed
 `incomplete`. What the hub keeps of a refusal waits for the saved-records design.
 
@@ -1065,11 +1066,13 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
 - A terminal send with `aim.turn` is `bad_request`, as today (`internal/hub/sendq/sendq.go:154–167`).
 
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
-device and `rid`, apart from the terminal queue. Its `send.state` has no `m` or `term`.
+device and `rid`, apart from the terminal queue. A box message's state is
+`box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
+`reason`) or `none`, with `receipt` and `promptId`.
 
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
-  posted. A terminal's is 8–64 bytes, so the two never meet, and `send.query`, `send.cancel` and `resume.sends` cover
-  both. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
+  posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
+  box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt.
   `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later run.
 - **A retry is the identical message.** The hub looks up the `rid` before the agent: the same message gets the saved
@@ -1083,10 +1086,9 @@ takes them from one counter in the transaction that saves the row, and rolls bac
 bound, a batch included. It checks the stored values when it opens the store, after an older hub has run too, and doesn't
 serve with one past the bound. A `since` outside the range is `bad_request`.
 
-**Refused for good, or not now.** A lasting refusal is saved and answered as `send.state` `done`: the message is
+**Refused for good, or not now.** A lasting refusal is saved and answered as `box.send.state` `done`: the message is
 finished, and a new try needs a new `rid`. A passing one saves nothing and is `err{code, retry: true}`: the app keeps a
-prompt in its outbox and posts it again, unchanged, when the agent's or box's record changes or after a reconnect. So a
-prompt written offline survives a hub restart under its `rid`.
+prompt in its outbox and posts it again, unchanged. So a prompt written offline survives a hub restart under its `rid`.
 
 | Saved refusal | `outcome` · `reason` |
 |---|---|
@@ -1104,6 +1106,18 @@ prompt written offline survives a hub restart under its `rid`.
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
 | Another write holds the slot an Interrupt needs | `busy` |
+
+**Waiting after "not now".** The app posts the message again when the agent's or box's record changes, after a new
+connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), and whichever it is, never within 5 seconds
+of the last try. A `send.query` answer of `none` waits the same way (today the app resends at once,
+`web/lit/model.ts:648`). An agent's waiting messages go oldest first, the next one once the one before has a state. An
+Interrupt is never posted again.
+
+**Keeping the text.** The app keeps a prompt until it reads `delivered`, or the user cancels or dismisses it. After
+`refused` or `expired` nothing was written, and it offers **Send again**: a new message, with a new `rid`, aimed at the
+run the agent has then, after Resume if the agent is stopped. Never by itself. A host restart ends every run, so a
+message written offline comes back `agent_gone` or `run_changed`. After `unknown` or `unconfirmed`, sending again warns
+that it could arrive twice (`boxRecoveryText`).
 
 Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
 prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all.
@@ -1126,18 +1140,20 @@ prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of
 can refine a `done` send under a higher `version`. `delivered` never ends a turn: an Interrupt's answer says only what
 the harness said to the request, and the turn ends with its own result, in the Agent. noclip resends none of these.
 After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
-(`recoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
+(`boxRecoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
-**One ordered stream.** Box and terminal sends share the version counter and one cursor.
+**Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
 
-- The hub reads both kinds of a device's sends after `since` in one snapshot, orders them by `version`, and sends at most
-  500, then `sends.more` with the last one sent. A send that changes takes a higher version and comes again; gaps are
-  normal.
-- A reply, a `send.state` with `re`, can overtake an earlier push that is still on its way. So the app moves its cursor
-  only on a `send.state` without `re`; a reply updates its own `rid` alone. Either replaces what the app has for that
-  `rid` only with a higher `version`.
-- The app saves the states it applied together with the cursor, and resumes from what it saved. An app that takes box
-  sends keeps the cursor under a key of its own, scoped to the hub and paired device, starting at 0.
+- `version` is a number from 1 to 9,007,199,254,740,991, and no two box messages of a device share one. A change takes a
+  higher version and is sent again; gaps are normal. `welcome.boxes.sendVersion` is the device's highest, 0 with none. A
+  hub that reports less than the app's cursor has lost records, and the app starts again from 0.
+- `resume.boxSends:{since}` asks for every box message changed since, in version order. A resume without it gets none.
+  There are no pages yet: past 500 the hub sends the 500 with the highest versions. The app asks `send.query` (50 `rid`s
+  at a time) for each message it still shows as unfinished, so only a late refinement of a finished one can be missed.
+- A reply, a `box.send.state` with `re`, can overtake an earlier push. So only a push, one without `re`, moves the
+  cursor; a reply updates its own `rid` alone. Either replaces what the app has for a `rid` only with a higher `version`.
+- The app saves the states it applied together with the cursor, under a key of its own, scoped to the hub and paired
+  device and starting at 0.
 - Boxes and agents share the one `(epoch, v)` journal. A new box's `boxUpsert` comes before any agent of it, and `v`
   rises by one from delta to delta: the app drops an older one and resumes when one is missing. `ok` can come before the
   delta that shows what it did.
@@ -1190,6 +1206,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | `label`, `folder`, `model` | 64, 256, 128 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
+| One `box.send.state` | 300 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
 
 The hub bounds every other string of a record too, so one record never fills a page.
@@ -1226,7 +1243,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
 **Not here, and how each is added:**
 - **Deletion** (after the trial; `not_supported` until then): `box.delete{box}` after the app asks, the `deleting` phase,
   `boxRemove` in the delta, and the paths of any folder the hub leaves in place. A send to a deleted box answers
-  `send.state` `forgotten`, with no outcome, whatever the app had saved, and its `rid` is never used again.
+  `box.send.state` `forgotten`, with no outcome, whatever the app had saved, and its `rid` is never used again.
 - **Discarding output** (after the trial): each of `loss.stdout` and `loss.stderr` is the span of bytes given up, from
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets

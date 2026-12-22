@@ -8,7 +8,7 @@ import { boxMachine } from "./box-address.ts";
 import { boxLimits, encodedBytes, shownQuestions, snapshotPages } from "./box-budget.ts";
 import { boxScenarios } from "./mock-box-hub.ts";
 import { boxStatus, driverNote, type BoxStatus } from "./box-status.ts";
-import { recoveryText } from "./recovery.ts";
+import { boxRecoveryText, boxRetryMs } from "./recovery.ts";
 import type { Fixtures } from "./mockhub.ts";
 import type { Agent, Box, BoxSend, ClientMessage, HubMessage, Send } from "./protocol.ts";
 
@@ -48,8 +48,8 @@ async function setup(scenario?: keyof typeof boxScenarios | "old-hub") {
   const result = async (q: Without<ClientMessage>) => {
     const r = await request(q);
     if (r.t === "err") return r.code;
-    if (r.t !== "send.state") return r.t;
-    const last = messages.findLast((m) => m.t === "send.state" && m.rid === r.rid) as typeof r;
+    if (r.t !== "send.state" && r.t !== "box.send.state") return r.t;
+    const last = messages.findLast((m) => m.t === r.t && m.rid === r.rid) as typeof r;
     return last.state === "done" ? last.reason ?? last.outcome : last.state;
   };
   const agent = (term: string) => hub.inspect().agents.find((a) => a.term === term)!;
@@ -505,11 +505,11 @@ test("a restarted hub keeps what it saved and nothing of the old epoch", async (
   transport.setOnline(true);
   transport.send({ t: "auth", proto: 2, device: "dev_phone", sig: "mock", shell: "test" });
   transport.send({ t: "resume", id: "again", agents: { epoch: snapshot.epoch, v: snapshot.v },
-    sends: { since: version - 1 } });
+    boxSends: { since: version - 1 } });
   await flush();
   const next = messages.find((m) => m.t === "agents.snapshot") as Snapshot;
   assert.ok(next && next.epoch !== snapshot.epoch);
-  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [[rid("prompt-02"), "queued"]]);
+  assert.deepEqual(messages.flatMap((m) => m.t === "box.send.state" ? [[m.rid, m.state]] : []), [[rid("prompt-02"), "queued"]]);
   assert.equal(box("b-scenario").router, "recovering");
   assert.equal(await result(prompt(agent(id), "prompt-03")), "box_unavailable");
   hub.boxes.recover();
@@ -539,7 +539,7 @@ test("a reply lost after the hub committed is answered again, not done again", a
   assert.equal(hub.inspect().agents.filter((a) => a.box?.box === "b-scenario").length, 1);
   messages.length = 0;
   const again = await lose(prompt(agent(started.agent), "prompt-01"));
-  assert.ok(again.t === "send.state" && again.state === "done");
+  assert.ok(again.t === "box.send.state" && again.state === "done");
   assert.equal(hub.inspect().sends.length, 1);
   // Paired again, the same key is another device's: the app must not send it.
   const paired = hub.transport("dev_new");
@@ -561,35 +561,44 @@ test("a shell of the old protocol is closed with 4426 before anything else", asy
   assert.deepEqual([old.closed, old.online, seen.includes("welcome")], [4426, false, false]);
 });
 
-test("box and terminal sends page together in version order", async () => {
-  const { transport, messages } = await setup("running");
+test("box messages have their own stream and cursor, and leave terminal sends as they were", async () => {
+  const { transport, messages, request } = await setup("running");
   const base = { clientAt: 0, heldMs: 1, kind: "keys", aim: { stable: "" }, payload: { keys: ["Enter"], count: 1 } };
-  for (let i = 0; i < 260; i++) {
-    transport.send({ ...base, t: "send", id: "t", rid: `terminal-${i}`, m: "local", term: "claude" } as ClientMessage);
+  transport.send({ ...base, t: "send", id: "t", rid: "terminal-1", m: "local", term: "claude" } as ClientMessage);
+  for (let i = 0; i < 520; i++)
     transport.send({ t: "box.send", id: "b", rid: rid(`boxed-${i}`), box: "b-scenario", agent: "a-none", clientAt: 0,
       heldMs: 0, kind: "text", aim: { run: "j-none" }, payload: { text: "go" } });
-  }
   await flush();
-  const page = async (since: number) => {
+  const resume = async (cursors: { sends?: { since: number }; boxSends?: { since: number } }) => {
     messages.length = 0;
-    transport.send({ t: "resume", id: `p${since}`, sends: { since } });
+    transport.send({ t: "resume", id: "again", ...cursors });
     await flush();
-    return { rows: messages.flatMap((m) => m.t === "send.state" ? [m] : []),
-      more: messages.find((m) => m.t === "sends.more") };
+    return { terminal: messages.flatMap((m) => m.t === "send.state" ? [m] : []),
+      box: messages.flatMap((m) => m.t === "box.send.state" ? [m] : []), more: messages.some((m) => m.t === "sends.more") };
   };
-  const first = await page(0);
-  assert.ok(first.rows.length === 500 && first.more?.t === "sends.more");
-  const rest = await page(first.more.since);
-  assert.deepEqual([rest.rows.length, rest.more], [20, undefined]);
-  const all = [...first.rows, ...rest.rows];
-  assert.ok(all.every((r, i) => !i || r.version > all[i - 1]!.version));
-  assert.ok(all.some((r) => r.m === "local") && all.some((r) => r.m === undefined));
+  const terminalOnly = await resume({ sends: { since: 0 } });
+  assert.deepEqual([terminalOnly.terminal.map((m) => m.rid), terminalOnly.box, terminalOnly.more], [["terminal-1"], [], false]);
+  // Past the limit the latest changes arrive, in order, and the rest by query.
+  const all = await resume({ boxSends: { since: 0 } });
+  assert.equal(all.box.length, 500);
+  assert.ok(all.box.every((r, i) => !i || r.version > all.box[i - 1]!.version));
+  assert.equal(all.box.at(-1)!.rid, rid("boxed-519"));
+  assert.ok(!all.box.some((r) => r.rid === rid("boxed-0")));
+  const skipped = await request({ t: "send.query", rids: [rid("boxed-0")] });
+  assert.ok(skipped.t === "box.send.state" && skipped.state === "done");
+});
+
+test("a message that was never written keeps its text, and waiting grows between tries", async () => {
+  const state = { t: "box.send.state", rid: rid("late"), kind: "text", version: 1, at: 0, state: "done",
+    outcome: "refused", reason: "agent_gone" } as const;
+  assert.match(boxRecoveryText(state), /ended.*text is kept/);
+  assert.deepEqual([1, 2, 3, 4, 5, 9].map(boxRetryMs), [5000, 10000, 20000, 40000, 60000, 60000]);
 });
 
 test("discarding output and deleting a box are refused, and stopping the box ends the agent", async () => {
   const { result, agent } = await setup("agent-loss");
   const box = agent("a-scenario").box!;
-  assert.match(driverNote(agent("a-scenario").driver!), /Stopping its box/);
+  assert.match(driverNote(agent("a-scenario").driver!), /stop its box/);
   assert.equal(await result({ t: "agent.discard", box, loss: "l-scenario" }), "not_supported");
   assert.equal(await result({ t: "box.delete", box: box.box }), "not_supported");
   assert.equal(await result({ t: "box.stop", box: box.box }), "ok");
@@ -674,8 +683,8 @@ test("a box address never reaches a terminal", async () => {
   assert.equal(messages.some((m) => m.t === "screen.frame"), false);
   hub.boxes.scene("a-scenario", { driver: { state: "live", run: a.driver!.run }, status: "idle" });
   const state = await request(prompt(agent("a-scenario"), "prompt-01"));
-  assert.ok(state.t === "send.state");
-  assert.equal(messages.some((m) => m.t === "send.state" && ("m" in m || "term" in m)), false);
+  assert.ok(state.t === "box.send.state");
+  assert.equal(messages.some((m) => m.t === "send.state"), false);
   // A status change gives it no dialog to answer.
   hub.setStatus(a.m, a.term, "blocked");
   assert.equal(agent("a-scenario").ask, undefined);
@@ -720,7 +729,7 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
   assert.equal(hub.inspect().sends.length, 0);
   // The same message, later, under the same rid. Nothing reports it as merely accepted.
   const state = await request(prompt(a, "offline"));
-  assert.ok(state.t === "send.state" && state.state === "sending", state.t);
+  assert.ok(state.t === "box.send.state" && state.state === "sending", state.t);
   assert.equal(await result(prompt(a, "offline")), "delivered");
   const old = { ...prompt(a, "stale-run"), aim: { run: "j-earlier" } } as Without<BoxSend>;
   assert.equal(await result(old), "run_changed");
@@ -732,8 +741,9 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
     hub.boxes.failNext(fate);
     assert.equal(await result(prompt(agent("a-scenario"), fate)), outcome);
   }
-  const unsure = hub.inspect().sends.find((s) => s.request.rid === rid("write_unknown"))!.state;
-  assert.match(recoveryText(unsure), /twice/);
+  const unsure = await request({ t: "send.query", rids: [rid("write_unknown")] });
+  assert.ok(unsure.t === "box.send.state");
+  assert.match(boxRecoveryText(unsure), /twice/);
   assert.ok(encodedBytes(unsure) <= 300);
 });
 
@@ -757,23 +767,23 @@ test("a reply can overtake an earlier push, which a reconnect still brings", asy
   const { hub, transport, messages, connect, result, agent } = await setup("agent-question");
   const a = agent("a-scenario");
   assert.equal(await result(prompt(a, "first")), "queued");
-  hub.holdPageReplies("send.state", true);
+  hub.holdPageReplies("box.send.state", true);
   assert.equal(await result({ t: "send.cancel", rid: rid("first") }), "cancelled");
   assert.equal(await result(prompt(a, "second")), "queued");
   messages.length = 0;
   hub.boxes.scene(a.term, { driver: { state: "stopped", run: a.driver!.run } });
   await flush();
-  assert.equal(messages.some((m) => m.t === "send.state"), false);
+  assert.equal(messages.some((m) => m.t === "box.send.state"), false);
   // A cursor taken from the last reply would skip what the push carried.
   const last = Math.max(...hub.inspect().sends.filter((s) => s.request.rid === rid("first")).map((s) => s.state.version));
   transport.setOnline(false);
-  hub.holdPageReplies("send.state", false);
+  hub.holdPageReplies("box.send.state", false);
   transport.setOnline(true);
   await connect();
   messages.length = 0;
-  transport.send({ t: "resume", id: "after", sends: { since: last } });
+  transport.send({ t: "resume", id: "after", boxSends: { since: last } });
   await flush();
-  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [[rid("second"), "done"]]);
+  assert.deepEqual(messages.flatMap((m) => m.t === "box.send.state" ? [[m.rid, m.state]] : []), [[rid("second"), "done"]]);
 });
 
 test("a hub without boxes says nothing about them and refuses their messages", async () => {

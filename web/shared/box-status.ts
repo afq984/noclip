@@ -70,6 +70,6 @@ const drivers: Record<NonNullable<Driver["reason"]>, string> = {
 export const answerNote = "This can’t be answered here yet. Interrupt, then write your answer.";
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
-  if (driver.loss) return "Some of this agent’s output can’t be read. Stopping its box ends it.";
+  if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
   return driver.reason ? drivers[driver.reason] : "";
 }

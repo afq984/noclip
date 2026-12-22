@@ -48,8 +48,8 @@ Messages and states: [api.md §2.9](api.md#29-boxes). Show a box's status and it
 A box agent's `m` is `box:<box ID>`. What the app keeps about boxes has its own storage, apart from the terminal keys
 an earlier shell reads (`pending`, `agents`, `page:`), so a rolled-back shell never queries or reposts a box send:
 
-- unfinished box sends, each saved whole before it is posted, the send cursor, saved creation and start keys, and
-  cached box agents and pages;
+- box prompts until delivered, cancelled or dismissed, each saved whole before it is posted, the box message cursor,
+  saved creation and start keys, and cached box agents and pages;
 - each scoped to the hub's ID and the paired device. After pairing again, never resend a creation or start saved for
   another device: it would make a second box or agent.
 - Without `welcome.boxes`, keep them and send nothing.
@@ -75,7 +75,7 @@ The app can't be proven against these on the mock. Each names the hub part whose
 | Pages of machines and boxes, deltas held behind a snapshot's pages, a delta split in several | hub API publisher |
 | Hard limits on records other than questions, and the outbound queue's size | hub API publisher |
 | `since` moving with each change of status | box observations |
-| The bound on send versions, and a store already past it | store |
+| The bound on send versions, a store already past it, and a hub reporting less than the app's cursor | store |
 
 
 Use `data-testid` below exactly. IDs are repeatable where rows are repeated.

@@ -8,7 +8,7 @@ export const boxLimits = {
   question: 1024,
   questions: 3072,
   /** One agents.snapshot, agents.page or agents.delta. */
-  page: 64 * 1024,
+  page: 64 * 1024, sends: 500,
 };
 /** A value's size as the hub's encoder writes it: Go spends six bytes on <, >, & and two line separators. */
 export const encodedBytes = (v: unknown) =>

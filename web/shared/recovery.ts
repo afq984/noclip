@@ -1,5 +1,4 @@
-import { isBoxRid } from "./box-address.ts";
-import type { Reason, SendState } from "./protocol.ts";
+import type { BoxSendState, Reason, SendState } from "./protocol.ts";
 
 export function canSendAgain(s: SendState | undefined): boolean {
   return (
@@ -17,14 +16,6 @@ export function checkingDelivery(s: SendState | undefined): boolean {
 }
 export function recoveryText(s: SendState): string {
   if (s.state !== "done") return "Sending…";
-  // A box has no screen to check, and noclip can't look for the prompt later.
-  if (isBoxRid(s.rid)) {
-    if (s.outcome === "unknown")
-      return "Can’t tell whether it reached the agent. Sending it again could deliver it twice.";
-    if (s.outcome === "unconfirmed")
-      return "Sent, but the agent never confirmed it. Sending it again could deliver it twice.";
-    if (s.outcome === "failed") return "Sent, and the agent refused it.";
-  }
   if (s.outcome === "unknown") {
     if (s.kind && s.kind !== "text")
       return "No proof the input went. Check the screen before acting again.";
@@ -122,6 +113,27 @@ export function recoveryText(s: SendState): string {
       ? "Not sent: the message expired."
       : "Not sent: delivery could not be completed. Check the screen.";
 }
+
+/**
+ * What the app says about a box message that wasn't delivered. A box has no
+ * screen to check, and noclip can't look for the prompt later.
+ */
+export function boxRecoveryText(s: BoxSendState): string {
+  if (s.state !== "done") return "Sending…";
+  if (s.outcome === "delivered") return "";
+  if (s.outcome === "unknown")
+    return "Can’t tell whether it reached the agent. Sending it again could deliver it twice.";
+  if (s.outcome === "unconfirmed")
+    return "Sent, but the agent never confirmed it. Sending it again could deliver it twice.";
+  if (s.outcome === "failed")
+    return "Sent, and the agent refused it. Your text is kept.";
+  const why = recoveryText({ ...s, t: "send.state" });
+  return s.outcome === "cancelled" ? why : `${why} Your text is kept.`;
+}
+
+/** Milliseconds before a message answered "not now" is posted again if nothing changes first. */
+export const boxRetryMs = (tries: number) =>
+  Math.min(60_000, 5_000 * 2 ** (tries - 1));
 
 /** Input has no retained composer text. Keep the reason, without message-retention copy. */
 export function inputRecoveryText(state: SendState): string {

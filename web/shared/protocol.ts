@@ -569,6 +569,25 @@ export interface SendDetail {
 /** What a box's harness said about a send, apart from its outcome (api.md §2.9). */
 export type BoxReceipt =
   | "acknowledged" | "started" | "still_queued" | "refused" | "cancelled" | "discarded" | "conflict";
+/**
+ * A box message's state: its own stream and cursor, apart from send.state.
+ * `version` is from 1 to Number.MAX_SAFE_INTEGER, no two of a device's messages
+ * share one, and it is 0 with `none`.
+ */
+export type BoxSendState = {
+  t: "box.send.state";
+  re?: string;
+  rid: string;
+  kind?: "text" | "interrupt";
+  version: number;
+  at: number;
+  promptId?: EventID;
+  receipt?: BoxReceipt[];
+} & (
+  | { state: "queued" | "sending"; queuePos?: number }
+  | { state: "done"; outcome: Outcome; reason?: Reason }
+  | { state: "none" }
+);
 export type SendState = {
   t: "send.state";
   re?: string;
@@ -582,15 +601,13 @@ export type SendState = {
   detail?: SendDetail;
   promptId?: EventID;
   verification?: Verification;
-  /** Box sends only. */
-  receipt?: BoxReceipt[];
 } & (
   | { state: "accepted" | "queued" | "sending"; queuePos?: number }
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
-/** After the first trial: what a send to a deleted box answers. It joins SendState when deletion is built. */
-export type ForgottenSend = { t: "send.state"; re?: string; rid: string; version: number; at: number; state: "forgotten" };
+/** After the first trial: what a message to a deleted box answers. It joins BoxSendState when deletion is built. */
+export type ForgottenSend = { t: "box.send.state"; re?: string; rid: string; version: number; at: number; state: "forgotten" };
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
@@ -718,6 +735,8 @@ export type ClientMessage =
       id: string;
       agents?: { epoch: string; v: number };
       sends?: { since: number };
+      /** The highest box.send.state version the app has stored from a push. */
+      boxSends?: { since: number };
       chat?: { since: number };
       presence?: Presence;
     }
@@ -822,7 +841,11 @@ export type HubMessage =
         delays: { needsYouS: number };
       };
       /** Absent when this hub can't run boxes: offer nothing about them. */
-      boxes?: { harnesses: BoxHarness[] };
+      boxes?: {
+        harnesses: BoxHarness[];
+        /** The highest version of this device's box messages; 0 with none. */
+        sendVersion: number;
+      };
     }
   | { t: "pong"; re?: string; now: number }
   | {
@@ -873,6 +896,7 @@ export type HubMessage =
     }
   | { t: "sends.more"; since: number }
   | SendState
+  | BoxSendState
   | ({ t: "conv.page"; re?: string } & Page)
   | {
       t: "conv.events";

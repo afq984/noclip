@@ -7,6 +7,8 @@ import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
+  BoxReceipt,
+  BoxSendState,
   Agent,
   ApprovalDefault,
   Ask,
@@ -46,6 +48,7 @@ type Listener = (message: HubMessage) => void;
 type RecordSend = {
   /** The request a box send's first state answers. */
   reply?: string;
+  receipt?: BoxReceipt[];
   device: string;
   connection: MockTransport;
   request: Send;
@@ -666,7 +669,7 @@ export class MockHub {
   }
   private emit(c: MockTransport, m: HubMessage) {
     const message = clone(m);
-    const held = m.t === "conv.page" || m.t === "chat.page" || m.t === "chat.msg" || m.t === "send.state" && !m.re
+    const held = m.t === "conv.page" || m.t === "chat.page" || m.t === "chat.msg" || m.t === "box.send.state" && !m.re
       ? this.heldPages[m.t]
       : undefined;
     if (held) held.push(() => c.emit(message));
@@ -926,7 +929,9 @@ export class MockHub {
         settings: {
           delays: { needsYouS: 20 },
         },
-        ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses } } : {}),
+        ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
+          ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
+            .map((r) => r.state.version)) } } : {}),
       });
       return;
     }
@@ -1058,15 +1063,16 @@ export class MockHub {
         if (this.chatVersion || q.chat) this.emit(c, { t: "chat.ready", since: version });
         for (const chat of this.chats.values()) if (chat.version > version)
           this.emit(c, { t: "chat.msg", version: chat.version, msg: chat.message });
-        const rows = [...this.sends.values()]
-          .filter(
-            (r) =>
-              r.device === c.device && r.state.version > (q.sends?.since ?? 0),
-          )
+        const after = (box: boolean, since: number) => [...this.sends.values()]
+          .filter((r) => r.device === c.device && isBoxTarget(r.request.m) === box && r.state.version > since)
           .sort((a, b) => a.state.version - b.state.version);
+        const rows = after(false, q.sends?.since ?? 0);
         for (const r of rows.slice(0, 500)) this.emit(c, r.state);
         if (rows.length > 500)
           this.emit(c, { t: "sends.more", since: rows[499]!.state.version });
+        // Box messages aren't paged: past the limit, the latest changes win.
+        if (q.boxSends)
+          for (const r of after(true, q.boxSends.since).slice(-boxLimits.sends)) this.emit(c, this.wire(r));
         break;
       }
       case "file.open": {
@@ -1349,9 +1355,9 @@ export class MockHub {
           this.emit(
             c,
             r
-              ? { ...r.state, re }
+              ? this.wire(r, re)
               : {
-                  t: "send.state",
+                  t: isBoxRid(rid) ? "box.send.state" : "send.state",
                   re,
                   rid,
                   state: "none",
@@ -1368,7 +1374,7 @@ export class MockHub {
           break;
         }
         if (isBoxTarget(r.request.m) && r.state.state === "done" && r.state.outcome === "cancelled") {
-          this.emit(c, { ...r.state, re });
+          this.emit(c, this.wire(r, re));
           break;
         }
         if (r.state.state !== "queued" && r.state.state !== "accepted") {
@@ -1441,10 +1447,14 @@ export class MockHub {
     if (this.holdAskOutcomes && r.request.kind === "ask" && r.state.state === "done") return;
     for (const c of this.clients)
       if (c.device === r.device && (c.resumed || (re && c === r.connection)))
-        this.emit(c, {
-          ...r.state,
-          ...(re && c === r.connection ? { re } : {}),
-        });
+        this.emit(c, this.wire(r, c === r.connection ? re : undefined));
+  }
+  /** What the client is told: a box message has a message and a stream of its own. */
+  private wire(r: RecordSend, re?: string): SendState | BoxSendState {
+    const state = isBoxTarget(r.request.m)
+      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}) } as BoxSendState
+      : r.state;
+    return { ...state, ...(re ? { re } : {}) };
   }
   private transition(r: RecordSend, state: SendState, re = r.reply) {
     delete r.reply;
@@ -1467,7 +1477,6 @@ export class MockHub {
         ...address(r.request),
         kind: r.request.kind,
         ...(r.state.promptId ? { promptId: r.state.promptId } : {}),
-        ...(r.state.receipt ? { receipt: r.state.receipt } : {}),
         version: 0,
         at: this.clock,
         state: "done",
@@ -1516,7 +1525,7 @@ export class MockHub {
           code: "rid_conflict",
           msg: "Request id reused with different input",
         });
-      else this.emit(c, { ...old.state, re: q.id });
+      else this.emit(c, this.wire(old, q.id));
       return;
     }
     const invalid =
@@ -1646,12 +1655,12 @@ export class MockHub {
     this.transition(r, { ...r.state, state: "sending" });
     const fate = this.boxes.fate();
     if (fate) {
-      if (fate === "harness_refused") r.state = { ...r.state, receipt: ["refused"] };
+      if (fate === "harness_refused") r.receipt = ["refused"];
       if (fate === "not_written") this.finish(r, "refused", "not_written");
       else this.finish(r, fate === "write_unknown" ? "unknown" : fate === "unacknowledged" ? "unconfirmed" : "failed");
       return;
     }
-    r.state = { ...r.state, receipt: ["acknowledged"] };
+    r.receipt = ["acknowledged"];
     if (q.kind === "text") {
       r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
       this.finish(r, "delivered");
@@ -2034,8 +2043,8 @@ export function scrollConversation(page: Page, growing = false): Page {
 }
 
 type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
-/** `send.state` holds pushes alone, so a reply can overtake them as it can on the hub. */
-type HeldChatReply = "conv.page" | "chat.page" | "chat.msg" | "send.state";
+/** `box.send.state` holds pushes alone, so a reply can overtake them as it can on the hub. */
+type HeldChatReply = "conv.page" | "chat.page" | "chat.msg" | "box.send.state";
 
 export interface MockControl {
   failNextBox(failure: BoxFailure): void;
