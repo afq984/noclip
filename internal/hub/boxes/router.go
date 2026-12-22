@@ -20,7 +20,10 @@ import (
 
 // Manager owns one runtime root. Only the hub can select a box.
 type Manager struct {
-	lifecycle sync.Mutex
+	lifecycle sync.Map
+	actions   sync.WaitGroup
+	grace     context.Context
+	abandon   context.CancelFunc
 	mu        sync.Mutex
 	once      sync.Once
 	ctx       context.Context
@@ -90,7 +93,9 @@ func LockRuntime(root string) (*Manager, error) {
 		return nil, fmt.Errorf("lock %s/noclip/hub.lock: %w", root, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{ctx: ctx, cancel: cancel, runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), output: make(chan struct{}, maxVisits)}, nil
+	grace, abandon := context.WithCancel(context.Background())
+	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel,
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), output: make(chan struct{}, maxVisits)}, nil
 }
 
 // Attach borrows the hub's store until Close returns.
@@ -118,22 +123,81 @@ type Creation struct {
 	Incomplete, Pending bool // abandoned preparation, or committed settings awaiting publication
 }
 
-// Create serialises with shutdown and other lifecycle calls. A retry that
-// still sees creating after taking this lock has no preparer left to join.
-func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creation, error) {
-	m.lifecycle.Lock()
-	defer m.lifecycle.Unlock()
+// The original device and key identify one box even before it has an ID.
+// Stop cancels an in-flight start and waits for its last callback.
+func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelFunc) (records, func(), error) {
 	m.mu.Lock()
 	r := records{m.store}
-	m.mu.Unlock()
-	var out Creation
 	if r.db == nil || m.ctx.Err() != nil || s.RuntimeDir != m.runtime {
-		return out, errStale
+		m.mu.Unlock()
+		return r, nil, errStale
 	}
-	var locked, current unix.Stat_t
-	if unix.Fstat(m.dir, &locked) != nil || unix.Lstat(m.runtime+"/noclip", &current) != nil || locked.Dev != current.Dev || locked.Ino != current.Ino {
-		return out, errors.New("box runtime directory changed")
+	m.actions.Add(1)
+	m.mu.Unlock()
+	var held bool
+	defer func() {
+		if !held {
+			m.actions.Done()
+		}
+	}()
+	if id != "" {
+		if err := r.db.DB.QueryRowContext(ctx, `SELECT create_device,create_key FROM boxes WHERE id=?`, id).Scan(&q.Device, &q.Key); err != nil {
+			return r, nil, err
+		}
 	}
+	type action struct {
+		done   chan struct{}
+		cancel context.CancelFunc
+	}
+	key := [2]string{q.Device, q.Key}
+	mine := action{make(chan struct{}), start}
+	for {
+		if m.ctx.Err() != nil {
+			return r, nil, errStale
+		}
+		if err := ctx.Err(); err != nil {
+			return r, nil, err
+		}
+		prev, busy := m.lifecycle.LoadOrStore(key, mine)
+		if !busy {
+			held = true
+			release := func() {
+				m.lifecycle.Delete(key)
+				close(mine.done)
+				m.actions.Done()
+			}
+			var locked, current unix.Stat_t
+			if unix.Fstat(m.dir, &locked) != nil || unix.Lstat(m.runtime+"/noclip", &current) != nil || locked.Dev != current.Dev || locked.Ino != current.Ino {
+				release()
+				return r, nil, errors.New("box runtime directory changed")
+			}
+			return r, release, nil
+		}
+		old := prev.(action)
+		if id != "" && start == nil && old.cancel != nil {
+			old.cancel()
+		}
+		select {
+		case <-old.done:
+		case <-ctx.Done():
+			return r, nil, ctx.Err()
+		case <-m.ctx.Done():
+			return r, nil, errStale
+		}
+	}
+}
+
+// A retry seeing creating after taking the lock has no preparer left.
+func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creation, error) {
+	var out Creation
+	r, done, err := m.acquire(ctx, s, q, "", nil)
+	if err != nil {
+		return out, err
+	}
+	defer done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(m.ctx, cancel)()
 	want := s.Settings
 	paths := roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, want.State}
 	b, first, err := r.create(ctx, q, paths)
@@ -156,11 +220,15 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	}
 	if first {
 		// Once committed, only this caller can finish, even if the client left.
-		ctx = context.WithoutCancel(ctx)
-		if out.Missing, err = s.Prepare(b.ID, want.Harnesses); err == nil {
-			err = r.configure(ctx, b, want)
-		}
+		ctx = m.grace
+		out.Missing, err = s.Prepare(b.ID, want.Harnesses)
 		if err != nil {
+			return out, err
+		}
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if err := r.configure(ctx, b, want); err != nil {
 			return out, err
 		}
 		out.Phase, out.Incomplete, out.Pending = "stopped", false, true
@@ -169,7 +237,7 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	if err != nil {
 		return out, err
 	}
-	if b.roots != paths || !reflect.DeepEqual(want, saved) {
+	if b.roots != paths || first && !reflect.DeepEqual(want, saved) {
 		return out, errors.New("box installation settings changed")
 	}
 	err = s.Publish(b.ID, saved, first)
@@ -264,8 +332,7 @@ func (m *Manager) Close() {
 			return
 		}
 		m.cancel()
-		m.lifecycle.Lock()
-		defer m.lifecycle.Unlock()
+		defer m.abandon()
 		m.mu.Lock()
 		all := m.routers
 		m.routers = nil
@@ -273,11 +340,22 @@ func (m *Manager) Close() {
 		for _, r := range all {
 			r.stop()
 		}
-		for _, r := range all {
-			r.join()
+		// A filesystem call may never return. Keep the runtime locked
+		// until it does, but bound the grace period for finishing creation.
+		done := make(chan struct{})
+		go func() {
+			for _, r := range all {
+				r.join()
+			}
+			m.actions.Wait()
+			unix.Close(m.dir)
+			unix.Close(m.lock)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
 		}
-		unix.Close(m.dir)
-		unix.Close(m.lock)
 	})
 }
 

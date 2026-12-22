@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -435,9 +436,10 @@ func TestCreationShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := m.Create(t.Context(), q, s); done <- err }()
 	receive(t, entered)
-	if m.lifecycle.TryLock() {
-		m.lifecycle.Unlock()
-		t.Fatal("unserialized preparation")
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := m.Create(short, q, s); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("same key did not wait for preparation", err)
 	}
 	closed := make(chan struct{})
 	go func() { m.Close(); close(closed) }()
@@ -459,4 +461,109 @@ func TestCreationShutdown(t *testing.T) {
 	if err != nil || b.Phase != "stopped" || b.Pending {
 		t.Fatal(b, err)
 	}
+}
+
+func TestCreationBlocked(t *testing.T) {
+	m, f := manager(t)
+	root := m.runtime
+	entered, release := make(chan string, 1), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	s := Setup{Home: root, ConfigHome: root, DataHome: root, RuntimeDir: root,
+		Settings: launch.Settings{Program: "test", State: f.dir, Protect: []string{root + "/hub"}, Picks: []string{}},
+		Publish:  func(string, launch.Settings, bool) error { return nil }}
+	q := creation()
+	blocked := s
+	blocked.Prepare = func(id string, _ []string) ([]string, error) { entered <- id; <-release; return nil, nil }
+	done := attempt(func() error { _, err := m.Create(t.Context(), q, blocked); return err })
+	id := receive(t, entered)
+
+	// A different device or key is independent, including the lock by
+	// ID that a stop will need. The original box still has one owner.
+	s.Prepare = func(string, []string) ([]string, error) { return nil, nil }
+	for _, other := range []CreateRequest{
+		{Device: q.Device, Key: "new"}, {Device: "new", Key: q.Key},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		b, err := m.Create(ctx, other, s)
+		check(t, err)
+		if b.ID == id || b.Phase != "stopped" {
+			t.Fatal(b)
+		}
+		_, unlock, err := m.acquire(ctx, s, CreateRequest{}, b.ID, nil)
+		check(t, err)
+		unlock()
+	}
+	short, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	if _, unlock, err := m.acquire(short, s, CreateRequest{}, id, nil); !errors.Is(err, context.DeadlineExceeded) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatal("ID bypassed same key", err)
+	}
+	wait := attempt(func() error { _, err := m.Create(t.Context(), q, s); return err })
+	closed := attempt(func() error { m.Close(); return nil })
+	refused(t, "retry during shutdown", receive(t, wait))
+	select {
+	case err := <-closed:
+		check(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown waited for filesystem")
+	}
+	if next, err := LockRuntime(root); err == nil {
+		next.Close()
+		t.Fatal("released while preparing")
+	}
+	resume()
+	refused(t, "post-shutdown commit", receive(t, done))
+	f.want(t, id, "creating", 0, 0, "")
+	until := time.Now().Add(time.Second)
+	for {
+		if next, err := LockRuntime(root); err == nil {
+			defer next.Close()
+			check(t, next.Attach(f.db))
+			b, err := next.Create(t.Context(), q, s)
+			if err == nil || !b.Incomplete || b.ID != id {
+				t.Fatal(b, err)
+			}
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("never released")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCreationJoin(t *testing.T) {
+	m, _ := manager(t)
+	root := m.runtime
+	s := Setup{Home: root, ConfigHome: root, DataHome: root, RuntimeDir: root,
+		Settings: launch.Settings{Program: "test", State: root, Protect: []string{root + "/hub"}, Picks: []string{}},
+		Prepare:  func(string, []string) ([]string, error) { return nil, nil }, Publish: func(string, launch.Settings, bool) error { return nil }}
+	b, err := m.Create(t.Context(), creation(), s)
+	check(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, release, err := m.acquire(ctx, s, CreateRequest{}, b.ID, cancel)
+	check(t, err)
+	unlock := sync.OnceFunc(release)
+	defer unlock()
+	wait := attempt(func() error {
+		_, done, err := m.acquire(t.Context(), s, CreateRequest{}, b.ID, nil)
+		if err == nil {
+			done()
+		}
+		return err
+	})
+	receive(t, ctx.Done())
+	select {
+	case <-wait:
+		t.Fatal("did not join the cancelled owner")
+	case <-time.After(30 * time.Millisecond):
+	}
+	unlock()
+	check(t, receive(t, wait))
 }

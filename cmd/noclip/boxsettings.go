@@ -169,7 +169,7 @@ func publishBoxSettings(configHome, id string, s launch.Settings) error {
 	return publishBoxSettingsAt(configHome, id, s, 0, false)
 }
 
-func publishBoxSettingsAt(configHome, id string, s launch.Settings, flags uint, retry bool) error {
+func publishBoxSettingsAt(configHome, id string, s launch.Settings, flags uint, verifyOnly bool) error {
 	if !launch.ValidID(id) {
 		return fmt.Errorf("invalid box ID %q", id)
 	}
@@ -196,13 +196,13 @@ func publishBoxSettingsAt(configHome, id string, s launch.Settings, flags uint, 
 	file := id + ".json"
 	var st unix.Statx_t
 	switch err := unix.Statx(dir, file, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BASIC_STATS|unix.STATX_MNT_ID, &st); {
-	case err == unix.ENOENT:
+	case err == unix.ENOENT && !verifyOnly:
 	case err != nil:
 		return err
 	case st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Getuid()) || st.Mode&0777 != 0600:
 		return fmt.Errorf("%s/noclip/boxes/%s must be a regular file, the user's, mode 0600", configHome, file)
 	}
-	if retry && st.Mode != 0 {
+	if verifyOnly {
 		// A crash can leave the rename visible before the directory sync.
 		m, err := mountOf(dir)
 		if err != nil || st.Mask&unix.STATX_MNT_ID == 0 || st.Mnt_id != m || st.Nlink != 1 {
@@ -284,6 +284,17 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		return missing, syncDir(fd)
 	}
 	s.Publish = func(id string, want launch.Settings, first bool) error {
+		if !first {
+			// Check the saved revision before considering today's installation.
+			if err := publishBoxSettingsAt(s.ConfigHome, id, want, 0, true); !errors.Is(err, unix.ENOENT) {
+				return err
+			}
+			current := s.Settings
+			current.Harnesses = want.Harnesses
+			if !reflect.DeepEqual(current, want) {
+				return errors.New("box installation settings changed")
+			}
+		}
 		fd, err := home(id, 0)
 		if err != nil {
 			return err
@@ -296,7 +307,7 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		if installed != want.Program {
 			return errors.New("box program changed")
 		}
-		return publishBoxSettingsAt(s.ConfigHome, id, want, unix.RENAME_NOREPLACE, !first)
+		return publishBoxSettingsAt(s.ConfigHome, id, want, unix.RENAME_NOREPLACE, false)
 	}
 	return s, nil
 }

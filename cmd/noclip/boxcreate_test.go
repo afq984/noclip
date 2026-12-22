@@ -821,3 +821,84 @@ func TestCreateBoxNoProgram(t *testing.T) {
 	embeddedBox = saved
 	e.done(t, "")
 }
+func TestCreateBoxSyncHome(t *testing.T) {
+	e := createEnv(t)
+	defer func() { syncDir = unix.Fsync }()
+	hit := false
+	syncDir = func(fd int) error {
+		path, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+		createCheck(t, err)
+		if strings.HasPrefix(path, e.root+"/data/noclip/boxes/") && filepath.Base(path) == "home" {
+			id := filepath.Base(filepath.Dir(path))
+			e.row(t, id, "creating", 0)
+			wantTestFile(t, path+loginA, marker+loginA)
+			hit = true
+			return unix.EIO
+		}
+		return unix.Fsync(fd)
+	}
+	b, err := e.create(t)
+	if !hit || !errors.Is(err, unix.EIO) || !b.Incomplete {
+		t.Fatal(b, err)
+	}
+	e.incomplete(t, b.ID)
+}
+
+func TestCreateBoxPublishedRetry(t *testing.T) {
+	for _, change := range []string{"protection", "program", "journals", "runtime"} {
+		t.Run(change, func(t *testing.T) {
+			e := createEnv(t)
+			id := e.done(t, "").ID
+			contents := mustCreateRead(t, e.file(id))
+			before, err := os.Stat(e.file(id))
+			createCheck(t, err)
+			createCheck(t, os.Remove(e.home(id)+loginA))
+			e.restart(t)
+			switch change {
+			case "protection":
+				t.Setenv("SSH_AUTH_SOCK", e.root+"/new.sock")
+			case "program":
+				orig := embeddedBox
+				defer func() { embeddedBox = orig }()
+				embeddedBox = []byte("new version for installation only")
+			case "journals":
+				createCheck(t, os.MkdirAll(e.root+"/state/boxes/"+id, 0700))
+			case "runtime":
+				createCheck(t, os.MkdirAll(e.root+"/run/noclip/boxes/"+id, 0700))
+			}
+			s := e.setup(t)
+			s.Prepare = func(string, []string) ([]string, error) { t.Fatal("recopied logins"); return nil, nil }
+			b, err := e.m.Create(t.Context(), e.q, s)
+			if err != nil || b.ID != id || b.Pending || b.Incomplete || b.Phase != "stopped" {
+				t.Fatal(b, err)
+			}
+			e.row(t, id, "stopped", 1)
+			after, err := os.Stat(e.file(id))
+			createCheck(t, err)
+			if !os.SameFile(before, after) {
+				t.Fatal("replaced settings")
+			}
+			wantTestFile(t, e.file(id), string(contents))
+			if _, err := os.Stat(e.home(id) + loginA); !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if change == "program" {
+				if _, err := os.Stat(e.root + "/data/noclip/box-programs/" + s.Settings.Program); !os.IsNotExist(err) {
+					t.Fatal("installed on retry", err)
+				}
+			}
+			// A differing file cannot justify either success or a rewrite.
+			putTestFile(t, e.file(id), strings.Replace(string(contents), `"claude"`, `"agy"`, 1))
+			if got, err := e.create(t); err == nil || !got.Pending {
+				t.Fatal(got, err)
+			}
+			createCheck(t, os.Remove(e.file(id)))
+			if got, err := e.create(t); err == nil || !got.Pending {
+				t.Fatal(got, err)
+			}
+			if _, err := os.Stat(e.file(id)); !os.IsNotExist(err) {
+				t.Fatal("published after change", err)
+			}
+		})
+	}
+}
