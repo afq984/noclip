@@ -46,6 +46,9 @@ type box struct {
 
 var errStale = errors.New("box state changed or operation out of order")
 
+// ErrKeyReused refuses a creation key that already made another box.
+var ErrKeyReused = errors.New("box creation request changed")
+
 const selectBox = `SELECT b.id,b.label,b.created_at,b.home,b.config_home,b.data_home,b.runtime_dir,b.state_dir,
 	b.phase,coalesce(b.desired_revision,0),coalesce(b.launch_revision,0),
 	coalesce(i.instance,''),coalesce(i.protocol,0),coalesce(i.first_seen_at,0),coalesce(i.revision,0),
@@ -120,7 +123,7 @@ next:
 	for attempt := 0; ; attempt++ {
 		b, err := scanBox(r.db.DB.QueryRowContext(ctx, selectBox+" WHERE b.create_device=? AND b.create_key=?", q.Device, q.Key))
 		if err == nil && (b.initialLabel != q.Label || b.initialHarnesses != string(data)) {
-			return box{}, false, errors.New("box creation request changed")
+			return box{}, false, ErrKeyReused
 		}
 		if err != sql.ErrNoRows {
 			return b, false, err

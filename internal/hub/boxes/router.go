@@ -122,6 +122,7 @@ func (m *Manager) Attach(db *store.Store) error {
 type Setup struct {
 	Home, ConfigHome, DataHome, RuntimeDir string
 	Settings                               launch.Settings
+	Ready                                  func(harnesses []string) error // whether a new box could be made
 	Prepare                                func(ctx context.Context, id string, harnesses []string, save SaveFolder) ([]string, error)
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
@@ -256,6 +257,14 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	defer context.AfterFunc(m.ctx, cancel)()
 	want := s.Settings
 	paths := roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, want.State}
+	var known int
+	err = r.db.DB.QueryRowContext(ctx, "SELECT count(*) FROM boxes WHERE create_device=? AND create_key=?", q.Device, q.Key).Scan(&known)
+	if err == nil && known == 0 && s.Ready != nil { // fail while there is no box to leave behind
+		err = s.Ready(q.Harnesses)
+	}
+	if err != nil {
+		return out, err
+	}
 	b, first, err := r.create(ctx, q, paths)
 	if err != nil {
 		return out, err

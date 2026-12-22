@@ -136,6 +136,16 @@ func create(dir int, path string, src *os.File) (result error) {
 	return errors.Join(err, syncLogin(fd), dst.Close())
 }
 
+// Check reports the login file that First couldn't copy, before there is a box
+// to copy it to. A missing one is fine.
+func Check(hostHome string, enabled []Harness) error {
+	selected, err := selectLogins(enabled)
+	if err == nil {
+		_, err = copyLogins(hostHome, selected, func(string, *os.File) error { return nil })
+	}
+	return err
+}
+
 func copyLogins(home string, selected []string, put func(string, *os.File) error) (missing []string, err error) {
 	root, err := openRoot(home)
 	if err != nil {
@@ -153,7 +163,7 @@ func copyLogins(home string, selected []string, put func(string, *os.File) error
 			err = put(path, src)
 		}
 		if err != nil {
-			return missing, fmt.Errorf("copy %s: %w", path, err)
+			return missing, &os.PathError{Op: "copy", Path: path, Err: err}
 		}
 	}
 	return missing, nil

@@ -64,6 +64,117 @@
         { "re": "2", "code": "bad_request" },
         { "re": "3", "code": "bad_request" }
       ]
+    },
+    {
+      "name": "a box is created, and every device sees it at once",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+      ],
+      "replies": [
+        { "re": "1", "t": "ok", "box": "#1" }
+      ],
+      "upserts": ["#1 creating", "#1 stopped"]
+    },
+    {
+      "name": "a key names one box of one device",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "3", "key": "k1", "label": "other", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "4", "key": "k1", "label": "work", "harnesses": ["claude", "codex"], "device": "tablet" }
+      ],
+      "replies": [
+        { "re": "1", "t": "ok", "box": "#1" },
+        { "re": "2", "t": "ok", "box": "#1" },
+        { "re": "3", "code": "rid_conflict" },
+        { "re": "4", "t": "ok", "box": "#2" }
+      ],
+      "upserts": ["#1 creating", "#1 stopped", "#2 creating", "#2 stopped"]
+    },
+    {
+      "name": "a creation that fails part way stays, through a restart",
+      "welcome": { "sendVersion": 0 },
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude", "codex"], "phase": "creating", "reason": "incomplete" }],
+      "send": [
+        { "fail": "incomplete" },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "restart": true },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "reason": "incomplete", "box": "#1" },
+        { "re": "2", "code": "box_failed", "reason": "incomplete", "box": "#1" }
+      ],
+      "upserts": ["#1 creating", "#1 creating incomplete"]
+    },
+    {
+      "name": "a box that wasn't installed is installed by the same key, after a restart",
+      "welcome": { "sendVersion": 0 },
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude", "codex"], "phase": "stopped", "reason": "pending_install" }],
+      "send": [
+        { "fail": "pending_install" },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "restart": true },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "reason": "pending_install", "box": "#1" },
+        { "re": "2", "t": "ok", "box": "#1" }
+      ],
+      "upserts": ["#1 creating", "#1 stopped pending_install", "#1 stopped"]
+    },
+    {
+      "name": "turning boxes on fails, and a second try works",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "fail": "setup" },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "reason": "setup" },
+        { "re": "2", "t": "ok", "box": "#1" }
+      ],
+      "upserts": ["#1 creating", "#1 stopped"]
+    },
+    {
+      "name": "a bad request saves nothing",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "t": "box.create", "id": "1", "key": "a key", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "2", "key": "k2", "label": "", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "3", "key": "k3", "label": "tab\there", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "4", "key": "k4", "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "5", "key": "k5", "label": "<<<<<<<<<<<", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "6", "key": "k6", "label": "work", "harnesses": ["claude", "bad"] }
+      ],
+      "replies": [
+        { "re": "1", "code": "bad_request" },
+        { "re": "2", "code": "bad_request" },
+        { "re": "3", "code": "bad_request" },
+        { "re": "4", "code": "bad_request" },
+        { "re": "5", "code": "bad_request" },
+        { "re": "6", "code": "bad_request" }
+      ],
+      "upserts": []
+    },
+    {
+      "name": "boxes are off: every box request is unavailable",
+      "off": "boxes can reach /usr/bin/true",
+      "welcome": { "sendVersion": 0, "off": "boxes can reach /usr/bin/true" },
+      "send": [
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "2", "key": "a key", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.start", "id": "3", "box": "b-1" }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_unavailable", "reason": "failed" },
+        { "re": "2", "code": "box_unavailable", "reason": "failed" },
+        { "re": "3", "code": "box_unavailable", "reason": "failed" }
+      ],
+      "upserts": []
     }
   ]
 }

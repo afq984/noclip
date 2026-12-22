@@ -108,6 +108,7 @@ func (e *creationEnv) setup(t *testing.T) boxes.Setup {
 	t.Helper()
 	s, err := e.h.boxSetup()
 	createCheck(t, err)
+	s.Ready = nil // these are about a saved box; TestServeCreateLeavesNoDeadBox is about before
 	return s
 }
 
@@ -359,6 +360,18 @@ func TestCreateBoxCrash(t *testing.T) {
 			var id string
 			createCheck(t, e.db.DB.QueryRow("SELECT id FROM boxes").Scan(&id))
 			e.noLeak(t, string(output))
+			// What the app is told when the hub is back.
+			told, err := boxes.Listed(t.Context(), e.db)
+			createCheck(t, err)
+			want := [2]string{"creating", "incomplete"}
+			if n == 4 {
+				want = [2]string{"stopped", "pending_install"}
+			} else if n == 5 {
+				want = [2]string{"stopped", ""}
+			}
+			if len(told) != 1 || [2]string{told[0].Phase, told[0].Reason} != want {
+				t.Fatalf("listed %+v, want %q", told, want)
+			}
 			if n > 0 {
 				e.matches(t, id, "data", "home")
 			}

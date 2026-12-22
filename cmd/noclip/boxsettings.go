@@ -22,6 +22,7 @@ import (
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/herdrsock"
+	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
@@ -331,6 +332,26 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 			}
 		}
 		return openHome(id, save)
+	}
+	// What would stop any new box: a folder that can't be used, or a login file
+	// that can't be copied.
+	s.Ready = func(names []string) error {
+		unready := func(err error) error { return fmt.Errorf("%w: %w", api.NotSetUp(err.Error()), err) }
+		for _, p := range [][2]string{{state, "boxes"}, {s.RuntimeDir, "noclip/boxes"}, {s.ConfigHome, "noclip/boxes"}, {s.DataHome, "noclip/boxes"}} {
+			dir, err := openPrivate(p[0], strings.Split(p[1], "/")...)
+			if err != nil {
+				return unready(err)
+			}
+			unix.Close(dir)
+		}
+		var enabled []creds.Harness
+		for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
+			enabled = append(enabled, creds.Harness(name))
+		}
+		if err := creds.Check(s.Home, enabled); err != nil {
+			return unready(err)
+		}
+		return nil
 	}
 	s.Prepare = func(ctx context.Context, id string, names []string, save boxes.SaveFolder) ([]string, error) {
 		if save == nil {

@@ -151,6 +151,7 @@ go_test(
         "boxprogram_test.go",
         "boxproof_test.go",
         "boxserve_test.go",
+        "boxservecreate_test.go",
         "boxsettings_test.go",
         "boxunit_test.go",
         "integration_test.go",

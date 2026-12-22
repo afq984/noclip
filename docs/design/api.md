@@ -969,7 +969,7 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
 | Reason | Meaning | What the user can do |
 |---|---|---|
-| `setup` | The hub can't set up or manage boxes on its host. | Fix the host, then retry. |
+| `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. | Fix the host, then retry. |
 | `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
 | `pending_install` | Created, not installed. | Start, or repeat the creation. |
 | `start_failed` | The box was launched and didn't come up. | Start again. |

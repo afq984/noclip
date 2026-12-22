@@ -533,7 +533,10 @@ func run() error {
 		cfg.Coordinator = *coord
 	}
 	// Boxes are looked at before the store, the coordinators and any listener.
-	used, off, e := startupBoxes(ctx, hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg})
+	serving := hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg}
+	serving.Cwd, _ = os.Getwd() // box paths need both, and say so
+	serving.Exe, _ = os.Executable()
+	used, off, e := startupBoxes(ctx, serving)
 	if e != nil {
 		return e
 	}
@@ -581,6 +584,7 @@ func run() error {
 		}
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
+		web.handler.Boxes.Create = host.create(serving)
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {

@@ -42,6 +42,7 @@ go_test(
     srcs = [
         "api_test.go",
         "assets_budget_test.go",
+        "boxcreate_test.go",
         "boxes_test.go",
         "budget_test.go",
         "chat_test.go",

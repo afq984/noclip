@@ -97,9 +97,12 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	for _, tc := range []struct {
 		name, off       string
 		tcp, used, held bool
+		reached         bool
 	}{
 		{name: "ordinary hub"},
 		{name: "ordinary hub on TCP", tcp: true, off: "unix: socket"},
+		// Nothing is installed yet, and no box may be made.
+		{name: "ordinary hub whose boxes would reach a protected path", reached: true, off: "boxes can reach"},
 		{name: "a host that used boxes", used: true},
 		{name: "another hub holds the lock", used: true, held: true, off: "serving one hub"},
 	} {
@@ -114,6 +117,9 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 				recordCutOff(t, db)
 				createCheck(t, db.Close())
 				s.publish("earlier", s.settings())
+			}
+			if tc.reached {
+				s.env["GNUPGHOME"] = "/usr/share"
 			}
 			if tc.held {
 				m, err := boxes.LockRuntime(s.root + "/run")
@@ -150,9 +156,17 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 	}
 }
 
-// app pairs a phone with the running hub and returns what a version 3 app is
-// sent when it connects.
+// app is what a version 3 app is sent when it connects.
 func (s *serveEnv) app(t *testing.T) (welcome, snapshot map[string]json.RawMessage) {
+	t.Helper()
+	p := s.phone(t)
+	welcome, snapshot = p.last["welcome"], p.last["agents.snapshot"]
+	p.c.CloseNow()
+	return welcome, snapshot
+}
+
+// phone pairs a version 3 app with the running hub and connects it.
+func (s *serveEnv) phone(t *testing.T) *phone {
 	t.Helper()
 	call := func(method string) map[string]any {
 		data, err := admin.Call(t.Context(), s.env["XDG_RUNTIME_DIR"]+"/noclip/admin.sock", admin.Request{Method: method})
@@ -174,7 +188,5 @@ func (s *serveEnv) app(t *testing.T) (welcome, snapshot map[string]json.RawMessa
 	origin := defaults().PublicURL
 	p := connectPhoneAs(t, 3, origin, origin, call("pair")["code"].(string), &http.Client{Transport: transport, Timeout: 4 * time.Second}, nil, nil)
 	p.until(t, func() bool { return p.last["agents.snapshot"] != nil })
-	welcome, snapshot = p.last["welcome"], p.last["agents.snapshot"]
-	p.c.CloseNow()
-	return welcome, snapshot
+	return p
 }

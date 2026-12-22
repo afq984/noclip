@@ -511,12 +511,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
 		x.asks(id, t, m, term, req)
 	case "box.create", "box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard":
-		// An app that knows nothing of boxes gets what an older hub says.
-		if x.proto == 2 || x.s.Boxes == nil {
-			x.err(id, "bad_request")
-			return
-		}
-		x.err(id, "not_supported")
+		x.boxRequest(id, t, req)
 	case "send":
 		// A box is prompted with box.send. A send naming one is never typed into a terminal.
 		_, box := req["box"]

@@ -58,6 +58,37 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	return m, nil
 }
 
+// create runs the app's box.create. The first box on this host turns boxes on,
+// and a failure to do so leaves the next one to try again.
+func (h *hubBoxes) create(serving hubServing) func(context.Context, boxes.CreateRequest) (boxes.Creation, error) {
+	return func(ctx context.Context, q boxes.CreateRequest) (boxes.Creation, error) {
+		var setup boxes.Setup
+		m, err := h.on()
+		if err == nil {
+			setup, err = serving.boxSetup()
+		}
+		if err != nil {
+			why := err.Error()
+			if errors.Is(err, errBoxRecords) {
+				why = errBoxRecords.Error() // database text stays in the log
+			}
+			return boxes.Creation{}, fmt.Errorf("%w: %w", api.NotSetUp(why), err)
+		}
+		return m.Create(ctx, q, setup)
+	}
+}
+
+// reachable says whether a box's mounts would reach a protected path, or why
+// that can't be told.
+func reachable(state string, protect []string) (bool, error) {
+	data := xdg("XDG_DATA_HOME", ".local/share") + "/noclip"
+	reached, err := launch.Reached(launch.Config{Home: os.Getenv("HOME"), Data: data, Programs: data + "/box-programs", State: state}, protect)
+	if len(reached) > 0 {
+		return true, errors.Join(fmt.Errorf("boxes can reach %s", strings.Join(reached, ", ")), err)
+	}
+	return false, err
+}
+
 // close leaves the store open if a box call is stuck. The process then ends.
 func (h *hubBoxes) close() {
 	h.mu.Lock()
@@ -100,7 +131,10 @@ func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error)
 	h.Cwd, _ = os.Getwd() // the paths below need both, and say so
 	h.Exe, _ = os.Executable()
 	if !used { // Nothing to protect yet, but the app is told why no box could run.
-		_, off = h.boxSetup()
+		setup, off := h.boxSetup()
+		if off == nil {
+			_, off = reachable(setup.Settings.State, setup.Settings.Protect)
+		}
 		return false, off, nil
 	}
 	var tcp error
@@ -111,11 +145,8 @@ func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error)
 	// If the paths can't be computed, boxes are off and nothing is compared.
 	state, protect, err := h.boxPaths()
 	if err == nil {
-		data := xdg("XDG_DATA_HOME", ".local/share") + "/noclip"
-		var reached []string
-		reached, err = launch.Reached(launch.Config{Home: os.Getenv("HOME"), Data: data, Programs: data + "/box-programs", State: state}, protect)
-		if len(reached) > 0 {
-			err = errors.Join(fmt.Errorf("boxes can reach %s", strings.Join(reached, ", ")), err)
+		var reached bool
+		if reached, err = reachable(state, protect); reached {
 			// Only now does it matter whether a box is running.
 			bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
