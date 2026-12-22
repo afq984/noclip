@@ -1,12 +1,13 @@
 import { Session, mockAuth } from "../client/index.ts";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
-import { listOrder } from "./boxes.ts";
+import { BoxAsks } from "./box-asks.ts";
+import { boxOffer, listOrder, stopWarning } from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -76,6 +77,7 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
     model.route = "/a/local/builder";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
+      return true;
     };
     model.storage.get = async <T>(key: string) => storage.get(key) as T;
     transport.send = (q) => {
@@ -138,6 +140,7 @@ test("a page cached under another parser version is replaced by the fresh tail",
     model.route = "/a/local/builder";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
+      return true;
     };
     model.storage.get = async <T>(key: string) => storage.get(key) as T;
     t.after(() => model.dispose());
@@ -234,6 +237,7 @@ test("earlier page saves pending peer facts across a failed batch, disconnect an
     model.route = "/a/local/builder";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
+      return true;
     };
     model.storage.get = async <T>(key: string) => storage.get(key) as T;
     transport.send = (q) => {
@@ -639,6 +643,100 @@ test("a saved card answer goes with a removed agent, and waits a day for a missi
   assert.deepEqual(model.drafts, {});
 });
 
+test("a conversation that can't be read raises no banner, also once it was left", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  hub.setMachine("devbox", "down");
+  await settle();
+  const asked = hub.inspect().conversationReads;
+  // The first is left again before the hub has answered.
+  for (const key of [own.claude.key, "claude/another"]) {
+    model.route = `/c/devbox/${key}`;
+    model.openRoute();
+  }
+  await settle();
+  assert.equal(hub.inspect().conversationReads, asked + 2);
+  assert.equal(model.error, "");
+});
+
+test("a machine the list doesn't have is named as that, once the list is here", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  // The mock has the machine's conversations, and doesn't list it yet.
+  const machines = own.agents.machines;
+  const [devbox] = machines.splice(
+    machines.findIndex((x) => x.m === "devbox"),
+    1,
+  );
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  model.route = `/c/devbox/${own.claude.key}`;
+  assert.equal(model.away(), undefined);
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  assert.deepEqual(model.away(), ["devbox", "isn't connected to this hub"]);
+  assert.equal(model.error, "");
+  model.route = `/c/box:one/${own.claude.key}`;
+  assert.equal(model.away(), undefined);
+  // It registers: the line goes by itself, and the page is asked for again.
+  model.route = `/c/devbox/${own.claude.key}`;
+  model.openRoute();
+  await settle();
+  machines.push(devbox!);
+  (hub as unknown as MockLists).agentDelta({
+    upsert: [],
+    machines: [devbox!],
+  });
+  await settle();
+  assert.equal(model.away(), undefined);
+  assert.ok(model.page?.events.length);
+});
+
+test("a stored page never replaces the hub's, and is read only while signed in", async (t) => {
+  const own = structuredClone(fixtures);
+  const hub = new MockHub(own);
+  const model = new HubStore();
+  model.route = "/";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  const stored = { key: own.claude.key, cursor: "c3:1", events: [] };
+  const reads: ((page: unknown) => void)[] = [];
+  t.mock.method(model.storage, "get", (key: string) =>
+    key.startsWith("page:")
+      ? new Promise((resolve) => reads.push(resolve))
+      : Promise.resolve(undefined),
+  );
+  const open = async (key: string) => {
+    model.route = `/c/devbox/${key}`;
+    model.openRoute();
+    await settle();
+  };
+  // The hub's page comes while the phone is still reading.
+  await open(own.claude.key);
+  const fresh = model.page;
+  assert.ok(fresh?.events.length);
+  reads[0]!(stored);
+  await settle();
+  assert.equal(model.page, fresh);
+  // A read that ends after unpairing belongs to the hub left behind, and nothing is read then.
+  hub.setMachine("devbox", "down");
+  await settle();
+  await open("claude/unseen");
+  assert.equal(reads.length, 2);
+  model.clearLocal();
+  reads[1]!(stored);
+  await settle();
+  assert.equal(!!model.page, false);
+  await open("claude/unseen");
+  assert.equal(reads.length, 2);
+});
+
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
   hub.pageBytes = 600;
@@ -665,6 +763,7 @@ test("what the welcome says of boxes is there on the next load, with no connecti
     model.route = "/";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
+      return true;
     };
     model.storage.get = async <T>(key: string) => storage.get(key) as T;
     const transport = hub.transport();
@@ -907,7 +1006,7 @@ test("enqueues arriving during an asynchronous outbox flush are also delivered",
       waiting = true;
       await blocked;
     }
-    await write(key, value);
+    return write(key, value);
   };
   await model.compose("first");
   await model.compose("second");
@@ -944,7 +1043,7 @@ test("interrupts share a synchronous guard and no key rows enter storage", async
   model.storage.set = async (key, value) => {
     if (key === "pending")
       writes.push(structuredClone(value) as { request: { kind: string } }[]);
-    await save(key, value);
+    return save(key, value);
   };
   const first = model.keypress("Escape", "stop");
   assert.equal(model.keypress("Escape", "ask"), undefined);
@@ -1333,4 +1432,277 @@ test("a finished attempt is preferred to one still sending", () => {
     label: "Hugo",
   });
   model.dispose();
+});
+
+/** A store with one conversation open, its agent in a turn, and what it keeps of its page. */
+function writing() {
+  const model = new HubStore();
+  const stored: string[] = [];
+  model.storage.set = async (key, value) => {
+    if (key.startsWith("page:")) stored.push((value as Page).cursor);
+    return true;
+  };
+  model.route = "/a/local/builder";
+  const to = { m: "local", key: "claude/builder" };
+  const agent = {
+    m: "local",
+    term: "builder",
+    name: "builder",
+    status: "working",
+    conv: { key: to.key, liveness: "live" },
+  } as Agent;
+  model.agents = [agent];
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  receive({
+    t: "conv.page",
+    ...to,
+    stream: { key: to.key, gen: "g", pv: "p" },
+    liveness: { state: "live" },
+    events: [{ id: "10:0", kind: "text", text: "Start" }],
+    start: "k:g:10",
+    cursor: "page",
+    fromStart: true,
+    more: false,
+  });
+  const write = (cursor: string, id = "20:0") =>
+    receive({
+      t: "conv.events",
+      ...to,
+      events: [{ id, kind: "text", text: cursor }],
+      cursor,
+    });
+  return { model, stored, write, receive, agent };
+}
+
+test("a page that grows is stored at most every 2 s, and at once when it matters", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
+  const { model, stored, write, receive, agent } = writing();
+  t.after(() => model.dispose());
+  const since = () => stored.splice(0);
+  assert.deepEqual(since(), ["page"]);
+  write("a");
+  assert.deepEqual(since(), ["a"]);
+  write("b");
+  t.mock.timers.tick(1999);
+  write("c");
+  assert.deepEqual(since(), []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(since(), ["c"]);
+
+  write("turn");
+  receive({
+    t: "agents.delta",
+    epoch: "e",
+    v: 2,
+    upsert: [{ ...agent, status: "idle" }],
+  });
+  assert.deepEqual(since(), ["turn"]);
+  model.agents = [agent];
+
+  write("left");
+  model.route = "/";
+  model.openRoute();
+  assert.deepEqual(since(), ["left"]);
+
+  write("hidden");
+  const global = globalThis as { document?: object };
+  global.document = { visibilityState: "hidden" };
+  try {
+    model["visibility"]();
+    assert.deepEqual(since(), ["hidden"]);
+    write("while hidden");
+    assert.deepEqual(since(), ["while hidden"]);
+  } finally {
+    delete global.document;
+  }
+
+  write("closing");
+  model.dispose();
+  assert.deepEqual(since(), ["closing"]);
+  // Nothing is left to store: an erased device stays erased.
+  write("x");
+  model.clearLocal();
+  since();
+  t.mock.timers.tick(5000);
+  assert.deepEqual(since(), []);
+});
+
+test("text that arrives for an earlier entry still lands in its place", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
+  const { model, write } = writing();
+  t.after(() => model.dispose());
+  write("last", "30:0");
+  write("between", "20:0");
+  write("last, longer", "30:0");
+  assert.deepEqual(
+    model.pages
+      .get("local/claude/builder")!
+      .events.map((e) => [e.id, "text" in e ? e.text : ""]),
+    [
+      ["10:0", "Start"],
+      ["20:0", "between"],
+      ["30:0", "last, longer"],
+    ],
+  );
+});
+
+test("a box offers what its state allows, and nothing while boxes are off", () => {
+  const offer = (more: object, off = false) => {
+    const found = boxOffer(
+      { box: "b", label: "b", harnesses: [], phase: "running", ...more } as Box,
+      off,
+    );
+    return found ? `${found.press} ${found.button}`.trim() : "";
+  };
+  // app-boxes-buttons-ux.md §1, row by row.
+  for (const more of [{}, { phase: "starting" }, { router: "recovering" }])
+    assert.equal(offer(more), "stop");
+  for (const reason of [undefined, "start_failed", "exited", "pending_install"])
+    assert.equal(offer({ phase: "stopped", reason }), "start Start");
+  for (const more of [
+    { router: "restart" },
+    { phase: "starting", reason: "incompatible" },
+    { router: "recovering", reason: "stalled" },
+    { router: "recovering", reason: "recovery_failed" },
+    { reason: "settings_changed" },
+    { phase: "stopped", reason: "unit_active" },
+    { reason: "closed" },
+    { phase: "stopping", reason: "stop_unconfirmed" },
+  ])
+    assert.equal(offer(more), "stop Stop…", JSON.stringify(more));
+  for (const more of [
+    { phase: "starting", reason: "start_unconfirmed" },
+    { reason: "check_failed" },
+    { phase: "starting", reason: "check_failed" },
+  ])
+    assert.equal(offer(more), "stop Check again", JSON.stringify(more));
+  for (const more of [
+    { phase: "creating" },
+    { phase: "creating", reason: "incomplete" },
+    { phase: "stopping" },
+    { phase: "deleting" },
+    { phase: "new-phase", reason: "stalled" },
+  ])
+    assert.equal(offer(more), "", JSON.stringify(more));
+  assert.equal(offer({}, true), "");
+});
+
+test("a setup failure says the hub's words, or that its log does", async () => {
+  const box: Box = { box: "b", label: "b", harnesses: [], phase: "stopped" };
+  for (const [msg, said] of [
+    ["box_failed", "Couldn't start. The hub's log says why."],
+    ["the hub is shutting down", "Couldn't start: the hub is shutting down"],
+  ]) {
+    const asks = new BoxAsks();
+    const hub = {
+      online: true,
+      boxes: [box],
+      id: () => "1",
+      askRequest: async () => ({
+        t: "err",
+        re: "1",
+        code: "box_failed",
+        msg,
+        detail: { box: "b", reason: "setup" },
+      }),
+    };
+    await asks.send(hub as never, box, "start");
+    assert.equal(asks.failure(box), said);
+  }
+});
+
+// The real hub sends a Stop's ok before it lists the box as stopping.
+test("a press shows until the box is listed differently, past an ok", async () => {
+  const box: Box = {
+    box: "b",
+    label: "b",
+    harnesses: [],
+    phase: "running",
+  };
+  const asks = new BoxAsks();
+  const hub = {
+    online: true,
+    boxes: [box],
+    id: () => "1",
+    askRequest: async () => ({ t: "ok", re: "1" }),
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const sent = asks.send(hub as never, box, "stop");
+    await setImmediate();
+    assert.equal(asks.pending(box), "stop");
+    assert.equal(asks.pending({ ...box, phase: "stopping" }), undefined);
+    // A box that is never listed differently gets its button back.
+    mock.timers.tick(5000);
+    await sent;
+    assert.equal(asks.pending(box), undefined);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a request that can't be sent counts as unanswered", async (t) => {
+  const hub = new MockHub(fixtures);
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  model.send = () => {
+    throw new Error("the socket is closing");
+  };
+  assert.equal(
+    await model.askRequest({ t: "box.stop", id: "x", box: "b" }),
+    undefined,
+  );
+});
+
+test("only a Stop of a closed box says its processes stopped", async () => {
+  const running: Box = {
+    box: "b",
+    label: "b",
+    harnesses: [],
+    phase: "running",
+  };
+  const closed: Box = { ...running, reason: "closed" };
+  const asks = new BoxAsks();
+  const stop = async (pressed: Box, then: Box) => {
+    const hub = {
+      online: true,
+      boxes: [pressed],
+      id: () => "1",
+      // The list changes before the reply, so nothing is waited for.
+      askRequest: async () => {
+        hub.boxes = [then];
+        return { t: "ok", re: "1" };
+      },
+    };
+    await asks.send(hub as never, pressed, "stop");
+  };
+  await stop(running, { ...running, phase: "stopped" });
+  assert.equal(asks.stopped(closed), false);
+  await stop(closed, { ...closed });
+  assert.equal(asks.stopped(closed), true);
+  asks.listed([running]);
+  assert.equal(asks.stopped(closed), false);
+});
+
+test("a Stop says what would end, of the agents that still run", () => {
+  const box: Box = { box: "b", label: "b", harnesses: [], phase: "running" };
+  const agent = (status: Agent["status"], state = "live") =>
+    ({ status, driver: { state, run: "j" } }) as Agent;
+  const ended = agent("done", "stopped");
+  for (const [agents, says] of [
+    [[ended], "No agents running. Files stay."],
+    [[agent("idle"), ended], "1 agent running. Files stay."],
+    [
+      [agent("working"), agent("blocked"), agent("idle")],
+      "3 agents running, 2 with unfinished work. It may be lost; files stay.",
+    ],
+    [
+      [agent("working"), agent("unknown")],
+      "2 agents with unfinished work. It may be lost; files stay.",
+    ],
+  ] as const)
+    assert.equal(stopWarning(box, [...agents]), says);
 });

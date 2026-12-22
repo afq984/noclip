@@ -13,7 +13,7 @@ export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
-  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder"
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
 export interface BoxHost {
   agents(): Agent[];
@@ -87,12 +87,13 @@ const size = (v: string) => encodedBytes(v) - 2;
 const control = /\p{Cc}/u;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
-  const { folder, model } = q;
+  const { folder, model, name } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
   if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
     return fail("bad_request");
+  if (name !== undefined && (!name || size(name) > boxLimits.name || control.test(name))) return fail("bad_request");
   return;
 }
 
@@ -121,9 +122,9 @@ export class MockBoxes {
   failNext(failure: BoxFailure) {
     this.failure = failure;
   }
-  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. */
+  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. "exited" is saved. */
   restart() {
-    const remembered: (BoxReason | undefined)[] = ["start_failed", "exited", "check_failed", "settings_changed", "unit_active"];
+    const remembered: (BoxReason | undefined)[] = ["start_failed", "check_failed", "settings_changed", "unit_active"];
     for (const box of this.boxes) {
       if (remembered.includes(box.reason)) delete box.reason;
       if (box.phase === "running" && box.router !== "restart") box.router = "recovering";
@@ -368,7 +369,7 @@ export class MockBoxes {
     if (box.phase === "stopped") {
       this.take("check_failed");
       if (this.take("stop_unconfirmed")) return this.checkFailed(box);
-      if (box.reason === "check_failed") this.set(box, "stopped");
+      if (box.reason === "check_failed" || box.reason === "exited") this.set(box, "stopped");
       return ok();
     }
     this.set(box, "stopping");
@@ -391,7 +392,7 @@ export class MockBoxes {
     const bad = badChoices(q) ?? (this.take("folder") && fail("bad_request", { reason: "folder" }));
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     if (box.phase !== "running" || box.router)
@@ -401,12 +402,14 @@ export class MockBoxes {
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
-    const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}) };
+    const a: Agent = { ...this.agent(q.box, term, q.harness), name: q.name ?? "", ...(q.folder ? { cwd: q.folder } : {}) };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     this.host.add(a);
     this.launch(a);
+    // Saved, and the hub can't say so: the same key gets the agent.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ box: q.box, agent: term, run });
   }
   /** A new attempt goes from reserved to ready at once, unless a failure is staged. */

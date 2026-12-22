@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -587,6 +588,9 @@ func chatAgentAttachments(t *testing.T) {
 		}
 	}
 	chatPushRecorded(t, f, row.Msg, "chat")
+	// The attachments arrive before Claude has sent the command's result. Ending first
+	// can cut that request off.
+	waitResult(t, stub, "toolu_attach_3", "sent msg_")
 }
 
 func chatAttachmentPull(t *testing.T) {
@@ -864,6 +868,9 @@ func chatIdleAndWait(t *testing.T) {
 	chatSend(t, p, f.planner.Terminal, "Owner interrupt fixture")
 	waitResult(t, stub, "toolu_wait_owner", "wait ended early", "from the owner", "exit=5")
 	assertBodiless(t, stub, "toolu_wait_owner", "Owner interrupt fixture")
+	// The message is still unread, so a doorbell turn follows. Ending before it is over can
+	// cut one of its requests off.
+	waitResult(t, stub, "toolu_read_after_wait", "Owner interrupt fixture")
 }
 
 func chatTranscriptSlots(t *testing.T) {
@@ -1222,11 +1229,20 @@ func chatReplyTagging(t *testing.T) {
 			t.Fatal("an explicit or empty answer emitted an automatic reply")
 		}
 	}
+	// Read means the command ran; its result may still be on its way. Ending first can cut
+	// that request off.
+	realWait(t, "the empty turn's last request", func() bool {
+		stub.mu.Lock()
+		defer stub.mu.Unlock()
+		return slices.ContainsFunc(stub.requests, func(r scenarioRequest) bool {
+			return strings.Contains(toolResult(r, "toolu_next"), "Empty reply fixture")
+		})
+	})
 }
 
 func chatStoreHistory(t *testing.T) {
 	f := mixedFixture(t)
-	_, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
+	stub, p := chatClaude(t, f, func(r scenarioRequest, n int) scenarioReply {
 		if n == 0 {
 			return textReply("Ready.")
 		}
@@ -1289,6 +1305,7 @@ func chatStoreHistory(t *testing.T) {
 	if value[transcript.Cursor](before, "cursor").Off != start.Off || !bytes.Contains(before["events"], []byte("Large tool output fixture")) {
 		t.Fatal("All could not page across the large tool output")
 	}
+	waitResult(t, stub, "toolu_history", "sent msg_")
 }
 
 func chatPendingAndHistory(t *testing.T) {

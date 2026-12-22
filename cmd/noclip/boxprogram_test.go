@@ -531,3 +531,42 @@ func TestInstallBoxProgramMounts(t *testing.T) {
 		t.Errorf("a mount on the program: %v", err)
 	}
 }
+
+// noclip-msg keeps its name, and a newer one replaces it.
+func TestInstallMsgProgram(t *testing.T) {
+	data := t.TempDir()
+	path := filepath.Join(data, "noclip", "box-programs", "noclip-msg")
+	for _, program := range []string{"one", "one", "two"} {
+		if err := installMsgProgram(data, []byte(program)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		info, statErr := os.Lstat(path)
+		if err != nil || statErr != nil || string(b) != program || info.Mode() != 0700 {
+			t.Fatal(string(b), err, statErr)
+		}
+	}
+	// A link left there is replaced, not followed.
+	other := filepath.Join(data, "other")
+	if err := os.WriteFile(other, []byte("two"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := installMsgProgram(data, []byte("three")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "two" {
+		t.Fatalf("wrote through the link: %q", b)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		t.Fatal(err)
+	}
+	if err := installMsgProgram(data, nil); err == nil {
+		t.Fatal("installed nothing")
+	}
+}

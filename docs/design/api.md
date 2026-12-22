@@ -324,7 +324,7 @@ socket with 4408.
 | Close code | Meaning | Client action |
 |---|---|---|
 | 4400 | bad request or auth timeout | reconnect |
-| 4401 | unknown device or bad signature | Pairing |
+| 4401 | unknown device or bad signature | Pairing; nothing stored is deleted |
 | 4403 | revoked | clear IndexedDB, then Pairing ("This device was unpaired") |
 | 4408 | too slow | reconnect |
 | 4426 | protocol version | update the shell and reload |
@@ -382,7 +382,10 @@ order after each commit, so a device never sees version N+1 before N.
 - `events` is capped at 50 MB and evicts whole streams, least recently opened first.
 - Never evicted: `cred`, unfinished `sends` and `drafts`.
 - Screen frames are never persisted.
-- Unpair deletes the database.
+- Unpair and revocation delete the database, the notifications shown and the push subscription.
+  One that is cut off is finished before the phone pairs again, and other open pages stop first.
+- The database records its hub's ID. A phone paired with a hub that has another ID deletes what is
+  stored before any of it is read or sent.
 
 ### 2.3 Agents, Ask cards, conversations
 
@@ -973,12 +976,12 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
 | Reason | Meaning | What the user can do |
 |---|---|---|
-| `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. | Fix the host, then retry. |
+| `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. When the host refused something, `msg` says what. | Fix the host, then retry. |
 | `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
 | `pending_install` | Created, not installed. | Start, or repeat the creation. |
 | `start_failed` | The box was launched and didn't come up. | Start again. |
 | `cancelled` (reply only) | A Stop overtook this start. | See the box's status. |
-| `exited` | The box is confirmed gone without a Stop. | Start again. |
+| `exited` | The box is confirmed gone without a Stop, as after the computer restarts. | Start again, or Stop to dismiss it. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
 | `start_unconfirmed`, `stop_unconfirmed` | Can't tell whether it started or stopped. | Repeat, or Stop. |
 | `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
@@ -990,13 +993,14 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
 
-`start_failed`, `exited`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of the last
-attempt. A hub restart forgets them, so a `failed` box reads `stopped`, and the next start or stop finds what is wrong
-again. `check_failed` never replaces `incomplete` or `pending_install`.
+`exited` is saved: a stopped box reads it until it starts again or the user stops it. A Stop that the hub's end cut off
+counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of
+the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
+replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
-keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished turns
-show as unknown, and output the hub hasn't read may be lost.
+keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
+may be lost; files stay. Where no agent can have unfinished work, only that files stay.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
 `boxStatus` shows for the box, and of `agent_state` the driver's state.
@@ -1006,7 +1010,7 @@ show as unknown, and output the hub hasn't read may be lost.
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,name?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1030,14 +1034,21 @@ show as unknown, and output the hub hasn't read may be lost.
   choice, until an agent has started in the box, and after that also the names Claude Code last reported there
   (`Box.models`, at most 16, each within `model`'s limits; the box targets below leave them out). The app must work with
   `default` alone. An omitted folder means the home.
+  An `err` other than `outcome_unknown` means that this request saved no agent, except while boxes are off: the hub
+  looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an agent with other choices.
+  `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app sends the same request
+  again, never a new key. `ok` comes when the
+  start has been sent, and in a box that doesn't answer only after 10 s, though the agent is saved at once: the app
+  mustn't call a start failed before that.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
-    The hub's code today takes any path (`internal/hub/boxes/claude.go:119–120`), so it has to add both checks.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
-  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which the hub's
-    code now takes for the mode that doesn't ask (`boxes/claude.go:123–125`) and Claude Code uses for one that asks.
+  - `name`: a label for the new agent. Within its budget, not empty, with no control character, else `bad_request`.
+    Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
+  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
+    Code uses for one that asks.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
@@ -1200,7 +1211,9 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 
 | Agent field | Where the hub gets it |
 |---|---|
-| `m`, `term`, `box`, `kind`, `harnessName`, `name` | Its own box record and the harness chosen at `agent.start`. |
+| `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
+| `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
+| `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
@@ -1239,7 +1252,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 | What | Limit |
 |---|---|
-| `label`, `folder`, `model` | 64, 256, 128 B; no control character (Unicode's Cc); a longer one is refused |
+| `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
@@ -1252,7 +1265,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1,152 B with the longest folder and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,280 B with the longest folder and name, a starter and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 

@@ -171,3 +171,11 @@ func TestBoxPowerWhilePreparing(t *testing.T) {
 		}
 	}
 }
+
+// What the host refused may name a long path: the reply carries the start of it.
+func TestNotSetUpIsCut(t *testing.T) {
+	short, long := NotSetUp("no"), NotSetUp(strings.Repeat("é", 600))
+	if got := long.Error(); short.Error() != "no" || got != strings.Repeat("é", 256)+"…" {
+		t.Fatal(short.Error(), len(got))
+	}
+}

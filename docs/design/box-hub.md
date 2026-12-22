@@ -36,6 +36,10 @@ each child it keeps input IDs and outcomes, separate stdout and stderr positions
 the harness events needed for delivery or recovery. These include pending approvals and
 stop reasons that the harness may omit from its own session record.
 
+An agent's name is a label, kept apart from the request that started it so that the user can
+change it later. The records refuse to mark the box `host` as `deleting`, to record its home as a
+folder noclip made, and to hold a login helper or copy for it: its home is the user's own.
+
 The session belongs to the harness in the box. The hub's session list is a cache.
 Stopping a box preserves its home and records. Only the user can confirm deletion.
 After confirmed unit exit, walk from trusted directory descriptors, child first,
@@ -93,11 +97,37 @@ the box record and show the user the path. Delete records only after cleanup.
    a stall. So an agent that prints without any pause keeps its box closed: a known limit.
 6. **One supervisor for each box that may run**, so that no box waits for another. It
    opens the box, and after any trouble opens it again: at once, then after 1, 2, 4 … 60 s.
+   The delay starts over after the box was open for 10 s.
    A Start or Stop wakes it, which doesn't disturb an open box, and cuts short an opening
    under way. After a Stop it checks that the unit is gone. It ends with its box, while
    holding the mutex that a wake takes, so that no Start is missed. At shutdown the hub
    first refuses box calls and ends the supervisors, then lets HTTP drain, then waits for
    the box calls still under way.
+
+## Reading an open box
+
+While a box is open, its supervisor runs the **live loop**. One pass visits each agent once,
+saves what it wrote, and then does what the pass showed:
+
+- An agent that ended and is read to the end is released. One whose output is faulted isn't,
+  while its box stays open.
+- An agent whose input stopped, or whose close is still owed, gets its input closed.
+- An agent that never had an Initialize gets one. That runs beside the loop, so an agent that
+  doesn't read holds up nobody.
+- After any failed call, a paused router or a journal that stays full, the loop ends, and
+  the box is opened again.
+
+**When it reads:** at once if the pass left more, else when the box reports news, when a wake
+says that records changed, or after a second. The wait has a connection of its own, since it
+would hold up any other call on a shared one. Between passes the loop pauses 20 ms for each
+box whose agents write, and at least 50 ms, so that busy boxes leave the database to others.
+
+**Time limits:** a box has 10 s to answer, and a visit may hold its place among all boxes for
+10 s. The time spent waiting for a place doesn't count.
+
+**What it tells,** in order for each box and only after saving: each live frame, that an agent's
+process is gone, and that an agent's record changed. Receivers only queue. What was read
+while a box was being opened isn't told, so they read again after each opening.
 
 ## Migration rule
 

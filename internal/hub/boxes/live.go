@@ -1,0 +1,241 @@
+package boxes
+
+// The live loop reads the agents of an open box, and tells what it read.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+// AgentRun is one run of a box's agent. Run is what the app has as driver.run,
+// and is new for each start or resume.
+type AgentRun struct{ Box, Agent, Run string }
+
+// AgentEvents are told in order for each box, after the save, with no lock or
+// transaction held. They must only queue: never wait, and never call the
+// manager. A nil one isn't told.
+//
+// They cover open boxes only. OnChange tells of a box that opened before its
+// first event, and nothing from before it closed comes later. What was read in
+// between isn't told, so read records and conversations again then. An agent
+// whose output is faulted isn't released, so it gets no Ended when it exits:
+// Changed comes, and its record says so.
+type AgentEvents struct {
+	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
+	Ended   func(AgentRun)              // its process is gone, and all its frames were given
+	Changed func(AgentRun)              // read its record again; at most once a pass
+}
+
+// OnAgents sets who is told of agents. Set it once, before any box call.
+func (m *Manager) OnAgents(e AgentEvents) { m.agents = e }
+
+// Wake makes the hub look at a box's records now, after an agent's start, stop
+// or message was saved. It never waits. Without it that takes up to a second.
+func (m *Manager) Wake(box string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	select {
+	case m.wakes[box] <- struct{}{}: // a box without a supervisor has a nil one
+	default:
+	}
+}
+
+// liveAgent is one agent whose process the box still holds.
+type liveAgent struct {
+	child
+	AgentRun
+	input, startup string // as saved
+	silent         bool   // nothing was ever written to it
+	writing        bool   // a write is under way
+	changed        bool   // since the last pass
+}
+
+func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
+	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
+		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending')
+		FROM box_starts s JOIN box_processes p USING(box,instance,process)
+		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
+		ORDER BY s.process`, r.local.id, r.client.Instance())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a := new(liveAgent)
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing); err != nil {
+			return nil, err
+		}
+		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
+		all = append(all, a)
+	}
+	return all, rows.Err()
+}
+
+// liveLoop reads the agents of one opening of a box.
+type liveLoop struct {
+	*router
+	m      *Manager
+	own    *client.Box       // for waiting, which would hold up any other call
+	last   map[string]string // each run's input and start-up
+	busy   int32             // 1 while its agents write
+	news   chan error        // nil unless a wait is under way
+	beside sync.WaitGroup
+}
+
+// live reads the agents of a box that just opened, until it closes, and returns
+// why. pass is the opening's last. A wake makes it look at the records now.
+func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
+	ctx, cancel := context.WithCancel(r.ctx)
+	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance())}
+	defer x.beside.Wait()
+	defer x.own.Close()
+	defer cancel()
+	defer func() { m.busy.Add(-x.busy) }()
+	r.mu.Lock()
+	r.shut = cancel // a pause ends any wait
+	if r.recovering != nil {
+		cancel()
+	}
+	r.mu.Unlock()
+	for {
+		var busy int32
+		_, done, err := r.begin(ctx, false) // whoever ends the router waits until all is told
+		if err == nil {
+			busy, err = x.read(ctx, &pass)
+			done()
+		}
+		if err == nil {
+			err = x.rest(ctx, pass, busy, wake)
+		}
+		if r.ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			r.pause()
+			return err
+		}
+	}
+}
+
+// read makes one pass over all agents. busy is 1 if it saved anything.
+func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err error) {
+	all, err := x.liveAgents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	kids, by, last := make([]child, len(all)), make(map[child]*liveAgent), make(map[string]string)
+	for i, a := range all {
+		kids[i], by[a.child], last[a.Run] = a.child, a, a.input+" "+a.startup
+		a.changed = x.last[a.Run] != last[a.Run]
+	}
+	x.last = last
+	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
+		busy = 1
+		by[k].changed = by[k].changed || len(d.Observations)+len(d.Faults)+len(faults) > 0
+		return x.local.commitOutput(ctx, k, in, d, faults...)
+	}
+	before := pass.status
+	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+		if x.m.agents.Live != nil {
+			x.m.agents.Live(by[k].AgentRun, l)
+		}
+	})
+	if pass.blocked {
+		err = refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)
+	}
+	if e, ok := errors.AsType[*notOpen](err); ok && by[e.child] != nil {
+		e.Agent = by[e.child].Agent // for the log
+	}
+	for _, a := range all {
+		if err == nil {
+			err = x.tend(ctx, a, before[a.child], *pass)
+		}
+		if a.changed && x.m.agents.Changed != nil {
+			x.m.agents.Changed(a.AgentRun)
+		}
+	}
+	return busy, err
+}
+
+// tend does what a pass showed of one agent.
+func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pass outputPass) error {
+	p, held := pass.status[a.child]
+	if !held {
+		return nil // it was released since the pass began
+	}
+	exited := p.Exit != nil || p.ExitUnknown
+	a.changed = a.changed || exited && was.Exit == nil && !was.ExitUnknown
+	if a.input == "open" && p.Stopped && !exited {
+		if err := x.local.db.Tx(ctx, func(c *sql.Conn) error { return markClosing(ctx, c, a.child) }); err != nil {
+			return err
+		}
+		a.input = "closing"
+	}
+	switch got := pass.seen[a.child]; {
+	case a.input == "closing" && !a.writing:
+		return x.recoverClose(ctx, a.child) // the next pass finds it changed
+	case a.silent && a.input == "open" && !exited:
+		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			// It sends only one, however often it's called. Faulted output refuses it for good.
+			if _, err := x.initialize(ctx, a.child); err == nil && ctx.Err() == nil { // else the next pass can wait
+				x.m.Wake(x.local.id)
+			}
+		})
+	case exited && got.Stdout.EOF && got.Stderr.EOF:
+		call, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		err := x.release(call, a.child, pass, false)
+		if err == errReleaseWaiting || err == errStale {
+			return nil
+		}
+		if a.changed = true; err == nil && x.m.agents.Ended != nil {
+			x.m.agents.Ended(a.AgentRun)
+		}
+		return err
+	}
+	return nil
+}
+
+// rest leaves the database to others for a moment, and then waits for news
+// unless the pass left something unread.
+func (x *liveLoop) rest(ctx context.Context, pass outputPass, busy int32, wake <-chan struct{}) error {
+	boxes := x.m.busy.Add(busy - x.busy)
+	x.busy = busy
+	select {
+	case <-time.After(max(50*time.Millisecond, time.Duration(boxes)*20*time.Millisecond)):
+	case <-ctx.Done():
+	}
+	if pass.More || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if x.news == nil {
+		news := make(chan error, 1)
+		x.news = news
+		x.beside.Go(func() {
+			call, done, err := x.begin(ctx, false)
+			if err == nil {
+				defer done()
+				call, stop := context.WithTimeout(call, callTimeout)
+				defer stop()
+				_, err = x.own.Watch(call, pass.Counter, time.Second)
+			}
+			news <- err
+		})
+	}
+	select {
+	case err := <-x.news:
+		x.news = nil
+		return err
+	case <-wake: // the wait goes on
+	case <-ctx.Done():
+	}
+	return ctx.Err()
+}

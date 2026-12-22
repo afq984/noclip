@@ -53,7 +53,7 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
-func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan) (start, error) {
+func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging) (start, error) {
 	if i.Kind != "agent" || i.Harness != "claude" {
 		return start{}, claude.ErrStart
 	}
@@ -67,7 +67,7 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	if done == nil {
 		return saved, err
 	}
-	home, err := r.checkClaude(call, i, scan)
+	home, state, err := r.checkClaude(call, i, scan)
 	if err != nil {
 		// A concurrent copy may itself be the holder. On success
 		// issueStart repeats this lookup before and inside the slot.
@@ -79,48 +79,54 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	}
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
-		return claudeCommand(home, s)
+		return claudeCommand(home, s, msg, state)
 	})
 }
 
-func (r *router) checkClaude(ctx context.Context, i startIntent, scan registryScan) (string, error) {
+// checkClaude returns the box's home and the hub's state folder.
+func (r *router) checkClaude(ctx context.Context, i startIntent, scan registryScan) (string, string, error) {
 	db := records{r.local.db}
 	b, err := db.load(ctx, r.local.id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if b.RuntimeDir != r.local.runtime || b.Instance != r.client.Instance() || b.Phase != "running" {
-		return "", errStale
+		return "", "", errStale
 	}
 	settings, err := db.settings(ctx, b.ID, b.Launch)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !slices.Contains(settings.Harnesses, "claude") {
-		return "", errors.New("Claude Code is disabled in this box")
+		return "", "", errors.New("Claude Code is disabled in this box")
 	}
 	if i.Operation != "create" {
 		if scan == nil {
-			return "", errors.New("session scan unavailable")
+			return "", "", errors.New("session scan unavailable")
 		}
 		report, err := scan(ctx, r)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if slices.Contains(report.Holders, i.RequestedSession) {
-			return "", errSessionHeld
+			return "", "", errSessionHeld
 		}
 		if !report.Complete && !i.AcceptIncompleteScan {
-			return "", errScanIncomplete
+			return "", "", errScanIncomplete
 		}
 	}
-	return b.Home, nil
+	return b.Home, settings.State, nil
 }
 
-// planStart already copied the origin's choices for Resume.
-func claudeCommand(home string, s *start) (client.Command, error) {
+// claudeCommand builds a start's command, resolving its choices if new: planStart
+// already copied the origin's for Resume. msg and state, the hub's state folder,
+// are for the run's messaging (messages.go).
+func claudeCommand(home string, s *start, msg messaging, state string) (client.Command, error) {
 	if s.Operation != "resume" {
 		s.Starter, s.StockVersion = "owner", 1
+		if hasMessages(s.Box) {
+			s.StockVersion = 2
+		}
 		s.SnapshotPolicy = string(claude.SnapshotOff)
 		if s.Operation == "create" {
 			id, err := claude.NewSession()
@@ -138,17 +144,29 @@ func claudeCommand(home string, s *start) (client.Command, error) {
 		}
 		s.Resolved.Model = cmp.Or(s.Resolved.Model, "default")
 	}
-	if s.StockVersion != 1 || s.Starter != "owner" && !addressable(s.Starter) {
+	if s.StockVersion != 1 && s.StockVersion != 2 || s.Starter != "owner" && !addressable(s.Starter) {
 		return client.Command{}, claude.ErrStart
 	}
 	model := s.Resolved.Model
 	if model == "default" {
 		model = ""
 	}
-	return claude.Command(home, claude.Start{
+	// A resumed session keeps the text of its version.
+	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
+	if s.StockVersion == 1 {
+		stock += "When available, use noclip-msg send to message another agent in this box."
+	} else {
+		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
+			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
+			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
+	}
+	cmd, err := claude.Command(home, claude.Start{
 		Operation: claude.Operation(s.Operation), Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
 		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model,
-		StockText: "Started by " + s.Starter + " in noclip. The user may talk to you directly. " +
-			"When available, use noclip-msg send to message another agent in this box.",
+		StockText: stock, Programs: msg.programs(s.Box),
 	})
+	if err == nil {
+		cmd.Env = append(cmd.Env, msg.env(s.Box, s.Job, state)...)
+	}
+	return cmd, err
 }

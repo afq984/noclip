@@ -11,7 +11,14 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { boxNote, boxOf, boxWaits, boxWhy, listOrder } from "./boxes.ts";
+import {
+  boxNote,
+  boxOf,
+  boxOffer,
+  boxWaits,
+  boxWhy,
+  listOrder,
+} from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
  * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
 export function turnWaitsForBox(model: HubStore, a: Agent) {
@@ -202,45 +209,95 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ${m.boxes.map((box) => {
             const inBox = rows.filter((a) => a.box?.box === box.box);
             const off = !!m.boxSupport?.off;
-            const note = boxNote(box, off),
-              why = boxWhy(box, off);
-            const empty =
-              box.phase === "running"
-                ? "No agents."
-                : box.phase === "creating" || box.phase === "starting"
-                  ? "No agents yet."
-                  : "";
+            const pending = m.online ? m.boxAsks.pending(box) : undefined;
+            const halted = m.boxAsks.stopped(box);
+            const stopping = pending === "stop";
+            const note = stopping ? "Stopping…" : boxNote(box, off);
+            const offer = halted || stopping ? undefined : boxOffer(box, off);
+            const why = halted
+              ? "Its processes have stopped."
+              : stopping
+                ? ""
+                : boxWhy(box, off);
+            const failure = m.boxAsks.failure(box);
+            const openSheet = () =>
+              this.dispatchEvent(
+                new CustomEvent("box-sheet", {
+                  detail: box.box,
+                  bubbles: true,
+                }),
+              );
             return html`<section
               data-testid="box-group"
               data-box=${box.box}
               class="machine-group box-group"
             >
-              <h2>
-                <button
-                  class="group-h"
-                  aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
-                  @click=${() => m.toggleMachine(`box:${box.box}`)}
-                >
-                  ${icon("box")}<span class="box-name"
-                    ><span class="sr-only">Box </span>${box.label}</span
-                  ><span class="chev" aria-hidden="true">›</span
-                  ><span
-                    class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
-                    >${note}</span
+              <div class="box-head">
+                <h2>
+                  <button
+                    class="group-h"
+                    aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
+                    @click=${() => m.toggleMachine(`box:${box.box}`)}
                   >
-                </button>
-              </h2>
+                    ${icon("box")}<span class="box-name"
+                      ><span class="sr-only">Box </span>${box.label}</span
+                    ><span class="chev" aria-hidden="true">›</span
+                    ><span
+                      class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
+                      >${note}</span
+                    >
+                  </button>
+                </h2>
+                ${
+                  // The room is kept where a box offers nothing, so the words stay in one column.
+                  offer
+                    ? html`<button
+                        class="icon-btn box-more"
+                        aria-label=${`Box ${box.label} actions`}
+                        @click=${openSheet}
+                      >
+                        ${icon("more")}
+                      </button>`
+                    : off
+                      ? nothing
+                      : html`<span class="box-more"></span>`
+                }
+              </div>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
+                ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+                ${
+                  pending === "start"
+                    ? html`<p class="box-act box-wait" role="status">
+                        <span class="spinner"></span
+                        >${offer?.button === "Check again" ? "Checking…" : "Starting…"}
+                      </p>`
+                    : offer?.button
+                      ? html`<button
+                          class="btn btn-quiet box-act"
+                          data-once
+                          ?disabled=${!m.online}
+                          @click=${() => (offer.button === "Stop…" ? openSheet() : void m.boxAsks.send(m, box, "start"))}
+                        >
+                          ${offer.button}
+                        </button>`
+                      : nothing
+                }
                 ${[
                   ...inBox.filter((a) => !isQuiet(a)),
                   ...inBox.filter(isQuiet),
                 ].map((a) => this.row(a))}
                 ${
-                  // Said only when the app can know: of a running box the hub is in touch with,
-                  // or one still being made or started.
-                  !why && !inBox.length && !box.router && !off && empty
-                    ? html`<p class="box-notice">${empty}</p>`
+                  // Said only when the app can know: of a running box the hub is in touch with.
+                  // A button under the heading stands alone.
+                  box.phase === "running" &&
+                  !why &&
+                  !inBox.length &&
+                  !box.router &&
+                  !off &&
+                  !stopping &&
+                  !offer?.button
+                    ? html`<p class="box-notice">No agents.</p>`
                     : nothing
                 }
               </div>

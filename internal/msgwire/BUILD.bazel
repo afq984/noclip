@@ -1,0 +1,8 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "msgwire",
+    srcs = ["msgwire.go"],
+    importpath = "github.com/afq984/noclip/internal/msgwire",
+    visibility = ["//:__subpackages__"],
+)

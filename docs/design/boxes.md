@@ -437,19 +437,16 @@ Forgetting a running child fails. Later requests for a forgotten number report a
 
 ## Agent messaging
 
-1. An agent runs `noclip-msg send ...`. The command talks to `/run/noclip/agent.sock`, which exists only inside its
-   own box.
-2. The box process tells which agent ran the command: it checks the caller's process ID against its own children,
-   which is the existing agent socket's approach (README: `SO_PEERCRED`, pidfd, parent chain) inside the box's own PID
-   namespace. It then forwards the request to the hub over `box.sock`.
-3. The hub's router for that box checks the link rules (Authority). It turns the message into a prompt through the
-   target's harness adapter and writes it through the box process. A message to an agent outside the box has no
-   address to go to.
-4. **While the hub restarts,** messaging pauses: the command waits for a while, then fails with a clear error, and the
-   agents keep running. (Routing inside the box would avoid the pause, but would put harness interfaces into the
-   long-lived box process.)
+1. An agent runs `noclip-msg`. The command sends one request to the hub's own socket in the box's journal folder,
+   `/run/noclip/state/msg.sock`, and prints the answer ([agent-messages.md](agent-messages.md)). The box process takes
+   no part.
+2. The hub takes the box from the socket the request came through, and the agent from the token in the run's
+   environment. A message to an agent outside the box has no address to go to.
+3. **While the hub restarts,** the command repeats its request for up to 60 s, then fails with a clear error, and the
+   agents keep running.
 
-Within a box, an agent can fake another agent's messages. A box is one trust domain, so that is accepted.
+**Only the host box's agents have this for now.** A box can write its journal folder, so a program in it can replace
+the socket there. Within a box that is accepted, as is one agent reading another's token: a box is one trust domain.
 
 ## Lifetime
 
