@@ -56,7 +56,8 @@ an earlier shell reads (`pending`, `agents`, `page:`), so a rolled-back shell ne
 `?mock=1&scenario=box-<name>` adds one box in the state `<name>` of `boxScenarios` (`shared/mock-box-hub.ts`); an
 `agent-` name adds an agent in that state too. `box-old-hub` is a hub without boxes. `failNextBox(failure)` on
 `window.__mockHub` makes the next box request end as an incomplete or pending creation, a failed or unconfirmed
-start or stop, missing logins, or a refused resume. The mock runs nothing: its transitions are immediate.
+start or stop, missing logins, or a refused resume. `restartHub()` restarts the mock hub and `recoverBoxes()` ends
+the recovery that follows. The mock runs nothing: its transitions are immediate.
 
 ## DOM surface
 

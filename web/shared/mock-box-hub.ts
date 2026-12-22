@@ -110,6 +110,21 @@ export class MockBoxes {
   failNext(failure: BoxFailure) {
     this.failure = failure;
   }
+  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. */
+  restart() {
+    const remembered: (BoxReason | undefined)[] = ["start_failed", "exited", "check_failed", "settings_changed", "unit_active"];
+    for (const box of this.boxes) {
+      if (remembered.includes(box.reason)) delete box.reason;
+      if (box.phase === "running" && box.router !== "restart") box.router = "recovering";
+      // No preparer is left to finish it.
+      if (box.phase === "creating") box.reason ??= "incomplete";
+    }
+  }
+  /** The hub has caught up: recovering boxes take work again. */
+  recover() {
+    for (const box of this.boxes)
+      if (box.router === "recovering" && box.reason !== "stalled") this.set(box, box.phase);
+  }
   private take<F extends BoxFailure>(...wanted: F[]): F | undefined {
     const failure = wanted.find((f) => f === this.failure);
     if (failure) this.failure = undefined;

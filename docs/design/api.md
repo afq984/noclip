@@ -915,6 +915,11 @@ hub without these messages answers them with `bad_request`.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
+**After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,
+so `resume.sends.since` still works, and box and terminal rows page together. Boxes and agents are listed again, running
+boxes as recovering until the hub has caught up, and held prompts stay held. A creation that was under way is listed
+`incomplete`. What the hub keeps of a refusal waits for the saved-records design.
+
 **Box status.** A delta carries each changed box whole, in `boxUpsert`. A start or stop that isn't `ok` is
 `box_unavailable`, `outcome_unknown`, or `box_failed{box,reason}`. The hub's code behind these: `Manager.Create` and
 `SetRunning` in `internal/hub/boxes/router.go`.

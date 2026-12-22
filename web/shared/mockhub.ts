@@ -11,6 +11,7 @@ import type {
   Ask,
   BoxSend,
   ClientMessage,
+  CloseCode,
   Frame,
   Diff,
   ErrorCode,
@@ -89,7 +90,10 @@ function answerVisible(text: string, columns: number): boolean {
 
 /** A single server may have many transports/devices. All mutations serialize on the JS turn. */
 export class MockHub {
-  readonly epoch = "e_fixture";
+  epoch = "e_fixture";
+  private restarts = 0;
+  /** The protocol this hub speaks. Serving boxes moves it to 3 (api.md §2.9). */
+  proto = 2;
   private version = 1;
   private sendVersion = 0;
   private chatVersion = 0;
@@ -190,6 +194,25 @@ export class MockHub {
 
   readonly fixtures: Fixtures;
   readonly boxes: MockBoxes;
+  /**
+   * The hub process restarts: a new epoch and an empty delta journal. Sends and
+   * their versions, boxes, agents and keys stay. Every client is disconnected.
+   */
+  restart() {
+    // Requests still waiting and replies not yet delivered go with the old process.
+    this.waitingSends = [];
+    this.heldWindows &&= [];
+    for (const type in this.heldPages) this.heldPages[type as HeldChatReply] = [];
+    this.epoch = `e_fixture_${++this.restarts}`;
+    this.version = 1;
+    this.journal = [];
+    this.boxes.restart();
+    for (const a of this.agents) if (a.box && a.driver) this.derive(a);
+    for (const c of this.clients) {
+      c.life++;
+      c.setOnline(false);
+    }
+  }
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement
    * establishes delivery. */
@@ -863,7 +886,7 @@ export class MockHub {
   connected(c: MockTransport) {
     this.emit(c, {
       t: "hello",
-      proto: 2,
+      proto: this.proto as 2,
       hubId: "hub_fixture",
       nonce: "mock-nonce",
       now: this.clock,
@@ -877,6 +900,11 @@ export class MockHub {
     // The hub's envelope rule (api.md): a request id is at most 16 characters.
     if (re.length > 16) { err("bad_request"); return; }
     if (q.t === "auth") {
+      if (q.proto !== this.proto) {
+        c.closed = 4426;
+        c.setOnline(false);
+        return;
+      }
       c.authenticated = true;
       this.emit(c, {
         t: "welcome",
@@ -1823,6 +1851,8 @@ export class MockTransport implements Transport {
   screens = new Set<string>();
   private hub: MockHub;
   readonly device: string;
+  /** Why the hub closed the socket, when it did. */
+  closed: CloseCode | undefined;
   constructor(hub: MockHub, device: string) {
     this.hub = hub;
     this.device = device;
@@ -1839,10 +1869,13 @@ export class MockTransport implements Transport {
       this.connections.delete(fn);
     };
   }
+  /** Which hub process this socket is to. */
+  life = 0;
   emit(m: HubMessage) {
+    const life = this.life;
     if (this.online)
       queueMicrotask(() => {
-        if (this.online) for (const fn of this.listeners) fn(m);
+        if (this.online && life === this.life) for (const fn of this.listeners) fn(m);
       });
   }
   connect() {
@@ -1978,6 +2011,8 @@ type HeldChatReply = "conv.page" | "chat.page" | "chat.msg";
 
 export interface MockControl {
   failNextBox(failure: BoxFailure): void;
+  restartHub(): void;
+  recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
@@ -2130,6 +2165,8 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   window.__mockHub = {
     failNextBox: (failure) => hub.boxes.failNext(failure),
+    restartHub: () => hub.restart(),
+    recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),

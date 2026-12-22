@@ -375,6 +375,118 @@ test("one suspended agent leaves its neighbor working", async () => {
   assert.equal(await result(prompt(agent("a-scenario"), "prompt-02")), "agent_suspended");
 });
 
+test("a restart drops what was in flight and leaves no creation preparing", async () => {
+  const { hub, transport, messages, agent, box } = await setup("agent-starting");
+  hub.boxes.boxes.push({ box: "b-new", label: "x", harnesses: [], phase: "creating" });
+  hub.holdSendRequests(true);
+  transport.send({ ...prompt(agent("a-scenario"), "prompt-01"), id: "p1" } as ClientMessage);
+  hub.setStatus(agent("a-scenario").m, "a-scenario", "working");
+  messages.length = 0;
+  hub.proto = 3;
+  hub.restart();
+  transport.setOnline(true);
+  await flush();
+  assert.deepEqual(messages.map((m) => m.t === "hello" ? m.proto : m.t), [3]);
+  hub.holdSendRequests(false);
+  assert.equal(hub.inspect().sends.length, 0);
+  assert.equal(box("b-new").reason, "incomplete");
+});
+
+test("a restarted hub keeps what it saved and nothing of the old epoch", async () => {
+  const { hub, transport, messages, connect, request, result, agent, snapshot, box } = await setup("running");
+  const started = await request({ t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" });
+  assert.ok(started.t === "ok" && started.agent);
+  const id = started.agent;
+  assert.equal(await result(prompt(agent(id), "prompt-01")), "delivered");
+  assert.equal(await result(prompt(agent(id), "prompt-02")), "queued");
+  const version = Math.max(...hub.inspect().sends.map((s) => s.state.version));
+  hub.restart();
+  assert.equal(transport.online, false);
+  messages.length = 0;
+  transport.setOnline(true);
+  transport.send({ t: "auth", proto: 2, device: "dev_phone", sig: "mock", shell: "test" });
+  transport.send({ t: "resume", id: "again", agents: { epoch: snapshot.epoch, v: snapshot.v },
+    sends: { since: version - 1 } });
+  await flush();
+  const next = messages.find((m) => m.t === "agents.snapshot") as Snapshot;
+  assert.ok(next && next.epoch !== snapshot.epoch);
+  assert.deepEqual(messages.flatMap((m) => m.t === "send.state" ? [[m.rid, m.state]] : []), [["prompt-02", "queued"]]);
+  assert.equal(box("b-scenario").router, "recovering");
+  assert.equal(await result(prompt(agent(id), "prompt-03")), "box_unavailable");
+  hub.boxes.recover();
+  hub.setStatus(agent(id).m, id, "idle");
+  const held = hub.inspect().sends.find((s) => s.request.rid === "prompt-02")!.state;
+  assert.ok(held.state === "done" && held.outcome === "delivered" && held.version > version);
+  await connect();
+});
+
+test("a reply lost after the hub committed is answered again, not done again", async () => {
+  const { hub, transport, connect, request, messages, agent } = await setup("running");
+  /** Sends, then drops the line before the reply arrives. */
+  const lose = async (q: Without<ClientMessage>) => {
+    transport.send({ ...q, id: "lost" } as ClientMessage);
+    transport.setOnline(false);
+    await flush();
+    transport.setOnline(true);
+    await connect();
+    return request(q);
+  };
+  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["claude"] };
+  const made = await lose(create as Without<ClientMessage>);
+  assert.ok(made.t === "ok" && made.box);
+  assert.equal(hub.boxes.boxes.length, 2);
+  const started = await lose({ t: "agent.start", key: "s1", box: "b-scenario", harness: "claude" });
+  assert.ok(started.t === "ok" && started.agent);
+  assert.equal(hub.inspect().agents.filter((a) => a.box?.box === "b-scenario").length, 1);
+  messages.length = 0;
+  const again = await lose(prompt(agent(started.agent), "prompt-01"));
+  assert.ok(again.t === "send.state" && again.state === "done");
+  assert.equal(hub.inspect().sends.length, 1);
+  // Paired again, the same key is another device's: the app must not send it.
+  const paired = hub.transport("dev_new");
+  paired.connect();
+  paired.send({ t: "auth", proto: 2, device: "dev_new", sig: "mock", shell: "test" });
+  paired.send({ ...create, id: "n1" } as ClientMessage);
+  await flush();
+  assert.equal(hub.boxes.boxes.length, 3);
+});
+
+test("a shell of the old protocol is closed with 4426 before anything else", async () => {
+  const { hub } = await setup();
+  hub.proto = 3;
+  const old = hub.transport("dev_old"), seen: HubMessage["t"][] = [];
+  old.subscribe((m) => seen.push(m.t));
+  old.connect();
+  old.send({ t: "auth", proto: 2, device: "dev_old", sig: "mock", shell: "test" });
+  await flush();
+  assert.deepEqual([old.closed, old.online, seen.includes("welcome")], [4426, false, false]);
+});
+
+test("box and terminal sends page together in version order", async () => {
+  const { transport, messages } = await setup("running");
+  const base = { clientAt: 0, heldMs: 1, kind: "keys", aim: { stable: "" }, payload: { keys: ["Enter"], count: 1 } };
+  for (let i = 0; i < 260; i++) {
+    transport.send({ ...base, t: "send", id: "t", rid: `terminal-${i}`, m: "local", term: "claude" } as ClientMessage);
+    transport.send({ t: "box.send", id: "b", rid: `boxed-${1000 + i}`, box: "b-scenario", agent: "a-none", clientAt: 0,
+      heldMs: 0, kind: "text", aim: { conv: "c" }, payload: { text: "go" } });
+  }
+  await flush();
+  const page = async (since: number) => {
+    messages.length = 0;
+    transport.send({ t: "resume", id: `p${since}`, sends: { since } });
+    await flush();
+    return { rows: messages.flatMap((m) => m.t === "send.state" ? [m] : []),
+      more: messages.find((m) => m.t === "sends.more") };
+  };
+  const first = await page(0);
+  assert.ok(first.rows.length === 500 && first.more?.t === "sends.more");
+  const rest = await page(first.more.since);
+  assert.deepEqual([rest.rows.length, rest.more], [20, undefined]);
+  const all = [...first.rows, ...rest.rows];
+  assert.ok(all.every((r, i) => !i || r.version > all[i - 1]!.version));
+  assert.ok(all.some((r) => r.m === "local") && all.some((r) => r.m === undefined));
+});
+
 test("discard approves the loss it was shown, on both streams", async () => {
   const { result, agent } = await setup("agent-loss");
   const box = agent("a-scenario").box!;
