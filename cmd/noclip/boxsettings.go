@@ -287,6 +287,9 @@ func boxFolder(dir int, base, name, role string, save boxes.SaveFolder) (int, er
 
 var firstLogins = creds.First
 
+// unready has the app told what the host refused.
+func unready(err error) error { return fmt.Errorf("%w: %w", api.NotSetUp(err.Error()), err) }
+
 // boxSetup uses the serving hub's effective paths and native program.
 func (h hubServing) boxSetup() (boxes.Setup, error) {
 	if len(embeddedBox) == 0 {
@@ -336,7 +339,6 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 	// What would stop any new box: a folder that can't be used, or a login file
 	// that can't be copied.
 	s.Ready = func(names []string) error {
-		unready := func(err error) error { return fmt.Errorf("%w: %w", api.NotSetUp(err.Error()), err) }
 		for _, p := range [][2]string{{state, "boxes"}, {s.RuntimeDir, "noclip/boxes"}, {s.ConfigHome, "noclip/boxes"}, {s.DataHome, "noclip/boxes"}} {
 			dir, err := openPrivate(p[0], strings.Split(p[1], "/")...)
 			if err != nil {
@@ -422,19 +424,27 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		if save == nil {
 			return errors.New("missing box folder recorder")
 		}
+		// A failed save has database text, which stays in the log.
+		var unsaved error
+		record := func(role string, inode uint64, birth unix.StatxTimestamp) error {
+			unsaved = save(role, inode, birth)
+			return unsaved
+		}
 		if err := publish(id, want, false, true); err != nil {
-			return err
+			return unready(err)
 		}
 		for _, p := range []struct{ role, root, dir string }{
 			{"journal", state, "boxes"}, {"runtime", s.RuntimeDir, "noclip/boxes"},
 		} {
 			dir, err := openPrivate(p.root, strings.Split(p.dir, "/")...)
 			if err != nil {
-				return err
+				return unready(err)
 			}
-			fd, err := boxFolder(dir, p.root+"/"+p.dir, id, p.role, save)
-			if err != nil {
+			fd, err := boxFolder(dir, p.root+"/"+p.dir, id, p.role, record)
+			if unsaved != nil {
 				return err
+			} else if err != nil {
+				return unready(err)
 			}
 			unix.Close(fd)
 		}

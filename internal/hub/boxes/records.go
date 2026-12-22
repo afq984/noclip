@@ -299,6 +299,12 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 				next.Phase = "stopped"
 			}
 		}
+		// The last run alone says whether it was cut off, and a Stop ends that too.
+		if b.Instance != "" || reason == "stopped" {
+			if _, err := c.ExecContext(ctx, forgetExit, b.ID); err != nil {
+				return err
+			}
+		}
 		if b.Instance == "" {
 			return nil
 		}
@@ -327,6 +333,19 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 		}
 		return nil
 	})
+}
+
+// An instance retired as "exited", or replaced, went without a Stop. Its box
+// reads exited until it starts again or the user stops it.
+const (
+	exitRecorded = `SELECT EXISTS (SELECT 1 FROM box_instances WHERE box=? AND retired_reason IN ('exited','replacement'))`
+	forgetExit   = `UPDATE box_instances SET retired_reason='past' WHERE box=? AND retired_reason IN ('exited','replacement')`
+)
+
+// dismiss records the user's Stop of a box that had already gone.
+func (r records) dismiss(ctx context.Context, id string) error {
+	_, err := r.db.DB.ExecContext(ctx, forgetExit, id)
+	return err
 }
 
 // Record confirmation before host cleanup. A live launch must still end.

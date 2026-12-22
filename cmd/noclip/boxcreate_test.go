@@ -18,6 +18,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/store"
 	"golang.org/x/sys/unix"
@@ -925,5 +926,32 @@ func TestCreateBoxPublishedRetry(t *testing.T) {
 				t.Fatal("published after change", err)
 			}
 		})
+	}
+}
+
+// A start the host refuses says why, as a creation does. What a failed save
+// says stays in the log.
+func TestStartSaysWhatTheHostRefuses(t *testing.T) {
+	e := createEnv(t)
+	made, err := e.create(t)
+	createCheck(t, err)
+	s := e.setup(t)
+	want, err := launch.ReadSettings(s.ConfigHome, made.ID)
+	createCheck(t, err)
+	republish := func(saved error) (string, bool) {
+		t.Helper()
+		err := s.Republish(made.ID, want, func(string, uint64, unix.StatxTimestamp) error { return saved })
+		if err == nil {
+			t.Fatal("republished")
+		}
+		why, ok := errors.AsType[api.NotSetUp](err)
+		return string(why), ok
+	}
+	if why, ok := republish(errors.New("SQL logic error")); ok {
+		t.Fatal("the app is told", why)
+	}
+	createCheck(t, os.Chmod(e.h.State+"/boxes", 0755))
+	if why, ok := republish(nil); !ok || !strings.HasSuffix(why, "boxes must be the user's own and private") {
+		t.Fatal(why, ok)
 	}
 }

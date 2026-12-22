@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
 )
@@ -23,12 +24,21 @@ type Boxes struct {
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
 	// Power runs box.start and box.stop.
 	Power func(ctx context.Context, box string, on bool) error
+	// Start runs agent.start.
+	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 }
 
-// NotSetUp is why boxes couldn't be turned on, in words the app may show.
+// NotSetUp is what the hub's host refused, in words the app may show: nothing
+// from inside a box, and no secrets.
 type NotSetUp string
 
-func (e NotSetUp) Error() string { return string(e) }
+// Error is the sentence, cut to what a reply should carry. It may name a path.
+func (e NotSetUp) Error() string {
+	if len(e) <= 512 {
+		return string(e)
+	}
+	return strings.ToValidUTF8(string(e[:512]), "") + "…"
+}
 
 // boxRequest answers a box request, refusing in the mock's order.
 func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
@@ -43,7 +53,9 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.createBox(id, req)
 	case t == "box.start" || t == "box.stop":
 		x.powerBox(id, get[string](req, "box"), t == "box.start")
-	default: // agents
+	case t == "agent.start":
+		x.startAgent(id, req)
+	default: // agent.stop and agent.resume
 		x.err(id, "not_supported")
 	}
 }
@@ -85,6 +97,87 @@ func (x *connection) powerBox(id, box string, on bool) {
 	}()
 }
 
+// startAgent answers agent.start, refusing in the mock's order.
+func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
+	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
+		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model")}
+	given := func(name string) bool { _, ok := req[name]; return ok }
+	_, listed := x.s.State.ListedBox(q.Box)
+	switch {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model):
+		x.err(id, "bad_request")
+	case given("mode") && q.Mode == "": // an empty one here would mean the default
+		x.err(id, "not_supported")
+	default:
+		go func() { // the start goes on when this connection drops
+			made, err := x.s.Boxes.Start(context.Background(), q)
+			x.reply(id, x.s.started(q.Box, made, err), 0)
+		}()
+	}
+}
+
+// badFolder and badModel are the forms refused whatever the box's state (api.md §2.9).
+func badFolder(folder string) bool {
+	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
+	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
+		slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd))
+}
+
+func badModel(model string) bool {
+	return model == "" || wireSize(model) > 128 || strings.HasPrefix(model, "-") || strings.ContainsFunc(model, unicode.IsControl)
+}
+
+// wireSize is what a string takes in a message, without its quotes.
+func wireSize(s string) int {
+	wire, _ := json.Marshal(s)
+	return len(wire) - 2
+}
+
+// started is the reply to agent.start. Errors are logged, not sent.
+func (s *Server) started(box string, made boxes.StartedAgent, err error) map[string]any {
+	switch {
+	case err == nil:
+		return map[string]any{"t": "ok", "box": box, "agent": made.Agent, "run": made.Run}
+	case errors.Is(err, boxes.ErrKeyReused):
+		return boxError("rid_conflict", "rid_conflict", nil)
+	case errors.Is(err, boxes.ErrFolder):
+		return boxError("bad_request", "bad_request", map[string]string{"reason": "folder"})
+	case errors.Is(err, boxes.ErrNotOffered):
+		return boxError("not_supported", "not_supported", nil)
+	case errors.Is(err, boxes.ErrUnknown):
+		log.Printf("box %s: agent.start: %v", box, err)
+		msg := "outcome_unknown"
+		if why, ok := errors.AsType[NotSetUp](err); ok { // boxes couldn't be set up
+			msg = why.Error()
+		}
+		return boxError("outcome_unknown", msg, nil)
+	}
+	log.Printf("box %s: no agent started: %v", box, err)
+	b, _ := s.State.ListedBox(box)
+	status := boxState(b)
+	if status == "running" { // and yet it takes no work
+		status = "recovering"
+	}
+	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+}
+
+// boxState is the status the app shows for a box (web/shared/box-status.ts).
+func boxState(b hub.Box) string {
+	switch {
+	case b.Router == "restart" || b.Reason == "incompatible":
+		return "restart"
+	case b.Reason == "" || b.Reason == "check_failed" || b.Reason == "settings_changed":
+		if b.Router != "" {
+			return "recovering"
+		}
+		return cmp.Or(map[string]string{"creating": "preparing"}[b.Phase], b.Phase)
+	}
+	return cmp.Or(map[string]string{"incomplete": "incomplete", "pending_install": "pending", "start_unconfirmed": "starting",
+		"stop_unconfirmed": "stopping", "stalled": "recovering", "recovery_failed": "recovering"}[b.Reason], "failed")
+}
+
 // unavailable refuses a start or stop of a box as the app sees it now, or nil.
 // A Stop goes through for a closed box: it only stops the unit.
 func (s *Server) unavailable(id string, on bool) map[string]any {
@@ -117,10 +210,10 @@ func powered(box string, err error) map[string]any {
 	log.Printf("box %s: %v", box, err)
 	code, msg, reason := "box_failed", "box_failed", "setup"
 	var f *boxes.Failure
-	var why NotSetUp
 	if errors.As(err, &f) {
 		code, msg, reason = f.Code, f.Code, f.Reason
-	} else if errors.As(err, &why) {
+	}
+	if why, ok := errors.AsType[NotSetUp](err); ok {
 		msg = why.Error()
 	}
 	if code == "outcome_unknown" {
@@ -163,8 +256,9 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 	return out
 }
 
-// Agents in boxes aren't served yet, so no harness offers to start one.
-var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": false}, {"kind": "codex", "name": "Codex", "agents": false}}
+// The hub can start Claude Code in a box. It can't start Codex yet.
+var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": true, "modes": boxes.ClaudeModes, "models": boxes.ClaudeModels},
+	{"kind": "codex", "name": "Codex", "agents": false}}
 
 // welcomeBoxes adds what an app is told about boxes. Box records that
 // can't be read turn boxes off for it, and nothing else.

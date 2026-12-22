@@ -13,7 +13,7 @@ export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed"
-  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder"
+  | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
 export interface BoxHost {
   agents(): Agent[];
@@ -121,9 +121,9 @@ export class MockBoxes {
   failNext(failure: BoxFailure) {
     this.failure = failure;
   }
-  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. */
+  /** A hub restart forgets the last attempt's reason, and has to reconnect each running box. "exited" is saved. */
   restart() {
-    const remembered: (BoxReason | undefined)[] = ["start_failed", "exited", "check_failed", "settings_changed", "unit_active"];
+    const remembered: (BoxReason | undefined)[] = ["start_failed", "check_failed", "settings_changed", "unit_active"];
     for (const box of this.boxes) {
       if (remembered.includes(box.reason)) delete box.reason;
       if (box.phase === "running" && box.router !== "restart") box.router = "recovering";
@@ -368,7 +368,7 @@ export class MockBoxes {
     if (box.phase === "stopped") {
       this.take("check_failed");
       if (this.take("stop_unconfirmed")) return this.checkFailed(box);
-      if (box.reason === "check_failed") this.set(box, "stopped");
+      if (box.reason === "check_failed" || box.reason === "exited") this.set(box, "stopped");
       return ok();
     }
     this.set(box, "stopping");
@@ -407,6 +407,8 @@ export class MockBoxes {
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     this.host.add(a);
     this.launch(a);
+    // Saved, and the hub can't say so: the same key gets the agent.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ box: q.box, agent: term, run });
   }
   /** A new attempt goes from reserved to ready at once, unless a failure is staged. */

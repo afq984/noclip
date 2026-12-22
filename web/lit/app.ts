@@ -19,6 +19,7 @@ import {
 import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
+import "./box-sheet.ts";
 import {
   bySince,
   stateWord,
@@ -37,7 +38,7 @@ import { Connection } from "./connection.ts";
 import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
-import "./transcript.ts";
+import { awayLine } from "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxNote, boxOf, listOrder } from "./boxes.ts";
@@ -54,6 +55,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
+  @state() accessor boxSheet = "";
   @state() accessor holdBusy = false;
   @state() accessor holdFailed = "";
   @state() private accessor managerPending: string | undefined;
@@ -95,6 +97,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.addEventListener("keydown", this.keyboard);
     this.addEventListener("paste", this.paste);
     this.addEventListener("open-chat-switch", this.openChatSwitch);
+    this.addEventListener("box-sheet", this.openBoxSheet);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -108,6 +111,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.removeEventListener("keydown", this.keyboard);
     this.removeEventListener("paste", this.paste);
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
+    this.removeEventListener("box-sheet", this.openBoxSheet);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (
@@ -200,6 +204,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.composerFocused = false;
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
+    this.boxSheet = "";
     this.hub.navigate(path);
   }
   private shownRoute = "";
@@ -299,6 +304,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.dragFiles = false;
     if (!this.hub.agent?.box) this.hub.chat.add([...event.dataTransfer.files]);
   }
+  private openBoxSheet = (event: Event) => {
+    this.boxSheet = (event as CustomEvent<string>).detail;
+  };
   private openChatSwitch = () => {
     this.managerFailed = "";
     this.promptsOpen = true;
@@ -328,6 +336,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       ),
     );
   };
+  /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
+  private copyNote() {
+    const m = this.hub,
+      away =
+        m.view === "transcript" &&
+        m.page &&
+        m.chat.filter !== "chat" &&
+        !m.chatWithoutTranscript
+          ? m.away()
+          : undefined;
+    return away
+      ? html`<p class="skeleton away-note">
+          ${awayLine(away, " · showing a saved copy")}
+        </p>`
+      : nothing;
+  }
   private composer() {
     const m = this.hub,
       a = m.agent;
@@ -628,6 +652,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ></hub-transcript
         >${m.view === "screen" ? html`<hub-screen .model=${m} .keysOpen=${this.dock === "keys"} .toggleKeys=${() => this.toggleDock()}></hub-screen>` : nothing}
       </div>
+      ${this.copyNote()}
       ${
         a
           ? this.composer()
@@ -1166,7 +1191,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.sheets()}<hub-chat-viewer
+      ${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer

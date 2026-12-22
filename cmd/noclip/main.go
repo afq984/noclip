@@ -545,7 +545,8 @@ func run() error {
 		return e
 	}
 	registry := state.New(db)
-	host := &hubBoxes{db: db, off: off, tell: tellBox(db, registry)} // before anything changes a box
+	host := &hubBoxes{db: db, off: off} // before anything changes a box
+	host.tell, host.read = tellBox(db, registry)
 	defer host.close()
 	if used && off == nil {
 		if _, e := host.on(); e != nil {
@@ -586,8 +587,9 @@ func run() error {
 		defer web.close()
 		web.handler.Boxes = showBoxes(ctx, db, registry, off)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
-		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		web.handler.Boxes.Start = host.start(serving)
 		host.supervise(ctx, serving)              // once the app's list is filled
+		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
 	}
 	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
 		logCtx, stopLog := context.WithCancel(ctx)

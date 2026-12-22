@@ -78,7 +78,8 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	}
 	changed := cutOff
 	changed.Phase, changed.Reason = "running", ""
-	tellBox(db, registry)(changed)
+	tell, _ := tellBox(db, registry)
+	tell(changed)
 	if got := listedAgents(registry.All()); got != "box:b-1 a-1 unconfirmed false" {
 		t.Fatal(got)
 	}
@@ -93,7 +94,6 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	stderr := os.Stderr
 	os.Stderr = log
 	defer func() { os.Stderr = stderr }()
-	tell, changed := tellBox(db, registry), changed
 	changed.Phase = "stopped"
 	tell(changed)
 	tell(changed)
@@ -342,4 +342,44 @@ func (s *serveEnv) phone(t *testing.T) *phone {
 	p := connectPhoneObserved(t, origin, origin, call("pair")["code"].(string), &http.Client{Transport: transport, Timeout: 4 * time.Second}, nil, nil)
 	p.until(t, func() bool { return p.last["agents.snapshot"] != nil })
 	return p
+}
+
+// The live loop doesn't wait for a reading, and any number of changes while one
+// runs make one more.
+func TestLaterReads(t *testing.T) {
+	reading, release := make(chan string), make(chan struct{})
+	changed := later(func(box string) {
+		reading <- box
+		<-release
+	})
+	ask := func(box string) { changed(boxes.AgentRun{Box: box, Agent: "a-1"}) }
+	next := func() string {
+		t.Helper()
+		select {
+		case box := <-reading:
+			return box
+		case <-time.After(5 * time.Second):
+			t.Fatal("nothing was read")
+			return ""
+		}
+	}
+	ask("b-1")
+	first := next()
+	for range 100 {
+		ask("b-1")
+	}
+	ask("b-2") // another box doesn't wait for this one
+	second := next()
+	release <- struct{}{}
+	release <- struct{}{}
+	third := next()
+	release <- struct{}{}
+	if first != "b-1" || second != "b-2" || third != "b-1" {
+		t.Fatal(first, second, third)
+	}
+	select {
+	case box := <-reading:
+		t.Fatal("read again", box)
+	case <-time.After(100 * time.Millisecond):
+	}
 }

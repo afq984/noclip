@@ -454,6 +454,48 @@ kbd {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
 }
+.box-head {
+  display: flex;
+  align-items: center;
+}
+.box-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+.box-more {
+  flex: none;
+  width: var(--target);
+  margin-top: var(--space-3);
+}
+/* Its text starts where the rows' names do. */
+.box-act {
+  margin: 0 var(--space-2) var(--space-2)
+    calc(
+      var(--space-2) + var(--space-0) + 12px + var(--space-2) - var(--space-3)
+    );
+}
+.box-act:disabled,
+.box-sheet-act:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+.box-act:disabled:hover {
+  background: transparent;
+}
+.box-wait {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
+}
+.box-sheet-title + .box-sheet-act {
+  margin-top: var(--space-4);
+}
+.box-sheet-title {
+  overflow-wrap: anywhere;
+}
 .box-notice {
   margin: 0 var(--space-2) var(--space-2)
     calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));
@@ -1935,6 +1977,21 @@ p {
   padding: var(--space-4);
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+/* The composer's inset, which leaves a short machine name whole on a narrow phone. */
+.away-note {
+  padding-inline: var(--space-3);
+}
+.away-line {
+  display: flex;
+  white-space: nowrap;
+}
+.away-line > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.away-line > :last-child {
+  flex: none;
 }
 .pairing {
   max-width: var(--measure);

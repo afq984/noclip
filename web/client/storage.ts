@@ -83,13 +83,15 @@ export const credentials = {
       });
     } finally { db.close(); }
   },
-  async clear() {
+  /** Waits for every open connection to close, and says so when one doesn't at once. */
+  async clear(blocked?: () => void) {
     const names = new Set([DATABASE, "hub-lit-v1",
       ...((await indexedDB.databases?.()) ?? []).flatMap(db => db.name ? [db.name] : []),
     ]);
     await Promise.all([...names].map(name => new Promise<void>((resolve, reject) => {
       const request = indexedDB.deleteDatabase(name);
       request.onsuccess = () => resolve(); request.onerror = () => reject(request.error);
+      request.onblocked = () => blocked?.();
     })));
     try { globalThis.localStorage?.removeItem("hub-lit-draft-recovery"); } catch { /* Storage may be denied independently of IndexedDB. */ }
   },

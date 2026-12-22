@@ -26,7 +26,8 @@ type hubBoxes struct {
 	mu      sync.Mutex
 	manager *boxes.Manager // nil while boxes are off
 	closed  bool
-	tell    func(hub.Box) // told of each box that changes
+	tell    func(hub.Box)    // told of each box that changes
+	read    func(box string) // puts a box's agents in the app's list again
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -54,6 +55,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		return nil, fmt.Errorf("%w: %w", errBoxRecords, err)
 	}
 	m.OnChange(h.tell)
+	m.OnAgents(boxes.AgentEvents{Changed: later(h.read)})
 	h.manager = m
 	return m, nil
 }
@@ -95,6 +97,46 @@ func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool)
 			return err
 		}
 		return m.SetRunning(ctx, id, setup, on)
+	}
+}
+
+// start runs the app's agent.start.
+func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error) {
+	return func(ctx context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
+		m, setup, err := h.ready(serving)
+		if err != nil { // an earlier request with this key may have saved its agent
+			return boxes.StartedAgent{}, fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
+		}
+		made, err := m.StartAgent(ctx, setup, q)
+		h.read(q.Box) // a start with no process may have settled with nothing else to tell of it
+		return made, err
+	}
+}
+
+// later reads a box's agents on a goroutine of its own, once for all that is
+// asked of the box meanwhile: the hub's live loop must not wait.
+func later(read func(box string)) func(boxes.AgentRun) {
+	var mu sync.Mutex
+	again := map[string]bool{} // boxes with a reader, and whether to read once more
+	return func(a boxes.AgentRun) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, busy := again[a.Box]
+		again[a.Box] = true
+		if busy {
+			return
+		}
+		go func() {
+			mu.Lock()
+			defer mu.Unlock()
+			for again[a.Box] {
+				again[a.Box] = false
+				mu.Unlock()
+				read(a.Box)
+				mu.Lock()
+			}
+			delete(again, a.Box)
+		}()
 	}
 }
 
@@ -145,22 +187,34 @@ func (h *hubBoxes) close() {
 	}
 }
 
-// tellBox puts a box, and then its agents as the records have them, in the
-// app's list.
-func tellBox(db *store.Store, registry *state.Registry) func(hub.Box) {
+// tellBox is how the app's list is told of a box, with its agents as the records
+// have them, and of its agents alone. One reading at a time, so that an older one
+// never replaces a newer.
+func tellBox(db *store.Store, registry *state.Registry) (box func(hub.Box), agents func(box string)) {
+	var turn sync.Mutex
 	logged := map[string]string{} // by box, the damaged records already named
-	return func(b hub.Box) {
-		registry.Box(b)
-		agents, bad, err := boxes.Agents(context.Background(), db, b.Box, registry.Get)
-		if said := fmt.Sprint(bad); bad != nil && logged[b.Box] != said {
-			logged[b.Box] = said
-			fmt.Fprintf(os.Stderr, "noclip: box %s: some records can't be read: %s\n", b.Box, said)
+	read := func(box string) {
+		agents, bad, err := boxes.Agents(context.Background(), db, box, registry.Get)
+		if said := fmt.Sprint(bad); bad != nil && logged[box] != said {
+			logged[box] = said
+			fmt.Fprintf(os.Stderr, "noclip: box %s: some records can't be read: %s\n", box, said)
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "noclip: box %s: its agents can't be listed: %v\n", b.Box, err)
+			fmt.Fprintf(os.Stderr, "noclip: box %s: its agents can't be listed: %v\n", box, err)
 			return
 		}
-		registry.BoxAgents(b.Box, agents)
+		registry.BoxAgents(box, agents)
+	}
+	box = func(b hub.Box) {
+		turn.Lock()
+		defer turn.Unlock()
+		registry.Box(b)
+		read(b.Box)
+	}
+	return box, func(id string) {
+		turn.Lock()
+		defer turn.Unlock()
+		read(id)
 	}
 }
 
@@ -171,7 +225,7 @@ func showBoxes(ctx context.Context, db *store.Store, registry *state.Registry, o
 		fmt.Fprintln(os.Stderr, "noclip: boxes can't be listed:", err)
 		off = cmp.Or(off, errors.New("the hub can't read its box records; its log says why"))
 	}
-	tell := tellBox(db, registry)
+	tell, _ := tellBox(db, registry)
 	for _, b := range all {
 		tell(b)
 	}

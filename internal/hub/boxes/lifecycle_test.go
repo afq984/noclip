@@ -618,7 +618,7 @@ func TestUnitUncertain(t *testing.T) {
 				} else {
 					check(t, err)
 				}
-				u.history(t, b, "unit exited")
+				u.history(t, b, "stopped")
 			case "stale socket":
 				l := listen(t, s.RuntimeDir, u.id)
 				check(t, l.Close())
@@ -758,7 +758,7 @@ func TestUnitCommit(t *testing.T) {
 			u.restart(t)
 			if phase != "starting" {
 				check(t, u.set(ctx, false))
-				u.history(t, b, "unit exited")
+				u.history(t, b, "stopped")
 			}
 			u.up(t, "next", 1)
 		})
@@ -811,7 +811,7 @@ func TestUnitFreshAttempt(t *testing.T) {
 				old := getRouter(t, u.m, b)
 				u.state("", nil)
 				u.up(t, "new", 1)
-				u.history(t, b, "unit exited")
+				u.history(t, b, "exited")
 				if old.ctx.Err() == nil || old == getRouter(t, u.m, b) {
 					t.Fatal("kept old client")
 				}

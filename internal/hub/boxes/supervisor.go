@@ -46,7 +46,7 @@ func (m *Manager) supervise(id string, s Setup) {
 }
 
 // steady is how long a box has to stay open before its next trouble counts as new.
-var steady = time.Minute
+var steady = 10 * time.Second
 
 // socketFile is how a router dials. The number differs each time.
 var socketFile = regexp.MustCompile(`/proc/self/fd/[0-9]+`)
@@ -63,7 +63,7 @@ func (m *Manager) keep(id string, s Setup, wake chan struct{}) {
 		}
 		if err == nil {
 			opened := time.Now()
-			err = p.owner.follow(wake)
+			err = m.live(p.owner, p, wake)
 			m.changed(id, nil) // it's closed now
 			if time.Since(opened) >= steady {
 				delay, said = 0, ""
@@ -103,30 +103,4 @@ func (m *Manager) leave(id string, wake chan struct{}) bool {
 		delete(m.wakes, id)
 	}
 	return m.wakes[id] == nil
-}
-
-// follow returns when an open box has closed, with the reason if the box stopped
-// answering. For now it only asks the box each second, and reads no agent.
-func (r *router) follow(wake chan struct{}) error {
-	for {
-		select {
-		case <-r.ctx.Done():
-			return nil
-		case <-wake:
-		case <-time.After(time.Second):
-		}
-		r.mu.Lock()
-		closed := r.recovering != nil
-		r.mu.Unlock()
-		if closed {
-			return nil
-		}
-		ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
-		_, err := r.watch(ctx, 0, 0)
-		cancel()
-		if err != nil && r.ctx.Err() == nil {
-			r.pause()
-			return err
-		}
-	}
 }

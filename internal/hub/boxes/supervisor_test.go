@@ -293,7 +293,6 @@ func TestSuperviseSteady(t *testing.T) {
 		for range 3 {
 			r := f.opened(t, id)
 			r.pause()
-			f.m.supervise(id, f.s) // it needn't wait for the next look
 			for f.opened(t, id) == r {
 				time.Sleep(time.Millisecond)
 			}

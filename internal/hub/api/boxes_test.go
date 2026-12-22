@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/coder/websocket"
 )
 
@@ -51,11 +53,93 @@ func TestBoxRequestsAreNotServedYet(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	c, _ := connectWelcome(t, f)
-	for i, q := range []string{"box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard"} {
+	for i, q := range []string{"box.delete", "box.send", "agent.stop", "agent.resume", "agent.discard"} {
 		id := fmt.Sprint(i)
 		send(t, c, map[string]any{"t": q, "id": id})
 		if r := read(t, c); get[string](r, "re") != id || get[string](r, "code") != "not_supported" {
 			t.Fatal(q, r)
+		}
+	}
+}
+
+// agent.start gets the app's choices to the manager, and says what came of it.
+func TestAgentStart(t *testing.T) {
+	f := newAPI(t)
+	var asked []boxes.AgentStart
+	var answer error
+	f.s.Boxes = &Boxes{Start: func(_ context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
+		asked = append(asked, q)
+		return boxes.StartedAgent{Agent: "a-1", Run: "j-1"}, answer
+	}}
+	f.s.State.Box(hub.Box{Box: "b-1", Harnesses: []string{"claude"}, Phase: "running"})
+	c, _ := connectWelcome(t, f)
+	n, said := 0, ""
+	ask := func(change map[string]any) string {
+		t.Helper()
+		n++
+		q := map[string]any{"t": "agent.start", "id": fmt.Sprint(n), "key": "k", "box": "b-1", "harness": "claude"}
+		maps.Copy(q, change)
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		if said = get[string](r, "msg"); said != "" {
+			delete(r, "msg")
+		}
+		return string(raw(r))
+	}
+	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Device == "" {
+		t.Fatal(q)
+	}
+	for want, forms := range map[string][]map[string]any{
+		"bad_request": {{"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
+			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)}},
+		"not_supported": {{"mode": ""}},
+	} {
+		for _, form := range forms {
+			if got := ask(form); got != `{"code":"`+want+`","t":"err"}` {
+				t.Fatal(form, got)
+			}
+		}
+	}
+	if len(asked) != 1 {
+		t.Fatal("a refused form reached the manager", asked)
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{boxes.ErrKeyReused, `{"code":"rid_conflict","t":"err"}`},
+		{boxes.ErrFolder, `{"code":"bad_request","detail":{"reason":"folder"},"t":"err"}`},
+		{boxes.ErrNotOffered, `{"code":"not_supported","t":"err"}`},
+		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
+		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
+	} {
+		answer = c.err
+		if got := ask(nil); got != c.want {
+			t.Fatal(c.err, got)
+		}
+	}
+	// Boxes that can't be set up say why.
+	answer = fmt.Errorf("%w: %w", boxes.ErrUnknown, NotSetUp("the runtime folder is in use"))
+	if got := ask(nil); got != `{"code":"outcome_unknown","t":"err"}` || said != "the runtime folder is in use" {
+		t.Fatal(got, said)
+	}
+}
+
+// The status in box_unavailable is the one the app shows for the box.
+func TestBoxState(t *testing.T) {
+	for want, b := range map[string]hub.Box{
+		"preparing": {Phase: "creating"}, "incomplete": {Phase: "creating", Reason: "incomplete"}, "stopped": {Phase: "stopped"},
+		"pending": {Phase: "stopped", Reason: "pending_install"}, "failed": {Phase: "stopped", Reason: "closed"},
+		"starting": {Phase: "starting", Reason: "start_unconfirmed"}, "recovering": {Phase: "running", Router: "recovering"},
+		"restart": {Phase: "running", Router: "restart"}, "stopping": {Phase: "stopping", Reason: "stop_unconfirmed"},
+		"running": {Phase: "running", Reason: "check_failed"},
+	} {
+		if got := boxState(b); got != want {
+			t.Error(b, got, want)
 		}
 	}
 }
