@@ -61,7 +61,7 @@ func (o *outbound) pushTracked(v any, priority int, done chan error) bool {
 		limit = 128 << 10
 	case "agents.delta":
 		limit = 128 << 10
-	case "conv.page", "conv.events", "chat.peerRefs", "ask.detail":
+	case "conv.page", "conv.events", "chat.peerRefs", "ask.detail", "elsewhere.words":
 		limit = 64 << 10
 	case "conv.text":
 		limit = 20 << 10

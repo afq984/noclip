@@ -1415,7 +1415,8 @@ the agent no message meanwhile. It never ends the other program, nor the agent.
   session again, `open` stands in its place. It also goes if a Resume does take those words in, as it can after a crash.
   - **`elsewhere.fetch{box, agent, said}`** gets the words from the session's file, as `elsewhere.words{said, words, cut?}`:
     what the user wrote there and the texts that answered it, oldest first, without tools and their results. At most
-    48 KiB; the answers are left out first. The hub saves where they stand, not the words.
+    48 KiB; the oldest answers are left out first. The hub saves where they stand, not the words. If the file is gone or
+    has no text there, the error is `internal`.
   - **`elsewhere.dismiss{box, agent, said}`** gets `ok`, also a second time. The app sends it for × and once the user has
     sent the words to the agent. If more was said since, `said` is another one, and the old one gets `not_found`, so
     nobody dismisses what they haven't seen.

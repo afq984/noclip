@@ -37,6 +37,9 @@ type Boxes struct {
 	Resume func(context.Context, boxes.AgentResume) (string, error)
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
+	// Changed puts a box's agents in the app's list again, after a request changed
+	// their records.
+	Changed func(box string)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
