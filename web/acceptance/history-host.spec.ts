@@ -153,3 +153,30 @@ test("Settings leaves out this computer's herdr line where there's none", async 
     page.locator(".setting-row", { hasText: "Local" }),
   ).toContainText("Connected");
 });
+
+test("an old conversation that's open says nothing when the link drops", async ({
+  page,
+}) => {
+  // Opened over the link: no agent has it.
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({ response, json: { ...json, agents: [] } });
+  });
+  await page.goto("/c/local/claude/fixture?mock=1");
+  await expect(page.getByTestId("event").first()).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
+  await expect(page.getByText("Read only")).toBeVisible();
+  await expect(page.getByText(/unreachable|saved copy/)).toHaveCount(0);
+});
+
+test("an agent that ends while its screen is up leaves the transcript", async ({
+  page,
+}) => {
+  await page.goto("/a/local/claude?mock=1");
+  await page.getByRole("button", { name: "Screen" }).first().click();
+  await expect(page.locator("hub-screen")).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.removeAgent("local", "claude"));
+  await expect(page.locator("hub-screen")).toHaveCount(0);
+  await expect(page.locator("hub-transcript")).toBeVisible();
+});
