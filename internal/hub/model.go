@@ -203,6 +203,8 @@ type Driver struct {
 	Run    string `json:"run"`
 	Reason string `json:"reason,omitempty"`
 	Resume bool   `json:"resume,omitempty"`
+	// Error is the harness's last lines from a start that failed: its words, to show as text only.
+	Error string `json:"error,omitempty"`
 }
 
 // Ended reports whether the run is over: nothing about it changes before the next one.
@@ -216,6 +218,11 @@ type Agent struct {
 	StartedBy string `json:"startedBy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
 	Turn      string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
+	// A box agent's open questions, oldest first, and how many more are open than are shown.
+	Questions     []BoxQuestion `json:"questions,omitempty"`
+	MoreQuestions int           `json:"moreQuestions,omitempty"`
+	// Background is a box agent's work that still runs beside or after its main turn; nil when none is known.
+	Background *BoxBackground `json:"background,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -253,6 +260,35 @@ type Agent struct {
 	Queued        int              `json:"queued"`
 	Stale         bool             `json:"stale"`
 	AsOf          int64            `json:"asOf,omitempty"`
+}
+
+// BoxBackground is how much work still runs beside or after an agent's main turn.
+type BoxBackground struct {
+	Agents   int `json:"agents,omitempty"`
+	Commands int `json:"commands,omitempty"`
+}
+
+// BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.
+type BoxQuestion struct {
+	ID        string         `json:"id"`
+	Since     int64          `json:"since"`
+	Parts     []QuestionPart `json:"parts"`
+	Clipped   bool           `json:"clipped,omitempty"`
+	MoreParts int            `json:"moreParts,omitempty"` // of its questions, left out to fit
+}
+
+// QuestionPart is one question of those asked together.
+type QuestionPart struct {
+	Header   string           `json:"header,omitempty"`
+	Question string           `json:"question"`
+	Multiple bool             `json:"multiple,omitempty"`
+	Options  []QuestionChoice `json:"options,omitempty"`
+}
+
+// QuestionChoice is one of the answers a question offers.
+type QuestionChoice struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
 }
 
 // Box is a box as the app is told it (docs/design/api.md §2.9).

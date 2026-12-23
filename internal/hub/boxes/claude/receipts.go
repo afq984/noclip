@@ -139,15 +139,16 @@ func (d *decoder) receipt(end int64, f fields) {
 
 // permission reports whether a request asks the user to allow a tool. The
 // agent's own questions to the user carry requires_user_interaction, and are
-// known by name too, in case a version leaves the mark out. A request of
-// another kind, or with a damaged mark or name, is none.
+// known by name too, in case a version leaves the mark out. One with a damaged
+// mark is taken for a request for permission: refused, it can't wait for good.
+// A request of another kind, or with a damaged name, is none.
 func permission(r fields) bool {
 	needs, given := r["requires_user_interaction"]
 	switch r.str("tool_name") {
 	case "", "AskUserQuestion", "ExitPlanMode":
 		return false
 	}
-	return r.str("subtype") == "can_use_tool" && (!given || string(needs) == "false")
+	return r.str("subtype") == "can_use_tool" && (!given || string(needs) != "true")
 }
 
 // controlFrame decodes control responses, requests and their withdrawal.

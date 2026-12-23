@@ -19,6 +19,7 @@ import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
+import { atDesk, enterToSend } from "./enter.ts";
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -270,12 +271,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 m.setDraft(value);
                 if (!value) start.forget(m);
               }}
-              @keydown=${(event: KeyboardEvent) => {
-                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                  event.preventDefault();
-                  this.submit();
-                }
-              }}
+              @keydown=${(event: KeyboardEvent) =>
+                enterToSend(event, () => this.submit())}
             ></textarea>
             <select
               class="pick"
@@ -304,7 +301,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               type="submit"
               class="btn btn-primary"
               data-once
-              title="Start (Ctrl+Enter)"
+              title=${`Start (${atDesk() ? "Enter" : "Ctrl+Enter"})`}
               ?disabled=${!start.ready(m, text)}
             >
               ${start.waiting && !stalled && m.online ? html`<span class="spinner"></span>Starting…` : "Start"}

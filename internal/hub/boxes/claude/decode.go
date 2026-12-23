@@ -68,6 +68,7 @@ type Output struct {
 	Live           []Live
 	Version        int
 	State          []byte
+	Recounted      bool // the counts of work in the background changed
 }
 
 // ErrInput reports a checkpoint no router should hold.
@@ -77,9 +78,17 @@ type state struct {
 	Session string `json:"session"`
 	turnState
 	controlState
-	Unrecognized int64  `json:"unrecognized,omitempty"`
-	StderrBytes  int64  `json:"stderrBytes,omitempty"`
-	StderrTail   []byte `json:"stderrTail,omitempty"`
+	Background   *Background `json:"background,omitempty"`
+	Unrecognized int64       `json:"unrecognized,omitempty"`
+	StderrBytes  int64       `json:"stderrBytes,omitempty"`
+	StderrTail   []byte      `json:"stderrTail,omitempty"`
+}
+
+// Stderr is the end of what a process wrote to stderr, from its saved state.
+func Stderr(saved []byte) []byte {
+	var s state
+	json.Unmarshal(saved, &s)
+	return s.StderrTail
 }
 
 // valid checks what a saved state must hold before it is used.
@@ -200,6 +209,9 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	typ := f.str("type")
 	if took, ok := d.turnFrame(start, end, typ, f); !ok || took && typ != "result" {
 		return ok
+	}
+	if typ == "system" && f.str("subtype") == "background_tasks_changed" && d.background(f["tasks"]) {
+		d.out.Recounted = true
 	}
 	switch typ {
 	case "stream_event", "assistant", "user", "system", "result":

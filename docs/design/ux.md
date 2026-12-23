@@ -346,7 +346,7 @@ and appear read-only as "Set on the hub".
 │ DISPLAY                              │
 │ Theme       (System)(Light)(Dark)    │
 │ Thinking          (Hidden)(Folded)   │
-│ Ctrl/⌘+Enter sends; Enter = newline  │
+│ Enter sends; Shift+Enter = newline   │
 │ DATA  Cache 12.4/50 MB     [Clear]   │
 │       2 drafts · 1 held message      │
 │ MACHINES  Local ✓ devbox ✓ sandbox-2 │
@@ -422,15 +422,17 @@ resumes. A box agent's group row shrinks to one line only while *Needs you* also
 questions and approvals it holds an agent whose last turn's outcome is unknown. Line 2 of each
 attention row starts with the box. Then come the box groups in the hub's order, then the machine
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
-user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
-heading says why the box can't take work; a running box says nothing.
-A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
-restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
-The box's name gives way to the heading's word, which is never cut.
-Under the heading there is a sentence only for what the word and the button don't say: a check
-that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
-box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
-know adds nothing.
+user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box's
+stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
+One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
+line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
+A box heading says why the box can't take work; a running box says nothing. A heading is orange only
+when the box waits for the user: "Not installed", "Failed", "Needs a restart", "Not confirmed",
+"Still running" and "Closed". The others are as quiet as "unreachable". The box's name gives way to
+the heading's word, which is never cut. Under the heading there is a sentence only for what the word
+and the button don't say: a check that failed, a setup that failed, an unconfirmed Start or Stop.
+"No agents." is said of a running box the hub is in touch with. A phase the app doesn't know reads
+"Unknown", and a reason it doesn't know adds nothing.
 
 **Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
 no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
@@ -563,7 +565,8 @@ It can do anything you can, without asking."
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
 
-**Start** (Ctrl+Enter, Cmd+Enter on a Mac) needs a place and a message. It sends one `agent.start`
+**Start** (Enter at a desk, Ctrl+Enter or Cmd+Enter anywhere, as in the composer, §5.1) needs a place
+and a message. It sends one `agent.start`
 with the message inside (api.md §2.9), saved on the device first with its key, and asked again with
 that key until the hub answers, so no second agent is made. The screen then becomes the agent's
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
@@ -574,11 +577,13 @@ send what the old one saved: the text stays in the field, as one that may not ha
 ### 5.1 Layout, Send and keys
 
 The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. With
-`enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends; on a
-hardware keyboard Ctrl/⌘+Enter sends. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
+`enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends. At a desk
+(a mouse or trackpad) Enter sends and Shift+Enter makes a new line. Ctrl/⌘+Enter sends everywhere,
+and an Enter that only finishes a composed character never does. The same holds for every agent, and
+on New agent. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
 below it (44 px on touch, 32 px with a mouse).
 The arrow means Send and Queue (Queue still sends; the hub holds it), the tray Hold and the
-terminal Type; the word is visually hidden and the title includes Ctrl+Enter. Every state except
+terminal Type; the word is visually hidden and the title includes the key that sends. Every state except
 Send has a quiet 12 px line in the composer card's bottom row, between attach and Send: "Sends when
 the turn ends", "Sends after you answer the prompt", "Offline; sends when you reconnect", "Types
 straight into the terminal".

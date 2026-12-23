@@ -47,12 +47,21 @@ import { awayLine } from "./transcript.ts";
 import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
-import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
+import {
+  boxHold,
+  boxName,
+  boxNote,
+  boxOf,
+  inStoppedFold,
+  listOrder,
+  showsStopped,
+} from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
+import { atDesk, enterToSend } from "./enter.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
@@ -207,7 +216,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       for (let offset = 1; offset <= agents.length; offset++) {
         const candidate =
           agents[(start + step * offset + agents.length) % agents.length];
-        if (candidate && !isQuiet(candidate)) {
+        // A row in a closed fold isn't walked to.
+        const unseen =
+          candidate?.box &&
+          inStoppedFold(this.hub, candidate) &&
+          !showsStopped(this.hub, candidate.box.box);
+        if (candidate && !isQuiet(candidate) && !unseen) {
           a = candidate;
           break;
         }
@@ -586,12 +600,12 @@ export class HubApp extends SignalWatcher(LitElement) {
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
               if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                if (!disabled) void m.compose();
-              }
-            }}
+            @keydown=${(e: KeyboardEvent) =>
+              enterToSend(e, () => {
+                // As Send does. Never the Stop that stands there with nothing typed.
+                if (!disabled)
+                  (e.target as HTMLTextAreaElement).form!.requestSubmit();
+              })}
           ></textarea>
           ${
             line?.show === "resume" || line?.show === "start-box"
@@ -660,7 +674,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             data-once
             ?disabled=${turn ? !m.online : disabled}
             aria-disabled=${stopping}
-            title=${turn ? "Stop" : `${sendLabel} (Ctrl+Enter)`}
+            title=${turn ? "Stop" : `${sendLabel} (${atDesk() ? "Enter" : "Ctrl+Enter"})`}
             aria-describedby=${!turn && line ? "composer-hint" : nothing}
             @click=${() => {
               // A double tap on Send ends here, on the Stop that took its place.

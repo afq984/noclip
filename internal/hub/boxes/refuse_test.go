@@ -45,9 +45,9 @@ func refuses(line string, n int, why string) bool {
 		strings.Contains(line, "noclip refused this") && strings.Contains(line, why)
 }
 
-// A request for permission is refused once, in a turn and between turns, and is
-// never an open question. The agent's own questions and what isn't recognised
-// get nothing.
+// A request for permission is refused once, in a turn and between turns, also
+// with a damaged mark, and is never an open question. The agent's own questions
+// and what isn't recognised get nothing.
 func TestRefusePermission(t *testing.T) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
@@ -58,7 +58,7 @@ func TestRefusePermission(t *testing.T) {
 		ask(requestID(2), "AskUserQuestion", own)+
 		ask(requestID(3), "ExitPlanMode", "")+
 		ask(requestID(4), "mcp__server__tool", own)+
-		ask(requestID(5), "Bash", `,"requires_user_interaction":"yes"`)+
+		ask(requestID(5), "Bash", `,"requires_user_interaction":null`)+hears+
 		strings.Replace(ask(requestID(6), "Bash", ""), "can_use_tool", "elicitation", 1)+
 		// The last one is asked in a turn.
 		`printf '{"type":"command_lifecycle","command_uuid":"`+requestID(8)+`","state":"started"}\n' | tee -a "$dir/out"; `+
@@ -69,18 +69,19 @@ func TestRefusePermission(t *testing.T) {
 	until(t, "both refusals", func() bool { _, err := os.Stat(dir + "/done"); return err == nil })
 	f.quiet(id, "a")
 	got := sent(t, dir)
-	if len(got) != 2 || !refuses(got[0], 1, "Its reason: Dangerous. Don't") || !refuses(got[1], 7, "A rule in the settings asks.") {
+	if len(got) != 3 || !refuses(got[0], 1, "Its reason: Dangerous. Don't") || !refuses(got[1], 5, "A rule in the settings asks.") ||
+		!refuses(got[2], 7, "A rule in the settings asks.") {
 		t.Fatal("was sent", got)
 	}
 	var questions, saved int
-	check(t, f.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_events WHERE kind='question' AND question IN (?,?)),
-		(SELECT count(*) FROM box_requests WHERE kind='refuse')`, requestID(1), requestID(7)).Scan(&questions, &saved))
+	check(t, f.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_events WHERE kind='question' AND question IN (?,?,?)),
+		(SELECT count(*) FROM box_requests WHERE kind='refuse')`, requestID(1), requestID(5), requestID(7)).Scan(&questions, &saved))
 	var turns string
 	check(t, f.db.DB.QueryRow(`SELECT group_concat(coalesce(turn,'')<>'' ORDER BY end_offset) FROM box_events WHERE kind='permission'`).Scan(&turns))
-	if turns != "0,0,1" {
+	if turns != "0,0,0,1" {
 		t.Error("asked in turns", turns)
 	}
-	if questions != 0 || saved != 2 {
+	if questions != 0 || saved != 3 {
 		t.Error(questions, "questions,", saved, "refusals saved")
 	}
 }

@@ -21,7 +21,9 @@ import {
   boxOffer,
   boxWaits,
   boxWhy,
+  inStoppedFold,
   listOrder,
+  showsStopped,
 } from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
  * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
@@ -195,6 +197,21 @@ export class HubAgents extends SignalWatcher(LitElement) {
     >`;
   }
 
+  /** A box's stopped agents, under one line until it's asked for. */
+  private stoppedFold(box: string, ended: Agent[]) {
+    const m = this.model,
+      shown = showsStopped(m, box);
+    return html`<button
+        class="group-h stopped-fold"
+        aria-expanded=${shown ? "true" : "false"}
+        @click=${() => m.toggleMachine(`stopped:${box}`)}
+      >
+        <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
+        ><span class="chev" aria-hidden="true">›</span>
+      </button>
+      ${shown ? ended.map((a) => this.row(a)) : nothing}`;
+  }
+
   protected render() {
     const m = this.model;
     const rows = listOrder(m);
@@ -270,6 +287,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
               return harness?.name ?? file;
             });
             const inBox = rows.filter((a) => a.box?.box === box.box);
+            const ended = inBox.filter((a) => inStoppedFold(m, a));
+            const others = inBox.filter((a) => !ended.includes(a));
             const off = !!m.boxSupport?.off;
             const pending = m.online ? m.boxAsks.pending(box) : undefined;
             const halted = m.boxAsks.stopped(box);
@@ -350,9 +369,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
                       : nothing
                 }
                 ${[
-                  ...inBox.filter((a) => !isQuiet(a)),
-                  ...inBox.filter(isQuiet),
+                  ...others.filter((a) => !isQuiet(a)),
+                  ...others.filter(isQuiet),
                 ].map((a) => this.row(a))}
+                ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
                   // Said only when the app can know: of a running box the hub is in touch with.
                   // A button under the heading stands alone.

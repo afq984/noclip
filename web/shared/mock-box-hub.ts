@@ -69,7 +69,7 @@ export const boxScenarios = {
     agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
     error: "Error: no API key found\n    at Session.start" }) },
-  "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: 1 } },
+  "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: { agents: 1, commands: 1 } } },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },
@@ -175,7 +175,26 @@ export class MockBoxes {
   }
   /** Why boxes are off, when they are. */
   off?: string;
-  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed") {
+  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed" | "host-mixed") {
+    // The host's agents in the order they were started: at work, and ended in each way.
+    if (name === "host-mixed") {
+      this.boxes.push({ ...hostBox });
+      this.host.boxChanged(this.boxes.at(-1)!);
+      const run = "j-scenario";
+      const all: [string, Partial<Agent>][] = [
+        ["a-1-stopped", { driver: { state: "stopped", run, resume: true } }],
+        ["a-2-idle", { driver: { state: "live", run }, status: "idle" }],
+        ["a-3-failed", { driver: { state: "failed", run, reason: "init_failed" } }],
+        ["a-4-stopped", { driver: { state: "stopped", run, resume: true } }],
+        ["a-5-unknown", { driver: { state: "stopped", run, resume: true }, outcome: "unknown" }],
+        ["a-6-working", { driver: { state: "live", run }, status: "working" }],
+      ];
+      for (const [term, change] of all) {
+        this.ready.add(term);
+        this.host.add({ ...this.agent("host", term, "claude"), label: term, ...change });
+      }
+      return;
+    }
     // The host's program has died: two agents of it, ended and to be resumed.
     if (name === "host-failed") {
       const box: Box = { ...hostBox, phase: "stopped", reason: "exited" };
