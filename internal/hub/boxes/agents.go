@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -76,7 +77,7 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 }
 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
-	var job, harness, session, starter, turn string
+	var job, harness, session, starter, turn, home string
 	var opened int64
 	var r run
 	var resume, lost, asks bool
@@ -94,14 +95,19 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
 			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
 			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
-		d.completions
+		d.completions,(SELECT home FROM boxes WHERE id=d.box)
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	homes := []string{home} // the box's own
+	if box == launch.HostID {
+		homes = homesOf(home) // a host agent's folder has its links followed
+	}
+	a.Cwd = homeShort(a.Cwd, homes...)
 	if starter != "owner" { // else the user started it
 		a.StartedBy = starter
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -150,6 +151,12 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 			s.Session, s.SnapshotPolicy = id, string(claude.SnapshotDefault)
 		}
 		s.Resolved = s.Requested
+		// ~ is the box's home, as the app writes it.
+		if rest, ok := strings.CutPrefix(s.Resolved.Folder, "~/"); ok {
+			s.Resolved.Folder = rest
+		} else if s.Resolved.Folder == "~" {
+			s.Resolved.Folder = ""
+		}
 		if !path.IsAbs(s.Resolved.Folder) {
 			s.Resolved.Folder = path.Join(home, s.Resolved.Folder)
 		}

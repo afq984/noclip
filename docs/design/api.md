@@ -1050,7 +1050,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   start has been sent, and in a box that doesn't answer only after 10 s, though the agent is saved at once: the app
   mustn't call a start failed before that.
   Refused whatever the box's state:
-  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
   - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
@@ -1232,7 +1232,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
-| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
+| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
