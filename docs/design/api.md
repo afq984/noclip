@@ -1388,8 +1388,10 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   twice.
   - The hub does this if its records know every prompt of the row, the row has exactly one text for each, and there are at
     most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and an empty `from` if any of it
-    may not be the user's. A row with Claude Code's tags for a paste in it stays whole too. Nothing else that the texts
-    say changes where it is split or whom a part is from.
+    may not be the user's. A row with Claude Code's tags for a paste in it stays whole too, and so does one of more than
+    1 MiB. Nothing else that the texts say changes where it is split or whom a part is from.
+  - Only a new page (`reset`) ever has fewer events for a row. While the records can't be read, a row that was split
+    stays split.
   - A hub from before this rule gave one event for such a row. A new hub's page has another `gen`, so it replaces the old
     one, and the two never stand side by side.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's

@@ -81,3 +81,25 @@ func TestCutView(t *testing.T) {
 		t.Error("fetched", got.Len(), "of", len(want))
 	}
 }
+
+// The prompts of a joined row are pieces of its text. A cut row has none, or it
+// would keep the whole text for them, and a page of the two gets the one message.
+func TestCutJoined(t *testing.T) {
+	half := strings.Repeat("x", textBound/2)
+	one, two := piece{text: half + "\n"}, piece{text: half + "y"}
+	f := newFeed()
+	f.send(userRow(uuid(1), "", piece{text: half}))
+	f.send(userRow(uuid(2), "", one, two))
+	u, count := f.Since(0)
+	if len(u.Entries) != 1 || len(u.Entries[0].Events[0].User.Parts) != 2 {
+		t.Fatalf("live: %d entries", len(u.Entries))
+	}
+	f.refresh(t, userRow(uuid(2), fmt.Sprintf(`,"mergedSendUuids":[%q]`, uuid(1)), one, two))
+	u, _ = f.Since(count)
+	if len(u.Entries) != 1 || !u.Whole {
+		t.Fatalf("%d entries, whole: %t", len(u.Entries), u.Whole)
+	}
+	if got := u.Entries[0].Events[0].User; got.Parts != nil || !strings.HasSuffix(got.Text, cutMark) {
+		t.Errorf("%d parts beside %d bytes", len(got.Parts), len(got.Text))
+	}
+}
