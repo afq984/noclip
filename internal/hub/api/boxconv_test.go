@@ -1,0 +1,511 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
+)
+
+const testGen = "4f1c09ab77de2053"
+
+// reader stands in for boxes.Reader: a test says what comes next.
+type reader struct {
+	news   chan struct{}
+	mu     sync.Mutex
+	queue  []conv.Update
+	held   []conv.Entry
+	early  []conv.Entry // before the first entry of the page
+	nexts  []time.Time
+	slow   time.Duration
+	closed bool
+}
+
+func newReader(first ...conv.Update) *reader {
+	r := &reader{news: make(chan struct{}, 1)}
+	for _, u := range first {
+		r.tell(u)
+	}
+	return r
+}
+
+func (r *reader) tell(u conv.Update) {
+	r.mu.Lock()
+	r.queue = append(r.queue, u)
+	r.mu.Unlock()
+	r.signal()
+}
+func (r *reader) signal() {
+	select {
+	case r.news <- struct{}{}:
+	default:
+	}
+}
+func (r *reader) News() <-chan struct{} { return r.news }
+func (r *reader) Next() conv.Update {
+	r.mu.Lock()
+	slow := r.slow
+	r.nexts = append(r.nexts, time.Now())
+	u := conv.Update{Gen: testGen}
+	if len(r.queue) > 0 {
+		u, r.queue = r.queue[0], r.queue[1:]
+		if len(r.queue) > 0 {
+			r.signal()
+		}
+	}
+	r.mu.Unlock()
+	time.Sleep(slow)
+	return u
+}
+func (r *reader) Before(int64) ([]conv.Entry, bool, bool) { return r.early, true, true }
+func (r *reader) Entry(id int64) (conv.Entry, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.held {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return conv.Entry{}, false
+}
+func (r *reader) Close() {
+	time.Sleep(20 * time.Millisecond) // a reader takes a moment to be free
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
+}
+func (r *reader) isClosed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed
+}
+func (r *reader) read() []time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.nexts)
+}
+
+func said(id int64, text string) conv.Entry {
+	return conv.Entry{ID: id, Events: []transcript.Event{{ID: transcript.EventID{Off: id}, Kind: "text",
+		Text: &transcript.Text{Clip: transcript.Clip{Text: text}}}}}
+}
+
+func whole(entries ...conv.Entry) conv.Update {
+	return conv.Update{Gen: testGen, Whole: true, Entries: entries, FromStart: true}
+}
+
+const boxM, boxKeyOf = "box:b-1", "claude/s-"
+
+// boxAPI has a box with n agents, a-0 and on, whose readers open makes.
+func boxAPI(t *testing.T, n int, open func(agent string) (Conversation, error)) *apiFixture {
+	t.Helper()
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Converse: func(box, agent string) (Conversation, error) {
+		if box != "b-1" {
+			t.Error("box", box)
+		}
+		return open(agent)
+	}}
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running"})
+	var agents []hub.Agent
+	for i := range n {
+		term := "a-" + string(rune('0'+i))
+		agents = append(agents, hub.Agent{M: boxM, Term: term, Box: &hub.BoxRef{Box: "b-1", Agent: term},
+			Conv: &hub.Conv{Key: boxKeyOf + term, Liveness: "live"}})
+	}
+	f.s.State.BoxAgents("b-1", agents)
+	return f
+}
+
+func ask(t *testing.T, c *websocket.Conn, typ, id, agent string, more map[string]any) {
+	t.Helper()
+	q := map[string]any{"t": typ, "m": boxM, "key": boxKeyOf + agent}
+	if id != "" {
+		q["id"] = id
+	}
+	for k, v := range more {
+		q[k] = v
+	}
+	send(t, c, q)
+}
+
+type pageFrame struct {
+	T, Re, Key, Code, Start, Text string
+	Events                        []struct {
+		ID, Text string
+		More     *transcript.More
+	}
+	Liveness conv.Liveness
+	Reset    *conv.Reset
+	Detail   map[string]string
+}
+
+func nextFrame(t *testing.T, c *websocket.Conn) pageFrame {
+	t.Helper()
+	m := read(t, c)
+	var p pageFrame
+	if err := json.Unmarshal(raw(m), &p); err != nil {
+		t.Fatal(err, string(raw(m)))
+	}
+	return p
+}
+
+func (p pageFrame) texts() string {
+	var out []string
+	for _, e := range p.Events {
+		out = append(out, e.Text)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestBoxConversation(t *testing.T) {
+	long := strings.Repeat("word ", 5000)
+	channel := conv.Entry{ID: 30, Events: []transcript.Event{{ID: transcript.EventID{Off: 30}, Kind: "call",
+		Call: &transcript.ToolCall{CallID: "c", Name: "n", Channel: &transcript.ChannelCall{}}}}}
+	r := newReader(whole(said(10, "one"), said(20, long), channel))
+	r.held, r.early = []conv.Entry{said(20, long)}, []conv.Entry{said(5, "older")}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	ask(t, c, "conv.open", "1", "a-0", map[string]any{"cursor": "c3:old"})
+	first := read(t, c)
+	if strings.Contains(string(raw(first)), "channel") || strings.Contains(string(raw(first)), "peerChat") {
+		t.Fatalf("agent messages from a box's transcript: %s", raw(first))
+	}
+	var page pageFrame
+	check(t, json.Unmarshal(raw(first), &page))
+	if page.T != "conv.page" || page.Re != "1" || page.Key != boxKeyOf+"a-0" || page.Reset == nil || page.Reset.Reason != "opened" ||
+		page.Liveness.State != "live" || len(page.Events) != 3 || page.Events[1].More == nil {
+		t.Fatalf("%+v", page)
+	}
+
+	r.tell(conv.Update{Gen: testGen, Entries: []conv.Entry{said(40, "two")}})
+	if p := nextFrame(t, c); p.T != "conv.events" || p.Re != "" || p.Reset != nil || p.texts() != "two" {
+		t.Fatalf("%+v", p)
+	}
+	ask(t, c, "conv.before", "2", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "2" || p.Reset != nil || p.texts() != "older" {
+		t.Fatalf("%+v", p)
+	}
+	ask(t, c, "conv.before", "3", "a-0", map[string]any{"before": page.Start}) // no longer the page's start
+	if p := nextFrame(t, c); p.Re != "3" || p.Code != "not_found" {
+		t.Fatalf("%+v", p)
+	}
+	handle := page.Events[1].More.Handle
+	ask(t, c, "conv.fetch", "4", "a-0", map[string]any{"handle": handle, "offset": 5, "limit": 10})
+	if p := nextFrame(t, c); p.T != "conv.text" || p.Re != "4" || p.Text != long[5:15] {
+		t.Fatalf("%+v", p)
+	}
+	for i, bad := range []string{"x", handle + "0"} {
+		id := string(rune('5' + i))
+		ask(t, c, "conv.fetch", id, "a-0", map[string]any{"handle": bad})
+		if p := nextFrame(t, c); p.Re != id || p.Code != "not_found" {
+			t.Fatalf("%q: %+v", bad, p)
+		}
+	}
+	r.tell(whole(said(10, "one")))
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "" || p.Reset == nil || p.Reset.Reason != "replaced" {
+		t.Fatalf("%+v", p)
+	}
+	// Limited shows with no event of its own.
+	r.tell(conv.Update{Gen: testGen, State: conv.Limited})
+	if p := nextFrame(t, c); p.T != "conv.events" || p.Liveness.Reason != "limited" || len(p.Events) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	ask(t, c, "conv.close", "", "a-0", nil)
+	ask(t, c, "conv.fetch", "7", "a-0", map[string]any{"handle": handle})
+	if p := nextFrame(t, c); p.Code != "not_found" {
+		t.Fatalf("%+v", p)
+	}
+	eventually(t, r.isClosed)
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func eventually(t *testing.T, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never happened")
+		}
+	}
+}
+
+func TestBoxConversationRefusals(t *testing.T) {
+	var fail error
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return newReader(), fail })
+	c, _ := connectWelcome(t, f)
+	n := 0
+	refused := func(typ, agent, code string, more map[string]any) {
+		t.Helper()
+		n++
+		id := string(rune('A' + n))
+		ask(t, c, typ, id, agent, more)
+		if p := nextFrame(t, c); p.Re != id || p.Code != code {
+			t.Errorf("%s of %s: %+v, want %s", typ, agent, p, code)
+		}
+	}
+	refused("conv.open", "a-9", "not_found", nil)
+	refused("conv.before", "a-0", "not_found", nil)
+	refused("conv.fetch", "a-0", "not_found", nil)
+	refused("conv.more", "a-0", "not_supported", nil)
+	refused("conv.open", "a-0", "not_supported", map[string]any{"parent": "p"})
+	fail = boxes.ErrTooManyOpen
+	refused("conv.open", "a-0", "queue_full", nil)
+	fail = errors.New("closing")
+	refused("conv.open", "a-0", "not_found", nil)
+	f.s.Boxes.Off = "no runtime folder"
+	refused("conv.open", "a-0", "box_unavailable", nil)
+	f.s.Boxes.Off, f.s.Boxes.Converse = "", nil
+	refused("conv.open", "a-0", "not_supported", nil)
+}
+
+// A conversation that can't be read yet is refused, stays open, and its page
+// follows by itself.
+func TestBoxConversationLater(t *testing.T) {
+	for state, want := range map[conv.State]map[string]string{
+		conv.Away:   {"reason": "stopped"},
+		conv.Unread: {"box": "b-1", "reason": "unread"},
+	} {
+		r := newReader()
+		f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+		f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped"})
+		c, _ := connectWelcome(t, f)
+		ask(t, c, "conv.open", "1", "a-0", nil)
+		r.tell(conv.Update{Gen: testGen, State: conv.Reading, Whole: true}) // nothing is said of it
+		time.Sleep(3 * boxPace)
+		r.tell(conv.Update{Gen: testGen, State: state, Whole: true})
+		p := nextFrame(t, c)
+		if p.Re != "1" || p.Code == "" || len(p.Detail) != len(want) || p.Detail["reason"] != want["reason"] || p.Detail["box"] != want["box"] {
+			t.Fatalf("%s: %+v", state, p)
+		}
+		r.tell(conv.Update{Gen: testGen, State: state, Whole: true}) // told once
+		time.Sleep(3 * boxPace)
+		r.tell(whole(said(10, "here")))
+		if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "" || p.Reset.Reason != "opened" || p.texts() != "here" {
+			t.Fatalf("%s: %+v", state, p)
+		}
+	}
+}
+
+// A new agent's page is empty and says so.
+func TestBoxConversationEmpty(t *testing.T) {
+	r := newReader(conv.Update{Gen: testGen, State: conv.Empty, Whole: true, FromStart: true})
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	ask(t, c, "conv.open", "1", "a-0", nil)
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Liveness.State != "none" || len(p.Events) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// A second open replaces the first, and a ninth the oldest: each closes its
+// reader before the next one sends.
+func TestBoxConversationsClose(t *testing.T) {
+	var mu sync.Mutex
+	var readers []*reader
+	f := boxAPI(t, 9, func(string) (Conversation, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if n := len(readers); (n == 1 || n == 10) && !readers[map[int]int{1: 0, 10: 9}[n]].isClosed() {
+			t.Error("a reader came before the closed one was free:", n)
+		}
+		r := newReader(whole(said(10, "hi")))
+		readers = append(readers, r)
+		return r, nil
+	})
+	c, _ := connectWelcome(t, f)
+	open := func(id, agent string) {
+		t.Helper()
+		ask(t, c, "conv.open", id, agent, nil)
+		if p := nextFrame(t, c); p.Re != id || p.T != "conv.page" {
+			t.Fatalf("%+v", p)
+		}
+	}
+	get := func(i int) *reader { mu.Lock(); defer mu.Unlock(); return readers[i] }
+	open("1", "a-0")
+	open("2", "a-0")
+	for i := 1; i < 8; i++ {
+		open(string(rune('b'+i)), "a-"+string(rune('0'+i)))
+	}
+	if get(1).isClosed() {
+		t.Fatal("closed with eight open")
+	}
+	open("9", "a-8")
+	eventually(t, get(1).isClosed)
+	if get(2).isClosed() {
+		t.Fatal("not the oldest")
+	}
+	ask(t, c, "conv.close", "", "a-8", nil)
+	open("z", "a-1") // another agent's than the one just closed
+	c.CloseNow()
+	for i := range 11 {
+		eventually(t, get(i).isClosed)
+	}
+}
+
+// Updates come at most every boxPace, and one that is slow to make rests in
+// proportion.
+func TestBoxConversationPace(t *testing.T) {
+	for name, c := range map[string]struct{ slow, gap time.Duration }{
+		"quick": {0, boxPace},
+		"slow":  {60 * time.Millisecond, 60*time.Millisecond + boxRest*60*time.Millisecond},
+	} {
+		r := newReader(whole(said(10, "x")))
+		r.slow = c.slow
+		f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+		conn, _ := connectWelcome(t, f)
+		ask(t, conn, "conv.open", "1", "a-0", nil)
+		nextFrame(t, conn)
+		for i := range 4 {
+			r.tell(conv.Update{Gen: testGen, Entries: []conv.Entry{said(int64(20+i), "y")}})
+		}
+		for range 4 {
+			nextFrame(t, conn)
+		}
+		times := r.read()
+		for i := 1; i < len(times); i++ {
+			if gap := times[i].Sub(times[i-1]); gap < c.gap {
+				t.Errorf("%s: %s between updates, want %s", name, gap, c.gap)
+			}
+		}
+	}
+}
+
+// Nothing more is read while the last update waits for the socket, however much
+// news there is, and other requests go on.
+func TestBoxConversationSlowPhone(t *testing.T) {
+	r := newReader(whole(said(10, "x")))
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// A connection whose writer the test is.
+	x := &connection{s: f.s, ctx: ctx, out: newOutbound(nil), watches: map[string]context.CancelFunc{}}
+	req := map[string]json.RawMessage{"key": json.RawMessage(`"` + boxKeyOf + `a-0"`)}
+	x.conversation("conv.open", "1", boxM, req)
+	queued := func() int { x.out.mu.Lock(); defer x.out.mu.Unlock(); return len(x.out.items) }
+	eventually(t, func() bool { return queued() == 1 })
+	for i := range 5 {
+		r.tell(conv.Update{Gen: testGen, Entries: []conv.Entry{said(int64(20+i), "y")}})
+		time.Sleep(boxPace)
+	}
+	if n := len(r.read()); n != 1 || queued() != 1 {
+		t.Fatalf("%d reads, %d queued", n, queued())
+	}
+	page, _ := x.out.pop()
+	page.done <- nil
+	eventually(t, func() bool { return queued() == 1 && len(r.read()) == 2 })
+}
+
+// A client opens a conversation only of an agent that says it has one to read
+// (api.md §2.9), so what the records give the list has to say so.
+func TestBoxConversationFromTheList(t *testing.T) {
+	r := newReader(whole(said(10, "hi")))
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Converse: func(string, string) (Conversation, error) { return r, nil }}
+	check(t, f.s.Store.InstallBoxes())
+	for _, q := range []string{
+		`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+			create_device,create_key,create_label,create_harnesses)
+			VALUES('b-1','one',1,'creating','/h','/c','/d','/r','/s','phone','k','one','["claude"]')`,
+		`INSERT INTO box_settings VALUES('b-1',1,'program','["claude"]','[]','/s','[]')`,
+		`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='b-1'`,
+		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-1','i',1,1,1)`,
+		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
+			VALUES('b-1','i',1,'j-1','agent','device','k','a-1','claude',1,'s-1','create','/h','m','m','owner',1,'default',0)`,
+		`INSERT INTO box_drivers(box,agent,job,harness,disposition) VALUES('b-1','a-1','j-1','claude','starting')`,
+	} {
+		_, err := f.s.Store.DB.Exec(q)
+		check(t, err)
+	}
+	agents, bad, err := boxes.Agents(t.Context(), f.s.Store, "b-1", f.s.State.Get)
+	check(t, errors.Join(bad, err))
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running"})
+	f.s.State.BoxAgents("b-1", agents)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	opened := false
+	for _, a := range get[[]hub.Agent](read(t, c), "agents") {
+		if a.Box == nil || !a.Transcript || a.Conv == nil {
+			continue
+		}
+		opened = true
+		send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": a.M, "key": a.Conv.Key})
+	}
+	if !opened {
+		t.Fatal("no box agent to open")
+	}
+	for {
+		if p := nextFrame(t, c); p.Re == "1" {
+			if p.T != "conv.page" || p.texts() != "hi" {
+				t.Fatalf("%+v", p)
+			}
+			return
+		}
+	}
+}
+
+// An update too large to queue closes nothing: one page takes its place.
+func TestBoxConversationLargeUpdate(t *testing.T) {
+	large := conv.Update{Gen: testGen}
+	for i := range 300 {
+		large.Entries = append(large.Entries, said(int64(20+i), strings.Repeat("x", 16<<10)))
+	}
+	first, second := newReader(whole(said(10, "start"))), newReader(whole(said(400, "the end")))
+	readers := []*reader{first, second}
+	f := boxAPI(t, 1, func(string) (Conversation, error) {
+		r := readers[0]
+		readers = readers[1:]
+		return r, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	x := &connection{s: f.s, ctx: ctx, out: newOutbound(nil), watches: map[string]context.CancelFunc{}}
+	x.conversation("conv.open", "1", boxM, map[string]json.RawMessage{"key": json.RawMessage(`"` + boxKeyOf + `a-0"`)})
+	queued := func() int { x.out.mu.Lock(); defer x.out.mu.Unlock(); return len(x.out.items) }
+	written := func() pageFrame {
+		t.Helper()
+		// Longer than eventually: making 5 MiB of frames is slow here, and the
+		// conversation then rests in proportion.
+		began := time.Now()
+		for queued() == 0 {
+			if time.Since(began) > 30*time.Second {
+				t.Fatal("never happened")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Log("after", time.Since(began))
+		if n := queued(); n != 1 {
+			t.Fatal(n, "frames queued")
+		}
+		item, _ := x.out.pop()
+		var p pageFrame
+		check(t, json.Unmarshal(item.data, &p))
+		item.done <- nil
+		return p
+	}
+	written()
+	first.tell(large)
+	if p := written(); p.T != "conv.page" || p.Reset == nil || p.Reset.Reason != "replaced" || p.texts() != "the end" {
+		t.Fatalf("%+v", p)
+	}
+	if !first.isClosed() {
+		t.Error("the first reader is still open")
+	}
+}

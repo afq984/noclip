@@ -85,7 +85,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
-	if starter != "owner" { // else the user started it
+	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
+	if starter != "owner" {            // else the user started it
 		a.StartedBy = starter
 	}
 	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
