@@ -35,15 +35,17 @@ type Line struct {
 }
 
 // recalled is when a run of an agent that the hub found as it is was last at
-// work.
+// work, and when it asked its open questions, by their IDs.
 type recalled struct {
-	run string
-	at  int64
+	run   string
+	at    int64
+	asked map[string]int64
 }
 
 // Recalled takes what a box's agent did last before this hub, as its session's
-// file has it: its line, and when. What the hub has seen itself wins.
-func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
+// file has it: its line, and when, and when it asked what's still open. What the
+// hub has seen itself wins.
+func (r *Registry) Recalled(box, agent, run, step, reply string, at int64, asked map[string]int64) {
 	k := key("box:"+box, agent)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,7 +67,7 @@ func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
 	}
 	l.of[k] = said
 	l.mu.Unlock()
-	r.recalled[k] = recalled{run, at}
+	r.recalled[k] = recalled{run, at, asked}
 	if !listed {
 		return // it gets them when it is
 	}
@@ -79,17 +81,35 @@ func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
 	}
 }
 
-// date gives an agent that has no time the one recalled of its run, unless it is
-// at work: the app counts how long from its turn's start, which this isn't.
-// r.mu is held.
+// date gives an agent and its open questions the times that they don't have,
+// from what was recalled of its run. One that waits has done so since its oldest
+// question. One at work gets none: the app counts how long from its turn's
+// start, which the file's last row isn't. r.mu is held.
 func (r *Registry) date(k string, a *hub.Agent) {
 	was, ok := r.recalled[k]
-	if !ok || was.at == 0 || a.Since != 0 || working(a.Status) || a.Driver == nil || a.Driver.Run != was.run {
+	if !ok || a.Driver == nil || a.Driver.Run != was.run {
 		return
 	}
-	a.Since = was.at
+	cloned := false
+	for i, q := range a.Questions {
+		if q.Since != 0 || was.asked[q.ID] == 0 {
+			continue
+		}
+		if !cloned { // the listed agent has the old ones
+			a.Questions, cloned = slices.Clone(a.Questions), true
+		}
+		a.Questions[i].Since = was.asked[q.ID]
+	}
+	switch {
+	case a.Since != 0:
+		return
+	case !working(a.Status):
+		a.Since = was.at
+	case a.Status == "blocked" && len(a.Questions) > 0:
+		a.Since = a.Questions[0].Since
+	}
 	if a.AsOf == 0 {
-		a.AsOf = was.at
+		a.AsOf = a.Since
 	}
 }
 

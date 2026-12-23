@@ -21,20 +21,20 @@ func TestRecalled(t *testing.T) {
 		return hub.Agent{M: "box:b", Term: term, Status: status, Since: since, AsOf: since, Driver: &hub.Driver{Run: run, State: "live"}}
 	}
 	list := []hub.Agent{agent("early", "r", "idle", 0), agent("late", "r", "working", 0), agent("seen", "r", "idle", 7), agent("moved", "r2", "idle", 0)}
-	r.Recalled("b", "early", "r", "Edit a", "All done.", 100)
+	r.Recalled("b", "early", "r", "Edit a", "All done.", 100, nil)
 	r.BoxAgents("b", list)
 	for _, term := range []string{"late", "seen", "moved"} {
 		if term == "seen" {
 			r.Doing("b", term, "r", "", "Newer.", true)
 		}
-		r.Recalled("b", term, "r", "Edit a", "All done.", 100)
+		r.Recalled("b", term, "r", "Edit a", "All done.", 100, nil)
 	}
 	// A step the hub saw keeps the reply from the file, and a turn it saw begin
 	// gets no step of the one before.
 	r.BoxAgents("b", append(list, agent("stepped", "r", "working", 0), agent("new", "r", "working", 7)))
 	r.Doing("b", "stepped", "r", "Edit now", "", false)
-	r.Recalled("b", "stepped", "r", "Edit a", "All done.", 100)
-	r.Recalled("b", "new", "r", "Edit a", "All done.", 100)
+	r.Recalled("b", "stepped", "r", "Edit a", "All done.", 100, nil)
+	r.Recalled("b", "new", "r", "Edit a", "All done.", 100, nil)
 	// The turn it saw begin has said nothing: the file's reply is of before.
 	for term, want := range map[string]string{"stepped": `{"src":"step","text":"Edit now"}`, "new": ""} {
 		if a, _, _ := r.Get("box:b", term); string(a.Line2) != want {
@@ -61,5 +61,36 @@ func TestRecalled(t *testing.T) {
 		if term != "seen" && string(a.Line2) != want.line {
 			t.Error(term, string(a.Line2))
 		}
+	}
+}
+
+// One that asked before this hub has waited since then, as far as the file
+// says when.
+func TestRecalledQuestions(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := New(db)
+	r.Box(hub.Box{Box: "b", Phase: "running"})
+	waits := func(term string) hub.Agent {
+		return hub.Agent{M: "box:b", Term: term, Status: "blocked", Driver: &hub.Driver{Run: "r", State: "live"},
+			Questions: []hub.BoxQuestion{{ID: term + "1"}, {ID: term + "2"}}}
+	}
+	list := []hub.Agent{waits("early"), waits("late"), waits("unknown")}
+	asked := func(term string) map[string]int64 { return map[string]int64{term + "1": 100, term + "2": 200} }
+	r.Recalled("b", "early", "r", "", "", 900, asked("early"))
+	r.BoxAgents("b", list)
+	r.Recalled("b", "late", "r", "", "", 900, asked("late"))
+	r.Recalled("b", "unknown", "r", "", "", 900, nil)
+	for term, want := range map[string][3]int64{"early": {100, 100, 200}, "late": {100, 100, 200}, "unknown": {}} {
+		a, _, _ := r.Get("box:b", term)
+		if got := [3]int64{a.Since, a.Questions[0].Since, a.Questions[1].Since}; got != want || a.AsOf != want[0] {
+			t.Error(term, got, a.AsOf)
+		}
+	}
+	if list[1].Questions[0].Since != 0 {
+		t.Error("the listed questions were changed in place")
 	}
 }

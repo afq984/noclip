@@ -1,4 +1,4 @@
-import { LitElement, html } from "lit";
+import { LitElement, html, nothing } from "lit";
 import type { PropertyValues } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { SignalWatcher, signal } from "@lit-labs/signals";
@@ -41,6 +41,9 @@ export class HubAge extends SignalWatcher(LitElement) {
     return html`${seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`}`;
   }
 }
+/** The age of something since then; none of 0, a time that isn't known. */
+export const age = (since: number, now: number) =>
+  since ? html`<hub-age .since=${since} .now=${now}></hub-age>` : nothing;
 declare global {
   interface HTMLElementTagNameMap {
     "hub-age": HubAge;

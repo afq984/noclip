@@ -1,4 +1,4 @@
-import "./age.ts";
+import { age } from "./age.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { recoveryText } from "../shared/recovery.ts";
 import { LitElement, html, nothing } from "lit";
@@ -60,6 +60,10 @@ function answerShown(events: TranscriptEvent[], asked: BoxQuestion) {
     )
   );
 }
+
+/** How long a prompt has waited; a time of 0 isn't known, and says nothing. */
+const waited = (since: number, now: number) =>
+  since ? html`waiting ${age(since, now)}` : nothing;
 
 const modifiedEnter = (e: KeyboardEvent) =>
   e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
@@ -1083,12 +1087,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
         ${
           this.collapsed
             ? html`<span class="title">${title}</span
-                ><span class="bar-status"
-                  ><hub-age .since=${q.since} .now=${m.now}></hub-age
-                ></span>`
-            : html`<span class="wait"
-                >waiting <hub-age .since=${q.since} .now=${m.now}></hub-age
-              ></span>`
+                ><span class="bar-status">${age(q.since, m.now)}</span>`
+            : html`<span class="wait">${waited(q.since, m.now)}</span>`
         }
         ${icon(this.collapsed ? "chev-up" : "chev-down")}
       </button>
@@ -1359,7 +1359,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 ><span class="kind"
                   >${this.collapsed ? kind.split(" · ")[0] : kind}</span
                 >
-                ${this.collapsed ? html`<span class="title">${(exact && !exactPreview ? exactTitle(ask) : exactPreview || !ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || html`<hub-age .since=${ask.openedAt} .now=${m.now}></hub-age>`}</span>` : html`<span class="wait">waiting <hub-age .since=${ask.openedAt} .now=${m.now}></hub-age></span>`}
+                ${this.collapsed ? html`<span class="title">${(exact && !exactPreview ? exactTitle(ask) : exactPreview || !ask.parsed ? ask.title : (ask.question ?? ask.title)) || "Can't show this prompt as buttons"}</span><span class=${`bar-status ${state === "changed" ? "bar-status--attention" : state === "refused" ? "bar-status--danger" : ""}`} data-testid="ask-bar-status">${state === "sending" ? html`<span class="spinner"></span>` : nothing}${bar || age(ask.openedAt, m.now)}</span>` : html`<span class="wait">${waited(ask.openedAt, m.now)}</span>`}
                 ${icon(this.collapsed ? "chev-up" : "chev-down")}
               </button>
               <div

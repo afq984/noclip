@@ -338,6 +338,9 @@ test.describe("what can only be read", () => {
     await open(page, "box-agent-waiting");
     await old(page, { moreParts: 2 });
     await expect(card(page)).toContainText("<img src=x");
+    // Its since is 0, not known: the head times nothing.
+    await expect(card(page).locator(".ask-head")).not.toContainText("waiting");
+    await expect(card(page).locator("hub-age")).toHaveCount(0);
     await expect(card(page).locator("img, input")).toHaveCount(0);
     await expect(card(page)).toContainText("and 2 more");
     await expect(card(page)).toContainText("Couldn’t load the whole question.");

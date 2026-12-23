@@ -56,6 +56,10 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 				a.AsOf = a.Since
 			}
 			dateQuestions(a.Questions, old.Questions)
+		} else {
+			for i := range a.Questions { // found as they are: when isn't known
+				a.Questions[i].Since = 0
+			}
 		}
 		a.Elsewhere = old.Elsewhere
 		out = append(out, a)

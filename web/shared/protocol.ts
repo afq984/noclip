@@ -336,6 +336,7 @@ export interface BoxQuestion {
    * waits for the user, or any question of a hub that takes no answers.
    */
   kind?: "ask" | "plan";
+  /** When it was asked; 0 if the hub doesn't know. */
   since: number;
   /**
    * The harness's words, cut to fit. Display only. An answer names an option by its place, which

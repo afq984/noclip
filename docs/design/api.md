@@ -1379,7 +1379,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
-| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. Left out while the hub doesn't know them, and the app then shows no time or duration. |
+| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. One that waits for an answer has its oldest question's. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `driver.startedAt` | The hub's clock, in ms, when it accepted the start or Resume that made `driver.run`. It is saved, so it is the same on every device and after a restart. Left out for a run started before the hub saved it. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
@@ -1443,10 +1443,12 @@ the agent no message meanwhile. It never ends the other program, nor the agent.
   messages moved from one run to the next, with their versions, and one saved request that survives a hub restart
   between its two halves. A guess: 150 lines in the hub and 50 in the app, and no change of the box program.
 
-**Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. Their
-words are the harness's, with control characters and direction marks made visible. The harness's word that it took an
-answer or withdrew the question removes one; the turn's result, or the end of the run, removes them all. They never
-appear as `ask`, which has the fields a terminal answer is aimed with. `kind` says what one takes: an `ask` is answered
+**Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted and
+`since`, when it was asked, or 0 where the hub doesn't know: after a restart it is the time of the call that asks, in
+the session's file, once that is read. One asked while no hub ran can instead have the time the new hub first saw it.
+Their words are the harness's, with control characters and direction marks made visible. The harness's word that it
+took an answer or withdrew the question removes one; the turn's result, or the end of the run, removes them all. They
+never appear as `ask`, which has the fields a terminal answer is aimed with. `kind` says what one takes: an `ask` is answered
 with `box.send{kind: "ask"}`, above, and a `plan` approved or sent back with it. One without a `kind`, something else
 that waits for the user, can't be answered: the user interrupts, and then writes to the agent.
 
