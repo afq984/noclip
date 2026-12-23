@@ -185,6 +185,15 @@ export interface AskDetail {
   questions?: AskQuestion[];
   truncated?: { bytes: number; shownBytes?: number; lines: number };
 }
+/** What was said in another program, oldest first: what the user wrote there, and the answers' texts. */
+export interface ElsewhereWords {
+  t: "elsewhere.words";
+  re: string;
+  said: string;
+  words: { by: "user" | "agent"; text: string }[];
+  /** Something was left out to fit into 48 KiB: answers first, then the user's own. */
+  cut?: true;
+}
 export interface AskOption {
   reason?: boolean;
   clipped?: boolean;
@@ -413,18 +422,25 @@ export interface Agent extends ChatAgent {
    */
   background?: { agents?: number; commands?: number };
   /**
-   * Another program has a live host agent's session, or had it. Meanwhile the hub
-   * writes the agent no message: each stays `queued`. Answers, Interrupt and Stop
-   * go through. `open`: the program has the session now, and once it's gone the
-   * agent goes on by itself. `written`: it's gone, but the agent doesn't know what
-   * was said there, and a message to it would cut that out of the conversation.
-   * That lasts until the user stops the agent; Resume then takes it in.
+   * Another program has a live host agent's session, or had it.
+   * `open`: the program has the session now. `written`: it's gone, and only it wrote.
+   * The agent doesn't know what was said there; after a Stop, Resume takes it in. In
+   * both the hub writes the agent no message: each stays `queued`. Answers, Interrupt
+   * and Stop go through.
+   * `both`: it's gone, and the agent went on by itself meanwhile. It doesn't know what
+   * was said there, and no Resume brings that back. Messages go through. It stays also
+   * while the agent is stopped, over a Resume and a hub restart, until the user
+   * dismisses it (`elsewhere.dismiss`), or another program has the session.
    */
   elsewhere?: {
-    state: "open" | "written";
+    state: "open" | "written" | "both";
+    /** While `open`: the agent works now, or went on since the program came, so what is said there won't reach it. */
+    both?: true;
+    /** With `both`: names what was said, for `elsewhere.fetch` and `elsewhere.dismiss`. */
+    said?: string;
     /** It is or was in a terminal; else some other run of Claude Code, such as `claude -p --resume`. */
     terminal?: true;
-    /** When the hub saw it come, or with `written` go. Left out if the hub started later. */
+    /** When the hub saw it come, or once it's gone, go. Left out if the hub started later. */
     since?: number;
     /** While `open`: its process, to find a forgotten one by. */
     pid?: number;
@@ -813,6 +829,12 @@ export type ClientMessage =
   | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
   /** The whole of a box agent's question: `dialog` is its `id`. The `ask.detail` has an empty `input` and `inputSha`. */
   | { t: "ask.fetch"; id: string; box: string; agent: string; dialog: string }
+  /**
+   * What was said in another program and the agent doesn't know, while `elsewhere` is
+   * `both`; `said` is its own. Fetch gets `elsewhere.words`, dismiss `ok`, also a second
+   * time. `not_found` if it isn't there, or not any more.
+   */
+  | { t: "elsewhere.fetch" | "elsewhere.dismiss"; id: string; box: string; agent: string; said: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -975,6 +997,7 @@ export type BoxSend = {
 );
 export type HubMessage =
   | AskDetail
+  | ElsewhereWords
   | ChatReply
   | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
   | {

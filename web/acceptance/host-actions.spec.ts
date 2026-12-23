@@ -60,6 +60,22 @@ test("Stop host… says what it ends, and stops it", async ({ page }) => {
   await expect(button(page, "Stop host…")).toHaveCount(0);
 });
 
+test("Stop host… warns of an agent open in a terminal too", async ({
+  page,
+}) => {
+  await open(page);
+  await host(page, { router: "restart" });
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-2-idle", {
+      elsewhere: { state: "open", terminal: true, both: true },
+    }),
+  );
+  await button(page, "Stop host…").click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Some agents are also open in a terminal. Close it first, or they can forget what they did meanwhile.",
+  );
+});
+
 test("a closed host says it stays closed", async ({ page }) => {
   await open(page);
   await host(page, { reason: "closed" });

@@ -9,6 +9,7 @@ import {
   waitingNote,
 } from "./agent-stop.ts";
 import { boxOf } from "./boxes.ts";
+import { closeFirst } from "./elsewhere.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -114,6 +115,7 @@ export class HubTerminalSheet extends SheetElement {
     if (a.driver!.state === "stopping" || m.agentStops.underWay(a))
       return html`<p role="status">Stopping…</p>`;
     const trouble = m.agentStops.of(a)?.trouble;
+    const warning = closeFirst(a);
     return html`<p>
         Stop the agent
         first${unfinishedWork(a) ? "; its unfinished work ends" : ""}. With both
@@ -121,6 +123,7 @@ export class HubTerminalSheet extends SheetElement {
       </p>
       ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
       ${trouble ? html`<p role="alert">${trouble.text}</p>` : nothing}
+      ${warning ? html`<p class="terminal-warning">${warning}</p>` : nothing}
       ${m.online ? nothing : html`<p>Needs a live connection</p>`}
       <button
         class="btn box-sheet-act"

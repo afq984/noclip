@@ -118,12 +118,7 @@ export function boxPending(
             <button
               class="text-button"
               data-once
-              @click=${() => {
-                model.setDraft(
-                  [model.draft, m.text].filter(Boolean).join("\n"),
-                );
-                sends.dismiss(model, m);
-              }}
+              @click=${() => sends.edit(model, m)}
             >
               Edit retained text
             </button>

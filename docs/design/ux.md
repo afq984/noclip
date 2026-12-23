@@ -334,6 +334,15 @@ Nothing is sent after it went on until the agent has resumed; while it's only op
 waits. Answers go through. In the list an agent with its session open says so on its second line; one
 that has to catch up is in Needs you. Every Stop sheet says that waiting messages won't be sent.
 
+Where both went on, the agent's side counts: a Resume goes on with the side that ended last, so there is
+no Stop and resume. While the terminal is still open, the strip says that the agent won't learn what's
+written there, and every sheet that stops the agent says to close the terminal first. Once it's closed,
+an amber strip says that the agent doesn't know what was said, with **Put it in the field** and ×.
+The button writes the terminal's words after what's in the field, never sends them; too long for a
+message, the user's own words come first and the end is left out with "…". The strip stays, on every
+device, until × or until the words are sent; messages aren't held. Where the hub can't give the words:
+"Tell it again if it matters.", with × alone.
+
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.
 

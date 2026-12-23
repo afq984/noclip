@@ -265,6 +265,8 @@ export class BoxAnswers {
       if (old.box === x.box && old.agent === x.agent) this.drop(old.rid);
     this.list.set([...this.list.get(), x]);
     this.time(x);
+    if ("text" in payload)
+      model.terminalWords.carry(model, x.rid, x, payload.text);
     void this.save(model).then(() => this.post(model, x.rid));
     return true;
   }
@@ -327,6 +329,9 @@ export class BoxAnswers {
   private settle(model: HubStore, rid: string, state?: BoxSendState) {
     const x = this.find(rid);
     if (!x) return;
+    // Only now is it known that the agent has what an answer said.
+    if (state?.state === "done" && state.outcome === "delivered")
+      model.terminalWords.taken(model, rid);
     this.clear(rid);
     this.change(rid, {
       outcome: state ?? {
@@ -364,6 +369,7 @@ export class BoxAnswers {
   private putBack(model: HubStore, x: BoxAnswer, text: string) {
     const key = x.draft ?? model.draftKey;
     if (model.drafts[key]) return;
+    model.terminalWords.back(model, x.rid);
     const a = model.agents.find(
       (a) => a.box?.box === x.box && a.box.agent === x.agent,
     );

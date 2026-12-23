@@ -4,6 +4,7 @@ import { boxRetryMs } from "../shared/recovery.ts";
 import type { Agent, BoxSendState, HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
+import { hasWords } from "./terminal-words.ts";
 
 /** The text as a box's hub takes it: CR LF and CR are newlines, and the other control
  * characters it refuses, all of 0 to 31 and 127 but newline and tab, are left out. */
@@ -123,7 +124,10 @@ export class BoxSends {
     this.list.set(saved?.messages ?? []);
     for (const m of this.all) {
       if (m.state) this.time(m.rid, m.state);
-      if (started(m.state)) this.leave(model, m.rid);
+      if (started(m.state)) {
+        model.terminalWords.taken(model, m.rid);
+        this.leave(model, m.rid);
+      }
     }
   }
   private save(model: HubStore) {
@@ -214,10 +218,18 @@ export class BoxSends {
 
   /** False if the field has to keep the text: nothing was left of it once cleaned, or it's
    * `inField` and was neither saved nor sent. */
-  async press(model: HubStore, a: Agent, typed: string, inField = false) {
+  async press(
+    model: HubStore,
+    a: Agent,
+    typed: string,
+    inField = false,
+    /** The message this one is sent again in place of. */
+    from?: string,
+  ) {
     const text = boxText(typed);
     if (!text.trim()) return false;
     const rid = this.add(a, text);
+    model.terminalWords.carry(model, rid, a.box!, text, from);
     const saved = await this.save(model);
     this.pump(model);
     const m = this.find(rid);
@@ -273,6 +285,7 @@ export class BoxSends {
     }
     const m = this.find(state.rid);
     if (m && !m.elsewhere) {
+      if (started(state)) model.terminalWords.taken(model, m.rid);
       if (state.state === "none" && started(m.state)) {
         this.drop(m.rid);
         changed = true;
@@ -441,8 +454,15 @@ export class BoxSends {
   takeBack(model: HubStore, m: BoxMessage) {
     const now = this.find(m.rid);
     if (!now || this.cancellable(model, now) !== "yes") return;
-    model.setDraft([model.draft, now.text].filter(Boolean).join("\n"));
-    this.dismiss(model, now);
+    this.edit(model, now);
+  }
+  /** Puts a message's text back in the draft, to be changed and sent or not. */
+  edit(model: HubStore, m: BoxMessage) {
+    // Where the field already holds a terminal's words, they are the newer ones, and stay the
+    // ones it's for.
+    if (!hasWords(model.draft)) model.terminalWords.back(model, m.rid);
+    model.setDraft([model.draft, m.text].filter(Boolean).join("\n"));
+    this.dismiss(model, m);
   }
   /** Drops one that was never posted, or one the user has seen the end of. */
   dismiss(model: HubStore, m: BoxMessage) {
@@ -460,7 +480,7 @@ export class BoxSends {
     )
       return;
     this.drop(m.rid);
-    await this.press(model, a, m.text);
+    await this.press(model, a, m.text, false, m.rid);
   }
 
   /** The app is going: what's kept is the next run's. */

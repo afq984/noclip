@@ -4,6 +4,7 @@ import { customElement, property } from "lit/decorators.js";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { boxNote, boxOffer, boxSheetWhy, stopWarning } from "./boxes.ts";
+import { closeFirst } from "./elsewhere.ts";
 import { SheetElement } from "./sheet.ts";
 
 const stateOf = (box: Box) =>
@@ -57,6 +58,15 @@ export class HubBoxSheet extends SheetElement {
             : nothing
         }
         ${why ? html`<p>${why}</p>` : nothing}
+        ${
+          offer.press === "stop" &&
+          m.agents.some((a) => a.box?.box === box.box && closeFirst(a))
+            ? html`<p class="terminal-warning">
+                Some agents are also open in a terminal. Close it first, or they
+                can forget what they did meanwhile.
+              </p>`
+            : nothing
+        }
         ${m.online ? nothing : html`<p>Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"
