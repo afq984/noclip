@@ -107,10 +107,6 @@ A final refusal promises that nothing is saved under this key.
 A start can take up to 30 s, longer than a connection's 10 s. The hub answers `unknown` in time, and the command's
 repeat with the same key gets the saved answer.
 
-**Left for change 4 of the messages,** which wakes an agent when one it started ends its turn: end what `start`
-prints with "You'll get its last message when its turn ends.", and the start-up text, version 2, with "noclip wakes
-you when an agent you started ends its turn." Neither is promised until then.
-
 ## The hub's end
 
 `internal/hub/boxes/msgserve.go`. The hub listens on a box's socket while the box is open, and answers for that box only.
@@ -127,6 +123,43 @@ you when an agent you started ends its turn." Neither is promised until then.
 **The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that
 one agent of the user's sets off, directly or through others. A message from the user to either agent, or for starts to
 that first one or the one that asks, starts the count anew. What isn't saved isn't counted. The count is in memory, so a new hub starts anew.
+
+**The notice.** An agent hears from noclip what became of one it started, as a message that wakes it
+(`internal/hub/boxes/notices.go`):
+
+```text
+[noclip] Not from the user. An agent you started ended its turn, with 1 command still running: a-018f3c2a91b4-81d2c07e, named "ui-author". Its last message is every line that starts with >:
+
+> Section 1 is built.
+```
+
+| `event` | What noclip's line says | What stands under it |
+|---|---|---|
+| `ended` | ended its turn | Its last message, up to 16 KiB. The line says how much there was. |
+| `interrupted` | was interrupted | Nothing |
+| `error` | ended its turn with an error | The error |
+| `stopped` | has stopped | Nothing |
+| `cut_off` | has stopped in the middle of its work | Nothing |
+| `failed` | didn't start | What it printed last, up to 512 bytes |
+| `unknown` | may not have started, noclip can't tell | Nothing |
+
+- **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the starter. So a
+  hub that ends in between neither loses it nor sends it twice. If the starter doesn't run, there is none.
+- **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the
+  background ended, the notice comes. That an agent stopped is always told.
+- **While the agent's own agents work, its turn's end isn't told.** Claude Code goes on by itself when they end. The notice
+  comes at the first turn's end with none left, with that turn's message, also if only the user wrote in that one. Nothing is
+  stored for this: the hub finds in the run's records that an earlier turn is still to be told of. An interrupted or
+  stopped agent is told of at once. If the last of its agents ends and Claude Code doesn't go on, the notice comes with
+  the next turn, or the run's end is told.
+- **At most 30 an hour about one agent for turns that nobody asked for,** in which neither the user nor an agent wrote.
+  An agent goes on by itself, for one, when a command in the background ends, and a notice can begin a turn too. Past the
+  bound the ends of such turns are left out, and the next notice says how many. A message from the user to either agent
+  starts the count anew, as does a new hub. That an agent stopped or didn't start is always told. A turn that an agent
+  asked for is bounded by its `send`.
+- **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the messages between
+  two agents.
+- **It holds nothing up.** If the hub can't save a notice, it logs that and saves the rest.
 
 **For each box,** 8 connections at a time and 8 requests being saved. More wait in the socket's queue, or are told `busy`.
 

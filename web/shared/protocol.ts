@@ -74,13 +74,19 @@ export interface ToolCall {
   plan?: PlanItem[];
   quiet?: boolean;
 }
+/** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
+ * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
+ * or nobody can tell whether it did. */
+export type NoticeEvent = "ended" | "interrupted" | "error" | "stopped" | "cut_off" | "failed" | "unknown";
 type EventBody =
   | ({
       kind: "user";
       source: "prompt" | "command" | "system";
       /** There when not all of it is the user's: an agent wrote it all (`agent`, and `name`
-       * which it chose), or some of it or the hub can't tell (empty). */
-      from?: { agent?: string; name?: string };
+       * which it chose), or some of it or the hub can't tell (empty). With `event` it is
+       * noclip's notice about `agent`, which this one started, and the text is what that
+       * agent said: its last message, its error, or what a failed start printed. It can be "". */
+      from?: { agent?: string; name?: string; event?: NoticeEvent };
       images?: ImageStub[];
     } & Clip)
   | ({ kind: "text" } & Clip)

@@ -106,16 +106,16 @@ var deliverySteps = map[string]string{
 	"receipts": "SELECT count(*) FROM box_events WHERE kind='receipt'",
 }
 
-// deliveryWorker is a hub that sends messages, and kills itself as soon as a
-// step is reached once more.
-func deliveryWorker(t *testing.T) {
+// dyingWorker is a hub that acts on its boxes, and kills itself as soon as a step
+// is reached once more.
+func dyingWorker(t *testing.T, all map[string]string, act func(db *sql.DB, m *Manager, id string)) {
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(os.Getenv(superviseCut+"_DIR"), "hub.db")+"?mode=ro&_pragma=busy_timeout(5000)")
 	check(t, err)
 	var steps []string
-	for step := range deliverySteps {
+	for step := range all {
 		steps = append(steps, step, "writing") // the shortest one
 	}
-	step := deliverySteps[steps[rand.IntN(len(steps))]]
+	step := all[steps[rand.IntN(len(steps))]]
 	var die sync.Once
 	superviseWorker(t, func(m *Manager, id string, _ Setup) {
 		go die.Do(func() {
@@ -127,6 +127,12 @@ func deliveryWorker(t *testing.T) {
 				}
 			}
 		})
+		act(db, m, id)
+	})
+}
+
+func deliveryWorker(t *testing.T) {
+	dyingWorker(t, deliverySteps, func(db *sql.DB, m *Manager, id string) {
 		s := boxSend{Device: "device", RID: randomRID(), Box: id, Kind: "text", Text: "hello"}
 		if db.QueryRow("SELECT agent,job FROM box_drivers WHERE box=? ORDER BY random() LIMIT 1", id).Scan(&s.Agent, &s.Run) == nil {
 			m.send(context.Background(), s, limits)

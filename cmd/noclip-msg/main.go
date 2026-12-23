@@ -222,7 +222,7 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 		if name == "" {
 			name = q.Name
 		}
-		fmt.Fprintf(w, "Started %s (%s).\n", name, a.Agent)
+		fmt.Fprintf(w, "Started %s (%s). You'll get its last message when its turn ends.\n", name, a.Agent)
 	case "send":
 		if name == "" {
 			name = a.Agent

@@ -263,6 +263,8 @@ func isolateClaude(t *testing.T) {
 // not until the CLI has gone. The rest of an answer waits for hold, if there is one.
 type scriptedModel struct {
 	hold func(ctx context.Context, said string)
+	// act says something else, and has a tool used if it names one.
+	act  func(said string) (text, tool string, input map[string]any)
 	mu   sync.Mutex
 	seen []string // each request's messages
 }
@@ -307,8 +309,12 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	event("message_start", map[string]any{"message": map[string]any{"id": "msg_stub", "type": "message", "role": "assistant",
 		"model": req.Model, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 0}}})
+	text, tool, input, reason := "ok", "", map[string]any(nil), "end_turn"
+	if m.act != nil {
+		text, tool, input = m.act(said)
+	}
 	event("content_block_start", map[string]any{"index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
-	event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": "ok"}})
+	event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": text}})
 	if strings.Contains(said, "@slow") {
 		<-r.Context().Done()
 		return
@@ -317,7 +323,14 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.hold(r.Context(), said)
 	}
 	event("content_block_stop", map[string]any{"index": 0})
-	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})
+	if tool != "" {
+		reason = "tool_use"
+		b, _ := json.Marshal(input)
+		event("content_block_start", map[string]any{"index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu_" + tool, "name": tool, "input": map[string]any{}}})
+		event("content_block_delta", map[string]any{"index": 1, "delta": map[string]string{"type": "input_json_delta", "partial_json": string(b)}})
+		event("content_block_stop", map[string]any{"index": 1})
+	}
+	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": reason}, "usage": map[string]int{"output_tokens": 1}})
 	event("message_stop", map[string]any{})
 }
 

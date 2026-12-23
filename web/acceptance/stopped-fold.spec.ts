@@ -11,6 +11,24 @@ const names = (page: Page) =>
   );
 const fold = (page: Page, count: number) =>
   page.getByRole("button", { name: `Stopped · ${count}` });
+/** What is saved of the folds, which is what a reload reads. */
+const saved = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open("hub-lit-v1");
+        request.onsuccess = () => {
+          const get = request.result
+            .transaction("data")
+            .objectStore("data")
+            .get("folded");
+          get.onsuccess = () => {
+            request.result.close();
+            resolve(get.result);
+          };
+        };
+      }),
+  );
 async function open(page: Page, path = "/") {
   await page.goto(`${path}?mock=1&scenario=box-host-mixed`);
   await expect(page.getByTestId("app-ready")).toBeVisible();
@@ -94,6 +112,8 @@ test("a host with nothing but stopped agents shows them", async ({ page }) => {
   await expect(fold(page, 2)).toHaveAttribute("aria-expanded", "true");
   await fold(page, 2).click();
   await expect(rows(page)).toHaveCount(0);
+  // It's written after the fold has closed: a reload before that loses it.
+  await expect.poll(() => saved(page)).toMatchObject({ "stopped:host": false });
   await page.reload();
   await expect(fold(page, 2)).toHaveAttribute("aria-expanded", "false");
   await expect(rows(page)).toHaveCount(0);

@@ -196,7 +196,7 @@ an offending frame.
 | Any other `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
 | `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` of `AskUserQuestion`, `ExitPlanMode` or no name whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
 | `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
-| `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
+| `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag, and the counts of agents and commands if any run then | Usage and cost |
 | `result` before any turn opened in this process | `startup` | |
 | `result` with no open turn after one has opened | `orphan`: shown, no turn changes | |
 | A complete line that isn't JSON, or a cut line at true EOF | `fault`, with its range: the batch ends there | |

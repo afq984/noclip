@@ -350,11 +350,11 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		return errStale
 	}
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
-		var agent, harness string
+		var agent, harness, operation string
 		err := c.QueryRowContext(ctx, `UPDATE box_starts SET outcome=?5,process=nullif(?6,0)
 			WHERE box=?1 AND instance=?2 AND start_id=?3 AND job=?4 AND outcome='pending'
 			AND EXISTS (SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)
-			RETURNING coalesce(agent,''),harness`, k.Box, k.Instance, k.ID, k.Job, outcome, process).Scan(&agent, &harness)
+			RETURNING coalesce(agent,''),harness,coalesce(operation,'')`, k.Box, k.Instance, k.ID, k.Job, outcome, process).Scan(&agent, &harness, &operation)
 		if err != nil {
 			return err
 		}
@@ -370,6 +370,9 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		}
 		if process == 0 {
 			if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+				return err
+			}
+			if err := tell(ctx, c, k, func() error { return startFailed(ctx, c, k, outcome, operation == "resume") }); err != nil {
 				return err
 			}
 		}
@@ -422,6 +425,9 @@ const finishDriver = `UPDATE box_drivers AS d SET disposition='ended',
 
 func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
 	if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+		return err
+	}
+	if err := tell(ctx, c, k, func() error { return runEnded(ctx, c, k) }); err != nil {
 		return err
 	}
 	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
