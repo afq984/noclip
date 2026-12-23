@@ -15,8 +15,9 @@ import (
 
 // A box or host agent's line in the list says what it's doing: the tool it's
 // using while it works, else the first line of what it last wrote, as for a
-// terminal's agent. It's from the box's output, so it's only shown: nothing is
-// decided by it. It isn't saved: after a restart it is read again from the end of
+// terminal's agent. While it works, what it wrote in an earlier turn isn't
+// shown: it would read as if the agent had finished. The line is from the box's
+// output, so it's only shown: nothing is decided by it. It isn't saved: after a restart it is read again from the end of
 // the session's file (Recalled).
 
 const (
@@ -58,8 +59,9 @@ func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
 	if said.run == "" {
 		said.run, said.step = run, shownLine(step)
 	}
+	// Of a turn that the file doesn't show to be the one it's in, if it's in one.
 	if said.reply == "" {
-		said.reply = shownLine(reply)
+		said.reply, said.ended = shownLine(reply), true
 	}
 	l.of[k] = said
 	l.mu.Unlock()
@@ -92,8 +94,11 @@ func (r *Registry) date(k string, a *hub.Agent) {
 }
 
 // A step is of one run, and of its turn: it's forgotten when either is over,
-// while a reply stays.
-type activity struct{ run, step, reply string }
+// while a reply stays, marked as of a turn that has ended.
+type activity struct {
+	run, step, reply string
+	ended            bool // the reply's turn
+}
 
 // lines has its own lock, as the hub's live loop writes to it and mustn't wait.
 type lines struct {
@@ -113,16 +118,16 @@ func (r *Registry) Doing(box, agent, run, step, reply string, done bool) {
 	defer l.mu.Unlock()
 	a := l.of[k]
 	if a.run != run {
-		a.run, a.step = run, ""
+		a.run, a.step, a.ended = run, "", true
 	}
 	if done {
-		a.step = ""
+		a.step, a.ended = "", true
 	}
 	if step != "" {
 		a.step = shownLine(step)
 	}
 	if reply != "" {
-		a.reply = shownLine(reply)
+		a.reply, a.ended = shownLine(reply), false
 	}
 	if a == l.of[k] {
 		return
@@ -151,8 +156,12 @@ func (l *lines) line(k, status string) json.RawMessage {
 	defer l.mu.Unlock()
 	a := l.of[k]
 	text, src := a.reply, "reply"
-	if a.step != "" && working(status) {
-		text, src = a.step, "step"
+	if working(status) {
+		if a.step != "" {
+			text, src = a.step, "step"
+		} else if a.ended {
+			return nil
+		}
 	}
 	if text == "" {
 		return nil
@@ -163,10 +172,16 @@ func (l *lines) line(k, status string) json.RawMessage {
 
 func working(status string) bool { return status == "working" || status == "blocked" }
 
-// settle forgets k's step if, as its records have it, that is over.
+// settle ends k's turn if, as its records have it, that is over.
 func (l *lines) settle(k string, a hub.Agent) {
 	if !working(a.Status) || a.Driver != nil && a.Driver.Run != l.run(k) {
 		l.stop(k)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if said, ok := l.of[k]; ok {
+			said.ended = true
+			l.of[k] = said
+		}
 	}
 }
 

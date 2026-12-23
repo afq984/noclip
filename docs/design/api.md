@@ -960,9 +960,10 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
   `driver.error`, on a `failed` driver: the harness's last lines on stderr as plain text, at most 512 B and never cut
   within a character, shown as text and deciding nothing. It's left out if nothing was printed.
 - **`line2` is from the box's output,** as `driver.error` is: it is for display only, cleaned, and decides nothing.
-  While the agent works or is blocked it is the tool it last began to use in this run ("Edit docs/start.md", with the path under the agent's
-  folder, or the command; `src: "step"`), else the first line of what it last wrote (`src: "reply"`), at most 120
-  characters and 200 encoded bytes. Claude agents only. A new line alone doesn't send the agent: every 5 s one
+  While the agent works or is blocked it is the tool it last began to use in this turn ("Edit docs/start.md", with the path under the agent's
+  folder, or the command; `src: "step"`), else the first line of what it has written in this turn (`src: "reply"`), else
+  nothing. Otherwise it is the first line of what it last wrote. At most 120 characters and 200 encoded bytes. Claude
+  agents only. A new line alone doesn't send the agent: every 5 s one
   `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved. A new hub reads it again from
   the end of each session's file, in the background: a host agent's at once, a box's once the box is open. It comes
   with the whole agent, once, and with `since`.
