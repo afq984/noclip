@@ -154,10 +154,13 @@ noclip can write to it no more, before the message is written to it, the sender 
 > Please look at section 2 next.
 ```
 
-There is one for each message, with up to 512 bytes of it, saved in the step that drops the message.
+There is one for each message, with up to 512 bytes of it. If the receiver runs on, but three writes in a row were cut
+off, the line says "noclip couldn't write it to that agent". A starter whose new agent didn't start gets only `failed` or
+`unknown`. Of a message that was written nothing is said, also if the receiver stopped before it answered: noclip can't
+tell what became of it.
 
-- **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the starter. So a
-  hub that ends in between neither loses it nor sends it twice. If the starter doesn't run, there is none.
+- **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the agent that is told.
+  So a hub that ends in between neither loses it nor sends it twice. If that agent doesn't run, there is none.
 - **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the
   background ended, the notice comes. That an agent stopped is always told. An answer to the agent's question changes
   nothing here: the starter isn't told of it, and hears of the turn's end as it would without.

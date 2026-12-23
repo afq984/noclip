@@ -464,6 +464,9 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 // An app's message keeps why it was dropped, saved with the discard.
 func (r records) discardHeld(ctx context.Context, w input, reason string) error {
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := undelivered(ctx, c, w.Box, w.HubID, takesNoMore); err != nil {
+			return err
+		}
 		if err := changeOne(ctx, c, `UPDATE box_requests SET state='discarded',body=NULL WHERE box=?1 AND job=?2
 			AND source=?3 AND request_key=?4 AND hub_id=?8 AND state='held' AND NOT EXISTS
 			(SELECT 1 FROM box_inputs WHERE box=?1 AND source=?3 AND request_key=?4) AND EXISTS (SELECT 1 FROM box_starts
@@ -501,6 +504,15 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 		FROM box_starts s JOIN box_processes USING(box,instance,process) WHERE s.box=?1 AND s.job=?2`,
 		w.Box, w.Job, stopped, maxCuts).Scan(&reason); err != nil {
 		return err
+	}
+	if reason != "" {
+		why := takesNoMore
+		if reason == "not_written" {
+			why = notWritten
+		}
+		if err := undelivered(ctx, c, w.Box, w.HubID, why); err != nil {
+			return err
+		}
 	}
 	if err := changeOne(ctx, c, `UPDATE box_requests SET state=CASE ?3 WHEN '' THEN 'held' ELSE 'discarded' END,
 		body=CASE ?3 WHEN '' THEN body END WHERE box=?1 AND hub_id=?2 AND state='dispatched'`, w.Box, w.HubID, reason); err != nil {

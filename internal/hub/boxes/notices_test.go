@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/msgwire"
@@ -285,6 +286,110 @@ func TestNotices(t *testing.T) {
 	// The user's own agent has nobody to tell.
 	if got := f.notices(t, f.boss); got != "" {
 		t.Error(got)
+	}
+}
+
+// An agent hears of each of its messages that was dropped before the other got it,
+// whichever of them started the other.
+func TestUndelivered(t *testing.T) {
+	f := newPlayers(t)
+	session := func(who StartedAgent) (id string) {
+		check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&id))
+		return id
+	}
+	// busy keeps messages from an agent.
+	busy := func(who StartedAgent) {
+		t.Helper()
+		f.holds(t, session(who), "sdk-cli")
+		term := f.holds(t, session(who), "cli")
+		f.elsewhere(t, who.Agent, fmt.Sprintf("open terminal=true pid=%d dated=true", term.Process.Pid))
+	}
+	who := f.start(t, "help[er]", "hello")
+	who = f.up(t, launch.HostID, who.Agent)
+	f.turns(t, f.boss, 1) // the notice of its turn's end
+	busy(who)
+	long := "[noclip] first\nsecond " + strings.Repeat("é", undeliveredText)
+	f.send(t, who, long)
+	f.send(t, who, "short")
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "the user's")
+	f.stop(t, who)
+	if got := f.notices(t, who); got != "ended undelivered undelivered stopped" {
+		t.Errorf("notices %q", got)
+	}
+	cut := transcript.Head(long, undeliveredText)
+	for part, text := range map[string]string{"> second": cut, "> short": "short"} {
+		got := f.heard(t, f.boss, part)
+		want := `[noclip] Not from the user. Your message to ` + who.Agent + `, named "help(er)", wasn't delivered: that agent takes no more messages. ` +
+			"It begins with every line that starts with >:\n\n> " + strings.ReplaceAll(text, "\n", "\n> ")
+		if got != want {
+			t.Errorf("heard %q, want %q", got, want)
+		}
+		for line, from := range map[string]transcript.From{got: {Agent: who.Agent, Name: "help[er]", Event: "undelivered"}, got + "\nmore": {}, "more " + got: {}} {
+			var id string
+			check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE request_key GLOB 'notice/undelivered/*' LIMIT 1").Scan(&id))
+			u := &transcript.UserMsg{Clip: transcript.Clip{Text: line}, Sends: []string{id}}
+			f.m.markAgents(viewKey{launch.HostID, f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
+			said := line
+			if from.Agent != "" {
+				said = text
+			}
+			if u.From == nil || *u.From != from || u.Text != said {
+				t.Errorf("of %q the app reads %+v %q", line, u.From, u.Text)
+			}
+		}
+	}
+
+	// One that was cut off too often, of an agent that runs on.
+	cuts := f.start(t, "cuts", "hello")
+	cuts = f.up(t, launch.HostID, cuts.Agent)
+	f.turns(t, cuts, 1)
+	busy(cuts)
+	f.send(t, cuts, "too often")
+	r := records{f.db}
+	b, err := r.load(t.Context(), launch.HostID)
+	check(t, err)
+	for range maxCuts {
+		heads, err := r.holdHeads(t.Context(), b)
+		check(t, err)
+		heads = slices.DeleteFunc(heads, func(w input) bool { return w.Job != cuts.Run })
+		if len(heads) != 1 {
+			t.Fatal(heads)
+		}
+		w, _, err := r.dispatchHeld(t.Context(), heads[0])
+		check(t, err)
+		check(t, r.finishInput(t.Context(), w, client.NotWritten, false, false))
+	}
+	f.heard(t, f.boss, `Your message to `+cuts.Agent+`, named "cuts", wasn't delivered: noclip couldn't write it to that agent. It begins with every line that starts with >:`+"\n\n> too often")
+
+	// One whose output noclip can't follow any more, though it runs.
+	f.play(t, "mad", opens, "wait mad-now", "nonsense")
+	mad := f.start(t, "mad", "@mad")
+	mad = f.up(t, launch.HostID, mad.Agent)
+	f.open(t, mad)
+	busy(mad)
+	f.send(t, mad, "to a mad one")
+	f.goOn(t, "mad-now")
+	f.heard(t, f.boss, `Your message to `+mad.Agent+`, named "mad", wasn't delivered: that agent takes no more messages. It begins with every line that starts with >:`+"\n\n> to a mad one")
+
+	// To its starter. One that has stopped itself hears nothing.
+	up := func(from StartedAgent, key, text string) {
+		t.Helper()
+		if a := f.request(t, launch.HostID, from, msgwire.Request{Op: "send", Key: key, To: "starter", Text: text}); !a.OK {
+			t.Fatal(a)
+		}
+	}
+	stays, goes := f.start(t, "stays", "hello"), f.start(t, "goes", "hello")
+	stays, goes = f.up(t, launch.HostID, stays.Agent), f.up(t, launch.HostID, goes.Agent)
+	f.turns(t, stays, 1)
+	f.turns(t, goes, 1)
+	busy(f.boss)
+	up(stays, "one", "from below")
+	up(goes, "two", "from one that goes")
+	f.stop(t, goes)
+	f.stop(t, f.boss)
+	f.heard(t, stays, `Your message to `+f.boss.Agent+`, named "boss", wasn't delivered: that agent takes no more messages. It begins with every line that starts with >:`+"\n\n> from below")
+	if got := f.notices(t, f.boss); got != "undelivered" {
+		t.Errorf("notices %q", got)
 	}
 }
 
