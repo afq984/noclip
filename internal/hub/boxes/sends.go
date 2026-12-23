@@ -69,6 +69,7 @@ type sendRecord struct {
 	Version, At int64
 	HubID       uint64
 	Reason      string
+	Again       bool // it was saved before this post of it
 }
 
 // savedSend finds what this device already saved under the rid. Another message
@@ -296,7 +297,11 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 	if s.Kind == "interrupt" {
 		return r.interrupt(ctx, db, s)
 	}
-	return db.admit(ctx, s, r != nil, limits)
+	out, err := db.admit(ctx, s, r != nil, limits)
+	if err == nil && out.Reason == "" && !out.Again {
+		m.bound.userWrote(s.Box + "/" + s.Agent)
+	}
+	return out, err
 }
 
 // taking returns the router of a box that takes work, which it does once its
@@ -333,6 +338,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		var found bool
 		var err error
 		if out, found, err = savedSend(ctx, c, s); err != nil || found {
+			out.Again = found
 			return err
 		}
 		k, reason, err := target(ctx, c, s, open)

@@ -66,7 +66,9 @@ func (m *Manager) keep(id string, s Setup, wake chan struct{}) {
 		if err == nil {
 			opened := time.Now()
 			m.convs.box(id, true)
+			stop := m.serveMessages(id, s)
 			err = m.live(p.owner, p, wake)
+			stop()
 			m.convs.box(id, false)
 			m.changed(id, nil) // it's closed now
 			if time.Since(opened) >= steady {

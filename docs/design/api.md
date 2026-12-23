@@ -1101,9 +1101,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
   bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
   `unconfirmed`, never as not sent. `driver.reason`:
-  - `output_lost`: proposed sentence, "Part of this agent's output couldn't be read."
-  - `session_moved`, after a `/clear` or a change of session: proposed sentence, "This agent moved to another
-    conversation, which noclip doesn't follow. Resume goes on with the one before."
+  - `output_lost`: the app says "Part of its output may be missing."
+  - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
+    conversation, which noclip doesn't show. Resume returns to this one."
 - **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
   Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
   the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.

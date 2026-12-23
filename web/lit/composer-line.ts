@@ -12,9 +12,15 @@ export type ChatLine = { word: string; text: string; attention: boolean };
  * Interrupt (api.md §2.9).
  */
 export function turnToStop(model: HubStore, a: Agent, held: string) {
-  const live = a.driver?.state === "live" && !a.driver.reason;
-  return a.box && live && !held && !model.draft.trim() ? a.turn : undefined;
+  return takesStop(a, held) && !model.draft.trim() ? a.turn : undefined;
 }
+/** The same, whatever is typed: the user can get at Stop. */
+export const takesStop = (a: Agent, held: string) =>
+  !!a.box &&
+  !!a.turn &&
+  a.driver?.state === "live" &&
+  !a.driver.reason &&
+  !held;
 
 /**
  * The one line under the composer's field, and its button if it has one. Several can be true at
@@ -28,6 +34,7 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
  * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
  * 5. Live chat's line.
  * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
+ *    Not how Send will go while a question is open: its card says what to do.
  */
 export function composerLine(
   model: HubStore,
@@ -64,6 +71,7 @@ export function composerLine(
   )
     return { show: "start-box", text: hint, box: box.box } as const;
   if (chat) return { show: "chat", chat } as const;
+  if (a.questions?.length && !held) return;
   if (hint) return { show: "hint", text: hint, whole: !!held } as const;
   return;
 }

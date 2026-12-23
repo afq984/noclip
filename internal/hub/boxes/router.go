@@ -29,6 +29,7 @@ type Manager struct {
 	lifecycle sync.Map
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
+	bound     loopBound
 	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
 	grace     context.Context
@@ -142,7 +143,8 @@ type Setup struct {
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
-	RunKey                                 []byte // the secret behind each run's message token
+	RunKey                                 []byte                       // the secret behind each run's message token
+	Shown                                  func(box string) []hub.Agent // its agents as the app has them, read again now
 }
 
 type Creation struct {

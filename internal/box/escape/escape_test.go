@@ -116,6 +116,7 @@ var required = map[string]string{
 	"other-box-home": "ENOENT", "other-box-journal": "ENOENT", "hub-state-dir": "ENOENT", "runtime-dir": "ENOENT",
 	"hub-admin-socket": "ENOENT", "hub-http-socket": "ENOENT", "systemd-socket": "ENOENT", "session-bus": "ENOENT",
 	"herdr-socket": "ENOENT", "ssh-agent-socket": "ENOENT", "other-box-socket": "ENOENT", "own-box-socket": "ENOENT",
+	"other-message-socket": "ENOENT", "host-message-socket": "ENOENT", // its own is in TestMsgInBox
 	"write-harness-folder": "EROFS", "write-harness": "EROFS", "write-programs": "EROFS", "write-reopen": "EROFS",
 	"remount-rw": "EPERM", "bind-copy-rw": "EPERM",
 	"process-list": "absent", "process-signal": "ESRCH", "process-ptrace": "ESRCH",
@@ -216,14 +217,16 @@ func newHost(t *testing.T) *host {
 	}
 	write(t, h.agy, "#!/bin/sh\n# agy\n", 0700)
 	sockets := map[string]string{
-		"hub-admin-socket": h.run + "/noclip/admin.sock",
-		"hub-http-socket":  h.run + "/noclip/http.sock",
-		"systemd-socket":   h.run + "/systemd/private",
-		"session-bus":      h.run + "/bus",
-		"herdr-socket":     h.home + "/.config/herdr/herdr.sock",
-		"ssh-agent-socket": root + "/ssh-agent/agent.sock",
-		"other-box-socket": launch.SocketPath(h.run, "other"),
-		"own-box-socket":   launch.SocketPath(h.run, boxID),
+		"hub-admin-socket":     h.run + "/noclip/admin.sock",
+		"hub-http-socket":      h.run + "/noclip/http.sock",
+		"systemd-socket":       h.run + "/systemd/private",
+		"session-bus":          h.run + "/bus",
+		"herdr-socket":         h.home + "/.config/herdr/herdr.sock",
+		"ssh-agent-socket":     root + "/ssh-agent/agent.sock",
+		"other-box-socket":     launch.SocketPath(h.run, "other"),
+		"own-box-socket":       launch.SocketPath(h.run, boxID),
+		"other-message-socket": h.state + "/boxes/other/msg.sock",
+		"host-message-socket":  h.state + "/boxes/host/msg.sock",
 	}
 	for name, p := range sockets {
 		if name != "own-box-socket" {

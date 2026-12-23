@@ -126,3 +126,14 @@ test("nothing is said beside Stop until it has something to say", () => {
     whole: true,
   });
 });
+
+test("with a question open, nothing promises when a message goes in", () => {
+  const asking = {
+    ...agent(box, { state: "live" }),
+    questions: [{ id: "q1", since: 0, parts: [{ question: "Which?" }] }],
+  } as Agent;
+  assert.equal(line(box, asking), undefined);
+  // A hold is still said.
+  const recovering: Box = { ...box, router: "recovering" };
+  assert.equal(line(recovering, asking)?.show, "hint");
+});

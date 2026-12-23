@@ -169,6 +169,7 @@ go_test(
     data = [
         ":noclip",
         "//cmd/noclip-box",
+        "//cmd/noclip-msg",
         "//internal/box/launch:noclip-box@.service",
         "//internal/box/launch:noclip-host.service",
         "//testdata/collie:screens",
@@ -179,6 +180,7 @@ go_test(
         "NOCLIP_BIN": "$(rootpath :noclip)",
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
+        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
         "NOCLIP_HOST_UNIT": "$(rootpath //internal/box/launch:noclip-host.service)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
@@ -194,6 +196,7 @@ go_test(
         "//internal/hub/boxes",
         "//internal/hub/state",
         "//internal/hub/store",
+        "//internal/msgwire",
         "//internal/proto",
         "//internal/testherdr",
         "//internal/transcript",
