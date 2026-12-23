@@ -1048,6 +1048,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       !m.push.pending &&
       !events.length &&
       (!m.key ||
+        agent.transcript === false ||
         page?.liveness.state === "pending" ||
         page?.liveness.state === "none");
     const away = m.away(),
@@ -1062,7 +1063,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${cannot ?? "Loading conversation…"}</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>` : !page ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`

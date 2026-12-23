@@ -161,6 +161,10 @@ export function readRecoveryText(code: string): string {
     coordinator:
       "The conversation could not be loaded from this machine. Try again.",
     not_found: "This part of the conversation could not be found.",
+    box_unavailable: "The box can’t be read right now.",
+    box_failed: "The conversation couldn’t be read from the box.",
+    queue_full:
+      "Too many conversations are being read. Open this one again in a moment.",
     rate_limited: "Too many requests. Wait a moment and try again.",
   };
   return reasons[code] ?? `Something went wrong (${code}).`;

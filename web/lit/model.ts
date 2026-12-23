@@ -383,6 +383,21 @@ export class HubStore extends HubState {
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
+  /** Why the hub didn't open a box agent's conversation. The page says it where the
+   * conversation would be, not in the banner: where the box can't be read yet, the hub
+   * sends the page by itself once it can. */
+  private boxRefusal = new Signal.State<
+    { id: string; code: string } | undefined
+  >(undefined);
+  get refusal() {
+    const r = this.boxRefusal.get();
+    return r &&
+      this.machine &&
+      this.key &&
+      r.id === conversationID(this.machine, this.key)
+      ? readRecoveryText(r.code)
+      : undefined;
+  }
   /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
   private signedIn: object | undefined;
   /** The machine last found away: a retry lists it as connecting again. */
@@ -811,6 +826,7 @@ export class HubStore extends HubState {
           previous = this.pages.get(id);
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
+        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
@@ -983,6 +999,7 @@ export class HubStore extends HubState {
           if (this.beforeRequests.delete(m.re))
             this.refused.set(this.refused.get() + 1);
           this.fetching.delete(m.re);
+          const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
             // the link is gone, the list says so next, and that marks it.
@@ -995,9 +1012,15 @@ export class HubStore extends HubState {
               conversationID(this.opened.m, this.opened.key),
             );
             void this.chat.loadAllHistory();
+            if (box)
+              this.boxRefusal.set({
+                id: conversationID(this.opened.m, this.opened.key),
+                code: m.code,
+              });
           }
           if (this.opening.delete(m.re) && m.code === "machine_unreachable")
             break;
+          if (box) break;
         }
         if (
           m.code === "verification_pending" ||
@@ -1318,6 +1341,7 @@ export class HubStore extends HubState {
       if (!this.opened || !this.ready) {
         const id = this.id();
         this.opened = { m, key, id };
+        this.boxRefusal.set(undefined);
         this.opening.add(id);
         this.send({ t: "conv.open", id, m, key });
       }

@@ -1819,3 +1819,37 @@ test("a box is started once after its Create, and a hub that starts no agents ti
   await other.model.boxCreate.press(other.model);
   assert.deepEqual(other.boxSent(), []);
 });
+
+test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
+  const { model } = await setup(t);
+  const to = { m: "box:b-1", key: "claude/s" };
+  model.agents = [
+    {
+      m: to.m,
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: to.key, liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  receive({ t: "err", re, code: "box_unavailable", msg: "box_unavailable" });
+  assert.equal(model.refusal, "The box can’t be read right now.");
+  assert.equal(model.error, "");
+  receive({
+    t: "conv.page",
+    ...to,
+    stream: { key: to.key, gen: "g", pv: "box" },
+    liveness: { state: "live" },
+    events: [],
+    start: "k:g:0",
+    cursor: "page",
+    fromStart: true,
+    more: false,
+  });
+  assert.equal(model.refusal, undefined);
+});
