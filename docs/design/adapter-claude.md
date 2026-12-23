@@ -94,7 +94,7 @@ Each row names the records side's step, and the failure test there that catches 
 | 9 | Damaged or oversized output | A line split across reads; a line cut off at exit; a line over 32 MiB; a complete line that isn't JSON | Only complete lines are decoded. A malformed line, or a cut one at true EOF, ends the batch with a fault; an oversized line records a fault without advancing. Sends and turn effects stop there | Observe, Suspend · Broken result |
 | 10 | Hub restart mid-turn | The CLI runs on; its output waits in the journal | Decoding resumes from the saved checkpoint and state; a replay gives the same observations. **Measured:** an unanswered question still waited after 40 s | Reconnect, Observe · Startup cuts, Broken result |
 | 11 | Box restart | Every process in the box ends | Retire ends every driver of the instance; open turns are unknown; Resume is offered | Retire · Release evidence |
-| 12 | A session claimed by a terminal the user started | **Measured:** a second CLI resumed a session another CLI held; both ran turns into one file. Each live CLI writes `~/.claude/sessions/<pid>.json` with `sessionId`, `pid`, `procStart`, `status` and `pidDomain`, and the entry follows `/clear` to the new session | Before Resume, the registry helper (part 5) reports holders: same PID domain, process alive, start time matching. A live holder refuses; an incomplete scan needs the user's acceptance. Advisory: a holder can appear after it | Resume · Resume twice |
+| 12 | A session claimed by a terminal the user started | **Measured:** a second CLI resumed a session another CLI held; both ran turns into one file. Each live CLI writes `~/.claude/sessions/<pid>.json` with `sessionId`, `pid`, `procStart`, `status` and `pidDomain`, and the entry follows `/clear` to the new session | Before Resume, the registry helper (part 5) reports holders: same PID domain, process alive, start time matching. A live holder refuses; an incomplete scan needs the user's acceptance. A holder can appear after it: for a host agent the hub looks on while it runs ("While a host agent runs") | Resume · Resume twice |
 | 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | A refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
 | 14 | Queued prompts outlive a stop | **Measured:** closing input ran two queued prompts after the turn; `interrupt` then close aborted the turn and still ran both; `interrupt` with `cancel_queued` cancelled both | Stop now includes `cancel_queued` when the latest `system/init` advertised it; Stop bars every later allocation | Stop · Stop race |
 | 15 | The interface drifts | A CLI update renames or drops frames | Unrecognised frames are shown and counted. Without lifecycle frames the records' serial fallback applies, or a stall with Stop now | Dispatch · Queue after restart, and the drift test |
@@ -422,6 +422,30 @@ agent's exit and release go through the records side's Release, and neither clea
   know the requested session, so it can't put that one first.
 - **An error**, never an incomplete scan, is a failed or killed helper, one that doesn't end, a cancelled or
   timed-out scan (30 s), or a report that is cut, oversized or not in its form. Acceptance can't override it.
+
+### While a host agent runs
+
+The user can open its session in a terminal at any time. What the app is told, and what is held back, is in `api.md`
+§2.9, "Another program in the session". This is how the hub knows (`internal/hub/boxes/elsewhere.go`,
+`claude/holders.go`).
+
+- **It reads the registry itself,** in the user's home, by the helper's rules, but in Go: once a second while a host
+  agent runs, for all of them at once, and before it writes a held message. **Measured:** 0.15 ms for 12 entries, where
+  the helper's script alone takes 25 ms and its run several saves. A box isn't looked at.
+- **Another program** is there when two live entries name the session. The agent's own is the one that isn't in a
+  terminal, and of those the oldest. **Measured** with 2.1.332 and 2.1.355: an entry is there 0.07 s after the start,
+  before anyone can type, and follows `/resume` and `/clear`; an agent's subagents have none; `claude -p` and
+  `--fork-session` have another session. So none of these is a false alarm. An entry that can't be judged counts for
+  nothing, and is logged once, so that a new form of entry never holds messages for good; but one that is being written
+  doesn't end what the hub knew.
+- **Not seen:** a program in another PID namespace with the same home, and one that comes and goes within a second.
+- **What is lost, measured:** nothing by opening the session, though the terminal files a notice of the agent's background
+  commands at once. Once both sides have written, the file has two branches, and Resume follows the one with the last row. The
+  page shows both.
+- **`written`** means that the file's last words, a prompt or a message of Claude's, are of a program with another
+  `entrypoint` than the agent's own entry has, and newer than its start. That is in the file, so the next hub finds it too. A
+  notice, a slash command, a tool's result and a subagent's row aren't words. The hub looks for 10 s after the other
+  program went or it came itself. Another `claude -p` has the agent's own `entrypoint`, so its words aren't noticed.
 
 ## The session record
 

@@ -4,6 +4,7 @@ go_library(
     name = "state",
     srcs = [
         "approvals.go",
+        "elsewhere.go",
         "exact.go",
         "lines.go",
         "state.go",
@@ -23,6 +24,7 @@ go_test(
     name = "state_test",
     srcs = [
         "catchup_test.go",
+        "elsewhere_test.go",
         "exact_test.go",
         "lines_test.go",
         "state_test.go",

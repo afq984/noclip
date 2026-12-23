@@ -1399,7 +1399,7 @@ side: the one that wrote last. So the agent's `elsewhere` says so, and the hub w
 never ends the other program, nor the agent.
 
 - **`state: "open"`:** the program has the session now. `pid` is its process, `terminal: true` says that it's in a
-  terminal, and `since` is when the hub noticed, 1 s after it came at most; left out if it was there when the hub
+  terminal, and `since` is when the hub noticed, about 1 s after it came; left out if it was there when the hub
   started. Nothing is lost by opening the session, only once both sides write. A turn that runs already, and work in the
   background, go on: the hub can't hold those back.
 - **Once the program is gone** and nothing was written there, `elsewhere` goes, and the messages are written, oldest first.
