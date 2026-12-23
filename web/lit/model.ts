@@ -47,6 +47,9 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** How long an emptied `background` is still shown: a harness empties its list just before the
+ * turn that a finished task starts (api.md §2.9, "Background work"). A guess at enough. */
+const lull = 1000;
 /** How long an unsent answer stays for an agent the list doesn't have. */
 const answerWait = 24 * 60 * 60 * 1000;
 /** The draft key for what is written on a prompt's card. No conversation's key starts so. */
@@ -621,6 +624,7 @@ export class HubStore extends HubState {
   }
   dispose() {
     clearTimeout(this.reopen);
+    this.forgetLulls();
     this.savePages();
     this.boxCreate.stop();
     this.boxSends.stop();
@@ -816,6 +820,7 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
+        this.forgetLulls();
         this.agents = m.agents.map(named);
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
@@ -847,7 +852,7 @@ export class HubStore extends HubState {
         this.boxSends.pump(this);
         break;
       case "agents.delta": {
-        const upsert = (m.upsert ?? []).map(named),
+        const upsert = (m.upsert ?? []).map((a) => this.overLull(named(a))),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,
@@ -1422,6 +1427,31 @@ export class HubStore extends HubState {
     void this.loadPeerChat();
   }
   /** The box's or host agent on screen has shown what it finished. */
+  /** The waits for an agent's next record, its background work held meanwhile. */
+  private lulls = new Map<string, ReturnType<typeof setTimeout>>();
+  private forgetLulls() {
+    for (const timer of this.lulls.values()) clearTimeout(timer);
+    this.lulls.clear();
+  }
+  /** The record to show for an agent's new one: an idle agent whose background work has just
+   * gone keeps it for a moment, so that nothing flashes before the turn that follows. */
+  private overLull(a: Agent) {
+    const id = identity(a);
+    clearTimeout(this.lulls.get(id));
+    this.lulls.delete(id);
+    const before = this.agents.find((b) => identity(b) === id);
+    if (!a.box || a.background || a.status !== "idle" || !before?.background)
+      return a;
+    this.lulls.set(
+      id,
+      setTimeout(() => {
+        this.lulls.delete(id);
+        this.agents = this.agents.map((b) => (identity(b) === id ? a : b));
+        this.seeResults();
+      }, lull),
+    );
+    return { ...a, background: before.background };
+  }
   private seeResults() {
     const a = this.agent;
     if (!a?.box || !this.online) return;
@@ -1542,6 +1572,7 @@ export class HubStore extends HubState {
     this.inputStatuses.clear();
     for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     this.interruptTimers.clear();
+    this.forgetLulls();
     this.agents = [];
     this.approvalDefaults = [];
     this.machines = [];

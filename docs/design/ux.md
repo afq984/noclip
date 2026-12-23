@@ -58,6 +58,10 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
   Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
   then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
   where the state word leads it.
+  The conversation's header adds the counts to the state's word: "Working · 2 subagents",
+  "Idle · 1 command running", "Working · 2 subagents · 1 command". With subagents only, the button
+  is Send: no turn is open. A list that empties is shown a second longer, since a turn often starts
+  just after (api.md §2.9).
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
