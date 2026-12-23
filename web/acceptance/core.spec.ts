@@ -745,3 +745,36 @@ test("typed Ask is held with text intact and one original rid until reconnect", 
   );
   expect(await sends(page)).toHaveLength(1);
 });
+
+for (const state of ["exited", "none"] as const)
+  test(`a past conversation whose liveness is ${state} says what's known`, async ({
+    page,
+  }) => {
+    await page.route("**/fixtures/claude.json", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), liveness: { state } },
+      });
+    });
+    await page.goto("/?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const { key, events } = await page.evaluate(
+      async () => await (await fetch("/fixtures/claude.json")).json(),
+    );
+    await page.goto(`/c/local/${key}?mock=1`);
+    // Its page is in, so the footer says what the page says.
+    await expect(
+      page.getByText(
+        (events as { kind: string; text: string }[]).find(
+          (e) => e.kind === "user",
+        )!.text,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const footer = page.locator(".ended");
+    await expect(footer).toContainText("Read only");
+    if (state === "exited")
+      await expect(footer).toContainText("Ended conversation");
+    else await expect(footer).not.toContainText("Ended");
+  });

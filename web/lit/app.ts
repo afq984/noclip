@@ -906,7 +906,13 @@ export class HubApp extends SignalWatcher(LitElement) {
                   )?.focus();
                 }}
               ></hub-ask
-              >Ended conversation · Read only
+              >${
+                // Only what the hub knows to have ended: one read from its files may still run.
+                m.page?.liveness.state === "exited"
+                  ? "Ended conversation · "
+                  : ""
+              }Read
+              only
             </div>`
       }
     </section>`;
