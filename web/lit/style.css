@@ -2659,6 +2659,61 @@ summary {
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* noclip's notice of an agent this one started: one quiet row, no bubble and no box. */
+.agent-notice-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.agent-notice-line button {
+  min-height: var(--target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+@media (pointer: fine) {
+  .agent-notice-line,
+  .agent-notice-line button {
+    min-height: var(--row-fine);
+  }
+}
+/* The name gives way; what happened is never cut. */
+.agent-notice-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-notice-line button.agent-notice-name {
+  color: var(--accent-text);
+}
+/* The rest of the row opens what the agent said. */
+.agent-notice-fold {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+}
+.agent-notice-fold[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+.agent-notice-said {
+  padding: 0 var(--space-3) var(--space-2);
+}
+/* A coordinator's helpers report one after another: the rows stand together. */
+hub-event:has([data-kind="agent-notice"])
+  + hub-event:has([data-kind="agent-notice"]) {
+  margin-top: calc(-1 * var(--space-4));
+}
 .pending-message {
   display: grid;
   gap: var(--space-3);

@@ -45,7 +45,7 @@ import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
-import { sender } from "./event.ts";
+import { isNotice, sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
@@ -253,7 +253,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
-      "[data-testid=agent-row]",
+      // A row of the list, or an agent's name in a notice.
+      "[data-testid=agent-row], [data-testid=notice-agent]",
     );
     if (row) this.cursorTo(row.dataset.agent!);
   };
@@ -1174,7 +1175,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!this.healthOpen && !this.promptsOpen) return nothing;
     const prompts =
       m.page?.events.filter(
-        (e) => e.kind === "user" && e.source === "prompt",
+        (e) => e.kind === "user" && e.source === "prompt" && !isNotice(e),
       ) ?? [];
     return html`<div
       class="sheet-backdrop"

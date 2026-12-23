@@ -2,7 +2,12 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
-import type { Clip, Diff, TranscriptEvent } from "../shared/protocol.ts";
+import type {
+  Clip,
+  Diff,
+  NoticeEvent,
+  TranscriptEvent,
+} from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -43,6 +48,21 @@ export function sender(from: { agent?: string; name?: string }) {
     ? `${name.slice(0, 32).join("")}…`
     : name.join("") || "agent";
 }
+
+/** What noclip's notice says of an agent this one started (api.md §2.9, `from`), around the
+ * agent's name. */
+const noticeWords: Record<NoticeEvent, [before: string, after: string]> = {
+  ended: ["", "finished"],
+  interrupted: ["", "was interrupted"],
+  error: ["", "stopped with an error"],
+  stopped: ["", "stopped"],
+  cut_off: ["", "was cut off"],
+  failed: ["", "didn't start"],
+  unknown: ["Can't tell whether", "started"],
+};
+/** Whether an event is such a notice, which is neither the user's message nor an agent's. */
+export const isNotice = (e: TranscriptEvent) =>
+  e.kind === "user" && !!e.from?.event;
 
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
@@ -97,12 +117,73 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
       </details>
     </div>`;
   }
+  /** One row, with what the other agent said folded under it. */
+  private notice(e: Extract<TranscriptEvent, { kind: "user" }>) {
+    const { agent, name, event } = e.from!;
+    const box = this.model.agent?.box?.box;
+    const listed = this.model.agents.find(
+      (a) => a.box?.box === box && a.box?.agent === agent,
+    );
+    const who = sender({
+      agent: agent ?? "?",
+      name: name || listed?.label || listed?.name || "",
+    });
+    // A newer hub may tell of more than this app knows.
+    const [before, after] = noticeWords[event!] ?? ["Notice about", ""];
+    const said = !!(e.text || e.more);
+    return html`<div class="agent-notice" data-testid="agent-notice">
+      <div class="agent-notice-line">
+        ${before ? html`<span>${before}</span>` : nothing}
+        ${
+          listed
+            ? html`<button
+                type="button"
+                class="agent-notice-name"
+                data-testid="notice-agent"
+                data-agent=${`${listed.m}/${listed.term}`}
+                @click=${() => this.model.navigate(`/a/${listed.m}/${listed.term}`)}
+              >
+                <bdi>${who}</bdi>
+              </button>`
+            : html`<span class="agent-notice-name"><bdi>${who}</bdi></span>`
+        }
+        ${
+          said
+            ? html`<button
+                type="button"
+                class="agent-notice-fold"
+                aria-expanded=${this.expanded ? "true" : "false"}
+                aria-label=${`${[before, who, after].filter(Boolean).join(" ")}: what it said`}
+                @click=${() => {
+                  this.expanded = !this.expanded;
+                  this.model.unfold("tool", e.uid, this.expanded);
+                }}
+              >
+                <span>${after}</span
+                ><span class="chev" aria-hidden="true">›</span>
+              </button>`
+            : html`<span>${after}</span>`
+        }
+      </div>
+      ${
+        said && this.expanded
+          ? html`<div class="agent-notice-said">
+              ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
+            </div>`
+          : nothing
+      }
+    </div>`;
+  }
   protected render() {
     const e = this.event;
     let body;
     switch (e.kind) {
       case "user":
         // The bubble is for the user's own words only (api.md §2.9, "Conversations").
+        if (e.from?.event) {
+          body = this.notice(e);
+          break;
+        }
         if (e.from) {
           body = this.fromAgent(e);
           break;
@@ -263,7 +344,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
       data-testid="event"
       data-event-id=${placeKey(e)}
       data-uid=${ifDefined(e.uid)}
-      data-kind=${e.kind}
+      data-kind=${isNotice(e) ? "agent-notice" : e.kind}
     >
       ${body}
     </article>`;
