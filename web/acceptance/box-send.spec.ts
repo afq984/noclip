@@ -55,11 +55,13 @@ for (const size of [
       page,
     }) => {
       await open(page, "working");
+      // With nothing typed, the button is Stop (box-stop.spec.ts).
+      await field(page).fill("Then the README.");
       await expect(button(page)).toHaveAccessibleName("Queue");
       await expect(page.locator("#composer-hint")).toHaveText(
         "goes in at a safe point, without interrupting",
       );
-      // The app can't interrupt a box agent yet (api.md §2.9).
+      // The working row has no Stop of its own for a box's agent.
       await expect(
         page.getByText("Working", { exact: false }).last(),
       ).toBeVisible();

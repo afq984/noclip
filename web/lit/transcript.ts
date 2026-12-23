@@ -816,7 +816,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             }
             ${m.agent.line2?.text ?? "Waiting for output"}</span
           >${
-            // A box agent can't be interrupted until the hub says it can (api.md §2.9).
+            // A box agent's Stop takes Send's place (app.ts).
             m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
               ? html`<button
                   type="button"

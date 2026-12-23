@@ -11,6 +11,7 @@ import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { BoxSends } from "./box-send.ts";
+import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
@@ -644,6 +645,7 @@ export class HubStore extends HubState {
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
   readonly boxSends = new BoxSends();
+  readonly boxStops = new BoxStops();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
     this.boxCreate.listed(this);
@@ -955,6 +957,7 @@ export class HubStore extends HubState {
       }
       case "box.send.state":
         this.boxSends.receive(this, m);
+        this.boxStops.receive(m);
         break;
       case "screen.frame":
         this.frames = new Map(this.frames).set(identity(m), m);

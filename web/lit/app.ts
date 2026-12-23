@@ -416,6 +416,11 @@ export class HubApp extends SignalWatcher(LitElement) {
                   : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
+    // Stop takes Send's place while a box agent's turn is open and nothing is typed.
+    const turn = a.box && !held && !m.draft.trim() ? a.turn : undefined;
+    const stop = turn ? m.boxStops.of(a) : undefined;
+    const stopping = !!stop && !stop.trouble;
+    const stopNote = stopping ? "Stopping…" : stop?.trouble;
     const note = m.sendNote;
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
     const disabled = m.chat.route
@@ -568,20 +573,36 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
+          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : stopNote ? html`<p class="composer-hint composer-hint--whole" id="composer-hint" role="status">${stopNote}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
           <button
-            type="submit"
+            type=${turn ? "button" : "submit"}
             class="btn btn-primary send"
-            data-testid="composer-send"
+            data-testid=${turn ? "composer-stop" : "composer-send"}
+            data-turn=${turn ?? nothing}
             data-once
-            ?disabled=${disabled}
-            title=${`${sendLabel} (Ctrl+Enter)`}
-            aria-describedby=${hint || chat || note ? "composer-hint" : nothing}
+            ?disabled=${turn ? !m.online : disabled}
+            aria-disabled=${stopping}
+            title=${turn ? "Stop" : `${sendLabel} (Ctrl+Enter)`}
+            aria-describedby=${hint || chat || note || stopNote ? "composer-hint" : nothing}
+            @click=${() => {
+              // A double tap on Send ends here, on the Stop that took its place.
+              if (turn && Date.now() - this.stopSince >= 600)
+                void m.boxStops.press(m, a);
+            }}
           >
-            ${icon(sendLabel === "Type" ? "term" : sendLabel === "Hold" ? "hold" : "send")}<span
-              class="sr-only"
-              >${sendLabel}</span
-            >
+            ${
+              stopping
+                ? html`<span class="spinner"></span>`
+                : icon(
+                    turn
+                      ? "stop"
+                      : sendLabel === "Type"
+                        ? "term"
+                        : sendLabel === "Hold"
+                          ? "hold"
+                          : "send",
+                  )
+            }<span class="sr-only">${turn ? "Stop" : sendLabel}</span>
           </button>
         </form>
       </div>
@@ -772,7 +793,17 @@ export class HubApp extends SignalWatcher(LitElement) {
     </section>`;
   }
   private settingsFocused = false;
+  /** The turn the composer's Stop is for, and since when it has stood there. */
+  private stopTurn = "";
+  private stopSince = 0;
   protected updated() {
+    const turn =
+      this.querySelector<HTMLElement>("[data-testid=composer-stop]")?.dataset
+        .turn ?? "";
+    if (turn !== this.stopTurn) {
+      this.stopTurn = turn;
+      this.stopSince = Date.now();
+    }
     if (this.hub.route !== this.shownRoute) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
