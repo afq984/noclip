@@ -663,6 +663,7 @@ export class HubStore extends HubState {
       choice,
       boxSends,
       resumes,
+      recordsShown,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -682,6 +683,7 @@ export class HubStore extends HubState {
       this.storage.get<Choice>("agentChoice"),
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),
+      this.storage.get<boolean>("recordsShown"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -692,6 +694,7 @@ export class HubStore extends HubState {
     this.read = read ?? {};
     this.folded = { managed: true, ...folded };
     this.thinkingHidden = hidden ?? false;
+    this.recordsShown = recordsShown ?? false;
     await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
@@ -2157,6 +2160,10 @@ export class HubStore extends HubState {
   }
   setRules(rules: Partial<Rules>) {
     this.send({ t: "rules.set", id: this.id(), rules });
+  }
+  setRecords(shown: boolean) {
+    this.recordsShown = shown;
+    void this.storage.set("recordsShown", shown);
   }
   setThinking(hidden: boolean) {
     this.thinkingHidden = hidden;

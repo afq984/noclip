@@ -1,0 +1,175 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/hub/history"
+)
+
+func sessionID(n int) string { return fmt.Sprintf("%08d-1111-4111-8111-111111111111", n) }
+
+// onDisk writes a made-up conversation below home, last written at minute.
+func onDisk(t *testing.T, home string, n, minute int) {
+	t.Helper()
+	path := filepath.Join(home, ".claude/projects/-home-u-web", sessionID(n)+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	row := fmt.Sprintf(`{"type":"user","cwd":"/home/u/web","message":{"content":"Task %d"}}`+"\n", n)
+	check(t, os.WriteFile(path, []byte(row), 0o600))
+	at := time.UnixMilli(int64(minute) * 60000)
+	check(t, os.Chtimes(path, at, at))
+}
+
+// The list holds what terminals showed, what the files hold and what host agents
+// did, one row each, in one order across pages.
+func TestHistoryOfThisComputer(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files, f.s.Boxes = computer, computer, &Boxes{}
+	for n, minute := range map[int]int{1: 10, 2: 20, 3: 30, 4: 40} {
+		onDisk(t, home, n, minute)
+	}
+	check(t, f.s.Store.InstallBoxes())
+	for _, q := range []string{
+		`DELETE FROM sightings`,
+		// 2 was seen in a terminal too, 9 only there, with no file left.
+		`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at) VALUES
+			('local','claude/` + sessionID(2) + `','claude','t2','In a terminal',1,2),
+			('local','claude/` + sessionID(9) + `','claude','t9','Gone',1,3),
+			('elsewhere','claude/` + sessionID(8) + `','claude','t8','Away',1,4)`,
+		`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+			create_device,create_key,create_label,create_harnesses)
+			VALUES('host','Host',1,'creating','/h','/c','/d','/r','/s','phone','k','Host','["claude"]')`,
+		`INSERT INTO box_settings VALUES('host',1,'program','["claude"]','[]','/s','[]')`,
+		`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='host'`,
+		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('host','i',1,1,1)`,
+		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
+			VALUES('host','i',1,'j-1','agent','device','k','a-1','claude',1,'` + sessionID(3) + `','create','/h/src','m','m','owner',1,'default',0)`,
+		`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-1','j-1','claude','Helper','` + sessionID(3) + `','ended')`,
+	} {
+		_, err := f.s.Store.DB.Exec(q)
+		check(t, err)
+	}
+	c, _ := connectWelcome(t, f)
+	asked := 0
+	ask := func(q map[string]any) (rows []historyRow, next string) {
+		t.Helper()
+		asked++
+		q["t"], q["id"] = "history.query", fmt.Sprint("h", asked)
+		send(t, c, q)
+		page := until(t, c, "history.page")
+		return get[[]historyRow](page, "rows"), get[string](page, "next")
+	}
+	describe := func(rows []historyRow) (out []string) {
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s %s %s open=%v", r.M, r.Key[len("claude/"):][:8], cmpTitle(r), r.Open))
+		}
+		return out
+	}
+	expect := func(got []historyRow, want ...string) {
+		t.Helper()
+		a, _ := json.Marshal(describe(got))
+		b, _ := json.Marshal(want)
+		if string(a) != string(b) {
+			t.Fatalf("got %s\nwant %s", a, b)
+		}
+	}
+	// newAPI's machine is up: the files are listed all the same, and what the link
+	// says of a sighted conversation wins.
+	linked, _ := ask(map[string]any{})
+	expect(linked, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
+		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
+		"elsewhere 00000008 Away open=true", "local 00000009 Gone open=true")
+	if !linked[2].Live || linked[2].Term == "" {
+		t.Fatalf("%+v", linked[2])
+	}
+	f.fake.Up = false
+	var rows []historyRow
+	rows, _ = ask(map[string]any{})
+	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
+		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
+		"elsewhere 00000008 Away open=false", "local 00000009 Gone open=false")
+	if rows[0].Cwd != "/home/u/web" || rows[0].Live || rows[0].Term != "" || rows[2].Live {
+		t.Fatalf("%+v", rows)
+	}
+	latest, next := ask(map[string]any{"open": true, "limit": 2})
+	expect(latest, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true")
+	rest, end := ask(map[string]any{"open": true, "limit": 5, "before": next})
+	expect(rest, "local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true")
+	if end != "" {
+		t.Fatal(end)
+	}
+	found, _ := ask(map[string]any{"q": "task 4"})
+	expect(found, "local 00000004 Task 4 open=true")
+
+	// A conversation a host agent had and a terminal showed is one row, the
+	// terminal's while it runs there. Boxes off, the host agent's isn't listed
+	// as this computer's.
+	_, err := f.s.Store.DB.Exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+		VALUES('local','claude/` + sessionID(3) + `','claude','t3','Resumed',1,5,6)`)
+	check(t, err)
+	only := map[string]any{"q": "Helper"}
+	rows, _ = ask(only)
+	expect(rows, "box:host 00000003 Helper open=true")
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
+	f.fake.Up = true
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
+	_, err = f.s.Store.DB.Exec("UPDATE sightings SET ended_at=NULL WHERE terminal='t3'")
+	check(t, err)
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows, "local 00000003 Resumed open=true")
+	rows, _ = ask(map[string]any{"q": "Helper"})
+	expect(rows)
+	// The link gone, what was sighted as running says nothing any more.
+	f.fake.Up = false
+	rows, _ = ask(only)
+	expect(rows, "box:host 00000003 Helper open=true")
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
+	f.fake.Up, f.s.Boxes.Off = false, "failed"
+	rows, _ = ask(map[string]any{"q": "Task 3"})
+	expect(rows)
+}
+
+// A rewound Codex session, seen in a terminal under its first key, is one row.
+func TestHistoryOfARewoundSession(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files = computer, computer
+	first := sessionID(1)
+	path := filepath.Join(home, ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-"+first+"_"+sessionID(2)+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	check(t, os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Again"}]}}`+"\n"), 0o600))
+	_, err := f.s.Store.DB.Exec(`DELETE FROM sightings;
+		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+			VALUES('local','codex/` + first + `','codex','t1','Before the rewind',1,2,2);
+		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at)
+			VALUES('local','codex/` + first + `_` + sessionID(2) + `','codex','t1','Seen',3,4)`)
+	check(t, err)
+	c, _ := connectWelcome(t, f)
+	for i, up := range []bool{true, false} {
+		f.fake.Up = up
+		send(t, c, map[string]any{"t": "history.query", "id": strconv.Itoa(i)})
+		rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+		if len(rows) != 1 || rows[0].Key != "codex/"+first+"_"+sessionID(2) || !rows[0].Open || rows[0].Live != up {
+			t.Fatalf("linked %v: %+v", up, rows)
+		}
+	}
+}
+
+func cmpTitle(r historyRow) string {
+	if r.Label != "" {
+		return r.Label
+	}
+	return r.Title
+}

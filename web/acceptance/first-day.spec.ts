@@ -150,6 +150,8 @@ for (const [what, query, how] of [
     }
   });
 
+/** The mock hub's clock, which ages are told by. */
+const hubNow = 1794016800000;
 /** The mock's hub with no agents, and `local` in the state named. */
 async function emptyHub(page: Page, state: "up" | "down", keep = false) {
   await page.route("**/fixtures/agents.json", async (route) => {
@@ -163,6 +165,32 @@ async function emptyHub(page: Page, state: "up" | "down", keep = false) {
         machines: json.machines.map((machine: { m: string }) =>
           machine.m === "local" ? { ...machine, state } : machine,
         ),
+        history: keep
+          ? json.history
+          : [
+              {
+                m: "local",
+                key: "codex/old",
+                kind: "codex",
+                term: "t1",
+                title: "Fix the sendq retry",
+                cwd: "~/s",
+                firstSeenAt: hubNow - 4 * 86_400_000,
+                lastSeenAt: hubNow - 3 * 86_400_000,
+                live: false,
+              },
+              {
+                m: "local",
+                key: "claude/older",
+                kind: "claude",
+                term: "t2",
+                label: "Docs site",
+                cwd: "~/src/a-folder-with-a-very-long-name/and-another-below-it/site",
+                firstSeenAt: hubNow - 9 * 86_400_000,
+                lastSeenAt: hubNow - 8 * 86_400_000,
+                live: false,
+              },
+            ],
       },
     });
   });
@@ -239,6 +267,48 @@ test("a machine that isn't there but has agents listed says so", async ({
     page.locator('[data-testid="machine-heading"][data-machine="local"]'),
   ).toContainText("not connected");
 });
+
+for (const [what, viewport] of [
+  ["a desk", desk],
+  ["a phone", phone],
+] as const)
+  test(`History starts at the top, in the list's rows, on ${what}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await emptyHub(page, "down");
+    await page.goto("/history?mock=1&scenario=box-host");
+    const rows = page.locator(".history-row");
+    await expect(rows).toHaveCount(2);
+    // The machine is named where there's a box as well; nothing says an ended one is ended.
+    await expect(rows.first()).toContainText("Fix the sendq retry");
+    await expect(rows.first()).toContainText("~/s · 3d");
+    await expect(rows.first()).not.toContainText(/Ended|Live|codex/);
+    await expect(rows.first()).toHaveClass(/stale/);
+    await expect(
+      page.getByText("isn't connected, so these can't be opened now."),
+    ).toBeVisible();
+    const title = (await page
+      .getByRole("heading", { name: "History" })
+      .boundingBox())!;
+    expect(title.y).toBeLessThan(60);
+    const row = (await rows.first().boundingBox())!;
+    if (viewport === phone) expect(row.width).toBeGreaterThan(phone.width - 40);
+    else {
+      expect(row.width).toBeGreaterThan(600);
+      expect(row.width).toBeLessThanOrEqual(736);
+    }
+    // A long folder is cut before the age.
+    const age = rows.nth(1).locator(".history-line > span").last();
+    await expect(age).toBeInViewport({ ratio: 1 });
+    await expect(age).toHaveText("8d");
+    await rows.first().click();
+    await expect(
+      page.getByText("isn't connected, so this can't be opened now."),
+    ).toBeVisible();
+    // Nothing stands before the machine in an old conversation's header, so no dot does.
+    await expect(page.locator(".where")).toHaveText(/^\s*Local\s+· History/);
+  });
 
 for (const [what, viewport, touch] of [
   ["a desk", desk, false],
@@ -359,3 +429,116 @@ for (const url of [
     for (const line of await lines.allTextContents())
       expect(line.replace(/\s+/g, " ").trim()).not.toMatch(/^·|·$|· ·/);
   });
+
+for (const [what, viewport] of [
+  ["a desk", desk],
+  ["a phone", phone],
+] as const)
+  test(`Settings' switches are small, in low rows, on ${what}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/settings?mock=1");
+    // It opens at its top: the title isn't cut.
+    const row = page.locator("label.setting-row", { hasText: "Finished" });
+    await expect(
+      page.getByRole("heading", { name: "Settings" }),
+    ).toBeInViewport({ ratio: 1 });
+    const box = row.getByRole("checkbox");
+    await expect(box).toBeEnabled();
+    const was = await box.isChecked();
+    // The name is in the middle between the line above, the last row's, and its own.
+    const middle = await row.evaluate((row) => {
+      const above = row.previousElementSibling!.getBoundingClientRect().bottom;
+      const own = row.getBoundingClientRect().bottom;
+      const name = row.firstElementChild!.getBoundingClientRect();
+      return [
+        name.top + name.height / 2 - above,
+        own - name.top - name.height / 2,
+      ];
+    });
+    expect(Math.abs(middle[0]! - middle[1]!)).toBeLessThanOrEqual(1);
+    const track = (await row.locator(".switch").boundingBox())!;
+    expect([track.width, track.height]).toEqual([40, 24]);
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(46);
+    const knob = () =>
+      row
+        .locator(".switch")
+        .evaluate((e) => getComputedStyle(e, "::after").transform);
+    const before = await knob();
+    // The whole row is the switch.
+    await row.getByText("Finished").click();
+    await expect(box).toBeChecked({ checked: !was });
+    await expect.poll(knob).not.toBe(before);
+    await box.press("Space");
+    await expect(box).toBeChecked({ checked: was });
+    await expect(page.getByText("Make yourself at home")).toHaveCount(0);
+  });
+
+test("a conversation says its records in the reader's words", async ({
+  page,
+}) => {
+  const notice = (i: number, code: string, target?: string) => ({
+    id: `${i}:0`,
+    kind: "notice",
+    code,
+    target,
+    text: `the ${code} text`,
+  });
+  await page.route("**/fixtures/claude.json", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        events: [
+          notice(0, "command-output"),
+          notice(1, "summary"),
+          notice(2, "background"),
+          notice(3, "task-notification"),
+          notice(4, "hook-prompt"),
+          notice(5, "non-human-origin", "some-origin"),
+          {
+            id: "6:0",
+            kind: "call",
+            callId: "c1",
+            tool: "exec",
+            name: "Bash",
+            title: "echo ok",
+            command: { text: "echo ok" },
+          },
+          {
+            id: "7:0",
+            kind: "result",
+            callId: "c1",
+            status: "ok",
+            lines: 1,
+            text: "ok",
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByRole("button", { name: /^Bash/ })).toContainText(
+    "1 line",
+  );
+  await expect(page.getByText("1 lines")).toHaveCount(0);
+  const rows = page.locator("summary.step");
+  for (const heading of [
+    "Command output",
+    "Summary of the conversation so far",
+    "Background task",
+    "Added by a hook",
+    "Automatic message",
+  ])
+    await expect(rows.filter({ hasText: heading }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Background task" })).toHaveCount(2);
+  await expect(page.getByText("System", { exact: true })).toHaveCount(0);
+  // Folded; the raw origin is inside, not in the heading.
+  await expect(page.getByText("the command-output text")).toBeHidden();
+  const origin = rows.filter({ hasText: "Automatic message" });
+  await expect(origin).not.toContainText("some-origin");
+  await origin.click();
+  await expect(page.getByText("some-origin")).toBeVisible();
+});

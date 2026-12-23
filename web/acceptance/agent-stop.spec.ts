@@ -149,8 +149,8 @@ test("while it's stopping, the turn's Stop goes too and nothing is sent", async 
   await expect(page.getByTestId("composer-send")).toBeDisabled();
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
   await expect(page.getByTestId("resume")).toBeVisible();
-  // What was typed stays, and Resume's line is the usual one.
-  await expect(composer(page)).toHaveText("Resume the agent to send");
+  // What was typed stays, and Resume's line is the one of any ended agent.
+  await expect(composer(page)).toHaveText("Can't send: the agent has ended");
   await expect(page.getByTestId("composer-input")).toHaveValue(
     "and another thing",
   );
@@ -294,4 +294,46 @@ for (const how of ["types", "leaves", "waits", "sees the agent change"])
         }),
       );
     await expect(said).toHaveCount(0);
+  });
+
+test("stopped in the middle of work, it reads Stopped, not lost", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-agent-working");
+  await page.locator('[data-testid="agent-row"][data-agent^="box:"]').click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await confirm(page);
+  await expect(page.locator(".stopped-midway")).toHaveText(
+    "Stopped while it was working.",
+  );
+  await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+  await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
+  await expect(page.locator(".conv-header .meta")).not.toContainText("unknown");
+  await expect(page.getByTestId("resume")).toBeVisible();
+  // Grey, with the others that have stopped: nothing of it needs the user.
+  await expect(
+    page.locator('[data-testid="needs-you"] [data-agent^="box:"]'),
+  ).toHaveCount(0);
+});
+
+test("one that ended by itself still says its outcome is unknown", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-outcome-unknown",
+  );
+  await expect(page.getByTestId("outcome-unknown")).toBeVisible();
+  await expect(page.locator(".stopped-midway")).toHaveCount(0);
+});
+
+for (const [scenario, word] of [
+  ["box-agent-resuming", "Starting"],
+  ["box-agent-resume-failed", "Couldn't start"],
+])
+  test(`${scenario} isn't told over that the outcome is unknown`, async ({
+    page,
+  }) => {
+    await page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
+    await expect(page.locator(".conv-header .meta")).toContainText(word!);
+    await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
   });

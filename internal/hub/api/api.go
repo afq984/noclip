@@ -29,22 +29,27 @@ import (
 )
 
 type Server struct {
-	Approvals       ApprovalService
-	frameRevs       map[string]int64
-	frameHashes     map[string]string
-	connMu          sync.Mutex
-	conns           map[*websocket.Conn]context.CancelFunc
-	connWG          sync.WaitGroup
-	closed          bool
-	rateMu          sync.Mutex
-	rates           map[string]*deviceRate
-	Auth            *auth.Auth
-	Store           *store.Store
-	State           *state.Registry
-	Queue           *sendq.Queue
-	Notify          *notify.Manager
-	Chat            *channel.Service
-	Coords          hub.Coordinators
+	Approvals   ApprovalService
+	frameRevs   map[string]int64
+	frameHashes map[string]string
+	connMu      sync.Mutex
+	conns       map[*websocket.Conn]context.CancelFunc
+	connWG      sync.WaitGroup
+	closed      bool
+	rateMu      sync.Mutex
+	rates       map[string]*deviceRate
+	Auth        *auth.Auth
+	Store       *store.Store
+	State       *state.Registry
+	Queue       *sendq.Queue
+	Notify      *notify.Manager
+	Chat        *channel.Service
+	Coords      hub.Coordinators
+	// Local reads this computer's conversations while "local" isn't linked. Nil
+	// for a hub that doesn't.
+	Local hub.Coordinator
+	// Files lists this computer's conversations, for while it isn't linked.
+	Files           Conversations
 	PublicURL       string
 	TailscaleLogins []string
 	Dev             bool
@@ -230,6 +235,7 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 }
 
 type connection struct {
+	listed       chan struct{} // closed when the last history page asked for is sent
 	sendPaused   bool
 	chatPaused   bool
 	chatVersion  int64
@@ -668,7 +674,17 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		f.Rev = x.s.stampFrame(m, term, f.Hash)
 		x.out.screen(m, term, f, true, id)
 	case "history.query":
-		x.history(req, id)
+		// Off the read loop, as the files take a while to look through, and one
+		// after another: the app shows the page it got last.
+		before, done := x.listed, make(chan struct{})
+		x.listed = done
+		go func() {
+			defer close(done)
+			if before != nil {
+				<-before
+			}
+			x.history(req, id)
+		}()
 	case "history.summaries":
 		x.summaries(req, id)
 	case "conv.open", "conv.more", "conv.before", "conv.fetch", "conv.close":
@@ -767,106 +783,6 @@ func (x *connection) catchup(agents func(epoch string, v int64) []any) {
 	}
 }
 
-type historyCursor struct {
-	At      *int64 `json:"at"`
-	Machine string `json:"m"`
-	Key     string `json:"key"`
-}
-
-func historyQuery(req map[string]json.RawMessage) (string, []any, int, error) {
-	limit := get[int](req, "limit")
-	if limit <= 0 {
-		limit = 50
-	}
-	limit = min(50, limit)
-	query := `SELECT machine,conv_key,kind,terminal,COALESCE(title,''),COALESCE(label,''),COALESCE(cwd,''),first_seen_at,last_seen_at,ended_at FROM sightings WHERE 1=1`
-	args := []any{}
-	for wire, col := range map[string]string{"m": "machine", "kind": "kind"} {
-		if v := get[string](req, wire); v != "" {
-			query += " AND " + col + "=?"
-			args = append(args, v)
-		}
-	}
-	if raw, ok := req["live"]; ok {
-		var live bool
-		if json.Unmarshal(raw, &live) != nil {
-			return "", nil, 0, errBadHistoryQuery
-		}
-		if live {
-			query += " AND ended_at IS NULL"
-		} else {
-			query += " AND ended_at IS NOT NULL"
-		}
-	}
-	if q := get[string](req, "q"); q != "" {
-		query += " AND (title LIKE ? OR label LIKE ? OR cwd LIKE ? OR conv_key LIKE ?)"
-		for i := 0; i < 4; i++ {
-			args = append(args, "%"+q+"%")
-		}
-	}
-	if raw, ok := req["before"]; ok {
-		var before *string
-		if json.Unmarshal(raw, &before) != nil || before == nil {
-			return "", nil, 0, errBadHistoryQuery
-		}
-		if *before != "" {
-			var cursor historyCursor
-			if json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" {
-				return "", nil, 0, errBadHistoryQuery
-			}
-			// Keep the outer timestamp bound so SQLite seeks to the cursor.
-			query += " AND last_seen_at<=? AND (last_seen_at<? OR (last_seen_at=? AND (machine,conv_key)>(?,?)))"
-			args = append(args, *cursor.At, *cursor.At, *cursor.At, cursor.Machine, cursor.Key)
-		}
-	}
-	query += " ORDER BY last_seen_at DESC,machine,conv_key LIMIT ?"
-	args = append(args, limit+1)
-	return query, args, limit, nil
-}
-
-var errBadHistoryQuery = errors.New("bad history query")
-
-func (x *connection) history(req map[string]json.RawMessage, id string) {
-	query, args, limit, err := historyQuery(req)
-	if err != nil {
-		x.err(id, "bad_request")
-		return
-	}
-	rows, e := x.s.Store.DB.QueryContext(x.ctx, query, args...)
-	if e != nil {
-		x.err(id, "internal")
-		return
-	}
-	defer rows.Close()
-	out := []any{}
-	var cursor historyCursor
-	more := false
-	for rows.Next() {
-		var m, k, kind, term, title, label, cwd string
-		var first, last int64
-		var ended *int64
-		if rows.Scan(&m, &k, &kind, &term, &title, &label, &cwd, &first, &last, &ended) != nil {
-			x.err(id, "internal")
-			return
-		}
-		if len(out) == limit {
-			more = true
-			break
-		}
-		cursor = historyCursor{At: &last, Machine: m, Key: k}
-		out = append(out, map[string]any{"m": m, "key": k, "kind": kind, "term": term, "title": title, "label": label, "cwd": cwd, "firstSeenAt": first, "lastSeenAt": last, "endedAt": ended, "live": ended == nil})
-	}
-	if rows.Err() != nil {
-		x.err(id, "internal")
-		return
-	}
-	next := ""
-	if more {
-		encoded, _ := json.Marshal(cursor)
-		next = string(encoded)
-	}
-	x.reply(id, map[string]any{"t": "history.page", "rows": out, "next": next}, 2)
-}
 func (x *connection) summaries(req map[string]json.RawMessage, id string) {
 	items := get[[]struct {
 		M   string `json:"m"`
@@ -878,7 +794,7 @@ func (x *connection) summaries(req map[string]json.RawMessage, id string) {
 	}
 	out := []any{}
 	for _, item := range items {
-		c, up := x.s.Coords.Get(item.M)
+		c, up := x.s.transcripts(item.M)
 		if !up {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "unreachable"})
 			continue

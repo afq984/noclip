@@ -294,8 +294,8 @@ export class MockBoxes {
     Object.assign(a, change);
     this.host.changed(a);
   }
-  /** A run ends. An open turn gets no result. */
-  private end(a: Agent) {
+  /** A run ends. An open turn gets no result. `byUser`: a Stop of the agent or its box ended it. */
+  private end(a: Agent, byUser = false) {
     // Only an attempt that became ready leaves Resume a target; how the run ended says nothing.
     const resumable = this.ready.has(a.term) || !!a.driver?.resume;
     this.moved.delete(a.term);
@@ -304,7 +304,8 @@ export class MockBoxes {
     delete a.questions;
     delete a.moreQuestions;
     a.status = "unknown";
-    a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}) };
+    a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
+      ...(byUser ? { userStopped: true } : {}) };
     this.host.changed(a);
   }
   /** Why a box agent can't take this input, for good or for now. */
@@ -445,13 +446,13 @@ export class MockBoxes {
       this.set(box, "stopping", "stop_unconfirmed");
       return fail("outcome_unknown");
     }
-    this.endAll(box);
+    this.endAll(box, true);
     return ok();
   }
   /** The box is confirmed gone, with every run in it. */
-  private endAll(box: Box) {
+  private endAll(box: Box, byUser = false) {
     for (const a of this.host.agents())
-      if (a.box?.box === box.box && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a);
+      if (a.box?.box === box.box && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a, byUser);
     this.set(box, "stopped");
   }
   /** The rids of starts' first messages. */
@@ -555,7 +556,7 @@ export class MockBoxes {
       if (this.take("stop_unconfirmed")) {
         a.driver = { ...a.driver, state: "unconfirmed", reason: "exit_unknown" };
         this.host.changed(a);
-      } else this.end(a);
+      } else this.end(a, true);
       return ok();
     }
     if (q.run !== undefined && q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });

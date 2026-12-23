@@ -1246,8 +1246,9 @@ test("Stop is in the box's sheet, which takes no press at first", async ({
   await expect(
     group.getByRole("button", { name: "Start", exact: true }),
   ).toBeVisible();
-  // The user stopped it: the unfinished turn is said here, not in Needs you.
-  await expect(group.getByTestId("agent-row")).toContainText("Outcome unknown");
+  // The user stopped it: it reads so, and it isn't in Needs you.
+  await expect(group.getByTestId("agent-row")).toContainText("Stopped");
+  await expect(group.getByTestId("agent-row")).not.toContainText("unknown");
   await expect(
     page.getByTestId("needs-you").getByTestId("agent-row"),
   ).not.toContainText(["a-scenario"]);
@@ -1433,9 +1434,9 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
       window.__mockHub!.inspect().sends.map((s) => s.request.m),
     );
 
-  // While a Resume is under way the outcome is still unknown, and the card shows.
+  // While a Resume is under way nothing is said of the outcome: the header says "Starting…".
   await open("box-agent-resuming");
-  await expect(page.getByTestId("outcome-unknown")).toBeVisible();
+  await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
   // Its status is unknown, and a box agent has no terminal to type into.
   await expect(page.getByTestId("composer-input")).toHaveAttribute(
     "placeholder",

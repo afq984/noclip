@@ -290,12 +290,17 @@ prompts".
 └──────────────────────────────────────┘
 ```
 
+**Layout.** The page starts at the top, as wide as a phone or as a conversation. A row is the Agents
+list's row: the name, then the machine (only where there are several), folder and age, and "Live"
+where it is. Rows of a machine that isn't connected are muted, under one line: "Local isn't
+connected, so these can't be opened now."
+
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
 composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
-composer's place (with nothing saved, "devbox is unreachable" instead of the text), on one line that
-cuts the machine's name; for a machine the hub's list doesn't have, "devbox isn't connected to this
+composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
+connected, so this can't be opened now." instead of the text); for a machine the hub's list doesn't have, "devbox isn't connected to this
 hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
@@ -486,6 +491,10 @@ one that was never ready can't be resumed, so isn't told it can. Until it has en
 say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
 that nothing was stopped and why, until the user types, sends or leaves, the agent or its box
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
+One the user stopped in the middle of work, by this or by stopping its box or the host
+(`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
+conversation ends with "Stopped while it was working.". "Outcome unknown" is for one that ended by
+itself.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
@@ -534,7 +543,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet | — |
-| Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
+| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
@@ -545,8 +554,8 @@ brackets while it can't take work. An agent whose driver ended without a turn re
 only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
 re-sent." The work may have finished before its report was lost, so the card doesn't say it
 stopped. The last thing seen is in the transcript just above, and on the list's second line.
-**Resume** starts the harness on the same session and clears the card; it doesn't settle that
-turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+**Resume** starts the harness on the same session and clears the card, from the start on; it doesn't
+settle that turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 ```
 ┌──────────────────────────────────────┐
@@ -1092,7 +1101,7 @@ notification.
 | Error | on | still `error` after 20 s |
 | Finished | on | a turn ≥ 1 min settled and no new turn began within 20 s |
 | Reminder | on | still blocked 15 min after the first push; once per episode |
-| Machine unreachable | off | > 5 min |
+| Machine not connected | off | > 5 min |
 
 No push for an agent whose conversation is visible **and in use** (a tap, scroll or keystroke in the
 last 2 min) on some device; clients report this over the socket, so a laptop tab left open on a desk

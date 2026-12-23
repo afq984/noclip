@@ -498,6 +498,20 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
   ).not.toBe("none");
 });
 
+/** Turns on "Show unsupported records" in the conversation's ⋯ sheet. */
+async function showRecords(page: Page) {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const control = page.getByRole("switch", {
+    name: "Show unsupported records",
+  });
+  // A sheet takes no press at first.
+  await expect(async () => {
+    await control.click();
+    await expect(control).toBeChecked({ timeout: 100 });
+  }).toPass();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+}
+
 test("system and orphan-result disclosures use step rows", async ({ page }) => {
   await page.route("**/fixtures/claude.json", (r) =>
     r.fulfill({
@@ -524,10 +538,12 @@ test("system and orphan-result disclosures use step rows", async ({ page }) => {
   );
   await open(page, "/a/local/claude");
   await expect(
-    page.locator("summary.step").filter({ hasText: "System" }),
+    page.locator("summary.step").filter({ hasText: "Background task" }),
   ).toBeVisible();
+  // A result whose call isn't loaded is left out until ⋯ asks for it.
   const orphan = page.locator("summary.step").filter({ hasText: "Result" });
-  await expect(orphan).toContainText("orphan");
+  await expect(orphan).toHaveCount(0);
+  await showRecords(page);
   await orphan.click();
   await expect(page.getByText("orphan output")).toBeVisible();
 });

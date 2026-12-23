@@ -14,6 +14,9 @@ export function blocks(
   events: TranscriptEvent[],
   model: HubStore,
   chat?: ChatSlots,
+  /** Every event of the page that's on screen, which `events` is part of. It isn't always the
+   * model's page: the old one stays up while a new one is read. */
+  all: TranscriptEvent[] = events,
 ) {
   const replaces = (event: TranscriptEvent) =>
     !!(
@@ -26,8 +29,18 @@ export function blocks(
           );
         })())
     );
+  const loaded = callNames(all);
   events = events.filter(
-    (e) => !chat?.skipped.has(e.id) || chat.cards.has(e.id),
+    (e) =>
+      (!chat?.skipped.has(e.id) || chat.cards.has(e.id)) &&
+      // What can't be shown for what it is stays out until ⋯ asks for it: a record noclip
+      // doesn't know, and a result whose call isn't loaded.
+      (model.recordsShown ||
+        !!chat?.cards.has(e.id) ||
+        !(
+          e.kind === "unknown" ||
+          (e.kind === "result" && !e.channel && !loaded.has(e.callId))
+        )),
   );
   return repeat(
     groupEvents(events, replaces),
@@ -75,6 +88,7 @@ export function blocks(
               .event=${e}
               .result=${result}
               .orphan=${e.kind === "result"}
+              .callName=${e.kind === "result" ? (loaded.get(e.callId) ?? "") : ""}
               .model=${model}
             ></hub-event>`;
           },
@@ -131,6 +145,20 @@ export function blocks(
           : render();
     }),
   );
+}
+
+const names = new WeakMap<TranscriptEvent[], Map<string, string>>();
+/** The loaded calls' tool names, by call: read once for each page of events. */
+function callNames(events: TranscriptEvent[]) {
+  let found = names.get(events);
+  if (!found)
+    names.set(
+      events,
+      (found = new Map(
+        events.flatMap((e) => (e.kind === "call" ? [[e.callId, e.name]] : [])),
+      )),
+    );
+  return found;
 }
 
 /** A chunk is built again only when one of its events is another: what else it shows, each

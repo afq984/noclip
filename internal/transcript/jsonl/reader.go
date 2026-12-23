@@ -19,10 +19,28 @@ import (
 const MaxRow = 64 << 20
 const RawBudget = 16 << 20
 
+// OpenRegular opens a file for reading, and refuses what isn't a regular one.
+// It doesn't wait for a FIFO's writer, which may never come.
+func OpenRegular(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("not a regular file")
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // CompleteEnd samples at most 32 KiB at the tail. A larger unfinished row
 // leaves the position unknown.
 func CompleteEnd(path string) (int64, error) {
-	f, err := os.Open(path)
+	f, err := OpenRegular(path)
 	if err != nil {
 		return 0, err
 	}
@@ -30,9 +48,6 @@ func CompleteEnd(path string) (int64, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("not a regular file")
 	}
 	start := max(0, info.Size()-(32<<10))
 	buf := make([]byte, info.Size()-start)
@@ -64,7 +79,7 @@ type Reader struct {
 }
 
 func Open(path string) (*Reader, error) {
-	f, e := os.Open(path)
+	f, e := OpenRegular(path)
 	if e != nil {
 		return nil, e
 	}
@@ -73,10 +88,6 @@ func Open(path string) (*Reader, error) {
 	if e != nil {
 		f.Close()
 		return nil, e
-	}
-	if !info.Mode().IsRegular() {
-		f.Close()
-		return nil, fmt.Errorf("not a regular file")
 	}
 	r.Size = info.Size()
 	r.Info = info

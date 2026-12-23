@@ -60,6 +60,7 @@ go_library(
         "//internal/hub/boxes",
         "//internal/hub/boxes/claude",
         "//internal/hub/channel",
+        "//internal/hub/history",
         "//internal/hub/machines",
         "//internal/hub/notify",
         "//internal/hub/secrets",

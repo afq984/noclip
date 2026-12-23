@@ -542,6 +542,8 @@ Either way the stream is `exited`.
 
 - `live` and `pending` come from the primary path;
 - `exited` from the fallback;
+- `none`, with reason `unwatched`, from a hub that reads this computer's files with no herdr to ask: the session may
+  still run;
 - `stale` when the process found belongs to another agent than `pane.agent`, or a ref has a bad
   shape. No transcript is served then;
 - `none` when nothing was found.

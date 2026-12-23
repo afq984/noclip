@@ -573,11 +573,26 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 
 **History** (ux §4.3).
 - **Query:**
-  `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"before"?:"<cursor>","limit"?:50}`
-  returns `history.page{rows:[{m,key,kind,term,title,label,cwd,firstSeenAt,lastSeenAt,endedAt,live}],next}`.
+  `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"open"?,"before"?:"<cursor>","limit"?:50}`
+  returns `history.page{rows:[{m,key,kind,term,title,label,cwd,firstSeenAt,lastSeenAt,endedAt,live,open}],next}`.
   Pass the opaque `next` cursor unchanged as `before` to get the following page. An empty `next` marks the last page.
   Rows are ordered by `last_seen_at DESC, machine, conv_key`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
+- **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
+  or the hub reads it itself. `"open":true` in the query asks for only those.
+- **What the hub adds** to what it has seen in terminals, with no writes:
+  - Host agents' conversations (`m` is `box:host`, Claude Code), from the hub's records, `live` while the agent runs
+    and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
+    terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
+  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
+    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
+    sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
+    one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
+    file was last written, `title` the first thing the user wrote in it, and a file with
+    none, or of a subagent, isn't listed. Without the link no row of this computer is
+    `live`: nothing says whether its session still runs. Titles and
+    folders are kept in memory only. `q` searches those of the latest 500 files that had to be read, and older files
+    by key.
 - **Summaries:** `{"t":"history.summaries","id","items":[{m,key}]}` (≤ 32 items) returns
   `{items:[{m,key,firstPrompt,prompts,state:"ok"|"missing"|"unreachable"}]}`. These come from the
   coordinators (§5.6) and are never stored on the hub.
@@ -1133,6 +1148,12 @@ longer lists `unconfirmed`), never an internal error.
 - `resume: true` only on an ended driver with an attempt that was once ready; a Stop or an exit, known or not, makes no
   target. A first start that failed or was suspended before it was ready has nothing to resume. A failed Resume keeps the
   earlier target and `outcome: "unknown"`.
+- `userStopped: true` says that the user's Stop ended the run: of the agent (the Stop saved before
+  its exit, and the exit not a crash's signal), or of its box or the host, which ended an agent still running. `outcome`
+  and the turn's records stay as they are; the app shows the stop instead of "Outcome unknown". A crash, a box that went
+  by itself or was replaced, and an agent that had ended before its box stopped don't set it.
+  The run is the one `outcome` is about, so a Resume under way or failed keeps both, and both go when the new run is
+  live; without an `outcome` it is the latest run, and goes with the next.
 - While any agent in a box may have moved to another session, every Resume in that box is refused `agent_state` with
   reason `session_move`, until that agent is `stopped`. A Stop, or another reason taking the shown one's place, doesn't
   lift it.

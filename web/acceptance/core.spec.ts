@@ -111,7 +111,9 @@ test("a conversation that isn't stored says that its machine is away", async ({
   await away(page, "connecting");
   await page.locator(devboxRow).click();
   const transcript = page.getByTestId("transcript");
-  const line = transcript.getByText("devbox is unreachable");
+  const line = transcript.getByText(
+    "devbox isn't connected, so this can't be opened now.",
+  );
   // The first attempt to connect is not yet a machine that is away.
   await expect(transcript.getByText("Loading conversation…")).toBeVisible();
   await away(page, "down");
@@ -227,6 +229,19 @@ test("each event kind has a display surface, including non-speech records", asyn
   page,
 }) => {
   await open(page);
+  // Unsupported records are left out until ⋯ asks for them.
+  const unsupported = page
+    .getByTestId("event")
+    .filter({ hasText: "Unsupported record" });
+  await expect(unsupported).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const show = page.getByRole("switch", { name: "Show unsupported records" });
+  // A sheet takes no press at first.
+  await expect(async () => {
+    await show.click();
+    await expect(show).toBeChecked({ timeout: 100 });
+  }).toPass();
+  await page.getByRole("button", { name: "Close dialog" }).click();
   for (const kind of new Set(claude.events.map((e) => e.kind)))
     await expect(
       page.locator(`[data-testid="event"][data-kind="${kind}"]`).first(),
@@ -730,3 +745,36 @@ test("typed Ask is held with text intact and one original rid until reconnect", 
   );
   expect(await sends(page)).toHaveLength(1);
 });
+
+for (const state of ["exited", "none"] as const)
+  test(`a past conversation whose liveness is ${state} says what's known`, async ({
+    page,
+  }) => {
+    await page.route("**/fixtures/claude.json", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), liveness: { state } },
+      });
+    });
+    await page.goto("/?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const { key, events } = await page.evaluate(
+      async () => await (await fetch("/fixtures/claude.json")).json(),
+    );
+    await page.goto(`/c/local/${key}?mock=1`);
+    // Its page is in, so the footer says what the page says.
+    await expect(
+      page.getByText(
+        (events as { kind: string; text: string }[]).find(
+          (e) => e.kind === "user",
+        )!.text,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const footer = page.locator(".ended");
+    await expect(footer).toContainText("Read only");
+    if (state === "exited")
+      await expect(footer).toContainText("Ended conversation");
+    else await expect(footer).not.toContainText("Ended");
+  });

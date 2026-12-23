@@ -11,6 +11,7 @@ import type {
 import { markdown } from "./markdown-view.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
+import { lineCount } from "./presentation.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -71,6 +72,8 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor result:
     Extract<TranscriptEvent, { kind: "result" }> | undefined;
   @property({ type: Boolean }) accessor orphan = false;
+  /** The tool of a result that stands apart from its call. */
+  @property({ attribute: false }) accessor callName = "";
   @property() accessor commandPrefix = "";
   @state() accessor expanded = false;
   protected createRenderRoot() {
@@ -91,9 +94,9 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
     return html`<pre class="code">
-${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯\n${more.tail}` : ""}</pre>
+${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
-      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${more.lines} lines · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
   }
   private fullDiff(diff: Diff | undefined) {
     const more = diff?.files.find((file) => file.more)?.more;
@@ -239,7 +242,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
             ><span class="tool"
               >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name}</span
             ><span class="target">${e.path ?? e.command?.text ?? e.title}</span>
-            ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : `${this.result.lines} lines`}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+            ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : lineCount(this.result.lines)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
           </button>
           <div
             data-testid="tool-body"
@@ -282,7 +285,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
           <small
             >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
-            ${e.lines} lines</small
+            ${lineCount(e.lines)}</small
           >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question}: ${a.answer}</p>`)}
         </div>`;
         body = this.orphan
@@ -290,7 +293,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
               <summary class="step">
                 <span class="chev" aria-hidden="true">›</span
                 ><span class="tool">Result</span
-                ><span class="target">orphan</span>
+                ><span class="target">${this.callName}</span>
               </summary>
               <div class="step-body">${output}</div>
             </details>`
@@ -305,14 +308,19 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
         break;
       case "notice": {
         if (e.code === "channel") return nothing;
-        const target =
-          e.code === "task-notification"
-            ? "task notification"
-            : e.code === "non-human-origin"
-              ? e.target || "non-human origin"
-              : e.code === "hook-prompt"
-                ? "hook prompt"
-                : e.code;
+        // Said as what it is to the reader; the code is the harness's word.
+        const heading =
+          e.code === "command-output"
+            ? "Command output"
+            : e.code === "summary"
+              ? "Summary of the conversation so far"
+              : e.code === "background" || e.code === "task-notification"
+                ? "Background task"
+                : e.code === "hook-prompt"
+                  ? "Added by a hook"
+                  : e.code === "non-human-origin"
+                    ? "Automatic message"
+                    : "";
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
@@ -326,11 +334,16 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
                   </p>`
                 : html`<details class="steps" ?open=${this.opened}>
                     <summary class="step">
-                      <span class="chev" aria-hidden="true">›</span
-                      ><span class="tool">System</span
-                      ><span class="target">${target}</span>
+                      <span class="chev" aria-hidden="true">›</span>${
+                        heading
+                          ? html`<span class="tool">${heading}</span>`
+                          : html`<span class="tool">System</span
+                              ><span class="target">${e.code}</span>`
+                      }
                     </summary>
-                    <div class="step-body">${this.clip(e)}</div>
+                    <div class="step-body">
+                      ${e.code === "non-human-origin" && e.target ? html`<p class="system-note">${e.target}</p>` : nothing}${this.clip(e)}
+                    </div>
                   </details>`;
         break;
       }

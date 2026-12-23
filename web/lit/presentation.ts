@@ -1,5 +1,5 @@
 import "./age.ts";
-import { driverShown } from "./driver-word.ts";
+import { driverShown, lostOutcome } from "./driver-word.ts";
 import { html, nothing } from "lit";
 import type { Agent, Status } from "../shared/protocol.ts";
 export const statusWords: Record<Status, string> = {
@@ -30,7 +30,7 @@ export function statusWord(a: Agent) {
     : a.ask?.kind === "permission"
       ? "Needs approval"
       : (driverShown(a)?.word ??
-        (a.outcome === "unknown" ? "Outcome unknown" : stateWord(a.status)));
+        (lostOutcome(a) ? "Outcome unknown" : stateWord(a.status)));
 }
 /** "as of 09:56" for a last-known state, or "" when the hub gave no time. */
 export const asOf = (a: Agent) =>
@@ -39,7 +39,7 @@ export const asOf = (a: Agent) =>
 export const bySince = (a: Agent, b: Agent) =>
   (a.since ?? Number.MAX_SAFE_INTEGER) - (b.since ?? Number.MAX_SAFE_INTEGER);
 export function status(a: Agent, now = Date.now()) {
-  const mark = a.outcome === "unknown" ? "unknown" : a.status;
+  const mark = lostOutcome(a) ? "unknown" : a.status;
   // A box agent out of contact keeps its last-known state, dated, not timed.
   const since = a.turnStartedAt ?? a.since;
   const age =
@@ -56,6 +56,7 @@ export function status(a: Agent, now = Date.now()) {
     >${statusWord(a)}${age}</span
   >`;
 }
+export const lineCount = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`;
 export function time(time: number) {
   return new Date(time).toLocaleTimeString([], {
     hour: "2-digit",

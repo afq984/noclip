@@ -348,6 +348,12 @@ export interface Driver {
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /**
+   * The user's Stop, of the agent or of its box, ended this run: show that, not a crash, even where `outcome` is
+   * "unknown". While a Resume is under way, or after one failed, it is about the run that `outcome` is about, and it
+   * goes when `outcome` does. Absent where the hub can't be sure.
+   */
+  userStopped?: true;
+  /**
    * Output the hub can't read. Discarding it is after the first trial: then
    * agent.discard approves exactly these spans, named by id.
    */
@@ -690,6 +696,8 @@ export interface HistoryRow {
   lastSeenAt: number;
   endedAt?: number | null;
   live: boolean;
+  /** conv.open of m and key would give the conversation now. */
+  open: boolean;
 }
 export interface Device {
   id: string;
@@ -834,6 +842,8 @@ export type ClientMessage =
   | { t: "conv.close"; m: string; key: string }
   | {
       t: "history.query";
+      /** Only rows that can be opened. */
+      open?: boolean;
       id: string;
       q?: string;
       m?: string;

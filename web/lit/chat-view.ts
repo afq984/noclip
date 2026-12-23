@@ -19,6 +19,7 @@ import { guardPresses } from "./press-guard.ts";
 import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
 import type { FileSelection } from "./file-view.ts";
 import { time } from "./presentation.ts";
+import { lostOutcome } from "./driver-word.ts";
 
 export function fileSize(bytes: number) {
   return bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`;
@@ -84,12 +85,15 @@ export function badge(count: number) {
 }
 
 export function agentHasNeed(
-  agent: Pick<Agent, "status" | "chatQuestion" | "managed" | "outcome">,
+  agent: Pick<
+    Agent,
+    "status" | "chatQuestion" | "managed" | "outcome" | "driver"
+  >,
 ) {
   return (
     (agent.status === "blocked" ||
       !!agent.chatQuestion ||
-      agent.outcome === "unknown") &&
+      lostOutcome(agent)) &&
     !isQuiet(agent)
   );
 }

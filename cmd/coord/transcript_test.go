@@ -113,7 +113,7 @@ func TestTranscriptStdioTempHOME(t *testing.T) {
 		return f
 	}
 	f := request("open", "transcript.open", map[string]any{"pane": map[string]string{"agent": "claude", "id": "fake"}, "agentSession": map[string]string{"agent": "claude", "kind": "id", "value": sid}})
-	var opened openReply
+	var opened conv.OpenReply
 	if e = json.Unmarshal(f.Result, &opened); e != nil || opened.Stream == nil || opened.Stream.Key != key || opened.Liveness.State != "exited" {
 		t.Fatal(opened, e)
 	}
@@ -225,7 +225,7 @@ func TestTranscriptHerdrDiscoveryAdapter(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	opened := result.(openReply)
+	opened := result.(conv.OpenReply)
 	if opened.Stream == nil || opened.Stream.Key != "claude/"+sid || opened.Liveness.State != "live" {
 		t.Fatal(opened)
 	}
