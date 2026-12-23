@@ -144,7 +144,7 @@ func TestBoxAgentStartedByAnAgentOrUnseenIsSilent(t *testing.T) {
 	mine := boxAgent("a-4", "blocked", "q1")
 	lost := boxAgent("a-5", "idle")
 	lost.Outcome = "unknown"
-	if badge := attentionBadge([]hub.Agent{child, mine, lost, boxAgent("a-6", "idle")}); badge != 3 {
+	if badge := r.n.attentionBadge([]hub.Agent{child, mine, lost, boxAgent("a-6", "idle")}); badge != 3 {
 		t.Fatal("badge", badge)
 	}
 }
@@ -343,5 +343,52 @@ func TestBoxCoordinatorIsPushedOnce(t *testing.T) {
 	idle := []hub.Agent{child("a-2", "idle", "a-1"), child("a-3", "idle", "a-2"), done("a-1", 11)}
 	if n := r.after(time.Second, idle...) + r.after(20*time.Second, idle...) + r.after(time.Hour, idle...); n != 1 {
 		t.Fatal("once its agents are done:", n)
+	}
+}
+
+// An unfinished turn doesn't wait for the user while its box can't Resume, as in the app.
+func TestBadgeAndUnfinishedTurns(t *testing.T) {
+	r := newBoxRig(t)
+	lost := boxAgent("a-1", "unknown")
+	lost.Outcome = "unknown"
+	for _, c := range []struct {
+		phase, router, reason string
+		want                  int
+	}{
+		{"running", "", "", 1}, {"stopping", "", "", 0}, {"stopped", "", "", 0}, {"starting", "", "", 0},
+		{"stopped", "", "exited", 1}, {"stopped", "", "pending_install", 1}, {"starting", "", "start_unconfirmed", 0},
+		{"running", "recovering", "", 1}, {"stopped", "", "from_a_newer_hub", 0},
+	} {
+		r.st.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: c.phase, Router: c.router, Reason: c.reason})
+		if got := r.n.attentionBadge([]hub.Agent{lost}); got != c.want {
+			t.Error(c, got)
+		}
+	}
+}
+
+func TestFinishedNotificationsStay(t *testing.T) {
+	r := newBoxRig(t)
+	both := func(one, two hub.Agent) []hub.Agent { return []hub.Agent{one, two} }
+	r.after(0, both(done("a-1", 0), done("a-2", 0))...)
+	for _, term := range []string{"a-1", "a-2"} {
+		first, second := done("a-1", 0), done("a-2", 0)
+		if term == "a-1" {
+			first = working(term, 1)
+		} else {
+			first, second = done("a-1", 1), working(term, 1)
+		}
+		r.after(time.Second, both(first, second)...)
+		first, second = done("a-1", 1), done("a-2", 0)
+		if term == "a-2" {
+			second = done("a-2", 1)
+		}
+		r.turns.UserResults++
+		if n := r.after(time.Minute, both(first, second)...) + r.after(20*time.Second, both(first, second)...); n != 1 {
+			t.Fatal(term, n)
+		}
+	}
+	got, err := r.n.resolved(context.Background(), both(done("a-1", 1), done("a-2", 1)))
+	if err != nil || len(got) != 0 {
+		t.Fatal("closes", got, err)
 	}
 }

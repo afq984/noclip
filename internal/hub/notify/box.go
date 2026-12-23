@@ -34,7 +34,7 @@ func named(a hub.Agent) hub.Agent {
 
 // boxAgent pushes what a box's agent is due. One that another agent started,
 // and one whose box the hub doesn't see now, gets nothing and loses nothing.
-func (n *Manager) boxAgent(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved []string) error {
+func (n *Manager) boxAgent(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved closing) error {
 	if a.Stale || a.StartedBy != "" {
 		return nil
 	}

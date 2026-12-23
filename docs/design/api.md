@@ -1569,8 +1569,9 @@ the 16-byte tag and the delimiter.
 - **`type`:** `needs_you | reminder | finished | error | unreachable | summary`.
 - **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
 - **`badge`:** the *Needs you* count.
-- **`resolved`:** up to 20 tags of agents that had a push sent and no longer need you, the newest
-  first; the SW closes their notifications.
+- **`resolved`:** up to 20 tags of agents whose latest push asked for you (`needs_you`, `reminder`,
+  `chat_question`) and who no longer need you, the newest first; the SW closes their notifications.
+  A `finished` or `error` notification stays until it is opened or dismissed.
 
 **`ask`.**
 - **Budget:** at most 2,048 bytes, filled in priority order:

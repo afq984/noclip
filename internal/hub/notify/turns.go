@@ -31,7 +31,7 @@ const finishedFloor = time.Minute
 // A turn the user started is pushed when it ends. One that an agent's message or
 // a background task started waits until every agent this one started, directly
 // or further down, is done, and one push then covers all that waited.
-func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved []string) error {
+func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved closing) error {
 	var r turnRow
 	err := n.Store.DB.QueryRowContext(ctx, "SELECT seen,users,due,user,turn,began,settled FROM notify_turns WHERE machine=? AND agent=?", a.M, a.Term).
 		Scan(&r.seen, &r.users, &r.due, &r.user, &r.turn, &r.began, &r.settled)

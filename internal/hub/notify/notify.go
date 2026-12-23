@@ -197,14 +197,45 @@ func (n *Manager) Run(ctx context.Context) {
 	}
 }
 
-// needsUser is the app's "Needs you" (chat-view.ts, agentHasNeed).
-func needsUser(a hub.Agent) bool {
-	return (a.Status == "blocked" || a.ChatQuestion != nil || a.Outcome == "unknown") && !a.Quiet()
+// closing gives the tags a push tells the phone to close. It reads only once a
+// push is really sent.
+type closing = func() ([]string, error)
+
+// needsUser is the app's "Needs you" (agents.ts, needsYou).
+func (n *Manager) needsUser(a hub.Agent) bool {
+	if a.Quiet() {
+		return false
+	}
+	if a.Status == "blocked" || a.ChatQuestion != nil {
+		return true
+	}
+	if a.Outcome != "unknown" {
+		return false
+	}
+	if a.Box != nil {
+		if b, ok := n.State.ListedBox(a.Box.Box); ok && turnWaitsForBox(b) {
+			return false
+		}
+	}
+	return true
 }
 
-func attentionBadge(agents []hub.Agent) (badge int) {
+// turnWaitsForBox says that the app shows the box as stopping, stopped or
+// starting (box-status.ts, boxStatus): an unfinished turn there doesn't wait for
+// the user, who can't Resume until the box runs.
+func turnWaitsForBox(b hub.Box) bool {
+	switch b.Reason {
+	case "start_unconfirmed", "stop_unconfirmed":
+		return b.Router != "restart"
+	case "incompatible", "unit_active", "incomplete", "pending_install", "start_failed", "exited", "stalled", "recovery_failed", "closed":
+		return false
+	}
+	return b.Router == "" && (b.Phase == "stopping" || b.Phase == "stopped" || b.Phase == "starting")
+}
+
+func (n *Manager) attentionBadge(agents []hub.Agent) (badge int) {
 	for _, a := range agents {
-		if needsUser(a) {
+		if n.needsUser(a) {
 			badge++
 		}
 	}
@@ -212,15 +243,17 @@ func attentionBadge(agents []hub.Agent) (badge int) {
 }
 
 // resolved is the agents whose notifications a push tells the phone to close:
-// those that had one sent and don't need the user now, the newest first. The
-// list is short, so agents with nothing to close stay out of it.
+// those whose latest one asked for the user, who isn't needed now, the newest
+// first. One that says an agent finished or failed stays until it is opened.
 func (n *Manager) resolved(ctx context.Context, agents []hub.Agent) ([]string, error) {
 	calm := map[[2]string]bool{}
 	for _, a := range agents {
-		calm[[2]string{a.M, a.Term}] = !needsUser(a)
+		calm[[2]string{a.M, a.Term}] = !n.needsUser(a)
 	}
-	rows, err := n.Store.DB.QueryContext(ctx, `SELECT machine,terminal FROM notifications WHERE result='sent' AND terminal<>''
-		GROUP BY machine,terminal ORDER BY max(decided_at) DESC`)
+	// SQLite takes kind from the row that has max(decided_at).
+	rows, err := n.Store.DB.QueryContext(ctx, `SELECT machine,terminal FROM (
+		SELECT machine,terminal,kind,max(decided_at) AS at FROM notifications WHERE result='sent' AND terminal<>'' GROUP BY machine,terminal)
+		WHERE kind IN ('needs_you','reminder','chat_question') ORDER BY at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -256,11 +289,8 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	agents := n.State.All()
-	badge := attentionBadge(agents)
-	resolved, err := n.resolved(ctx, agents)
-	if err != nil {
-		return err
-	}
+	badge := n.attentionBadge(agents)
+	resolved := sync.OnceValues(func() ([]string, error) { return n.resolved(ctx, agents) })
 	if e := n.summaries(ctx, now, badge); e != nil {
 		return e
 	}
@@ -287,7 +317,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	return n.summaries(ctx, now, badge)
 }
 
-func (n *Manager) terminalAgent(ctx context.Context, now time.Time, a hub.Agent, badge int, resolved []string) error {
+func (n *Manager) terminalAgent(ctx context.Context, now time.Time, a hub.Agent, badge int, resolved closing) error {
 	if a.Stale {
 		return nil
 	}
@@ -323,7 +353,7 @@ func (n *Manager) terminalAgent(ctx context.Context, now time.Time, a hub.Agent,
 }
 
 // needsYou pushes a blocked period once, and reminds of it once.
-func (n *Manager) needsYou(ctx context.Context, now time.Time, a hub.Agent, episode string, badge int, resolved []string) error {
+func (n *Manager) needsYou(ctx context.Context, now time.Time, a hub.Agent, episode string, badge int, resolved closing) error {
 	if err := n.decide(ctx, now, a, episode, "needs_you", badge, resolved); err != nil {
 		return err
 	}
@@ -333,7 +363,7 @@ func (n *Manager) needsYou(ctx context.Context, now time.Time, a hub.Agent, epis
 	}
 	return nil
 }
-func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episode, kind string, badge int, resolved []string, chat ...chatPush) error {
+func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episode, kind string, badge int, resolved closing, chat ...chatPush) error {
 	visible := kind != "reminder" && n.visible(a, now)
 	claimed := false
 	e := n.Store.Tx(ctx, func(c *sql.Conn) error {
@@ -407,10 +437,7 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 			result = "snoozed"
 			continue
 		}
-		payload := n.payload(a, kind, rules.ShowText, badge, resolved, now)
-		if len(chat) > 0 {
-			chat[0].apply(payload, a, rules.ShowText)
-		} else {
+		if len(chat) == 0 {
 			b := n.bursts[device]
 			if b == nil || now.Sub(b.start) >= 10*time.Second {
 				b = &burst{start: now}
@@ -427,6 +454,17 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 		subs, e := n.subscriptions(ctx, device)
 		if e != nil {
 			return e
+		}
+		if len(subs) == 0 {
+			continue
+		}
+		closed, e := resolved()
+		if e != nil {
+			return e
+		}
+		payload := n.payload(a, kind, rules.ShowText, badge, closed, now)
+		if len(chat) > 0 {
+			chat[0].apply(payload, a, rules.ShowText)
 		}
 		for _, sub := range subs {
 			deliveries = append(deliveries, delivery{sub, payload})
