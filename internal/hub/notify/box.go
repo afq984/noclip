@@ -4,12 +4,12 @@ package notify
 // hub's records, and what has been pushed for them outlives the hub process.
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -19,9 +19,16 @@ import (
 
 // named is a with the name the app shows it under.
 func named(a hub.Agent) hub.Agent {
-	if a.Name == "" {
-		a.Name = path.Base(a.Cwd)
+	if a.Name != "" {
+		return a
 	}
+	for _, part := range slices.Backward(strings.Split(a.Cwd, "/")) {
+		if part != "" && part != "~" {
+			a.Name = part
+			return a
+		}
+	}
+	a.Name = cmp.Or(a.HarnessName, a.Kind)
 	return a
 }
 

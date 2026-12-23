@@ -5,9 +5,11 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,9 +140,61 @@ func TestBoxAgentStartedByAnAgentOrUnseenIsSilent(t *testing.T) {
 	if n := r.after(0, child, gone) + r.after(time.Hour, child, gone); n != 0 {
 		t.Fatal("pushed:", n)
 	}
+	// The badge is the app's "Needs you": it counts the started one too.
 	mine := boxAgent("a-4", "blocked", "q1")
-	if badge, _ := attentionSummary([]hub.Agent{child, mine}); badge != 1 {
+	lost := boxAgent("a-5", "idle")
+	lost.Outcome = "unknown"
+	if badge := attentionBadge([]hub.Agent{child, mine, lost, boxAgent("a-6", "idle")}); badge != 3 {
 		t.Fatal("badge", badge)
+	}
+}
+
+// Agents with nothing to close stay out of the short list of those to close.
+func TestResolvedHasOnlyAgentsThatWerePushed(t *testing.T) {
+	r := newBoxRig(t)
+	var agents []hub.Agent
+	for i := range 25 {
+		a := boxAgent(fmt.Sprint("a-", i), "unknown")
+		a.Driver = &hub.Driver{State: "stopped"}
+		agents = append(agents, a)
+	}
+	answered := hub.Agent{M: "local", Term: "t1", Status: "working"}
+	older := hub.Agent{M: "local", Term: "t0", Status: "idle"}
+	asking := hub.Agent{M: "local", Term: "t2", Status: "blocked"}
+	agents = append(agents, older, answered, asking)
+	for i, a := range []hub.Agent{older, answered, asking} {
+		if _, err := r.db.DB.Exec("INSERT INTO notifications(machine,terminal,episode,kind,decided_at,result) VALUES(?,?,'b1','needs_you',?,'sent')", a.M, a.Term, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.n.resolved(context.Background(), agents)
+	if err != nil || !slices.Equal(got, []string{"agent:local:t1", "agent:local:t0"}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestBoxAgentNames(t *testing.T) {
+	for _, c := range []struct{ name, cwd, want string }{
+		{"site", "~/src/web", "site"}, {"", "~/src/web", "web"}, {"", "~", "Claude Code"}, {"", "", "Claude Code"},
+	} {
+		if got := named(hub.Agent{Name: c.name, Cwd: c.cwd, HarnessName: "Claude Code"}).Name; got != c.want {
+			t.Errorf("%q in %q is %q, want %q", c.name, c.cwd, got, c.want)
+		}
+	}
+}
+
+// One agent whose records can't be read silences no other.
+func TestOneAgentsErrorDoesNotEndTheRound(t *testing.T) {
+	r := newBoxRig(t)
+	r.n.Turns = func(_ context.Context, _, agent, _ string) (boxes.Turns, error) {
+		if agent == "a-1" {
+			return boxes.Turns{}, errors.New("damaged")
+		}
+		return boxes.Turns{}, nil
+	}
+	both := []hub.Agent{boxAgent("a-1", "blocked", "q1"), boxAgent("a-2", "blocked", "q1")}
+	if n := r.after(0, both...) + r.after(20*time.Second, both...); n != 1 {
+		t.Fatal(n)
 	}
 }
 

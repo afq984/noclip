@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -56,13 +57,14 @@ type Manager struct {
 	presence map[string]Presence
 	bursts   map[string]*burst
 	tickMu   sync.Mutex
+	failing  map[string]string // by agent, under tickMu
 }
 
 func New(s *store.Store, st *state.Registry, sender *webpush.Sender) *Manager {
 	turns := func(ctx context.Context, box, agent, job string) (boxes.Turns, error) {
 		return boxes.ReadTurns(ctx, s, box, agent, job)
 	}
-	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}}
+	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}, failing: map[string]string{}}
 }
 func (n *Manager) Presence(id string, p Presence) {
 	n.mu.Lock()
@@ -194,17 +196,57 @@ func (n *Manager) Run(ctx context.Context) {
 		}
 	}
 }
-func attentionSummary(agents []hub.Agent) (int, []string) {
-	badge := 0
-	resolved := []string{}
+
+// needsUser is the app's "Needs you" (chat-view.ts, agentHasNeed).
+func needsUser(a hub.Agent) bool {
+	return (a.Status == "blocked" || a.ChatQuestion != nil || a.Outcome == "unknown") && !a.Quiet()
+}
+
+func attentionBadge(agents []hub.Agent) (badge int) {
 	for _, a := range agents {
-		if (a.Status == "blocked" || a.ChatQuestion != nil) && !a.Quiet() && a.StartedBy == "" {
+		if needsUser(a) {
 			badge++
-		} else if len(resolved) < 20 {
-			resolved = append(resolved, "agent:"+a.M+":"+a.Term)
 		}
 	}
-	return badge, resolved
+	return badge
+}
+
+// resolved is the agents whose notifications a push tells the phone to close:
+// those that had one sent and don't need the user now, the newest first. The
+// list is short, so agents with nothing to close stay out of it.
+func (n *Manager) resolved(ctx context.Context, agents []hub.Agent) ([]string, error) {
+	calm := map[[2]string]bool{}
+	for _, a := range agents {
+		calm[[2]string{a.M, a.Term}] = !needsUser(a)
+	}
+	rows, err := n.Store.DB.QueryContext(ctx, `SELECT machine,terminal FROM notifications WHERE result='sent' AND terminal<>''
+		GROUP BY machine,terminal ORDER BY max(decided_at) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() && len(out) < 20 {
+		var m, term string
+		if err := rows.Scan(&m, &term); err != nil {
+			return nil, err
+		}
+		if calm[[2]string{m, term}] {
+			out = append(out, "agent:"+m+":"+term)
+		}
+	}
+	return out, rows.Err()
+}
+
+// report logs what went wrong with one agent, once while it stays the same.
+func (n *Manager) report(a hub.Agent, err error) {
+	name := a.M + "/" + a.Term
+	if err == nil {
+		delete(n.failing, name)
+	} else if said := err.Error(); n.failing[name] != said {
+		n.failing[name] = said
+		fmt.Fprintf(os.Stderr, "noclip: notifications for %s: %s\n", name, said)
+	}
 }
 
 func (n *Manager) Tick(ctx context.Context, now time.Time) error {
@@ -214,50 +256,26 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	agents := n.State.All()
-	badge, resolved := attentionSummary(agents)
+	badge := attentionBadge(agents)
+	resolved, err := n.resolved(ctx, agents)
+	if err != nil {
+		return err
+	}
 	if e := n.summaries(ctx, now, badge); e != nil {
 		return e
 	}
+	// One agent's trouble doesn't silence the others.
 	for _, a := range agents {
+		var err error
 		if a.Box != nil {
-			if err := n.boxAgent(ctx, now, a, agents, badge, resolved); err != nil {
-				return err
-			}
-			continue
+			err = n.boxAgent(ctx, now, a, agents, badge, resolved)
+		} else {
+			err = n.terminalAgent(ctx, now, a, badge, resolved)
 		}
-		if a.Stale {
-			continue
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		chat, err := n.chatPushes(ctx, a, now)
-		if err != nil {
-			return err
-		}
-		for _, message := range chat {
-			if err := n.decide(ctx, now, a, "m"+message.id, message.kind, badge, resolved, message); err != nil {
-				return err
-			}
-		}
-		if a.Quiet() {
-			continue
-		}
-		if a.Status == "blocked" && now.Sub(time.UnixMilli(a.Since)) >= n.NeedsDelay {
-			ep := fmt.Sprintf("b%d", a.StateSeq)
-			if a.Ask != nil && a.Ask.HookOnly {
-				ep = "a" + a.Ask.ID
-			}
-			if e := n.needsYou(ctx, now, a, ep, badge, resolved); e != nil {
-				return e
-			}
-		}
-		if (a.Status == "idle" || a.Status == "done") && a.TurnStartedAt > 0 && a.SettledAt-a.TurnStartedAt >= 60000 && now.Sub(time.UnixMilli(a.SettledAt)) >= n.FinishedDelay && !n.hasChatReply(ctx, a) {
-			ep := fmt.Sprintf("c%d", a.CompletionSeq)
-			if a.CompletionSeq == 0 {
-				ep = fmt.Sprintf("s%d", a.StateSeq)
-			}
-			if e := n.decide(ctx, now, a, ep, "finished", badge, resolved); e != nil {
-				return e
-			}
-		}
+		n.report(a, err)
 	}
 	for _, m := range n.State.Machines() {
 		if m.State == "down" && now.Sub(time.UnixMilli(m.Since)) >= n.DownDelay {
@@ -267,6 +285,41 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		}
 	}
 	return n.summaries(ctx, now, badge)
+}
+
+func (n *Manager) terminalAgent(ctx context.Context, now time.Time, a hub.Agent, badge int, resolved []string) error {
+	if a.Stale {
+		return nil
+	}
+	chat, err := n.chatPushes(ctx, a, now)
+	if err != nil {
+		return err
+	}
+	for _, message := range chat {
+		if err := n.decide(ctx, now, a, "m"+message.id, message.kind, badge, resolved, message); err != nil {
+			return err
+		}
+	}
+	if a.Quiet() {
+		return nil
+	}
+	if a.Status == "blocked" && now.Sub(time.UnixMilli(a.Since)) >= n.NeedsDelay {
+		ep := fmt.Sprintf("b%d", a.StateSeq)
+		if a.Ask != nil && a.Ask.HookOnly {
+			ep = "a" + a.Ask.ID
+		}
+		if err := n.needsYou(ctx, now, a, ep, badge, resolved); err != nil {
+			return err
+		}
+	}
+	if (a.Status == "idle" || a.Status == "done") && a.TurnStartedAt > 0 && a.SettledAt-a.TurnStartedAt >= 60000 && now.Sub(time.UnixMilli(a.SettledAt)) >= n.FinishedDelay && !n.hasChatReply(ctx, a) {
+		ep := fmt.Sprintf("c%d", a.CompletionSeq)
+		if a.CompletionSeq == 0 {
+			ep = fmt.Sprintf("s%d", a.StateSeq)
+		}
+		return n.decide(ctx, now, a, ep, "finished", badge, resolved)
+	}
+	return nil
 }
 
 // needsYou pushes a blocked period once, and reminds of it once.

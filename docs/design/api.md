@@ -1569,8 +1569,8 @@ the 16-byte tag and the delimiter.
 - **`type`:** `needs_you | reminder | finished | error | unreachable | summary`.
 - **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
 - **`badge`:** the *Needs you* count.
-- **`resolved`:** up to 20 tags of agents that no longer need you; the SW closes their
-  notifications.
+- **`resolved`:** up to 20 tags of agents that had a push sent and no longer need you, the newest
+  first; the SW closes their notifications.
 
 **`ask`.**
 - **Budget:** at most 2,048 bytes, filled in priority order:
@@ -1597,7 +1597,7 @@ open.
 | errors | — | nothing on herdr 0.9.5, which has no `error` status |
 
 **Box and host agents** are pushed from the hub's records. One that another agent started
-(`startedBy`) gets no push and isn't in the badge, and one the hub doesn't see now waits. `needs_you`:
+(`startedBy`) gets no push, though the badge counts it as the app's *Needs you* does, and one the hub doesn't see now waits. `needs_you`:
 status `blocked` for 20 s; the episode is the question that began the blocked period, which lasts while
 a question seen in it is still open, and is kept in `notify_questions` so that a restart of the hub
 neither repeats it nor loses one that was never pushed. The body is the box and the harness, or with

@@ -186,7 +186,7 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 	if calls.Load() != 0 || len(n.bursts) != 0 {
 		t.Fatal("managed agents notified", calls.Load(), n.bursts)
 	}
-	if badge, _ := attentionSummary(st.All()); badge != 0 {
+	if badge := attentionBadge(st.All()); badge != 0 {
 		t.Fatalf("managed agents added %d to the badge", badge)
 	}
 	var count int
@@ -230,7 +230,7 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if badge, _ := attentionSummary(st.All()); badge != 1 {
+	if badge := attentionBadge(st.All()); badge != 1 {
 		t.Fatalf("worker with an away manager should count toward the badge: %d", badge)
 	}
 	if err := db.DB.QueryRow("SELECT pushed FROM notifications WHERE terminal='worker0' AND kind='needs_you'").Scan(&count); err != nil || count != 1 || calls.Load() != 3 {
