@@ -53,6 +53,7 @@ import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
+import { atDesk, enterToSend } from "./enter.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
@@ -586,12 +587,12 @@ export class HubApp extends SignalWatcher(LitElement) {
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
               if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                if (!disabled) void m.compose();
-              }
-            }}
+            @keydown=${(e: KeyboardEvent) =>
+              enterToSend(e, () => {
+                // As Send does. Never the Stop that stands there with nothing typed.
+                if (!disabled)
+                  (e.target as HTMLTextAreaElement).form!.requestSubmit();
+              })}
           ></textarea>
           ${
             line?.show === "resume" || line?.show === "start-box"
@@ -660,7 +661,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             data-once
             ?disabled=${turn ? !m.online : disabled}
             aria-disabled=${stopping}
-            title=${turn ? "Stop" : `${sendLabel} (Ctrl+Enter)`}
+            title=${turn ? "Stop" : `${sendLabel} (${atDesk() ? "Enter" : "Ctrl+Enter"})`}
             aria-describedby=${!turn && line ? "composer-hint" : nothing}
             @click=${() => {
               // A double tap on Send ends here, on the Stop that took its place.
