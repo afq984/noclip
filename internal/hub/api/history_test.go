@@ -101,6 +101,52 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	}
 	found, _ := ask(map[string]any{"q": "task 4"})
 	expect(found, "local 00000004 Task 4 open=true")
+
+	// A conversation a host agent had and a terminal showed is one row, the
+	// terminal's while it runs there. Boxes off, the host agent's isn't listed
+	// as this computer's.
+	_, err := f.s.Store.DB.Exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+		VALUES('local','claude/` + sessionID(3) + `','claude','t3','Resumed',1,5,6)`)
+	check(t, err)
+	only := map[string]any{"q": "Helper"}
+	rows, _ = ask(only)
+	expect(rows, "box:host 00000003 Helper open=true")
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
+	f.fake.Up = true
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
+	_, err = f.s.Store.DB.Exec("UPDATE sightings SET ended_at=NULL WHERE terminal='t3'")
+	check(t, err)
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows, "local 00000003 Resumed open=true")
+	rows, _ = ask(map[string]any{"q": "Helper"})
+	expect(rows)
+	f.fake.Up, f.s.Boxes.Off = false, "failed"
+	rows, _ = ask(map[string]any{"q": "Task 3"})
+	expect(rows)
+}
+
+// A rewound Codex session, seen in a terminal under its first key, is one row.
+func TestHistoryOfARewoundSession(t *testing.T) {
+	f := newAPI(t)
+	f.fake.Up = false
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files = computer, computer
+	first := sessionID(1)
+	path := filepath.Join(home, ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-"+first+"_"+sessionID(2)+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	check(t, os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Again"}]}}`+"\n"), 0o600))
+	_, err := f.s.Store.DB.Exec(`DELETE FROM sightings;
+		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at) VALUES('local','codex/` + first + `','codex','t1','Seen',1,2)`)
+	check(t, err)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "history.query", "id": "h"})
+	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+	if len(rows) != 1 || rows[0].Key != "codex/"+first || !rows[0].Open {
+		t.Fatalf("%+v", rows)
+	}
 }
 
 func cmpTitle(r historyRow) string {

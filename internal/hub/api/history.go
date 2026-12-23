@@ -117,6 +117,12 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	if files {
 		where = append(where, "machine<>'local'")
 	}
+	shown := x.s.Boxes != nil && x.s.Boxes.Off == ""
+	if shown && !files {
+		// One row for a conversation: the host agent's, unless it also runs in a
+		// terminal right now.
+		where = append(where, "NOT (machine='local' AND ended_at IS NOT NULL AND conv_key IN ("+hostSessions+"))")
+	}
 	if openOnly {
 		machines, err := x.openMachines()
 		if err != nil {
@@ -138,7 +144,10 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	for i := range rows {
 		_, rows[i].Open = x.s.transcripts(rows[i].M)
 	}
-	hosts, err := x.hostRows()
+	var hosts []historyRow
+	if shown {
+		hosts, err = x.hostRows()
+	}
 	if err != nil {
 		x.err(id, "internal")
 		return
@@ -149,9 +158,15 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 		sessions = x.s.Files.Sessions()
 		written(hosts, sessions)
 	}
+	if shown && !files {
+		if hosts, err = x.notLive(hosts); err != nil {
+			x.err(id, "internal")
+			return
+		}
+	}
 	others := hosts
 	if files {
-		local, err := x.localRows(sessions, hosts)
+		local, err := x.localRows(sessions)
 		if err != nil {
 			x.err(id, "internal")
 			return
@@ -209,11 +224,43 @@ func (x *connection) openMachines() (string, error) {
 	return strings.Join(out, ","), rows.Err()
 }
 
+// hostTables says whether the hub has records of boxes at all.
+func (x *connection) hostTables() (bool, error) {
+	var n int
+	err := x.s.Store.DB.QueryRowContext(x.ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='box_drivers'").Scan(&n)
+	return n > 0, err
+}
+
+// hostSessions is the conversation keys of the host's Claude Code agents, which
+// aren't this computer's to list, shown as theirs or not.
+const hostSessions = `SELECT 'claude/'||session FROM box_drivers WHERE box='` + launch.HostID + `' AND harness='claude' AND session<>''`
+
+// hostKeys is hostSessions, for the files.
+func (x *connection) hostKeys() (map[string]bool, error) {
+	out := map[string]bool{}
+	if ok, err := x.hostTables(); err != nil || !ok {
+		return out, err
+	}
+	rows, err := x.s.Store.DB.QueryContext(x.ctx, hostSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
+}
+
 // hostRows is the host agents' conversations. They are the hub's to show from
 // its records, whether the agent still runs or not; other boxes' stay theirs.
 func (x *connection) hostRows() (out []historyRow, err error) {
-	if x.s.Boxes == nil || x.s.Boxes.Off != "" {
-		return nil, nil
+	if ok, err := x.hostTables(); err != nil || !ok {
+		return nil, err
 	}
 	live := map[string]bool{}
 	for _, a := range x.s.State.All() {
@@ -248,6 +295,25 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 	return out, rows.Err()
 }
 
+// notLive is the host rows without those a terminal runs right now, which have
+// their row already.
+func (x *connection) notLive(hosts []historyRow) ([]historyRow, error) {
+	rows, err := x.s.Store.DB.QueryContext(x.ctx, "SELECT conv_key FROM sightings WHERE machine='local' AND ended_at IS NULL")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	live := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		live[key] = true
+	}
+	return slices.DeleteFunc(hosts, func(r historyRow) bool { return live[r.Key] }), rows.Err()
+}
+
 // written dates host rows by their files, and gives them the files to take a
 // title from.
 func written(hosts []historyRow, sessions []history.Session) {
@@ -269,25 +335,29 @@ func written(hosts []historyRow, sessions []history.Session) {
 
 // localRows is this computer's rows while it isn't linked: what was sighted in a
 // terminal and what the files hold, one for each conversation.
-func (x *connection) localRows(sessions []history.Session, hosts []historyRow) ([]historyRow, error) {
+func (x *connection) localRows(sessions []history.Session) ([]historyRow, error) {
+	hosted, err := x.hostKeys()
+	if err != nil {
+		return nil, err
+	}
 	sighted, err := x.sightings(`SELECT machine,conv_key,kind,terminal,COALESCE(title,''),COALESCE(label,''),COALESCE(cwd,''),first_seen_at,last_seen_at,ended_at FROM sightings WHERE machine=?`, []any{"local"})
 	if err != nil {
 		return nil, err
 	}
+	// The host agents' rows stand for theirs, when they're shown.
+	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
+		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] })
+	}
 	at := map[string]int{}
 	for i := range sighted {
-		at[sighted[i].Key] = i
+		at[conversation(sighted[i].Key)] = i
 		// Without the link, nothing says that its terminal is still there.
 		sighted[i].Live = false
-	}
-	hosted := map[string]bool{}
-	for _, h := range hosts {
-		hosted[h.Key] = true
 	}
 	out := sighted
 	for i := range sessions {
 		s := &sessions[i]
-		if j, ok := at[s.Key]; ok {
+		if j, ok := at[conversation(s.Key)]; ok {
 			out[j].Open, out[j].file = true, s
 			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
 		} else if !hosted[s.Key] {
@@ -295,6 +365,12 @@ func (x *connection) localRows(sessions []history.Session, hosts []historyRow) (
 		}
 	}
 	return out, nil
+}
+
+// conversation is a key without the stretch a rewound Codex session is in.
+func conversation(key string) string {
+	key, _, _ = strings.Cut(key, "_")
+	return key
 }
 
 // pick filters rows as req asks and gives the first n of them, reading the start

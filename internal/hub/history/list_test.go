@@ -1,9 +1,11 @@
 package history
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -91,5 +93,55 @@ func TestHeadIsBounded(t *testing.T) {
 			t.Fatal(h, ok)
 		}
 		write(t, other, strings.Replace(said, "login", "other", 1))
+	}
+}
+
+// A FIFO in place of a file, whose writer never comes, holds nothing up.
+func TestFIFOsAreRefused(t *testing.T) {
+	home := t.TempDir()
+	write(t, claudeFile(home, sid), said)
+	c := New(home)
+	listed := c.Sessions()
+	agents := filepath.Join(home, ".claude/projects/-home-u-web", sid, "subagents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(agents, "agent-a1234567.meta.json"), filepath.Join(agents, "agent-a1234567.jsonl")} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var page struct{ Events []json.RawMessage }
+		c.Call(t.Context(), "transcript.read", map[string]any{"key": key, "mode": "tail"}, &page)
+		c.Call(t.Context(), "transcript.read", map[string]any{"key": key + "/a1234567", "mode": "tail"}, &page)
+		// A listed file swapped before it is read.
+		if err := os.Remove(claudeFile(home, sid)); err != nil {
+			t.Error(err)
+		}
+		if err := syscall.Mkfifo(claudeFile(home, sid), 0o600); err != nil {
+			t.Error(err)
+		}
+		if _, ok := c.Head(listed[0]); ok {
+			t.Error("read a FIFO")
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hangs")
+	}
+}
+
+// Only a tag or words of the harness's are not a title.
+func TestTitleIsWhatTheUserWrote(t *testing.T) {
+	home := t.TempDir()
+	write(t, claudeFile(home, sid), `{"type":"user","message":{"content":"[Request interrupted by user]"}}`,
+		`{"type":"user","message":{"content":"<b>bold</b> is wrong in the page"}}`)
+	c := New(home)
+	if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != "<b>bold</b> is wrong in the page" {
+		t.Fatal(h, ok)
 	}
 }

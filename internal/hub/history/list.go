@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,14 @@ type headEntry struct {
 	head Head
 	size int64
 }
+
+// notTheUsers matches what a program put under the user's name: a tag of the
+// harnesses', Claude Code's words for an Interrupt, or Codex's heading over a
+// project's instructions.
+var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|` +
+	`system-reminder|task-notification|environment_context|user_instructions|permissions instructions|bash-input|bash-stdout|bash-stderr|` +
+	`ide_opened_file|ide_selection|hook_prompt|turn_aborted|subagent_notification|user_shell_command)[ >/]` +
+	`|\[Request interrupted by user|# AGENTS\.md instructions)`)
 
 // Sessions is every conversation of the user's own, the latest written first. A
 // subagent's file of Claude Code's lies deeper or has another kind of name, and
@@ -142,7 +151,7 @@ func readHead(s Session) (Head, error) {
 	if err != nil {
 		return out, err
 	}
-	f, err := os.Open(path)
+	f, err := jsonl.OpenRegular(path)
 	if err != nil {
 		return out, err
 	}
@@ -179,10 +188,8 @@ func readHead(s Session) (Head, error) {
 			if ev.User == nil || ev.User.Source != "prompt" {
 				continue
 			}
-			// What a program put there under the user's name starts with a tag
-			// or, from Codex, a heading of its own.
 			text := strings.TrimSpace(ev.User.Text)
-			if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "# AGENTS.md instructions") {
+			if text == "" || notTheUsers.MatchString(text) {
 				continue
 			}
 			out.Title = transcript.Chars(transcript.FirstLine(text), 160)

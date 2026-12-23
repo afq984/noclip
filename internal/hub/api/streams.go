@@ -258,6 +258,10 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 				if json.Unmarshal(raw, &page) != nil {
 					return
 				}
+				// A conversation that moved on isn't followed from the files.
+				if get[string](page, "type") == "moved" || get[string](page, "t") == "moved" {
+					local = true
+				}
 				if at, ok := page["cursor"]; ok {
 					params["cursor"] = at
 				}

@@ -3,6 +3,7 @@ package claude
 import (
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,12 +38,13 @@ func Agents(home, sid string) map[string]Meta {
 		if e != nil {
 			continue
 		}
-		info, e := os.Stat(path)
-		if e != nil || info.Size() > 1<<20 {
+		f, e := jsonl.OpenRegular(path)
+		if e != nil {
 			continue
 		}
-		b, e := os.ReadFile(path)
-		if e != nil {
+		b, e := io.ReadAll(io.LimitReader(f, 1<<20+1))
+		f.Close()
+		if e != nil || len(b) > 1<<20 {
 			continue
 		}
 		v, e := t.Decode(b)
