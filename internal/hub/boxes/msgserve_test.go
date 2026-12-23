@@ -1,0 +1,399 @@
+package boxes
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+// talkers is a fleet whose agents can message each other: on the host, and in
+// the box made. The stand-in for Claude Code answers the Initialize, leaves its
+// environment in a file and reads what it is sent.
+type talkers struct {
+	*fleet
+	made, said string
+}
+
+func newTalkers(t *testing.T) *talkers {
+	t.Helper()
+	boxMessages = true
+	t.Cleanup(func() { boxMessages = false }) // before the cleanups that end the hub are done, so they come first
+	f := &talkers{fleet: hostFleet(t), said: t.TempDir()}
+	f.s.RunKey = []byte("key")
+	f.s.Shown = func(box string) []hub.Agent {
+		all, bad, err := Agents(t.Context(), f.db, box, untold)
+		if errors.Join(bad, err) != nil {
+			t.Error(bad, err)
+		}
+		return all
+	}
+	f.s.Host.RunKey, f.s.Host.Shown = f.s.RunKey, f.s.Shown
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\n/usr/bin/env >"+f.said+"/$$.tmp; /bin/mv "+f.said+"/$$.tmp "+f.said+"/$$.env\n"+
+		"set -- "+f.said+"\nexport PATH=/usr/bin:/bin\n"+answers+"while read -r line; do :; done\n"), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	f.made, f.ids = made.ID, append(f.ids, made.ID)
+	for _, id := range []string{launch.HostID, f.made} { // the launcher makes them
+		check(t, os.MkdirAll(filepath.Join(f.s.Settings.State, "boxes", id), 0700))
+		check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+		f.opened(t, id)
+	}
+	_, err = f.db.DB.Exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_phone','d',x'00','a',1,1)`)
+	check(t, err)
+	return f
+}
+
+func (f *talkers) up(t *testing.T, box, agent string) StartedAgent {
+	t.Helper()
+	until(t, "a start", func() bool { return f.run(t, box, agent) == "ready open - kept live" })
+	got := StartedAgent{Agent: agent}
+	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=?", box, agent).Scan(&got.Run))
+	return got
+}
+
+// owner is a new agent that the user started.
+func (f *talkers) owner(t *testing.T, box, name string) StartedAgent {
+	t.Helper()
+	got, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "own" + name, Box: box, Harness: "claude", Folder: "/tmp", Name: name})
+	check(t, err)
+	return f.up(t, box, got.Agent)
+}
+
+// ask sends one request as it is, and gives the zero answer if there is none.
+func (f *talkers) ask(t *testing.T, box string, line []byte) (a msgwire.Answer) {
+	t.Helper()
+	dir, err := os.Open(filepath.Join(f.s.Settings.State, "boxes", box))
+	check(t, err)
+	defer dir.Close()
+	var c net.Conn
+	until(t, "the socket", func() bool {
+		c, err = net.Dial("unix", fmt.Sprintf("/proc/self/fd/%d/msg.sock", dir.Fd()))
+		return err == nil
+	})
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(20 * time.Second))
+	c.Write(line)
+	c.(*net.UnixConn).CloseWrite()
+	if got, _ := bufio.NewReader(c).ReadBytes('\n'); len(got) > 0 {
+		check(t, json.Unmarshal(got, &a))
+	}
+	return a
+}
+
+func (f *talkers) request(t *testing.T, box string, who StartedAgent, q msgwire.Request) msgwire.Answer {
+	t.Helper()
+	q.V = msgwire.Version
+	if q.Token == "" {
+		q.Token = RunToken(f.s.RunKey, who.Run)
+	}
+	line, err := json.Marshal(q)
+	check(t, err)
+	return f.ask(t, box, append(line, '\n'))
+}
+
+// stop ends a host agent's run, and resume gives it the next.
+func (f *talkers) stop(t *testing.T, who StartedAgent) {
+	t.Helper()
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run}))
+	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, who.Agent), " ended") })
+}
+
+func (f *talkers) resume(t *testing.T, who StartedAgent) StartedAgent {
+	t.Helper()
+	run, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run})
+	check(t, err)
+	until(t, "a new run", func() bool {
+		a, err := readAgent(t.Context(), f.db, launch.HostID, who.Agent)
+		return err == nil && a.Driver.Run == run && a.Driver.State == "live"
+	})
+	return StartedAgent{who.Agent, run}
+}
+
+// A token is good on its own box's socket, for the run its agent has now.
+func TestMessageToken(t *testing.T) {
+	f := newTalkers(t)
+	host, boxed := f.owner(t, launch.HostID, "host"), f.owner(t, f.made, "boxed")
+	know := func(box string, who StartedAgent, token string, known bool) {
+		t.Helper()
+		if a := f.request(t, box, who, msgwire.Request{Op: "list", Token: token}); a.OK != known || !known && a.Error != msgwire.BadToken {
+			t.Fatal(a)
+		}
+	}
+	know(launch.HostID, host, "", true)
+	know(f.made, boxed, "", true)
+	know(f.made, host, "", false)
+	know(launch.HostID, boxed, "", false)
+	for _, token := range []string{"x", host.Run, RunToken([]byte("other"), host.Run), RunToken(f.s.RunKey, "j-none")} {
+		know(launch.HostID, host, token, false)
+	}
+
+	// A resumed agent has a new token, and the old run's is worth nothing.
+	f.stop(t, host)
+	know(launch.HostID, host, "", false)
+	again := f.resume(t, host)
+	know(launch.HostID, host, "", false)
+	know(launch.HostID, again, "", true)
+}
+
+// Only a whole line is a request.
+func TestMessageLines(t *testing.T) {
+	f := newTalkers(t)
+	boss := f.owner(t, launch.HostID, "boss")
+	good := `{"v":1,"op":"list","token":"` + RunToken(f.s.RunKey, boss.Run) + `"}`
+	for line, want := range map[string]string{
+		"": "", good: "", "{}\n": "bad_request", "no\n": "bad_request", strings.Replace(good, `"v":1`, `"v":2`, 1) + "\n": "bad_request",
+		strings.Replace(good, "list", "stop", 1) + "\n": "bad_request", good + strings.Repeat(" ", msgwire.MaxRequest) + "\n": "bad_request",
+	} {
+		if a := f.ask(t, launch.HostID, []byte(line)); a.OK || a.Error != want {
+			t.Errorf("%.80q: %v", line, a)
+		}
+	}
+	if a := f.ask(t, launch.HostID, []byte(good+"\n"+good+"\n")); !a.OK {
+		t.Error(a)
+	}
+}
+
+// Clients that say nothing don't keep others from an answer for long, nor the
+// hub from ending.
+func TestMessagesSilent(t *testing.T) {
+	life := msgLife
+	msgLife = 2 * time.Second
+	f := newTalkers(t)
+	t.Cleanup(func() { f.m.Close(); msgLife = life })
+	boss := f.owner(t, launch.HostID, "boss")
+	dir, err := os.Open(filepath.Join(f.s.Settings.State, "boxes/host"))
+	check(t, err)
+	defer dir.Close()
+	silent := func() {
+		for range 2 * msgCalls {
+			c, err := net.Dial("unix", fmt.Sprintf("/proc/self/fd/%d/msg.sock", dir.Fd()))
+			check(t, err)
+			t.Cleanup(func() { c.Close() })
+		}
+	}
+	silent()
+	if a := f.request(t, launch.HostID, boss, msgwire.Request{Op: "list"}); !a.OK {
+		t.Fatal(a)
+	}
+	silent()
+	begun := time.Now()
+	f.hub(t) // it fails if a call is left behind
+	if took := time.Since(begun); took >= msgLife {
+		t.Fatal(took)
+	}
+}
+
+// A list fits its answer, whatever the names are, and leaves out the oldest.
+func TestMessageListSize(t *testing.T) {
+	x := &msgServer{box: "host"}
+	const n = msgListed + 7
+	x.s.Shown = func(string) (all []hub.Agent) {
+		for i := range n {
+			all = append(all, hub.Agent{Term: fmt.Sprintf("a-%012x-00000000", i), Name: strings.Repeat("<", msgwire.MaxName), StartedBy: "a-boss",
+				Since: 1 << 52, Status: "blocked", Driver: &hub.Driver{State: "live"}},
+				hub.Agent{Term: fmt.Sprintf("a-%012x-11111111", i), Driver: &hub.Driver{State: "live"}})
+		}
+		return all
+	}
+	a := x.list(asker{agent: "a-boss"})
+	out, err := json.Marshal(a)
+	check(t, err)
+	if len(a.Agents) != msgListed || a.More != 7 || a.Agents[0].Agent != fmt.Sprintf("a-%012x-00000000", n-1) || len(out) >= msgwire.MaxAnswer {
+		t.Fatal(len(a.Agents), a.More, a.Agents[0], len(out))
+	}
+	for want, g := range map[string]hub.Agent{
+		"starting": {Driver: &hub.Driver{State: "initializing"}}, "working": {Status: "working", Driver: &hub.Driver{State: "live"}},
+		"unknown": {Status: "working", Stale: true, Driver: &hub.Driver{State: "live"}}, "stopping": {Driver: &hub.Driver{State: "stopping"}},
+		"exited": {Status: "unknown", Driver: &hub.Driver{State: "stopped"}}, "failed": {Driver: &hub.Driver{State: "failed"}},
+	} {
+		if got := listedState(g); got != want {
+			t.Error(got, want)
+		}
+	}
+	if got := listedState(hub.Agent{Driver: &hub.Driver{State: "unconfirmed"}}); got != "unknown" {
+		t.Error(got)
+	}
+}
+
+// Whatever the box put in the socket's place, the hub touches nothing outside
+// the box's folder. It listens there, or says that it can't.
+func TestListenMessages(t *testing.T) {
+	state := t.TempDir()
+	outside := filepath.Join(state, "outside")
+	check(t, os.WriteFile(outside, []byte("mine"), 0600))
+	n := 0
+	for name, c := range map[string]struct {
+		put     func(place string) error
+		refused bool
+	}{
+		"nothing":           {func(string) error { return nil }, false},
+		"a file":            {func(p string) error { return os.WriteFile(p, nil, 0600) }, false},
+		"a link to a file":  {func(p string) error { return os.Symlink(outside, p) }, false},
+		"a link to nowhere": {func(p string) error { return os.Symlink(outside+"-new", p) }, false},
+		"a hard link":       {func(p string) error { return os.Link(outside, p) }, false},
+		"a folder":          {func(p string) error { return os.Mkdir(p, 0700) }, true},
+		"an open folder":    {func(p string) error { return os.Chmod(filepath.Dir(p), 0755) }, true},
+		"a link as folder": {func(p string) error {
+			return errors.Join(os.Remove(filepath.Dir(p)), os.Symlink(state, filepath.Dir(p)))
+		}, true},
+	} {
+		n++
+		box := fmt.Sprint("b-", n)
+		folder := filepath.Join(state, "boxes", box)
+		check(t, os.MkdirAll(folder, 0700))
+		check(t, c.put(filepath.Join(folder, "msg.sock")))
+		for range 2 { // the second finds what the first left
+			l, err := ListenMessages(state, box)
+			if (err != nil) != c.refused {
+				t.Fatal(name, err)
+			}
+			if err != nil {
+				continue
+			}
+			t.Chdir(folder)
+			c, err := net.Dial("unix", "msg.sock")
+			check(t, err)
+			c.Close()
+			check(t, l.Close())
+			if _, err := os.Lstat("msg.sock"); err != nil {
+				t.Fatal(name, "the socket was removed by its name")
+			}
+		}
+		left, err := os.ReadDir(state)
+		check(t, err)
+		if b, err := os.ReadFile(outside); err != nil || string(b) != "mine" || len(left) != 2 {
+			t.Fatal(name, string(b), err, left)
+		}
+	}
+
+	// Closing it removes nothing by its name, whatever that leads to by then.
+	check(t, os.Mkdir(filepath.Join(state, "boxes/b-last"), 0700))
+	l, err := ListenMessages(state, "b-last")
+	check(t, err)
+	other := t.TempDir()
+	check(t, os.WriteFile(filepath.Join(other, "msg.sock"), nil, 0600))
+	number := filepath.Dir(l.Addr().String())
+	for n := 0; ; n++ {
+		d, err := os.Open(other)
+		check(t, err)
+		defer d.Close()
+		if to, err := os.Readlink(number); err == nil && to == other {
+			break
+		} else if n == 100 {
+			t.Fatal(number, to, err)
+		}
+	}
+	check(t, l.Close())
+	if _, err := os.Lstat(filepath.Join(other, "msg.sock")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A box that closes takes its socket along, and has it again when it opens.
+func TestMessagesClosedBox(t *testing.T) {
+	f := newTalkers(t)
+	boss := f.owner(t, launch.HostID, "boss")
+	t.Chdir(filepath.Join(f.s.Settings.State, "boxes/host"))
+	reached := func() bool {
+		c, err := net.Dial("unix", "msg.sock")
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	}
+	until(t, "the socket", reached)
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, false))
+	until(t, "no socket", func() bool { return !reached() })
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
+	f.opened(t, launch.HostID)
+	if a := f.request(t, launch.HostID, f.resume(t, boss), msgwire.Request{Op: "list"}); !a.OK {
+		t.Fatal(a)
+	}
+}
+
+// The box changes what stands at the socket's name as fast as it can while the
+// hub removes, binds and listens. Nothing outside its folder changes.
+func TestListenMessagesRace(t *testing.T) {
+	state := t.TempDir()
+	folder, other, outside := filepath.Join(state, "boxes/b-1"), filepath.Join(state, "boxes/b-2"), filepath.Join(state, "outside")
+	check(t, errors.Join(os.MkdirAll(folder, 0700), os.MkdirAll(other, 0700), os.WriteFile(outside, []byte("mine"), 0640)))
+	place := filepath.Join(folder, "msg.sock")
+	around := func() string {
+		var all strings.Builder
+		check(t, filepath.WalkDir(state, func(p string, d os.DirEntry, err error) error {
+			if p == folder {
+				return filepath.SkipDir
+			}
+			if err != nil {
+				return err
+			}
+			i, err := d.Info()
+			if err == nil {
+				fmt.Fprintln(&all, p, i.Mode(), i.Size())
+			}
+			return err
+		}))
+		text, err := os.ReadFile(outside)
+		check(t, err)
+		return all.String() + string(text)
+	}
+	was := around()
+	for what, put := range map[string]func(p string) error{
+		"link to a file":               func(p string) error { return os.Symlink(outside, p) },
+		"link to nowhere":              func(p string) error { return os.Symlink(outside+"-new", p) },
+		"link to another box's":        func(p string) error { return os.Symlink(other+"/msg.sock", p) },
+		"link to another box's folder": func(p string) error { return os.Symlink(other, p) },
+		"hard link":                    func(p string) error { return os.Link(outside, p) },
+		"folder":                       func(p string) error { return os.Mkdir(p, 0700) },
+		"file":                         func(p string) error { return os.WriteFile(p, []byte("x"), 0600) },
+	} {
+		var stop atomic.Bool
+		var box sync.WaitGroup
+		for i := range 3 {
+			box.Go(func() {
+				mine := filepath.Join(folder, fmt.Sprint("p", i))
+				for !stop.Load() {
+					os.Remove(mine)
+					if put(mine) == nil {
+						os.Rename(mine, place)
+					}
+					os.Remove(place)
+				}
+			})
+		}
+		listened, refused := 0, 0
+		for range 2000 {
+			if l, err := ListenMessages(state, "b-1"); err != nil {
+				refused++
+			} else {
+				listened++
+				l.Close()
+			}
+		}
+		stop.Store(true)
+		box.Wait()
+		if now := around(); now != was {
+			t.Fatalf("%s: outside is now\n%s\nand was\n%s", what, now, was)
+		}
+		if listened == 0 || refused == 0 {
+			t.Errorf("%s: no race, %d listened and %d refused", what, listened, refused)
+		}
+	}
+}

@@ -258,10 +258,11 @@ test("an agent of a failed host is resumed, and that starts the host", async ({
   await expect(send(page)).toBeEnabled();
   // The host runs again: the other agent's Resume is as for any.
   await page.getByTestId("back-agents").click();
-  const list = page.getByTestId("agents-list");
-  // Stopped agents are folded into one line.
-  await list.getByRole("button", { name: /^Stopped/ }).click();
-  await list.locator('[data-agent="box:host/a-second"]').click();
+  // All had ended, so the fold of stopped agents is open and stays so.
+  await page
+    .getByTestId("agents-list")
+    .locator('[data-agent="box:host/a-second"]')
+    .click();
   await expect(hint(page)).toHaveText("Can't send: the agent has ended");
   await expect(resume(page)).toBeVisible();
 });
