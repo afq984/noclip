@@ -1874,6 +1874,33 @@ test("a start is saved before it's sent, and becomes the agent's conversation", 
   assert.equal(model.drafts["/new"], undefined);
 });
 
+test("a start's first message is kept until it's started on, and a refusal of it stays", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub);
+  hub.boxes.failNext("start_failed");
+  await first.start("go");
+  await settle();
+  const shown = (model: HubStore) =>
+    model.boxSends.of(model.agent).map((m) => {
+      const s = m.state as unknown as Record<string, string> | undefined;
+      return [m.text, s?.state, s?.outcome, s?.reason];
+    });
+  const refused = [["go", "done", "refused", "not_written"]];
+  assert.deepEqual(shown(first.model), refused);
+  const route = first.model.route;
+  first.model.dispose();
+  const second = await starter(t, hub, first.storage);
+  second.model.navigate(route);
+  await settle();
+  assert.deepEqual(shown(second.model), refused);
+  // It's asked about and never posted: the start saved it.
+  assert.deepEqual(
+    [...first.boxSent(), ...second.boxSent()].filter((m) => m.t === "box.send"),
+    [],
+  );
+});
+
 test("an agent started without a name is called by its folder", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");

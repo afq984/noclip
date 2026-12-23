@@ -171,9 +171,6 @@ export function stopWarning(box: Box, agents: Agent[]) {
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
-  // The app sends no box message yet, and the hub refuses a terminal send that names a box
-  // (api.md §2.9).
-  if (isBoxTarget(a.m)) return "Can't send to agents in boxes yet";
   if (!box) return "Can't send: this agent's box is gone";
   const off = !!model.boxSupport?.off;
   // Not by the word: a running box whose settings changed still takes work. The router says
@@ -185,5 +182,21 @@ export function boxHold(model: HubStore, a: Agent) {
     boxReason(box) === "closed"
   )
     return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
-  return a.outcome === "unknown" ? "Resume the agent to send" : "";
+  if (a.outcome === "unknown") return "Resume the agent to send";
+  // The preview's box agents behave as terminals.
+  if (!isBoxTarget(a.m) || !a.driver) return "";
+  // A starting or initializing agent takes a message too: it waits for the agent.
+  const ended = {
+    stopping: "Can't send: the agent is stopping",
+    stopped: "Can't send: the agent has ended",
+    failed: "Can't send: the agent didn't start",
+    unconfirmed: "Can't send: noclip can't tell what became of this agent",
+    starting: "",
+    initializing: "",
+    live: "",
+  }[a.driver.state];
+  return (
+    ended ||
+    (a.driver.reason ? "Can't send: noclip can't follow this agent" : "")
+  );
 }

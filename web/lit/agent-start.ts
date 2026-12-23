@@ -278,11 +278,15 @@ export class AgentStart {
         text: record.message.text,
       });
       this.record.set(undefined);
-      // The message is the hub's now.
+      // The message is the hub's now, and is kept like any other until the agent starts on it.
       model.dropDraft(newAgent);
-      // To come with the box sends: model.boxSends.adopt({ rid: record.message.rid, box:
-      // record.box, agent: reply.agent, run: reply.run, text: record.message.text }), so that it
-      // has its receipt and its kept text, and a refusal of it is shown.
+      model.boxSends.adopt(model, {
+        rid: record.message.rid,
+        box: record.box,
+        agent: reply.agent,
+        run: reply.run ?? "",
+        text: record.message.text,
+      });
     } else {
       this.record.set(undefined);
       // Nothing was saved, so the text and the choices stay.

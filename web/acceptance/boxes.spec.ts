@@ -1419,7 +1419,7 @@ test("Check again sends a start, and a box's sheet closes when the box changes",
 });
 
 // A hub's box agents have the address `box:<box>`, which takes no terminal message (api.md §2.9).
-test("an agent at a box's address offers no terminal Send, Stop or Resume", async ({
+test("an agent at a box's address offers no terminal Stop or Resume", async ({
   page,
 }) => {
   const open = async (scenario: string) => {
@@ -1428,16 +1428,10 @@ test("an agent at a box's address offers no terminal Send, Stop or Resume", asyn
     await page.getByTestId("composer-input").fill("Go on");
   };
   const send = page.getByTestId("composer-send");
-  const refused = async () => {
-    await expect(send).toBeDisabled();
-    await expect(page.locator("#composer-hint")).toHaveText(
-      "Can't send to agents in boxes yet",
+  const sends = () =>
+    page.evaluate(() =>
+      window.__mockHub!.inspect().sends.map((s) => s.request.m),
     );
-    await page.getByTestId("composer-input").press("Control+Enter");
-    expect(
-      await page.evaluate(() => window.__mockHub!.inspect().sends),
-    ).toEqual([]);
-  };
 
   // While a Resume is under way the outcome is still unknown, and the card shows.
   await open("box-agent-resuming");
@@ -1449,12 +1443,20 @@ test("an agent at a box's address offers no terminal Send, Stop or Resume", asyn
   );
   await expect(send).toHaveAttribute("title", "Send (Ctrl+Enter)");
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
-  await refused();
+  await expect(send).toBeDisabled();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Resume the agent to send",
+  );
+  await page.getByTestId("composer-input").press("Control+Enter");
+  expect(await sends()).toEqual([]);
 
   await open("box-agent-working");
   await expect(page.locator(".working-row")).toBeVisible();
   await expect(page.getByTestId("stop")).toHaveCount(0);
-  await refused();
+  // What it sends names the box, never a terminal.
+  await send.click();
+  await expect(page.getByTestId("pending-message")).toContainText("Go on");
+  expect(await sends()).toEqual(["box:b-scenario"]);
 });
 
 // One status for each box, with the contract's sentence where there is a reason (api.md §2.9).
@@ -1879,4 +1881,25 @@ test("a refused folder is named, and a box's home offers its box", async ({
     "~/src/web",
   );
   await expect(field).toHaveValue("Tidy up");
+});
+
+test("a start that fails says its first message wasn't taken", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  await screen.getByRole("button", { name: /Home/ }).click();
+  await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
+  await page.evaluate(() => window.__mockHub!.failNextBox("start_failed"));
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  const message = page.getByTestId("pending-message");
+  await expect(message).toContainText("Look around");
+  await expect(message.getByRole("alert")).toBeVisible();
+  await expect(message.getByTestId("send-again")).toBeDisabled();
+  await expect(page.locator("#composer-hint")).toContainText(
+    "the agent didn't start",
+    { ignoreCase: true },
+  );
 });
