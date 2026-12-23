@@ -2401,3 +2401,29 @@ test("a refused open of a host agent's conversation names the host, not a box", 
     assert.equal(model.refusal, says);
   }
 });
+
+test("emptied background work is held a second, and takes only itself away", async (t) => {
+  const { model } = await setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const idle: Agent = {
+    ...fixtures.agents.agents[0]!,
+    m: "box:host",
+    term: "a",
+    box: { box: "host", agent: "a" },
+    status: "idle",
+  };
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  const delta = (a: Agent) =>
+    receive({ t: "agents.delta", epoch: "e", base: 1, v: 2, upsert: [a] });
+  model.agents = [{ ...idle, background: { agents: 2 } }];
+  delta(idle);
+  assert.deepEqual(model.agents[0]!.background, { agents: 2 });
+  // A change that comes by no upsert of the agent.
+  model.agents = [
+    { ...model.agents[0]!, line2: { text: "since", src: "chat" } },
+  ];
+  t.mock.timers.tick(1_000);
+  assert.equal(model.agents[0]!.background, undefined);
+  assert.equal(model.agents[0]!.line2?.text, "since");
+});

@@ -38,6 +38,16 @@ export function backgroundLine(a: Agent) {
   if (commands && a.status === "idle")
     return `${counted(commands, "command")} running`;
 }
+/** The counts the conversation's header puts after the state's word. */
+export function backgroundCounts(a: Agent) {
+  const { agents, commands } = a.background ?? {};
+  if (agents)
+    return [
+      counted(agents, "subagent"),
+      ...(commands ? [counted(commands, "command")] : []),
+    ];
+  return commands ? [`${counted(commands, "command")} running`] : [];
+}
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
   const all = model.agents.filter((a) => a.box?.box === box);

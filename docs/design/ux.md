@@ -58,6 +58,10 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
   Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
   then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
   where the state word leads it.
+  The conversation's header adds the counts to the state's word: "Working · 2 subagents",
+  "Idle · 1 command running", "Working · 2 subagents · 1 command". With subagents only, the button
+  is Send: no turn is open. A list that empties is shown a second longer, since a turn often starts
+  just after (api.md §2.9).
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
@@ -620,6 +624,20 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
 | session not yet known | (disabled) | reason shown under the field |
+
+A box or host agent's open questions stand in a card above the field, with their options, to read
+only for now: the hub takes no answer yet. Under them: "Can't be answered here yet. Press Stop, then
+write your answer." (without the second sentence where there is no Stop), and nothing is said beside
+the field. Answering from the card comes next: the user answers from the agent's view (decisions).
+
+At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
+harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
+plain text; without any, "Claude Code didn't start and gave no reason." Then "Start again…", which
+opens New agent with the same place and the message this device sent. A stopped agent's lost output
+and its switch to another conversation are said there too, in grey, like "Interrupted".
+
+A box or host that's stuck has "Stop box…" or "Stop host…" in the conversation too, where Resume
+stands, and it opens the same sheet as under its heading (tasks/first-day-ux-2.md, choice 2).
 
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB

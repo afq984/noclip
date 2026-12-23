@@ -757,6 +757,46 @@ hub-new-agent {
 .outcome-card p {
   flex: 1;
 }
+/* A box agent's question, to read only. Its words scroll; the line under them stays. */
+.box-question {
+  display: flex;
+  flex-direction: column;
+  max-height: 40dvh;
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--attention-border);
+  border-radius: var(--radius-md);
+  background: var(--attention-bg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+:root[data-keyboard] .box-question {
+  max-height: calc(var(--app-height) * 0.3);
+}
+.box-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.box-question-text {
+  font-weight: 600;
+}
+.box-question-head,
+.box-question-more,
+.box-question li span {
+  color: var(--text-muted);
+}
+.box-question ul {
+  padding-left: var(--space-4);
+}
+.box-question-note {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--attention-border);
+}
 .outcome-card--quiet {
   border-color: var(--border);
   background: var(--bg-content);
@@ -2597,6 +2637,26 @@ summary {
 .boundary {
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+/* Why a box agent didn't start: a word in the error colour, then the harness's own. */
+.start-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.start-failed-head {
+  color: var(--danger);
+  font-weight: 600;
+}
+.start-failed pre {
+  max-width: 100%;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .pending-message {
   display: grid;
