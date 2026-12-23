@@ -76,8 +76,8 @@ func TestAgentLeavesCommandBehind(t *testing.T) {
 	}
 }
 
-// Resume isn't offered while an ended agent's output is waited for. After that
-// it works, though the command it left runs on.
+// Resume isn't offered while an ended agent's output is waited for, by this hub
+// or by the next one. After that it works, though the command it left runs on.
 func TestResumeBesideCommandLeftBehind(t *testing.T) {
 	grace := stopGrace
 	stopGrace = 3 * time.Second
@@ -112,7 +112,12 @@ func TestResumeBesideCommandLeftBehind(t *testing.T) {
 	if err := resume("early", started.Run); !errors.Is(err, AgentState("stopping")) {
 		t.Fatal(err)
 	}
-	until(t, "the agent to be stopped", func() bool { d := driver(); return d.State == "stopped" && d.Resume })
+	f.hub(t) // the hub restarts during the wait
+	f.opened(t, launch.HostID)
+	if d := driver(); d.State != "stopping" {
+		t.Fatal("after the restart", d)
+	}
+	until(t, "the agent to be stopped", func() bool { d := driver(); return d.State == "stopped" && d.Resume && d.Reason == "" })
 	check(t, resume("go", started.Run))
 	until(t, "the new run", func() bool { d := driver(); return d.State == "live" && d.Run != started.Run })
 	beats := func() int64 {

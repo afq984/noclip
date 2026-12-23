@@ -383,14 +383,6 @@ func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) 
 		x.left[a.Run] = leftOpen{since: time.Now(), out: p.Stdout.End, err: p.Stderr.End}
 		return false
 	}
-	late := time.Since(was.since) >= readLimit
-	cut := func() bool {
-		if late {
-			was.cut = true
-			x.left[a.Run] = was
-		}
-		return late
-	}
 	if !was.marked {
 		// What the process wrote last is in the box by now, unless the box stopped
 		// reading, and then no more than a pipe's worth was still to come.
@@ -402,11 +394,13 @@ func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) 
 		}
 		out, readOut := upTo(was.out, p.Stdout, got.Stdout)
 		diag, readDiag := upTo(was.err, p.Stderr, got.Stderr)
-		if time.Since(was.since) < stopGrace || !readOut || !readDiag {
-			return cut()
+		waited, known := time.Since(was.since), readOut && readDiag
+		if waited < stopGrace || !known && waited < readLimit {
+			return false
 		}
-		was = leftOpen{since: was.since, out: out, err: diag, marked: true}
+		// Without a known end, what the box holds by now is still read.
+		was = leftOpen{since: was.since, out: out, err: diag, marked: true, cut: !known}
 		x.left[a.Run] = was
 	}
-	return (got.Stdout.Stalled || got.Stdout.End >= was.out) && (got.Stderr.Stalled || got.Stderr.End >= was.err) || cut()
+	return (got.Stdout.Stalled || got.Stdout.End >= was.out) && (got.Stderr.Stalled || got.Stderr.End >= was.err)
 }
