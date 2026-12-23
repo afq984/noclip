@@ -8,6 +8,7 @@ import { managerChainIncludes } from "./management.ts";
 import type { ChatMessage, FileContents } from "./chat.ts";
 import type {
   Box,
+  HistoryRow,
   BoxReceipt,
   BoxSendState,
   Agent,
@@ -31,7 +32,7 @@ import type {
   Transport,
 } from "./protocol.ts";
 export interface Fixtures {
-  agents: Extract<HubMessage, { t: "agents.snapshot" }>;
+  agents: Extract<HubMessage, { t: "agents.snapshot" }> & { history?: HistoryRow[] };
   claude: Page;
   codex: Page;
   long?: Page;
@@ -1504,9 +1505,15 @@ export class MockHub {
         else this.emit(c, { t: "ok", re });
         break;
       }
-      case "history.query":
-        this.emit(c, { t: "history.page", re, rows: [] });
+      case "history.query": {
+        const words = q.q?.toLowerCase() ?? "";
+        const rows = (this.fixtures.agents.history ?? [])
+          .filter((r) => `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""}`.toLowerCase().includes(words))
+          .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+          .slice(0, q.limit ?? 50);
+        this.emit(c, { t: "history.page", re, rows });
         break;
+      }
       case "history.summaries":
         this.emit(c, {
           t: "history.summaries",

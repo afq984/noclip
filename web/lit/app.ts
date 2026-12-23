@@ -10,7 +10,13 @@ import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import type { FileSelection } from "./file-view.ts";
 import "./file-view.ts";
-import type { Agent, AgentRef, Box } from "../shared/protocol.ts";
+import type {
+  Agent,
+  AgentRef,
+  Box,
+  HistoryRow,
+  Machine,
+} from "../shared/protocol.ts";
 import {
   agentKey,
   isQuiet,
@@ -1021,7 +1027,11 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
-    return html`<section class="standard-page">
+    // Machines that aren't connected and have rows here: theirs can't be opened.
+    const away = m.machines.filter(
+      (x) => x.state !== "up" && m.history.some((row) => row.m === x.m),
+    );
+    return html`<section class="standard-page history-page">
       <header class="pane-header">
         <button
           class="icon-btn"
@@ -1044,21 +1054,13 @@ export class HubApp extends SignalWatcher(LitElement) {
           m.send({ t: "history.query", id: m.id(), q: this.query });
         }}
       />
-      ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}${
+      ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
+      ${away.map((x) => html`<p class="history-away" role="status">${x.label || x.m} isn't connected, so these can't be opened now.</p>`)}
+      ${
         m.history.length
-          ? m.history.map(
-              (row) =>
-                html`<button
-                  class="history-row"
-                  @click=${() => this.navigate(row.live ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
-                >
-                  <strong>${row.label || row.title || row.term}</strong
-                  ><small
-                    >${row.m} · ${row.kind} ·
-                    ${row.live ? "Live" : "Ended"}</small
-                  >
-                </button>`,
-            )
+          ? html`<div class="history-rows">
+              ${m.history.map((row) => this.pastRow(row, away))}
+            </div>`
           : html`<div class="empty">
               <span class="empty-mark">◷</span>
               <h2>No conversations yet</h2>
@@ -1067,6 +1069,35 @@ export class HubApp extends SignalWatcher(LitElement) {
             </div>`
       }
     </section>`;
+  }
+  /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
+  private pastRow(row: HistoryRow, away: Machine[]) {
+    const m = this.hub;
+    const box = m.boxes.find((b) => b.box === row.m);
+    // The machine is said only when there's more than one to have run on.
+    const machine =
+      m.machines.length + m.boxes.length > 1
+        ? box
+          ? boxName(box)
+          : (m.machines.find((x) => x.m === row.m)?.label ?? row.m)
+        : "";
+    const folder =
+      row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
+    const where = [machine, folder].filter(Boolean).join(" · ");
+    const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
+    return html`<button
+      class=${`row history-row ${away.some((x) => x.m === row.m) ? "stale" : ""}`}
+      @click=${() => this.navigate(row.live ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
+    >
+      <span class="row-name"
+        ><bdi>${row.label || row.title || row.term}</bdi></span
+      >
+      <span class="row-line2 history-line"
+        >${where ? html`<span class="history-where">${where}</span><span>&nbsp;·&nbsp;</span>` : nothing}<span
+          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${row.live ? " · Live" : ""}</span
+        ></span
+      >
+    </button>`;
   }
   private async setHold(clear = false) {
     const model = this.hub;

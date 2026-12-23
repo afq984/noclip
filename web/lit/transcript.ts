@@ -1063,7 +1063,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // for the page is said then: it would move the message as it went.
     const own = !!m.boxSends.of(agent).length;
     const away = m.away(),
-      cannot = away && awayLine(away);
+      // A machine that isn't connected may be off on purpose: said as what can't be had.
+      cannot =
+        away &&
+        (away[1] === "is unreachable"
+          ? html`<span role="status"
+              >${away[0]} isn't connected, so this can't be opened now.</span
+            >`
+          : awayLine(away));
     if (m.chat.on && !page && !waiting)
       return html`<div class="col">
         <div class="chat-edge">${cannot ?? this.loadingChat()}</div>

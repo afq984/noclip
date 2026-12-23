@@ -290,12 +290,17 @@ prompts".
 └──────────────────────────────────────┘
 ```
 
+**Layout.** The page starts at the top, as wide as a phone or as a conversation. A row is the Agents
+list's row: the name, then the machine (only where there are several), folder and age, and "Live"
+where it is. Rows of a machine that isn't connected are muted, under one line: "Local isn't
+connected, so these can't be opened now."
+
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
 composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
-composer's place (with nothing saved, "devbox is unreachable" instead of the text), on one line that
-cuts the machine's name; for a machine the hub's list doesn't have, "devbox isn't connected to this
+composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
+connected, so this can't be opened now." instead of the text); for a machine the hub's list doesn't have, "devbox isn't connected to this
 hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a

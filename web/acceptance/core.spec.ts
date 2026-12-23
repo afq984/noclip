@@ -111,7 +111,9 @@ test("a conversation that isn't stored says that its machine is away", async ({
   await away(page, "connecting");
   await page.locator(devboxRow).click();
   const transcript = page.getByTestId("transcript");
-  const line = transcript.getByText("devbox is unreachable");
+  const line = transcript.getByText(
+    "devbox isn't connected, so this can't be opened now.",
+  );
   // The first attempt to connect is not yet a machine that is away.
   await expect(transcript.getByText("Loading conversation…")).toBeVisible();
   await away(page, "down");

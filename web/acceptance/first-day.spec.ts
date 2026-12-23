@@ -150,6 +150,8 @@ for (const [what, query, how] of [
     }
   });
 
+/** The mock hub's clock, which ages are told by. */
+const hubNow = 1794016800000;
 /** The mock's hub with no agents, and `local` in the state named. */
 async function emptyHub(page: Page, state: "up" | "down", keep = false) {
   await page.route("**/fixtures/agents.json", async (route) => {
@@ -163,6 +165,32 @@ async function emptyHub(page: Page, state: "up" | "down", keep = false) {
         machines: json.machines.map((machine: { m: string }) =>
           machine.m === "local" ? { ...machine, state } : machine,
         ),
+        history: keep
+          ? json.history
+          : [
+              {
+                m: "local",
+                key: "codex/old",
+                kind: "codex",
+                term: "t1",
+                title: "Fix the sendq retry",
+                cwd: "~/s",
+                firstSeenAt: hubNow - 4 * 86_400_000,
+                lastSeenAt: hubNow - 3 * 86_400_000,
+                live: false,
+              },
+              {
+                m: "local",
+                key: "claude/older",
+                kind: "claude",
+                term: "t2",
+                label: "Docs site",
+                cwd: "~/src/a-folder-with-a-very-long-name/and-another-below-it/site",
+                firstSeenAt: hubNow - 9 * 86_400_000,
+                lastSeenAt: hubNow - 8 * 86_400_000,
+                live: false,
+              },
+            ],
       },
     });
   });
@@ -239,6 +267,46 @@ test("a machine that isn't there but has agents listed says so", async ({
     page.locator('[data-testid="machine-heading"][data-machine="local"]'),
   ).toContainText("not connected");
 });
+
+for (const [what, viewport] of [
+  ["a desk", desk],
+  ["a phone", phone],
+] as const)
+  test(`History starts at the top, in the list's rows, on ${what}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await emptyHub(page, "down");
+    await page.goto("/history?mock=1&scenario=box-host");
+    const rows = page.locator(".history-row");
+    await expect(rows).toHaveCount(2);
+    // The machine is named where there's a box as well; nothing says an ended one is ended.
+    await expect(rows.first()).toContainText("Fix the sendq retry");
+    await expect(rows.first()).toContainText("~/s · 3d");
+    await expect(rows.first()).not.toContainText(/Ended|Live|codex/);
+    await expect(rows.first()).toHaveClass(/stale/);
+    await expect(
+      page.getByText("isn't connected, so these can't be opened now."),
+    ).toBeVisible();
+    const title = (await page
+      .getByRole("heading", { name: "History" })
+      .boundingBox())!;
+    expect(title.y).toBeLessThan(60);
+    const row = (await rows.first().boundingBox())!;
+    if (viewport === phone) expect(row.width).toBeGreaterThan(phone.width - 40);
+    else {
+      expect(row.width).toBeGreaterThan(600);
+      expect(row.width).toBeLessThanOrEqual(736);
+    }
+    // A long folder is cut before the age.
+    const age = rows.nth(1).locator(".history-line > span").last();
+    await expect(age).toBeInViewport({ ratio: 1 });
+    await expect(age).toHaveText("8d");
+    await rows.first().click();
+    await expect(
+      page.getByText("isn't connected, so this can't be opened now."),
+    ).toBeVisible();
+  });
 
 for (const [what, viewport, touch] of [
   ["a desk", desk, false],
