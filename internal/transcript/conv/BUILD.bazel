@@ -13,6 +13,7 @@ go_library(
         "pages.go",
         "prompts.go",
         "read.go",
+        "serve.go",
         "watch.go",
     ],
     importpath = "github.com/afq984/noclip/internal/transcript/conv",

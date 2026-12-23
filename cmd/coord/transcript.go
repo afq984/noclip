@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/agentsock"
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 	"strings"
 	"time"
@@ -50,11 +49,6 @@ func (s *server) transcriptResolver() conv.Resolver {
 	}
 }
 
-type openReply struct {
-	Stream   *conv.Stream  `json:"stream,omitempty"`
-	Liveness conv.Liveness `json:"liveness"`
-}
-
 func (s *server) transcriptCall(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	r := s.transcriptResolver()
 	switch method {
@@ -77,75 +71,15 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 			}
 			p.Pane = conv.Pane{ID: a.Pane, Agent: a.Agent}
 		}
-		loc := r.Open(ctx, p.OpenRequest)
-		out := openReply{Liveness: loc.Liveness}
-		if loc.Key != "" && loc.Liveness.State != "stale" {
-			header, e := r.Service(loc).Header()
-			if e != nil {
-				return nil, e
-			}
-			out.Stream = &header
+		out, e := r.OpenStream(ctx, p.OpenRequest)
+		if e != nil {
+			return nil, e
 		}
 		return out, nil
 	case "transcript.read":
-		var p struct {
-			Key    string             `json:"key"`
-			Mode   string             `json:"mode"`
-			Cursor *transcript.Cursor `json:"cursor"`
-			Before *transcript.Pos    `json:"before"`
-			Budget conv.Budget        `json:"budget"`
-		}
-		if e := json.Unmarshal(raw, &p); e != nil {
-			return nil, e
-		}
-		if _, e := transcript.ParseKey(p.Key); e != nil {
-			return nil, e
-		}
-		loc, _ := r.Lookup(ctx, p.Key)
-		svc := r.Service(loc)
-		if svc.Path == "" {
-			if p.Mode == "since" && p.Cursor != nil {
-				return svc.Empty(*p.Cursor), nil
-			}
-			if p.Mode == "tail" {
-				header, _ := svc.Header()
-				c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV}
-				return svc.Empty(c), nil
-			}
-			return nil, fmt.Errorf("transcript unavailable")
-		}
-		switch p.Mode {
-		case "tail":
-			return svc.Tail(p.Budget)
-		case "since":
-			if p.Cursor != nil {
-				return svc.Since(*p.Cursor, p.Budget)
-			}
-		case "before":
-			if p.Before != nil {
-				return svc.Before(*p.Before, p.Budget)
-			}
-		}
-		return nil, fmt.Errorf("read requires mode and matching position")
+		return r.Read(ctx, raw)
 	case "transcript.fetch":
-		var p struct {
-			Key           string `json:"key"`
-			Handle        string `json:"handle"`
-			Offset        int    `json:"offset"`
-			Limit         int    `json:"limit"`
-			EnvelopeBytes int    `json:"envelopeBytes"`
-		}
-		if e := json.Unmarshal(raw, &p); e != nil {
-			return nil, e
-		}
-		if _, e := transcript.ParseKey(p.Key); e != nil {
-			return nil, e
-		}
-		loc := r.ByKey(p.Key)
-		if loc.Path == "" {
-			return nil, fmt.Errorf("transcript unavailable")
-		}
-		return r.Service(loc).Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
+		return r.FetchRequest(raw)
 	}
 	return nil, fmt.Errorf("unknown transcript method")
 }
