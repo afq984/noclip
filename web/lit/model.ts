@@ -1426,7 +1426,6 @@ export class HubStore extends HubState {
     void this.chat.loadAllHistory();
     void this.loadPeerChat();
   }
-  /** The box's or host agent on screen has shown what it finished. */
   /** The waits for an agent's next record, its background work held meanwhile. */
   private lulls = new Map<string, ReturnType<typeof setTimeout>>();
   private forgetLulls() {
@@ -1446,12 +1445,18 @@ export class HubStore extends HubState {
       id,
       setTimeout(() => {
         this.lulls.delete(id);
-        this.agents = this.agents.map((b) => (identity(b) === id ? a : b));
+        // Only the held work goes: the agent may have changed meanwhile without a new record.
+        this.agents = this.agents.map((b) => {
+          if (identity(b) !== id) return b;
+          const { background: _, ...rest } = b;
+          return rest;
+        });
         this.seeResults();
       }, lull),
     );
     return { ...a, background: before.background };
   }
+  /** The box's or host agent on screen has shown what it finished. */
   private seeResults() {
     const a = this.agent;
     if (!a?.box || !this.online) return;
