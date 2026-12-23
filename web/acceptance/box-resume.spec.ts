@@ -8,6 +8,8 @@ const field = (page: Page) => page.getByTestId("composer-input");
 const send = (page: Page) => page.getByTestId("composer-send");
 const resume = (page: Page) => page.getByTestId("resume");
 const hint = (page: Page) => page.locator("#composer-hint");
+/** Why the hub refused a Resume, above the field. */
+const refusal = (page: Page) => page.locator("#composer-refusal");
 type Failure =
   | "session_held"
   | "scan_failed"
@@ -131,7 +133,7 @@ for (const [how, words] of [
     await open(page, "ended");
     await fail(page, how);
     await resume(page).click();
-    await expect(hint(page)).toHaveText(words);
+    await expect(refusal(page)).toHaveText(words);
     await expect(resume(page)).toHaveText("Resume");
     await resume(page).click();
     await expect(resume(page)).toHaveCount(0);
@@ -144,9 +146,10 @@ test("a scan that ran in part can be accepted", async ({ page }) => {
   await open(page, "ended");
   await fail(page, "scan_incomplete");
   await resume(page).click();
-  await expect(hint(page)).toHaveText(
+  await expect(refusal(page)).toHaveText(
     "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.",
   );
+  await expect(hint(page)).toHaveText("");
   await expect(resume(page)).toHaveText("Resume anyway");
   await resume(page).click();
   await expect(resume(page)).toHaveCount(0);
@@ -234,7 +237,7 @@ test("an agent that may be on another session is named as the cause", async ({
   await open(page, "ended");
   await overtaken(page, "session_move");
   await resume(page).click();
-  await expect(hint(page)).toHaveText(
+  await expect(refusal(page)).toHaveText(
     "Can’t resume: another agent may have moved to another session. Stop it first.",
   );
 });

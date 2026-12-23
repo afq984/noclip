@@ -44,6 +44,7 @@ const open = async (page: Page, offer: object | null = host) => {
 const button = (page: Page) => page.getByTestId("continue");
 const field = (page: Page) => page.getByTestId("composer-input");
 const line = (page: Page) => page.locator("#composer-hint");
+const refusal = (page: Page) => page.locator("#composer-refusal");
 const fail = (page: Page, failure: BoxFailure) =>
   page.evaluate((f) => window.__mockHub!.failNextBox(f), failure);
 const starts = (page: Page) =>
@@ -132,8 +133,13 @@ for (const [failure, words, label] of [
     await open(page);
     await fail(page, failure);
     await button(page).click();
-    await expect(line(page)).toHaveText(words);
+    await expect(refusal(page)).toHaveText(words);
     await expect(button(page)).toHaveText(label);
+    // In place of what was said before the tap, and the line keeps to what's short.
+    await expect(page.getByText("Goes on as a host agent")).toHaveCount(0);
+    await expect(line(page)).toHaveText(
+      label === "Continue anyway" ? "" : "Continue here to send",
+    );
     // And it can be asked again.
     await button(page).click();
     await expect(page).toHaveURL(/\/a\/box:host\//);

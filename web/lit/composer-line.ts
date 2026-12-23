@@ -32,6 +32,7 @@ export const takesStop = (a: Agent, held: string) =>
  *    has nothing to say, there is no line at all: it never meets 3 or 4.
  * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
  *    never while the agent is stopping). Beside it: what became of the last tap, or else `hint`.
+ *    A refusal of the hub's stands above the field instead (`above`).
  * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
  * 5. Live chat's line.
  * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
@@ -70,8 +71,17 @@ export function composerLine(
   const box = boxOf(model, a);
   if (a.driver?.resume && takesAgents(model, box)) {
     const resume = model.boxResumes.of(a);
-    const text = resume?.trouble?.text ?? hint;
-    return { show: "resume", text, resume } as const;
+    const trouble = resume?.trouble;
+    // A refusal is long: it stands above the field, and the line keeps to what's short. "Resume
+    // anyway" has nothing to say beside it.
+    if (trouble?.code)
+      return {
+        show: "resume",
+        text: trouble.code === "scan_incomplete" ? "" : hint,
+        above: trouble.text,
+        resume,
+      } as const;
+    return { show: "resume", text: trouble?.text ?? hint, resume } as const;
   }
   // The host starts itself; a box is the user's to start, in its sheet.
   const off = !!model.boxSupport?.off;

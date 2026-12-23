@@ -76,6 +76,10 @@ import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome } from "./driver-word.ts";
 
+/** Why the hub wouldn't go on with a conversation, above the field at full width. */
+const refusalNote = (text: string) =>
+  html`<p class="continue-note" id="composer-refusal" role="alert">${text}</p>`;
+
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
@@ -647,6 +651,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${attachmentTray(m)}
+        ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <form
           class="composer"
           id="composer"
@@ -1000,13 +1005,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       machine = m.machine!,
       key = m.key!,
-      tap = m.continues.of(machine, key);
+      tap = m.continues.of(machine, key),
+      // A refusal of the hub's is long: it takes the place of what's said before the tap.
+      refusal = tap?.trouble?.code ? tap.trouble : undefined;
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
-        <p class="continue-note">
-          Goes on as a host agent: it can do anything you can, without asking.
-          Commands from the terminal don’t come along.
-        </p>
+        ${
+          refusal
+            ? refusalNote(refusal.text)
+            : html`<p class="continue-note">
+                Goes on as a host agent: it can do anything you can, without
+                asking. Commands from the terminal don’t come along.
+              </p>`
+        }
         <form class="composer" @submit=${(e: Event) => e.preventDefault()}>
           <textarea
             class="field"
@@ -1025,7 +1036,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           ></textarea>
           <div class="composer-hint composer-hint--whole composer-resume">
             <p id="composer-hint" role="status">
-              ${tap?.trouble?.text ?? "Continue here to send"}
+              ${refusal?.code === "scan_incomplete" ? "" : refusal ? "Continue here to send" : (tap?.trouble?.text ?? "Continue here to send")}
             </p>
             <button
               type="button"
