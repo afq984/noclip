@@ -243,11 +243,20 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if match.Valid {
 				decision = "applied"
 			}
-		case "turn", "session", "question", "answer", "result":
+		case "turn", "session", "question", "result":
 			decision = "applied"
-		case "withdrawn":
-			if e.Turn != "" && e.Question != "" {
-				decision = "applied"
+		case "answer", "withdrawn":
+			if e.Turn == "" || e.Question == "" {
+				break
+			}
+			decision = "applied"
+			// What becomes of the question says that of the user's answer, if one was saved.
+			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_question_claim
+				JOIN box_inputs i USING(box,source,request_key)
+				WHERE r.box=? AND r.job=? AND r.turn=? AND r.question=? AND r.claimed=1 AND i.instance=? AND i.process=?`,
+				k.Box, k.Job, e.Turn, e.Question, k.Instance, k.Process).Scan(&match, &key)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
 			}
 		}
 		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && batch.refused[e.End]) {
@@ -263,9 +272,14 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
-		if decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(endedEarly)) {
-			if err := tellHits(ctx, c, k, e.Turn); err != nil {
+		if decision == "applied" && e.Kind == "result" {
+			if err := tellAll(ctx, c, k, e.Turn, unconfirmed); err != nil {
 				return err
+			}
+			if bytes.Contains(e.Payload, []byte(endedEarly)) {
+				if err := tellAll(ctx, c, k, e.Turn, hitters); err != nil {
+					return err
+				}
 			}
 		}
 		if decision == "applied" && e.Kind == "result" && batch != nil && batch.started {

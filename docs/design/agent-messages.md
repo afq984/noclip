@@ -122,7 +122,8 @@ repeat with the same key gets the saved answer.
 
 **The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that
 one agent of the user's sets off, directly or through others. A message from the user to either agent, or for starts to
-that first one or the one that asks, starts the count anew. What isn't saved isn't counted. The count is in memory, so a new hub starts anew.
+that first one or the one that asks, starts the count anew, and so does an answer to a question of that agent's. What
+isn't saved isn't counted. The count is in memory, so a new hub starts anew.
 
 **The notice.** An agent hears from noclip what became of one it started, as a message that wakes it
 (`internal/hub/boxes/notices.go`):
@@ -146,7 +147,8 @@ that first one or the one that asks, starts the count anew. What isn't saved isn
 - **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the starter. So a
   hub that ends in between neither loses it nor sends it twice. If the starter doesn't run, there is none.
 - **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the
-  background ended, the notice comes. That an agent stopped is always told.
+  background ended, the notice comes. That an agent stopped is always told. An answer to the agent's question changes
+  nothing here: the starter isn't told of it, and hears of the turn's end as it would without.
 - **While the agent's own agents work, its turn's end isn't told.** Claude Code goes on by itself when they end. The notice
   comes at the first turn's end with none left, with that turn's message, also if only the user wrote in that one. Nothing is
   stored for this: the hub finds in the run's records that an earlier turn is still to be told of. An interrupted or
@@ -154,8 +156,8 @@ that first one or the one that asks, starts the count anew. What isn't saved isn
   the next turn, or the run's end is told.
 - **At most 30 an hour about one agent for turns that nobody asked for,** in which neither the user nor an agent wrote.
   An agent goes on by itself, for one, when a command in the background ends, and a notice can begin a turn too. Past the
-  bound the ends of such turns are left out, and the next notice says how many. A message from the user to either agent
-  starts the count anew, as does a new hub. That an agent stopped or didn't start is always told. A turn that an agent
+  bound the ends of such turns are left out, and the next notice says how many. A message or an answer from the user to
+  either agent starts the count anew, as does a new hub. That an agent stopped or didn't start is always told. A turn that an agent
   asked for is bounded by its `send`.
 - **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the messages between
   two agents.

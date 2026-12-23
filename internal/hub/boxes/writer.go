@@ -32,7 +32,7 @@ func (r *router) inputSlot(slots map[int]*inputSlot, ticket *input) (*inputSlot,
 		slots[ticket.Process] = s
 	}
 	at := len(s.tickets)
-	if ticket.Kind == "interrupt" {
+	if ticket.Kind == "interrupt" || ticket.Kind == "answer" {
 		for i, w := range s.tickets {
 			if w != s.active && w.State == "held" {
 				at = i

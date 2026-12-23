@@ -324,10 +324,10 @@ func TestOutputWithdrawal(t *testing.T) {
 	}
 	p.feed(t, startedFrame+askFrame(firstLine, "one")+askFrame(secondLine, "two"))
 	q := request{Source: "device", Key: "int", Kind: "interrupt", Turn: secondLine}
-	w, _, err := p.saveLine(ctx, k, q, nil, func() (inputLine, error) { return encoded(firstLine) })
+	w, _, err := p.saveLine(ctx, k, q, nil, func() (inputLine, error) { return encoded(requestID(9)) })
 	check(t, err)
 	check(t, p.settleInput(ctx, w, client.Written))
-	p.feed(t, controlFrame(firstLine, "success"))
+	p.feed(t, controlFrame(requestID(9), "success"))
 	open(firstLine, true)
 	open(secondLine, true)
 	in, d := p.decode(t, cancel(firstLine), "")

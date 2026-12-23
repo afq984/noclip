@@ -10,6 +10,7 @@ go_library(
     name = "claude",
     srcs = [
         "activity.go",
+        "asked.go",
         "background.go",
         "command.go",
         "cut.go",
@@ -29,6 +30,7 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/boxes/claude",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/agentwire",
         "//internal/box/client",
         "//internal/box/harness",
         "//internal/transcript",
@@ -41,6 +43,7 @@ go_test(
     name = "claude_test",
     srcs = [
         "activity_test.go",
+        "asked_test.go",
         "background_test.go",
         "cli_test.go",
         "command_test.go",
@@ -69,6 +72,7 @@ go_test(
     embed = [":claude"],
     env = {"NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)"},
     deps = [
+        "//internal/agentwire",
         "//internal/box/client",
         "//internal/transcript",
         "//internal/transcript/conv",

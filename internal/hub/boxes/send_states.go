@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -27,6 +28,8 @@ type SendState struct {
 	// conversation.
 	PromptUID string   `json:"promptUid,omitempty"`
 	Receipt   []string `json:"receipt,omitempty"`
+	// By names the device whose answer was first, only in the reply to a later one.
+	By string `json:"by,omitempty"`
 	// Hit are the PromptUIDs of the messages whose turn an Interrupt ended in
 	// place of the one it names, the last MaxHit of them.
 	Hit []string `json:"hit,omitempty"`
@@ -42,15 +45,18 @@ func (s SendState) Started() bool { return slices.Contains(s.Receipt, "started")
 // Send is a box.send as the app posts it. Device is the authenticated one, and
 // Blocks is what it has beside or in place of its text.
 type Send struct {
-	Device, RID, Box, Agent, Kind, Run, Turn, Text string
-	Blocks                                         json.RawMessage
-	HeldMS                                         int64
+	Device, RID, Box, Agent, Kind, Run, Turn, Question, Text string
+
+	Answers []agentwire.Answer
+	Blocks  json.RawMessage
+	HeldMS  int64
 }
 
 // Send saves a message, or finds the one saved under its rid, and says what it
 // reads then. text and perAgent are welcome.limits. SendCode explains an error.
 func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendState, error) {
-	s := boxSend{Device: q.Device, RID: q.RID, Box: q.Box, Agent: q.Agent, Kind: q.Kind, Run: q.Run, Turn: q.Turn, Text: q.Text, HeldMS: q.HeldMS}
+	s := boxSend{Device: q.Device, RID: q.RID, Box: q.Box, Agent: q.Agent, Kind: q.Kind, Run: q.Run, Turn: q.Turn,
+		Question: q.Question, Text: q.Text, Answers: q.Answers, HeldMS: q.HeldMS}
 	if q.Blocks != nil {
 		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
 	}
@@ -63,6 +69,9 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 	out, ok, err := ReadSend(ctx, db, q.Device, q.RID)
 	if err == nil && !ok {
 		err = errStale
+	}
+	if err == nil && out.Reason == "question_answered" {
+		out.By, err = answeredBy(ctx, db, s)
 	}
 	return out, err
 }
@@ -98,13 +107,19 @@ const receiptBit = `CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEX
 		THEN coalesce(CAST(e.payload AS TEXT)->>'state',CAST(e.payload AS TEXT)->>'list','') ELSE '' END
 	WHEN 'receipt queued' THEN 1 WHEN 'receipt started' THEN 2 WHEN 'receipt refused' THEN 4
 	WHEN 'receipt cancelled' THEN 8 WHEN 'listed cancelled' THEN 8 WHEN 'receipt discarded' THEN 16
-	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4 ELSE 0 END END`
+	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4
+		WHEN 'answer' THEN 1 WHEN 'withdrawn' THEN 4 ELSE 0 END END`
 
 const receiptEvents = `FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
-	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error')`
+	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error','answer','withdrawn')`
 
 // runGoing says that the run of a request r may still say something about it.
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`
+
+// turnGoing says that of an answer r, whose input is i: the harness says nothing of
+// a question after its turn's result.
+const turnGoing = `NOT EXISTS (SELECT 1 FROM box_events t INDEXED BY box_event_turn WHERE t.box=i.box AND t.instance=i.instance
+	AND t.process=i.process AND t.kind='result' AND t.turn=r.turn AND t.decision='applied')`
 
 // A run's history grows without end, so what these read of it is bounded: CROSS
 // JOIN and INDEXED BY hold SQLite to the answers of one request, or the few
@@ -140,7 +155,7 @@ const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) 
 	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
 
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `,
+	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `,
 	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
@@ -200,6 +215,12 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		}
 		if late {
 			s.Outcome, s.Reason = "failed", "turn_changed"
+		}
+		if s.Kind == "answer" { // its state says all that the harness said
+			s.Kind, s.Receipt = "ask", nil
+			if s.Outcome == "failed" {
+				s.Reason = "question_gone"
+			}
 		}
 		lines := strings.Fields(hit)
 		for _, line := range lines[max(0, len(lines)-MaxHit):] {

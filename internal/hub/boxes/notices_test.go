@@ -28,7 +28,8 @@ import (
 // players are talkers whose agents answer a message that names a play, as @name,
 // with that play's lines, and any other with a turn that says ok. In a play UUID
 // is the message's ID and SID the session's. A line "wait x" waits for the file x,
-// "play x" goes on with that play, and "exit" ends the program.
+// "play x" goes on with that play, "hear answer" waits for one and prints it, and
+// "exit" ends the program.
 type players struct {
 	*talkers
 	boss StartedAgent
@@ -62,7 +63,9 @@ func newPlayers(t *testing.T) *players {
 	s = strings.Replace(s, "while read -r line; do :; done", `
 	play() { while read -r out; do case $out in
 		"wait "*) wait "${out#wait }";; "play "*) play "${out#play }";; exit) exit 0;;
+		"hear answer") read -r out <&3; printf '%s\n' "$out";;
 		*) printf '%s\n' "$out" | sed "s/UUID/$v/g; s/SID/$sid/g";; esac; done <"$dir/$1"; }
+	exec 3<&0
 	while read -r line; do
 		case $line in *'"type":"user"'*) ;; *) continue;; esac
 		printf '%s\n' "$line" >>"$dir/heard-$sid"

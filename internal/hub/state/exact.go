@@ -61,25 +61,30 @@ func (r *Registry) AskDetail(dialog string) (AskDetail, bool) {
 			(ep.released() && ep.state != "disconnected") || ep.state == "answered" || ep.state == "answered_elsewhere" {
 			continue
 		}
-		d := AskDetail{Dialog: ep.id, InputSHA: ep.open.InputSHA, Input: ep.open.Input, Questions: displayQuestions(ep.open.Questions)}
-		b, _ := json.Marshal(d)
-		if len(b) > (64<<10)-256 {
-			d.Truncated = &askTruncation{Bytes: len(b), Lines: contentLines(ep.open.Input)}
-			for limit := 48 << 10; limit > 0; limit /= 2 {
-				d.Input, d.Questions = clipExact(ep.open, limit, true)
-				d.Truncated.ShownBytes = detailSize(d)
-				if b, _ = json.Marshal(d); len(b) <= (64<<10)-256 {
-					break
-				}
-			}
-			if len(b) > (64<<10)-256 {
-				d.Input, d.Questions = json.RawMessage(`{}`), nil
-				d.Truncated.ShownBytes = detailSize(d)
-			}
-		}
-		return d, true
+		return DetailOf(ep.id, ep.open), true
 	}
 	return AskDetail{}, false
+}
+
+// DetailOf is the whole of an Ask or a box agent's question, cut to fit 64 KiB.
+func DetailOf(id string, open agentwire.AskOpen) AskDetail {
+	d := AskDetail{Dialog: id, InputSHA: open.InputSHA, Input: open.Input, Questions: displayQuestions(open.Questions)}
+	b, _ := json.Marshal(d)
+	if len(b) > (64<<10)-256 {
+		d.Truncated = &askTruncation{Bytes: len(b), Lines: contentLines(open.Input)}
+		for limit := 48 << 10; limit > 0; limit /= 2 {
+			d.Input, d.Questions = clipExact(open, limit, true)
+			d.Truncated.ShownBytes = detailSize(d)
+			if b, _ = json.Marshal(d); len(b) <= (64<<10)-256 {
+				break
+			}
+		}
+		if len(b) > (64<<10)-256 {
+			d.Input, d.Questions = json.RawMessage(`{}`), nil
+			d.Truncated.ShownBytes = detailSize(d)
+		}
+	}
+	return d
 }
 
 func detailSize(d AskDetail) int {

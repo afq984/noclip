@@ -17,7 +17,7 @@ import (
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
-// to read the end of a turn.
+// to read the end of a turn. An answer waits as long for another write.
 const interruptWait = 2 * time.Second
 
 // interruptRead is how long it waits, of that, for the hub to read all but the end
@@ -28,36 +28,38 @@ const interruptRead = 300 * time.Millisecond
 // one that Claude Code took. The turn is ending, so it could only end the next.
 const interruptAgain = 10 * time.Second
 
-// interrupt saves an Interrupt together with its write, and answers once that is
-// saved. The write then goes on by itself. An Interrupt is never held and never
+// atOnce saves an Interrupt, or the answer a, together with its write, and returns
+// once that is saved. The write then goes on by itself. Neither is ever held or
 // written again: what stands in its way for too long refuses it. r is nil while the
 // box takes no work.
-func (r *router) interrupt(ctx context.Context, db records, s boxSend) (sendRecord, error) {
-	w, out, err := db.admitInterrupt(ctx, s, r != nil, false)
+func (r *router) atOnce(ctx context.Context, db records, s boxSend, a *reply) (sendRecord, error) {
+	w, out, err := db.admitAtOnce(ctx, s, a, r != nil, false)
 	if err != nil || out.Version != 0 {
 		return out, err
 	}
-	type answer struct {
+	type result struct {
 		sendRecord
 		error
 	}
-	answers := make(chan answer, 1)
+	results := make(chan result, 1)
 	go func() {
 		ctx, cancel := context.WithCancel(r.ctx)
 		defer cancel()
 		late := time.AfterFunc(interruptWait, cancel)
 		answered := false
 		_, err := r.issueInput(ctx, input{child: w.child, request: w.request}, nil, func(ctx context.Context, db records) (input, bool, error) {
-			done, err := r.readUp(ctx, w.child)
-			if err != nil {
-				return input{}, false, err
+			if a == nil { // an answer that comes after its turn's end does nothing
+				done, err := r.readUp(ctx, w.child)
+				if err != nil {
+					return input{}, false, err
+				}
+				defer done()
 			}
-			defer done()
 			if !late.Stop() { // from here on nothing may cut it off
 				return input{}, false, context.Canceled
 			}
-			w, out, err := db.admitInterrupt(ctx, s, true, true)
-			answers <- answer{out, err}
+			w, out, err := db.admitAtOnce(ctx, s, a, true, true)
+			results <- result{out, err}
 			answered = true
 			return w, w.InputID != 0, err
 		})
@@ -65,16 +67,16 @@ func (r *router) interrupt(ctx context.Context, db records, s boxSend) (sendReco
 		case answered:
 			return
 		case err == nil: // another post of the same one got there first
-			_, out, err := db.admitInterrupt(ctx, s, true, false)
-			answers <- answer{out, err}
+			_, out, err := db.admitAtOnce(ctx, s, a, true, false)
+			results <- result{out, err}
 		case errors.Is(err, context.Canceled) && r.ctx.Err() == nil:
-			answers <- answer{error: sendError("busy")}
+			results <- result{error: sendError("busy")}
 		default:
-			answers <- answer{error: sendError("box_unavailable")}
+			results <- result{error: sendError("box_unavailable")}
 		}
 	}()
-	a := <-answers
-	return a.sendRecord, a.error
+	got := <-results
+	return got.sendRecord, got.error
 }
 
 // readUp waits while the end of a turn is unread, and until then for the rest of
@@ -166,12 +168,18 @@ func (r records) dropInterrupt(ctx context.Context, w input) error {
 const hitters = `SELECT r.hub_id,r.request_key FROM box_events c INDEXED BY box_event_turn
 	CROSS JOIN box_requests r ON r.box=c.box AND r.hub_id=c.matched_hub_id
 	WHERE c.box=?1 AND c.instance=?2 AND c.process=?3 AND c.kind='control_ok' AND c.decision='applied'
-	AND r.kind='interrupt' AND r.turn<>?4 AND ` + hitTurn + `=?4`
+	AND r.job=?5 AND r.kind='interrupt' AND r.turn<>?4 AND ` + hitTurn + `=?4`
 
-// tellHits gives the Interrupts that ended this turn in place of the one they
-// name a new version, as only its result says that it was interrupted.
-func tellHits(ctx context.Context, c *sql.Conn, k child, turn string) error {
-	rows, err := c.QueryContext(ctx, hitters, k.Box, k.Instance, k.Process, turn)
+// unconfirmed are the answers in a turn of which the harness said nothing.
+const unconfirmed = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_question_claim JOIN box_inputs i USING(box,source,request_key)
+	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.claimed=1
+	AND NOT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id)`
+
+// tellAll gives some messages a new version for what a turn's result says of them:
+// the Interrupts that ended this turn in place of the one they name, as only its
+// result says that it was interrupted, or the unconfirmed answers.
+func tellAll(ctx context.Context, c *sql.Conn, k child, turn, which string) error {
+	rows, err := c.QueryContext(ctx, which, k.Box, k.Instance, k.Process, turn, k.Job)
 	if err != nil {
 		return err
 	}
@@ -215,10 +223,10 @@ func (w *input) leavePlan(mode string) error {
 // escaped, so it's never taken for this.
 var turnEnd = []byte(`"type":"result"`)
 
-// admitInterrupt saves an Interrupt as refused for good, or with its write if the
-// caller holds the agent's write slot. Without the slot, a record without a
-// version says that it may go, and nothing is saved.
-func (r records) admitInterrupt(ctx context.Context, s boxSend, open, slot bool) (w input, out sendRecord, err error) {
+// admitAtOnce saves an Interrupt, or the answer a, as refused for good, or with its
+// write if the caller holds the agent's write slot. Without the slot, a record
+// without a version says that it may go, and nothing is saved.
+func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slot bool) (w input, out sendRecord, err error) {
 	if !s.valid() {
 		return w, out, sendError("bad_request")
 	}
@@ -230,6 +238,7 @@ func (r records) admitInterrupt(ctx context.Context, s boxSend, open, slot bool)
 		var found bool
 		var err error
 		if out, found, err = savedSend(ctx, c, s); err != nil || found {
+			out.Again = found
 			return err
 		}
 		k, reason, err := target(ctx, c, s, open)
@@ -240,7 +249,17 @@ func (r records) admitInterrupt(ctx context.Context, s boxSend, open, slot bool)
 		if s.HeldMS > sendMaxHeld {
 			reason = "held_too_long"
 		}
-		if reason == "" {
+		if reason == "" && a != nil {
+			w.Turn, w.Question, w.inputLine, w.LineBytes = a.turn, a.question, a.line, len(a.line.Body)
+			if reason, err = a.check(ctx, c, k); err != nil || reason == "" && !slot {
+				return err
+			}
+			if reason == "" {
+				if err := allocate(ctx, c, &w, &send, false, nil, nil); err != nil {
+					return err
+				}
+			}
+		} else if reason == "" {
 			var ready, ending bool
 			var opened int64
 			var saved []byte

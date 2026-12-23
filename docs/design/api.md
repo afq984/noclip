@@ -1189,16 +1189,17 @@ device and `rid`, apart from the terminal queue. A box message's state is
 first state on. The app hides its own copy once the conversation shows an event with that `uid`.
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
-  copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none` and
-  an Interrupt have none. A message that the harness joined with others has its own event too. But the hub can't always
-  tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the app also drops
-  its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind the conversation's
-  own updates, which usually show the message by then.
+  copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none`,
+  an Interrupt and an answer have none. A message that the harness joined with others has its own event too. But the hub
+  can't always tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the
+  app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind
+  the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
-- **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt.
-  `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later run.
+- **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
+  `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
+  run.
 - **A retry is the same message:** `rid`, `box`, `agent`, `kind`, `aim` and `payload`. `heldMs` is the time since the
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
@@ -1214,6 +1215,24 @@ first state on. The app hides its own copy once the conversation shows an event 
   only end the next. If a plan waits for approval, the agent also leaves plan mode, for the mode it began in
   ([adapter](adapter-claude.md), "Interrupt, Drain and Stop now"): else "go ahead" would only bring the next plan. If the
   harness refuses that, the agent's `mode` stays.
+- **An answer:** `kind: "ask"`, with a question's `id` as `aim.question`. `payload` is `{answers}`, one `{q, picks, text?}`
+  for each part of the question, as for a terminal's: `q` is the part's place, `picks` are the options' places, more than
+  one only where `multiple` says so, and `text` is the user's own words. Or it is `{text}`, one reply to the whole
+  question. The hub takes the labels from its own record, so a card that was cut to fit can be answered. Own words are at
+  most `welcome.limits.textBytes` in all, with the control characters a prompt may have. Answers that don't fit the
+  question are `bad_request`.
+  - Like an Interrupt it goes at once, isn't held, isn't counted in the limits below and is never written again. The app
+    posts it again, under the same `rid`, only after a reply with `retry`. After a lost reply it asks `send.query`, and
+    on `none` it leaves the next try to the user.
+  - The first answer that is saved has the question, whichever device it's from. A later one is refused, and `by` in the
+    reply names the device that was first. If the box says that nothing of the first was written, the question takes
+    another one, also from a device that read `question_answered`. After an answer that reads unknown the agent takes no
+    more input, so another one reads refused · agent_gone.
+  - Only what the hub's own record calls a question of the agent's (`kind: "ask"`) gets an answer. A plan's approval is
+    the same line to Claude Code, so an answer aimed at one is refused `not_supported`, and one that names anything else
+    `question_gone`, whatever ID is sent.
+  - An answer is the user writing to the agent: the turn counts as the user's for notifications. An agent that another
+    one started asks the user the same way, and the one that started it isn't told of the answer.
 - **What the hub can't rule out:** Claude Code ends whatever turn is open when the Interrupt arrives, so when the named
   turn ends within the milliseconds the line takes, and a message already waits in Claude Code, that message's turn is
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
@@ -1241,6 +1260,8 @@ survives a hub restart under its `rid`.
 | Another run has replaced the one aimed at | refused · run_changed |
 | The agent is suspended | refused · agent_suspended |
 | The Interrupt's turn isn't the open one | refused · turn_changed |
+| The question was withdrawn, its turn is over, or there's no such one | refused · question_gone |
+| Another answer was first | refused · question_answered |
 | Too large, or content the harness can't take | refused · too_large, not_supported |
 
 | Not saved | `code` |
@@ -1249,7 +1270,7 @@ survives a hub restart under its `rid`.
 | No answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
-| For 2 seconds another write held the slot an Interrupt needs, or the hub hadn't read the end of a turn | `busy` |
+| For 2 seconds another write held the slot an Interrupt or an answer needs, or the hub hadn't read the end of a turn | `busy` |
 
 These carry `retry: true`. A box that isn't in the hub's list is `not_found`, without it. `internal`, also without it,
 means that the hub can't tell whether the message was saved. The app keeps it as unanswered, offers no Cancel, and asks
@@ -1259,7 +1280,7 @@ again with the same `rid`.
 posts again after a new connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), never within 5
 seconds of the last try. A `send.query` answer of `none` waits the same way (today the app resends at once,
 `web/lit/model.ts:648`). An agent's waiting messages go oldest first, the next one once the one before has a state. An
-Interrupt is never posted again.
+Interrupt is never posted again, and an answer only after such a reply.
 
 **Keeping the text.** A message the user wrote never disappears without a word. `delivered` only says the harness took
 it: a prompt waiting behind a turn starts after that turn ends, if at all. The app keeps the text until `receipt` has
@@ -1285,15 +1306,18 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
 | The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
-| The box says nothing of an Interrupt was written | `done`, refused · not_written |
+| The box says nothing of an Interrupt or an answer was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
 | Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
 | The harness refused it after the write | `done`, failed |
 | The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
+| The harness took the answer | `done`, delivered |
+| The harness withdrew the question before it read the answer | `done`, failed · question_gone |
+| The question's turn ended, and the harness said nothing of the answer | `done`, unconfirmed |
 
-`receipt` lists what the harness said, apart from the outcome: `acknowledged`, `started`, `still_queued`, `refused`,
+`receipt` lists what the harness said, apart from the outcome (an answer has none): `acknowledged`, `started`, `still_queued`, `refused`,
 `cancelled`, `discarded`, and `conflict` when two can't both be true. It can arrive while `sending`, and later evidence
 can refine a `done` send under a higher `version`. `delivered` never ends a turn: an Interrupt's answer says only what
 the harness said to the request, and the turn ends with its own result, in the Agent. noclip resends none of these.
@@ -1350,11 +1374,16 @@ stay shown, since one that ends can start the agent again. When a task ends, Cla
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
 **Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. Their
-words are the harness's, with control characters and direction marks made visible. A withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has
-the fields a terminal answer is aimed with. **Read-only in the first trial** (the team's proposal, not the owner's
-decision, which is that "the user answers an agent's questions from the agent's view"): answering would be
-`box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
-interrupt, then write your answer (`answerNote`, council session 033).
+words are the harness's, with control characters and direction marks made visible. The harness's word that it took an
+answer or withdrew the question removes one; the turn's result, or the end of the run, removes them all. They never
+appear as `ask`, which has the fields a terminal answer is aimed with. `kind` says what one takes: an `ask` is answered
+with `box.send{kind: "ask"}`, above. A `plan` can't be approved from the app yet, nor can one without a `kind`, something
+else that waits for the user, be answered: the user interrupts, and then writes to the agent.
+
+`clipped` says that something of a question was left out to fit, if only an option's description or its `preview`, which
+the list never has. `ask.fetch{box, agent, dialog}`, with the question's `id` as `dialog`, gets the whole while it's
+open, a plan's text too: an `ask.detail` as for a terminal's, with an empty `input` and `inputSha`, at most 64 KiB, cut
+as those are and then marked `truncated`. It's `not_found` once the question is gone.
 
 **Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
 the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
@@ -1477,8 +1506,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
   `ok`, after a replacement too. It works while the box is recovering.
 - **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
-- **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
-  once.
+- **Approving a plan, and approvals from a box:** `box.send{kind:"ask"}` aimed at the plan's `id`; the hub claims it once.
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
 
 ## 3. Pairing and auth

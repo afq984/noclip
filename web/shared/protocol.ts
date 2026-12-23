@@ -304,17 +304,22 @@ export type BoxMachine = `box:${string}`;
  * as decimal offsets. `to` is null when the end is unknown.
  */
 export type LostSpan = { from: string; to: string | null; damaged: boolean };
-/**
- * A question a box agent's harness has open. In the first trial it is read-only:
- * the team's proposal, not the owner's decision. Answering would be a `box.send`
- * of kind "ask" aimed at `id`.
- */
+/** A question a box agent's harness has open. A `box.send` of kind "ask" aimed at `id` answers it. */
 export interface BoxQuestion {
   /** Minted by the hub. */
   id: string;
+  /**
+   * `ask` can be answered. A `plan` can't yet, nor what has no `kind`: something else that
+   * waits for the user, or any question of a hub that takes no answers.
+   */
+  kind?: "ask" | "plan";
   since: number;
-  /** The harness's words, cut to fit. Display only. */
+  /**
+   * The harness's words, cut to fit. Display only. An answer names an option by its place, which
+   * stays. A plan is one part; its `question` is empty if the harness didn't send the text.
+   */
   parts: Question[];
+  /** Something was cut, if only a description. `ask.fetch` has the whole. */
   clipped?: true;
   /** How many more questions it asks than `parts` has: those left out to fit. */
   moreParts?: number;
@@ -605,7 +610,9 @@ export type Reason =
   | "box_unavailable"
   /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
   | "run_changed" | "not_written"
-  | "turn_changed";
+  | "turn_changed"
+  /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
+  | "question_gone" | "question_answered";
 export type Verification = "pending" | "not_found" | "exhausted" | "failed";
 export interface SendDetail {
   verification?: Verification;
@@ -635,9 +642,11 @@ export type BoxSendState = {
   t: "box.send.state";
   re?: string;
   rid: string;
-  kind?: "text" | "interrupt";
+  kind?: "text" | "interrupt" | "ask";
   version: number;
   at: number;
+  /** With `question_answered`, the name of the device that was first. Only in the reply to the post. */
+  by?: string;
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
@@ -757,6 +766,8 @@ export type PairError = {
 };
 export type ClientMessage =
   | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
+  /** The whole of a box agent's question: `dialog` is its `id`. The `ask.detail` has an empty `input` and `inputSha`. */
+  | { t: "ask.fetch"; id: string; box: string; agent: string; dialog: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -896,6 +907,12 @@ export type BoxSend = {
   /** `run` is the agent's driver.run as the app saw it at the tap. */
   | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[] } }
   | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
+  /** An answer to each part of the question, or one text in place of them all. */
+  | {
+      kind: "ask";
+      aim: { run: string; question: string };
+      payload: { answers: AskAnswer[]; text?: never } | { text: string; answers?: never };
+    }
 );
 export type HubMessage =
   | AskDetail

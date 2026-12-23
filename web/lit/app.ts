@@ -32,7 +32,6 @@ import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
 import { composerLine, takesStop, turnToStop } from "./composer-line.ts";
-import { boxQuestions } from "./box-question.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -487,33 +486,50 @@ export class HubApp extends SignalWatcher(LitElement) {
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
+    // What Send does while a box agent's question is open.
+    const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const hint = held
       ? held
       : !m.key
         ? a.transcript === false
           ? ""
           : "Can't send yet: waiting for the agent's session"
-        : m.sendLabel === "Hold"
-          ? "offline; sends when you reconnect"
-          : m.sendLabel === "Type"
-            ? "types straight into the terminal"
-            : m.sendLabel === "Queue"
-              ? a.box
-                ? // A box agent takes a message at the earliest point its harness
-                  // allows without interrupting; noclip holds it until then.
-                  a.ask
-                  ? "goes in once the question is answered"
-                  : a.driver?.state === "starting" ||
-                      a.driver?.state === "initializing"
-                    ? "goes in when the agent is ready"
-                    : "goes in at a safe point, without interrupting"
-                : a.ask
-                  ? "sends after you answer the prompt"
-                  : "sends when the turn ends"
-              : "";
+        : mode === "answer"
+          ? !m.draft
+            ? ""
+            : m.online
+              ? "Answers the question, instead of the options"
+              : "Offline. You can send this when you reconnect."
+          : m.sendLabel === "Hold"
+            ? "offline; sends when you reconnect"
+            : mode
+              ? !m.draft
+                ? ""
+                : mode === "wait"
+                  ? "Waits until you press Stop"
+                  : "Goes in once the question is answered"
+              : m.sendLabel === "Type"
+                ? "types straight into the terminal"
+                : m.sendLabel === "Queue"
+                  ? a.box
+                    ? // A box agent takes a message at the earliest point its harness
+                      // allows without interrupting; noclip holds it until then.
+                      a.ask
+                      ? "goes in once the question is answered"
+                      : a.driver?.state === "starting" ||
+                          a.driver?.state === "initializing"
+                        ? "goes in when the agent is ready"
+                        : "goes in at a safe point, without interrupting"
+                    : a.ask
+                      ? "sends after you answer the prompt"
+                      : "sends when the turn ends"
+                  : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
-    const stop = turn ? m.boxStops.of(a) : undefined;
+    // Stop stays in reach under what waits for it.
+    const waitStop =
+      mode === "wait" && m.draft && takesStop(a, held) ? a.turn : undefined;
+    const stop = turn || waitStop ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;
     // Which of these the line under the field shows: composerLine.
@@ -522,16 +538,23 @@ export class HubApp extends SignalWatcher(LitElement) {
       held,
       turn,
       stop: stopNote,
+      waitStop,
       ...(chat && { chat }),
     });
-    const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
+    // An answer isn't held: it goes now or not at all.
+    const sendLabel = m.chat.route
+      ? m.online
+        ? "Send"
+        : "Hold"
+      : mode === "answer"
+        ? "Send"
+        : m.sendLabel;
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
         m.chat.chips.some((x) => x.state !== "ready")
-      : !!held || !m.key || !m.draft.trim();
+      : !!held || !m.key || !m.draft.trim() || (mode === "answer" && !m.online);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
-        ${boxQuestions(a, takesStop(a, held))}
         <hub-ask
           ?hidden=${this.dock === "keys"}
           @open-keys=${() => {
@@ -725,29 +748,45 @@ export class HubApp extends SignalWatcher(LitElement) {
                           </button>`
                   }
                 </div>`
-              : line?.show === "refused"
-                ? html`<p
-                    class="composer-hint composer-hint--danger"
-                    id="composer-hint"
-                    role="alert"
+              : line?.show === "wait"
+                ? html`<div
+                    class="composer-hint composer-hint--whole composer-resume"
                   >
-                    ${line.text}
-                  </p>`
-                : line?.show === "chat"
-                  ? html`<p
-                      class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
-                      id="composer-hint"
+                    <p id="composer-hint" role="status">${line.text}</p>
+                    <button
+                      type="button"
+                      class="btn btn-quiet"
+                      data-testid="wait-stop"
+                      data-once
+                      ?disabled=${!m.online}
+                      @click=${() => void m.boxStops.press(m, a)}
                     >
-                      <b>${line.chat.word}</b> · ${line.chat.text}
+                      Stop
+                    </button>
+                  </div>`
+                : line?.show === "refused"
+                  ? html`<p
+                      class="composer-hint composer-hint--danger"
+                      id="composer-hint"
+                      role="alert"
+                    >
+                      ${line.text}
                     </p>`
-                  : line
+                  : line?.show === "chat"
                     ? html`<p
-                        class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                        class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
                         id="composer-hint"
                       >
-                        ${line.text}
+                        <b>${line.chat.word}</b> · ${line.chat.text}
                       </p>`
-                    : nothing
+                    : line
+                      ? html`<p
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                          id="composer-hint"
+                        >
+                          ${line.text}
+                        </p>`
+                      : nothing
           }
           <button
             type=${turn ? "button" : "submit"}
@@ -932,7 +971,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;

@@ -655,7 +655,7 @@ test("a turn's handle is the hub's own, so an old Interrupt can't hit a later tu
     blocks: [{ type: "image", blob: "blb_1" }] } } as Without<BoxSend>), "not_supported");
 });
 
-test("questions are read-only, several at once, until withdrawn or the turn ends", async () => {
+test("questions stand several at once, until withdrawn or the turn ends", async () => {
   const { hub, snapshot, result, agent } = await setup("agent-question");
   const id = "a-scenario", open = () => agent(id).questions?.map((q) => q.parts[0]!.question);
   assert.deepEqual(open(), ["Which generator?", "Which theme?"]);

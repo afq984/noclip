@@ -1,0 +1,342 @@
+import { Signal } from "signal-polyfill";
+import { boxRid, isBoxTarget } from "../shared/box-address.ts";
+import { boxRetryMs, recoveryText } from "../shared/recovery.ts";
+import type {
+  Agent,
+  Ask,
+  AskAnswer,
+  BoxQuestion,
+  BoxSendState,
+  HubMessage,
+} from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
+
+export type AnswerPayload = { answers: AskAnswer[] } | { text: string };
+
+/** An answer to a box agent's question, kept from the tap until the hub says what became of it
+ * (api.md §2.9). The hub takes one answer to a question, the first it saved. */
+export type BoxAnswer = {
+  rid: string;
+  box: string;
+  agent: string;
+  /** The agent's run at the tap. An answer never moves to a later one. */
+  run: string;
+  /** The question as it was answered, so that its card stays until the outcome is known. */
+  question: BoxQuestion;
+  payload: AnswerPayload;
+  /** The labels picked, for the receipt. */
+  chose: string[];
+  /** The turn that asked, so that the receipt goes with it. */
+  turn?: string | undefined;
+  createdAt: number;
+  /** How often it was to be tried again: the hub said "not now", or no answer came. */
+  tries?: number;
+  outcome?: BoxSendState | undefined;
+};
+
+/** An agent the hub lists at a box's address: asked and answered by `questions`, never `ask`. */
+export const asksByQuestions = (
+  a: Agent | undefined,
+): a is Agent & { box: NonNullable<Agent["box"]> } =>
+  !!a?.box && isBoxTarget(a.m);
+
+/** The box's question as the terminals' card takes one (ask.ts). Its options have places, not
+ * keys, and nothing but `ask.fetch` can complete it. */
+export function boxAsk(q: BoxQuestion): Ask {
+  return {
+    id: q.id,
+    kind: "question",
+    source: "hook",
+    tool: { name: "AskUserQuestion", kind: "question" },
+    parsed: true,
+    openedAt: q.since,
+    asOf: q.since,
+    options: [],
+    hash: q.id,
+    inputSha: "",
+    exact: "",
+    title: q.parts[0]?.question ?? "",
+    questions: q.parts.map((part) => ({
+      ...(part.header ? { header: part.header } : {}),
+      question: part.question,
+      multiSelect: !!part.multiple,
+      options: part.options ?? [],
+    })),
+    more: !!(q.clipped || q.moreParts),
+  };
+}
+
+/** A send still unsettled after this is said to be unconfirmed. */
+const late = 30_000;
+
+/** Outcomes after which the question takes no answer of ours any more. */
+const gone = new Set([
+  "question_gone",
+  "question_answered",
+  "agent_gone",
+  "run_changed",
+]);
+/** Whether the card stays, for the user to send again. */
+export const openAgain = (a: BoxAnswer) => {
+  const s = a.outcome;
+  if (!s || (s.state !== "done" && s.state !== "none")) return false;
+  if (s.state === "none") return true;
+  return (
+    s.outcome !== "delivered" &&
+    s.outcome !== "unconfirmed" &&
+    s.outcome !== "unknown" &&
+    !gone.has(s.reason ?? "")
+  );
+};
+const settled = (a: BoxAnswer) =>
+  a.outcome?.state === "done" || a.outcome?.state === "none";
+
+export const unsent = "Your answer didn’t reach the agent. Send it again.";
+
+/** What became of an answer, in the UX lead's words; nothing while that isn't known. */
+export function outcomeWords(
+  a: BoxAnswer,
+): { lead: string; label?: string; tail?: string } | undefined {
+  const s = a.outcome;
+  if (!s || (s.state !== "done" && s.state !== "none")) return;
+  if (s.state === "none") return { lead: unsent };
+  if (s.outcome === "delivered")
+    return "text" in a.payload || a.payload.answers.some((x) => x.text)
+      ? { lead: "You typed an answer" }
+      : { lead: "You chose ", label: a.chose.join(", ") };
+  if (s.outcome === "unconfirmed" || s.outcome === "unknown")
+    return { lead: "Can’t tell if your answer counted." };
+  if (s.reason === "question_gone")
+    return { lead: "The question is gone, so your answer wasn’t used." };
+  if (s.reason === "question_answered")
+    return s.by
+      ? { lead: "Already answered from ", label: s.by }
+      : { lead: "Already answered on another device." };
+  if (s.reason === "agent_gone")
+    return { lead: "The agent ended, so your answer wasn’t used." };
+  if (s.reason === "run_changed")
+    return { lead: "The agent was restarted, so your answer wasn’t used." };
+  if (s.reason === "not_written") return { lead: unsent };
+  return { lead: recoveryText({ ...s, t: "send.state" }) };
+}
+
+export class BoxAnswers {
+  private list = new Signal.State<BoxAnswer[]>([]);
+  private tick = new Signal.State(0);
+  private posting = new Set<string>();
+  private overdue = new Set<string>();
+  private timers = new Map<string, ReturnType<typeof setTimeout>[]>();
+  /** Whether there was text in the field when a question was first seen: it was written for
+   * something else, so it's never sent as the answer. Forgotten with the app, which then takes
+   * whatever is in the field as written before. */
+  private before = new Map<string, boolean>();
+  /** Replies to requests of an earlier connection or pairing are ignored. */
+  private generation = 0;
+
+  /** The last answer given to this agent. */
+  of(a: Agent | undefined) {
+    const at = a?.box;
+    return at
+      ? this.list
+          .get()
+          .findLast((x) => x.box === at.box && x.agent === at.agent)
+      : undefined;
+  }
+  /** The one on its way, if any. */
+  pending(a: Agent | undefined) {
+    const last = this.of(a);
+    return last && !settled(last) ? last : undefined;
+  }
+  unconfirmed(x: BoxAnswer) {
+    this.tick.get();
+    return this.overdue.has(x.rid);
+  }
+
+  /**
+   * What Send does while this agent waits: `answer` replies to the whole card, `message` sends a
+   * message, which waits behind the question, and `wait` the same for what can't be answered
+   * here. Undefined with no question open. Asked at every draw, so that a question is seen with
+   * the field as it was when it came.
+   */
+  mode(a: Agent, draft: string): "answer" | "message" | "wait" | undefined {
+    const q = a.questions?.[0];
+    if (!asksByQuestions(a) || !q) return;
+    if (q.kind !== "ask") return "wait";
+    if (!draft) this.before.set(q.id, false);
+    else if (!this.before.has(q.id)) this.before.set(q.id, true);
+    const pending = this.pending(a);
+    return pending?.question.id === q.id || this.before.get(q.id)
+      ? "message"
+      : "answer";
+  }
+
+  private save(model: HubStore) {
+    return model.storage.set(
+      "boxAnswers",
+      this.list.get().filter((x) => !settled(x)),
+    );
+  }
+  restore(model: HubStore, saved: BoxAnswer[] | undefined) {
+    this.list.set(saved ?? []);
+    for (const x of this.list.get()) this.time(x);
+  }
+  private find(rid: string) {
+    return this.list.get().find((x) => x.rid === rid);
+  }
+  private change(rid: string, changes: Partial<BoxAnswer>) {
+    this.list.set(
+      this.list.get().map((x) => (x.rid === rid ? { ...x, ...changes } : x)),
+    );
+  }
+  private drop(rid: string) {
+    this.clear(rid);
+    this.list.set(this.list.get().filter((x) => x.rid !== rid));
+  }
+  private clear(rid: string) {
+    this.timers.get(rid)?.forEach(clearTimeout);
+    this.timers.delete(rid);
+    this.overdue.delete(rid);
+  }
+  private time(x: BoxAnswer) {
+    const wait = Math.max(0, x.createdAt + late - Date.now());
+    this.timers.set(x.rid, [
+      setTimeout(() => {
+        this.overdue.add(x.rid);
+        this.tick.set(this.tick.get() + 1);
+      }, wait),
+    ]);
+  }
+
+  /** An answer isn't held for later: it goes now or not at all. */
+  press(
+    model: HubStore,
+    a: Agent,
+    question: BoxQuestion,
+    payload: AnswerPayload,
+    chose: string[] = [],
+  ) {
+    if (!model.online || this.pending(a)) return false;
+    const x: BoxAnswer = {
+      rid: boxRid(),
+      box: a.box!.box,
+      agent: a.box!.agent,
+      run: a.driver?.run ?? "",
+      question,
+      payload,
+      chose,
+      turn: a.turn,
+      createdAt: Date.now(),
+    };
+    // The one before has been said: only the newest is shown.
+    for (const old of this.list.get())
+      if (old.box === x.box && old.agent === x.agent) this.drop(old.rid);
+    this.list.set([...this.list.get(), x]);
+    this.time(x);
+    void this.save(model).then(() => this.post(model, x.rid));
+    return true;
+  }
+  private async post(model: HubStore, rid: string) {
+    const x = this.find(rid);
+    if (!x || settled(x) || this.posting.has(rid)) return;
+    // Nothing was saved and there's no connection: the card opens again.
+    if (!model.online) {
+      if (x.tries) this.settle(model, rid, undefined);
+      return;
+    }
+    const generation = this.generation;
+    this.posting.add(rid);
+    const reply = await model.askRequest({
+      t: "box.send",
+      id: model.id(),
+      rid,
+      box: x.box,
+      agent: x.agent,
+      kind: "ask",
+      aim: { run: x.run, question: x.question.id },
+      clientAt: model.now,
+      heldMs: Math.max(0, Date.now() - x.createdAt),
+      payload: x.payload,
+    });
+    if (generation !== this.generation) return;
+    this.posting.delete(rid);
+    this.answered(model, rid, reply);
+  }
+  private answered(model: HubStore, rid: string, reply?: HubMessage) {
+    const x = this.find(rid);
+    if (!x || settled(x)) return;
+    if (reply?.t === "box.send.state") return this.receive(model, reply);
+    if (
+      reply?.t === "err" &&
+      !reply.retry &&
+      reply.code !== "outcome_unknown" &&
+      reply.code !== "internal"
+    )
+      return this.settle(model, rid, {
+        t: "box.send.state",
+        rid,
+        version: 0,
+        at: Date.now(),
+        state: "done",
+        outcome: "refused",
+      });
+    // Without a connection, `welcome` asks what became of it.
+    if (!model.online && !reply) return;
+    const tries = (x.tries ?? 0) + 1;
+    this.change(rid, { tries });
+    this.timers
+      .get(rid)
+      ?.push(setTimeout(() => void this.post(model, rid), boxRetryMs(tries)));
+  }
+  /** No state: the hub has nothing of it, and the card opens again. */
+  private settle(model: HubStore, rid: string, state?: BoxSendState) {
+    const x = this.find(rid);
+    if (!x) return;
+    this.clear(rid);
+    this.change(rid, {
+      outcome: state ?? {
+        t: "box.send.state",
+        rid,
+        version: 0,
+        at: Date.now(),
+        state: "none",
+      },
+    });
+    // Typed in the field and not used: it goes back there, to be sent or not.
+    const unused =
+      !state ||
+      state.state === "none" ||
+      (state.state === "done" &&
+        (openAgain({ ...x, outcome: state }) || gone.has(state.reason ?? "")));
+    if (unused && "text" in x.payload && model.agent?.box?.agent === x.agent)
+      if (!model.draft) model.setDraft(x.payload.text);
+    void this.save(model);
+  }
+  receive(model: HubStore, state: BoxSendState) {
+    const x = this.find(state.rid);
+    if (!x || settled(x)) return;
+    if (state.state === "done" || state.state === "none")
+      this.settle(model, x.rid, state);
+  }
+  /** A new connection: the hub is asked what it has. It isn't posted again by itself. */
+  welcome(model: HubStore) {
+    this.generation++;
+    this.posting.clear();
+    const rids = this.list
+      .get()
+      .filter((x) => !settled(x))
+      .map((x) => x.rid);
+    if (rids.length) model.send({ t: "send.query", id: model.id(), rids });
+  }
+  stop() {
+    this.generation++;
+    for (const timers of this.timers.values()) timers.forEach(clearTimeout);
+    this.timers.clear();
+  }
+  reset() {
+    this.stop();
+    this.posting.clear();
+    this.overdue.clear();
+    this.before.clear();
+    this.list.set([]);
+  }
+}

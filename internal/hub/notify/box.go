@@ -106,7 +106,7 @@ func (n *Manager) boxPayload(out map[string]any, a hub.Agent, kind string, show 
 			}
 			out["body"] = fmt.Sprintf("%d %s still running · %s", b.Commands, noun, box)
 		}
-	case show && len(a.Questions) > 0 && len(a.Questions[0].Parts) > 0:
+	case show && len(a.Questions) > 0 && len(a.Questions[0].Parts) > 0 && a.Questions[0].Parts[0].Question != "": // a plan may have none
 		out["title"] = a.Name + " has a question"
 		r := []rune(a.Questions[0].Parts[0].Question + " · " + box)
 		out["body"] = string(r[:min(120, len(r))])
