@@ -715,3 +715,50 @@ test("the empty field asks for changes while a plan is open", async ({
   await approve(page).click();
   await expect(field(page)).toHaveAttribute("placeholder", /^Message /);
 });
+
+// Text answers only what was on the card while it was typed.
+
+const listed = (page: Page, kind: "ask" | "plan", ids: string[]) =>
+  page.evaluate(
+    ([kind, ids]) => {
+      window.__mockHub!.boxScene("a-scenario", {
+        status: "blocked",
+        questions: ids.map((id) => ({
+          id,
+          kind,
+          since: 0,
+          parts: [{ question: `Question ${id}` }],
+        })),
+      });
+    },
+    [kind, ids] as const,
+  );
+
+for (const [kind, answers, waits] of [
+  [
+    "ask",
+    "Answers the question, instead of the options",
+    "Goes in once the question is answered",
+  ],
+  ["plan", "Asks for changes to the plan", "Goes in once the plan is answered"],
+] as const)
+  test(`text typed for a question that goes doesn't answer the next: ${kind}`, async ({
+    page,
+  }) => {
+    await plan(page, "box-agent-working");
+    await expect(field(page)).toBeVisible();
+    // The second is seen first, with nothing in the field.
+    await listed(page, kind, ["q1"]);
+    await expect(card(page)).toContainText("Question q1");
+    await listed(page, kind, ["q0", "q1"]);
+    await expect(card(page)).toContainText("Question q0");
+    await field(page).fill("Use Hugo");
+    await expect(hint(page)).toHaveText(answers);
+    // The same question listed again changes nothing.
+    await listed(page, kind, ["q0", "q1"]);
+    await expect(hint(page)).toHaveText(answers);
+    await listed(page, kind, ["q1"]);
+    await expect(card(page)).toContainText("Question q1");
+    await expect(hint(page)).toHaveText(waits);
+    await expect(field(page)).toHaveValue("Use Hugo");
+  });
