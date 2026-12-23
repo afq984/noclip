@@ -66,6 +66,7 @@ type convs struct {
 	record func(context.Context, viewKey) (viewRecord, error)
 	read   func(ctx context.Context, box, session string, v *claude.View) (waiting, unfinished bool, err error)
 	turn   readTurn
+	mark   func(viewKey, []conv.Entry) // says which messages aren't the user's
 
 	mu    sync.Mutex // taken before a view's
 	views map[viewKey]*openView
@@ -197,7 +198,16 @@ func (r *Reader) Next() conv.Update {
 	if limited {
 		u.State = conv.Limited
 	}
+	r.mark(u.Entries)
 	return u
+}
+
+// mark reads the records, as Next, Before and Entry do for their entries. All
+// three must, so that a text is the same in a page and fetched.
+func (r *Reader) mark(entries []conv.Entry) {
+	if r.v.c.mark != nil {
+		r.v.c.mark(r.v.viewKey, entries)
+	}
 }
 
 // Before is all that the hub holds before the entry id. It isn't ok if the hub
@@ -206,7 +216,9 @@ func (r *Reader) Before(id int64) (entries []conv.Entry, fromStart, ok bool) {
 	if r.view == nil {
 		return nil, false, false
 	}
-	return r.view.Before(r.gen, id)
+	entries, fromStart, ok = r.view.Before(r.gen, id)
+	r.mark(entries)
+	return entries, fromStart, ok
 }
 
 // Entry is one entry as it is now, if the hub still holds it.
@@ -214,7 +226,9 @@ func (r *Reader) Entry(id int64) (conv.Entry, bool) {
 	if r.view == nil {
 		return conv.Entry{}, false
 	}
-	return r.view.Entry(r.gen, id)
+	entry, ok := r.view.Entry(r.gen, id)
+	r.mark([]conv.Entry{entry})
+	return entry, ok
 }
 
 // Close may be called from anywhere, and twice.

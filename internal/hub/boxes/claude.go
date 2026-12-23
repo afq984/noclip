@@ -51,13 +51,14 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 	})
 }
 
-// startIn is what a start may have beside its intent: a first message, and for a
-// host agent's command the folder with its links followed and more of the hub's
-// environment.
+// startIn is what a start may have beside its intent: a first message, who asked
+// if an agent did, and for a host agent's command the folder with its links
+// followed and more of the hub's environment.
 type startIn struct {
 	folder string
 	env    []string
 	first  StartMessage
+	asked  *asked
 }
 
 // startClaude handles user starts. Check the key before scanning, even
@@ -89,7 +90,10 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		for _, in := range with {
-			s.First = in.first
+			s.First, s.asked = in.first, in.asked
+			if in.asked != nil {
+				s.Starter = in.asked.Agent
+			}
 		}
 		cmd, err := claudeCommand(home, s, msg, state)
 		for _, in := range with {
@@ -142,7 +146,7 @@ func (r *router) checkClaude(ctx context.Context, i startIntent, scan registrySc
 // are for the run's messaging (messages.go).
 func claudeCommand(home string, s *start, msg messaging, state string) (client.Command, error) {
 	if s.Operation != "resume" {
-		s.Starter, s.StockVersion = "owner", 1
+		s.Starter, s.StockVersion = cmp.Or(s.Starter, "owner"), 1
 		if hasMessages(s.Box) {
 			s.StockVersion = 2
 		}
