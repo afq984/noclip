@@ -292,6 +292,8 @@ kbd {
   overflow: auto;
   padding: 0 var(--space-2) var(--space-5);
   overscroll-behavior: contain;
+  /* HubAgents keeps the rows in place itself, the same in every browser. */
+  overflow-anchor: none;
 }
 /* Section labels follow T3 Code's sidebar: 12 px, medium, muted. */
 .group-h {

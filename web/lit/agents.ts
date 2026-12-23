@@ -11,6 +11,7 @@ import { asOf, bySince, statusWord, time } from "./presentation.ts";
 import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
+import { repeat } from "lit/directives/repeat.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { newAgent, picks } from "./agent-start.ts";
@@ -48,6 +49,8 @@ export function needsYou(model: HubStore, a: Agent) {
     a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
   );
 }
+/** A row stays its agent's element as others come in above it. */
+const agentKey = (a: Agent) => `${a.m}/${a.term}`;
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -125,7 +128,61 @@ export class HubAgents extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
     clearTimeout(this.listTimer);
   }
+  /** Where the rows on screen were, while the list is scrolled down. */
+  private held: [string, number][] = [];
+  /** The open agent, and the one still to be brought into view. */
+  private opened = "";
+  private toShow = "";
+  private rows() {
+    return this.querySelectorAll<HTMLElement>(".machine-groups [data-agent]");
+  }
+  protected willUpdate() {
+    const list = this.querySelector(".list-scroll");
+    this.held = [];
+    if (!list?.scrollTop) return;
+    const view = list.getBoundingClientRect();
+    for (const row of this.rows()) {
+      const { top, bottom } = row.getBoundingClientRect();
+      if (bottom > view.top && top < view.bottom)
+        this.held.push([row.dataset.agent!, top]);
+    }
+  }
+  protected updated() {
+    this.hold();
+    this.show();
+  }
+  /** What comes in above, a new agent or one resumed, pushes nothing off its place: the list is
+   * scrolled by what most of the rows on screen moved. */
+  private hold() {
+    if (!this.held.length) return;
+    const rows = new Map([...this.rows()].map((r) => [r.dataset.agent!, r]));
+    const moved = this.held
+      .flatMap(([id, top]) => {
+        const row = rows.get(id);
+        return row ? [row.getBoundingClientRect().top - top] : [];
+      })
+      .sort((a, b) => a - b);
+    const by = moved[moved.length >> 1];
+    if (by) this.querySelector(".list-scroll")!.scrollTop += by;
+  }
+  /** At a desk, the list shows where the open agent is, once, as it's opened. */
+  private show() {
+    const a = this.model.agent;
+    const id = a ? agentKey(a) : "";
+    if (id !== this.opened) this.opened = this.toShow = id;
+    if (!this.toShow) return;
+    const at = `[data-agent="${CSS.escape(this.toShow)}"]`;
+    const row =
+      this.querySelector<HTMLElement>(`${at}[aria-current]`) ??
+      this.querySelector<HTMLElement>(`.machine-groups ${at}`);
+    // Not there yet, or the list is off screen, as on a phone.
+    if (!row?.offsetParent) return;
+    this.toShow = "";
+    row.scrollIntoView({ block: "nearest" });
+  }
   private busy = () => {
+    // The user's own scrolling is never undone.
+    this.toShow = "";
     this.listBusyUntil = Date.now() + 1000;
     clearTimeout(this.listTimer);
     this.listTimer = setTimeout(() => this.requestUpdate(), 1050);
@@ -249,7 +306,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
         ><span class="chev" aria-hidden="true">›</span>
       </button>
-      ${shown ? ended.map((a) => this.row(a)) : nothing}`;
+      ${shown ? repeat(ended, agentKey, (a) => this.row(a)) : nothing}`;
   }
 
   protected render() {
@@ -411,10 +468,14 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         </button>`
                       : nothing
                 }
-                ${[
-                  ...others.filter((a) => !isQuiet(a)),
-                  ...others.filter(isQuiet),
-                ].map((a) => this.row(a))}
+                ${repeat(
+                  [
+                    ...others.filter((a) => !isQuiet(a)),
+                    ...others.filter(isQuiet),
+                  ],
+                  agentKey,
+                  (a) => this.row(a),
+                )}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
                   !inBox.length && this.knownIdle(box)
