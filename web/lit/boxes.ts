@@ -148,20 +148,27 @@ export function inStoppedFold(model: HubStore, a: Agent) {
   const open = model.agent?.m === a.m && model.agent.term === a.term;
   return !open || showsStopped(model, a.box.box);
 }
-/** Agents as the list shows them: box by box, then the terminals'. A box's rows go by `term`,
- * and after them its stopped ones, newest first. A box agent's `term` is its ID, which begins
- * with its creation time (hub-13b2-plan.md), so a new agent goes last and no row moves as work
- * begins or ends, whatever order the hub sent them in. */
+/** When a box's agent was started, or last resumed where the hub says: else when it was
+ * created, which its ID begins with, in ms (api.md §2.9, "agent.start"). "Continue here" makes
+ * a new agent. */
+const begun = (a: Agent) =>
+  a.driver?.startedAt ??
+  parseInt(/^a-([0-9a-f]{12})-/.exec(a.term)?.[1] ?? "0", 16);
+/** Agents as the list shows them: box by box, then the terminals'. A box's rows go newest
+ * first, by when each was started or resumed, and after them its stopped ones, in the same
+ * order. No row moves as work begins or ends, whatever order the hub sent them in. */
 export function listOrder(model: HubStore) {
   const boxes = model.boxes.map((box) => box.box);
   const place = (a: Agent) => (a.box ? boxes.indexOf(a.box.box) : boxes.length);
   const id = (a: Agent) => (a.box ? a.term : "");
+  const start = (a: Agent) => (a.box ? begun(a) : 0);
   const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
   return [...model.agents].sort(
     (a, b) =>
       place(a) - place(b) ||
       fold(a) - fold(b) ||
-      (fold(a) ? -1 : 1) * (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0),
+      start(b) - start(a) ||
+      (id(a) < id(b) ? 1 : id(a) > id(b) ? -1 : 0),
   );
 }
 // The heading's word for each of the contract's statuses (api.md §2.9).

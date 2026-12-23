@@ -44,15 +44,20 @@ type others struct {
 }
 
 type elsewhere struct {
-	now   *hub.BoxElsewhere // "open" or "written", as the app is told
-	came  int64             // while open, when its program started or came to the session
-	path  string            // the session's file, once there is one
-	shown int64             // its size when the page was last told to read it
-	sides claude.Sides      // what was said in it, and which of that the agent knows
-	size  int64             // of the file, when that was read
-	until time.Time         // read it until then
-	lost  time.Time         // since when it can't be read
+	now *hub.BoxElsewhere // "open" or "written", as the app is told
+	// closed is that of the agent's input. A message to it is refused, not held.
+	closed bool
+	came   int64        // while open, when its program started or came to the session
+	path   string       // the session's file, once there is one
+	shown  int64        // its size when the page was last told to read it
+	sides  claude.Sides // what was said in it, and which of that the agent knows
+	size   int64        // of the file, when that was read
+	until  time.Time    // read it until then
+	lost   time.Time    // since when it can't be read
 }
+
+// holds says whether the agent gets no message now.
+func (e elsewhere) holds() bool { return e.now != nil && !e.closed }
 
 // lookElsewhere looks once for all agents, and tells what changed. What can't be
 // read changes nothing: it must not hold messages back for ever.
@@ -65,7 +70,8 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 		since = 0 // what is there already came at a time nobody knows
 	}
 	// A new run counts before it's ready: the pass that finds it so writes to it.
-	all = slices.DeleteFunc(slices.Clone(all), func(a *liveAgent) bool { return a.startup == "failed" || a.input != "open" })
+	// One that is being stopped counts to its end: no later run looks at its time.
+	all = slices.DeleteFunc(slices.Clone(all), func(a *liveAgent) bool { return a.startup == "failed" })
 	if x.local.id != launch.HostID || len(all) == 0 {
 		o.know(nil)
 		return
@@ -95,6 +101,7 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 	for _, a := range all {
 		was, known := o.of[a.Run]
 		is := was
+		is.closed = a.input != "open"
 		saved := said[a.Agent]
 		if !known {
 			is.size, is.until = -1, o.looked.Add(lookAfter)
@@ -157,10 +164,10 @@ func (o *others) over(since *time.Time) bool {
 // to be written. That may have waited long for another write since the loop's look.
 func (o *others) share(run, session string) bool {
 	o.mu.Lock()
-	home, now := o.home, o.of[run].now
+	home, e := o.home, o.of[run]
 	o.mu.Unlock()
-	if now != nil || home == "" { // or it's a box
-		return now != nil
+	if e.holds() || e.closed || home == "" { // or it's a box
+		return e.holds()
 	}
 	all, _, err := claude.Holders(home)
 	_, rest := claude.Others(all, session)
@@ -235,11 +242,10 @@ func (e *elsewhere) judge(a *liveAgent, saved *saidRow, was *hub.BoxElsewhere, s
 	var apart []claude.Said
 	for _, w := range e.sides.Unknown() {
 		switch {
-		case saved.said != "" && w.Off <= saved.last:
-			if !saved.dismissed {
-				apart = append(apart, w)
-			}
-		case w.At < e.sides.Own.Started: // the agent's Resume took it in, or the run before it saw to it
+		case saved.dismissed && w.Off <= saved.last:
+		case saved.app() != nil && saved.first <= w.Off && w.Off <= saved.last:
+			apart = append(apart, w)
+		case w.At < e.sides.Own.Started: // the run before saw to it, or the user gave it up themselves
 		case a.turn || w.Apart:
 			apart = append(apart, w)
 			cut = cut || w.At >= e.came

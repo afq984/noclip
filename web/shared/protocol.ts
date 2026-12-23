@@ -363,6 +363,8 @@ export interface Driver {
   state: "starting" | "initializing" | "live" | "stopping" | "stopped" | "failed" | "unconfirmed";
   /** The latest start attempt, opaque. agent.resume echoes it. */
   run: string;
+  /** When the hub accepted the start or Resume that made `run`, in ms. Left out where it doesn't know. */
+  startedAt?: number;
   /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
   reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
     | "output_unusable" | "exit_unknown"

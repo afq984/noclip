@@ -452,13 +452,16 @@ The user can open its session in a terminal at any time. What the app is told, a
   - The agent was killed, or stopped before the terminal ended: Resume follows the terminal's side, and what the agent did
     since is gone from it.
   - Nobody can choose the side: `--resume-session-at` finds only rows of the one that Claude Code follows.
-- **`written` or `both`** comes from these branches (`claude/sides.go`). What another program said counts if its row has
-  another `entrypoint` than the agent's own entry and is newer than its start. A prompt and a message of Claude's are words;
-  a notice, a slash command, a tool's result and a subagent's row aren't. If the words go on from the agent's last row and no
-  turn is open, only the other program wrote. Else both did. As soon as a row of the agent's goes on from the words, the
-  agent knows them. That is all in the file, so the next hub finds it too; of `both` it saves where the words stand, and
-  whether the user dismissed them (table `elsewhere_said`). Another `claude -p` has the agent's own `entrypoint`, so its
-  words aren't noticed.
+- **`written` or `both`** comes from these branches (`claude/sides.go`). What another program said counts if its row
+  has another `entrypoint` than the agent's own entry and is newer than the start of the agent's run. An older branch
+  may be one that the user gave up with `/rewind`. A prompt and a message of Claude's are words; a notice, a slash
+  command, a tool's result and a subagent's row aren't. If the words go on from the agent's last row and no turn is
+  open, only the other program wrote. Else both did. As soon as a row of the agent's goes on from the words, the agent
+  knows them. That is all in the file, so the next hub finds it too; of `both` it saves where the words stand, and
+  whether the user dismissed them (table `elsewhere_said`). The hub looks until the agent's process is gone, also
+  during a Stop.
+- **Not noticed:** the words of another `claude -p`, which has the agent's own `entrypoint`, and words that a run lost
+  and that ended while no hub was running.
 
 ## The session record
 

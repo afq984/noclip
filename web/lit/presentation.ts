@@ -68,3 +68,13 @@ export function time(time: number) {
     hour12: false,
   });
 }
+
+/** A home folder, where a path starts with one: a host's, a box's or a Mac's. */
+const userHome = /^(?:\/(?:home|Users)\/[^/]+|\/root)(?=\/|$)/;
+/** A file as its row names it: from the agent's folder, else from home (`cwd` comes with `~`,
+ * event paths don't). */
+export function shownPath(path: string, cwd?: string) {
+  const short = path.replace(userHome, "~");
+  const from = [short, path].find((p) => cwd && p.startsWith(`${cwd}/`));
+  return from ? from.slice(cwd!.length + 1) : short;
+}

@@ -837,7 +837,7 @@ test("what the welcome says of boxes is there on the next load, with no connecti
   );
 });
 
-test("a box's rows go by agent ID, whatever order they came in", () => {
+test("a box's rows go newest first, whatever order they came in", () => {
   const model = new HubStore();
   const box = (id: string): Box => ({
     box: id,
@@ -860,7 +860,34 @@ test("a box's rows go by agent ID, whatever order they came in", () => {
   ];
   assert.deepEqual(
     listOrder(model).map((a) => a.term),
-    ["a-02", "a-01", "a-03", "t-9", "t-1"],
+    ["a-02", "a-03", "a-01", "t-9", "t-1"],
+  );
+});
+
+test("an agent goes by the time it was created, or the hub's last start", async (t) => {
+  const { model } = await setup(t);
+  const agent = (term: string, startedAt?: number): Agent => ({
+    ...fixtures.agents.agents[0]!,
+    m: "box:b-1",
+    term,
+    box: { box: "b-1", agent: term },
+    driver: {
+      state: "live",
+      run: `j-${term}`,
+      ...(startedAt ? { startedAt } : {}),
+    },
+  });
+  model.boxes = [{ box: "b-1", label: "one", harnesses: [], phase: "running" }];
+  const at = (ms: number) => `a-${ms.toString(16).padStart(12, "0")}-x`;
+  // The first was resumed after the others were created.
+  model.agents = [
+    agent(at(1000), 4000),
+    agent(at(2000)),
+    agent(at(3000), 3000),
+  ];
+  assert.deepEqual(
+    listOrder(model).map((a) => a.term),
+    [at(1000), at(3000), at(2000)],
   );
 });
 
@@ -887,13 +914,13 @@ test("stopped agents go after their box's others, newest first, but not the one 
     agent("a-5", "live"),
   ];
   const order = () => listOrder(model).map((a) => a.term);
-  assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-2", "a-3", "a-1"]);
   // Open while the fold is closed, it keeps its place among the others.
   model.route = "/a/box:b-1/a-1";
-  assert.deepEqual(order(), ["a-1", "a-2", "a-4", "a-5", "a-3"]);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-2", "a-1", "a-3"]);
   // Opened inside the fold, it stays there.
   model.folded = { "stopped:b-1": true };
-  assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-2", "a-3", "a-1"]);
 });
 
 test("a host agent's row reads done until its result has been on screen", async (t) => {

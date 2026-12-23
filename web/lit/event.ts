@@ -11,7 +11,7 @@ import type {
 import { markdown } from "./markdown-view.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { lineCount } from "./presentation.ts";
+import { lineCount, shownPath } from "./presentation.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
@@ -341,7 +341,18 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             <span class="chev" aria-hidden="true">›</span
             ><span class="tool"
               >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name}</span
-            ><span class="target">${e.path ?? e.command?.text ?? e.title}</span>
+            >${
+              e.path
+                ? // Cut at its start, so that the name shows.
+                  html`<span class="target target--path" title=${e.path}
+                    ><bdi dir="ltr"
+                      >${shownPath(e.path, this.model.agent?.cwd)}</bdi
+                    ></span
+                  >`
+                : html`<span class="target"
+                    >${e.command?.text ?? e.title}</span
+                  >`
+            }
             ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : lineCount(this.result.lines)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
           </button>
           <div

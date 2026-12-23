@@ -100,13 +100,18 @@ func (h holder) ends() {
 // goes on from the row with the ID parent, or else from the last one.
 func (f *fleet) files(t *testing.T, session, typ, entrypoint, text string, parent ...string) (id string) {
 	t.Helper()
+	return f.filesAt(t, time.Now(), session, typ, entrypoint, text, parent...)
+}
+
+func (f *fleet) filesAt(t *testing.T, at time.Time, session, typ, entrypoint, text string, parent ...string) (id string) {
+	t.Helper()
 	path := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	check(t, err)
 	defer file.Close()
 	on, id := append(parent, f.filed[session])[0], rand.Text()
-	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "uuid": id, "parentUuid": on, "entrypoint": entrypoint, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "uuid": id, "parentUuid": on, "entrypoint": entrypoint, "timestamp": at.UTC().Format(time.RFC3339Nano),
 		"message": map[string]any{"role": typ, "content": []map[string]string{{"type": "text", "text": text}}}}))
 	if f.filed == nil {
 		f.filed = make(map[string]string)
@@ -310,6 +315,8 @@ func TestElsewhereAgain(t *testing.T) {
 func TestElsewhereBoth(t *testing.T) {
 	f := newPlayers(t)
 	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	// The user gave this up with /rewind before the agent had the session.
+	f.filesAt(t, time.Now().Add(-time.Hour), session, "user", "cli", "given up")
 	own := f.holds(t, session, "sdk-cli")
 	say := func(text string) uint64 { t.Helper(); return f.message(t, "dev_phone", launch.HostID, agent, text) }
 	is := func(want string) {
@@ -334,7 +341,7 @@ func TestElsewhereBoth(t *testing.T) {
 	f.play(t, "works", opens, "wait done", says("Finished."))
 	say("@works now")
 	f.open(t, f.boss)
-	last := f.files(t, session, "assistant", "sdk-cli", "I'm on it")
+	last := f.files(t, session, "assistant", "sdk-cli", "I'm on it", "")
 	term := f.holds(t, session, "cli")
 	f.elsewhere(t, agent, term.open()+" both")
 	stays("")
@@ -427,6 +434,31 @@ func TestElsewhereBoth(t *testing.T) {
 	stays("")
 	say("the last")
 	f.heard(t, boss, "the last")
+}
+
+// Words count also while the agent is being stopped, up to its end.
+func TestElsewhereStopping(t *testing.T) {
+	f := newPlayers(t)
+	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	own := f.holds(t, session, "sdk-cli")
+	f.play(t, "works", opens, "wait done", "exit")
+	f.message(t, "dev_phone", launch.HostID, agent, "@works now")
+	f.open(t, f.boss)
+	last := f.files(t, session, "assistant", "sdk-cli", "I'm on it")
+	term := f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open()+" both")
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop", Box: launch.HostID, Agent: agent, Run: f.boss.Run}))
+	f.files(t, session, "user", "cli", "said there", last)
+	until(t, "a closed input", func() bool { return strings.Contains(f.run(t, launch.HostID, agent), " clos") })
+	f.files(t, session, "assistant", "sdk-cli", "Interrupted", last)
+	said := f.files(t, session, "user", "cli", "said at the last moment", last)
+	term.ends()
+	own.ends()
+	f.goOn(t, "done")
+	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, agent), " ended") })
+	if got := f.both(t, agent); got != said {
+		t.Errorf("the records have %q, not %q", got, said)
+	}
 }
 
 // The dismissal holds in the run that it was made in. New words count again, but
