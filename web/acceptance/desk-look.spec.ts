@@ -87,8 +87,8 @@ test("the scroll bar is thin and moves no row off its place", async ({
       };
     });
   // One gutter on each side.
-  expect(bar).toBeLessThanOrEqual(12);
-  expect([left, right]).toEqual([8, 8]);
+  expect(bar).toBeLessThanOrEqual(20);
+  expect([left, right]).toEqual([10, 10]);
 });
 
 test("in the headings the marks, words and buttons stand on one line", async ({
@@ -175,4 +175,80 @@ test("“Agents” is said while all works, and what's wrong in its place when n
   );
   // Still the heading, for who doesn't see it.
   await expect(title).toHaveCount(1);
+});
+
+for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
+  test(`text and message field share both edges at ${width} px, scrolling or not`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ viewport: { width, height: 723 } });
+    const edges = async (selector: string) => {
+      const box = (await page.locator(selector).first().boundingBox())!;
+      return [box.x, box.x + box.width];
+    };
+    // The first has a conversation longer than the window, the second a short one with a question.
+    for (const path of [
+      "/a/local/claude?mock=1&scenario=long",
+      "/a/local/api-claude?mock=1&scenario=boxes",
+    ]) {
+      await page.goto(path);
+      await expect(page.locator(".col").first()).toBeVisible();
+      const [left, right] = await edges(".col");
+      const field = await edges(".composer");
+      expect(Math.abs(left! - field[0]!)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(right! - field[1]!)).toBeLessThanOrEqual(0.5);
+      const pane = (await page.locator(".conv-pane").first().boundingBox())!;
+      const margin = left! - pane.x;
+      expect(margin).toBeGreaterThanOrEqual(16);
+      expect(right! - left!).toBeLessThanOrEqual(736);
+      expect(margin - (pane.x + pane.width - right!)).toBeCloseTo(0, 0);
+    }
+  });
+
+test("every field shows that the cursor is in it", async ({ newPage }) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/api-claude?mock=1&scenario=boxes");
+  const answer = page.locator(".opt .answer");
+  const line = (part: Locator) =>
+    part.evaluate((el) => getComputedStyle(el).borderTopColor);
+  const rest = await line(answer);
+  await answer.focus();
+  await expect.poll(() => line(answer)).not.toBe(rest);
+  const field = page.getByTestId("composer-input");
+  const card = page.locator(".composer");
+  const cardRest = await line(card);
+  await field.focus();
+  await expect.poll(() => line(card)).not.toBe(cardRest);
+  // A radio or tick box, which has no cursor, has the ring for the keyboard.
+  await page.evaluate(() => {
+    const box = Object.assign(document.createElement("input"), {
+      type: "checkbox",
+      id: "tick",
+    });
+    document.querySelector(".composer")!.before(box);
+  });
+  await page.keyboard.press("Shift");
+  await page.locator("#tick").focus();
+  await expect(page.locator("#tick")).toHaveCSS("outline-style", "solid");
+});
+
+test("a button over the text stays solid under the pointer", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/claude?mock=1&scenario=long");
+  const log = page.getByTestId("transcript");
+  await expect(log).toBeVisible();
+  await expect
+    .poll(async () => {
+      await log.hover();
+      await page.mouse.wheel(0, -600);
+      return page.getByTestId("jump-latest").count();
+    })
+    .toBe(1);
+  const latest = page.getByTestId("jump-latest");
+  await latest.hover();
+  expect(
+    await latest.evaluate((el) => getComputedStyle(el).backgroundColor),
+  ).not.toMatch(/rgba|\//);
 });

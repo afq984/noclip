@@ -226,7 +226,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           this.model.unfold("tool", e.uid, this.expanded);
         }}
       >
-        <span class="chev" aria-hidden="true">›</span
+        <span class="chev" aria-hidden="true"></span
         ><span class="tool">Question</span
         ><span class="target"
           ><bdi>${questions[0]?.question ?? e.title}</bdi></span

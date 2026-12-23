@@ -93,7 +93,13 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch; their
 14 px mark, never a letter, which a font places as it likes. The sidebar's icon buttons are 28 px with
 a mouse, their marks 16 px; the first mark and the last stand where the rows' content begins and ends.
 
-**Transcript blocks.** Blocks sit 16 px apart, paragraphs 12, turns 24.
+**The conversation's column.** Text, field, cards, strips and filter stand between the same two lines
+at every width, with a scroll bar or without. The margin is 16 px up to a room of 480 px, grows evenly
+to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
+
+**Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
+12; turns 24. Rows of the agent's work that follow each other touch, and their arrows stand where the
+text starts.
 
 - **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
   radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose.
@@ -199,9 +205,9 @@ Keycaps appear only under `pointer: fine`.
 
 ## Accessibility
 
-- **Targets:** 44 px or more on touch (options 44, the typed row 52). Under `pointer: fine`, tool
-  rows, one-line list rows, group headers, the segmented control, attach and Send drop to 32 px,
-  above WCAG 2.2's 24. Measured: 0 targets under
+- **Targets:** 44 px or more on touch (options 44, the typed row 52). Under `pointer: fine` controls
+  and rows drop to T3 Code's 32 px, the sidebar's and the segmented control's buttons to 28, above
+  WCAG 2.2's 24; a link in a text is as high as its line. Measured: 0 targets under
   44 px on every phone screen, keyboard-up included.
 - **Focus:** whoever uses the keyboard sees a 2 px primary ring just inside the control (outside one
   that has the primary colour itself). A press with a mouse or finger takes it away until the next
@@ -209,8 +215,9 @@ Keycaps appear only under `pointer: fine`.
   instead, however the focus came.
 - **Hover** shows on everything that can be pressed, by one tint that works on every surface, and a
   stronger one while pressed. Touch has none, so nothing stays marked after a tap.
-- **Scroll bars** with a mouse are 6 px, with no arrows and no track, as T3 Code's; they lie in the
-  margin, so rows keep their place. Nothing but code, tables and the Screen scrolls sideways.
+- **Scroll bars** with a mouse are 6 px, with no arrows and no track, as T3 Code's; the mouse takes
+  hold of 10 px, and under it they are drawn that wide. They lie in the margin, so rows keep their
+  place. Nothing but code, tables and the Screen scrolls sideways.
 - **Contrast:** text keeps 4.5:1 on every surface, tinted ones included, in both themes
   (`tokens.spec.ts`); light muted text is a step darker than T3 Code's zinc-500 for that.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;

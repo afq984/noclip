@@ -1174,7 +1174,17 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${needWords(needs.length)}. Alt+N opens the next one; Alt+↑ and Alt+↓
           move through the list.
         </p>
-        ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open <bdi>${needs[0].label || needs[0].name}</bdi><kbd class="hint-fine">Alt N</kbd></button>` : nothing}
+        ${
+          needs[0]
+            ? html`<button
+                class="btn"
+                @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}
+              >
+                <span>Open <bdi>${needs[0].label || needs[0].name}</bdi></span
+                ><kbd class="hint-fine">Alt N</kbd>
+              </button>`
+            : nothing
+        }
       </div>
     </section>`;
   }

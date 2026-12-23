@@ -218,8 +218,13 @@
   --target: 44px; /* minimum touch target (T3 Code's pointer-coarse min-h-11) */
   --target-lg: 48px;
   --control-sm: 28px; /* icon buttons in the sidebar with a mouse [icon-sm] */
-  --scrollbar: 6px; /* [app-scrollbar-width] */
+  --scrollbar: 10px; /* 6 px of it drawn [app-scrollbar-width] */
   --row-fine: 32px; /* rows and controls with a mouse [h-8] */
+  --conv-gap: 16px; /* between a conversation's parts */
+  /* The conversation's margin: 16 px up to a width of 480, growing evenly to 48 px at 832, where
+     its text has its full measure. --pane-w is the room it has. */
+  --pane-w: 100vw;
+  --conv-inset: clamp(16px, 16px + (var(--pane-w) - 480px) / 11, 48px);
   --header-h: 52px; /* [workspace-topbar-height] */
   --list-w: 16rem; /* 256px sidebar [SIDEBAR_WIDTH] */
   --answer-max-lines: 4;
@@ -324,10 +329,13 @@
 @media (pointer: fine) {
   :root {
     --text-input: 0.875rem; /* 14px with a mouse [text-sm] */
+    --target: 32px; /* [h-8] */
+    --conv-gap: 12px;
   }
 }
 @media (min-width: 900px) {
   :root {
+    --pane-w: calc(100vw - var(--list-w));
     --cmd-lines: 8;
     --code-lines: 12;
   }

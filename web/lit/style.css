@@ -31,10 +31,16 @@ button {
 }
 /* The ring is for whoever uses the keyboard: main.ts marks the root at a key and unmarks it at
    a press. A field keeps its own sign of focus. */
-:root:not([data-keys]) :focus-visible:not(input, textarea, select) {
+:root:not([data-keys])
+  :focus-visible:not(
+    input:not([type="checkbox"], [type="radio"]),
+    textarea,
+    select
+  ) {
   outline: none;
 }
-/* Scroll bars are T3 Code's: 6 px, no arrows, no track. */
+/* Scroll bars are T3 Code's: 6 px, no arrows, no track. A mouse takes hold of 10 px, and under it
+   the bar is drawn that wide. */
 @media (hover: hover) and (pointer: fine) {
   ::-webkit-scrollbar {
     width: var(--scrollbar);
@@ -45,11 +51,13 @@ button {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
+    min-height: 36px;
+    border: 2px solid transparent;
     border-radius: var(--radius-full);
-    background: var(--scrollbar-thumb);
+    background: var(--scrollbar-thumb) padding-box;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
+  ::-webkit-scrollbar-thumb:is(:hover, :active) {
+    background: var(--scrollbar-thumb-hover) border-box;
   }
   /* The bar keeps clear of a dialog's round corners. */
   :is(.sheet, .settings-dialog)::-webkit-scrollbar-track {
@@ -64,6 +72,12 @@ button {
   :where(*) {
     scrollbar-width: thin;
   }
+}
+/* A drawn icon fills its box unless something gives it a size: this does where nothing else does. */
+:where(svg[viewBox="0 0 20 20"]) {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 /* An arrow that opens and closes: drawn, since a letter's arrow sits where its font puts it. */
 .chev {
@@ -237,6 +251,14 @@ kbd {
   }
 }
 
+/* A button that lies over text keeps a solid ground under the tint. */
+.app-shell :is(.jump-latest, .latest, .settings-close):hover {
+  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-content);
+}
+.app-shell :is(.jump-latest, .latest, .settings-close):active {
+  background: linear-gradient(var(--bg-active) 0 0) var(--bg-content);
+}
+
 /* ---------- status marks: shape first, word second, colour third ---------- */
 .mark {
   display: inline-block;
@@ -380,12 +402,16 @@ kbd {
   /* HubAgents keeps the rows in place itself, the same in every browser. */
   overflow-anchor: none;
 }
-/* The rows stand 8 px from both edges, with a scroll bar or without: it lies in that space. */
+/* The rows stand 10 px from both edges, with a scroll bar or without: it lies in that space. */
 @supports selector(::-webkit-scrollbar) {
   @media (hover: hover) and (pointer: fine) {
+    /* In line with the rows below it. */
+    hub-agents .pane-header {
+      padding-inline: 20px 14px;
+    }
     .list-scroll {
       scrollbar-gutter: stable both-edges;
-      padding-inline: calc(var(--space-2) - var(--scrollbar));
+      padding-inline: 0;
     }
   }
 }
@@ -615,9 +641,18 @@ button.group-h:active {
 /* Its text starts where the rows' names do. */
 .box-act {
   margin: 0 var(--space-2) var(--space-2)
-    calc(
-      var(--space-2) + var(--space-0) + 12px + var(--space-2) - var(--space-3)
-    );
+    calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));
+}
+/* No louder than the rows it stands among. */
+.btn.box-act {
+  border-color: var(--border);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+@media (pointer: fine) {
+  .btn.box-act {
+    min-height: var(--control-sm);
+  }
 }
 .box-act:disabled,
 .box-sheet-act:disabled {
@@ -632,7 +667,6 @@ button.group-h:active {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--target);
-  padding: 0 var(--space-3);
   color: var(--text-muted);
 }
 .box-sheet-title + .box-sheet-act {
@@ -652,6 +686,7 @@ hub-new-agent {
 }
 /* The places rest on the message, within reach of the thumb that types it. */
 .places {
+  --places-bar: 0px;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -659,7 +694,8 @@ hub-new-agent {
   overflow-y: auto;
   /* The screen holds the rows itself. */
   overflow-anchor: none;
-  padding: 0 var(--space-3);
+  scrollbar-gutter: stable both-edges;
+  padding: 0 calc(var(--conv-inset) - var(--places-bar));
 }
 .places-list {
   width: 100%;
@@ -1090,6 +1126,11 @@ hub-new-agent {
     display: none;
   }
 }
+@media (pointer: fine) {
+  .segmented button {
+    min-height: var(--control-sm);
+  }
+}
 @media (pointer: coarse) {
   .segmented button {
     min-height: var(--target);
@@ -1107,7 +1148,8 @@ hub-new-agent {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--target);
-  padding: 0 var(--space-1) 0 var(--space-4);
+  --edge: max(var(--conv-inset), (100% - var(--measure-conversation)) / 2);
+  padding: 0 calc(var(--edge) - var(--space-3)) 0 var(--edge);
   background: var(--attention-solid);
   border-bottom: 1px solid var(--attention-border);
   font-size: var(--text-sm);
@@ -1122,29 +1164,27 @@ hub-new-agent {
 }
 
 /* ---------- transcript ---------- */
-.transcript {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: var(--space-4) var(--space-4) var(--space-5);
-}
 .col {
   max-width: var(--measure-conversation);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--conv-gap);
 }
 .prose {
   font-size: var(--text-md);
   line-height: var(--leading-prose);
   overflow-wrap: anywhere;
 }
-.prose p + p,
-.prose p + ul,
-.prose ul + p {
+/* Every part of a text, a list, code or table too, stands clear of the one before. */
+.prose > * + * {
   margin-top: var(--space-3);
+}
+.prose > .md-heading + * {
+  margin-top: 0;
+}
+.prose > .md-heading:first-child {
+  margin-top: 0;
 }
 .prose ul {
   padding-left: var(--space-5);
@@ -1178,7 +1218,7 @@ hub-new-agent {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-top: calc(-1 * var(--space-3));
+  margin-top: calc(var(--space-1) - var(--conv-gap));
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
@@ -1214,8 +1254,17 @@ hub-new-agent {
 
 /* tool steps: one bordered group, one row per step, folded by default */
 /* Tool steps are T3 Code's work log: quiet muted rows, no box around them. */
-.steps {
+.steps,
+.plan-row {
   overflow: hidden;
+  /* A row's arrow stands where the text starts; its hover reaches a little past it. */
+  margin-inline: calc(-1 * var(--space-2));
+}
+/* Rows of the agent's work belong together, whatever drew them. */
+:is(.col, .virtual-turn)
+  > :is(.steps, hub-event:has(> article > :is(.steps, .plan-row)))
+  + :is(.steps, hub-event:has(> article > :is(.steps, .plan-row))) {
+  margin-top: calc(-1 * var(--conv-gap));
 }
 .step {
   display: flex;
@@ -1223,7 +1272,7 @@ hub-new-agent {
   gap: var(--space-2);
   width: 100%;
   min-height: var(--target);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   border: 0;
   background: transparent;
   text-align: left;
@@ -1277,6 +1326,35 @@ hub-new-agent {
 }
 .plan-row .msg-user {
   margin-top: var(--space-2);
+}
+/* The answer stands under its question. */
+.question-answer {
+  padding: 0 var(--space-2) var(--space-2) calc(2 * var(--space-2) + 14px);
+  overflow-wrap: anywhere;
+}
+.question-options {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  list-style: none;
+}
+.question-options b {
+  font-weight: var(--weight-medium);
+}
+/* A tick has a column of its own, so all the labels start on one line. */
+.question-options li {
+  padding-left: 20px;
+}
+.question-options .chosen {
+  color: var(--text);
+}
+.question-options .chosen > [aria-hidden] {
+  display: inline-block;
+  width: 20px;
+  margin-left: -20px;
 }
 /* Where else the agent's session is: quiet, or an amber card where the user has to act. */
 .elsewhere {
@@ -1508,7 +1586,7 @@ hub-new-agent {
   position: relative;
   flex: none;
   background: var(--bg-content);
-  padding: 0 var(--space-3);
+  padding: 0 var(--conv-inset);
 }
 /* The bottom space (and the safe area) is the dock's last item, so it stays after the composer
    even when the dock scrolls. */
@@ -2130,9 +2208,9 @@ hub-ask > .ask[data-collapsed="false"] {
 .composer .field {
   grid-area: field;
   min-width: 0;
-  min-height: var(--target);
+  min-height: 44px;
   max-height: calc(6 * var(--leading-input) + 2 * 10px);
-  padding: calc((var(--target) - var(--leading-input) - 2px) / 2) var(--space-2);
+  padding: calc((44px - var(--leading-input) - 2px) / 2) var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
@@ -2370,14 +2448,19 @@ textarea {
   font-size: var(--text-input);
   line-height: var(--leading-prose);
 }
-/* A field with the cursor in it has a darker line, whatever put the cursor there. */
-:is(input, textarea, select):focus,
-.composer:has(.field:focus) {
+/* A field with the cursor in it has a darker line, whatever put the cursor there and whatever
+   line the field has at rest. A tick box or radio has the ring, as buttons do. */
+:is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus {
   outline: none;
-  border-color: var(--border-focus);
+}
+:is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus:not(
+    .composer .field
+  ),
+.composer:has(.field:focus) {
+  border-color: var(--border-focus) !important;
 }
 @media (forced-colors: active) {
-  :is(input, textarea, select):focus,
+  :is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus,
   .composer:has(.field:focus) {
     outline: 2px solid Highlight;
   }
@@ -2658,13 +2741,35 @@ hub-transcript {
   min-width: 0;
   height: 100%;
 }
+/* Everything of a conversation, from the filter to the message field, stands between the same two
+   lines (--conv-inset, --measure-conversation), with a scroll bar or without. */
 [data-testid="transcript"] {
   position: relative;
   height: 100%;
   overflow: hidden auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  padding: var(--space-4) var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--conv-inset) var(--space-5);
+}
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    [data-testid="transcript"],
+    .conversation-dock {
+      scrollbar-gutter: stable both-edges;
+      padding-inline: calc(var(--conv-inset) - var(--scrollbar));
+    }
+    .places {
+      --places-bar: var(--scrollbar);
+    }
+  }
+}
+@supports not selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    [data-testid="transcript"],
+    .conversation-dock {
+      scrollbar-gutter: stable both-edges;
+    }
+  }
 }
 hub-screen {
   display: flex;
@@ -2929,12 +3034,21 @@ pre {
   font-size: var(--text-sm);
   background: var(--bg-subtle);
 }
+.code-caption button {
+  padding: 0 var(--space-2);
+  margin-right: calc(-1 * var(--space-2));
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
 .code-wrap pre {
   padding: var(--space-2) var(--space-3);
   overflow: auto;
 }
 .code-wrap pre code {
   padding: 0;
+  background: none;
 }
 blockquote {
   margin: var(--space-3) 0;
@@ -2949,10 +3063,16 @@ table {
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
+/* Lines between the rows are enough. */
 th,
 td {
-  border: 1px solid var(--border);
-  padding: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 6px var(--space-4) 6px 0;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  border-color: var(--border);
 }
 .table-wrap .align-left {
   text-align: left;
@@ -3054,7 +3174,7 @@ summary {
 /* A coordinator's helpers report one after another: the rows stand together. */
 hub-event:has([data-kind="agent-notice"])
   + hub-event:has([data-kind="agent-notice"]) {
-  margin-top: calc(-1 * var(--space-4));
+  margin-top: calc(-1 * var(--conv-gap));
 }
 .pending-message {
   display: grid;
@@ -3070,16 +3190,21 @@ hub-event:has([data-kind="agent-notice"])
 .pending-message .not-sent {
   flex-wrap: wrap;
   justify-content: flex-end;
-  column-gap: var(--space-2);
+  /* The words' own margins make the gaps, the same on both sides of each dot. */
+  column-gap: 0;
   margin-top: calc(-1 * var(--space-3));
   text-align: right;
+}
+.not-sent > span:first-child {
+  margin-right: 6px;
 }
 .not-sent--fault {
   color: var(--danger);
 }
 .not-sent .text-button {
   min-height: var(--target);
-  padding: 0 var(--space-1);
+  min-width: 0;
+  padding: 0 6px;
   border: 0;
   color: var(--text-muted);
 }
@@ -3087,10 +3212,10 @@ hub-event:has([data-kind="agent-notice"])
   font-weight: var(--weight-medium);
   color: var(--text);
 }
-/* Without a connection. */
-.not-sent .not-sent__again:disabled {
-  font-weight: normal;
+.not-sent .text-button:disabled {
+  font-weight: var(--weight-normal);
   color: var(--text-muted);
+  opacity: 0.6;
 }
 .jump-latest {
   position: absolute;
@@ -3180,6 +3305,12 @@ h3 {
   min-width: var(--target);
   min-height: var(--target);
 }
+/* With a mouse a link is part of its line, which stays as high as the others. */
+@media (pointer: fine) {
+  .prose a {
+    display: inline;
+  }
+}
 .standard-page a {
   display: inline-flex;
   align-items: center;
@@ -3187,7 +3318,7 @@ h3 {
 .virtual-turn {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--conv-gap);
   margin-bottom: var(--space-2);
 }
 .col > hub-event:has([data-kind="user"]):not(:first-child) {
@@ -3939,7 +4070,7 @@ details > summary.step + .step-body {
 }
 .filter-bar {
   flex: none;
-  padding: 0 var(--space-4);
+  padding: 0 var(--conv-inset);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-content);
 }
