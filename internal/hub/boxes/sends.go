@@ -295,7 +295,11 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 	if s.Kind == "interrupt" {
 		return r.interrupt(ctx, db, s)
 	}
-	return db.admit(ctx, s, r != nil, limits)
+	out, err := db.admit(ctx, s, r != nil, limits)
+	if err == nil && out.Reason == "" {
+		m.bound.userWrote(s.Box + "/" + s.Agent)
+	}
+	return out, err
 }
 
 // taking returns the router of a box that takes work, which it does once its

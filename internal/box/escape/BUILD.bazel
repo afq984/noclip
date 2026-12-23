@@ -23,6 +23,8 @@ go_test(
         "//internal/box/client",
         "//internal/box/launch",
         "//internal/box/wire",
+        "//internal/hub/boxes",
+        "//internal/msgwire",
         "@org_golang_x_sys//unix",
     ],
 )

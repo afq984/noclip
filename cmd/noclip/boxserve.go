@@ -30,6 +30,7 @@ type hubBoxes struct {
 	runKey     []byte           // set before serving
 	tell       func(hub.Box)    // told of each box that changes
 	read       func(box string) // puts a box's agents in the app's list again
+	shown      func(box string) []hub.Agent
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -72,6 +73,7 @@ func (h *hubBoxes) setups(serving hubServing) (boxes.Setup, error) {
 	err := h.off
 	if err == nil {
 		setup, err = serving.boxSetup()
+		setup.RunKey, setup.Shown = h.runKey, h.shown
 	}
 	if !h.hostAgents {
 		return setup, err
@@ -84,7 +86,7 @@ func (h *hubBoxes) setups(serving hubServing) (boxes.Setup, error) {
 	if err != nil {
 		setup = boxes.Setup{RuntimeDir: host.RuntimeDir, NoBoxes: true}
 	}
-	host.RunKey = h.runKey
+	host.RunKey, host.Shown = h.runKey, h.shown
 	setup.Host = &host
 	return setup, err
 }
@@ -150,7 +152,6 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 		if err != nil { // an earlier request with this key may have saved its agent
 			return boxes.StartedAgent{}, fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
-		setup.RunKey = h.runKey
 		made, err := m.StartAgent(ctx, setup, q)
 		h.read(q.Box) // a start with no process may have settled with nothing else to tell of it
 		return made, err
@@ -249,7 +250,6 @@ func (h *hubBoxes) resume(serving hubServing) func(context.Context, boxes.AgentR
 		if err != nil { // an earlier request with this key may have saved its run
 			return "", fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
-		setup.RunKey = h.runKey
 		run, err := m.ResumeAgent(ctx, setup, q)
 		h.read(q.Box)
 		return run, err
