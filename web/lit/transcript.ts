@@ -460,6 +460,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
 
   private rememberAnchor() {
     const log = this.log;
+    // Under Screen it has no size and no row to see: what was kept stays for the way back.
+    if (log && !log.clientHeight) return;
     this.anchor = undefined;
     this.places = [];
     if (!log || this.following) return;

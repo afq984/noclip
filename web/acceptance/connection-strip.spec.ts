@@ -47,3 +47,43 @@ test("a device that is offline says so at once", async ({ page }) => {
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(strip(page)).toContainText("Offline since", { timeout: 1000 });
 });
+
+test("back from Screen the reader's row is where it was, strip and all", async ({
+  page,
+}) => {
+  await open(page);
+  const log = page.getByTestId("transcript");
+  await expect(log).toContainText("work done");
+  await log.evaluate(
+    (el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 3),
+  );
+  const line = await log.evaluateHandle((el) => {
+    const { top, height } = el.getBoundingClientRect();
+    return [...el.querySelectorAll("[data-event-id]")].find((row) => {
+      const at = row.getBoundingClientRect();
+      return at.height > 0 && at.top > top + height / 3;
+    })!;
+  });
+  // How far down the transcript the row stands.
+  const offset = () =>
+    line.evaluate(
+      (row) =>
+        row.getBoundingClientRect().top -
+        row.closest('[data-testid="transcript"]')!.getBoundingClientRect().top,
+    );
+  await page.waitForTimeout(100);
+  const before = await offset();
+  await page.getByRole("button", { name: "Screen", exact: true }).click();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(strip(page)).toBeVisible();
+  // What's above the row grows meanwhile.
+  await log.evaluate((el) => {
+    const first = el.querySelector<HTMLElement>("[data-event-id]")!;
+    first.style.display = "block";
+    first.style.paddingTop = "200px";
+  });
+  await page.getByRole("button", { name: "Transcript", exact: true }).click();
+  await expect
+    .poll(async () => Math.abs((await offset()) - before))
+    .toBeLessThan(2);
+});
