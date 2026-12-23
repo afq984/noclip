@@ -50,6 +50,8 @@ type RecordSend = {
   /** The request a box send's first state answers. */
   reply?: string;
   receipt?: BoxReceipt[];
+  /** A box message's event in the conversation. */
+  promptUid?: string;
   device: string;
   connection: MockTransport;
   request: Send;
@@ -333,6 +335,15 @@ export class MockHub {
         r.receipt = ["acknowledged", receipt];
         this.transition(r, r.state);
       }
+    }
+  }
+  /** A box's harness refuses what it queued and never started on: a message already
+   * `delivered` turns `failed`, under a later version. */
+  refuseWaiting() {
+    for (const r of this.sends.values()) {
+      if (r.receipt?.join() !== "acknowledged") continue;
+      r.receipt = ["acknowledged", "refused"];
+      this.finish(r, "failed");
     }
   }
   private fixtureAgent(term: string) {
@@ -818,6 +829,7 @@ export class MockHub {
     text: string,
     device = "terminal",
     publish = true,
+    uid?: string,
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -825,6 +837,7 @@ export class MockHub {
       Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
     const event: TranscriptEvent = {
       id: `${off}:0`,
+      ...(uid ? { uid } : {}),
       kind: "user",
       source: "prompt",
       text,
@@ -1518,7 +1531,8 @@ export class MockHub {
   /** What the client is told: a box message has a message and a stream of its own. */
   private wire(r: RecordSend, re?: string): SendState | BoxSendState {
     const state = isBoxTarget(r.request.m)
-      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}) } as BoxSendState
+      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}),
+        ...(r.promptUid ? { promptUid: r.promptUid } : {}) } as BoxSendState
       : r.state;
     return { ...state, ...(re ? { re } : {}) };
   }
@@ -1637,8 +1651,10 @@ export class MockHub {
     };
     this.sends.set(key, r);
     // A box send has no accepted state: its first one answers the request.
-    if (isBoxTarget(q.m)) r.reply = q.id;
-    else this.transition(r, r.state, q.id);
+    if (isBoxTarget(q.m)) {
+      r.reply = q.id;
+      if (q.kind === "text") r.promptUid = `u${q.rid.slice(1, 17)}`;
+    } else this.transition(r, r.state, q.id);
     if (isBoxTarget(q.m) && q.kind !== "text" && q.kind !== "interrupt") {
       this.finish(r, "refused", "not_supported");
       return;
@@ -1731,7 +1747,7 @@ export class MockHub {
     }
     r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
-      r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
+      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid);
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");
@@ -2155,6 +2171,7 @@ export interface MockControl {
   patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
   online(value: boolean): void;
   advance(): void;
+  refuseWaiting(): void;
   tick(ms: number): void;
   stalePrompt(): void;
   replaceAsk(): void;
@@ -2320,6 +2337,7 @@ export async function createMockTransport(): Promise<Transport> {
     patchAsk: (update, m, term) => hub.patchAsk(update, m, term),
     online: (v) => hub.online(v),
     advance: () => hub.advance(),
+    refuseWaiting: () => hub.refuseWaiting(),
     tick: (ms) => hub.tick(ms),
     stalePrompt: () => hub.stalePrompt(),
     replaceAsk: () => hub.replaceAsk(),

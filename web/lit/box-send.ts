@@ -4,6 +4,11 @@ import { boxRetryMs } from "../shared/recovery.ts";
 import type { Agent, BoxSendState, HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
+/** The text as a box's hub takes it: CR LF and CR are newlines, and the other control
+ * characters it refuses, all of 0 to 31 and 127 but newline and tab, are left out. */
+export const boxText = (text: string) =>
+  text.replace(/\r\n?/g, "\n").replace(/(?![\n\t\u0080-\u009f])\p{Cc}/gu, "");
+
 /** A message to a box's agent, kept from the tap until its agent has started on it or the user
  * lets it go (api.md §2.9). */
 export type BoxMessage = {
@@ -20,8 +25,10 @@ export type BoxMessage = {
   state?: BoxSendState;
   /** It went inside `agent.start`, which saves it: it's asked about and never posted. */
   first?: true;
-  /** The hub said "not now" and saved nothing. */
+  /** To be tried again: the hub said "not now", or no answer told what became of it. */
   notNow?: { tries: number; at: number; due: number };
+  /** Every attempt so far had an answer that saved nothing, so it can still be cancelled. */
+  unsaved?: boolean;
   /** The hub rejected the request with this code, and saved nothing. */
   rejected?: string;
   /** Written by the device this phone was before it paired again. This one neither posts it nor
@@ -43,7 +50,8 @@ export class BoxSends {
   private tick = new Signal.State(0);
   private since = 0;
   private device: string | undefined;
-  private posting = new Set<string>();
+  /** The messages being posted, each with whether every attempt before this one saved nothing. */
+  private posting = new Map<string, boolean>();
   /** The agent's and box's record when each "not now" was last looked at. */
   private records = new Map<string, string>();
   /** The messages the hub says are `sending`, each with the wait until that's called late. */
@@ -69,13 +77,23 @@ export class BoxSends {
       ? this.all.filter((m) => m.box === at.box && m.agent === at.agent)
       : [];
   }
+  /** Whether its line says "Sending…". One the hub has put off stays held
+   * through its retries, or the line would flicker at each. */
   sendingNow(m: BoxMessage) {
     this.tick.get();
-    return this.posting.has(m.rid);
+    return !m.notNow && this.posting.has(m.rid);
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
     return this.overdue.has(m.rid);
+  }
+  /** Whether to offer Cancel: for a message the hub can't have. "wait" while one it has put
+   * off is being tried again, as that try may be the one it saves. */
+  cancellable(m: BoxMessage): "yes" | "wait" | undefined {
+    this.tick.get();
+    const clean = this.posting.get(m.rid);
+    if (clean !== undefined) return clean && m.notNow ? "wait" : undefined;
+    return !m.posted || (m.notNow && m.unsaved) ? "yes" : undefined;
   }
 
   restore(saved: SavedBoxSends | undefined) {
@@ -147,10 +165,14 @@ export class BoxSends {
       });
   }
 
-  async press(model: HubStore, a: Agent, text: string) {
+  /** False if nothing was left to send once the text was cleaned. */
+  async press(model: HubStore, a: Agent, typed: string) {
+    const text = boxText(typed);
+    if (!text.trim()) return false;
     this.add(a, text);
     await this.save(model);
     this.pump(model);
+    return true;
   }
   private add(a: Agent, text: string) {
     this.list.set([
@@ -211,7 +233,7 @@ export class BoxSends {
       } else if (!m.state || state.version > m.state.version) {
         if (state.receipt?.includes("started")) this.drop(m.rid);
         else {
-          const { notNow, rejected, ...rest } = m;
+          const { notNow, rejected, unsaved, ...rest } = m;
           this.list.set(
             this.all.map((x) => (x === m ? { ...rest, state } : x)),
           );
@@ -289,9 +311,10 @@ export class BoxSends {
   private async post(model: HubStore, rid: string) {
     const m = this.find(rid)!;
     const generation = this.generation;
-    this.posting.add(rid);
+    const clean = !m.posted || !!m.unsaved;
+    this.posting.set(rid, clean);
     // Recorded before it goes: from then on the hub may have it.
-    this.change(rid, { posted: true });
+    this.change(rid, { posted: true, unsaved: false });
     await this.save(model);
     if (generation !== this.generation) return;
     if (!model.online) {
@@ -313,25 +336,30 @@ export class BoxSends {
     if (generation !== this.generation) return;
     this.posting.delete(rid);
     this.tick.set(this.tick.get() + 1);
-    this.answered(model, rid, reply);
+    this.answered(model, rid, clean, reply);
   }
-  private answered(model: HubStore, rid: string, reply?: HubMessage) {
+  private answered(
+    model: HubStore,
+    rid: string,
+    clean: boolean,
+    reply?: HubMessage,
+  ) {
     const m = this.find(rid);
     if (!m) return this.pump(model);
     if (reply?.t === "box.send.state") return this.receive(model, reply);
-    if (
+    // Whether the answer says that the hub saved nothing.
+    const refused =
       reply?.t === "err" &&
-      !reply.retry &&
       reply.code !== "outcome_unknown" &&
-      reply.code !== "internal"
-    )
-      this.change(rid, { rejected: reply.code });
+      reply.code !== "internal";
+    if (refused && !reply.retry) this.change(rid, { rejected: reply.code });
     // With the connection gone, the next welcome posts it again.
     else if (reply || model.online) {
       const tries = (m.notNow?.tries ?? 0) + 1;
       const at = Date.now();
       this.change(rid, {
         notNow: { tries, at, due: at + boxRetryMs(tries) },
+        unsaved: clean && refused,
       });
       this.records.set(rid, this.record(model, m));
     }
@@ -339,6 +367,13 @@ export class BoxSends {
     this.pump(model);
   }
 
+  /** Cancels a message the hub can't have, and puts its text back in the draft. */
+  takeBack(model: HubStore, m: BoxMessage) {
+    const now = this.find(m.rid);
+    if (!now || this.cancellable(now) !== "yes") return;
+    model.setDraft([model.draft, now.text].filter(Boolean).join("\n"));
+    this.dismiss(model, now);
+  }
   /** Drops one that was never posted, or one the user has seen the end of. */
   dismiss(model: HubStore, m: BoxMessage) {
     this.drop(m.rid);

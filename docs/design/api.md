@@ -1101,7 +1101,8 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
 device and `rid`, apart from the terminal queue. A box message's state is
 `box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
-`reason`) or `none`, with `receipt` and `promptId`.
+`reason`) or `none`, with `receipt` and `promptUid`: the `uid` of the conversation's event for the message, from its
+first state on. The app hides its own copy once the conversation shows an event with that `uid`.
 
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a

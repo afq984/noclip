@@ -4,6 +4,7 @@ import { encodedBytes } from "../shared/box-budget.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import type { Refusal } from "./start-refused.ts";
+import { boxText } from "./box-send.ts";
 
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
@@ -271,15 +272,15 @@ export class AgentStart {
       !this.waiting &&
       takesAgents(model, box) &&
       !!this.pick(model) &&
-      !!text.trim() &&
-      !tooLong(text.trim())
+      !!boxText(text).trim() &&
+      !tooLong(boxText(text).trim())
     );
   }
   async press(model: HubStore, typed: string) {
     if (!this.ready(model, typed)) return;
     const place = this.place(model)!;
     const pick = this.pick(model)!;
-    const text = typed.trim();
+    const text = boxText(typed).trim();
     const name = firstWords(text);
     const record: Starting = {
       key: crypto.randomUUID(),

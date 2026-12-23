@@ -167,8 +167,10 @@ test("a starting agent's message waits on the device and goes when it can", asyn
   await send(page, "When you're up.");
   await expect(pending(page)).toContainText("Held on this device");
   expect(await sends(page)).toBe(0);
-  // It may be saved by now, for all the app knows: no Cancel.
-  await expect(pending(page).getByRole("button")).toHaveCount(0);
+  // The hub said "not now" and saved nothing, so it can be taken back.
+  await pending(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(pending(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("When you're up.");
 });
 
 test("a message never started on is shown again once the run ends", async ({
@@ -219,4 +221,26 @@ test("an agent noclip can't follow takes nothing", async ({ page }) => {
   await expect(page.locator("#composer-hint")).toHaveText(
     "Can't send: noclip can't follow this agent",
   );
+});
+
+test("a queued message the agent then refuses comes back with Send again", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
+  await send(page, "After this, the index.");
+  await expect(said(page)).toHaveText(["After this, the index."]);
+  await expect(pending(page)).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.refuseWaiting());
+  await expect(pending(page)).toContainText(
+    "The agent dropped it before starting on it. Your text is kept.",
+  );
+  await pending(page).getByRole("button", { name: "Send again" }).click();
+  await status(page, "idle"); // the mock's agent still works on the first turn
+  await expect(said(page)).toHaveText([
+    "After this, the index.",
+    "After this, the index.",
+  ]);
+  await expect(pending(page)).toHaveCount(0);
+  expect(await sends(page)).toBe(2);
 });
