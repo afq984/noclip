@@ -23,6 +23,7 @@ go_library(
         "migrations/ext_0001_notify_questions.sql",
         "migrations/ext_0002_notify_turns.sql",
         "migrations/ext_0003_elsewhere_said.sql",
+        "migrations/ext_0004_run_starts.sql",
         "schema.sql",
         "boxes.sql",
     ],

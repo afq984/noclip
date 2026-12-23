@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +16,8 @@ import (
 // A box or host agent's line in the list says what it's doing: the tool it's
 // using while it works, else the first line of what it last wrote, as for a
 // terminal's agent. It's from the box's output, so it's only shown: nothing is
-// decided by it. It isn't saved, so a restart of the hub forgets it.
+// decided by it. It isn't saved: after a restart it is read again from the end of
+// the session's file (Recalled).
 
 const (
 	// lineEvery is how often new lines go to the apps, all of them together.
@@ -29,6 +31,64 @@ type Line struct {
 	M     string          `json:"m"`
 	Term  string          `json:"term"`
 	Line2 json.RawMessage `json:"line2"`
+}
+
+// recalled is when a run of an agent that the hub found as it is was last at
+// work.
+type recalled struct {
+	run string
+	at  int64
+}
+
+// Recalled takes what a box's agent did last before this hub, as its session's
+// file has it: its line, and when. What the hub has seen itself wins.
+func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
+	k := key("box:"+box, agent)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, listed := r.agents[k]
+	// A change that the hub has seen may have begun a turn: the file's step can
+	// be of the one before.
+	if listed && a.Since != 0 {
+		step = ""
+	}
+	l := &r.lines
+	l.mu.Lock()
+	said := l.of[k]
+	if said.run == "" {
+		said.run, said.step = run, shownLine(step)
+	}
+	if said.reply == "" {
+		said.reply = shownLine(reply)
+	}
+	l.of[k] = said
+	l.mu.Unlock()
+	r.recalled[k] = recalled{run, at}
+	if !listed {
+		return // it gets them when it is
+	}
+	old := a
+	r.date(k, &a)
+	r.lines.settle(k, a)
+	a.Line2 = r.lines.line(k, a.Status)
+	if !reflect.DeepEqual(old, a) {
+		r.agents[k] = a
+		r.publish(Delta{Upsert: []hub.Agent{a}})
+	}
+}
+
+// date gives an agent that has no time the one recalled of its run, unless it is
+// at work: the app counts how long from its turn's start, which this isn't.
+// r.mu is held.
+func (r *Registry) date(k string, a *hub.Agent) {
+	was, ok := r.recalled[k]
+	if !ok || was.at == 0 || a.Since != 0 || working(a.Status) || a.Driver == nil || a.Driver.Run != was.run {
+		return
+	}
+	a.Since = was.at
+	if a.AsOf == 0 {
+		a.AsOf = was.at
+	}
 }
 
 // A step is of one run, and of its turn: it's forgotten when either is over,

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/client"
@@ -239,6 +240,10 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		}
 		if s.Kind == "agent" {
 			if err := reserveDriver(ctx, c, s); err != nil {
+				return err
+			}
+			if _, err := c.ExecContext(ctx, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)",
+				s.Box, s.Job, time.Now().UnixMilli()); err != nil {
 				return err
 			}
 		}

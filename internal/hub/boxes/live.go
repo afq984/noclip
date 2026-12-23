@@ -41,10 +41,20 @@ type AgentEvents struct {
 	Elsewhere func(AgentRun, *hub.BoxElsewhere)
 	// Activity is what a new frame says the agent is doing, when it says it.
 	Activity func(AgentRun, claude.Activity)
+	// Recalled is what an agent that the hub found as it is did last, and when,
+	// in ms, from the end of its session's file. Once for each, at most, and for
+	// agents of different boxes at once.
+	Recalled func(a AgentRun, what claude.Activity, at int64)
 }
 
-// OnAgents sets who is told of agents. Set it once, before any box call.
-func (m *Manager) OnAgents(e AgentEvents) { m.agents = e }
+// OnAgents sets who is told of agents. Set it once, after Attach and before any
+// box call.
+func (m *Manager) OnAgents(e AgentEvents) {
+	m.agents = e
+	if e.Recalled != nil {
+		m.actions.Go(func() { m.recall(e.Recalled) })
+	}
+}
 
 // Wake makes the hub look at a box's records now, after an agent's start, stop
 // or message was saved. It never waits. Without it that takes up to a second.

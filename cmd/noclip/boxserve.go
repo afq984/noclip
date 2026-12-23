@@ -34,6 +34,8 @@ type hubBoxes struct {
 	shown      func(box string) []hub.Agent
 	// doing is told what a box's agent does, by its own output. It must not wait.
 	doing func(box, agent, run, step, reply string, done bool)
+	// recalled is told what an agent did last before this hub, and when.
+	recalled func(box, agent, run, step, reply string, at int64)
 	// elsewhere is told of another program in a host agent's session. It must not wait.
 	elsewhere func(box, agent, run string, now *hub.BoxElsewhere)
 }
@@ -72,6 +74,11 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	if tell := h.doing; tell != nil {
 		events.Activity = func(a boxes.AgentRun, what claude.Activity) {
 			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, what.Done)
+		}
+	}
+	if tell := h.recalled; tell != nil {
+		events.Recalled = func(a boxes.AgentRun, what claude.Activity, at int64) {
+			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, at)
 		}
 	}
 	m.OnAgents(events)
