@@ -15,6 +15,7 @@ import { icon } from "./icons.ts";
 import { newAgent } from "./agent-start.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
+  backgroundLine,
   boxName,
   boxNote,
   boxOf,
@@ -152,13 +153,14 @@ export class HubAgents extends SignalWatcher(LitElement) {
         : a.unreadChat && a.line2?.src === "chat"
           ? html`<b>New message:</b> ${a.line2.text}`
           : (a.ask?.title ??
+            backgroundLine(a) ??
             (driven
               ? (driven.line ?? a.line2?.text)
               : (a.line2?.text ??
                 (a.status === "unknown"
                   ? "Status unknown"
-                  : // Said of an agent that has had output before: a start isn't
-                    // trouble. The hub lists no output line for a box's agent.
+                  : // Said of a terminal agent that has had output before: a start
+                    // isn't trouble. A box's agent with no line says nothing.
                     a.completionSeq && !a.box
                     ? "No recent output"
                     : "")))),
@@ -192,11 +194,11 @@ export class HubAgents extends SignalWatcher(LitElement) {
   }
 
   private line2(a: Agent, word: string, rest: unknown[]) {
-    // The blank keeps the row's height.
+    // With nothing to say, the line holds the word alone, which only a narrow list shows.
     return html`<span
-      class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+      class=${`row-line2 ${rest.length ? "" : "row-line2--word"} ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
       ><span class="row-word">${word}${rest.length ? " · " : ""}</span
-      >${rest.length ? rest.map((part, i) => html`${i ? " · " : ""}${part}`) : "\u00a0"}</span
+      >${rest.map((part, i) => html`${i ? " · " : ""}${part}`)}</span
     >`;
   }
 

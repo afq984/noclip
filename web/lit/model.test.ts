@@ -8,6 +8,7 @@ import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
 import { BoxAsks } from "./box-asks.ts";
 import {
+  backgroundLine,
   boxOffer,
   listOrder,
   showsStopped,
@@ -888,11 +889,24 @@ test("a host agent's row reads done until its result has been on screen", async 
   assert.equal(shown(), "idle");
   delta(agent(1));
   assert.equal(shown(), "done");
-  // Not while agents of its own still run.
-  delta({ ...agent(1), background: { agents: 1 } });
-  assert.equal(shown(), "idle");
+  // While agents of its own run behind it, it's still at work.
+  delta({ ...agent(1), background: { agents: 2, commands: 1 } });
+  assert.equal(shown(), "working");
+  assert.equal(backgroundLine(model.agents[0]!), "2 subagents");
+  assert.equal(
+    stopWarning(
+      { box: "host", label: "Host", harnesses: [], phase: "running" },
+      model.agents,
+    ),
+    "1 agent with unfinished work. It may be lost; files stay.",
+  );
   delta({ ...agent(1), background: { commands: 1 } });
   assert.equal(shown(), "done");
+  assert.equal(backgroundLine(model.agents[0]!), "1 command running");
+  // A turn's own line matters more than a command beside it.
+  delta({ ...agent(1), status: "working", background: { commands: 2 } });
+  assert.equal(backgroundLine(model.agents[0]!), undefined);
+  delta(agent(1));
   model.route = "/a/box:host/a";
   model.openRoute();
   assert.equal(shown(), "idle");
