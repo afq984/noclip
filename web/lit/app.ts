@@ -1059,6 +1059,17 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopTurn = "";
   private stopSince = 0;
   protected updated() {
+    // Its agent ended while the screen was up: nothing is there to show, and no toggle back.
+    const hub = this.hub;
+    if (
+      hub.view === "screen" &&
+      hub.ready &&
+      !hub.agent &&
+      /^\/[ac]\//.test(hub.route)
+    ) {
+      hub.setView("transcript");
+      this.requestUpdate();
+    }
     const turn =
       this.querySelector<HTMLElement>("[data-testid=composer-stop]")?.dataset
         .turn ?? "";

@@ -469,12 +469,14 @@ export class HubStore extends HubState {
         (machine?.state === "connecting" && this.awayMachine === id);
     this.awayMachine = away ? id : undefined;
     // This computer's conversations are read from their files while no terminal is connected
-    // (api.md): away only where the hub couldn't give this one.
+    // (api.md): away only where the hub couldn't give this one. An old one that's already on
+    // screen misses nothing.
     if (
       away &&
       id === "local" &&
       (this.page
-        ? this.page.liveness.reason === "unwatched"
+        ? this.page.liveness.reason === "unwatched" ||
+          this.route.startsWith("/c/")
         : !this.key ||
           this.unavailableTranscript.get() !== conversationID(id, this.key))
     )
