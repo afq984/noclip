@@ -1,4 +1,6 @@
+import { html } from "lit";
 import { unsafeSVG } from "lit/directives/unsafe-svg.js";
+import type { ToolCall } from "../shared/protocol.ts";
 const icons = {
   download:
     '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10m-4-4 4 4 4-4M4 13v3h12v-3"/></svg>',
@@ -28,7 +30,36 @@ const icons = {
   host: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="12" height="9" rx="1.5"/><path d="M2.5 16h15"/></svg>',
   box: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6Z"/><path d="M3.5 6 10 9.5 16.5 6M10 9.5v8"/></svg>',
   term: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="m6 8 2.5 2L6 12M10.5 12.5H14"/></svg>',
+  // The kinds of an agent's steps, drawn for noclip.
+  edit: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.7 3.9 16.1 7.3 7.4 16H4v-3.4Z"/><path d="m10.7 5.9 3.4 3.4"/></svg>',
+  read: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h6.5L15 6.5V17H5Z"/><path d="M8 9.7h4M8 13h4"/></svg>',
+  search:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.8" cy="8.8" r="5.3"/><path d="m12.7 12.7 4 4"/></svg>',
+  fetch:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3 4.3 3 7s-.8 5-3 7c-2.2-2-3-4.3-3-7s.8-5 3-7Z"/></svg>',
+  delete:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.7h13M8 5.5v-2h4v2M5.3 5.7 6 16.5h8l.7-10.8"/></svg>',
+  move: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10h13m-4.7-4.7L16.5 10l-4.7 4.7"/></svg>',
+  task: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="13" height="9.5" rx="2"/><path d="M10 7V3.5M7.5 11v1.5m5-1.5v1.5"/></svg>',
+  plan: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5h7m-7 4.7h7m-7 4.8h7M3 5.4l1.2 1.2 2.3-2.4M3 10.1l1.2 1.2 2.3-2.4M3 14.9l1.2 1.2 2.3-2.4"/></svg>',
+  question:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M8 8.2a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.4M10 13.8v.1"/></svg>',
+  thinking:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 14c0-2-2.6-2.8-2.6-6a5 5 0 0 1 10 0c0 3.2-2.6 4-2.6 6ZM8.3 17h3.4"/></svg>',
+  steps:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.2 7 3.6-7 3.6-7-3.6ZM3 10.2l7 3.6 7-3.6M3 13.6l7 3.6 7-3.6"/></svg>',
+  other:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 6.6a4.2 4.2 0 0 1-5.6 4.6l-4.8 4.8a1.8 1.8 0 0 1-2.5-2.5l4.8-4.8a4.2 4.2 0 0 1 4.6-5.6l-2.3 2.5.8 2.6 2.6.8Z"/></svg>',
 } as const;
 export function icon(name: keyof typeof icons) {
   return unsafeSVG(icons[name]);
+}
+
+/** The picture at the start of a step's row. Its word stands beside it, so it says nothing alone. */
+export function stepIcon(
+  kind: ToolCall["tool"] | "thinking" | "chat" | "steps",
+) {
+  return html`<span class="step-icon" aria-hidden="true"
+    >${icon(kind === "exec" ? "term" : kind === "proposal" ? "plan" : kind)}</span
+  >`;
 }

@@ -49,7 +49,7 @@ import {
   time,
 } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
-import { LitElement, html, nothing } from "lit";
+import { LitElement, html, nothing, type TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { icon } from "./icons.ts";
@@ -90,6 +90,8 @@ const needWords = (n: number) =>
 const refusalNote = (text: string) =>
   html`<p class="continue-note" id="composer-refusal" role="alert">${text}</p>`;
 
+/** Settings and History take the conversation's place beside the list. */
+const isPage = (route: string) => route === "/settings" || route === "/history";
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
@@ -150,6 +152,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.addEventListener("box-sheet", this.openBoxSheet);
     this.addEventListener("box-new", this.openNewBox);
     this.addEventListener("click", this.rowClicked);
+    this.addEventListener("page-leave", this.leaveAsked);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -166,6 +169,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.removeEventListener("box-sheet", this.openBoxSheet);
     this.removeEventListener("box-new", this.openNewBox);
     this.removeEventListener("click", this.rowClicked);
+    this.removeEventListener("page-leave", this.leaveAsked);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (
@@ -187,6 +191,31 @@ export class HubApp extends SignalWatcher(LitElement) {
   };
   private keyboard = (e: KeyboardEvent) => {
     if (this.media || this.file) return;
+    // Wherever the focus is: a press on a sheet's text takes it out of the sheet.
+    if (e.key === "Escape" && (this.healthOpen || this.promptsOpen)) {
+      this.healthOpen = false;
+      this.promptsOpen = false;
+      return;
+    }
+    // What lies on top closes first: a sheet, then the words of a search.
+    if (
+      e.key === "Escape" &&
+      isPage(this.hub.route) &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.repeat &&
+      !document.querySelector("[role=dialog]")
+    ) {
+      if (
+        e.target instanceof HTMLInputElement &&
+        e.target.type === "search" &&
+        e.target.value
+      )
+        return;
+      e.preventDefault();
+      this.leavePage();
+      return;
+    }
     if (
       this.hub.chat.on &&
       this.hub.view === "transcript" &&
@@ -280,6 +309,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.cursorFrom = document.activeElement;
     this.requestUpdate();
   }
+  private leaveAsked = () => this.leavePage();
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
       // A row of the list, or an agent's name in a notice.
@@ -324,7 +354,57 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.agentStop = undefined;
     this.terminalFor = undefined;
     this.newBox = false;
-    this.hub.navigate(path);
+    const from = this.hub.route;
+    if (!isPage(path)) {
+      // Back from an agent opened beside Settings goes where Settings would have gone.
+      this.hub.navigate(path, from === "/settings" && path.startsWith("/a/"));
+      return;
+    }
+    this.pageTop = 0;
+    // One takes the other's place, so that Back leaves both.
+    const over = isPage(from) ? this.overScreen : true;
+    this.hub.navigate(path, isPage(from));
+    history.replaceState({ ...history.state, over }, "", location.href);
+  }
+  /** Whether this page was opened over another screen of the app, which Back returns to. */
+  private get overScreen() {
+    return !!(history.state as { over?: boolean } | null)?.over;
+  }
+  /** Leaves Settings or History for the screen it was opened over: by its button, by the list's
+   * button that opened it, by Escape. The browser's Back does the same. */
+  private leavePage() {
+    if (this.overScreen) history.back();
+    else this.navigate("/");
+  }
+  /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
+   * screen on a phone. */
+  private page(name: string, content: TemplateResult) {
+    return html`<section class="conv-pane page" aria-label=${name}>
+      <header class="pane-header">
+        <button
+          class="icon-btn page-back"
+          aria-label=${`Close ${name.toLowerCase()}`}
+          @click=${() => this.leavePage()}
+        >
+          ${icon("back")}
+        </button>
+        <h1>${name}</h1>
+        <button
+          class="icon-btn page-close"
+          aria-label=${`Close ${name.toLowerCase()}`}
+          title="Close (Esc)"
+          @click=${() => this.leavePage()}
+        >
+          ${icon("close")}
+        </button>
+      </header>
+      <div
+        class="page-scroll"
+        @scroll=${(event: Event) => (this.pageTop = (event.target as Element).scrollTop)}
+      >
+        <div class="page-col">${content}</div>
+      </div>
+    </section>`;
   }
   private shownRoute = "";
   /** In the preview, returning to the list by app or browser Back focuses the visible row the
@@ -1188,7 +1268,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       </div>
     </section>`;
   }
-  private settingsFocused = false;
   /** The turn the composer's Stop is for, and since when it has stood there. */
   private stopTurn = "";
   private stopSince = 0;
@@ -1238,13 +1317,32 @@ export class HubApp extends SignalWatcher(LitElement) {
     )
       this.resizeComposer(field);
     this.composerField = field;
-    if (this.hub.route === "/settings" && !this.settingsFocused) {
-      this.settingsFocused = true;
-      // Not scrolled to: Settings isn't drawn yet, and a desk's dialog is still too low for it.
-      this.querySelector<HTMLButtonElement>(".settings-close")?.focus({
-        preventScroll: true,
-      });
-    } else if (this.hub.route !== "/settings") this.settingsFocused = false;
+    this.focusPage();
+  }
+  /** How far the page was scrolled down: Back from a past conversation returns there. */
+  private pageTop = 0;
+  /** The page the focus was last moved for, or "". */
+  private pageFocused = "";
+  /** Opening a page moves the focus into it, and leaving gives it back to the list's button. */
+  private focusPage() {
+    const page = isPage(this.hub.route) ? this.hub.route : "",
+      left = this.pageFocused;
+    if (page === left) return;
+    this.pageFocused = page;
+    const shown = (selector: string) =>
+      [...this.querySelectorAll<HTMLElement>(selector)].find((el) =>
+        el.checkVisibility(),
+      );
+    const scroller = this.querySelector(".page-scroll");
+    if (scroller && this.pageTop) scroller.scrollTop = this.pageTop;
+    if (page)
+      shown(
+        page === "/history" && matchMedia("(pointer: fine)").matches
+          ? "#history-search"
+          : ".page-back, .page-close",
+      )?.focus({ preventScroll: true });
+    else if (document.activeElement === document.body)
+      shown(`hub-agents [data-page="${left}"]`)?.focus({ preventScroll: true });
   }
   private historyView() {
     const m = this.hub;
@@ -1258,17 +1356,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const away = m.machines.filter(
       (x) => x.state !== "up" && rows.some((row) => row.m === x.m && !row.open),
     );
-    return html`<section class="standard-page history-page">
-      <header class="pane-header">
-        <button
-          class="icon-btn"
-          aria-label="Back to Agents"
-          @click=${() => this.navigate("/")}
-        >
-          ${icon("back")}
-        </button>
-        <h1>History</h1>
-      </header>
+    return html`<div class="history-page">
       <label class="sr-only" for="history-search"
         >Search names and folders</label
       ><input
@@ -1311,7 +1399,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
             </div>`
       }
-    </section>`;
+    </div>`;
   }
   /** The box or host agent a History row belongs to, while it's in the list of agents. */
   private listedAgent(row: HistoryRow) {
@@ -1677,7 +1765,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       starting = m.route === newAgent,
       conversation =
-        starting || m.route.startsWith("/a/") || m.route.startsWith("/c/");
+        starting || m.route.startsWith("/a/") || m.route.startsWith("/c/"),
+      // On a phone, where one screen shows at a time, it's the list.
+      alone = !conversation && !isPage(m.route);
     if (this.connection.phase === "pair" || this.connection.phase === "paired")
       return html`<main class="app-shell">
         <hub-pairing .connection=${this.connection}></hub-pairing>
@@ -1740,85 +1830,40 @@ export class HubApp extends SignalWatcher(LitElement) {
         }
         ${m.storage.warning ? html`<p role="status">${m.storage.warning}</p>` : nothing}
         <div class="app-content">
+          <aside
+            class=${`desktop-agents ${alone ? "desktop-agents--alone" : ""}`}
+          >
+            <hub-agents
+              .model=${m}
+              .health=${this.connection.label}
+              .navigate=${(path: string) => this.navigate(path)}
+              .showHealth=${() => {
+                this.healthOpen = true;
+              }}
+            ></hub-agents>
+          </aside>
           ${
-            conversation
-              ? html`<aside class="desktop-agents">
-                    ${html`<hub-agents
-                      .model=${m}
-                      .health=${this.connection.label}
-                      .navigate=${(path: string) => this.navigate(path)}
-                      .showHealth=${() => {
-                        this.healthOpen = true;
-                      }}
-                    ></hub-agents>`}
-                  </aside>
-                  ${
-                    starting
-                      ? html`<hub-new-agent
-                          .model=${m}
-                          .back=${() => this.navigate("/")}
-                        ></hub-new-agent>`
-                      : this.conversation()
-                  }`
-              : m.route === "/settings"
-                ? html`<div class="settings-backdrop">
-                    <section
-                      class="settings-dialog"
-                      role="dialog"
-                      aria-modal="true"
-                      aria-label="Settings"
-                      @keydown=${(event: KeyboardEvent) => {
-                        if (event.key === "Escape") this.navigate("/");
-                        if (event.key === "Tab") {
-                          const buttons = [
-                            ...this.querySelectorAll<HTMLElement>(
-                              ".settings-dialog button:not(:disabled), .settings-dialog input:not(:disabled), .settings-dialog a[href]",
-                            ),
-                          ];
-                          const first = buttons[0],
-                            last = buttons.at(-1);
-                          if (
-                            event.shiftKey &&
-                            document.activeElement === first
-                          ) {
-                            event.preventDefault();
-                            last?.focus();
-                          } else if (
-                            !event.shiftKey &&
-                            document.activeElement === last
-                          ) {
-                            event.preventDefault();
-                            first?.focus();
-                          }
-                        }
-                      }}
-                    >
-                      <button
-                        class="icon-btn settings-close"
-                        aria-label="Close settings"
-                        @click=${() => this.navigate("/")}
-                      >
-                        ${icon("close")}</button
-                      ><hub-settings
+            starting
+              ? html`<hub-new-agent
+                  .model=${m}
+                  .back=${() => this.navigate("/")}
+                ></hub-new-agent>`
+              : conversation
+                ? this.conversation()
+                : m.route === "/settings"
+                  ? this.page(
+                      "Settings",
+                      html`<hub-settings
                         .model=${m}
                         .connection=${this.connection}
                         .showHealth=${() => {
                           this.healthOpen = true;
                         }}
-                      ></hub-settings>
-                    </section>
-                  </div>`
-                : m.route === "/history"
-                  ? this.historyView()
-                  : html`<hub-agents
-                        .model=${m}
-                        .health=${this.connection.label}
-                        .navigate=${(path: string) => this.navigate(path)}
-                        .showHealth=${() => {
-                          this.healthOpen = true;
-                        }}
-                      ></hub-agents
-                      >${this.emptyConversation()}`
+                      ></hub-settings>`,
+                    )
+                  : m.route === "/history"
+                    ? this.page("History", this.historyView())
+                    : this.emptyConversation()
           }
         </div>
       </main>

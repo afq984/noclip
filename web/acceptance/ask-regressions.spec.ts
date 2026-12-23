@@ -427,7 +427,7 @@ test("key-pad refusals appear above the pad, never in the transcript, and are pe
   await expect.poll(() => storedInputs(page)).toEqual([]);
 });
 
-test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and failure chip", async ({
+test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and failure count", async ({
   page,
 }) => {
   const tools = [
@@ -442,7 +442,6 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
     "move",
     "task",
     "plan",
-    "question",
     "other",
   ] as const;
   const events: TranscriptEvent[] = tools.map((tool, i) => ({
@@ -482,11 +481,13 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
   );
   await open(page, "/a/local/claude");
   const summary = page.locator("summary.step--summary");
-  await expect(summary.locator(".tool")).toHaveText("15 steps");
+  await expect(summary.locator(".tool")).toHaveText("14 steps");
   await expect(summary.locator(".target")).toHaveText(
-    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 3 others, 2 thoughts · 2 failed",
+    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 2 others, 2 thoughts",
   );
-  await expect(summary.locator(".chip--danger")).toHaveText("✕ 2");
+  // Once, whole at any width, and quiet: a failed step is red on its own row.
+  await expect(summary.locator(".chip")).toHaveText("2 failed");
+  await expect(summary.locator(".chip--danger")).toHaveCount(0);
   await summary.click();
   expect(
     await summary.evaluate((e) => getComputedStyle(e).borderBottomWidth),
@@ -496,6 +497,31 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
       .locator(".chev")
       .evaluate((e) => getComputedStyle(e).transform),
   ).not.toBe("none");
+  // Each row has a picture of its kind in the colour of its words, and its arrow at the end.
+  const rows = page.locator(".folded-steps .step");
+  await expect(rows).toHaveCount(15);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rows.last().locator(".chev")).toBeVisible();
+  const looks = await rows.evaluateAll((all) =>
+    all.map((row) => {
+      const picture = row.querySelector(".step-icon svg")!;
+      const arrow = row.querySelector(".chev")!.getBoundingClientRect();
+      return {
+        size: picture.getBoundingClientRect().width,
+        colour: getComputedStyle(picture).color === getComputedStyle(row).color,
+        // Turned or not, it's as far from the end.
+        end: Math.round(
+          row.getBoundingClientRect().right - (arrow.left + arrow.right) / 2,
+        ),
+        last: row.lastElementChild!.classList.contains("chev"),
+      };
+    }),
+  );
+  for (const look of looks)
+    expect(look).toEqual({ size: 16, colour: true, end: 15, last: true });
+  const count = summary.locator(".chip");
+  await expect(count).toBeInViewport({ ratio: 1 });
+  expect(await count.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
 });
 
 /** Turns on "Show unsupported records" in the conversation's ⋯ sheet. */

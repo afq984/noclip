@@ -300,7 +300,8 @@ for (const [what, viewport] of [
     if (viewport === phone) expect(row.width).toBeGreaterThan(phone.width - 40);
     else {
       expect(row.width).toBeGreaterThan(600);
-      expect(row.width).toBeLessThanOrEqual(736);
+      // The words keep to 736 px; the row under the pointer reaches 10 px past them.
+      expect(row.width).toBeLessThanOrEqual(756);
     }
     // A long folder is cut before the age.
     const age = rows.nth(1).locator(".history-line > span").last();

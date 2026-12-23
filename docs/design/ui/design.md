@@ -94,7 +94,7 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch; their
 a mouse, their marks 16 px; the first mark and the last stand where the rows' content begins and ends.
 
 **The conversation's column.** Text, field, cards, strips and filter stand between the same two lines
-at every width, with a scroll bar or without. The margin is 16 px up to a room of 480 px, grows evenly
+at every width, with a scroll bar or without. The margin is 12 px up to a room of 400 px, grows evenly
 to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
 
 **Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
@@ -104,9 +104,11 @@ text starts.
 - **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
   radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
-  Each row: chevron, tool word, target (mono, ellipsis), a chip on the right ("✕ exit 1" in danger,
-  "+4 −1", "212 lines", "waiting for you"); 44 px on touch, 32 px under `pointer: fine`. Three or
-  more fold to "3 steps · 2 commands, 1 read · 1 failed". Expanded: a description, a 13/20 mono panel
+  Each row: a 16 px outline picture of its kind (`stepIcon` in icons.ts, drawn for noclip, all with one
+  stroke and in the row's own colour), tool word, target (mono, ellipsis), a chip on the right ("✕ exit
+  1" in danger, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
+  on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
+  picture of layers, with "1 failed" as a grey chip. Expanded: a description, a 13/20 mono panel
   with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
 - **Diff:** old number, new number, sign, code (13/20 mono); added rows green-3, removed red-3; the
   hunk header spans the width; lines wrap; no file header when the step names the file.

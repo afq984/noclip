@@ -157,6 +157,14 @@ export function awayLine([name, wrong]: [string, string], rest = "") {
   >`;
 }
 
+const keptPlaces = new WeakMap<
+  HubStore,
+  {
+    places: Map<string, ScrollPosition>;
+    rows: Map<string, { anchor: TranscriptAnchor; places: Place[] }>;
+    heights: Map<string, Map<string, number>>;
+  }
+>();
 @customElement("hub-transcript")
 export class HubTranscript extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -166,7 +174,20 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private previousEvents: TranscriptEvent[] | undefined;
   private previousPending = 0;
   private previousKey = "";
-  private scrollPositions = new Map<string, ScrollPosition>();
+  /** Where the reader was in each conversation, and how high its turns are. Kept with the model:
+   * this element goes while Settings or History stands in its place. */
+  private get kept() {
+    let kept = keptPlaces.get(this.model);
+    if (!kept)
+      keptPlaces.set(
+        this.model,
+        (kept = { places: new Map(), rows: new Map(), heights: new Map() }),
+      );
+    return kept;
+  }
+  private get scrollPositions() {
+    return this.kept.places;
+  }
   /** Where the last move to the end came to. */
   private endTop = -1;
   private restoringScroll:
@@ -465,6 +486,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       // With `uid`s, all that's on screen is kept: a new page may lack the first.
       if (uid) this.places.push({ ...at, uid });
     }
+    const { anchor, places } = this;
+    if (anchor && !this.restoringScroll)
+      this.kept.rows.set(this.scrollKey, { anchor, places });
   }
   private restoreAnchor() {
     const log = this.log,
@@ -728,7 +752,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.anchor = undefined;
       this.places = [];
       this.seek = undefined;
-      this.heights.clear();
+      const { heights } = this.kept;
+      this.heights = heights.get(key) ?? new Map<string, number>();
+      heights.set(key, this.heights);
       // Another conversation's window says nothing about this one, though IDs may be the same.
       this.turnList = [];
       this.groupedEvents = undefined;
@@ -742,7 +768,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         }
         this.following = this.restoringScroll.position === "end";
       } else {
-        this.restoringScroll = undefined;
+        // The page may come later than this: until then nothing counts as the reader's scrolling.
+        const position = this.scrollPositions.get(key);
+        this.restoringScroll =
+          typeof position === "number" ? { key, position } : undefined;
+        if (this.restoringScroll) this.following = false;
       }
     } else {
       if (this.restoreAnchor()) this.rememberAnchor();
@@ -797,6 +827,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         this.end = end >= 0 ? end + 1 : this.turnList.length;
       }
       this.positions = offsets(this.turnList, this.heights);
+      const back = this.restoringScroll?.position;
+      if (first === undefined && typeof back === "number") {
+        const at = indexAt(this.positions, back);
+        this.start = Math.max(0, at - 4);
+        this.end = Math.min(this.turnList.length, at + 16);
+      }
       if (this.following && this.turnList.length) {
         // Following, a window already at the end only grows, as `latest` has it, while it
         // stays small: a long catch-up isn't built whole.
@@ -873,8 +909,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         const log = this.log;
         const position = restoration.position;
         if (position === "end") this.scrollToEnd();
-        else if (typeof position === "number") log.scrollTop = position;
-        else {
+        else if (typeof position === "number") {
+          log.scrollTop = position;
+          // To the pixel by the rows themselves: heights above them may have been estimates.
+          const rows = this.kept.rows.get(key);
+          if (rows) ({ anchor: this.anchor, places: this.places } = rows);
+          this.restoreAnchor();
+        } else {
           const card = [
             ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
           ].find((el) => el.dataset.chatMsg === position.msg);

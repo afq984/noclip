@@ -199,7 +199,7 @@ for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
       expect(Math.abs(right! - field[1]!)).toBeLessThanOrEqual(0.5);
       const pane = (await page.locator(".conv-pane").first().boundingBox())!;
       const margin = left! - pane.x;
-      expect(margin).toBeGreaterThanOrEqual(16);
+      expect(margin).toBeGreaterThanOrEqual(12);
       expect(right! - left!).toBeLessThanOrEqual(736);
       expect(margin - (pane.x + pane.width - right!)).toBeCloseTo(0, 0);
     }
@@ -251,4 +251,13 @@ test("a button over the text stays solid under the pointer", async ({
   expect(
     await latest.evaluate((el) => getComputedStyle(el).backgroundColor),
   ).not.toMatch(/rgba|\//);
+  // It's in the middle, clear of what a row has at its end, also on a phone.
+  for (const width of [1106, 390]) {
+    await page.setViewportSize({ width, height: 723 });
+    const pill = (await latest.boundingBox())!;
+    const field = (await page.locator(".composer").boundingBox())!;
+    expect(
+      Math.abs(pill.x + pill.width / 2 - field.x - field.width / 2),
+    ).toBeLessThanOrEqual(1);
+  }
 });

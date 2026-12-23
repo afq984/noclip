@@ -185,7 +185,9 @@ for (const width of [360, 1440]) {
       "zeta",
     ]);
     await expect(picker).toHaveValue("devbox/codex");
-    expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(
+      width === 360 ? 44 : 32,
+    );
 
     await picker.selectOption("");
     await expect(sheet).toBeHidden();

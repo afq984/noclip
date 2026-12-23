@@ -1,10 +1,11 @@
 import "./event.ts";
-import { html } from "lit";
+import { html, nothing } from "lit";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { guard } from "lit/directives/guard.js";
+import { stepIcon } from "./icons.ts";
 import { groupEvents, ownRow, placeKey } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
@@ -134,11 +135,12 @@ export function blocks(
               data-event-id=${`steps:${placeKey(chunk[0]!)}`}
               data-uid=${ifDefined(chunk[0]!.uid)}
             >
-              <span class="chev" aria-hidden="true"></span
-              ><span class="tool">${steps} steps</span
-              ><span class="target"
-                >${parts.join(", ")}${failures ? ` · ${failures} failed` : ""}</span
-              >${failures ? html`<span class="chip chip--danger">✕ ${failures}</span>` : null}
+              ${stepIcon("steps")}<span class="tool">${steps} steps</span
+              ><span class="target">${parts.join(", ")}</span>
+              ${failures ? html`<span class="chip">${failures} failed</span>` : nothing}<span
+                class="chev"
+                aria-hidden="true"
+              ></span>
             </summary>
             ${render()}
           </details>`

@@ -191,14 +191,14 @@ Ask card (§6) or Screen key pad (§5.6), then the always-visible composer (§5)
 │ Running it to see the failure.       │
 │ › $ go test ./auth/...      ✕ exit 1 │
 │ It times out on retry. Fixing that:  │
-│ ⌄ Edit auth.go                +4 −2  │
+│ ✎ Edit auth.go              +4 −2 ⌄  │
 │   - if err != nil {                  │
 │   + if errors.Is(err, ErrTimeout) {  │
 │   +     return retry(ctx)            │
-│ › 3 steps: 2 commands, 1 read        │
+│ ≡ 3 steps 2 commands, 1 read      ›  │
 │ The test passes 20 runs in a row.    │
 │ ◐ Working · 1m 12s · go test -count  │
-│                          [↓ Latest]  │
+│              [↓ Latest]              │
 ├──────────────────────────────────────┤
 │ ┌──────────────────────────────────┐ │
 │ │ Message api-refactor…            │ │
@@ -254,10 +254,16 @@ prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-tran
 tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
 switches are instant from the in-memory frame or cache, then refresh.
 
-**Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
-Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
-show one pane with a 52 px header and an icon Screen toggle. Settings is a page on phone,
-a 560 px dialog on desktop. History and Settings are reached from the Agents header; no bottom tabs.
+**Desktop.** From 900 px: a 256 px agent list and the conversation. Screen replaces
+Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
+show one pane with a 52 px header and an icon Screen toggle. History and
+Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
+desk it stands beside the list, in the conversation's place, and its button in the list is marked.
+One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
+browser's Back all leave it for the screen it was opened over, with the draft, the reading place and
+the focus as they were; opened by its address, it's left for the list. Escape closes what lies on top
+first, then clears a search, and never reaches the agent. An agent chosen from the list takes the
+place of Settings.
 
 ### 4.3 History
 
@@ -1055,20 +1061,23 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 
 ### 7.2 Tool steps
 
-One row each, `› Verb target … chip`, middle-truncated (full path on expand):
+One row each: a small picture of the kind of step, `Verb target … chip`, and at the end the arrow that
+opens it, always drawn. The word says what the picture shows. A path is cut at its start (whole on
+expand):
 
 | Tool | Row | Expanded |
 |---|---|---|
-| Bash, exec | `› $ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
-| Read | `› Read auth.go` · `212 lines` | head, loaded on demand |
-| Edit, apply_patch | `› Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
-| Write | `› Write new.go` · `120 lines` | first 40 lines, then more |
-| Grep, Glob | `› Grep "ErrTimeout"` · `7 matches` | matches |
-| WebFetch, WebSearch | `› Fetch example.com` | result text |
-| other / MCP | `› ‹name›` + first argument | arguments as key: value, then result |
+| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
+| Read | `Read auth.go` · `212 lines` | head, loaded on demand |
+| Edit, apply_patch | `Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
+| Write | `Write new.go` · `120 lines` | first 40 lines, then more |
+| Grep, Glob | `Grep "ErrTimeout"` · `7 matches` | matches |
+| WebFetch, WebSearch | `Fetch example.com` | result text |
+| other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
 A failed step shows `✕ exit 1` / `✕ failed` / `✕ denied` in the error token and stays folded.
-Three or more consecutive steps fold into "› 5 steps: 3 commands, 2 edits · 1 failed" *(collie)*.
+Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
+count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
 While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it
 stays open after it finishes so nothing jumps.
 
@@ -1086,8 +1095,8 @@ stays open after it finishes so nothing jumps.
   the cache ("Transcript was rewritten, reloading").
 - **Scroll.** The view follows new content while within 48 px of the bottom; scrolling up stops
   following, and the keyboard opening doesn't count as a scroll. Scrolled up, a pill over the dock
-  on the thumb side reads "↓ Latest" or "↓ 3 new"; tapping it jumps and resumes following. Sending
-  always jumps to the latest. A one-line pinned overlay at the top shows the prompt the visible turn
+  in the middle of the column, clear of the rows' results and arrows, reads "↓ Latest" or "↓ 3 new";
+  tapping it jumps and resumes following. Sending always jumps to the latest. A one-line pinned overlay at the top shows the prompt the visible turn
   answers; tap to jump to it *(collie)*. Scroll position is kept per conversation for the session.
 - **Working.** While `working` the last row reads `◐ Working · 1m 12s · ‹activity›` (herdr-core
   `msg`, else the running step), plus `· 3/7` from a Todo list and a hairline bar from `progress`.
