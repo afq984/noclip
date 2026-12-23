@@ -5,7 +5,7 @@ This page is its protocol with the hub; `internal/msgwire` holds the types and l
 
 ## Where
 
-**Only the host box's agents have it for now** (`boxes.hasMessages`): no other box gets the variables below or a
+**Only the host box's agents have it for now** (`boxes.boxMessages` is off): no other box gets the variables below or a
 start-up text that names the command, and the hub listens for no other. There the command says at once that messages
 aren't available here.
 
@@ -74,7 +74,7 @@ The agents the caller started, and no others. No `key`: it changes nothing.
 {"ok":true,"agents":[{"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","state":"working","since":1766500000000}],"more":0}
 ```
 
-- `state` is printed as it is: `starting`, `working`, `blocked`, `idle`, `exited`, `failed` or `unknown`.
+- `state` is printed as it is: `starting`, `working`, `blocked`, `idle`, `stopping`, `exited`, `failed` or `unknown`.
 - `since` is when it got into that state, in Unix milliseconds, or 0 where the hub doesn't know.
 - The hub leaves out the oldest to stay within the answer's limit and counts them in `more`.
 
@@ -111,9 +111,41 @@ repeat with the same key gets the saved answer.
 prints with "You'll get its last message when its turn ends.", and the start-up text, version 2, with "noclip wakes
 you when an agent you started ends its turn." Neither is promised until then.
 
-**Left for change 4 of the messages,** which wakes an agent when one it started ends its turn: end what `start`
-prints with "You'll get its last message when its turn ends.", and the start-up text, version 2, with "noclip wakes
-you when an agent you started ends its turn." Neither is promised until then.
+## The hub's end
+
+`internal/hub/boxes/msgserve.go`. The hub listens on a box's socket while the box is open, and answers for that box only.
+
+**Who may ask for what:**
+
+- **`send`** goes to agents the caller started and to its starter. Any other is `not_allowed`, the caller itself too.
+- **`start`** makes an agent in the caller's own box. So a host agent starts host agents, and no boxed agent does,
+  whatever token it shows.
+- **`list`** has what the app shows, read again for each request, so that an agent started a moment ago is in it. It holds
+  the newest 400.
+- **A resumed agent has a new token.** The old run's is refused.
+
+**The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that
+one agent of the user's sets off, directly or through others. A message from the user to either agent, or for starts to
+that first one or the one that asks, starts the count anew. What isn't saved isn't counted. The count is in memory, so a new hub starts anew.
+
+**For each box,** 8 connections at a time and 8 requests being saved. More wait in the socket's queue, or are told `busy`.
+
+### What the box puts in the socket's place
+
+The box can write in the folder that the socket is in. The hub opens that folder without following a link, and only if
+it is the user's with mode 0700. In it, it removes the name `msg.sock` and listens there.
+
+| What the box put there | What happens |
+|---|---|
+| A file, a link, a hard link, an old socket | It is removed, never followed. The hub listens. |
+| A folder, or anything put there between removing and listening | The hub doesn't listen, and logs it. The agents of this box can't use the command until the box opens again. All else goes on. |
+| Another socket, or nothing, once the hub listens | The box's agents reach that, or nobody. The hub answers only on what it made. |
+
+The hub changes nothing outside the folder. It doesn't set the socket's mode by its path or remove the socket when it stops
+listening, as the path could mean something else by then.
+
+**Proven** in `internal/box/escape`, from inside a real box: it reaches its own message socket (`TestMsgInBox`, with
+each of these cases), and neither another box's nor the host's (`TestEscape`). `internal/hub/boxes` refuses another box's token.
 
 ## The command's end
 

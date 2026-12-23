@@ -277,7 +277,9 @@ func TestBoxSendHeld(t *testing.T) {
 	before := f.sendState(t)
 	retry := s
 	retry.HeldMS = sendMaxHeld + 1
-	if again := f.admitted(t, retry); again != out {
+	kept := out
+	kept.Again = true
+	if again := f.admitted(t, retry); again != kept {
 		t.Fatalf("retry %+v, want %+v", again, out)
 	}
 	check(t, f.ended(ctx, f.want(t, b.ID, "running", 1, 1, "i"), "lost", false))
@@ -336,6 +338,7 @@ func TestBoxSendRefused(t *testing.T) {
 			t.Errorf("%d: %+v, want %s", n, out, tc.reason)
 		}
 		last = out.Version
+		out.Again = true
 		if again, err := f.admit(ctx, s, false, limits); err != nil || again != out {
 			t.Errorf("%d: retry %+v %v", n, again, err)
 		}
@@ -465,10 +468,14 @@ func TestBoxSendAtOnce(t *testing.T) {
 				results <- result{out, err}
 			}()
 		}
-		saved, conflicts := map[sendRecord]int{}, 0
+		saved, first, conflicts := map[sendRecord]int{}, 0, 0
 		for range 8 {
 			switch r := <-results; r.error {
 			case nil:
+				if !r.Again {
+					first++
+				}
+				r.Again = false
 				saved[r.sendRecord]++
 			case sendError("rid_conflict"):
 				conflicts++
@@ -476,7 +483,7 @@ func TestBoxSendAtOnce(t *testing.T) {
 				t.Fatal(r.error)
 			}
 		}
-		if len(saved) != 1 || same && conflicts != 0 || !same && conflicts != 7 {
+		if len(saved) != 1 || first != 1 || same && conflicts != 0 || !same && conflicts != 7 {
 			t.Fatalf("same=%t: %v, %d conflicts", same, saved, conflicts)
 		}
 		if got := f.sendState(t); !strings.HasPrefix(got, "1 records, 1 requests,") {
@@ -597,6 +604,7 @@ func TestBoxSendOlderProgram(t *testing.T) {
 	check(t, old.Close())
 	f.db = nil
 	f.reopen(t)
+	out.Again = true
 	if again := f.admitted(t, prompt(b, k)); again != out {
 		t.Fatalf("%+v, want %+v", again, out)
 	}

@@ -1442,7 +1442,7 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
     "Message a-scenario…",
   );
   // It takes a message, as any starting agent does, and asks for no second Resume.
-  await expect(send).toHaveAttribute("title", "Queue (Ctrl+Enter)");
+  await expect(send).toHaveAttribute("title", "Queue (Enter)");
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await expect(send).toBeEnabled();
   await expect(page.locator("#composer-hint")).toHaveText(
@@ -1882,7 +1882,7 @@ test("a refused folder is named, and a box's home offers its box", async ({
   await expect(field).toHaveValue("Tidy up");
 });
 
-test("a start that fails says its first message wasn't taken", async ({
+test("a start that fails keeps its first message and says it didn't start", async ({
   page,
 }) => {
   await page.goto("/?mock=1&scenario=box-host");
@@ -1895,8 +1895,11 @@ test("a start that fails says its first message wasn't taken", async ({
   await screen.getByRole("button", { name: "Start", exact: true }).click();
   const message = page.getByTestId("pending-message");
   await expect(message).toContainText("Look around");
-  await expect(message.getByRole("alert")).toBeVisible();
-  await expect(message.getByTestId("send-again")).toBeDisabled();
+  await expect(page.getByTestId("start-failed")).toContainText(
+    "Claude Code didn't start",
+  );
+  // One way on: "Start again…" below, not the message's own card.
+  await expect(message.getByRole("button")).toHaveCount(0);
   await expect(page.locator("#composer-hint")).toContainText(
     "the agent didn't start",
     { ignoreCase: true },

@@ -21,37 +21,47 @@ const shorter = (text: string[]) => text.slice(0, Math.floor(text.length * 0.9))
 
 /**
  * A question that is too big: its answers' descriptions go first, then its questions' text, the longest first.
- * Headers and labels stay while they fit; else only as much of the first question's text is left as does.
+ * Where the headers and labels of all don't fit, questions are left out from the end and counted; where not even
+ * the first one's do, only its text is left.
  */
 function fitQuestion(q: BoxQuestion): BoxQuestion {
   const fits = (v: BoxQuestion) => encodedBytes(v) <= boxLimits.question;
   if (fits(q)) return q;
   const texts = q.parts.map((p) => [...p.question].slice(0, boxLimits.question));
-  const cut = (most: number): BoxQuestion => ({
+  /** The first `n` questions, each with at most `most` of its text. */
+  const cut = (n: number, most: number): BoxQuestion => ({
     id: q.id,
     since: q.since,
-    parts: q.parts.map((p, i) => ({
+    parts: q.parts.slice(0, n).map((p, i) => ({
       ...p,
       question: texts[i]!.slice(0, most).join(""),
       ...(p.options && { options: p.options.map(({ label }) => ({ label })) }),
     })),
+    ...(n < q.parts.length && { moreParts: q.parts.length - n }),
     clipped: true,
   });
-  let next = cut(boxLimits.question);
-  if (fits(cut(leastQuestion))) {
+  for (let n = q.parts.length; n > 0; n--) {
+    if (!fits(cut(n, leastQuestion))) continue;
+    let next = cut(n, boxLimits.question);
     while (!fits(next)) {
-      const long = texts.reduce((at, t, i) => (t.length > texts[at]!.length ? i : at), 0);
+      const long = texts.slice(0, n).reduce((at, t, i) => (t.length > texts[at]!.length ? i : at), 0);
       texts[long] = shorter(texts[long]!);
-      next = cut(boxLimits.question);
+      next = cut(n, boxLimits.question);
     }
     return next;
   }
   let text = texts[0] ?? [];
-  do {
-    next = { id: q.id, since: q.since, parts: [{ question: text.join("") }], clipped: true };
+  for (;;) {
+    const next: BoxQuestion = {
+      id: q.id,
+      since: q.since,
+      parts: [{ question: text.join("") }],
+      ...(q.parts.length > 1 && { moreParts: q.parts.length - 1 }),
+      clipped: true,
+    };
+    if (fits(next)) return next;
     text = shorter(text);
-  } while (!fits(next));
-  return next;
+  }
 }
 
 /** The oldest open questions that fit, each cut to size, and how many are left out. */

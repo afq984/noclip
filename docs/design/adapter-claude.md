@@ -121,7 +121,10 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
 - **By operation,** as the records side's Start intent and Resume defines them:
   - **Create** passes the generated session ID with `--session-id` and default snapshotting.
   - **Attach** passes `--resume` with `--system-prompt-snapshot off`.
-  - **Resume** passes `--resume` and inherits the original starter and snapshot policy.
+  - **Resume** passes `--resume` and inherits the original starter and snapshot policy. **Measured:** the CLI saves no
+    session before its first prompt. So where noclip made the session and no message was written to any run, or the last
+    run failed before readiness with exactly `No conversation found with session ID: <S>`, Resume passes
+    `--session-id` instead. The CLI refuses that for a session it has.
 - **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. Its
   version 2, which tells of `noclip-msg`, is for agents that have it; a Resume keeps its origin's version.
   **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,

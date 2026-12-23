@@ -239,10 +239,32 @@ func TestQuestionWords(t *testing.T) {
 		q.Parts[1].Header != "Two" || !reflect.DeepEqual(q.Parts[0].Options, bare) || !reflect.DeepEqual(q.Parts[1].Options, bare) || !q.Clipped {
 		t.Fatalf("%q", q.Parts)
 	}
-	// Labels that don't fit beside any text leave the first question's text alone.
+	// Where the labels of all don't fit, questions go from the end, counted.
+	var usual []hub.QuestionChoice
+	for _, label := range []string{"Keep it in SQLite (recommended)", "One JSON file per box", "Only in the hub's memory", "Somewhere else: I'll say"} {
+		usual = append(usual, hub.QuestionChoice{Label: label, Description: "what follows from it"})
+	}
+	var four []map[string]any
+	for n := range 4 {
+		four = append(four, ask(fmt.Sprintf("Choice %d", n), "Where should the hub keep what it has read of each agent?", usual...))
+	}
+	q = read(all(four...))
+	if len(q.Parts) != 3 || q.MoreParts != 1 || !q.Clipped {
+		t.Fatalf("%d parts, %d more: %s", len(q.Parts), q.MoreParts, asJSON(q))
+	}
+	for n, p := range q.Parts {
+		if p.Header != fmt.Sprintf("Choice %d", n) || len(p.Options) != 4 || p.Options[3].Label != usual[3].Label || len(p.Question) < 30 {
+			t.Fatalf("part %d: %q", n, p)
+		}
+	}
+	q = read(all(ask("h", "First?", bare...), ask("", "Second?", hub.QuestionChoice{Label: long})))
+	if want := []hub.QuestionPart{{Header: "h", Question: "First?", Options: bare}}; q.MoreParts != 1 || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%d more: %q", q.MoreParts, q.Parts)
+	}
+	// Labels of the first that don't fit beside any text leave its text alone.
 	q = read(all(ask("h", "Which of these?", hub.QuestionChoice{Label: long}), ask("", "And?")))
-	if want := []hub.QuestionPart{{Question: "Which of these?"}}; !q.Clipped || !reflect.DeepEqual(q.Parts, want) {
-		t.Fatalf("%q", q.Parts)
+	if want := []hub.QuestionPart{{Question: "Which of these?"}}; !q.Clipped || q.MoreParts != 1 || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%d more: %q", q.MoreParts, q.Parts)
 	}
 }
 

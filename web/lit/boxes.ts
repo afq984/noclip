@@ -16,16 +16,102 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
-/** Agents as the list shows them: box by box, each box's rows by `term`, then the terminals'.
- * A box agent's `term` is its ID, which begins with its creation time (hub-13b2-plan.md), so a
- * new agent goes last and no row moves, whatever order the hub sent them in. */
+/** The key in `read` that says this device has had its first list of agents from the hub. */
+export const firstList = "first list";
+/** Where `read` keeps how many results of a box's or host agent this device has seen. */
+export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
+/**
+ * The row's status. The hub leaves a box's or host agent "idle" while agents of its own run
+ * behind its turn (api.md, "Background work"): it's still working. It says no "done" of one
+ * either, so that is one that has finished with a result this device hasn't opened.
+ */
+export function shownStatus(model: HubStore, a: Agent) {
+  if (!a.box || a.status !== "idle") return a.status;
+  if (a.background?.agents) return "working";
+  // Nothing is Done before the first list: a stored one may be from before this was kept.
+  return model.read[firstList] &&
+    a.completionSeq > (model.read[resultsSeen(a)] ?? 0)
+    ? "done"
+    : "idle";
+}
+const counted = (n: number, what: string) => `${n} ${what}${n > 1 ? "s" : ""}`;
+/** A row's second line for work in the background: its agents, or, with no turn open, its
+ * commands, which may never end. */
+export function backgroundLine(a: Agent) {
+  const { agents, commands } = a.background ?? {};
+  if (agents && (a.status === "idle" || a.status === "working"))
+    return counted(agents, "subagent");
+  if (commands && a.status === "idle")
+    return `${counted(commands, "command")} running`;
+}
+/** The counts the conversation's header puts after the state's word. */
+export function backgroundCounts(a: Agent) {
+  const { agents, commands } = a.background ?? {};
+  if (agents)
+    return [
+      counted(agents, "subagent"),
+      ...(commands ? [counted(commands, "command")] : []),
+    ];
+  return commands ? [`${counted(commands, "command")} running`] : [];
+}
+/** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
+function allEnded(model: HubStore, box: string) {
+  const all = model.agents.filter((a) => a.box?.box === box);
+  return (
+    !!all.length &&
+    all.every(
+      (a) => a.driver?.state === "stopped" || a.driver?.state === "failed",
+    )
+  );
+}
+/**
+ * Whether a box's "Stopped · 7" fold is open: as the user left it, and else closed. But not
+ * where there is nothing but ended agents, as after the computer restarts: then they're what
+ * the user came for. One opened for that stays open while the page does, or the other rows
+ * would go as the first one resumes.
+ */
+export function showsStopped(model: HubStore, box: string) {
+  const chosen = model.folded[`stopped:${box}`];
+  if (chosen !== undefined) return chosen;
+  if (!allEnded(model, box)) return model.stoppedKeptOpen.has(box);
+  // Not by a list saved by an earlier run, which the hub's may soon replace.
+  if (model.ready) model.stoppedKeptOpen.add(box);
+  return true;
+}
+/** Opens or closes the fold. A closing is kept only where it would otherwise be open. */
+export function toggleStopped(model: HubStore, box: string) {
+  const open = !showsStopped(model, box);
+  model.stoppedKeptOpen.delete(box);
+  model.setFold(
+    `stopped:${box}`,
+    open ? true : allEnded(model, box) ? false : undefined,
+  );
+}
+/**
+ * Whether an agent's row goes in that fold: it has stopped, and there's nothing more to say of
+ * it. One that couldn't start, or lost a turn's outcome, stays out. So does the one that's open,
+ * while the fold is closed: a tap inside an open fold moves no row.
+ */
+export function inStoppedFold(model: HubStore, a: Agent) {
+  if (!a.box || a.driver?.state !== "stopped" || a.outcome === "unknown")
+    return false;
+  const open = model.agent?.m === a.m && model.agent.term === a.term;
+  return !open || showsStopped(model, a.box.box);
+}
+/** Agents as the list shows them: box by box, then the terminals'. A box's rows go by `term`,
+ * and after them its stopped ones, newest first. A box agent's `term` is its ID, which begins
+ * with its creation time (hub-13b2-plan.md), so a new agent goes last and no row moves as work
+ * begins or ends, whatever order the hub sent them in. */
 export function listOrder(model: HubStore) {
   const boxes = model.boxes.map((box) => box.box);
   const place = (a: Agent) => (a.box ? boxes.indexOf(a.box.box) : boxes.length);
   const id = (a: Agent) => (a.box ? a.term : "");
+  const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
   return [...model.agents].sort(
     (a, b) =>
-      place(a) - place(b) || (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0),
+      place(a) - place(b) ||
+      fold(a) - fold(b) ||
+      (fold(a) ? -1 : 1) * (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0),
   );
 }
 // The heading's word for each of the contract's statuses (api.md §2.9).
@@ -80,14 +166,17 @@ export function boxNote(box: Box, off = false) {
 /** The sentence under a box's heading: only what its word and button don't say. */
 export function boxWhy(box: Box, off = false) {
   if (unchecked(box, off)) return "";
+  const host = box.kind === "host";
   switch (boxReason(box)) {
     case "check_failed":
-      return "Couldn't check this box.";
+      return `Couldn't check ${host ? "the host" : "this box"}.`;
     case "incomplete":
       return "It can't start. Create a new box.";
     case "start_unconfirmed":
     case "stop_unconfirmed":
-      return boxStatus(box).why;
+      return host
+        ? boxStatus(box).why.replace("the box", "the host")
+        : boxStatus(box).why;
   }
   return "";
 }
@@ -98,6 +187,13 @@ export type BoxOffer = {
   button: "" | "Start" | "Stop…" | "Check again";
 };
 export function boxOffer(box: Box, off = false): BoxOffer | undefined {
+  const offer = offered(box, off);
+  if (box.kind !== "host") return offer;
+  // The host starts itself, and a Stop of it ends every agent on it: it has a button only
+  // where that doesn't mend it, and no ⋯.
+  if (!startsItself(box) && offer?.button) return offer;
+}
+function offered(box: Box, off: boolean): BoxOffer | undefined {
   if (
     off ||
     !["creating", "stopped", "starting", "running", "stopping"].includes(
@@ -139,6 +235,11 @@ const sheetWhys: Partial<Record<BoxReason, string>> = {
 /** The sheet's sentence on why the box waits. */
 export function boxSheetWhy(box: Box) {
   const reason = boxReason(box);
+  // Of the host it says what follows the Stop: its title has the state.
+  if (box.kind === "host")
+    return reason === "closed"
+      ? "It stays closed; the hub's log says why."
+      : "The host starts again with the next agent or Resume.";
   if (box.router === "restart") return boxStatus(box).why;
   if (!reason || reason === "incomplete" || reason === "pending_install")
     return "";
@@ -149,6 +250,7 @@ export function stopWarning(box: Box, agents: Agent[]) {
   // Nothing can be running in a box that's just starting.
   if (box.phase === "starting" && !box.reason && !box.router)
     return "Files stay.";
+  const host = box.kind === "host";
   // Out of touch, the list shows what was last seen, not what runs.
   const reason = boxReason(box);
   const known =
@@ -161,12 +263,17 @@ export function stopWarning(box: Box, agents: Agent[]) {
     (a) => a.driver?.state !== "stopped" && a.driver?.state !== "failed",
   );
   const count = runs.length;
-  const unfinished = runs.filter((a) =>
-    ["working", "blocked", "unknown"].includes(a.status),
+  const unfinished = runs.filter(
+    (a) =>
+      ["working", "blocked", "unknown"].includes(a.status) ||
+      a.background?.agents,
   ).length;
-  if (!known) return `Can't tell what's running. ${boxWarnings.stop}`;
+  if (!known)
+    return `${host ? "Ends every host agent." : "Can't tell what's running."} ${boxWarnings.stop}`;
   if (!count) return "No agents running. Files stay.";
   const what = `${count} agent${count > 1 ? "s" : ""}`;
+  if (host)
+    return `Ends ${what}${unfinished ? `, ${unfinished} in the middle of work` : ""}. Files stay.`;
   if (!unfinished) return `${what} running. Files stay.`;
   const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
   return `${whose} with unfinished work. It may be lost; files stay.`;

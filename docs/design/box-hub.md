@@ -121,6 +121,9 @@ saves what it wrote, and then does what the pass showed:
   asks once and doesn't wait, since an agent that doesn't read could keep it closed for all.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
+- Opening a box with a full journal waits until its agents pause, to tell whether a line is
+  stuck there. If they don't pause for 5 seconds, the box opens all the same, and the log says
+  so. Its loop then finds a stuck line once they do.
 
 **When it reads:** at once if the pass left more, else when the box reports news, when a wake
 says that records changed, or after a second. The wait has a connection of its own, since it
@@ -529,14 +532,11 @@ inputs**. A settled unknown write remains unknown.
 
 - With both EOF confirmations and no loss, end the driver and mark forget pending
   together. Trailing output can still settle a turn after the exit was observed.
-- Output still open 10 s after the process is gone is held by something it left
-  behind, and needs no user: read what has come by then, and release it as
-  discarded. What that command writes later isn't the agent's; it gets a broken pipe.
-- With other damaged or abandoned output, require explicit user discard. Record loss per
-  stream from the first affected byte through the abandoned tail, including any
-  unknown extent, before issuing `Forget`. Persist forget pending in that transaction.
-  End the driver only after forget completes. An unknown exit keeps its reservation
-  until retirement even if the box accepts forget.
+- Faulted output needs no user once the process is gone and both streams have ended: release it as discarded, and log
+  the fault (api.md says what of its line). Output still open 10 s after the process is gone is read as far as it can
+  be, and released so. What a command left behind writes later isn't the agent's; it gets a broken pipe.
+- An unknown exit keeps its reservation until retirement even if the box accepts
+  forget. End the driver only after forget completes, when there was a loss.
 
 On restart enumerate boxes independently. Verify the instance, reconcile pending
 starts and writes and drain concurrently. Restore startup, barriers, turns and

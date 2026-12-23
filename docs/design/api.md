@@ -1040,7 +1040,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
   host run on the user's machine. One that holds the agent's output, as after an agent that ended by itself,
   doesn't keep it from `stopped`: 10 s after the process is gone, what has come is read and the box closes its end
-  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt instead ends one turn and leaves the session running.
+  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt
+  instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
@@ -1086,10 +1087,20 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
-  `why: "missing"` for the link.
-- **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
-  the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
-  (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
+  `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
+  the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
+  Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
+- **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
+  have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss. The hub's log
+  has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
+  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
+  `unconfirmed`, never as not sent. `driver.reason`:
+  - `output_lost`: the app says "Part of its output may be missing."
+  - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
+    conversation, which noclip doesn't show. Resume returns to this one."
+- **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
+  Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
+  the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
 
 **Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
 refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no
@@ -1174,6 +1185,10 @@ first state on. The app hides its own copy once the conversation shows an event 
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
   The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
   next message, but doesn't answer it before.
+- **`hit`** on the Interrupt's state names what it ended then: the `promptUid` of each message in that turn, also another
+  device's or agent's, but only the last 4. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
+  interrupted. The app can offer to go on. Without `hit`, no message was hit, or that result isn't in yet, or the user
+  ended that turn on purpose too, with an Interrupt of its own or a Stop.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
@@ -1235,6 +1250,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
+| The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
 | The box says nothing of an Interrupt was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
@@ -1364,7 +1380,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | What | Limit |
 |---|---|
 | `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
-| One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Marked `clipped` |
+| One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
 | `driver.error` | 512 B |

@@ -310,6 +310,8 @@ export interface BoxQuestion {
   /** The harness's words, cut to fit. Display only. */
   parts: Question[];
   clipped?: true;
+  /** How many more questions it asks than `parts` has: those left out to fit. */
+  moreParts?: number;
 }
 /**
  * One part of a box prompt, in order. In the first trial a box takes `text`
@@ -329,7 +331,9 @@ export interface Driver {
   run: string;
   /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
   reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
-    | "output_unusable" | "exit_unknown";
+    | "output_unusable" | "exit_unknown"
+    /** Stopped, with part of its output never read. `session_moved` wins over it. */
+    | "output_lost";
   /**
    * A failed start's own words: the harness's last lines, plain text, at most
    * 512 B. The harness wrote them, so they're shown as text and decide nothing.
@@ -623,6 +627,8 @@ export type BoxSendState = {
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
+  /** The `promptUid`s of the messages whose turn an Interrupt ended in place of the one it names, the last 4. */
+  hit?: string[];
 } & (
   | { state: "queued" | "sending"; queuePos?: number }
   | { state: "done"; outcome: Outcome; reason?: Reason }

@@ -131,6 +131,68 @@ func (r *router) unread(ctx context.Context, k child, enough time.Time) (ended, 
 	}
 }
 
+// turnOver looks once more, right before the write, whether the turn of a saved
+// Interrupt has ended: the save waits for the disk. The unread output comes first,
+// as the hub may read on meanwhile, and then the records say it. If it can't tell,
+// the Interrupt goes.
+func (r *router) turnOver(ctx context.Context, w input) bool {
+	if ended, _, err := r.unread(ctx, w.child, time.Now()); err == nil && ended {
+		return true
+	}
+	var open bool
+	err := r.local.db.DB.QueryRowContext(ctx, "SELECT turn IS ? FROM box_drivers WHERE box=? AND job=?", w.Turn, w.Box, w.Job).Scan(&open)
+	return err == nil && !open
+}
+
+// dropInterrupt settles an Interrupt of which nothing was sent, as its turn has
+// ended. That leaves a gap in the input IDs.
+func (r records) dropInterrupt(ctx context.Context, w input) error {
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := changeOne(ctx, c, `UPDATE box_inputs SET outcome='notWritten' WHERE box=? AND instance=? AND process=? AND input_id=?
+			AND outcome='pending'`, w.Box, w.Instance, w.Process, w.InputID); err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "UPDATE box_requests SET body=NULL WHERE box=? AND hub_id=? AND state='dispatched'", w.Box, w.HubID); err != nil {
+			return err
+		}
+		return sendChanged(ctx, c, w, "turn_changed")
+	})
+}
+
+// hitters are the Interrupts of a process that its agent took and that ended a
+// turn they don't name.
+const hitters = `SELECT r.hub_id,r.request_key FROM box_events c INDEXED BY box_event_turn
+	CROSS JOIN box_requests r ON r.box=c.box AND r.hub_id=c.matched_hub_id
+	WHERE c.box=?1 AND c.instance=?2 AND c.process=?3 AND c.kind='control_ok' AND c.decision='applied'
+	AND r.kind='interrupt' AND r.turn<>?4 AND ` + hitTurn + `=?4`
+
+// tellHits gives the Interrupts that ended this turn in place of the one they
+// name a new version, as only its result says that it was interrupted.
+func tellHits(ctx context.Context, c *sql.Conn, k child, turn string) error {
+	rows, err := c.QueryContext(ctx, hitters, k.Box, k.Instance, k.Process, turn)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var all []input
+	for rows.Next() {
+		w := input{child: k}
+		if err := rows.Scan(&w.HubID, &w.Key); err != nil {
+			return err
+		}
+		all = append(all, w)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, w := range all {
+		if err := sendChanged(ctx, c, w, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // turnEnd is in each frame that ends a turn. Text within a frame has its quotes
 // escaped, so it's never taken for this.
 var turnEnd = []byte(`"type":"result"`)

@@ -85,6 +85,7 @@ type start struct {
 	StockVersion                     int64
 	First                            StartMessage // saved with a new start, as a held message
 	asked                            *asked       // an agent's start: its run is checked again as the start is saved
+	unsaved                          bool         // a Resume of a session with nothing saved; only the command shows it
 	Revision                         int64
 	Outcome                          string // empty only for an unsaved proposal
 	Process                          int

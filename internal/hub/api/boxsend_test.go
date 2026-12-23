@@ -330,14 +330,20 @@ func TestBoxSendQuery(t *testing.T) {
 
 // The longest state there is fits the budget (api.md §2.9).
 func TestBoxSendStateSize(t *testing.T) {
-	s := boxes.SendState{RID: boxRID(1), Kind: "interrupt", Version: maxVersion, At: 9999999999999, State: "done", Outcome: "unconfirmed",
-		Reason: "agent_suspended", PromptUID: "0123456789abcdef:0", Receipt: []string{"acknowledged", "started", "refused", "cancelled", "discarded"}}
-	b, err := json.Marshal(struct {
-		boxSendState
-		Re string `json:"re"`
-	}{sendState(s), strings.Repeat("9", 16)})
-	if err != nil || len(b) > 400 {
-		t.Fatal(len(b), err)
+	uid := "0123456789abcdef:0"
+	for _, s := range []boxes.SendState{
+		{Kind: "interrupt", Outcome: "unconfirmed", Reason: "agent_suspended", PromptUID: uid,
+			Receipt: []string{"acknowledged", "started", "refused", "cancelled", "discarded"}},
+		{Kind: "interrupt", Outcome: "failed", Reason: "turn_changed", Receipt: []string{"acknowledged"}, Hit: slices.Repeat([]string{uid}, boxes.MaxHit)},
+	} {
+		s.RID, s.Version, s.At, s.State = boxRID(1), maxVersion, 9999999999999, "done"
+		b, err := json.Marshal(struct {
+			boxSendState
+			Re string `json:"re"`
+		}{sendState(s), strings.Repeat("9", 16)})
+		if err != nil || len(b) > 400 {
+			t.Fatal(len(b), err)
+		}
+		t.Log(len(b), "bytes")
 	}
-	t.Log(len(b), "bytes")
 }

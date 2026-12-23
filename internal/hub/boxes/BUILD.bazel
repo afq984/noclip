@@ -21,8 +21,11 @@ go_library(
         "issuer.go",
         "list.go",
         "live.go",
+        "loopbound.go",
         "marks.go",
         "messages.go",
+        "msgask.go",
+        "msgserve.go",
         "observations.go",
         "opening.go",
         "output.go",
@@ -65,6 +68,7 @@ go_library(
 
 go_test(
     name = "boxes_test",
+    timeout = "long",  # On a busy machine a shard comes close to five minutes.
     srcs = [
         "admission_crash_test.go",
         "admission_test.go",
@@ -83,6 +87,7 @@ go_test(
         "delivery_test.go",
         "eligible_test.go",
         "exited_test.go",
+        "faulted_test.go",
         "helper_test.go",
         "host_test.go",
         "hostfolder_test.go",
@@ -98,6 +103,8 @@ go_test(
         "live_test.go",
         "marks_test.go",
         "messages_test.go",
+        "msgask_test.go",
+        "msgserve_test.go",
         "observations_test.go",
         "opening_agents_test.go",
         "opening_box_test.go",
@@ -105,6 +112,7 @@ go_test(
         "output_test.go",
         "power_test.go",
         "prompts_test.go",
+        "read_to_its_end_test.go",
         "reader_test.go",
         "realclaude_test.go",
         "realinterrupt_test.go",
@@ -128,11 +136,13 @@ go_test(
         "supervisor_test.go",
         "transcript_test.go",
         "turns_test.go",
+        "unsaved_test.go",
         "views_test.go",
         "writer_test.go",
     ],
     data = [
         "//cmd/noclip-box",  # keep
+        "//cmd/noclip-msg",  # keep
         "//internal/hub/boxes/claude:testdata/background-agent.jsonl",  # keep
         "//internal/transcript:testdata",
         "@claude_code_linux_amd64//:claude",  # keep
@@ -141,9 +151,10 @@ go_test(
     # TestRealClaudeInBox runs the pinned CLI in bubblewrap, against a local stub.
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
+        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
         "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
     },  # keep
-    shard_count = 4,
+    shard_count = 8,
     deps = [
         "//internal/agentwire",
         "//internal/box/client",

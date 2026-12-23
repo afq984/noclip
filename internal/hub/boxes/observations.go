@@ -1,11 +1,17 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"math"
 	"reflect"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // Version zero means no state. A version without bytes or bytes without
@@ -63,6 +69,41 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		WHERE box=? AND instance=? AND process=? AND job=? AND start_id=?
 		ON CONFLICT DO UPDATE SET code=code WHERE kind='fault'`,
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
+}
+
+// logFault logs a stream's first fault. The log is kept and passed on, and a
+// faulted line of stream-json is often a message or a tool's output, so text is
+// logged only where it reads as something printed instead, as why a process
+// failed, which is nowhere else. Something printed without a line end runs into
+// the frame after it, so only what stands before a { or [ of its own is logged.
+func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in claude.Input) {
+	var known bool
+	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
+		WHERE box=? AND instance=? AND process=? AND stream=? AND kind='fault')`,
+		k.Box, k.Instance, k.Process, fault.Stream).Scan(&known); err != nil || known {
+		return
+	}
+	var line []byte
+	if at := fault.Start - in.Checkpoint.Stdout; fault.Stream == "stdout" && at >= 0 && at < int64(len(in.Stdout)) {
+		line, _, _ = bytes.Cut(in.Stdout[at:], []byte("\n"))
+	}
+	said := fmt.Sprintf("%d bytes so far", len(line))
+	// Only of a line that isn't JSON. After a gap a piece may begin in the middle
+	// of one.
+	if fault.Code == "malformed" || fault.Code == "truncated" {
+		printed := line
+		for i, b := range line {
+			if b == '{' || b == '[' && (i == 0 || line[i-1] != 0x1b) { // ESC [ is a terminal's colour
+				printed = line[:i]
+				break
+			}
+		}
+		if len(bytes.TrimSpace(printed)) > 0 && !json.Valid(line) {
+			said = fmt.Sprintf("%q", printed[:min(len(printed), 500)])
+		}
+	}
+	log.Printf("box %s: process %d: %s can't be followed (%s) from byte %d: %s",
+		k.Box, k.Process, fault.Stream, fault.Code, fault.Start, said)
 }
 
 func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults ...streamRange) error {
@@ -139,6 +180,9 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 			}
 		}
 		for _, fault := range faults {
+			if batch != nil {
+				logFault(ctx, c, k, fault, batch.in)
+			}
 			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
 				return err
 			}
@@ -216,6 +260,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		if decision == "applied" && match.Valid {
 			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
+				return err
+			}
+		}
+		if decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(endedEarly)) {
+			if err := tellHits(ctx, c, k, e.Turn); err != nil {
 				return err
 			}
 		}

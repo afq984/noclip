@@ -270,10 +270,11 @@ type BoxBackground struct {
 
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.
 type BoxQuestion struct {
-	ID      string         `json:"id"`
-	Since   int64          `json:"since"`
-	Parts   []QuestionPart `json:"parts"`
-	Clipped bool           `json:"clipped,omitempty"`
+	ID        string         `json:"id"`
+	Since     int64          `json:"since"`
+	Parts     []QuestionPart `json:"parts"`
+	Clipped   bool           `json:"clipped,omitempty"`
+	MoreParts int            `json:"moreParts,omitempty"` // of its questions, left out to fit
 }
 
 // QuestionPart is one question of those asked together.

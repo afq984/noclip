@@ -39,6 +39,19 @@ func interruptFrame(t *testing.T, c net.Conn, k child, q request, id uint64, can
 	return l.ID
 }
 
+// lastLook answers the look at the agent's output that comes before an
+// Interrupt's write, on a connection of its own.
+func lastLook(t *testing.T, l *net.UnixListener, instance string) {
+	t.Helper()
+	c := startPeer(t, l, instance)
+	var q wire.Request
+	check(t, wire.Read(c, &q))
+	if q.Op != "read" || q.Stream != "stdout" {
+		t.Fatalf("got %+v", q)
+	}
+	check(t, wire.Write(c, wire.Reply{}))
+}
+
 func stopFixture(t *testing.T) (*Manager, *fixture, box, *net.UnixListener, child, *router) {
 	t.Helper()
 	m, f := manager(t)
@@ -146,6 +159,7 @@ func TestInterruptPriority(t *testing.T) {
 	}
 	check(t, wire.Write(c, wire.Reply{Outcome: "written"}))
 	wantWrite(t, ongoing, 1, client.Written)
+	lastLook(t, l, b.Instance)
 	id := interruptFrame(t, c, k, q, 2, false)
 	saved, err := loadInput(ctx, f.db.DB, k, q)
 	check(t, err)
@@ -721,7 +735,11 @@ func TestStopDetach(t *testing.T) {
 				q.Kind, q.Turn = op, "at:0"
 				call = func() error { _, err := r.issueInterrupt(ctx, k, q); return err }
 			}
-			done := attempt(call)
+			done, open := attempt(call), 4
+			if op == "interrupt" {
+				lastLook(t, l, b.Instance)
+				open++ // the connection it looks on
+			}
 			c := startPeer(t, l, b.Instance)
 			if op == "close" {
 				inputFrame(t, c, "close", k, 0, nil)
@@ -734,7 +752,7 @@ func TestStopDetach(t *testing.T) {
 				t.Fatal("unregistered call")
 			case <-time.After(30 * time.Millisecond):
 			}
-			runtimeFDs(t, m.runtime, 4)
+			runtimeFDs(t, m.runtime, open)
 			m.detach(r)
 			refused(t, "detached call", receive(t, done))
 			check(t, receive(t, joined))

@@ -51,6 +51,18 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 - **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
   opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
   hub's settle time against the device's read marker, never from a literal `done`.
+- **A box's or host agent** gets no `done` and no settle time from the hub. Its row reads Done ● while
+  it's idle, with no `background.agents`, and has a result (`completionSeq`) this device hasn't had
+  on screen, and Idle from then on. What a device's first list from the hub holds counts as seen,
+  and again after its data is cleared.
+- **Work in the background** (`background`, box and host agents). While `agents` run, the row reads
+  Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
+  then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
+  where the state word leads it.
+  The conversation's header adds the counts to the state's word: "Working · 2 subagents",
+  "Idle · 1 command running", "Working · 2 subagents · 1 command". With subagents only, the button
+  is Send: no turn is open. A list that empties is shown a second longer, since a turn often starts
+  just after (api.md §2.9).
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
@@ -346,7 +358,7 @@ and appear read-only as "Set on the hub".
 │ DISPLAY                              │
 │ Theme       (System)(Light)(Dark)    │
 │ Thinking          (Hidden)(Folded)   │
-│ Ctrl/⌘+Enter sends; Enter = newline  │
+│ Enter sends; Shift+Enter = newline   │
 │ DATA  Cache 12.4/50 MB     [Clear]   │
 │       2 drafts · 1 held message      │
 │ MACHINES  Local ✓ devbox ✓ sandbox-2 │
@@ -422,15 +434,19 @@ resumes. A box agent's group row shrinks to one line only while *Needs you* also
 questions and approvals it holds an agent whose last turn's outcome is unknown. Line 2 of each
 attention row starts with the box. Then come the box groups in the hub's order, then the machine
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
-user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
-heading says why the box can't take work; a running box says nothing.
-A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
-restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
-The box's name gives way to the heading's word, which is never cut.
-Under the heading there is a sentence only for what the word and the button don't say: a check
-that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
-box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
-know adds nothing.
+user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box's
+stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
+Where no agent of a box or the host is left at work, as after the computer restarts, the line is
+open, unless the user closed it then; it stays open while the page does.
+One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
+line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
+A box heading says why the box can't take work; a running box says nothing. A heading is orange only
+when the box waits for the user: "Not installed", "Failed", "Needs a restart", "Not confirmed",
+"Still running" and "Closed". The others are as quiet as "unreachable". The box's name gives way to
+the heading's word, which is never cut. Under the heading there is a sentence only for what the word
+and the button don't say: a check that failed, a setup that failed, an unconfirmed Start or Stop.
+"No agents." is said of a running box the hub is in touch with. A phase the app doesn't know reads
+"Unknown", and a reason it doesn't know adds nothing.
 
 **Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
 no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
@@ -450,6 +466,14 @@ hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disa
 or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
 until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
+
+**The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it
+has a button under its heading: **Stop host…** (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again** (an unconfirmed Start, a failed check while it's up). The
+sheet reads "Host · ‹its state›", then "Ends 2 agents, 1 in the middle of work. Files stay.", or,
+out of touch, "Ends every host agent. Unfinished work may be lost; files stay.", then "The host
+starts again with the next agent or Resume." (closed: "It stays closed; the hub's log says why."),
+and **Stop host**.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
@@ -539,6 +563,10 @@ opened from (a group row, even a one-line one, or its *Needs you* row). With no 
 (a URL, a push, a reload) it is the *Needs you* row while it shows, else the group row; Alt+↑/↓
 select the group row and Alt+N the *Needs you* row; a folded group hands it to the other row. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
 user answers a question in another, selecting an answer and then sending it.
+With a mouse or trackpad, opening an agent by a tap on its row or by Alt+↑/↓ or Alt+N puts the
+cursor in its field, so what's typed goes to it. Not on a phone, where the keyboard would cover the
+conversation; nor with a card to answer, whose options their keys pick (§6.3), nor where focusing
+the field opens Screen (unknown status).
 
 **Preview 1 only.** The preview runs only when its own server opts in (`web/scripts/server.mjs
 --preview`) and the URL asks for it. Asked for anywhere else, the page says "Open this preview on
@@ -563,7 +591,8 @@ It can do anything you can, without asking."
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
 
-**Start** (Ctrl+Enter, Cmd+Enter on a Mac) needs a place and a message. It sends one `agent.start`
+**Start** (Enter at a desk, Ctrl+Enter or Cmd+Enter anywhere, as in the composer, §5.1) needs a place
+and a message. It sends one `agent.start`
 with the message inside (api.md §2.9), saved on the device first with its key, and asked again with
 that key until the hub answers, so no second agent is made. The screen then becomes the agent's
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
@@ -574,11 +603,13 @@ send what the old one saved: the text stays in the field, as one that may not ha
 ### 5.1 Layout, Send and keys
 
 The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. With
-`enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends; on a
-hardware keyboard Ctrl/⌘+Enter sends. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
+`enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends. At a desk
+(a mouse or trackpad) Enter sends and Shift+Enter makes a new line. Ctrl/⌘+Enter sends everywhere,
+and an Enter that only finishes a composed character never does. The same holds for every agent, and
+on New agent. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
 below it (44 px on touch, 32 px with a mouse).
 The arrow means Send and Queue (Queue still sends; the hub holds it), the tray Hold and the
-terminal Type; the word is visually hidden and the title includes Ctrl+Enter. Every state except
+terminal Type; the word is visually hidden and the title includes the key that sends. Every state except
 Send has a quiet 12 px line in the composer card's bottom row, between attach and Send: "Sends when
 the turn ends", "Sends after you answer the prompt", "Offline; sends when you reconnect", "Types
 straight into the terminal".
@@ -594,6 +625,24 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
 | session not yet known | (disabled) | reason shown under the field |
+
+A box or host agent's open questions stand in a card above the field, with their options, to read
+only for now: the hub takes no answer yet. Under them: "Can't be answered here yet. Press Stop, then
+write your answer." (without the second sentence where there is no Stop), and nothing is said beside
+the field. Answering from the card comes next: the user answers from the agent's view (decisions).
+
+At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
+harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
+plain text; without any, "Claude Code didn't start and gave no reason." Then "Start again…", which
+opens New agent with the same place and the message this device sent. The message stays as it was
+sent, without its own card and "Send again". While a message of the user's own stands in a
+conversation whose page hasn't come, neither "Loading conversation…" nor "No conversation yet." is
+said, so that it doesn't move (tasks/first-day-ux-3.md, points 1 and 2). A stopped agent's lost output
+and its switch to another conversation are said there too, in grey, like "Interrupted".
+
+A box or host that's stuck, so that nothing can be sent, has "Stop box…" or "Stop host…" in the
+conversation too, where Resume stands, and it opens the same sheet as under its heading
+(tasks/first-day-ux-2.md, choice 2; first-day-ux-3.md, point 6).
 
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB
@@ -947,7 +996,8 @@ after the hub ack if still working. Keys are never held offline.
 For an agent in a box or on the host, Stop takes Send's place in the composer while the agent has an
 open turn and the field is empty; typing brings Send back. It ignores presses for 600 ms after it
 appears, so a double tap on Send can't interrupt. Each press posts one Interrupt, never posted
-again (`api.md` §2.9). The hint line reads "Stopping…" until the turn ends; a refusal, or 30 s with
+again (`api.md` §2.9). The hint line is empty beside Stop: how a message goes in is said from the
+first letter, when the button is Send. It reads "Stopping…" until the turn ends; a refusal, or 30 s with
 the turn still open, says so and offers Stop again.
 
 An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub

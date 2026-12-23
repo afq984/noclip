@@ -22,6 +22,11 @@ const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
     sendNote: more.sendNote ?? "",
     boxResumes: { of: () => undefined },
+    boxAsks: {
+      stopped: () => false,
+      pending: () => undefined,
+      failure: () => "",
+    },
   }) as unknown as HubStore;
 const line = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
   const m = model(on, more);
@@ -60,10 +65,26 @@ test("a refusal of what was sent comes before Resume and before Start box", () =
   assert.equal(line(stopped, agent(stopped, ended))?.show, "start-box");
 });
 
-test("a closed box offers neither", () => {
+test("a closed box offers neither, only its Stop", () => {
   for (const on of [box, host]) {
     const closed: Box = { ...on, reason: "closed" };
-    assert.equal(line(closed, agent(closed, ended))?.show, "hint");
+    assert.equal(line(closed, agent(closed, ended))?.show, "stop-box");
+  }
+});
+
+test("a stuck host or box is stopped from the line, a healthy one isn't", () => {
+  for (const on of [box, host]) {
+    const stuck: Box = { ...on, router: "restart" };
+    const said = line(stuck, agent(stuck, { state: "live" }));
+    assert.equal(said?.show, "stop-box");
+    assert.match((said as { text: string }).text, /^Can't send yet: /);
+    assert.equal(line(on, agent(on, { state: "live" }))?.show, "hint");
+    // One that still takes messages keeps its line, though its list offers Stop.
+    const changed: Box = { ...on, reason: "settings_changed" };
+    assert.equal(
+      line(changed, agent(changed, { state: "live" }))?.show,
+      "hint",
+    );
   }
 });
 
@@ -108,4 +129,32 @@ test("an unknown outcome asks for a Resume only where there is one", () => {
     unknown({ state: "stopped" }),
     "Can't send: the agent has ended",
   );
+});
+
+test("nothing is said beside Stop until it has something to say", () => {
+  const working = { ...agent(box, { state: "live" }), turn: "t1" };
+  const beside = (stop?: string) =>
+    composerLine(model(box), working, {
+      hint: "goes in at a safe point",
+      held: "",
+      turn: "t1",
+      stop,
+    });
+  assert.equal(beside(), undefined);
+  assert.deepEqual(beside("Stopping…"), {
+    show: "hint",
+    text: "Stopping…",
+    whole: true,
+  });
+});
+
+test("with a question open, nothing promises when a message goes in", () => {
+  const asking = {
+    ...agent(box, { state: "live" }),
+    questions: [{ id: "q1", since: 0, parts: [{ question: "Which?" }] }],
+  } as Agent;
+  assert.equal(line(box, asking), undefined);
+  // A hold is still said.
+  const recovering: Box = { ...box, router: "recovering" };
+  assert.equal(line(recovering, asking)?.show, "hint");
 });

@@ -207,6 +207,9 @@ func (p *releasePeer) killHub(t *testing.T, op, cut string) {
 			check(t, err)
 			defer c.Close()
 		} else {
+			if op == "interrupt" {
+				lastLook(t, p.l, p.b.Instance)
+			}
 			c = startPeer(t, p.l, p.b.Instance)
 			if cut != "saved" {
 				var q wire.Request

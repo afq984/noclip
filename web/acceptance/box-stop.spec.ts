@@ -120,7 +120,12 @@ test("Stop is described by nothing, and its words are read out as they change", 
   page,
 }) => {
   await open(page, "working");
+  // Nothing beside it: how Send goes comes with the first letter.
+  await expect(hint(page)).toHaveCount(0);
+  await field(page).fill("a");
   await expect(hint(page)).toContainText("without interrupting");
+  await field(page).fill("");
+  await expect(hint(page)).toHaveCount(0);
   await expect(stop(page)).not.toHaveAttribute("aria-describedby");
   const said = page.locator(".composer [role=status]");
   await expect(said).toHaveText("");
