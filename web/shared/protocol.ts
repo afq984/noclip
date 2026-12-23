@@ -82,8 +82,9 @@ export interface ToolCall {
 }
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
- * or nobody can tell whether it did. */
-export type NoticeEvent = "ended" | "interrupted" | "error" | "stopped" | "cut_off" | "failed" | "unknown";
+ * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
+ * conversation this is wasn't delivered, as it stopped first. */
+export type NoticeEvent = "ended" | "interrupted" | "error" | "stopped" | "cut_off" | "failed" | "unknown" | "undelivered";
 type EventBody =
   | ({
       kind: "user";
@@ -91,7 +92,8 @@ type EventBody =
       /** There when not all of it is the user's: an agent wrote it all (`agent`, and `name`
        * which it chose), or some of it or the hub can't tell (empty). With `event` it is
        * noclip's notice about `agent`, which this one started, and the text is what that
-       * agent said: its last message, its error, or what a failed start printed. It can be "". */
+       * agent said: its last message, its error, or what a failed start printed. It can be "".
+       * With `undelivered`, `agent` may also be this one's starter, and the text is the message. */
       from?: { agent?: string; name?: string; event?: NoticeEvent };
       images?: ImageStub[];
     } & Clip)
@@ -410,6 +412,23 @@ export interface Agent extends ChatAgent {
    * A zero is left out, and the field when both are.
    */
   background?: { agents?: number; commands?: number };
+  /**
+   * Another program has a live host agent's session, or had it. Meanwhile the hub
+   * writes the agent no message: each stays `queued`. Answers, Interrupt and Stop
+   * go through. `open`: the program has the session now, and once it's gone the
+   * agent goes on by itself. `written`: it's gone, but the agent doesn't know what
+   * was said there, and a message to it would cut that out of the conversation.
+   * That lasts until the user stops the agent; Resume then takes it in.
+   */
+  elsewhere?: {
+    state: "open" | "written";
+    /** It is or was in a terminal; else some other run of Claude Code, such as `claude -p --resume`. */
+    terminal?: true;
+    /** When the hub saw it come, or with `written` go. Left out if the hub started later. */
+    since?: number;
+    /** While `open`: its process, to find a forgotten one by. */
+    pid?: number;
+  };
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */

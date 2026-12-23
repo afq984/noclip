@@ -61,6 +61,7 @@ const noticeWords: Record<NoticeEvent, [before: string, after: string]> = {
   cut_off: ["", "stopped in the middle of its work"],
   failed: ["", "didn't start"],
   unknown: ["Can't tell whether", "started"],
+  undelivered: ["The message to", "wasn't delivered"],
 };
 /** Whether an event is such a notice, which is neither the user's message nor an agent's. */
 export const isNotice = (e: TranscriptEvent) =>
