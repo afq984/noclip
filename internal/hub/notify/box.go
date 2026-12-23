@@ -94,8 +94,10 @@ func (n *Manager) boxPayload(out map[string]any, a hub.Agent, kind string, show 
 	out["url"] = "/a/" + url.PathEscape(a.M) + "/" + url.PathEscape(a.Term)
 	out["body"] = box + " · " + a.HarnessName
 	switch {
-	case kind == "error":
+	case kind == "error" && a.Driver.Ended():
 		out["title"] = a.Name + " stopped with an error"
+	case kind == "error": // only the turn failed: the agent still takes messages
+		out["title"] = a.Name + " hit an error"
 	case kind == "finished":
 		if b := a.Background; b != nil && b.Commands > 0 {
 			noun := "commands"

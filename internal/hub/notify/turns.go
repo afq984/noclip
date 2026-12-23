@@ -1,6 +1,6 @@
 package notify
 
-// "Finished" and "stopped with an error" for agents in boxes.
+// "Finished" and the errors for agents in boxes.
 
 import (
 	"context"

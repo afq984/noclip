@@ -1629,10 +1629,11 @@ this one started, directly or further down, works, and one push covers all that 
 that waits for an answer doesn't hold it. An Interrupt or Stop sends none, also for what was still
 waiting, and nor does a box that stops while a push is held back.
 `error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
-kept running. It doesn't wait for turns that others start. After one, an error result is silent
-until a turn succeeds or the user writes. `notify_turns` keeps what was dealt with: an agent met for
-the first time is taken as it stands, and a turn that ended while the hub was off sends one push.
-Turns of an earlier run aren't read.
+kept running. The first reads "‹name› hit an error", as the agent still takes messages; one whose
+process has ended reads "‹name› stopped with an error". It doesn't wait for turns that others start.
+After one, an error result is silent until a turn succeeds or the user writes. `notify_turns` keeps
+what was dealt with: an agent met for the first time is taken as it stands, and a turn that ended
+while the hub was off sends one push. Turns of an earlier run aren't read.
 
 A box or the host that stops without a Stop, with agents in the middle of a turn, is one `error` push,
 "Host stopped" or "Box web stopped", "3 agents were working", and none per agent: 20 s after its run

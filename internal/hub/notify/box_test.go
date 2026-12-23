@@ -218,6 +218,20 @@ func TestOneAgentsErrorDoesNotEndTheRound(t *testing.T) {
 	}
 }
 
+func TestBoxPayloadOfAnError(t *testing.T) {
+	r := newBoxRig(t)
+	a := done("a-1", 1)
+	a.Name = "site"
+	for _, c := range []struct {
+		a     hub.Agent
+		title string
+	}{{a, "site hit an error"}, {gone(a), "site stopped with an error"}} {
+		if p := r.n.payload(c.a, "error", false, 0, nil, time.Now()); p["title"] != c.title {
+			t.Error(p["title"], "want", c.title)
+		}
+	}
+}
+
 func TestBoxPayload(t *testing.T) {
 	r := newBoxRig(t)
 	a := boxAgent("a-1", "blocked", "q1")
