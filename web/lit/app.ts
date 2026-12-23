@@ -1240,7 +1240,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const searching = this.query.trim() !== "";
     const rows = searching
       ? m.history
-      : m.history.filter((row) => !row.live && !this.listedAgent(row));
+      : m.history.filter((row) => !this.inList(row));
     // Machines that aren't connected and have rows here that can't be opened. This computer's
     // are mostly read from their files all the same.
     const away = m.machines.filter(
@@ -1306,6 +1306,14 @@ export class HubApp extends SignalWatcher(LitElement) {
     return isBoxTarget(row.m)
       ? this.hub.agents.find((a) => a.m === row.m && a.term === row.term)
       : undefined;
+  }
+  /** Whether the list of agents shows this row's conversation: a box or host agent's, running or
+   * not, and a terminal's while it runs. A running one of no listed agent isn't shown there. */
+  private inList(row: HistoryRow) {
+    return isBoxTarget(row.m)
+      ? !!this.listedAgent(row)
+      : row.live &&
+          this.hub.agents.some((a) => a.m === row.m && a.term === row.term);
   }
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
   private pastRow(row: HistoryRow, away: Machine[]) {
