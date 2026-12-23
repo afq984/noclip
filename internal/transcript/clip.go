@@ -64,6 +64,9 @@ func Copy(events []Event) []Event {
 			if own(&e.Call.Command) {
 				own(&e.Call.Command.More)
 			}
+			if own(&e.Call.Proposal) {
+				own(&e.Call.Proposal.More)
+			}
 			if own(&e.Call.Agent) && own(&e.Call.Agent.Prompt) {
 				own(&e.Call.Agent.Prompt.More)
 			}
@@ -73,6 +76,12 @@ func Copy(events []Event) []Event {
 		}
 		if own(&e.Result) {
 			own(&e.Result.More)
+			if own(&e.Result.Approved) {
+				own(&e.Result.Approved.More)
+			}
+			if own(&e.Result.Said) {
+				own(&e.Result.Said.More)
+			}
 			if own(&e.Result.Diff) {
 				e.Result.Diff.Files = slices.Clone(e.Result.Diff.Files)
 			}
@@ -131,6 +140,9 @@ func TrimWith(events []Event, handle func(EventID, string) string) {
 			if c.Agent != nil && c.Agent.Prompt != nil {
 				clipChars(c.Agent.Prompt, 280, h("prompt"))
 			}
+			if c.Proposal != nil {
+				clipBytes(&c.Proposal.Clip, 16<<10, 16<<10, h("proposal"))
+			}
 			trimDiff(c.Diff, h("diff"))
 		}
 		if r := e.Result; r != nil {
@@ -142,6 +154,12 @@ func TrimWith(events []Event, handle func(EventID, string) string) {
 				r.Text = lineHead(s, 20, 2<<10)
 				r.More = more(s, h("text"))
 				r.More.Tail = lineTail(s, 20, 2<<10)
+			}
+			if r.Approved != nil {
+				clipBytes(&r.Approved.Clip, 16<<10, 16<<10, h("approved"))
+			}
+			if r.Said != nil {
+				clipBytes(r.Said, 16<<10, 4<<10, h("said"))
 			}
 			trimDiff(r.Diff, h("diff"))
 		}
@@ -209,6 +227,18 @@ func Field(e Event, name string) (string, *Diff, bool) {
 	case "prompt":
 		if e.Call != nil && e.Call.Agent != nil && e.Call.Agent.Prompt != nil {
 			return e.Call.Agent.Prompt.Text, nil, true
+		}
+	case "proposal":
+		if e.Call != nil && e.Call.Proposal != nil {
+			return e.Call.Proposal.Text, nil, true
+		}
+	case "approved":
+		if e.Result != nil && e.Result.Approved != nil {
+			return e.Result.Approved.Text, nil, true
+		}
+	case "said":
+		if e.Result != nil && e.Result.Said != nil {
+			return e.Result.Said.Text, nil, true
 		}
 	case "summary":
 		if e.Notice != nil && e.Notice.Code == "summary" {

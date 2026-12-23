@@ -111,7 +111,7 @@ type Thinking struct {
 type ToolCall struct {
 	CallID     string     // Claude tool_use.id; Codex call_id or item id
 	Name       string     // the tool's own name, verbatim
-	Tool       string     // edit|exec|read|search|fetch|delete|move|task|plan|question|other
+	Tool       string     // edit|exec|read|search|fetch|delete|move|task|plan|proposal|question|other
 	Title      string     // one line, at most 200 chars (text.ts:42-45, 55-102)
 	Path, To   string     // edit/read/delete/move
 	Command    *Clip      // exec; up to 2 KiB inline
@@ -124,12 +124,14 @@ type ToolCall struct {
 	Agent      *AgentRef  // task
 	Questions  []Question // question (AskUserQuestion)
 	Plan       []PlanItem // plan (TodoWrite, update_plan)
+	Proposal   *Proposal  // proposal (ExitPlanMode); up to 16 KiB inline
 	Quiet      bool       // plumbing (Codex exec): drawn folded and dim
 }
 type AgentRef struct { Type, Desc string; Prompt *Clip } // Type: subagent_type, else model
 type Question struct { Header, Question string; Multiple bool; Options []Option }
 type Option struct { Label, Description string }
 type PlanItem struct { Title, Status string } // pending|in_progress|done|blocked|dropped
+type Proposal struct { Clip; Sum string } // Sum: of the whole text without the space around it
 
 type ToolResult struct {
 	CallID  string  // "" when the row names none
@@ -142,6 +144,8 @@ type ToolResult struct {
 	Images  []Image
 	Answers []QA    // AskUserQuestion: each question with the raw answer string
 	AgentID string  // a subagent the result names (toolUseResult.agentId)
+	Approved *Proposal // the plan the user approved, in place of the text (toolUseResult.plan)
+	Said     *Clip     // what the user said as they sent a plan back from the app
 }
 type QA struct { Question, Answer string }
 type TaskUpdate struct {
@@ -178,6 +182,10 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
    `task` with that `callId`.
    - A call with no result is pending. A `running` result stays running until its `task` arrives.
    - A `result` whose call isn't held is a standalone card until an older page brings the call in.
+   - Under a `proposal`, `approved` tells that the user approved it, and another `Sum` than the call's that the plan was
+     changed after they saw it. `denied` with `said` tells that they sent it back, and without that it was stopped, or
+     turned down in a terminal, where the text says how. Under any other call `said` and `approved` mean nothing: a tool
+     can print the same words.
 2. **Grouping.** Quiet calls fold into their group with no row of their own. Consecutive
    `unknown` events show as one "Unsupported records (types …)" row.
 3. **Order and de-duplication.** Events are drawn in id order. Pages may overlap, so they are

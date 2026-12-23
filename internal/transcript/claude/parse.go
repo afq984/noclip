@@ -11,7 +11,12 @@ import (
 	"time"
 )
 
-const Version = "claude9"
+const Version = "claude10"
+
+// PlanSaid goes before the user's words about a plan that they send back from the
+// app. Claude Code hands them to the model as the tool's error, which doesn't say
+// whose they are.
+const PlanSaid = "The user read this plan and doesn't approve it yet. To tell you what to change, the user said:\n\n"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -340,6 +345,9 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	// A row's toolUseResult tells of one call. Beside several results nothing
 	// says which, and copying it to each would grow with their product.
 	raw := row.Get("toolUseResult")
+	if raw == nil { // as Claude Code prints it
+		raw = row.Get("tool_use_result")
+	}
 	results := 0
 	for _, b := range blocks {
 		if b.Get("type").String() == "tool_result" {
@@ -412,6 +420,12 @@ func result(raw, b *t.Value) t.Event {
 		r.Status = "denied"
 	case b.Get("is_error").Bool():
 		r.Status = "error"
+	}
+	if plan := raw.Get("plan").String(); plan != "" && r.Status == "ok" && strings.HasPrefix(text, "User has approved") {
+		r.Approved, r.Text, r.Lines = t.NewProposal(plan), "", 0
+	}
+	if words, ok := strings.CutPrefix(text, PlanSaid); ok && r.Status == "error" {
+		r.Status, r.Said = "denied", &t.Clip{Text: words}
 	}
 	for _, x := range b.Get("content").List() {
 		if x.Get("type").String() == "image" {

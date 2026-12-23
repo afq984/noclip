@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
 
 // askUser is the tool with which an agent asks the user something.
@@ -47,10 +48,6 @@ type Answer struct {
 	Approve bool
 }
 
-// changes goes before the user's words about a plan. Claude Code hands them to the
-// model as the tool's error, which doesn't say whose they are.
-const changes = "The user read this plan and doesn't approve it yet. To tell you what to change, the user said:\n\n"
-
 // AnswerLine answers a request that asked. What came with it goes back as it came.
 // The line carries no permission rules. id is the records' own.
 func (a Asked) AnswerLine(id, request string, with Answer) (Line, error) {
@@ -65,7 +62,7 @@ func (a Asked) AnswerLine(id, request string, with Answer) (Line, error) {
 	case a.Kind == "plan" && !values && with.Text == "" && with.Approve:
 		response["updatedInput"] = a.raw
 	case a.Kind == "plan" && !values && with.Text != "" && !with.Approve:
-		response = object{"behavior": "deny", "message": changes + with.Text}
+		response = object{"behavior": "deny", "message": rows.PlanSaid + with.Text}
 	default:
 		return Line{}, errLine
 	}

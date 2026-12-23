@@ -26,6 +26,8 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/transcript"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
 
 const insideReal = "NOCLIP_TEST_REAL_CLAUDE"
@@ -578,7 +580,7 @@ func TestRealClaudePlanAnswer(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	file := regexp.MustCompile(`/[^"\\ ]*/\.claude/plans/[\w-]+\.md`)
 	plan := func(said, text string) map[string]any {
-		return map[string]any{"file_path": file.FindString(said), "content": text}
+		return map[string]any{"file_path": file.FindString(said), "content": text + "\n\n- One\n"}
 	}
 	model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
 		used := func(tool string) bool { return strings.Contains(said, "toolu_"+tool) }
@@ -621,7 +623,7 @@ func TestRealClaudePlanAnswer(t *testing.T) {
 		t.Helper()
 		until(t, text, func() bool {
 			a := read()
-			if len(a.Questions) != 1 || a.Questions[0].Kind != "plan" || a.Questions[0].Parts[0].Question != text {
+			if len(a.Questions) != 1 || a.Questions[0].Kind != "plan" || strings.TrimSpace(a.Questions[0].Parts[0].Question) != text+"\n\n- One" {
 				return false
 			}
 			question = a.Questions[0].ID
@@ -645,5 +647,34 @@ func TestRealClaudePlanAnswer(t *testing.T) {
 		if s := f.appSays(t, "device")[rid]; s.Outcome != "delivered" {
 			t.Errorf("reads %+v", s)
 		}
+	}
+	// The conversation tells what became of each plan.
+	saved := model.requests()
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(file.FindString(saved[len(saved)-1])), "../projects/*/*.jsonl"))
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	data, err := os.ReadFile(files[0])
+	check(t, err)
+	var plans []string
+	sum := ""
+	for line := range bytes.Lines(data) {
+		row, err := transcript.Decode(line)
+		check(t, err)
+		for _, e := range rows.Parse(row, transcript.Context{}) {
+			switch {
+			case e.Call != nil && e.Call.Proposal != nil:
+				plans, sum = append(plans, e.Call.Title), e.Call.Proposal.Sum
+			case e.Result != nil && e.Result.Said != nil:
+				plans = append(plans, e.Result.Status, e.Result.Said.Text)
+			case e.Result != nil && e.Result.Approved != nil:
+				plans = append(plans, e.Result.Status, fmt.Sprint(e.Result.Approved.Sum == sum))
+			case e.Result != nil && e.Result.Status == "denied":
+				plans = append(plans, e.Result.Status)
+			}
+		}
+	}
+	if got := strings.Join(plans, ", "); got != "The plan, denied, Make it smaller, A smaller plan, ok, true" {
+		t.Errorf("the conversation tells %s", got)
 	}
 }

@@ -189,6 +189,24 @@ func TestHardPageBudgets(t *testing.T) {
 	}
 }
 
+// A plan that takes much room on the wire is cut further, and not hidden whole.
+func TestPlanPreview(t *testing.T) {
+	long := strings.Repeat("<", 16<<10)
+	for field, e := range map[string]transcript.Event{
+		"proposal": {Kind: "call", Call: &transcript.ToolCall{Proposal: transcript.NewProposal(long)}},
+		"approved": {Kind: "result", Result: &transcript.ToolResult{Approved: transcript.NewProposal(long)}},
+		"said":     {Kind: "result", Result: &transcript.ToolResult{Said: &transcript.Clip{Text: long}}},
+	} {
+		events := []transcript.Event{e}
+		if !shrink(events, transcript.Handles("key", "0123456789abcdef"), func() int { return replyBytes(events) }) {
+			t.Errorf("%s: %d bytes", field, replyBytes(events))
+		}
+		if handles := cuts(t, events[0]); len(handles) != 1 || !strings.HasSuffix(handles[0], "/"+field) {
+			t.Errorf("%s: cut as %q", field, handles)
+		}
+	}
+}
+
 func TestStructuralRowOverflowRemainsFetchable(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "row.jsonl")
 	content := []any{}

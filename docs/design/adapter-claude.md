@@ -323,7 +323,7 @@ the user's own words. In place of `answers`, `response` holds one text as the re
   the model hears of it, with the mode already back.
 - **What noclip can't rule out:** Claude Code reads the plan file again as the plan is approved. If something in the box
   changed it since the agent asked, the model is told that this text was approved, and not the one the user read. The
-  approved text stands in the tool's result, so the conversation has it.
+  conversation has both texts, and says so (`Proposal` in [transcript-events.md](transcript-events.md)).
 
 ### Interrupt, Drain and Stop now
 

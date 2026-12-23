@@ -109,7 +109,7 @@ func ParseHandle(s string) (Handle, error) {
 		return Handle{}, fmt.Errorf("invalid handle")
 	}
 	switch a[1] {
-	case "text", "command", "prompt", "diff", "summary", "row":
+	case "text", "command", "prompt", "proposal", "approved", "said", "diff", "summary", "row":
 	default:
 		return Handle{}, fmt.Errorf("invalid field")
 	}

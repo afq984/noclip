@@ -176,6 +176,7 @@ go_test(
         "//internal/msgwire",
         "//internal/testherdr",
         "//internal/transcript",
+        "//internal/transcript/claude",
         "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],

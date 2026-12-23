@@ -43,6 +43,9 @@ export interface PlanItem {
   title: string;
   status: "pending" | "in_progress" | "done" | "blocked" | "dropped";
 }
+/** A plan that the agent asks the user to approve. `sum` is the same for the same text, also
+ * where the text is cut. */
+export type Proposal = { sum: string } & Clip;
 export interface ToolCall {
   channel?: ChannelCall;
   callId: string;
@@ -57,6 +60,7 @@ export interface ToolCall {
     | "move"
     | "task"
     | "plan"
+    | "proposal"
     | "question"
     | "other";
   title: string;
@@ -72,6 +76,8 @@ export interface ToolCall {
   agent?: { type?: string; desc?: string; prompt?: Clip };
   questions?: Question[];
   plan?: PlanItem[];
+  /** Of a call with `tool: "proposal"`, whose `title` is the plan's first line. */
+  proposal?: Proposal;
   quiet?: boolean;
 }
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
@@ -104,6 +110,12 @@ type EventBody =
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
       agentId?: string;
+      /** The result of a call with `tool: "proposal"`. The user approved this plan, there in
+       * place of `text`: if its `sum` isn't the call's, they saw another one. */
+      approved?: Proposal;
+      /** Or they sent it back with these words, and `status` is "denied"; without them it was
+       * stopped. Not the user's under any other call: a tool can print what looks like it. */
+      said?: Clip;
     } & Clip)
   | ({ kind: "task"; callId?: string; agentId?: string; status: string } & Clip)
   | ({
