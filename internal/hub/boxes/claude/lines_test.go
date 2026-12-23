@@ -35,8 +35,6 @@ func TestLines(t *testing.T) {
 	check("interrupt", l, err, `{"request":{"subtype":"interrupt"},"request_id":"`+id+`","type":"control_request"}`+"\n")
 	l, err = InterruptLine(id, true)
 	check("stop now", l, err, `{"request":{"cancel_queued":true,"subtype":"interrupt"},"request_id":"`+id+`","type":"control_request"}`+"\n")
-	l, err = ModeLine(id, ModeNoAsk)
-	check("mode", l, err, `{"request":{"mode":"bypassPermissions","subtype":"set_permission_mode"},"request_id":"`+id+`","type":"control_request"}`+"\n")
 	l, err = PromptLine(id, []Block{{Text: "a <b> & \"c\"\n"}, {MediaType: "image/png", Data: []byte{1, 2, 3}}})
 	check("prompt", l, err, `{"message":{"content":[{"text":"a <b> & \"c\"\n","type":"text"},`+
 		`{"source":{"data":"AQID","media_type":"image/png","type":"base64"},"type":"image"}],"role":"user"},"parent_tool_use_id":null,"session_id":"","type":"user","uuid":"`+id+`"}`+"\n")

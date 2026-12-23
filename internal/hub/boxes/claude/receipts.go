@@ -29,7 +29,6 @@ type controlState struct {
 type openQuestion struct {
 	Request string `json:"request"`
 	ToolUse []byte `json:"toolUse"`
-	Plan    bool   `json:"plan,omitempty"` // it asks to approve a plan
 }
 
 func (s controlState) valid(turn *openTurn) bool {
@@ -228,7 +227,7 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		if r.str("subtype") == "can_use_tool" && d.Turn != nil && validUUID(id) && !open && toolUse != "" &&
 			len(toolUse) <= maxToolUse && len(d.Questions) < maxOpenQuestions && (!given || kind(needs) == 't' || kind(needs) == 'f') &&
 			d.observeWithin(maxQuestion, end, "question", d.Turn.Key, id, toolUse, p) {
-			d.Questions = append(d.Questions, openQuestion{id, []byte(toolUse), r.str("tool_name") == exitPlan})
+			d.Questions = append(d.Questions, openQuestion{id, []byte(toolUse)})
 			return
 		}
 		q := summary{}
