@@ -7,7 +7,8 @@ import (
 )
 
 // others are the other programs in host agents' sessions, by agent. The hub sees
-// them by looking and saves nothing of it. It has its own lock, as lines has.
+// them by looking. What the records have is in the agent already (state "both"),
+// and stays behind these. It has its own lock, as lines has.
 type others struct {
 	mu sync.Mutex
 	at map[string]othersRun
@@ -38,12 +39,12 @@ func (o *others) set(k, run string, now *hub.BoxElsewhere) {
 }
 
 // of is what the app is told of the agent at k: only of the run that was looked
-// at, and while it's live.
+// at, and while it's live. Else what the records say of it.
 func (o *others) of(k string, a hub.Agent) *hub.BoxElsewhere {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if at := o.at[k]; a.Driver != nil && a.Driver.State == "live" && a.Driver.Run == at.run {
+	if at := o.at[k]; a.Driver != nil && a.Driver.State == "live" && a.Driver.Run == at.run && at.now != nil {
 		return at.now
 	}
-	return nil
+	return a.Elsewhere
 }

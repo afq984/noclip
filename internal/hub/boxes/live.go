@@ -35,7 +35,8 @@ type AgentEvents struct {
 	Ended   func(AgentRun)              // its process is gone, and all its frames were given
 	Changed func(AgentRun)              // read its record again; seldom more than once a pass
 	// Elsewhere says that another program has the session of a host's agent, or
-	// wrote in it, or with nil that none has. Changed comes after it.
+	// had it and the agent gets no message yet, or with nil that neither is so.
+	// Changed comes after it, and also when only the records have something new.
 	Elsewhere func(AgentRun, *hub.BoxElsewhere)
 	// Activity is what a new frame says the agent is doing, when it says it.
 	Activity func(AgentRun, claude.Activity)
@@ -66,6 +67,7 @@ type liveAgent struct {
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
 	stopAsked      bool   // the user stopped it
+	turn           bool   // it had one open as the pass began
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
@@ -73,7 +75,8 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
-		coalesce(s.folder,''),coalesce(s.session,'')
+		coalesce(s.folder,''),coalesce(s.session,''),
+		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL)
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -83,7 +86,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder, &a.session); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder, &a.session, &a.turn); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run

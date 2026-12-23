@@ -31,8 +31,10 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 	if err != nil {
 		return nil, nil, err
 	}
+	said, bad := readSaid(ctx, db, box)
 	for _, d := range drivers {
 		old, had, _ := told("box:"+box, d.agent)
+		old.Elsewhere = said[d.agent].app() // the only news there can be of an ended one
 		if had && d.disposition == "ended" && old.Driver.Ended() && old.Driver.Run == d.job {
 			out = append(out, old)
 			continue
@@ -54,6 +56,7 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 			}
 			dateQuestions(a.Questions, old.Questions)
 		}
+		a.Elsewhere = old.Elsewhere
 		out = append(out, a)
 	}
 	return out, bad, nil

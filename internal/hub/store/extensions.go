@@ -10,6 +10,7 @@ import (
 var extensions = []struct{ marker, file string }{
 	{"notify_questions", "migrations/ext_0001_notify_questions.sql"},
 	{"notify_turns", "migrations/ext_0002_notify_turns.sql"},
+	{"elsewhere_said", "migrations/ext_0003_elsewhere_said.sql"},
 }
 
 func (s *Store) migrateExtensions() error {
