@@ -86,6 +86,13 @@ exit "$STATUS"
 			wantTestFile(t, e.root+"/home/args", "--user show --all -p Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID "+name)
 		})
 	}
+	// The host after a stop that needed SIGKILL, or a crash: failed, with
+	// nothing left in it. That is stopped.
+	t.Setenv("STATUS", "0")
+	t.Setenv("PROPS", "Id=noclip-host.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\nResult=signal\nJob=\nControlGroup=")
+	if got, err := boxUnit(ctx, launch.HostID, "show", root); got != "" || err != nil {
+		t.Fatal(got, err)
+	}
 }
 
 func TestUnitPublication(t *testing.T) {

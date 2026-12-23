@@ -50,6 +50,18 @@ func TestCommand(t *testing.T) {
 		}
 	}
 	s := testStart(Create, SnapshotDefault)
+	s.Programs = "/run/noclip/bin"
+	if cmd, err := Command("/home/u", s); err != nil ||
+		cmd.Env[1] != "PATH=/run/noclip/bin:/home/u/.local/bin:/usr/local/bin:/usr/bin:/bin" {
+		t.Errorf("programs: %q %v", cmd.Env, err)
+	}
+	for _, bad := range []string{"bin", "/a:/b"} {
+		s.Programs = bad
+		if _, err := Command("/home/u", s); !errors.Is(err, ErrStart) {
+			t.Errorf("programs %q: %v", bad, err)
+		}
+	}
+	s.Programs = ""
 	s.Model = "some-model"
 	cmd, err := Command("/home/u", s)
 	if err != nil || !reflect.DeepEqual(cmd.Args[13:15], []string{"--model", "some-model"}) {

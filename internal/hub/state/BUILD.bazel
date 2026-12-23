@@ -20,6 +20,7 @@ go_library(
 go_test(
     name = "state_test",
     srcs = [
+        "catchup_test.go",
         "exact_test.go",
         "state_test.go",
     ],

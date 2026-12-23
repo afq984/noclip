@@ -1,0 +1,168 @@
+package boxes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+)
+
+// hostFleet is a fleet of one box with the host on, its record made. The host's
+// unit is the fleet's too, with the real box program.
+func hostFleet(t *testing.T) *fleet {
+	t.Helper()
+	f := newFleet(t, 1)
+	host := f.s
+	host.Unboxed, host.Ready, host.Prepare, host.Publish = true, nil, nil, nil
+	host.Republish = func(_ string, want launch.Settings, _ SaveFolder) error {
+		b, err := json.Marshal(launch.HostSettings{Program: want.Program, State: want.State})
+		if err != nil {
+			return err
+		}
+		dir := filepath.Join(host.ConfigHome, "noclip/host")
+		return errors.Join(os.MkdirAll(dir, 0700), os.WriteFile(filepath.Join(dir, "settings.json"), b, 0600))
+	}
+	f.s.Host = &host
+	f.ids = append(f.ids, launch.HostID)
+	check(t, f.m.RecordHost(t.Context(), host))
+	return f
+}
+
+// An agent on the host starts the host, runs in the folder its links lead to,
+// and gets what the setup names beside a box's environment. The next hub opens
+// the host again.
+func TestStartAgentOnHost(t *testing.T) {
+	f := hostFleet(t)
+	f.s.Host.Env = []string{"SSH_AUTH_SOCK=/run/agent"}
+	f.s.Host.RunKey = []byte("key")
+	// The stand-in says where it runs and with what.
+	said := filepath.Join(t.TempDir(), "said")
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\n{ pwd; /usr/bin/env; } > "+said+".tmp; /bin/mv "+said+".tmp "+said+
+		"; exec /bin/cat >/dev/null\n"), 0700))
+	// A folder no box has, reached by a link.
+	outside := t.TempDir()
+	real, err := filepath.EvalSymlinks(outside)
+	check(t, err)
+	link := filepath.Join(f.s.Home, "link")
+	check(t, os.Symlink(outside, link))
+	t.Setenv("HERDR_PANE_ID", "7")
+
+	q := AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude", Folder: "link"}
+	off := f.s
+	off.Host = nil
+	if got, err := f.m.StartAgent(t.Context(), off, q); !errors.Is(err, ErrNotOpen) {
+		t.Fatal("the host ran while off: ", got, err)
+	}
+	first, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	var out []byte
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if out, err = os.ReadFile(said); err == nil {
+			break
+		} else if time.Now().After(until) {
+			t.Fatal("the CLI didn't run")
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if lines[0] != real {
+		t.Fatalf("ran in %s, not %s", lines[0], real)
+	}
+	for _, want := range []string{"HOME=" + f.s.Home, "SSH_AUTH_SOCK=/run/agent", "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1",
+		"NOCLIP_MSG_SOCKET=" + filepath.Join(f.s.Settings.State, "boxes/host/msg.sock")} {
+		if !strings.Contains(string(out), "\n"+want+"\n") {
+			t.Fatalf("no %s in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "HERDR_") {
+		t.Fatalf("herdr's:\n%s", out)
+	}
+	agents, bad, err := Agents(t.Context(), f.db, launch.HostID, untold)
+	check(t, errors.Join(bad, err))
+	if a := agents[0]; a.Cwd != real || a.Term != first.Agent {
+		t.Fatal(a)
+	}
+	// The request is saved as typed, so a repeat is the same agent.
+	if again, err := f.m.StartAgent(t.Context(), f.s, q); err != nil || again != first {
+		t.Fatal(again, err)
+	}
+
+	// The supervisor has the host's own setup, and keeps it through a restart.
+	f.opened(t, launch.HostID)
+	f.hub(t)
+	f.opened(t, launch.HostID)
+}
+
+// A refused folder saves no agent and starts no host.
+func TestStartAgentOnHostRefused(t *testing.T) {
+	f := hostFleet(t)
+	journal := filepath.Join(f.s.Settings.State, "boxes", f.ids[0])
+	check(t, os.MkdirAll(journal, 0700))
+	_, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "no", Box: launch.HostID, Harness: "claude", Folder: journal})
+	var saved int
+	check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_starts").Scan(&saved))
+	if !errors.Is(err, ErrFolder) || f.units[launch.HostID] != nil || saved != 0 {
+		t.Fatal(err, saved)
+	}
+}
+
+// The setup is chosen by the box's ID: the host never gets a box's, a box never
+// the host's, and what is off is refused.
+func TestSetupFor(t *testing.T) {
+	host := Setup{Unboxed: true, Home: "/host"}
+	both := Setup{Home: "/box", Host: &host}
+	for _, tc := range []struct {
+		from  Setup
+		id    string
+		home  string
+		taken bool
+	}{
+		{both, launch.HostID, "/host", true},
+		{both, "b-one", "/box", true},
+		{Setup{Home: "/box"}, launch.HostID, "", false},
+		{Setup{NoBoxes: true, Host: &host}, "b-one", "", false},
+		{Setup{NoBoxes: true, Host: &host}, launch.HostID, "/host", true},
+		{host, launch.HostID, "/host", true},
+		{host, "b-one", "", false},
+	} {
+		got, ok := tc.from.For(tc.id)
+		if ok != tc.taken || ok && got.Home != tc.home {
+			t.Fatalf("%+v for %s: %+v %v", tc.from, tc.id, got, ok)
+		}
+	}
+	f := hostFleet(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	// A hub supervises only what has a setup: with boxes off the host, and with
+	// the host off the boxes.
+	check(t, f.m.SetRunning(ctx, launch.HostID, f.s, true))
+	check(t, f.m.SetRunning(ctx, f.ids[0], f.s, true))
+	all := f.s
+	for _, off := range []func(*Setup){func(s *Setup) { s.NoBoxes = true }, func(s *Setup) { s.Host = nil }} {
+		f.s = all
+		off(&f.s)
+		f.hub(t)
+		if n := f.m.supervised(); n != 1 {
+			t.Fatal("supervised ", n)
+		}
+	}
+	f.s = all
+	f.hub(t)
+	check(t, f.m.SetRunning(ctx, launch.HostID, f.s, false))
+	// Without its own setup the host is left alone.
+	off := f.s
+	off.Host = nil
+	if f.m.SetRunning(ctx, launch.HostID, off, true) == nil || f.units[launch.HostID] != nil {
+		t.Fatal("the host ran with a box's setup")
+	}
+	if _, _, err := f.create(ctx, CreateRequest{Device: "host", Key: "new", Label: "x", Harnesses: []string{"claude"}}, paths); err == nil {
+		t.Fatal("a box by the host's device")
+	}
+}

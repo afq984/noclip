@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -48,7 +49,7 @@ type settings struct {
 	CoordinatorArgs                                             []string
 	Machines                                                    []machines.Profile
 	PublicURL, PushSubject, Listen, Coordinator, Assets         string
-	Dev                                                         bool
+	Dev, HostAgents                                             bool
 	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	Limits                                                      sendq.Limits
 	Channel                                                     channel.Limits
@@ -124,7 +125,7 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				continue
 			}
 			switch k {
-			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies":
+			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies", "host_agents":
 				ignored[k] = true
 				continue
 			}
@@ -147,12 +148,16 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			case "assets":
 				c.Assets = value
 			}
-		case "dev":
+		case "dev", "host_agents":
 			b, e := strconv.ParseBool(v)
 			if e != nil {
 				return e
 			}
-			c.Dev = b
+			if k == "dev" {
+				c.Dev = b
+			} else {
+				c.HostAgents = b
+			}
 		case "coordinator_args":
 			if e = json.Unmarshal([]byte(v), &c.CoordinatorArgs); e != nil || len(c.CoordinatorArgs) > 16 {
 				return errors.New("invalid coordinator_args")
@@ -563,10 +568,11 @@ func run() error {
 		return e
 	}
 	registry := state.New(db)
-	host := &hubBoxes{db: db, off: off} // before anything changes a box
+	// before anything changes a box
+	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
 	host.tell, host.read = tellBox(db, registry)
 	defer host.close()
-	if used && off == nil {
+	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
@@ -603,11 +609,20 @@ func run() error {
 			return e
 		}
 		defer web.close()
-		web.handler.Boxes = showBoxes(ctx, db, registry, off)
+		if host.runKey, e = base64.RawURLEncoding.DecodeString(web.auth.Info().HMACKey); e != nil {
+			return e
+		}
+		// With the host on, boxes that are off are refused one by one: telling
+		// the app that boxes are off would hide the host too.
+		shown := off
+		if host.usable() {
+			shown = nil
+		}
+		web.handler.Boxes = showBoxes(ctx, db, registry, shown, host.hostAgents)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		web.handler.Boxes.Start = host.start(serving)
-		host.supervise(ctx, serving)              // once the app's list is filled
-		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		host.supervise(ctx, serving)                             // once the app's list is filled
 	}
 	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
 		logCtx, stopLog := context.WithCancel(ctx)

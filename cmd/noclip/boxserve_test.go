@@ -41,6 +41,7 @@ show)
   case $state in
   running) printf 'ActiveState=active\nSubState=running\nJob=\nInvocationID=abc\n' ;;
   dead) printf 'ActiveState=inactive\nSubState=dead\nJob=\n' ;;
+  failed) printf 'ActiveState=failed\nSubState=failed\nJob=\n' ;;
   *) printf 'ActiveState=activating\nSubState=start\nJob=7\n' ;;
   esac ;;
 *) exit 2 ;;

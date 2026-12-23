@@ -40,7 +40,7 @@ func failure(on bool, reason string, err error) error {
 // installed reports whether the box's settings are where its unit looks. A
 // check_failed never replaces pending_install.
 func installed(b box) bool {
-	_, err := launch.ReadSettings(b.ConfigHome, b.ID)
+	_, err := published(b.ConfigHome, b.ID, launch.Settings{})
 	return err == nil
 }
 
