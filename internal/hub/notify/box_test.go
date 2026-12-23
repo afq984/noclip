@@ -246,6 +246,10 @@ func TestBoxPayload(t *testing.T) {
 			t.Fatalf("show %v: %v", show, p)
 		}
 	}
+	a.Questions[0].Parts[0].Question = "" // a plan without its text
+	if p := r.n.payload(a, "needs_you", true, 1, nil, time.Now()); p["title"] != "site needs you" || p["body"] != "web · Claude Code" {
+		t.Fatal(p)
+	}
 }
 
 // working and done are a box agent in its n-th turn, and after it.

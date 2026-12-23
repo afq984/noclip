@@ -4,7 +4,6 @@ package boxes
 // words, made safe to show and cut to the contract's budgets (api.md §2.9).
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -47,7 +47,8 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 			box, at.instance, at.process, at.stream, at.end, at.ordinal).Scan(&payload); err != nil {
 			return nil, 0, err
 		}
-		q := fitQuestion(hub.BoxQuestion{ID: fmt.Sprintf("q-%s-%d", job, at.end), Since: now, Parts: questionParts(payload)})
+		asked := claude.ReadAsked(payload)
+		q := fitQuestion(hub.BoxQuestion{ID: questionID(job, at.end), Kind: asked.Kind, Since: now, Parts: questionParts(asked)})
 		if encodedLen(append(shown, q)) > maxQuestionList {
 			return shown, len(open) - i, nil
 		}
@@ -55,6 +56,9 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 	}
 	return shown, 0, nil
 }
+
+// questionID names a question to the app by where in its run's output it stands.
+func questionID(job string, end int64) string { return fmt.Sprintf("q-%s-%d", job, end) }
 
 // eventAt is where one event is kept.
 type eventAt struct {
@@ -94,38 +98,28 @@ func dateQuestions(now, old []hub.BoxQuestion) {
 	}
 }
 
-// questionParts reads what Claude Code asked, with control characters and
-// direction marks made visible. Anything else it wants the user for, or a
-// damaged request, is named and no more.
-func questionParts(payload []byte) (parts []hub.QuestionPart) {
-	var asked struct {
-		Tool  string `json:"tool_name"`
-		Input struct {
-			Plan      string `json:"plan"`
-			Questions []struct {
-				Header, Question string
-				MultiSelect      bool
-				Options          []hub.QuestionChoice
-			} `json:"questions"`
-		} `json:"input"`
-	}
-	json.Unmarshal(payload, &asked)
+// waits stands for whatever else an agent wants the user for, and for a damaged
+// request.
+const waits = "The agent is waiting for something that can't be answered here yet."
+
+// questionParts are the words of a question, with control characters and direction
+// marks made visible. A plan without its text has none, and the app says it.
+func questionParts(asked claude.Asked) (parts []hub.QuestionPart) {
 	clean := agentwire.AskDisplay
-	waiting := clean("Claude Code is waiting for you: " + asked.Tool)
-	for _, q := range asked.Input.Questions {
-		for i := range q.Options {
-			q.Options[i] = hub.QuestionChoice{Label: clean(q.Options[i].Label), Description: clean(q.Options[i].Description)}
+	switch asked.Kind {
+	case "plan":
+		return []hub.QuestionPart{{Header: "Plan", Question: clean(asked.Plan)}}
+	case "":
+		return []hub.QuestionPart{{Question: waits}}
+	}
+	for _, q := range asked.Questions {
+		p := hub.QuestionPart{Header: clean(q.Header), Question: clean(q.Question), Multiple: q.MultiSelect}
+		for _, o := range q.Options {
+			p.Options = append(p.Options, hub.QuestionChoice{Label: clean(o.Label), Description: clean(o.Description)})
 		}
-		parts = append(parts, hub.QuestionPart{Header: clean(q.Header), Question: cmp.Or(clean(q.Question), waiting),
-			Multiple: q.MultiSelect, Options: q.Options})
+		parts = append(parts, p)
 	}
-	switch {
-	case len(parts) > 0:
-		return parts
-	case asked.Input.Plan != "":
-		return []hub.QuestionPart{{Header: "Plan", Question: clean(asked.Input.Plan)}}
-	}
-	return []hub.QuestionPart{{Question: waiting}}
+	return parts
 }
 
 // fitQuestion cuts one that is too big: its answers' descriptions go first,

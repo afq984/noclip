@@ -273,6 +273,7 @@ type BoxBackground struct {
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.
 type BoxQuestion struct {
 	ID        string         `json:"id"`
+	Kind      string         `json:"kind,omitempty"` // "ask" can be answered, "plan" can't yet, nor what has none
 	Since     int64          `json:"since"`
 	Parts     []QuestionPart `json:"parts"`
 	Clipped   bool           `json:"clipped,omitempty"`
