@@ -29,22 +29,25 @@ import (
 )
 
 type Server struct {
-	Approvals       ApprovalService
-	frameRevs       map[string]int64
-	frameHashes     map[string]string
-	connMu          sync.Mutex
-	conns           map[*websocket.Conn]context.CancelFunc
-	connWG          sync.WaitGroup
-	closed          bool
-	rateMu          sync.Mutex
-	rates           map[string]*deviceRate
-	Auth            *auth.Auth
-	Store           *store.Store
-	State           *state.Registry
-	Queue           *sendq.Queue
-	Notify          *notify.Manager
-	Chat            *channel.Service
-	Coords          hub.Coordinators
+	Approvals   ApprovalService
+	frameRevs   map[string]int64
+	frameHashes map[string]string
+	connMu      sync.Mutex
+	conns       map[*websocket.Conn]context.CancelFunc
+	connWG      sync.WaitGroup
+	closed      bool
+	rateMu      sync.Mutex
+	rates       map[string]*deviceRate
+	Auth        *auth.Auth
+	Store       *store.Store
+	State       *state.Registry
+	Queue       *sendq.Queue
+	Notify      *notify.Manager
+	Chat        *channel.Service
+	Coords      hub.Coordinators
+	// Local reads this computer's conversations while "local" isn't linked. Nil
+	// for a hub that doesn't.
+	Local           hub.Coordinator
 	PublicURL       string
 	TailscaleLogins []string
 	Dev             bool
@@ -878,7 +881,7 @@ func (x *connection) summaries(req map[string]json.RawMessage, id string) {
 	}
 	out := []any{}
 	for _, item := range items {
-		c, up := x.s.Coords.Get(item.M)
+		c, up := x.s.transcripts(item.M)
 		if !up {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "unreachable"})
 			continue

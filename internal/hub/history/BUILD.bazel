@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "history",
+    srcs = ["reader.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/history",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/hub",
+        "//internal/transcript",
+        "//internal/transcript/conv",
+    ],
+)
+
+go_test(
+    name = "history_test",
+    srcs = ["reader_test.go"],
+    embed = [":history"],
+    deps = ["//internal/coordapi"],
+)

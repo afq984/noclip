@@ -52,6 +52,9 @@ type Resolver struct {
 	Panes        func(context.Context) ([]Pane, error)
 	ProcessInfo  func(context.Context, string) ([]Process, error)
 	ProcessStart func(int) uint64
+	// Unwatched says that nobody can tell which sessions run, so a file found by
+	// its key alone isn't one that ended.
+	Unwatched bool
 	PaneRead     func(context.Context, string, string, int) (string, error)
 	readBytes    func(int64)
 }
@@ -229,7 +232,11 @@ func (r Resolver) ByKey(key string) Located {
 	if e != nil {
 		return Located{Key: key, Liveness: Liveness{State: "none"}}
 	}
-	return Located{Path: path, Key: key, Subagent: k.Subagent != "", Liveness: Liveness{State: "exited"}}
+	live := Liveness{State: "exited"}
+	if r.Unwatched {
+		live = Liveness{State: "none", Reason: "unwatched"}
+	}
+	return Located{Path: path, Key: key, Subagent: k.Subagent != "", Liveness: live}
 }
 func (r Resolver) Open(ctx context.Context, req OpenRequest) Located {
 	stale := func(reason string) Located { return Located{Liveness: Liveness{State: "stale", Reason: reason}} }

@@ -620,6 +620,50 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 		t.Fatal("watch did not cancel")
 	}
 }
+// With no link to herdr, this computer's conversations are read by the hub, and
+// one that is open goes on when the link drops.
+func TestConversationWithoutTheLink(t *testing.T) {
+	f := newAPI(t)
+	linked, files := hubtest.NewStream(), hubtest.NewStream()
+	f.fake.Handler = func(_ context.Context, m string, _, out any) error {
+		if m == "transcript.open" {
+			return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": "claude/session"}})
+		}
+		return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "a", "more": false})
+	}
+	f.fake.WatchHandler = func(context.Context, string, any) (hub.Stream, error) { return linked, nil }
+	local := &hubtest.Fake{Handler: f.fake.Handler}
+	at := make(chan any, 1)
+	local.WatchHandler = func(_ context.Context, _ string, p any) (hub.Stream, error) {
+		at <- p.(map[string]any)["cursor"]
+		return files, nil
+	}
+	f.s.Local = local
+	c := connect(t, f, websocket.CompressionContextTakeover)
+	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
+	until(t, c, "conv.page")
+	linked.Push(map[string]any{"events": []any{}, "cursor": "b"})
+	until(t, c, "conv.events")
+	linked.Close()
+	select {
+	case got := <-at:
+		if string(got.(json.RawMessage)) != `"b"` {
+			t.Fatalf("went on from %s", got)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("not taken over")
+	}
+	files.Push(map[string]any{"events": []any{map[string]string{"text": "more"}}, "cursor": "c"})
+	until(t, c, "conv.events")
+	// And a new one is read without the link.
+	f.fake.Up = false
+	send(t, c, map[string]any{"t": "conv.open", "id": "2", "m": "local", "key": "claude/session"})
+	until(t, c, "conv.page")
+	send(t, c, map[string]any{"t": "conv.open", "id": "3", "m": "remote", "key": "claude/session"})
+	if got := until(t, c, "err"); get[string](got, "code") != "machine_unreachable" {
+		t.Fatal(got)
+	}
+}
 func TestPriorityAndCoalescingBudgets(t *testing.T) {
 	o := &outbound{wake: make(chan struct{}, 1)}
 	o.push(map[string]string{"t": "agents.delta"}, 1)

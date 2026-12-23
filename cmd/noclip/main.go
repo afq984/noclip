@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/channel"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/machines"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/secrets"
@@ -791,6 +792,9 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
 	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	if home, err := os.UserHomeDir(); err == nil {
+		handler.Local = history.New(home)
+	}
 	if cfg.Assets != "" {
 		handler.Assets = os.DirFS(cfg.Assets)
 	}

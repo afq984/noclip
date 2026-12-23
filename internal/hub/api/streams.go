@@ -19,6 +19,16 @@ func randomNonce() string {
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+
+// transcripts is who reads the conversations of machine m: its coordinator, or
+// for this computer without one, the hub.
+func (s *Server) transcripts(m string) (hub.Coordinator, bool) {
+	if c, up := s.Coords.Get(m); up {
+		return c, true
+	}
+	return s.Local, m == "local" && s.Local != nil
+}
+
 func (x *connection) conversation(t, id, m string, req map[string]json.RawMessage) {
 	if strings.HasPrefix(m, "box:") {
 		x.boxConversation(t, id, m, req)
@@ -35,7 +45,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		x.mu.Unlock()
 		return
 	}
-	c, up := x.s.Coords.Get(m)
+	c, up := x.s.transcripts(m)
 	if !up {
 		x.err(id, "machine_unreachable")
 		return
@@ -223,18 +233,33 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 			x.err("", "coordinator")
 			return
 		}
-		defer stream.Close()
 		pages := make(chan map[string]json.RawMessage, 1)
 		go func() {
 			defer close(pages)
+			defer func() { stream.Close() }()
+			local := c == x.s.Local
 			for {
 				raw, e := stream.Recv(ctx)
 				if e != nil {
-					return
+					// The link went: go on from the files, at the same place.
+					if local || ctx.Err() != nil || m != "local" || x.s.Local == nil {
+						return
+					}
+					local = true
+					next, e := x.s.Local.Watch(ctx, "transcript.watch", params)
+					if e != nil {
+						return
+					}
+					stream.Close()
+					stream = next
+					continue
 				}
 				var page map[string]json.RawMessage
 				if json.Unmarshal(raw, &page) != nil {
 					return
+				}
+				if at, ok := page["cursor"]; ok {
+					params["cursor"] = at
 				}
 				select {
 				case pages <- page:
