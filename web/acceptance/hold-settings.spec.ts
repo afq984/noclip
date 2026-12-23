@@ -4,7 +4,7 @@ test("Settings shows available Hold defaults in order and disables them offline"
   page,
 }) => {
   await page.goto("/settings?mock=1");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = page.getByRole("region", { name: "Settings" });
   await expect(settings.getByRole("heading", { level: 2 })).toHaveText([
     "Notifications",
     "Approvals",

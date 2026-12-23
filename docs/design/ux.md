@@ -254,10 +254,16 @@ prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-tran
 tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
 switches are instant from the in-memory frame or cache, then refresh.
 
-**Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
-Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
-show one pane with a 52 px header and an icon Screen toggle. Settings is a page on phone,
-a 560 px dialog on desktop. History and Settings are reached from the Agents header; no bottom tabs.
+**Desktop.** From 900 px: a 256 px agent list and the conversation. Screen replaces
+Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
+show one pane with a 52 px header and an icon Screen toggle. History and
+Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
+desk it stands beside the list, in the conversation's place, and its button in the list is marked.
+One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
+browser's Back all leave it for the screen it was opened over, with the draft, the reading place and
+the focus as they were; opened by its address, it's left for the list. Escape closes what lies on top
+first, then clears a search, and never reaches the agent. An agent chosen from the list takes the
+place of Settings.
 
 ### 4.3 History
 

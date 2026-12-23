@@ -189,6 +189,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
     this.toShow = "";
     row.scrollIntoView({ block: "nearest" });
   }
+  /** The button of the page that's open closes it. */
+  private openPage(path: string) {
+    if (this.model.route === path)
+      this.dispatchEvent(new CustomEvent("page-leave", { bubbles: true }));
+    else this.navigate(path);
+  }
   private busy = () => {
     // The user's own scrolling is never undone.
     this.toShow = "";
@@ -360,6 +366,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
             ? html`<button
                 class="icon-btn"
                 aria-label="New agent"
+                aria-current=${m.route === newAgent ? "page" : "false"}
                 title="New agent (Alt+A)"
                 @click=${() => this.navigate(newAgent)}
               >
@@ -370,14 +377,18 @@ export class HubAgents extends SignalWatcher(LitElement) {
         <button
           class="icon-btn"
           aria-label="History"
-          @click=${() => this.navigate("/history")}
+          data-page="/history"
+          aria-current=${m.route === "/history" ? "page" : "false"}
+          @click=${() => this.openPage("/history")}
         >
           ${icon("history")}
         </button>
         <button
           class="icon-btn"
           aria-label="Settings"
-          @click=${() => this.navigate("/settings")}
+          data-page="/settings"
+          aria-current=${m.route === "/settings" ? "page" : "false"}
+          @click=${() => this.openPage("/settings")}
         >
           ${icon("settings")}
         </button>

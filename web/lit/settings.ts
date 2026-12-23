@@ -26,59 +26,60 @@ export class HubSettings extends SignalWatcher(LitElement) {
     // What only concerns agents in a terminal is left out while there's no machine for them:
     // chat with them, word of a machine that's gone, and held approvals. Host agents have none.
     const terminals = machines.length > 0;
-    return html`<section class="standard-page">
-      <h1>Settings</h1>
+    return html`<div class="settings">
       <h2 class="section-heading">Notifications</h2>
-      ${
-        this.connection.mock
-          ? html`<p class="muted">
-              Notifications are unavailable in this mock preview.
-            </p>`
-          : !this.connection.pushAvailable
-            ? html`<p>Add to Home Screen to get notifications</p>`
-            : Notification.permission === "denied"
-              ? html`<p>Blocked in the system settings for this app</p>`
-              : html`<button
-                  ?disabled=${!m.online}
-                  @click=${() => {
-                    void (
-                      this.connection.notifications
-                        ? this.connection.notificationsOff()
-                        : this.connection.notificationsOn()
-                    ).catch((e) => {
-                      m.error = String(e);
-                    });
-                  }}
-                >
-                  ${this.connection.notifications ? "Turn off notifications" : "Turn on notifications"}
-                </button>`
-      }${(
-        [
-          ["needsYou", "Needs you"],
-          ["finished", "Finished"],
-          ["chat", "Chat messages"],
-          ["showText", "Show message text"],
-          ["unreachable", "Machine not connected"],
-        ] as const
-      )
-        .filter(
-          ([key]) => terminals || (key !== "chat" && key !== "unreachable"),
+      <div class="set-group">
+        ${
+          this.connection.mock
+            ? html`<p class="muted">
+                Notifications are unavailable in this mock preview.
+              </p>`
+            : !this.connection.pushAvailable
+              ? html`<p>Add to Home Screen to get notifications</p>`
+              : Notification.permission === "denied"
+                ? html`<p>Blocked in the system settings for this app</p>`
+                : html`<button
+                    ?disabled=${!m.online}
+                    @click=${() => {
+                      void (
+                        this.connection.notifications
+                          ? this.connection.notificationsOff()
+                          : this.connection.notificationsOn()
+                      ).catch((e) => {
+                        m.error = String(e);
+                      });
+                    }}
+                  >
+                    ${this.connection.notifications ? "Turn off notifications" : "Turn on notifications"}
+                  </button>`
+        }${(
+          [
+            ["needsYou", "Needs you"],
+            ["finished", "Finished"],
+            ["chat", "Chat messages"],
+            ["showText", "Show message text"],
+            ["unreachable", "Machine not connected"],
+          ] as const
         )
-        .map(
-          ([key, label]) =>
-            html`<label class="setting-row"
-              ><span>${label}</span
-              ><span class="switch-box"
-                ><input
-                  type="checkbox"
-                  .checked=${m.rules?.[key] ?? key === "chat"}
-                  ?disabled=${!m.online || !m.rules}
-                  @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })} /><span
-                  class="switch"
-                  aria-hidden="true"
-                ></span></span
-            ></label>`,
-        )}
+          .filter(
+            ([key]) => terminals || (key !== "chat" && key !== "unreachable"),
+          )
+          .map(
+            ([key, label]) =>
+              html`<label class="setting-row"
+                ><span>${label}</span
+                ><span class="switch-box"
+                  ><input
+                    type="checkbox"
+                    .checked=${m.rules?.[key] ?? key === "chat"}
+                    ?disabled=${!m.online || !m.rules}
+                    @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })} /><span
+                    class="switch"
+                    aria-hidden="true"
+                  ></span></span
+              ></label>`,
+          )}
+      </div>
       ${
         terminals
           ? html`<h2 class="section-heading">Approvals</h2>
@@ -86,55 +87,60 @@ export class HubSettings extends SignalWatcher(LitElement) {
                 Held command approvals wait up to 10 minutes for your devices.
                 An agent's own switch, in its ⋯ sheet, overrides this.
               </p>
-              ${m.approvalDefaults.map(
-                (approval) =>
-                  html`<label class="setting-row"
-                      ><span>Hold ${approval.name} approvals</span
-                      ><span class="switch-box"
-                        ><input
-                          type="checkbox"
-                          .checked=${approval.hold}
-                          ?disabled=${!m.online}
-                          @change=${(event: Event) => {
-                            const input = event.target as HTMLInputElement;
-                            const hold = input.checked;
-                            input.checked = approval.hold;
-                            m.send({
-                              t: "approvals.default.set",
-                              id: m.id(),
-                              kind: approval.kind,
-                              hold,
-                            });
-                          }} /><span
-                          class="switch"
-                          aria-hidden="true"
-                        ></span></span
-                    ></label>
-                    ${
-                      approval.holdShowsDialog
-                        ? html`<p class="muted">
-                            ${approval.name} may show a dialog during the hold.
-                          </p>`
-                        : nothing
-                    }`,
-              )}`
+              <div class="set-group">
+                ${m.approvalDefaults.map(
+                  (approval) =>
+                    html`<label class="setting-row"
+                        ><span>Hold ${approval.name} approvals</span
+                        ><span class="switch-box"
+                          ><input
+                            type="checkbox"
+                            .checked=${approval.hold}
+                            ?disabled=${!m.online}
+                            @change=${(event: Event) => {
+                              const input = event.target as HTMLInputElement;
+                              const hold = input.checked;
+                              input.checked = approval.hold;
+                              m.send({
+                                t: "approvals.default.set",
+                                id: m.id(),
+                                kind: approval.kind,
+                                hold,
+                              });
+                            }} /><span
+                            class="switch"
+                            aria-hidden="true"
+                          ></span></span
+                      ></label>
+                      ${
+                        approval.holdShowsDialog
+                          ? html`<p class="muted">
+                              ${approval.name} may show a dialog during the
+                              hold.
+                            </p>`
+                          : nothing
+                      }`,
+                )}
+              </div>`
           : nothing
       }
       <h2 class="section-heading">Display on this device</h2>
-      <div class="setting-row">
-        <span>Theme</span><span class="muted">Follows your system</span>
+      <div class="set-group">
+        <div class="setting-row">
+          <span>Theme</span><span class="muted">Follows your system</span>
+        </div>
+        <label class="setting-row"
+          ><span>Hide thinking</span
+          ><span class="switch-box"
+            ><input
+              type="checkbox"
+              .checked=${m.thinkingHidden}
+              @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)} /><span
+              class="switch"
+              aria-hidden="true"
+            ></span></span
+        ></label>
       </div>
-      <label class="setting-row"
-        ><span>Hide thinking</span
-        ><span class="switch-box"
-          ><input
-            type="checkbox"
-            .checked=${m.thinkingHidden}
-            @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)} /><span
-            class="switch"
-            aria-hidden="true"
-          ></span></span
-      ></label>
       <p class="muted">
         ${
           atDesk()
@@ -151,67 +157,78 @@ export class HubSettings extends SignalWatcher(LitElement) {
         }
         held messages
       </p>
-      ${machines.length ? html`<h2 class="section-heading">Machines</h2>` : nothing}
-      ${machines.map(
-        (machine) =>
-          html`<div class="setting-row">
-            <span>${machine.label}</span
-            ><span
-              >${machine.state === "up" ? "✓ Connected" : "Not connected"}</span
-            >
-          </div>`,
-      )}
-      <h2 class="section-heading">Devices</h2>
-      ${m.devices.map(
-        (d) =>
-          html`<div class="setting-row">
-            <span>${d.name}${d.current ? " · this device" : ""}</span>${
-              !d.current
-                ? html`<button
-                    ?disabled=${!m.online}
-                    @click=${() => {
-                      if (
-                        confirm(
-                          `Revoke ${d.name}? It loses access until paired again.`,
-                        )
-                      )
-                        m.send({
-                          t: "devices.revoke",
-                          id: m.id(),
-                          device: d.id,
-                        });
-                    }}
-                  >
-                    Revoke
-                  </button>`
-                : nothing
-            }
-          </div>`,
-      )}${
-        !this.connection.mock
-          ? html`<button
-              @click=${() => {
-                if (
-                  confirm(
-                    "Unpair? This deletes drafts, held messages and the cache on this device.",
-                  )
-                )
-                  void this.connection.unpair().catch((e) => {
-                    m.error = String(e);
-                  });
-              }}
-            >
-              Unpair this device
-            </button>`
+      ${
+        machines.length
+          ? html`<h2 class="section-heading">Machines</h2>
+              <div class="set-group">
+                ${machines.map(
+                  (machine) =>
+                    html`<div class="setting-row">
+                      <span>${machine.label}</span
+                      ><span
+                        >${machine.state === "up" ? "✓ Connected" : "Not connected"}</span
+                      >
+                    </div>`,
+                )}
+              </div>`
           : nothing
-      }<button
-        class="text-button"
-        @click=${() => {
-          this.showHealth();
-        }}
-      >
-        Connection details
-      </button>
+      }
+      <h2 class="section-heading">Devices</h2>
+      <div class="set-group">
+        ${m.devices.map(
+          (d) =>
+            html`<div class="setting-row">
+              <span>${d.name}${d.current ? " · this device" : ""}</span>${
+                !d.current
+                  ? html`<button
+                      ?disabled=${!m.online}
+                      @click=${() => {
+                        if (
+                          confirm(
+                            `Revoke ${d.name}? It loses access until paired again.`,
+                          )
+                        )
+                          m.send({
+                            t: "devices.revoke",
+                            id: m.id(),
+                            device: d.id,
+                          });
+                      }}
+                    >
+                      Revoke
+                    </button>`
+                  : nothing
+              }
+            </div>`,
+        )}
+      </div>
+      <div class="set-acts">
+        ${
+          !this.connection.mock
+            ? html`<button
+                @click=${() => {
+                  if (
+                    confirm(
+                      "Unpair? This deletes drafts, held messages and the cache on this device.",
+                    )
+                  )
+                    void this.connection.unpair().catch((e) => {
+                      m.error = String(e);
+                    });
+                }}
+              >
+                Unpair this device
+              </button>`
+            : nothing
+        }<button
+          class="text-button"
+          @click=${() => {
+            this.showHealth();
+          }}
+        >
+          Connection details
+        </button>
+      </div>
       <p class="license-note">
         Markdown parser © 2026 Altan Sarisin ·
         <a href="/COLLIE-LICENSE">MIT license</a><br />
@@ -222,7 +239,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
         Inter © 2016 The Inter Project Authors ·
         <a href="/INTER-LICENSE">SIL Open Font License</a>
       </p>
-    </section>`;
+    </div>`;
   }
 }
 declare global {

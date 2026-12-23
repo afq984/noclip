@@ -60,7 +60,7 @@ button {
     background: var(--scrollbar-thumb-hover) border-box;
   }
   /* The bar keeps clear of a dialog's round corners. */
-  :is(.sheet, .settings-dialog)::-webkit-scrollbar-track {
+  .sheet::-webkit-scrollbar-track {
     margin-block: var(--radius-lg);
   }
 }
@@ -252,10 +252,10 @@ kbd {
 }
 
 /* A button that lies over text keeps a solid ground under the tint. */
-.app-shell :is(.jump-latest, .latest, .settings-close):hover {
+.app-shell :is(.jump-latest, .latest):hover {
   background: linear-gradient(var(--bg-hover) 0 0) var(--bg-content);
 }
-.app-shell :is(.jump-latest, .latest, .settings-close):active {
+.app-shell :is(.jump-latest, .latest):active {
   background: linear-gradient(var(--bg-active) 0 0) var(--bg-content);
 }
 
@@ -2598,19 +2598,22 @@ p {
   text-align: left;
   margin-block: var(--space-2);
 }
-/* History starts at the top and is as wide as a conversation; its rows are the list's. */
-.standard-page.history-page {
-  width: 100%;
-  max-width: var(--measure-conversation);
-  margin: 0 auto;
+.history-page > * + * {
+  margin-top: var(--space-4);
+}
+/* The search's own × in the app's colours; the browser's is blue. */
+.history-page > input::-webkit-search-cancel-button {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background: var(--text-muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 4 8 8M12 4l-8 8' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+  cursor: pointer;
 }
 .history-page > input {
   width: 100%;
-}
-/* Its own padding is the page's; the back button's mark stands at the text's edge. */
-.history-page > .pane-header {
-  padding-inline: 0;
-  margin-left: calc(-1 * var(--space-3));
+  margin-top: 0;
 }
 /* No mark stands before these rows: their words start where the search field does. */
 .history-rows {
@@ -2710,6 +2713,98 @@ hub-agents {
 .desktop-agents {
   display: none;
 }
+.desktop-agents--alone {
+  display: flex;
+  width: 100%;
+}
+/* Settings and History: a header like the conversation's, and the same column under it. */
+.page {
+  flex: 1;
+  background: var(--bg-content);
+}
+.page > .pane-header {
+  padding-left: var(--space-1);
+}
+.page-close {
+  display: none;
+}
+.page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--conv-inset)
+    max(var(--space-6), env(safe-area-inset-bottom));
+}
+.page-col {
+  max-width: var(--measure-conversation);
+  margin: 0 auto;
+}
+.icon-btn[aria-current="page"] {
+  background: var(--bg-chosen);
+  color: var(--text);
+}
+/* Settings: each group a card, its rows with lines between them. */
+.settings .section-heading {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.settings > .section-heading:first-child {
+  margin-top: 0;
+}
+.settings > p {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.settings > p + .set-group {
+  margin-top: var(--space-2);
+}
+.set-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+.set-group:not(:has(> *)) {
+  display: none;
+}
+.set-group > * {
+  margin: 0 var(--space-4);
+}
+.set-group > p {
+  padding: var(--space-3) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.set-group > button {
+  margin-block: var(--space-2);
+}
+.set-group > * + :is(.setting-row, p) {
+  border-top: 1px solid var(--border-subtle);
+}
+.set-group > .setting-row + p {
+  padding-top: 0;
+  border-top: 0;
+}
+.set-group .setting-row {
+  border-bottom: 0;
+  min-height: 44px;
+}
+.set-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.set-acts > .text-button:only-child {
+  margin-left: calc(-1 * var(--space-3));
+}
+.settings .license-note {
+  margin-top: var(--space-6);
+}
 .conversation {
   flex: 1;
 }
@@ -2761,6 +2856,10 @@ hub-transcript {
     }
     .places {
       --places-bar: var(--scrollbar);
+    }
+    .page-scroll {
+      scrollbar-gutter: stable both-edges;
+      padding-inline: calc(var(--conv-inset) - var(--scrollbar));
     }
   }
 }
@@ -2843,8 +2942,7 @@ hub-screen {
 .strip + .conversation-body {
   padding-top: var(--target);
 }
-.sheet-backdrop,
-.settings-backdrop {
+.sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 10;
@@ -2854,7 +2952,7 @@ hub-screen {
   justify-content: center;
 }
 /* With the keyboard up (keyboard.ts), what covers the screen covers the part above it. */
-:root[data-keyboard] :is(.app-shell, .sheet-backdrop, .settings-backdrop) {
+:root[data-keyboard] :is(.app-shell, .sheet-backdrop) {
   position: fixed;
   inset: var(--app-top) 0 auto;
   height: var(--app-height);
@@ -2904,21 +3002,6 @@ hub-screen {
   margin: var(--space-4) -16px calc(-1 * max(24px, env(safe-area-inset-bottom)));
   padding: var(--space-2) 16px max(24px, env(safe-area-inset-bottom));
 }
-.settings-dialog {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: auto;
-  background: var(--bg-app);
-}
-.settings-close {
-  position: sticky;
-  z-index: 2;
-  top: var(--space-3);
-  float: right;
-  margin: var(--space-3) var(--space-3) 0 0;
-  background: var(--bg-app);
-}
 .desktop-empty {
   display: none;
 }
@@ -2927,13 +3010,17 @@ hub-screen {
   .empty-first {
     display: none;
   }
+  .page-back {
+    display: none;
+  }
+  .page-close {
+    display: inline-grid;
+  }
+  .page > .pane-header {
+    padding-left: var(--space-3);
+  }
   .desktop-agents {
     display: flex;
-    width: var(--list-w);
-    flex: none;
-    border-right: 1px solid var(--border);
-  }
-  .app-content > hub-agents {
     width: var(--list-w);
     flex: none;
     border-right: 1px solid var(--border);
@@ -2941,16 +3028,6 @@ hub-screen {
   .desktop-empty {
     display: flex;
     flex: 1;
-  }
-  .settings-backdrop {
-    align-items: center;
-  }
-  .settings-dialog {
-    width: 560px;
-    height: auto;
-    max-height: 80dvh;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-2);
   }
   .sheet-backdrop {
     align-items: center;

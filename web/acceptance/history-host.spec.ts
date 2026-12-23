@@ -185,7 +185,9 @@ test("Settings leaves out this computer's herdr line where there's none", async 
 }) => {
   await withHistory(page, []);
   await page.goto("/settings?mock=1&scenario=box-host");
-  await expect(page.getByText("devbox")).toBeVisible();
+  await expect(
+    page.locator(".setting-row", { hasText: "devbox" }),
+  ).toBeVisible();
   await expect(page.locator(".setting-row", { hasText: "Local" })).toHaveCount(
     0,
   );
