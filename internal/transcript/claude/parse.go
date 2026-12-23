@@ -411,11 +411,14 @@ func scalarString(v *t.Value) (string, bool) {
 func result(raw, b *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(b.Get("content")))
 	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	words, back := strings.CutPrefix(text, PlanSaid)
 	switch {
 	case raw.Get("status").String() == "async_launched" || raw.Get("isAsync").Bool() || b.Get("isAsync").Bool():
 		r.Status = "running"
 		r.Text = ""
 		r.Lines = 0
+	case b.Get("is_error").Bool() && back: // before the user's words are taken for the harness's
+		r.Status, r.Said = "denied", &t.Clip{Text: words}
 	case b.Get("is_error").Bool() && refused.MatchString(text):
 		r.Status = "denied"
 	case b.Get("is_error").Bool():
@@ -423,9 +426,6 @@ func result(raw, b *t.Value) t.Event {
 	}
 	if plan := raw.Get("plan").String(); plan != "" && r.Status == "ok" && strings.HasPrefix(text, "User has approved") {
 		r.Approved, r.Text, r.Lines = t.NewProposal(plan), "", 0
-	}
-	if words, ok := strings.CutPrefix(text, PlanSaid); ok && r.Status == "error" {
-		r.Status, r.Said = "denied", &t.Clip{Text: words}
 	}
 	for _, x := range b.Get("content").List() {
 		if x.Get("type").String() == "image" {

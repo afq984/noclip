@@ -113,13 +113,14 @@ func TestPlan(tst *testing.T) {
 		tst.Errorf("without a text: %+v", none)
 	}
 	for name, c := range map[string]struct{ result, extra, want string }{
-		"approved":             {`"content":"User has approved your plan. You can now start.\n\n## Approved Plan:\n## The *plan*"`, `"toolUseResult":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
-		"as it's printed":      {`"content":"User has approved your plan."`, `"tool_use_result":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
-		"another one approved": {`"content":"User has approved your plan."`, `"toolUseResult":{"plan":"## Another"}`, "ok approved other"},
-		"without a plan":       {`"content":"User has approved exiting plan mode."`, `"toolUseResult":{"plan":null}`, "ok User has approved exiting plan mode."},
-		"sent back":            {`"is_error":true,"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `Smaller.\nAnd \"sooner\"."`, `"toolUseResult":"Error: x"`, "denied said Smaller.\nAnd \"sooner\"."},
-		"stopped":              {`"is_error":true,"content":"` + denied + `"`, `"toolUseResult":"Error: x"`, "denied " + denied},
-		"printed by a tool":    {`"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `x"`, `"toolUseResult":{"plan":"x"}`, "ok " + PlanSaid + "x"},
+		"approved":                            {`"content":"User has approved your plan. You can now start.\n\n## Approved Plan:\n## The *plan*"`, `"toolUseResult":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
+		"as it's printed":                     {`"content":"User has approved your plan."`, `"tool_use_result":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
+		"another one approved":                {`"content":"User has approved your plan."`, `"toolUseResult":{"plan":"## Another"}`, "ok approved other"},
+		"without a plan":                      {`"content":"User has approved exiting plan mode."`, `"toolUseResult":{"plan":null}`, "ok User has approved exiting plan mode."},
+		"sent back":                           {`"is_error":true,"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `Smaller.\nAnd \"sooner\"."`, `"toolUseResult":"Error: x"`, "denied said Smaller.\nAnd \"sooner\"."},
+		"sent back, with the harness's words": {`"is_error":true,"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `The last one was rejected by the team."`, `"toolUseResult":"Error: x"`, "denied said The last one was rejected by the team."},
+		"stopped":                             {`"is_error":true,"content":"` + denied + `"`, `"toolUseResult":"Error: x"`, "denied " + denied},
+		"printed by a tool":                   {`"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `x"`, `"toolUseResult":{"plan":"x"}`, "ok " + PlanSaid + "x"},
 	} {
 		r := parse(tst, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c",`+c.result+`}]},`+c.extra+`}`, false)[0].Result
 		got := r.Status + " "

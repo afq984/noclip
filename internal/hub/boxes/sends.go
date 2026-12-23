@@ -13,7 +13,6 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -78,7 +77,10 @@ func (s boxSend) digest() []byte {
 	fields := []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text}
 	if s.Kind == "ask" { // the others keep the digest that is saved with them
 		b, _ := json.Marshal(s.Answers)
-		fields = append(fields, s.Question, string(b), strconv.FormatBool(s.Approve))
+		fields = append(fields, s.Question, string(b))
+	}
+	if s.Approve {
+		fields = append(fields, "approve")
 	}
 	for _, field := range fields {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
