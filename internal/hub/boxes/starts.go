@@ -206,7 +206,7 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		var err error
 		said := first
 		if s.asked != nil {
-			first.sum, said.Text = s.asked.sum, s.asked.heading+first.Text
+			first.sum, said.Text = s.asked.sum, s.asked.heading+quote(first.Text)
 		}
 		if line, err = said.line(); err != nil {
 			return err

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
 )
@@ -177,7 +178,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 		relation = "the agent that started you"
 	}
 	said := msg
-	said.Text = heading(relation, q.Agent, name) + q.Text
+	said.Text = heading(relation, q.Agent, name) + quote(q.Text)
 	line, err := said.line()
 	if err != nil {
 		return err
@@ -266,5 +267,43 @@ func heading(relation, id, name string) string {
 	if name != "" {
 		line += `, named "` + name + `"`
 	}
-	return line + ".\n\n"
+	return line + headingEnd + "\n\n"
+}
+
+// quoteMark stands before every line of an agent's text, so that nothing in it
+// can pass for a line of noclip's or the user's, and where it ends is plain.
+const quoteMark = "> "
+
+// lines cuts a text after everything that ends a line for some reader.
+func lines(text string) (out []string) {
+	start := 0
+	for i, r := range text {
+		switch r {
+		case '\r':
+			if strings.HasPrefix(text[i+1:], "\n") {
+				continue
+			}
+		case '\n', '\v', '\f', '\u0085', '\u2028', '\u2029':
+		default:
+			continue
+		}
+		end := i + utf8.RuneLen(r)
+		out, start = append(out, text[start:end]), end
+	}
+	return append(out, text[start:])
+}
+
+func quote(text string) string { return quoteMark + strings.Join(lines(text), quoteMark) }
+
+// unquote gives back the text that was quoted. It isn't ok if a line has no mark.
+func unquote(quoted string) (string, bool) {
+	var text strings.Builder
+	for _, line := range lines(quoted) {
+		rest, ok := strings.CutPrefix(line, quoteMark)
+		if !ok {
+			return "", false
+		}
+		text.WriteString(rest)
+	}
+	return text.String(), true
 }
