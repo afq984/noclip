@@ -66,6 +66,8 @@ export class BoxResumes {
   private list = new Signal.State(new Map<string, Resume>());
   /** The latest send of each agent's Resume: an earlier one's answer and retries are dropped. */
   private sent = new Map<string, number>();
+  /** Presses being saved, by agent. Every save has them; nothing shows them yet. */
+  private saving = new Map<string, Resume>();
 
   /** What has become of Resume for the run the agent has now. */
   of(a: Agent) {
@@ -77,16 +79,23 @@ export class BoxResumes {
   }
   reset() {
     this.list.set(new Map());
+    this.saving.clear();
+  }
+  private save(model: HubStore) {
+    const rows = new Map([...this.list.get(), ...this.saving]);
+    return model.storage.set("agentResume", [...rows.values()]);
   }
   private put(model: HubStore, resume: Resume) {
     this.list.set(
       new Map(this.list.get()).set(`${resume.box}/${resume.agent}`, resume),
     );
-    return model.storage.set("agentResume", [...this.list.get().values()]);
+    return this.save(model);
   }
   async press(model: HubStore, a: Agent) {
     const last = this.of(a);
     if (!a.box || !a.driver || last?.waiting) return;
+    const id = `${a.box.box}/${a.box.agent}`;
+    if (this.saving.has(id)) return;
     const resume: Resume = {
       // The same key until the run changes: a lost answer can't start a second one.
       key: last?.key ?? crypto.randomUUID(),
@@ -98,7 +107,14 @@ export class BoxResumes {
         last?.trouble?.code === "scan_incomplete" || last?.accept || undefined,
       waiting: true,
     };
-    await this.put(model, resume);
+    // Saved before it shows as under way or is sent: a reload then loses nothing the app has
+    // said it's doing.
+    this.saving.set(id, resume);
+    await this.save(model);
+    // The pairing ended while it was saved.
+    if (this.saving.get(id) !== resume) return;
+    this.saving.delete(id);
+    this.list.set(new Map(this.list.get()).set(id, resume));
     await this.send(model, resume);
   }
   /** A new connection: what has no answer is asked again. */

@@ -162,6 +162,8 @@ export class AgentStart {
     { box: string; agent: string; text: string } | undefined
   >(undefined);
   private sent = 0;
+  /** While a press is being saved: nothing shows it yet, and a second press does nothing. */
+  private saving = false;
   private arrived = false;
   /** Set once it's too late to send the start unasked. */
   private late = new Signal.State(false);
@@ -286,7 +288,7 @@ export class AgentStart {
     );
   }
   async press(model: HubStore, typed: string) {
-    if (!this.ready(model, typed)) return;
+    if (this.saving || !this.ready(model, typed)) return;
     const place = this.place(model)!;
     const pick = this.pick(model)!;
     const text = boxText(typed).trim();
@@ -303,12 +305,17 @@ export class AgentStart {
       message: { rid: boxRid(), text },
       pressed: Date.now(),
     };
-    this.refused.set(undefined);
+    this.choose(model, { place, harness: pick.harness, model: pick.model });
+    // Saved before it shows as under way or is sent: a reload then loses nothing the app has
+    // said it's doing, and however the answer is lost, the same key is asked again.
+    const mine = this.sent;
+    this.saving = true;
+    await model.storage.set("agentStart", record);
+    this.saving = false;
+    // The pairing ended, or the app is going: nothing more is done here.
+    if (mine !== this.sent) return;
     this.record.set(record);
     this.watch(model);
-    this.choose(model, { place, harness: pick.harness, model: pick.model });
-    // Saved before it's sent: however the answer is lost, the same key is asked again.
-    await model.storage.set("agentStart", record);
     await this.send(model);
   }
   /** What an earlier run saved. A start goes at the next welcome. */
