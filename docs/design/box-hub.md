@@ -121,6 +121,9 @@ saves what it wrote, and then does what the pass showed:
   asks once and doesn't wait, since an agent that doesn't read could keep it closed for all.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
+- Opening a box with a full journal waits until its agents pause, to tell whether a line is
+  stuck there. If they don't pause for 5 seconds, the box opens all the same, and the log says
+  so. Its loop then finds a stuck line once they do.
 
 **When it reads:** at once if the pass left more, else when the box reports news, when a wake
 says that records changed, or after a second. The wait has a connection of its own, since it

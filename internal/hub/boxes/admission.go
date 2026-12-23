@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
@@ -70,8 +71,12 @@ func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass) (
 			return b, p, errStale
 		}
 		missing, err := r.admission(call, m, b, p, epoch)
-		if err != nil || missing == nil {
+		if err != nil {
 			return b, p, err
+		}
+		if missing == nil {
+			db.logLate(ctx, p)
+			return b, p, nil
 		}
 		for _, k := range missing {
 			if err := refuse(k, "its Initialize isn't sent", r.firstInput(call, k, epoch)); err != nil {
@@ -82,6 +87,17 @@ func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass) (
 		p, err = r.reconcile(call, b)
 		if err != nil {
 			return b, p, err
+		}
+	}
+}
+
+// logLate says why a box that opened with a full journal took so long.
+func (db records) logLate(ctx context.Context, p outputPass) {
+	for k := range p.seen {
+		if p.late && p.stuck(k) {
+			agent := k.Job
+			db.db.DB.QueryRowContext(ctx, `SELECT agent FROM box_starts WHERE box=? AND job=?`, k.Box, k.Job).Scan(&agent)
+			log.Printf("box %s opened after %v with its journal full: agents write without a pause, and %s has part of a line out", k.Box, openAnyway, agent)
 		}
 	}
 }
@@ -153,7 +169,7 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 	for k, got := range pass.seen {
 		proc, ok := list[k.Process]
 		if !ok || k.Box != b.ID || k.Instance != b.Instance || !got.Stdout.reaches(proc.Stdout) || !got.Stderr.reaches(proc.Stderr) ||
-			!got.Capped && proc.Stdout.Full && (got.Partial || got.Stdout.Stalled || got.Stderr.Stalled) {
+			!pass.late && proc.Stdout.Full && got.unsure() {
 			return nil, refuse(k, "its process or output changed since the last read", errStale)
 		}
 		var check string

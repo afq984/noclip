@@ -48,8 +48,15 @@ type outputPass struct {
 	Counter uint64
 	listed  int
 	blocked bool // the shared journal stalled after an idle watch
+	late    bool // the box opens although a line may be stuck in its full journal
 	More    bool
 	Stalled []child
+}
+
+// unsure says that the agent's stdout ends within a line, or isn't read on.
+// With a full journal that may be stuck.
+func (p readProgress) unsure() bool {
+	return !p.Capped && (p.Partial || p.Stdout.Stalled || p.Stderr.Stalled)
 }
 
 func (s streamProgress) current(w wire.Stream) bool {
@@ -112,7 +119,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		if prev.owner == r && seen && old.Stdout.current(p.Stdout) {
 			if !old.More && old.Stderr.current(p.Stderr) {
 				pass.seen[k] = old
-				if !old.Capped && p.Stdout.Full && (old.Partial || old.Stdout.Stalled || old.Stderr.Stalled) {
+				if p.Stdout.Full && old.unsure() {
 					pass.Stalled = append(pass.Stalled, k)
 				}
 				continue

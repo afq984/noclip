@@ -3,6 +3,11 @@ package boxes
 import (
 	"context"
 	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +174,75 @@ func TestOpenBacklog(t *testing.T) {
 	}
 }
 
+// Agents that never stop writing keep the journal full, and one has part of a
+// line out. Nothing tells then whether the line is stuck, so the box opens after a
+// while, says so in the log, and still takes messages.
+func TestOpenFullJournal(t *testing.T) {
+	defer func(d time.Duration) { openAnyway = d }(openAnyway)
+	openAnyway = time.Second
+	const part = `printf '{"type":"assistant'; `
+	const flood = `long=$(head -c 60000 /dev/zero | tr '\0' x); wait go; while needed; do i=0; while [ $i -lt 50 ]; do i=$((i+1)); printf '{"type":"assistant","n":"%s"}\n' "$long"; done; done`
+	for name, scripts := range map[string][2]string{"its own stderr": {part + "( " + flood + " ) >&2", "read -r line"},
+		"another's stdout": {part + "read -r line", flood}} {
+		t.Run(name, func(t *testing.T) {
+			var said logged
+			log.SetOutput(&said)
+			defer log.SetOutput(os.Stderr)
+			f := liveFleet(t, 1)
+			f.paired(t, "device")
+			id := f.ids[0]
+			var dirs []string
+			for i, agent := range []string{"a", "b"} {
+				dirs = append(dirs, f.agent(t, id, agent, scripts[i]))
+				until(t, "the agent", func() bool { return f.run(t, id, agent) == "ready open - kept live" })
+			}
+			f.agent(t, id, "c", takes(id, "c"))
+			until(t, "the third agent", func() bool { return f.run(t, id, "c") == "ready open - kept live" })
+			f.m.Bar()
+			if !f.m.Close() {
+				t.Fatal("a box call is left")
+			}
+			f.m = nil
+			for _, dir := range dirs {
+				check(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0600))
+			}
+			time.Sleep(4 * time.Second) // the journal fills
+			begun := time.Now()
+			f.hub(t)
+			f.opened(t, id)
+			took := time.Since(begun)
+			t.Log("opened after", took)
+			if took < openAnyway {
+				t.Error("too early")
+			}
+			rid := f.rid(t, id, f.message(t, "device", id, "c", "1"))
+			until(t, "the message", func() bool { return f.appSays(t, "device")[rid].Outcome == "delivered" })
+			t.Log("a message was delivered after", time.Since(begun)-took)
+			if text := said.String(); strings.Count(text, "with its journal full") != 1 || !strings.Contains(text, "and a has part") || strings.Contains(text, "closed for now") {
+				t.Errorf("logged %s", text)
+			}
+		})
+	}
+}
+
+// logged is a log that can be read while it's written.
+type logged struct {
+	mu  sync.Mutex
+	all strings.Builder
+}
+
+func (l *logged) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.all.Write(b)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.all.String()
+}
+
 // What one visit left unread doesn't keep a box closed. A line that may be stuck
 // in a full journal does, until an idle pass has told.
 func TestReached(t *testing.T) {
@@ -193,6 +267,10 @@ func TestReached(t *testing.T) {
 		p := outputPass{status: map[child]wire.Process{k: c.box}, seen: map[child]readProgress{k: c.read}, More: true}
 		if got := p.reached(); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
+		}
+		p.late = true
+		if got := p.reached(); got != (c.want || c.box.Stdout.Full) {
+			t.Errorf("%s, late: %v", c.name, got)
 		}
 	}
 }
