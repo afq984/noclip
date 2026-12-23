@@ -26,7 +26,61 @@ button {
 }
 :focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  /* Inside the control, so that no edge of a scroller cuts it. */
+  outline-offset: -2px;
+}
+/* The ring is for whoever uses the keyboard: main.ts marks the root at a key and unmarks it at
+   a press. A field keeps its own sign of focus. */
+:root:not([data-keys]) :focus-visible:not(input, textarea, select) {
+  outline: none;
+}
+/* Scroll bars are T3 Code's: 6 px, no arrows, no track. */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: var(--scrollbar);
+    height: var(--scrollbar);
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-full);
+    background: var(--scrollbar-thumb);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+  /* The bar keeps clear of a dialog's round corners. */
+  :is(.sheet, .settings-dialog)::-webkit-scrollbar-track {
+    margin-block: var(--radius-lg);
+  }
+}
+/* Firefox has no such parts. Elsewhere these two would switch the parts above off. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  :where(*) {
+    scrollbar-width: thin;
+  }
+}
+/* An arrow that opens and closes: drawn, since a letter's arrow sits where its font puts it. */
+.chev {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m5.25 3.5 3.5 3.5-3.5 3.5' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
+  font-size: 0;
+}
+@media (forced-colors: active) {
+  .chev {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 p,
 h1,
@@ -103,18 +157,26 @@ pre,
 .btn:hover {
   background: var(--bg-hover);
 }
+.btn:active,
+.btn-quiet:active {
+  background: var(--bg-active);
+}
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.btn-primary:hover {
+.btn-primary:is(:hover, :active) {
   background: var(--accent-hover);
+}
+/* On the accent's own colour a ring inside wouldn't show. */
+:is(.btn-primary, .primary):focus-visible {
+  outline-offset: 2px;
 }
 .btn-primary[aria-disabled="true"],
 .btn-primary:disabled {
   background: var(--bg-active);
-  border-color: var(--bg-active);
+  border-color: transparent;
   color: var(--text-muted);
   cursor: default;
 }
@@ -142,6 +204,9 @@ pre,
 .icon-btn:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+.icon-btn:active {
+  background: var(--bg-active);
 }
 .icon-btn svg,
 .btn svg {
@@ -246,8 +311,26 @@ kbd {
   gap: var(--space-1);
   height: var(--header-h);
   flex: none;
-  padding: 0 var(--space-2) 0 var(--space-4);
-  padding-top: env(safe-area-inset-top);
+  /* The title starts where the rows' marks do; the last icon ends where their times do. */
+  padding: env(safe-area-inset-top) var(--space-1) 0
+    calc(var(--space-4) + var(--space-0));
+}
+@media (pointer: fine) {
+  .pane-header {
+    padding-right: var(--space-3);
+  }
+  .pane-header .icon-btn,
+  .box-head .icon-btn {
+    width: var(--control-sm);
+    height: var(--control-sm);
+    min-width: 0;
+    min-height: 0;
+  }
+  .pane-header .icon-btn svg,
+  .box-head .icon-btn svg {
+    width: 16px;
+    height: 16px;
+  }
 }
 .pane-header h1 {
   flex: 1;
@@ -277,11 +360,11 @@ kbd {
   background: var(--ok);
 }
 .health[data-state="slow"]::before {
-  background: var(--attention);
+  background: var(--text-muted);
 }
 .health[data-state="reconnecting"]::before {
   background: transparent;
-  border: 2px solid var(--attention);
+  border: 2px solid var(--text-muted);
 }
 .health[data-state="offline"]::before {
   background: var(--danger);
@@ -289,11 +372,22 @@ kbd {
 }
 .list-scroll {
   flex: 1;
-  overflow: auto;
+  /* Holds the words that are only read aloud, too: placed by the page, they made it longer. */
+  position: relative;
+  overflow: hidden auto;
   padding: 0 var(--space-2) var(--space-5);
   overscroll-behavior: contain;
   /* HubAgents keeps the rows in place itself, the same in every browser. */
   overflow-anchor: none;
+}
+/* The rows stand 8 px from both edges, with a scroll bar or without: it lies in that space. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    .list-scroll {
+      scrollbar-gutter: stable both-edges;
+      padding-inline: calc(var(--space-2) - var(--scrollbar));
+    }
+  }
 }
 /* Section labels follow T3 Code's sidebar: 12 px, medium, muted. */
 .group-h {
@@ -309,6 +403,7 @@ kbd {
   color: var(--text-muted);
   width: 100%;
   border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
 }
@@ -325,6 +420,13 @@ kbd {
 }
 .group-h {
   white-space: nowrap;
+}
+button.group-h:hover {
+  background: var(--bg-row-hover);
+  color: var(--text);
+}
+button.group-h:active {
+  background: var(--bg-active);
 }
 .group-h--attention {
   color: var(--attention-text);
@@ -353,6 +455,9 @@ kbd {
 }
 .row:hover {
   background: var(--bg-row-hover);
+}
+.row:active {
+  background: var(--bg-active);
 }
 .row[aria-current="page"] {
   background: var(--bg-row-selected);
@@ -414,6 +519,14 @@ kbd {
   display: none;
 }
 @container (max-width: 319px) {
+  /* What is wrong with the connection stands in the title's place: there's no room for both. */
+  .pane-header h1:has(+ .health) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .pane-header .health {
+    margin: 0 auto 0 calc(-1 * var(--space-2));
+  }
   .row-line2--word {
     display: block;
   }
@@ -494,6 +607,11 @@ kbd {
   width: var(--target);
   margin-top: var(--space-3);
 }
+@media (pointer: fine) {
+  .box-more {
+    width: var(--control-sm);
+  }
+}
 /* Its text starts where the rows' names do. */
 .box-act {
   margin: 0 var(--space-2) var(--space-2)
@@ -569,8 +687,11 @@ hub-new-agent {
   text-align: start;
   color: inherit;
 }
-.place[aria-pressed="true"] {
+.place:hover {
   background: var(--bg-hover);
+}
+.place[aria-pressed="true"] {
+  background: var(--bg-chosen);
 }
 .place > svg,
 .host-note svg {
@@ -628,7 +749,7 @@ hub-new-agent {
 }
 .target[aria-pressed="true"] {
   border-color: var(--text);
-  background: var(--bg-hover);
+  background: var(--bg-chosen);
   font-weight: var(--weight-medium);
 }
 .new-box-form .folder-use {
@@ -1121,9 +1242,6 @@ hub-new-agent {
   }
 }
 .step .chev {
-  flex: none;
-  width: 12px;
-  color: var(--text-muted);
   transition: transform var(--dur-fold) var(--ease);
 }
 .step[aria-expanded="true"] .chev {
@@ -1619,7 +1737,7 @@ hub-ask > .ask[data-collapsed="false"] {
   }
 }
 .opt:hover {
-  background: color-mix(in srgb, var(--bg-hover) 60%, transparent);
+  background: var(--bg-hover);
 }
 .opt > input,
 .opt > .radio,
@@ -1674,7 +1792,6 @@ hub-ask > .ask[data-collapsed="false"] {
   );
 }
 .opt input:focus-visible {
-  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .opt:has(input:checked) {
@@ -1762,10 +1879,6 @@ hub-ask > .ask[data-collapsed="false"] {
   field-sizing: content;
   overflow-y: auto;
   cursor: text;
-}
-.opt .answer:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
 }
 .opt--text .why {
   grid-column: 2;
@@ -2007,12 +2120,7 @@ hub-ask > .ask[data-collapsed="false"] {
   background: var(--bg-card);
   box-shadow: var(--shadow-1);
 }
-/* The field's focus ring is drawn on the card that frames it: 2 px, the focus colour. */
-.composer:has(.field:focus-visible),
-.composer:has(.field:focus) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
-}
+
 .composer .attach {
   grid-area: attach;
 }
@@ -2041,7 +2149,7 @@ hub-ask > .ask[data-collapsed="false"] {
   opacity: 1;
 }
 .composer .field:focus {
-  outline: 0;
+  border-color: transparent;
 }
 /* Send is a 44 x 44 icon button; its word (Send / Queue / Hold / Type) is visually hidden text inside it,
    and the hint line under the row spells the state out whenever the word is not Send. */
@@ -2243,6 +2351,12 @@ button {
   background: var(--bg-content);
   touch-action: manipulation;
 }
+button:where(:hover:not(:disabled)) {
+  background: var(--bg-hover);
+}
+button:where(:active:not(:disabled)) {
+  background: var(--bg-active);
+}
 button:disabled {
   cursor: default;
 }
@@ -2256,10 +2370,17 @@ textarea {
   font-size: var(--text-input);
   line-height: var(--leading-prose);
 }
-input:focus,
-textarea:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+/* A field with the cursor in it has a darker line, whatever put the cursor there. */
+:is(input, textarea, select):focus,
+.composer:has(.field:focus) {
+  outline: none;
+  border-color: var(--border-focus);
+}
+@media (forced-colors: active) {
+  :is(input, textarea, select):focus,
+  .composer:has(.field:focus) {
+    outline: 2px solid Highlight;
+  }
 }
 a {
   color: var(--accent-text);
@@ -2287,7 +2408,7 @@ p {
   color: var(--on-accent);
   font-weight: var(--weight-medium);
 }
-.primary:hover {
+.primary:is(:hover, :active) {
   background: var(--accent-hover);
 }
 .text-button {
@@ -2295,7 +2416,20 @@ p {
   border-color: transparent;
   color: var(--accent-text);
 }
+.icon-button svg {
+  width: 20px;
+  height: 20px;
+}
+:is(.text-button, .icon-button):hover {
+  background: var(--bg-hover);
+}
+:is(.text-button, .icon-button):active {
+  background: var(--bg-active);
+}
 .icon-button {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
   width: var(--target);
   height: var(--target);
   flex: none;
@@ -2485,7 +2619,8 @@ p {
 hub-agents {
   width: 100%;
   min-height: 0;
-  overflow: auto;
+  /* Only .list-scroll in it scrolls. */
+  overflow: clip;
   background: var(--bg-app);
 }
 .desktop-agents {
@@ -2524,8 +2659,9 @@ hub-transcript {
   height: 100%;
 }
 [data-testid="transcript"] {
+  position: relative;
   height: 100%;
-  overflow: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
   padding: var(--space-4) var(--space-4) var(--space-5);
@@ -2624,11 +2760,15 @@ hub-screen {
   max-height: calc(var(--app-height, 100dvh) * 0.8);
   overflow: auto;
   padding: var(--space-5);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  background: var(--bg-content);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--bg-card);
 }
 .sheet-close {
   float: right;
+  /* Its mark, not its box, ends where the text does. */
+  margin-right: -12px;
 }
 /* Without a chat head the floated × sits on the first heading's line: centred on its 20 px line. */
 .sheet:not(:has(.chat-sheet-head)) .sheet-close {
@@ -2644,7 +2784,7 @@ hub-screen {
   margin: var(--space-4) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
   padding: var(--space-2) var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-content);
+  background: var(--bg-card);
 }
 /* Its words stand where the sheet's other text does. */
 .sheet-end > .btn {
@@ -2666,9 +2806,12 @@ hub-screen {
   background: var(--bg-app);
 }
 .settings-close {
-  position: absolute;
-  right: var(--space-3);
+  position: sticky;
+  z-index: 2;
   top: var(--space-3);
+  float: right;
+  margin: var(--space-3) var(--space-3) 0 0;
+  background: var(--bg-app);
 }
 .desktop-empty {
   display: none;
@@ -2700,14 +2843,16 @@ hub-screen {
     width: 560px;
     height: auto;
     max-height: 80dvh;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-2);
   }
   .sheet-backdrop {
     align-items: center;
   }
   .sheet {
-    border-radius: var(--radius-md);
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-2);
   }
 }
 .agents-list {
@@ -2999,7 +3144,7 @@ hub-event:has([data-kind="agent-notice"])
 .composer .send:disabled {
   background: var(--bg-active);
   color: var(--text-muted);
-  border-color: var(--bg-active);
+  border-color: transparent;
 }
 /* Keep template indentation out of pre-wrapped user text. */
 .msg-user {
@@ -3064,11 +3209,6 @@ details[open] > summary.step {
 }
 .machine-group .group-h {
   gap: var(--space-1);
-}
-.group-h .chev {
-  flex: none;
-  width: 12px;
-  color: var(--text-muted);
 }
 .group-h[aria-expanded="true"] .chev {
   transform: rotate(90deg);
@@ -3187,10 +3327,6 @@ details > summary.step + .step-body {
   color: var(--text);
   font: inherit;
   font-size: var(--text-input);
-}
-.manager-row select:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
 }
 .manager-row select:disabled {
   background: var(--bg-subtle);
@@ -4016,6 +4152,7 @@ hub-chat-message {
   position: absolute;
   top: 4px;
   right: 16px;
+  margin-right: -12px;
 }
 .chat-sheet .switch-row + .sheet-prompts {
   border-top: 1px solid var(--border-subtle);
@@ -4235,10 +4372,6 @@ hub-chat-message {
 .opt .reason::placeholder {
   color: var(--text-muted);
   opacity: 1;
-}
-.opt .reason:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
 }
 
 /* ---------- exact questions: header chip, descriptions, multi-select, previews ---------- */

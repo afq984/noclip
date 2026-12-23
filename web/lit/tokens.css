@@ -79,12 +79,15 @@
     var(--zinc-200) 55%,
     var(--zinc-100)
   ); /* user prompt, code, tool output [message-surface] */
-  --bg-hover: var(--zinc-100); /* [accent] */
-  --bg-active: var(--zinc-200);
+  /* Hover and press tint what they lie on, so they show on every surface. They are stronger than
+     T3 Code's (zinc-25 on a zinc-50 sidebar), which can hardly be seen. */
+  --bg-hover: color-mix(in srgb, var(--zinc-900) 6%, transparent);
+  --bg-active: color-mix(in srgb, var(--zinc-900) 11%, transparent);
+  --bg-chosen: var(--zinc-100); /* a pressed toggle [accent] */
   --bg-row-selected: var(
     --white
   ); /* selected sidebar row [sidebar-row-selected] */
-  --bg-row-hover: var(--zinc-25); /* sidebar row hover [sidebar-row-hover] */
+  --bg-row-hover: var(--bg-hover);
   --bg-selected: color-mix(
     in srgb,
     var(--accent) 10%,
@@ -97,6 +100,9 @@
     transparent
   ); /* [border/60] */
   --border-strong: var(--zinc-300); /* fields [input] */
+  --border-focus: var(--zinc-400); /* a field with the cursor in it */
+  --scrollbar-thumb: rgb(217 217 217); /* [app-scrollbar-thumb] */
+  --scrollbar-thumb-hover: rgb(191 191 191);
   --text: var(--zinc-900); /* [foreground] */
   --text-muted: color-mix(
     in oklab,
@@ -114,7 +120,11 @@
   --accent-border: color-mix(in srgb, var(--accent) 55%, transparent);
   --on-accent: var(--white); /* [primary-foreground] */
   --attention: var(--amber-700); /* mark, borders [warning-foreground] */
-  --attention-text: var(--amber-700); /* [warning-foreground] */
+  --attention-text: color-mix(
+    in oklab,
+    var(--amber-700) 86%,
+    var(--zinc-900)
+  ); /* [warning-foreground]; a step darker in light, for 4.5:1 on a hovered row */
   --attention-bg: color-mix(
     in srgb,
     var(--amber-500) 8%,
@@ -207,6 +217,8 @@
   /* --- sizes --- */
   --target: 44px; /* minimum touch target (T3 Code's pointer-coarse min-h-11) */
   --target-lg: 48px;
+  --control-sm: 28px; /* icon buttons in the sidebar with a mouse [icon-sm] */
+  --scrollbar: 6px; /* [app-scrollbar-width] */
   --row-fine: 32px; /* rows and controls with a mouse [h-8] */
   --header-h: 52px; /* [workspace-topbar-height] */
   --list-w: 16rem; /* 256px sidebar [SIDEBAR_WIDTH] */
@@ -232,20 +244,20 @@
       color-mix(in srgb, var(--neutral-950) 92%, var(--white))
     );
     --bg-hover: light-dark(
-      var(--zinc-100),
-      color-mix(in srgb, var(--white) 4%, transparent)
+      color-mix(in srgb, var(--zinc-900) 6%, transparent),
+      color-mix(in srgb, var(--white) 9%, transparent)
     );
     --bg-active: light-dark(
-      var(--zinc-200),
+      color-mix(in srgb, var(--zinc-900) 11%, transparent),
+      color-mix(in srgb, var(--white) 13%, transparent)
+    );
+    --bg-chosen: light-dark(
+      var(--zinc-100),
       color-mix(in srgb, var(--white) 8%, transparent)
     );
     --bg-row-selected: light-dark(
       var(--white),
-      color-mix(in srgb, var(--sidebar-text-dark) 7%, transparent)
-    );
-    --bg-row-hover: light-dark(
-      var(--zinc-25),
-      color-mix(in srgb, var(--sidebar-text-dark) 8%, transparent)
+      color-mix(in srgb, var(--sidebar-text-dark) 15%, transparent)
     );
     --border: light-dark(
       var(--zinc-200),
@@ -254,6 +266,15 @@
     --border-strong: light-dark(
       var(--zinc-300),
       color-mix(in srgb, var(--white) 11%, transparent)
+    );
+    --border-focus: light-dark(var(--zinc-400), var(--neutral-500));
+    --scrollbar-thumb: light-dark(
+      rgb(217 217 217),
+      color-mix(in srgb, var(--white) 36%, transparent)
+    );
+    --scrollbar-thumb-hover: light-dark(
+      rgb(191 191 191),
+      color-mix(in srgb, var(--white) 45%, transparent)
     );
     --text: light-dark(var(--zinc-900), var(--neutral-100));
     --text-muted: light-dark(
@@ -264,7 +285,10 @@
     --accent: light-dark(var(--primary-light), var(--primary-dark));
     --accent-text: light-dark(var(--primary-light), var(--blue-400));
     --attention: light-dark(var(--amber-700), var(--amber-400));
-    --attention-text: light-dark(var(--amber-700), var(--amber-400));
+    --attention-text: light-dark(
+      color-mix(in oklab, var(--amber-700) 86%, var(--zinc-900)),
+      var(--amber-400)
+    );
     --attention-bg: light-dark(
       color-mix(in srgb, var(--amber-500) 8%, transparent),
       color-mix(in srgb, var(--amber-500) 16%, transparent)
@@ -306,5 +330,11 @@
   :root {
     --cmd-lines: 8;
     --code-lines: 12;
+  }
+}
+/* A finger leaves no hover behind on what it tapped. */
+@media (hover: none) {
+  :root {
+    --bg-hover: transparent;
   }
 }

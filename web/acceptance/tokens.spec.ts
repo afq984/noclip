@@ -45,6 +45,9 @@ const pairs: [text: string, surface: string[]][] = [
   ["--text-muted", ["--bg-card", "--bg-selected"]],
   ["--text-muted", ["--bg-content", "--attention-bg"]],
   ["--text-muted", ["--bg-content", "--danger-bg"]],
+  ["--text-muted", ["--bg-sidebar", "--bg-row-hover"]],
+  ["--text-muted", ["--bg-sidebar", "--bg-row-selected"]],
+  ["--attention-text", ["--bg-sidebar", "--bg-row-hover"]],
   ["--attention-text", ["--bg-content", "--attention-bg"]],
   ["--danger", ["--bg-content", "--danger-bg"]],
   ["--accent-text", ["--bg-card", "--bg-selected"]],
@@ -75,9 +78,9 @@ test("dark sidebar and error surfaces follow T3 Code", async ({ newPage }) => {
   const page = await newPage({ colorScheme: "dark" });
   await page.goto("/?mock=1");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  // T3 Code's scoped dark sidebar: black, with 8 % and 7 % of #f1f3f7 for hover and selection.
+  // T3 Code's scoped dark sidebar: black. The open row is lighter than its 7 % of #f1f3f7.
   near(await paint(page, ["var(--bg-sidebar)"]), [0, 0, 0]);
-  near(await paint(page, ["#000", "var(--bg-row-selected)"]), [17, 17, 17]);
+  near(await paint(page, ["#000", "var(--bg-row-selected)"]), [36, 36, 37]);
   // Its dark error: red-500 lifted 10 % toward white, at 16 % over the canvas.
   near(
     await paint(page, ["#000", "var(--danger-bg)"]),
@@ -159,7 +162,7 @@ for (const colorScheme of ["light", "dark"] as const)
       await page.getByTestId("back-agents").click();
     near(
       await paint(page, [await style(".group-h--attention", "color")]),
-      await paint(page, ["oklch(55.5% 0.163 48.998)"]),
+      await paint(page, ["var(--attention-text)"]),
     );
   });
 

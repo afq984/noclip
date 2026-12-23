@@ -120,7 +120,7 @@ for (const [what, scenario] of [
 
 test("a sheet with a field stays above the keyboard", async ({ page }) => {
   await open(page, "/?mock=1");
-  await page.getByRole("button", { name: "+ New box" }).tap();
+  await page.getByRole("button", { name: "New box" }).tap();
   const dialog = page.getByRole("dialog", { name: "New box" });
   // The sheet takes no press for its first 600 ms.
   await page.waitForTimeout(650);

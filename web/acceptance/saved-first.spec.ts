@@ -60,7 +60,7 @@ const breakWrites = (page: Page) =>
   });
 /** The New box sheet, its name typed. */
 async function newBox(page: Page) {
-  await page.getByRole("button", { name: "+ New box" }).click();
+  await page.getByRole("button", { name: "New box" }).click();
   const dialog = page.getByRole("dialog", { name: "New box" });
   await dialog.getByLabel("Name").fill("api");
   // A sheet ignores taps while it arrives.
@@ -85,7 +85,7 @@ test("a Create says Creating… once it's saved, and a reload keeps it", async (
   page,
 }) => {
   await page.goto("/?mock=1");
-  const row = page.getByRole("button", { name: "+ New box" });
+  const row = page.getByRole("button", { name: "New box" });
   const dialog = await newBox(page);
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
   await holdWrites(page);
@@ -223,7 +223,7 @@ test("a Create whose write has no answer goes on, and the late write brings noth
   await expect(page.getByText(warning)).toHaveCount(0);
   await page.reload();
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.getByRole("button", { name: "+ New box" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New box" })).toBeVisible();
   await expect(page.getByTestId("box-group")).toHaveCount(0);
 });
 

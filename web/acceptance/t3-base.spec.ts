@@ -36,15 +36,15 @@ const near = (actual: number[], expected: number[]) =>
   expect(
     Math.max(...actual.map((v, i) => Math.abs(v - expected[i]!))),
   ).toBeLessThanOrEqual(1);
-// T3 Code's sidebar, worked out by hand: zinc-50, white and zinc-25 in light; black with
-// 7 % and 8 % of #f1f3f7 in dark.
+// T3 Code's sidebar, zinc-50 and black, with an open row of white or 15 % of #f1f3f7. The hover is
+// noclip's own, 6 % of zinc-900 or 9 % of white: T3 Code's can hardly be seen.
 const sidebar = {
   light: {
     list: [250, 250, 250],
     selected: [255, 255, 255],
-    hover: [252, 252, 252],
+    hover: [236, 236, 237],
   },
-  dark: { list: [0, 0, 0], selected: [17, 17, 17], hover: [19, 19, 20] },
+  dark: { list: [0, 0, 0], selected: [36, 36, 37], hover: [23, 23, 23] },
 };
 const box = (page: Page, selector: string) =>
   page
@@ -104,7 +104,8 @@ for (const colorScheme of ["light", "dark"] as const)
           '[data-testid=box-group] [data-agent="local/api-claude"]',
           `rgb(${expected.list})`,
         ),
-        expected.hover,
+        // A finger leaves no hover behind.
+        touch ? expected.list : expected.hover,
       );
       await row.click();
       if (!touch) {
@@ -150,21 +151,16 @@ for (const colorScheme of ["light", "dark"] as const)
         "border-radius",
         "999px",
       );
-      // A focused field draws a 2 px ring in the focus colour on its card.
+      // With the cursor in its field, the card's line is darker, without a ring.
+      const line = () =>
+        composer.evaluate((el) => getComputedStyle(el).borderTopColor);
       await page.getByTestId("composer-input").focus();
-      await expect(composer).toHaveCSS("outline-style", "solid");
-      await expect(composer).toHaveCSS("outline-width", "2px");
-      expect(
-        await composer.evaluate((el) => getComputedStyle(el).outlineColor),
-      ).toBe(
-        await resolve(
-          page,
-          "color",
-          colorScheme === "dark"
-            ? "oklch(0.571 0.21 264)"
-            : "oklch(0.488 0.217 264)",
-        ),
+      expect(await line()).toBe(
+        await resolve(page, "color", "var(--border-focus)"),
       );
+      await expect(composer).toHaveCSS("outline-style", "none");
+      await page.getByTestId("composer-input").blur();
+      expect(await line()).toBe(await resolve(page, "color", "var(--border)"));
     });
 
 for (const lines of [0, 3, 4, 6])

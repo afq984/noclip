@@ -1508,7 +1508,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             this.promptsOpen = false;
           }}
         >
-          ${!this.healthOpen && m.agent?.chat ? icon("close") : "×"}
+          ${icon("close")}
         </button>
         ${
           this.healthOpen
@@ -1788,7 +1788,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                         aria-label="Close settings"
                         @click=${() => this.navigate("/")}
                       >
-                        ×</button
+                        ${icon("close")}</button
                       ><hub-settings
                         .model=${m}
                         .connection=${this.connection}
