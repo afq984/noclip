@@ -95,7 +95,12 @@ func TestAgentsStatus(t *testing.T) {
 		app = a
 	}
 	read("idle", 0, false, false)
+	// noclip refuses a request for permission itself, so the user is never told of it.
+	permit := func(q string) string {
+		return `{"type":"control_request","request_id":"` + q + `","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"b"}}` + "\n"
+	}
 	p.feed(t, startedFrame)
+	p.feed(t, permit("11111111-1111-4111-8111-111111111111"))
 	read("working", 0, true, true)
 	turn, since := app.Turn, app.Since
 	app.Since, app.AsOf = since-5, since-5 // nothing changed: the times stay
@@ -110,6 +115,8 @@ func TestAgentsStatus(t *testing.T) {
 	p.feed(t, `{"type":"control_cancel_request","request_id":"`+secondLine+`"}`+"\n")
 	read("working", 0, true, true)
 	p.feed(t, askFrame(firstLine, "again")+resultFrame)
+	read("idle", 1, false, true)
+	p.feed(t, permit("22222222-2222-4222-8222-222222222222")) // a subagent's, between turns
 	read("idle", 1, false, true)
 	p.feed(t, startedFrame)
 	read("working", 1, true, true)
