@@ -879,6 +879,7 @@ export class HubStore extends HubState {
         this.agentStops.listed(this);
         this.catchUps.listed(this);
         this.terminalWords.listed(this);
+        this.boxSends.listed(this);
         this.continues.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
@@ -962,6 +963,7 @@ export class HubStore extends HubState {
         this.agentStops.listed(this);
         this.catchUps.listed(this);
         this.terminalWords.listed(this);
+        this.boxSends.listed(this);
         this.continues.listed(this);
         void this.flush();
         this.boxSends.pump(this);

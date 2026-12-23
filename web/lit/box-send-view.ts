@@ -9,36 +9,52 @@ import { time } from "./presentation.ts";
 
 const twice = "Sending it again could deliver it twice.";
 
-/** What to say of a message that needs the user: empty while it's on its way. */
-function trouble(model: HubStore, m: BoxMessage): [string, risky?: boolean] {
+/** What to say of a message that needs the user: nothing while it's on its way. `risky` asks
+ * before it goes again. A `fault` is something that went wrong, and is said in red: not so where
+ * the agent merely ended or was stopped. */
+type Trouble = { why: string; risky?: boolean; fault?: boolean };
+
+function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
   if (m.elsewhere)
     return m.posted
-      ? [`May not have arrived: this device was paired again. ${twice}`, true]
-      : ["Not sent: this device was paired again. Your text is kept."];
+      ? {
+          why: `May not have arrived: this device was paired again. ${twice}`,
+          risky: true,
+          fault: true,
+        }
+      : { why: "Not sent: this device was paired again." };
   if (m.rejected === "not_supported")
-    return [
-      "Not sent: this hub can't send to agents in boxes yet. Your text is kept.",
-    ];
-  if (m.rejected) return [`Not sent (${m.rejected}). Your text is kept.`];
+    return {
+      why: "Not sent: this hub can't send to agents in boxes yet.",
+      fault: true,
+    };
+  if (m.rejected) return { why: `Not sent (${m.rejected}).`, fault: true };
   const s = m.state;
-  if (!s) return [""];
-  if (boxDropped(s)) return [boxRecoveryText(s)];
-  if (s.state !== "done") return [""];
+  if (!s) return;
+  // The line stands under the message itself, so that it's kept needs no saying.
+  const why = boxRecoveryText(s).replace(/ Your text is kept\.$/, "");
+  // After the user's own Stop there's no reason to give: they know it.
+  const own = !!m.ownStop;
+  if (boxDropped(s)) return own ? { why: "Not sent" } : { why, fault: true };
+  if (s.state !== "done") return;
   // Kept only until the conversation shows it.
-  if (s.receipt?.includes("started")) return [""];
-  if (s.outcome !== "delivered")
-    return [
-      boxRecoveryText(s),
-      s.outcome === "unknown" || s.outcome === "unconfirmed",
-    ];
+  if (s.receipt?.includes("started")) return;
+  if (s.outcome !== "delivered") {
+    const risky = s.outcome === "unknown" || s.outcome === "unconfirmed";
+    const ended =
+      s.outcome === "cancelled" ||
+      s.reason === "agent_gone" ||
+      s.reason === "run_changed";
+    return own && ended ? { why: "Not sent" } : { why, risky, fault: !ended };
+  }
   const a = model.agent;
   const state = a?.driver?.state;
   return a?.driver?.run !== m.run || state === "stopped" || state === "failed"
-    ? [
-        `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
-        true,
-      ]
-    : [""];
+    ? {
+        why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
+        risky: true,
+      }
+    : undefined;
 }
 
 function progress(model: HubStore, m: BoxMessage) {
@@ -67,7 +83,7 @@ export function boxPending(
   m: BoxMessage,
   events: TranscriptEvent[],
 ) {
-  const [wrong, risky] = trouble(model, m);
+  const wrong = trouble(model, m);
   const echo = m.state?.promptUid;
   // The conversation can show it before the agent says it has started on it.
   if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
@@ -96,18 +112,19 @@ export function boxPending(
       wrong
         ? html`<div
             data-testid="send-refusal"
-            class="refusal"
-            role="alert"
-            aria-live="assertive"
+            class=${`msg-meta not-sent ${wrong.fault ? "not-sent--fault" : ""}`}
+            role=${wrong.fault ? "alert" : "status"}
           >
-            ${wrong}
+            <span>${wrong.why}</span>
+            <span aria-hidden="true">·</span>
             <button
+              class="text-button not-sent__again"
               data-testid="send-again"
               data-once
               ?disabled=${!model.online || !!boxHold(model, a)}
               @click=${() => {
                 if (
-                  !risky ||
+                  !wrong.risky ||
                   window.confirm("It may already be there. Send again?")
                 )
                   void sends.again(model, m);
@@ -115,13 +132,15 @@ export function boxPending(
             >
               Send again
             </button>
+            <span aria-hidden="true">·</span>
             <button
               class="text-button"
               data-once
               @click=${() => sends.edit(model, m)}
             >
-              Edit retained text
+              Edit
             </button>
+            <span aria-hidden="true">·</span>
             <button
               class="text-button"
               data-once

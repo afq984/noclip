@@ -33,6 +33,8 @@ export type BoxMessage = {
   unsaved?: boolean;
   /** The hub rejected the request with this code, and saved nothing. */
   rejected?: string;
+  /** The user's own Stop ended the run it was for. */
+  ownStop?: true;
   /** Written by the device this phone was before it paired again. This one neither posts it nor
    * asks about it: the hub would answer "none" and get it a second time. */
   elsewhere?: true;
@@ -106,6 +108,22 @@ export class BoxSends {
   unconfirmed(m: BoxMessage) {
     this.tick.get();
     return this.overdue.has(m.rid);
+  }
+  /** Notes what the user's own Stop left unsent or unfinished, while the list still says that
+   * it was theirs: a Resume takes that back. */
+  listed(model: HubStore) {
+    let noted = false;
+    for (const m of this.all) {
+      if (m.ownStop) continue;
+      const d = model.agents.find(
+        (a) => a.box?.box === m.box && a.box.agent === m.agent,
+      )?.driver;
+      if (d?.userStopped && d.run === m.run) {
+        this.change(m.rid, { ownStop: true });
+        noted = true;
+      }
+    }
+    if (noted) void this.save(model);
   }
   /** Whether to offer Cancel: for a message the hub can't have. "wait" while one it has put
    * off is being tried again, as that try may be the one it saves. */
@@ -326,6 +344,8 @@ export class BoxSends {
       }
     }
     if (changed) void this.save(model);
+    // The list can name the Stop before the message's state comes.
+    this.listed(model);
     this.pump(model);
   }
   private time(rid: string, state: BoxSendState) {
