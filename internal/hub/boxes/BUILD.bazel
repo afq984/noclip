@@ -62,6 +62,7 @@ go_library(
 go_test(
     name = "boxes_test",
     srcs = [
+        "activity_test.go",
         "admission_crash_test.go",
         "admission_test.go",
         "agentresume_test.go",

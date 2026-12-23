@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -30,6 +31,8 @@ type hubBoxes struct {
 	runKey     []byte           // set before serving
 	tell       func(hub.Box)    // told of each box that changes
 	read       func(box string) // puts a box's agents in the app's list again
+	// doing is told what a box's agent does, by its own output. It must not wait.
+	doing func(box, agent, step, reply string, done bool)
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -59,7 +62,11 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		return nil, fmt.Errorf("%w: %w", errBoxRecords, err)
 	}
 	m.OnChange(h.tell)
-	m.OnAgents(boxes.AgentEvents{Changed: later(h.read)})
+	events := boxes.AgentEvents{Changed: later(h.read)}
+	if tell := h.doing; tell != nil {
+		events.Activity = func(a boxes.AgentRun, what claude.Activity) { tell(a.Box, a.Agent, what.Step, what.Reply, what.Done) }
+	}
+	m.OnAgents(events)
 	h.manager = m
 	return m, nil
 }

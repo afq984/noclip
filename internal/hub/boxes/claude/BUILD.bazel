@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "claude",
     srcs = [
+        "activity.go",
         "command.go",
         "cut.go",
         "decode.go",
@@ -32,6 +33,7 @@ go_library(
 go_test(
     name = "claude_test",
     srcs = [
+        "activity_test.go",
         "cli_test.go",
         "command_test.go",
         "cut_test.go",

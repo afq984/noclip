@@ -13,8 +13,8 @@ import (
 )
 
 // Agents is box's agents as the app is told them, in ID order, as far as the
-// records say. A run's questions aren't read yet. No text shown comes from the
-// box's output. since and asOf are when this hub saw the change: what it only
+// records say. A run's questions aren't read yet. No text here comes from the
+// box's output: the registry adds line2, which does. since and asOf are when this hub saw the change: what it only
 // found as it is has none.
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken

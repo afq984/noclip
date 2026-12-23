@@ -1502,6 +1502,19 @@ test("a page that grows is stored at most every 2 s, and at once when it matters
   assert.deepEqual(since(), ["turn"]);
   model.agents = [agent];
 
+  // A new line alone comes without the agent.
+  const line2 = { text: "Edit docs/start.md", src: "step" as const };
+  receive({
+    t: "agents.delta",
+    epoch: "e",
+    v: 3,
+    upsert: [],
+    remove: [],
+    lines: [{ m: agent.m, term: agent.term, line2 }],
+  });
+  assert.deepEqual(model.agents, [{ ...agent, line2 }]);
+  since();
+
   write("left");
   model.route = "/";
   model.openRoute();

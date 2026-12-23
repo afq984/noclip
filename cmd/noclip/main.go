@@ -571,6 +571,7 @@ func run() error {
 	// before anything changes a box
 	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
 	host.tell, host.read = tellBox(db, registry)
+	host.doing = registry.Doing
 	defer host.close()
 	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {

@@ -58,6 +58,7 @@ go_library(
         "//internal/hub/approvals",
         "//internal/hub/auth",
         "//internal/hub/boxes",
+        "//internal/hub/boxes/claude",
         "//internal/hub/channel",
         "//internal/hub/machines",
         "//internal/hub/notify",

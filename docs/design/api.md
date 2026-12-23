@@ -940,6 +940,12 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
   failure.
 - **Hub's words only.** The hub chooses box statuses, driver states, reasons, IDs and `turn`; no text from a box's
   output goes into them. A loss amount rests on the box's report and is for display only.
+- **`line2` is from the box's output,** as `driver.error` is: it is for display only, cleaned, and decides nothing.
+  While the agent works it is the tool it last began to use ("Edit docs/start.md", with the path under the agent's
+  folder, or the command; `src: "step"`), else the first line of what it last wrote (`src: "reply"`), at most 120
+  characters and 200 encoded bytes. Claude agents only. A new line alone doesn't send the agent: every 5 s one
+  `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved, so after a hub restart an
+  agent has none until it writes again.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
@@ -1368,7 +1374,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1,280 B with the longest folder and name, a starter and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,536 B with the longest folder, name and `line2`, a starter and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 
