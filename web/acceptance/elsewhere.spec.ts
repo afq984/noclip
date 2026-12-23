@@ -107,7 +107,8 @@ test("a working agent is asked about first", async ({ page }) => {
   await open(page, { elsewhere: written, status: "working" });
   await stopAndResume(page).click();
   const sheet = page.getByRole("dialog", { name: "Stop and resume" });
-  await expect(sheet).toContainText("Stop and resume a-2-idle?");
+  await expect(sheet).toContainText("Stop and resume this agent?");
+  await expect(sheet).toContainText("a-2-idle");
   await expect(sheet).toContainText(
     "The agent starts again and then knows what was said in the terminal.",
   );

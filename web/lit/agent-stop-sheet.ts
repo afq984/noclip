@@ -50,7 +50,8 @@ export class HubAgentStopSheet extends SheetElement {
     const warning = closeFirst(a);
     return this.sheet(
       this.resume ? act : "Stop agent",
-      html`<h2 class="box-sheet-title">${act} <bdi>${name}</bdi>?</h2>
+      html`<h2 class="box-sheet-title">${act} this agent?</h2>
+        <p class="muted"><bdi>${name}</bdi></p>
         ${
           this.resume
             ? html`<p>

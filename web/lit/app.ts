@@ -85,6 +85,8 @@ import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome } from "./driver-word.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
+const needWords = (n: number) =>
+  `${n} ${n === 1 ? "agent needs" : "agents need"} you`;
 const refusalNote = (text: string) =>
   html`<p class="continue-note" id="composer-refusal" role="alert">${text}</p>`;
 
@@ -728,7 +730,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : a.box && a.name.length > 24 ? "Message the agent…" : `Message ${a.label || a.name}…`}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             @input=${(e: Event) => {
@@ -1169,8 +1171,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       <div class="empty">
         <h2>Pick an agent</h2>
         <p>
-          ${needs.length} agents need you. Alt+N opens the next one; Alt+↑ and
-          Alt+↓ move through the list.
+          ${needWords(needs.length)}. Alt+N opens the next one; Alt+↑ and Alt+↓
+          move through the list.
         </p>
         ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open <bdi>${needs[0].label || needs[0].name}</bdi><kbd class="hint-fine">Alt N</kbd></button>` : nothing}
       </div>
@@ -1709,7 +1711,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asStopping(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? `${m.agents.filter((a) => needsYou(m, a)).length} agents need you` : m.ready ? "No agents running" : ""}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asStopping(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? needWords(m.agents.filter((a) => needsYou(m, a)).length) : m.ready ? "No agents running" : ""}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

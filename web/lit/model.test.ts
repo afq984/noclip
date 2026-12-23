@@ -2479,6 +2479,7 @@ test("a refused open of a host agent's conversation names the host, not a box", 
       box: { box: "host", agent: "a" },
       transcript: true,
       conv: { key: "claude/s", liveness: "live" },
+      session: "s",
     } as Agent,
   ];
   model.route = "/a/box:host/a";
@@ -2493,6 +2494,16 @@ test("a refused open of a host agent's conversation names the host, not a box", 
     receive({ t: "err", re, code, msg: code });
     assert.equal(model.refusal, says);
   }
+  // With no session there's no conversation to read yet: nothing failed.
+  model.agents = model.agents.map((a) => {
+    const unsaid = { ...a };
+    delete unsaid.session;
+    return unsaid;
+  });
+  receive({ t: "err", re, code: "box_failed", msg: "box_failed" });
+  assert.equal(model.refusal, "Nothing written yet.");
+  receive({ t: "err", re, code: "box_unavailable", msg: "box_unavailable" });
+  assert.equal(model.refusal, "Host can’t be read right now.");
 });
 
 test("emptied background work is held a second, and takes only itself away", async (t) => {

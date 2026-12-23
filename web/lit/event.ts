@@ -240,10 +240,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   said?.answer === label ||
                   (!!q.multiple &&
                     `, ${said?.answer ?? ""}, `.includes(`, ${label}, `));
-                const own =
-                  said && !q.options?.some((o) => chose(o.label))
-                    ? said.answer
-                    : "";
+                // What was typed, beside the choices or instead of them.
+                let own = said ? `, ${said.answer}, ` : "";
+                for (const o of q.options ?? [])
+                  if (chose(o.label)) own = own.replace(`, ${o.label}, `, ", ");
+                own = own.replace(/^, |, $|^,$/g, "").trim();
                 return html`${questions.length > 1 || i ? html`<p>${q.question}</p>` : nothing}
                   <ul class="question-options">
                     ${q.options?.map(

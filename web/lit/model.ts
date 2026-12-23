@@ -436,12 +436,26 @@ export class HubStore extends HubState {
   >(undefined);
   get refusal() {
     const r = this.boxRefusal.get();
-    return r &&
-      this.machine &&
-      this.key &&
-      r.id === conversationID(this.machine, this.key)
-      ? boxReadText(r.code, this.machine === boxMachine("host"))
-      : undefined;
+    if (
+      !r ||
+      !this.machine ||
+      !this.key ||
+      r.id !== conversationID(this.machine, this.key)
+    )
+      return undefined;
+    const host = this.machine === boxMachine("host");
+    // A host agent whose conversation the hub reads, with no session ID, has no conversation
+    // yet: nothing failed.
+    const a = this.agent;
+    if (
+      host &&
+      r.code === "box_failed" &&
+      a?.conv?.key === this.key &&
+      a.transcript !== false &&
+      !a.session
+    )
+      return "Nothing written yet.";
+    return boxReadText(r.code, host);
   }
   /** Asks once more for a box conversation the hub refused for now, after a pause that
    * doubles, for as long as it is the one on screen. */

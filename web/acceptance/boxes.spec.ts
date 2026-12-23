@@ -1397,7 +1397,7 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
   // Its status is unknown, and a box agent has no terminal to type into.
   await expect(page.getByTestId("composer-input")).toHaveAttribute(
     "placeholder",
-    "Message a-scenario…",
+    "Message the agent…",
   );
   // It takes a message, as any starting agent does, and asks for no second Resume.
   await expect(send).toHaveAttribute("title", "Queue (Enter)");
