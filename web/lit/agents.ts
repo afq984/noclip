@@ -132,6 +132,32 @@ export class HubAgents extends SignalWatcher(LitElement) {
       : a.since === undefined
         ? ""
         : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
+    // What line 2 says after the state's word. An empty part takes its separator with it.
+    const rest = [
+      needs
+        ? box
+          ? boxName(box)
+          : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)
+        : "",
+      manager
+        ? html`Managed by <bdi>${manager.label || manager.name}</bdi>`
+        : "",
+      a.chatQuestion
+        ? `Asks in chat: ${a.chatQuestion.text}`
+        : a.unreadChat && a.line2?.src === "chat"
+          ? html`<b>New message:</b> ${a.line2.text}`
+          : (a.ask?.title ??
+            (driven
+              ? (driven.line ?? a.line2?.text)
+              : (a.line2?.text ??
+                (a.status === "unknown"
+                  ? "Status unknown"
+                  : // Said of an agent that has had output before: a start isn't
+                    // trouble. The hub lists no output line for a box's agent.
+                    a.completionSeq && !a.box
+                    ? "No recent output"
+                    : "")))),
+    ].filter(Boolean);
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -156,33 +182,17 @@ export class HubAgents extends SignalWatcher(LitElement) {
         class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
         ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
-      ${
-        compact
-          ? nothing
-          : html`<span
-              class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
-              ><span class="row-word">${word} · </span
-              >${needs ? `${box ? boxName(box) : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? html`Managed by <bdi>${manager.label || manager.name}</bdi> · ` : ""}${
-                a.chatQuestion
-                  ? `Asks in chat: ${a.chatQuestion.text}`
-                  : a.unreadChat && a.line2?.src === "chat"
-                    ? html`<b>New message:</b> ${a.line2.text}`
-                    : (a.ask?.title ??
-                      // The blank keeps the row's height.
-                      (driven
-                        ? (driven.line ?? a.line2?.text ?? "\u00a0")
-                        : (a.line2?.text ??
-                          (a.status === "unknown"
-                            ? "Status unknown"
-                            : // Said of an agent that has had output before: a start isn't
-                              // trouble. The hub lists no output line for a box's agent.
-                              a.completionSeq && !a.box
-                              ? "No recent output"
-                              : "\u00a0"))))
-              }</span
-            >`
-      }
+      ${compact ? nothing : this.line2(a, word, rest)}
     </button>`;
+  }
+
+  private line2(a: Agent, word: string, rest: unknown[]) {
+    // The blank keeps the row's height.
+    return html`<span
+      class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+      ><span class="row-word">${word}${rest.length ? " · " : ""}</span
+      >${rest.length ? rest.map((part, i) => html`${i ? " · " : ""}${part}`) : "\u00a0"}</span
+    >`;
   }
 
   protected render() {

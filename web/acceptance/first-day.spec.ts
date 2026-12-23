@@ -208,3 +208,19 @@ test("“Nothing needs you” isn't in the colour of what does", async ({
   await expect(heading).toHaveText("Nothing needs you");
   await expect(heading).not.toHaveClass(/group-h--attention/);
 });
+
+// A part that has nothing to say leaves no separator behind.
+for (const url of [
+  "/?mock=1&scenario=box-agent-outcome-unknown",
+  "/?mock=1&scenario=box-agent-stopping",
+  "/?mock=1&scenario=box-agent-working",
+  "/?mock=1",
+])
+  test(`no row's line ends in a separator: ${url}`, async ({ page }) => {
+    await page.goto(url);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const lines = page.getByTestId("agents-list").locator(".row-line2");
+    await expect(lines.first()).toBeAttached();
+    for (const line of await lines.allTextContents())
+      expect(line.replace(/\s+/g, " ").trim()).not.toMatch(/^·|·$|· ·/);
+  });
