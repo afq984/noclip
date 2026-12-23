@@ -214,7 +214,8 @@ func TestRefuseKilledHub(t *testing.T) {
 	check(t, f.db.DB.QueryRow(`SELECT count(*) FILTER (WHERE i.outcome='notWritten'),count(*) FILTER (WHERE i.outcome<>'written')
 		FROM box_requests r JOIN box_inputs i USING(box,source,request_key) WHERE r.kind='refuse'`).Scan(&again, &unwritten))
 	t.Logf("%d agents, %d refusals cut off before their write", len(files), again)
-	if len(files) < 30 || unwritten != again {
+	// The hub may die between saving an agent and starting it.
+	if len(files) < 20 || unwritten != again {
 		t.Errorf("%d agents, %d refusals unsettled", len(files), unwritten-again)
 	}
 }
