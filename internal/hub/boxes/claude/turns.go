@@ -150,6 +150,13 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		}
 		fields := map[string]any{"subtype": clip(subtype, 64), "error": isError, "stop": clip(f.str("stop_reason"), 64),
 			"terminal": clip(f.str("terminal_reason"), 64)}
+		// Claude Code tells of work a stopped process left behind with a turn
+		// of its own in which the model wasn't asked.
+		var origin struct{ Kind string }
+		json.Unmarshal(f["origin"], &origin)
+		if string(f["num_turns"]) == "0" && origin.Kind == "task-notification" && isError == false {
+			fields["empty"] = true
+		}
 		if n := d.Background; n != nil { // what goes on beside or after the turn
 			fields["agents"], fields["commands"] = n.Agents, n.Commands
 		}

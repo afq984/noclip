@@ -488,3 +488,32 @@ func asJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
 }
+
+// The turn Claude Code tells of lost work with, in which nothing was asked and
+// nobody wrote, ends without counting as a finished one.
+func TestAgentsEmptyTurn(t *testing.T) {
+	recorded, err := os.ReadFile("claude/testdata/background-agent.jsonl")
+	check(t, err)
+	lines := strings.SplitAfter(strings.ReplaceAll(string(recorded), "61f04ebb-0000-4000-8000-000000000000", firstLine), "\n")[:33]
+	last := len(lines) - 1
+	for !strings.Contains(lines[last], `"type":"result"`) {
+		last--
+	}
+	var result map[string]any
+	check(t, json.Unmarshal([]byte(lines[last]), &result))
+	result["num_turns"] = 0
+	delete(result, "user_message_uuid")
+	result["origin"] = map[string]string{"kind": "task-notification"}
+	b, err := json.Marshal(result)
+	check(t, err)
+	lines[last] = string(b) + "\n"
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	p.feed(t, strings.Join(lines, ""))
+	agents, bad, err := Agents(t.Context(), p.db, p.b.ID, untold)
+	check(t, errors.Join(bad, err))
+	a := agents[0]
+	if a.Status != "idle" || a.CompletionSeq != 0 || a.Turn != "" {
+		t.Fatal(asJSON(a))
+	}
+}
