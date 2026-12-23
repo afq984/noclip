@@ -28,6 +28,9 @@ type Computer struct {
 
 var _ hub.Coordinator = (*Computer)(nil)
 
+// Home is the user's, below which the files are read.
+func (c *Computer) Home() string { return c.resolver.Home }
+
 // New reads below home, the user's.
 func New(home string) *Computer {
 	return &Computer{resolver: conv.Resolver{Home: home, Unwatched: true}}

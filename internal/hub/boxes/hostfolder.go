@@ -49,6 +49,12 @@ func homeShort(path string, homes ...string) string {
 	return path
 }
 
+// HomeShort writes folders in the user's home with ~, as an agent's is shown.
+func HomeShort(home string) func(string) string {
+	homes := homesOf(home)
+	return func(path string) string { return homeShort(path, homes...) }
+}
+
 // hostFolder is the folder a host agent starts in, with every link followed:
 // any folder but one in a box's home or journals, where the box writes what a
 // host agent would trust, hooks included. asked is absolute, under the home if

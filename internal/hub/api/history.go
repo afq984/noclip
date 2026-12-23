@@ -18,6 +18,7 @@ import (
 
 // Conversations is history.Computer.
 type Conversations interface {
+	Home() string
 	Sessions() []history.Session
 	Head(history.Session) (history.Head, bool)
 }
@@ -184,7 +185,13 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 		}
 		others = append(others, local...)
 	}
-	rows = append(rows, x.pick(req, others, openOnly, limit+1)...)
+	// This computer's folders are shown as an agent's are. Other machines'
+	// homes aren't known.
+	short := func(path string) string { return path }
+	if files {
+		short = boxes.HomeShort(x.s.Files.Home())
+	}
+	rows = append(rows, x.pick(req, others, openOnly, limit+1, short)...)
 	slices.SortFunc(rows, after)
 	next := ""
 	if len(rows) > limit {
@@ -192,6 +199,11 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 		last := rows[limit-1]
 		encoded, _ := json.Marshal(historyCursor{At: &last.LastSeenAt, Machine: last.M, Key: last.Key})
 		next = string(encoded)
+	}
+	for i := range rows {
+		if here(rows[i].M) {
+			rows[i].Cwd = short(rows[i].Cwd)
+		}
 	}
 	out := []historyRow{}
 	x.reply(id, map[string]any{"t": "history.page", "rows": append(out, rows...), "next": next}, 2)
@@ -411,6 +423,10 @@ func (x *connection) continuing(kind string) *historyContinue {
 	return &historyContinue{Why: "host_off"}
 }
 
+// here says that a row's folder is one of this computer's: its own, or a host
+// agent's.
+func here(m string) bool { return m == "local" || m == "box:"+launch.HostID }
+
 // conversation is a key without the stretch a rewound Codex session is in.
 func conversation(key string) string {
 	key, _, _ = strings.Cut(key, "_")
@@ -420,7 +436,7 @@ func conversation(key string) string {
 // pick filters rows as req asks and gives the first n of them, reading the start
 // of no more files than it takes. A search reads those of the latest
 // searchedFiles rows only.
-func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, openOnly bool, n int) (out []historyRow) {
+func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, openOnly bool, n int, short func(string) string) (out []historyRow) {
 	const searchedFiles = 500
 	m, kind, q := get[string](req, "m"), get[string](req, "kind"), strings.ToLower(get[string](req, "q"))
 	var live *bool
@@ -440,7 +456,8 @@ func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, ope
 			continue
 		}
 		matches := func() bool {
-			return q == "" || slices.ContainsFunc([]string{r.Title, r.Label, r.Cwd, r.Key}, func(s string) bool { return strings.Contains(strings.ToLower(s), q) })
+			// A folder is found as it is shown, and by its full path.
+			return q == "" || slices.ContainsFunc([]string{r.Title, r.Label, r.Cwd, short(r.Cwd), r.Key}, func(s string) bool { return strings.Contains(strings.ToLower(s), q) })
 		}
 		// A host agent's row stands without a title of its own; a file's doesn't.
 		known := r.Title != "" || r.Label != ""

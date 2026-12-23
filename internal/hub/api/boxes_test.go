@@ -183,7 +183,7 @@ func TestAgentStartTakesOver(t *testing.T) {
 	if q.Session != sessionID(1) || !q.AcceptIncompleteScan || q.Folder != "" {
 		t.Fatal(q)
 	}
-	if folder, title, ok := q.Conversation(); !ok || folder != "/home/u/web" || title != "Task 1" {
+	if folder, title, ok := q.Conversation(); !ok || folder != home+"/web" || title != "Task 1" {
 		t.Fatal(folder, title, ok)
 	}
 	for want, forms := range map[string][]map[string]any{

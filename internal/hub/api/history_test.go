@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ func onDisk(t *testing.T, home string, n, minute int) {
 	t.Helper()
 	path := filepath.Join(home, ".claude/projects/-home-u-web", sessionID(n)+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	row := fmt.Sprintf(`{"type":"user","cwd":"/home/u/web","message":{"content":"Task %d"}}`+"\n", n)
+	row := fmt.Sprintf(`{"type":"user","cwd":"%s/web","message":{"content":"Task %d"}}`+"\n", home, n)
 	check(t, os.WriteFile(path, []byte(row), 0o600))
 	at := time.UnixMilli(int64(minute) * 60000)
 	check(t, os.Chtimes(path, at, at))
@@ -44,6 +45,7 @@ func TestHistoryOfThisComputer(t *testing.T) {
 			('local','claude/` + sessionID(2) + `','claude','t2','In a terminal',1,2),
 			('local','claude/` + sessionID(9) + `','claude','t9','Gone',1,3),
 			('elsewhere','claude/` + sessionID(8) + `','claude','t8','Away',1,4)`,
+		`UPDATE sightings SET cwd='` + home + `/pane' WHERE terminal IN ('t2','t8')`,
 		`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
 			create_device,create_key,create_label,create_harnesses)
 			VALUES('host','Host',1,'creating','/h','/c','/d','/r','/s','phone','k','Host','["claude"]')`,
@@ -52,7 +54,7 @@ func TestHistoryOfThisComputer(t *testing.T) {
 		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('host','i',1,1,1)`,
 		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
 			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
-			VALUES('host','i',1,'j-1','agent','device','k','a-1','claude',1,'` + sessionID(3) + `','create','/h/src','m','m','owner',1,'default',0)`,
+			VALUES('host','i',1,'j-1','agent','device','k','a-1','claude',1,'` + sessionID(3) + `','create','` + home + `/src','m','m','owner',1,'default',0)`,
 		`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-1','j-1','claude','Helper','` + sessionID(3) + `','ended')`,
 	} {
 		_, err := f.s.Store.DB.Exec(q)
@@ -140,7 +142,7 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	}
 	_, err = f.s.Store.DB.Exec(`DELETE FROM box_drivers WHERE agent='a-2'`)
 	check(t, err)
-	if rows[0].Cwd != "/home/u/web" || rows[0].Live || rows[0].Term != "" || rows[2].Live {
+	if rows[0].Cwd != "~/web" || rows[0].Live || rows[0].Term != "" || rows[2].Live {
 		t.Fatalf("%+v", rows)
 	}
 	latest, next := ask(map[string]any{"open": true, "limit": 2})
@@ -149,6 +151,29 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	expect(rest, "local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true")
 	if end != "" {
 		t.Fatal(end)
+	}
+	// This computer's folders and the host agents' read with the home as ~, and
+	// are found both ways. Another machine's stays as it was sighted.
+	for _, q := range []struct{ search, want string }{
+		{"~/src", "box:host 00000003 Helper open=true"},
+		{home + "/src", "box:host 00000003 Helper open=true"},
+		{"~/pane", "local 00000002 In a terminal open=true"},
+	} {
+		got, _ := ask(map[string]any{"q": q.search})
+		expect(got, q.want)
+	}
+	all, _ := ask(map[string]any{})
+	var folders []string
+	for _, r := range all {
+		folders = append(folders, r.Cwd)
+	}
+	if want := []string{"~/web", "~/src", "~/pane", "~/web", home + "/pane", ""}; !slices.Equal(folders, want) {
+		t.Fatal(folders)
+	}
+	for _, search := range []string{"~/web", home + "/web"} {
+		if got, _ := ask(map[string]any{"q": search}); len(got) != 2 {
+			t.Fatal(search, got)
+		}
 	}
 	found, _ := ask(map[string]any{"q": "task 4"})
 	expect(found, "local 00000004 Task 4 open=true")
