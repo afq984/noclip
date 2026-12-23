@@ -129,6 +129,12 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	expect(rows, "local 00000003 Resumed open=true")
 	rows, _ = ask(map[string]any{"q": "Helper"})
 	expect(rows)
+	// The link gone, what was sighted as running says nothing any more.
+	f.fake.Up = false
+	rows, _ = ask(only)
+	expect(rows, "box:host 00000003 Helper open=true")
+	rows, _ = ask(map[string]any{"q": "Resumed"})
+	expect(rows)
 	f.fake.Up, f.s.Boxes.Off = false, "failed"
 	rows, _ = ask(map[string]any{"q": "Task 3"})
 	expect(rows)

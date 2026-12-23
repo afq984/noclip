@@ -159,7 +159,9 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 		sessions = x.s.Files.Sessions()
 		written(hosts, sessions)
 	}
-	if shown {
+	// Without a link nothing says that a terminal still runs anything.
+	_, linked := x.s.Coords.Get("local")
+	if shown && linked {
 		if hosts, err = x.notLive(hosts); err != nil {
 			x.err(id, "internal")
 			return
@@ -345,10 +347,11 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 	if err != nil {
 		return nil, err
 	}
+	_, linked := x.s.Coords.Get("local")
 	// The host agents' rows stand for theirs, when they're shown, but for one
 	// that a terminal runs now.
 	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
-		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] && !r.Live })
+		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] && !(r.Live && linked) })
 	}
 	// A Codex session is sighted once for each stretch it was rewound to: the
 	// one that runs, or the latest, stands for all of them.
@@ -361,7 +364,6 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 		}
 		return after(a, b)
 	})
-	_, linked := x.s.Coords.Get("local")
 	at := map[string]int{}
 	var out []historyRow
 	for _, r := range sighted {
