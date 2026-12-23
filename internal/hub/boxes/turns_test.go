@@ -14,8 +14,8 @@ func TestReadTurns(t *testing.T) {
 		t.Helper()
 		got, err := ReadTurns(t.Context(), p.db, p.k.Box, agent, p.k.Job)
 		check(t, err)
-		if got != (Turns{users, last, stopped}) {
-			t.Fatalf("got %+v, want %+v", got, Turns{users, last, stopped})
+		if want := (Turns{UserResults: users, Last: last, Stopped: stopped}); got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	}
 	read(0, "done", false)

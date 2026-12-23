@@ -75,7 +75,7 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 			return err
 		}
 		r.turn, r.settled = "", 0
-		if b, ok := n.State.ListedBox(a.Box.Box); ok && b.Phase == "running" && !t.Stopped {
+		if b, ok := n.State.ListedBox(a.Box.Box); ok && b.Phase == "running" && !t.Stopped && !t.EndedWithBox {
 			r.due = "failed"
 		} else if r.due == "" {
 			r.user, r.began = false, 0

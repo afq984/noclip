@@ -21,6 +21,9 @@ type Turns struct {
 	// Stopped says that the run was asked to stop, or to interrupt a turn that
 	// has no result.
 	Stopped bool
+	// EndedWithBox says that the run's box stopped, or its program was
+	// replaced, which is no news about this agent in particular.
+	EndedWithBox bool
 }
 
 // fromUser picks the box_requests r that are a message of the user's: neither an
@@ -46,6 +49,10 @@ func ReadTurns(ctx context.Context, db *store.Store, box, agent, job string) (t 
 		OR r.kind='interrupt' AND NOT EXISTS (SELECT 1 FROM box_starts s JOIN box_events e INDEXED BY box_event_turn
 			ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.kind='result' AND e.turn=r.turn AND e.decision='applied'
 			WHERE s.box=r.box AND s.job=r.job)))`, box, job).Scan(&t.Stopped); err != nil {
+		return t, err
+	}
+	if err = db.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_starts s JOIN box_instances i USING(box,instance)
+		WHERE s.box=? AND s.job=? AND i.retired_at IS NOT NULL)`, box, job).Scan(&t.EndedWithBox); err != nil {
 		return t, err
 	}
 	var ok, interrupted bool

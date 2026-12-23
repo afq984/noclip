@@ -32,6 +32,7 @@ type boxRig struct {
 	pushed atomic.Int32
 	now    time.Time
 	turns  boxes.Turns // what the records say of the agent's turns
+	cuts   []cutAt     // and of boxes that stopped by themselves
 }
 
 func newBoxRig(t *testing.T) *boxRig {
@@ -58,6 +59,14 @@ func (r *boxRig) restart() {
 	r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
 	r.n = New(r.db, r.st, r.sender)
 	r.n.Turns = func(context.Context, string, string, string) (boxes.Turns, error) { return r.turns, nil }
+	r.n.Cuts = func(_ context.Context, from, to int64) (out []boxes.Cut, _ error) {
+		for _, c := range r.cuts {
+			if c.at >= from && c.at <= to {
+				out = append(out, c.Cut)
+			}
+		}
+		return out, nil
+	}
 }
 
 // after lists the box's agents, ticks d later, and says how many pushes that sent.
@@ -283,13 +292,13 @@ func TestBoxInterruptedAndFailedTurns(t *testing.T) {
 	gone.Status, gone.Driver = "unknown", &hub.Driver{State: "stopped", Run: "run"}
 	// A run that ends inside a turn: by a Stop, with its box, and by itself.
 	for i, c := range []struct {
-		stopped bool
-		phase   string
-		want    int
-	}{{true, "running", 0}, {false, "stopping", 0}, {false, "running", 1}} {
+		stopped, withBox bool
+		phase            string
+		want             int
+	}{{true, false, "running", 0}, {false, false, "stopping", 0}, {false, true, "running", 0}, {false, false, "running", 1}} {
 		r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
 		r.after(time.Second, working("a-1", 3))
-		r.turns.Stopped = c.stopped
+		r.turns.Stopped, r.turns.EndedWithBox = c.stopped, c.withBox
 		r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: c.phase})
 		if n := r.after(time.Second, gone) + r.after(20*time.Second, gone); n != c.want {
 			t.Fatal(i, "a run that ended in a turn:", n)
@@ -390,5 +399,42 @@ func TestFinishedNotificationsStay(t *testing.T) {
 	got, err := r.n.resolved(context.Background(), both(done("a-1", 1), done("a-2", 1)))
 	if err != nil || len(got) != 0 {
 		t.Fatal("closes", got, err)
+	}
+}
+
+type cutAt struct {
+	boxes.Cut
+	at int64
+}
+
+// A box that stopped by itself is one push, after the delay, however long the
+// record stays.
+func TestBoxStoppedByItself(t *testing.T) {
+	r := newBoxRig(t)
+	r.cuts = []cutAt{{boxes.Cut{Box: "b-1", Instance: "i1", Working: 3}, r.now.UnixMilli()}}
+	if n := r.after(0); n != 0 {
+		t.Fatal("before the delay:", n)
+	}
+	if n := r.after(20 * time.Second); n != 1 {
+		t.Fatal(n)
+	}
+	r.restart()
+	r.n.Cuts = func(context.Context, int64, int64) ([]boxes.Cut, error) { return []boxes.Cut{r.cuts[0].Cut}, nil }
+	if n := r.after(time.Minute) + r.after(time.Hour); n != 0 {
+		t.Fatal("pushed again:", n)
+	}
+	a := hub.Agent{M: "box:host", Name: "Host", Title: "3 agents were working"}
+	p := r.n.payload(a, "stopped", true, 0, nil, time.Now())
+	if p["title"] != "Host stopped" || p["body"] != "3 agents were working" || p["url"] != "/" || p["type"] != "error" || p["agent"] != nil {
+		t.Fatal(p)
+	}
+}
+
+// A hub that was down for long says nothing of what stopped then.
+func TestBoxStoppedLongAgo(t *testing.T) {
+	r := newBoxRig(t)
+	r.cuts = []cutAt{{boxes.Cut{Box: "b-1", Instance: "i1", Working: 1}, r.now.Add(-2 * time.Hour).UnixMilli()}}
+	if n := r.after(time.Minute); n != 0 {
+		t.Fatal(n)
 	}
 }

@@ -1613,6 +1613,12 @@ all that waited; an agent that waits for an answer doesn't hold it. An Interrupt
 kept running. `notify_turns` keeps what was dealt with: an agent met for the first time is taken as
 it stands, and a turn that ended while the hub was off sends one push.
 
+A box or the host that stops without a Stop, with agents in the middle of a turn, is one `error` push,
+"Host stopped" or "Box web stopped", "3 agents were working", and none per agent: 20 s after its run
+ended as `exited` or `replacement`, unless the user has stopped the box or started or resumed an agent
+there since. A hub restart alone sends nothing; a reboot sends one once the hub has found the box gone,
+if within an hour of that. A turn that began and was cut while the hub was off isn't counted.
+
 **At fire time:**
 1. **Transaction 1** does `INSERT OR IGNORE` with `result='pending'`. If nothing was inserted, the
    episode was already decided (even before a restart), so stop.

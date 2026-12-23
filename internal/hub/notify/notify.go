@@ -52,7 +52,9 @@ type Manager struct {
 	Sender                                              *webpush.Sender
 	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	// Turns reads how a box agent's turns went.
-	Turns    func(ctx context.Context, box, agent, job string) (boxes.Turns, error)
+	Turns func(ctx context.Context, box, agent, job string) (boxes.Turns, error)
+	// Cuts reads the runs of boxes that stopped by themselves.
+	Cuts     func(ctx context.Context, from, to int64) ([]boxes.Cut, error)
 	mu       sync.Mutex
 	presence map[string]Presence
 	bursts   map[string]*burst
@@ -64,7 +66,10 @@ func New(s *store.Store, st *state.Registry, sender *webpush.Sender) *Manager {
 	turns := func(ctx context.Context, box, agent, job string) (boxes.Turns, error) {
 		return boxes.ReadTurns(ctx, s, box, agent, job)
 	}
-	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}, failing: map[string]string{}}
+	cuts := func(ctx context.Context, from, to int64) ([]boxes.Cut, error) {
+		return boxes.ReadCuts(ctx, s, from, to)
+	}
+	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, Cuts: cuts, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}, failing: map[string]string{}}
 }
 func (n *Manager) Presence(id string, p Presence) {
 	n.mu.Lock()
@@ -307,6 +312,9 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		}
 		n.report(a, err)
 	}
+	if err := n.boxesStopped(ctx, now, badge, resolved); err != nil {
+		n.report(hub.Agent{M: "box"}, err)
+	}
 	for _, m := range n.State.Machines() {
 		if m.State == "down" && now.Sub(time.UnixMilli(m.Since)) >= n.DownDelay {
 			if e := n.decide(ctx, now, hub.Agent{M: m.M, Name: m.Label}, fmt.Sprintf("u%d", m.Since), "unreachable", badge, resolved); e != nil {
@@ -418,7 +426,7 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 		if kind == "finished" {
 			enabled = rules.Finished
 		}
-		if kind == "error" {
+		if kind == "error" || kind == "stopped" {
 			enabled = rules.Errors
 		}
 		if kind == "unreachable" {
@@ -437,7 +445,7 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 			result = "snoozed"
 			continue
 		}
-		if len(chat) == 0 {
+		if len(chat) == 0 && kind != "stopped" { // which counts for many agents
 			b := n.bursts[device]
 			if b == nil || now.Sub(b.start) >= 10*time.Second {
 				b = &burst{start: now}
@@ -612,6 +620,10 @@ func (n *Manager) payload(a hub.Agent, kind string, show bool, badge int, resolv
 	}
 	if a.Box != nil {
 		n.boxPayload(out, a, kind, show)
+	}
+	if kind == "stopped" { // about a box, not an agent: the tap opens the list
+		out["type"], out["title"], out["body"], out["url"] = "error", a.Name+" stopped", a.Title, "/"
+		delete(out, "agent")
 	}
 	return out
 }
