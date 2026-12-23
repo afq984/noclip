@@ -1296,6 +1296,13 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
+- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string }` on a `user` event. What one
+  agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file, so the hub marks it from
+  its records of what agents sent. `agent` and `name` are there when the whole row is one agent's, and `text` then lacks
+  noclip's `[noclip] Not from the user…` line. Claude Code can join waiting prompts into one row, filed under the last
+  one's `uid`: that has an empty `from`, whoever's came last, and keeps every line. So does a row the hub can't tell
+  about. Without `from` the message is the user's. A text that only reads like an agent's stays the user's where it is
+  exactly what the user sent; joined with other prompts, it may get an empty `from`.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

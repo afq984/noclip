@@ -262,7 +262,7 @@ func heading(relation, id, name string) string {
 		}
 		return r
 	}, name)
-	line := "[noclip] Not from the user. From " + relation + ", " + id
+	line := headingStart + relation + ", " + id
 	if name != "" {
 		line += `, named "` + name + `"`
 	}
