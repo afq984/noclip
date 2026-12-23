@@ -28,9 +28,11 @@ var errAway = errors.New("the box isn't open")
 // The team's limits (hub-13c-design.md, section 2).
 const (
 	maxViews  = 8
-	linger    = 30 * time.Second    // a view stays without a reader
-	queueRoom = 4 << 20             // of frames a view hasn't taken yet
-	viewLive  = 96 << 20 / maxViews // of live messages in a view, so 96 MiB in all
+	linger    = 30 * time.Second // a view stays without a reader
+	queueRoom = 4 << 20          // of frames a view hasn't taken yet
+	// Of live messages in one view. While it starts over there are the old and
+	// the new one, and the queue: at worst 28 MiB a view, and 224 MiB for eight.
+	viewLive = 96 << 20 / maxViews
 
 	readApart = time.Second      // between the end of a read and the next
 	readRest  = 20               // and at least this many times as long as it took
@@ -331,6 +333,7 @@ type viewState struct {
 
 	reading     bool
 	want        bool // read the file at once
+	again       bool // and once more a little later
 	opening     bool // and before other views'
 	added       bool // there are new messages since the last read began
 	fresh       int  // bytes of frames since then
@@ -423,7 +426,9 @@ func (v *openView) target(s *viewState) *claude.View {
 	return v.view
 }
 
-func (s *viewState) startOver() { s.next, s.want = claude.NewView(), true }
+// A View started over doesn't know which rows are still to come, so the file is
+// read once more a little later.
+func (s *viewState) startOver() { s.next, s.want, s.again = claude.NewView(), true, true }
 
 // moved gives up on a run that may be on another session: its frames would be
 // that session's.
@@ -447,7 +452,9 @@ func (v *openView) take(s *viewState) {
 			case e.run == s.dead:
 			case e.live.Type == "conversation_reset":
 				s.moved(e.run)
-			case s.limited && e.live.Type != "result":
+			case s.limited && e.live.Type != "result": // the file is all there is
+				s.added = s.added || e.live.Type == "user" || e.live.Type == "assistant"
+				s.fresh += len(e.live.Frame)
 			default:
 				v.mu.Lock()
 				into := v.target(s)
@@ -460,15 +467,14 @@ func (v *openView) take(s *viewState) {
 				// Read at a prompt and at a turn's end. A tool's result isn't one.
 				s.want = s.want || e.live.Type == "result" ||
 					added && e.live.Type == "user" && !bytes.Contains(e.live.Frame, []byte(`"type":"tool_result"`))
+				s.again = s.again || s.limited // its last rows may not be filed yet
 				s.limited = s.limited && e.live.Type != "result"
 			}
 		case evLost:
 			s.startOver()
 		case evEnded:
-			s.stale = true
-			v.mu.Lock()
-			v.target(s).Ended(e.run)
-			v.mu.Unlock()
+			s.stale, s.want, s.limited = true, true, false
+			v.target(s).Ended(e.run) // not under mu, which the live loop takes
 		case evChanged:
 			s.stale = true
 		case evOpened:
@@ -482,12 +488,12 @@ func (v *openView) take(s *viewState) {
 	if len(queue) == 0 {
 		return
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	if !s.limited && v.target(s).Held() > viewLive {
 		s.limited = true
 		s.startOver() // without them
 	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	v.limited = s.limited
 	if v.blank != "" {
 		if !s.open {
@@ -519,7 +525,12 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		s.moved(got.run)
 	}
 	if got.exited { // a faulted agent gets no Ended
+		if s.limited { // nor a result, so the limit ends here
+			s.limited, s.want, v.limited = false, true, false
+		}
+		v.mu.Unlock()
 		v.target(s).Ended(got.run)
+		v.mu.Lock()
 		v.tell()
 	}
 }
@@ -564,9 +575,13 @@ func (v *openView) took(s *viewState, got readDone) {
 		return // started over while it ran
 	}
 	switch {
-	case got.err == nil:
+	// A session without a file, as a new agent's, has nothing in it yet.
+	case got.err == nil || errors.Is(got.err, claude.ErrNoFile):
 		s.retry, s.next = 0, nil
 		v.view, v.blank = got.into, ""
+		if s.again {
+			s.again, s.look = false, s.ended.Add(slowRead)
+		}
 		// Look again while a row is missing, ever later, but not for ever.
 		if got.waiting || got.unfinished {
 			if s.until.IsZero() {
@@ -578,7 +593,7 @@ func (v *openView) took(s *viewState, got readDone) {
 		}
 	default:
 		s.want, s.retry = true, min(max(2*s.retry, readApart), maxRetry) // while the box is open
-		if errors.Is(got.err, errAway) {
+		if !s.open || errors.Is(got.err, errAway) {
 			if v.blank != "" {
 				v.blank = conv.Away
 			}

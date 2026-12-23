@@ -125,12 +125,16 @@ func (w *world) read(ctx context.Context, box, session string, v *claude.View) (
 		}
 	}
 	w.mu.Lock()
-	file, broken := w.files[session], w.broken
+	file, filed := w.files[session]
+	broken := w.broken
 	w.mu.Unlock()
 	if broken {
 		return false, false, errors.New("broken")
 	}
 	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) {
+		if !filed {
+			return claude.Range{}, nil
+		}
 		off = min(off, int64(len(file)))
 		return claude.Range{ID: "1:2", Size: int64(len(file)), Data: []byte(file[off:min(off+n, int64(len(file)))])}, nil
 	})
@@ -650,4 +654,118 @@ func TestViewsRandom(t *testing.T) {
 			t.Errorf("reader %d has\n%s\nand a new one\n%s", i, got, want)
 		}
 	}
+}
+
+// limit brings a view over its limit, within a turn.
+func (w *world) limit(a AgentRun, e *eyes) {
+	w.t.Helper()
+	w.starts(a, "big", "kept")
+	for range 9 {
+		w.grows(a, "big", strings.Repeat("x", viewLive/80))
+		settle()
+	}
+	w.sees(e, "limited user:hi")
+}
+
+// limitedView is a view of one prompt, over its limit.
+func limitedView(t *testing.T) (*world, AgentRun, *eyes) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	w.add(a, promptLine(1, "hi"))
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.limit(a, e)
+	return w, a, e
+}
+
+// Over its limit a view still shows what the file has as the turn goes on.
+func TestViewsLimitedReads(t *testing.T) {
+	w, a, e := limitedView(t)
+	for range 20 { // the reads that the start over asked for are done
+		w.clock.move(500 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
+	}
+	w.add(a, answerLine(2, "m", "a step"))
+	w.frame(a, "assistant", answerLine(2, "m", "a step"))
+	w.sees(e, "limited user:hi|text:a step")
+}
+
+// The end of a run lifts the limit, also when only its record says so.
+func TestViewsLimitedThenEnds(t *testing.T) {
+	for _, how := range []string{"ended", "record"} {
+		t.Run(how, func(t *testing.T) {
+			w, a, e := limitedView(t)
+			w.add(a, answerLine(2, "big", "the row"))
+			if how == "ended" {
+				w.m.convs.ended(a)
+			} else {
+				w.mu.Lock()
+				w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", exited: true}
+				w.mu.Unlock()
+				w.m.convs.changed(a)
+			}
+			w.sees(e, "user:hi|text:the row")
+		})
+	}
+}
+
+// A row filed just after the read that a start over asks for still comes.
+func TestViewsLateRow(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	w.add(a, promptLine(1, "hi"))
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.clock.move(time.Minute)
+	before := w.count("b")
+	w.stall.Lock()
+	w.m.convs.changed(a)
+	settle()
+	w.frame(a, "assistant", answerLine(2, "m", "the answer"))
+	w.frame(a, "user", strings.Repeat("x", queueRoom+1)) // it and the answer are lost
+	w.stall.Unlock()
+	until(t, "the read that the start over asks for", func() bool { return w.count("b") == before+1 })
+	settle()
+	w.add(a, answerLine(2, "m", "the answer"))
+	w.sees(e, "user:hi|text:the answer")
+}
+
+// A read that fails as its box closes says that the box is stopped.
+func TestViewsClosedWhileFailing(t *testing.T) {
+	w := newWorld(t)
+	hang := make(chan struct{})
+	w.hang["b"] = hang
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	until(t, "the read", func() bool { return w.count("b") == 1 })
+	w.mu.Lock()
+	w.broken = true
+	w.mu.Unlock()
+	w.m.convs.box("b", false)
+	w.sees(e, "away")
+	close(hang)
+	settle()
+	if got := e.look(); got != "away" {
+		t.Error("after the read failed:", got)
+	}
+}
+
+// A new agent has no file yet, which is no fault: it's empty, and fills later.
+func TestViewsNoFile(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	until(t, "the first read", func() bool { return e.look() != "reading" })
+	if got := e.look(); got != "empty" {
+		t.Fatal("a new agent's is", got)
+	}
+	w.frame(a, "user", promptLine(1, "hi")) // before the file is there
+	w.sees(e, "user:hi")
+	w.add(a, promptLine(1, "hi"))
+	w.add(a, answerLine(2, "m", "hello"))
+	w.sees(e, "user:hi|text:hello")
 }
