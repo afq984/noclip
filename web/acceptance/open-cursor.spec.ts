@@ -43,6 +43,42 @@ test.describe("at a desk", () => {
     await expect(field(page)).toBeFocused();
   });
 
+  test("Enter pressed twice on a row sends no saved draft", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(page);
+    await row(page, "local/builder").click();
+    await page.keyboard.type("Not yet.");
+    await row(page, "devbox/permission").click();
+    // Back by the keyboard: the second Enter lands in the field.
+    await row(page, "local/builder").focus();
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue("Not yet.");
+    await page.clock.runFor(1100);
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue("");
+  });
+
+  test("Ctrl+Enter sends at once, and so does Enter after a walk and a key", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await open(page);
+    await row(page, "local/builder").click();
+    await page.keyboard.type("Now.");
+    await row(page, "local/builder").click();
+    await page.keyboard.press("Control+Enter");
+    await expect(field(page)).toHaveValue("");
+    await row(page, "local/builder").click();
+    await page.keyboard.type("Again.");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toHaveValue("");
+  });
+
   test("a card to answer keeps the keys", async ({ page }) => {
     await open(page, "/?mock=1");
     await row(page, "devbox/permission").click();

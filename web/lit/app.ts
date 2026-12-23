@@ -61,7 +61,7 @@ import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
-import { atDesk, enterToSend } from "./enter.ts";
+import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
@@ -269,6 +269,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (at === document.body || at === this.cursorFrom) {
           field.focus();
           field.setSelectionRange(field.value.length, field.value.length);
+          cameByItself(field);
         }
       }
     }
@@ -958,10 +959,13 @@ export class HubApp extends SignalWatcher(LitElement) {
         : button.form
       )?.focus();
     if (this.cursorFor) this.placeCursor();
-    if (this.hub.route !== this.shownRoute) void this.returnFocus();
+    const moved = this.hub.route !== this.shownRoute;
+    if (moved) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
     );
+    // The cursor stayed in the field while another agent's draft came into it.
+    if (moved && field && document.activeElement === field) cameByItself(field);
     if (field !== this.composerField) {
       this.composerResize.disconnect();
       if (field) this.composerResize.observe(field);
