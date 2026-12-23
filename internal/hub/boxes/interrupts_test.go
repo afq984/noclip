@@ -41,6 +41,7 @@ type interruptPeer struct {
 	n      int
 	unread atomic.Pointer[string]
 	reads  atomic.Int32
+	onRead atomic.Pointer[func()] // runs before each read
 	writes chan wire.Request
 	reply  chan string // the outcome of each
 }
@@ -75,6 +76,9 @@ func (p *interruptPeer) serve(c net.Conn) {
 		out := wire.Reply{First: q.Consumed}
 		if q.Op == "read" {
 			p.reads.Add(1)
+			if do := p.onRead.Load(); do != nil {
+				(*do)()
+			}
 			unread := *p.unread.Load()
 			at := min(int(q.Offset-q.Consumed), len(unread))
 			out.Data = []byte(unread[at:min(at+64<<10, len(unread))])
@@ -182,6 +186,46 @@ func TestInterruptUnread(t *testing.T) {
 				t.Error("went after", took)
 			}
 			<-p.writes
+			p.reply <- "written"
+		})
+	}
+}
+
+// A turn that ends while its Interrupt is saved: nothing is written, whether the
+// hub has read the end or not, and the next turn's Interrupt goes.
+func TestInterruptLastLook(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unread", true: "read"}[read], func(t *testing.T) {
+			p := newInterruptPeer(t)
+			p.event(t, p.k, "turn", "t", "")
+			first, end := p.turnOf(t, p.b.ID, firstLine), `{"subtype":"success","type":"result"}`+"\n"
+			looked := make(chan bool)
+			saved := func() {
+				if p.requests(t) == 1 { // it's saved
+					p.onRead.Store(nil)
+					if read {
+						p.event(t, p.k, "result", "t", "")
+						p.event(t, p.k, "turn", "u", "")
+					} else {
+						p.unread.Store(&end)
+					}
+					close(looked)
+				}
+			}
+			p.onRead.Store(&saved)
+			p.want(t, p.press(t, first), "sending")
+			<-looked
+			p.later(t, "done refused turn_changed")
+			if !read {
+				p.event(t, p.k, "result", "t", "")
+				p.event(t, p.k, "turn", "u", "")
+				p.unread.Store(new(string))
+			}
+			got := p.press(t, p.turnOf(t, p.b.ID, firstLine))
+			if q := <-p.writes; q.ID != 2 {
+				t.Errorf("wrote input %d", q.ID)
+			}
+			p.want(t, got, "sending")
 			p.reply <- "written"
 		})
 	}

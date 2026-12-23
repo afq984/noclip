@@ -132,6 +132,14 @@ func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (inpu
 	if s.Kind == "login" {
 		data = login
 	}
+	if s.Kind == "interrupt" && r.turnOver(ctx, s) {
+		if err := (records{r.local.db}).dropInterrupt(ctx, s); err != nil {
+			r.pause() // the box is asked about it, and never got it
+			return s, err
+		}
+		s.Outcome, s.Body = client.NotWritten, nil
+		return s, nil
+	}
 	out, err := r.client.Write(ctx, s.Process, s.InputID, data)
 	return r.finishInput(ctx, s, out, err)
 }

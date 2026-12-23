@@ -131,6 +131,34 @@ func (r *router) unread(ctx context.Context, k child, enough time.Time) (ended, 
 	}
 }
 
+// turnOver looks once more, right before the write, whether the turn of a saved
+// Interrupt has ended: the save waits for the disk. The unread output comes first,
+// as the hub may read on meanwhile, and then the records say it. If it can't tell,
+// the Interrupt goes.
+func (r *router) turnOver(ctx context.Context, w input) bool {
+	if ended, _, err := r.unread(ctx, w.child, time.Now()); err == nil && ended {
+		return true
+	}
+	var open bool
+	err := r.local.db.DB.QueryRowContext(ctx, "SELECT turn IS ? FROM box_drivers WHERE box=? AND job=?", w.Turn, w.Box, w.Job).Scan(&open)
+	return err == nil && !open
+}
+
+// dropInterrupt settles an Interrupt of which nothing was sent, as its turn has
+// ended. That leaves a gap in the input IDs.
+func (r records) dropInterrupt(ctx context.Context, w input) error {
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := changeOne(ctx, c, `UPDATE box_inputs SET outcome='notWritten' WHERE box=? AND instance=? AND process=? AND input_id=?
+			AND outcome='pending'`, w.Box, w.Instance, w.Process, w.InputID); err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "UPDATE box_requests SET body=NULL WHERE box=? AND hub_id=? AND state='dispatched'", w.Box, w.HubID); err != nil {
+			return err
+		}
+		return sendChanged(ctx, c, w, "turn_changed")
+	})
+}
+
 // turnEnd is in each frame that ends a turn. Text within a frame has its quotes
 // escaped, so it's never taken for this.
 var turnEnd = []byte(`"type":"result"`)

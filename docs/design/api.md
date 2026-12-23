@@ -1233,6 +1233,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
+| The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
 | The box says nothing of an Interrupt was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
