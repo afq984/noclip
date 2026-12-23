@@ -203,6 +203,22 @@ const both = {
 } as const;
 const inField =
   "Said in a terminal meanwhile:\n\nMe: also handle an empty list\n\nAnswer: Done: an empty list now returns early.";
+const saved = (page: Page, key: string) =>
+  page.evaluate(
+    (key) =>
+      new Promise<unknown>((resolve, reject) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const r = open.result
+            .transaction("data")
+            .objectStore("data")
+            .get(key);
+          r.onsuccess = () => resolve(r.result);
+        };
+      }),
+    key,
+  );
 /** Past what counts as a double tap. */
 const apart = (page: Page) => page.waitForTimeout(700);
 const put = (page: Page) =>
@@ -383,6 +399,8 @@ test("words put in the field before a reload still end the strip when sent", asy
   await open(page, { elsewhere: both });
   await put(page).click();
   await expect(field(page)).toHaveValue(inField);
+  // The words' `said` is saved a moment after the field's text.
+  await expect.poll(() => saved(page, "terminalWords")).toBeTruthy();
   // The mock forgets the scene with the page; the app keeps its field.
   await page.reload();
   await expect(field(page)).toHaveValue(inField);
