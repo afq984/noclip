@@ -265,6 +265,17 @@
       ]
     },
     {
+      "name": "an agent.stop for no agent is refused",
+      "recorded": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
+      "welcome": { "sendVersion": 0 },
+      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
+      "send": [
+        { "t": "agent.stop", "id": "1", "key": "k1", "box": { "box": "b-1", "agent": "a-9" }, "run": "j-9" },
+        { "t": "agent.stop", "id": "2", "key": "k1", "box": { "box": "b-9", "agent": "a-9" }, "run": "j-9" }
+      ],
+      "replies": [{ "re": "1", "code": "not_found" }, { "re": "2", "code": "not_found" }]
+    },
+    {
       "name": "a box that exited says so after a restart, until a Stop",
       "recorded": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited" }],
       "welcome": { "sendVersion": 0 },

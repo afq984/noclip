@@ -1082,6 +1082,10 @@ kbd {
   flex: none;
   height: max(var(--space-3), env(safe-area-inset-bottom));
 }
+/* The keyboard covers the home indicator's strip. */
+:root[data-keyboard] .dock-inner::after {
+  height: var(--space-3);
+}
 .dock-inner {
   max-width: var(--measure-conversation);
   margin: 0 auto;
@@ -2036,7 +2040,7 @@ p {
 }
 /* Live app frame. The transcript remains mounted when Screen replaces it. */
 .app-shell {
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2176,11 +2180,17 @@ hub-screen {
   align-items: flex-end;
   justify-content: center;
 }
+/* With the keyboard up (keyboard.ts), what covers the screen covers the part above it. */
+:root[data-keyboard] :is(.app-shell, .sheet-backdrop, .settings-backdrop) {
+  position: fixed;
+  inset: var(--app-top) 0 auto;
+  height: var(--app-height);
+}
 .sheet {
   position: relative;
   width: 100%;
   max-width: var(--measure);
-  max-height: 80dvh;
+  max-height: calc(var(--app-height, 100dvh) * 0.8);
   overflow: auto;
   padding: var(--space-5);
   border-radius: var(--radius-md) var(--radius-md) 0 0;

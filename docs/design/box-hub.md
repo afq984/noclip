@@ -445,8 +445,9 @@ issuing close. This bars every later allocation, including initialization and he
 work. A previously assigned write may still run. Attempt the reserved interrupt
 once, then close. Bound the wait. Use the independent control connection for
 close even if a write or query blocks. Keep named cancellations, `still_queued`,
-already taken prompts and uncertain outcomes distinct. Offer user-directed group
-signals if stuck. Neither a signal nor close proves exit.
+already taken prompts and uncertain outcomes distinct. After a Stop, signal the
+process group of an agent that stays: SIGTERM, then SIGKILL. A Drain sends none.
+Neither a signal nor close proves exit.
 
 ### Streaming and recovery
 

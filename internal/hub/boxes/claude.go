@@ -177,7 +177,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	} else {
 		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
 			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
-			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
+			"End your turn instead of waiting or polling."
 	}
 	cmd, err := claude.Command(home, claude.Start{
 		Operation: claude.Operation(s.Operation), Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),

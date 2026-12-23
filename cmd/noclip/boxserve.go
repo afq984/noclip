@@ -195,6 +195,22 @@ func reachable(state string, protect []string) (bool, error) {
 	return false, err
 }
 
+// stop runs the app's agent.stop.
+func (h *hubBoxes) stop(serving hubServing) func(context.Context, boxes.AgentStop) error {
+	return func(ctx context.Context, q boxes.AgentStop) error {
+		m, _, err := h.ready(serving, q.Box)
+		if err != nil && q.Box != launch.HostID && h.off != nil {
+			return api.BoxesOff(h.off.Error())
+		}
+		if err != nil { // an earlier request with this key may have saved its stop
+			return fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
+		}
+		err = m.StopAgent(ctx, q)
+		h.read(q.Box) // the driver reads stopping at once
+		return err
+	}
+}
+
 // supervise keeps the recorded boxes open from now on. Without boxes it does
 // nothing. With the host on, it records it and starts its unit, so that it is
 // there to pick; with it off, it leaves a running one alone and says so.

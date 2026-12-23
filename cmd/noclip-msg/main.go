@@ -79,11 +79,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	var maybe bool // an attempt may have been saved
 	var last error
 	for deadline := time.Now().Add(t.patience); ; {
-		until := time.Now().Add(t.reply)
-		if until.After(deadline) {
-			until = deadline
-		}
-		a, sent, err := exchange(socket, line.Bytes(), until)
+		// Also an attempt that starts late gets its whole time: cut short, it
+		// would leave a saved message in doubt.
+		a, sent, err := exchange(socket, line.Bytes(), time.Now().Add(t.reply))
 		switch {
 		case err != nil:
 			last, maybe = err, maybe || sent
@@ -117,7 +115,7 @@ func mayBeSaved(op string) string {
 	if op == "start" {
 		return "The agent may have started: look with `noclip-msg list` before you start it again."
 	}
-	return "The message may have been saved: sending it again may deliver it twice."
+	return "The message may have been saved. If it matters, send it again and say that it may come twice."
 }
 
 // parse reads the arguments into a request.
@@ -224,7 +222,7 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 		if name == "" {
 			name = q.Name
 		}
-		fmt.Fprintf(w, "Started %s (%s). You'll get its last message when its turn ends.\n", name, a.Agent)
+		fmt.Fprintf(w, "Started %s (%s).\n", name, a.Agent)
 	case "send":
 		if name == "" {
 			name = a.Agent

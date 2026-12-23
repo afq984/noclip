@@ -405,10 +405,12 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 			log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
 			continue
 		}
-		// A Stop needs only the runtime folder and the box's ID.
-		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen || b.RuntimeDir != s.RuntimeDir ||
-			on && b.roots != (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}) {
+		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen {
 			return errStale
+		}
+		// A Stop needs only the runtime folder and the box's ID.
+		if err := moved(b.roots, roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}, on); err != nil {
+			return err
 		}
 		var unit string
 		if on || b.Launch == 0 {

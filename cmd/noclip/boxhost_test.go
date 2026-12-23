@@ -278,6 +278,11 @@ func TestHostStartAgentWithBoxesOff(t *testing.T) {
 	if why, ok := errors.AsType[api.BoxesOff](err); !ok || why != "the hub listens on TCP" || errors.Is(err, boxes.ErrUnknown) {
 		t.Fatal(err)
 	}
+	// Nor does a stop look anything up.
+	err = h.stop(e.h)(t.Context(), boxes.AgentStop{Box: "b-one", Agent: "a-1", Run: "j-1", Device: "dev_phone", Key: "k"})
+	if _, ok := errors.AsType[api.BoxesOff](err); !ok {
+		t.Fatal(err)
+	}
 }
 
 // The host's folders follow the hub's, so it starts after they moved.
@@ -300,7 +305,9 @@ func TestHostFollowsItsFolders(t *testing.T) {
 	createCheck(t, err)
 	host.Unit = s.Host.Unit
 	s.Host = &host
-	if err := e.m.SetRunning(t.Context(), launch.HostID, s, true); err == nil {
+	// The start fails in this stand-in, but not for the folders: a stopped host takes them.
+	err = e.m.SetRunning(t.Context(), launch.HostID, s, true)
+	if _, refused := errors.AsType[boxes.Moved](err); err == nil || refused {
 		t.Fatal(err, units.all())
 	}
 	if !slices.Contains(units.all(), "start") {

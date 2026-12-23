@@ -90,7 +90,7 @@ func TestRequests(t *testing.T) {
 	}{
 		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default"},
 			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Text: "<a> & b\nc"},
-			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
+			"Started ui (a-2).\n"},
 		{[]string{"send", "starter"}, msgwire.Request{Op: "send", To: "starter", Text: "<a> & b\nc"},
 			"Saved for ui. It goes in as soon as it can.\n"},
 	} {
@@ -285,6 +285,15 @@ func TestRepeats(t *testing.T) {
 	}
 }
 
+// An attempt that starts just before the patience is up still gets its time.
+func TestLateAttempt(t *testing.T) {
+	h := listen(t, filepath.Join(t.TempDir(), "s"), func(int) string { time.Sleep(200 * time.Millisecond); return ok })
+	code, _, errs := command(h.path, "x", timing{100 * time.Millisecond, 2 * time.Second, 10 * time.Millisecond}, "send", "a-2")
+	if code != done {
+		t.Fatal(code, errs)
+	}
+}
+
 func TestEnds(t *testing.T) {
 	refusal := func(error string) string { return `{"ok":false,"error":"` + error + `","message":"why not"}` + "\n" }
 	for name, c := range map[string]struct {
@@ -296,7 +305,7 @@ func TestEnds(t *testing.T) {
 		"refused":                   {[]string{refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
 		"refused after busy":        {[]string{refusal("busy"), refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
 		"refused after silence":     {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
-		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "deliver it twice"},
+		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "may come twice"},
 		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-msg list"},
 		"never answers a list":      {[]string{""}, []string{"list"}, unreached, "didn't answer"},
 		"busy to the end":           {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
