@@ -285,6 +285,9 @@ func claudeWakeContext(ctx context.Context) (context.Context, context.CancelFunc
 func (t terminal) wake(ctx context.Context, params agentwire.Wake, outcome *string) int {
 	ctx, cancel := claudeWakeContext(ctx)
 	defer cancel()
+	ctx, stop := whileAgentLives(ctx)
+	defer stop()
+	self := newWaiter()
 	startupUntil := time.Now().Add(15 * time.Second)
 	connected := false
 	for {
@@ -302,6 +305,7 @@ func (t terminal) wake(ctx context.Context, params agentwire.Wake, outcome *stri
 			err = c.request("doorbell.wait", params)
 			var frame agentwire.Frame
 			if err == nil {
+				self.say()
 				frame, err = c.receive()
 			}
 			c.close()
@@ -317,15 +321,19 @@ func (t terminal) wake(ctx context.Context, params agentwire.Wake, outcome *stri
 			}
 		}
 		*outcome = hookError(err)
-		if !retryable(err) && !pendingWakeAttribution(err, params.SessionStart, connected, time.Now().Before(startupUntil)) {
+		if retryable(err) {
+			self.say()
+		} else if !pendingWakeAttribution(err, params.SessionStart, connected, time.Now().Before(startupUntil)) {
 			return 0
 		}
-		timer := time.NewTimer(5 * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !self.pause(ctx, 5*time.Second) {
+			switch {
+			case errors.Is(context.Cause(ctx), errAgentGone):
+				*outcome = "agent_gone"
+			case self.replaced():
+				*outcome = "superseded"
+			}
 			return 0
-		case <-timer.C:
 		}
 	}
 }

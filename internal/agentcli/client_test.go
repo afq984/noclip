@@ -440,6 +440,7 @@ func TestClaudeWakeDeadline(t *testing.T) {
 }
 
 func TestWakeRetriesFirstHelloTimeout(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	path := socketFixture(t)
 	fakePeer(t, path, func(i int, dec *json.Decoder, enc *json.Encoder) {
 		if i == 0 {
