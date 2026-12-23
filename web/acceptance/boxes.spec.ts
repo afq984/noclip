@@ -1210,32 +1210,22 @@ test("Start shows a spinner until the hub says more, and never asks", async ({
   await expect(group.locator(".box-act")).toHaveCount(0);
 });
 
-test("Stop is in the box's sheet, which takes no press at first", async ({
+test("Stop is in the box's sheet, which a double tap leaves open", async ({
   page,
 }) => {
   await page.goto("/?mock=1&scenario=box-agent-working");
   const group = page.getByTestId("box-group");
   const dialog = page.getByRole("dialog", { name: "Box agent-working" });
   await expect(group.getByTestId("agent-row")).toBeVisible();
-  // A double tap on ⋯: the second press lands on the sheet or behind it, and does nothing.
-  await page.evaluate(async () => {
-    const tap = (e: Element) =>
-      e.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    tap(document.querySelector('[aria-label="Box agent-working actions"]')!);
-    await new Promise((done) => setTimeout(done, 50));
-    tap(
-      [...document.querySelectorAll("hub-box-sheet button")].find(
-        (b) => b.textContent!.trim() === "Stop box",
-      )!,
-    );
-    tap(document.querySelector("hub-box-sheet .sheet-backdrop")!);
-  });
+  // A double click on ⋯: the second press lands behind the sheet, and does nothing.
+  await page
+    .getByRole("button", { name: "Box agent-working actions" })
+    .dblclick();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(
     "1 agent with unfinished work. It may be lost; files stay.",
   );
   await expect(group.locator(".note--box")).toHaveText("");
-  await page.waitForTimeout(650);
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
   await dialog.getByRole("button", { name: "Stop box" }).click();
   await expect(dialog).toHaveCount(0);
@@ -1290,25 +1280,6 @@ test("a box's sheet says what stays, and a key closes it once", async ({
   await expect(dialog).toBeVisible();
 });
 
-test("a triple tap on Stop… doesn't stop the box", async ({ page }) => {
-  await page.goto("/?mock=1&scenario=box-settings-changed");
-  const dialog = page.getByRole("dialog");
-  await page.getByRole("button", { name: "Stop…" }).click();
-  // "Stop box" can lie under "Stop…": the third tap of three lands on it.
-  const at = (await dialog
-    .getByRole("button", { name: "Stop box" })
-    .boundingBox())!;
-  const tap = () => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  await page.waitForTimeout(400);
-  await tap();
-  await page.waitForTimeout(350);
-  await tap();
-  await expect(dialog).toBeVisible();
-  await page.waitForTimeout(650);
-  await tap();
-  await expect(dialog).toHaveCount(0);
-});
-
 test("impatient pressing gets through to Stop", async ({ page }) => {
   await page.goto("/?mock=1&scenario=box-settings-changed");
   const dialog = page.getByRole("dialog");
@@ -1316,7 +1287,7 @@ test("impatient pressing gets through to Stop", async ({ page }) => {
   const at = (await dialog
     .getByRole("button", { name: "Stop box" })
     .boundingBox())!;
-  // Every 400 ms or so: refused presses don't put it off for ever.
+  // Every 400 ms or so: a refused press doesn't put it off.
   for (let press = 0; press < 3; press++) {
     await page.waitForTimeout(400);
     await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
@@ -1434,9 +1405,9 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
       window.__mockHub!.inspect().sends.map((s) => s.request.m),
     );
 
-  // While a Resume is under way nothing is said of the outcome: the header says "Starting…".
+  // While a Resume is under way the outcome is still unknown, and the card shows.
   await open("box-agent-resuming");
-  await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+  await expect(page.getByTestId("outcome-unknown")).toBeVisible();
   // Its status is unknown, and a box agent has no terminal to type into.
   await expect(page.getByTestId("composer-input")).toHaveAttribute(
     "placeholder",

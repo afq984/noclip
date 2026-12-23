@@ -154,12 +154,14 @@ function click(event: MouseEvent) {
 /** A wheel scrolls between two clicks as a swipe does between two taps: they are no pair. */
 const scrolled = () => (last = undefined);
 
-/** `data-once` marks, outside the cards, what can't be undone: Stop, Send, Cancel. The double tap
- * rule alone holds there, so that a deliberate press counts the first time, also on a button that
- * moves as the transcript grows. */
+/** `data-once` marks, outside the cards, what can't be undone: Stop, Send, Cancel. A sheet, its
+ * backdrop included, is one too: a double tap would press what the first tap has just put under
+ * the finger, or close the sheet again. The double tap rule alone holds there, so that a
+ * deliberate press counts the first time, also on a button that moves as the transcript grows. */
 function once(event: MouseEvent) {
   if (!event.detail || !second) return;
-  if (!(event.target as Element).closest?.("[data-once]")) return;
+  if (!(event.target as Element).closest?.("[data-once], .sheet-backdrop"))
+    return;
   event.preventDefault();
   event.stopPropagation();
 }

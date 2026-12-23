@@ -9,7 +9,7 @@ import {
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
 import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
-import { lostOutcome } from "./driver-word.ts";
+import { lostOutcome, stoppedUnready } from "./driver-word.ts";
 
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
@@ -118,7 +118,8 @@ export function toggleStopped(model: HubStore, box: string) {
  * while the fold is closed: a tap inside an open fold moves no row.
  */
 export function inStoppedFold(model: HubStore, a: Agent) {
-  if (!a.box || a.driver?.state !== "stopped" || lostOutcome(a)) return false;
+  const ended = a.driver?.state === "stopped" || stoppedUnready(a);
+  if (!a.box || !ended || lostOutcome(a)) return false;
   const open = model.agent?.m === a.m && model.agent.term === a.term;
   return !open || showsStopped(model, a.box.box);
 }
