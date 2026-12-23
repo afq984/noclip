@@ -194,11 +194,15 @@ test("a message never started on is shown again once the run ends", async ({
     );
   });
   await expect(pending(page)).toContainText("may not have worked on it");
+  // Not offered while the agent can't take it.
+  await expect(
+    pending(page).getByRole("button", { name: "Edit" }),
+  ).toBeVisible();
   await expect(
     pending(page).getByRole("button", { name: "Send again" }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(page.locator("#composer-hint")).toHaveText(
-    "Can't send: the agent has ended",
+    "Can't send: the agent is stopped",
   );
 });
 

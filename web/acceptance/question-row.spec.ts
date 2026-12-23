@@ -68,6 +68,8 @@ test.describe("on a phone", () => {
       "AskUserQuestion",
     );
     await row.getByRole("button").click();
+    // Marked among the choices, it isn't said a second time.
+    await expect(row.locator(".question-answer")).toHaveCount(0);
     const options = row.getByRole("listitem");
     await expect(options).toHaveCount(2);
     await expect(row.locator(".chosen")).toHaveText(/Chosen: Reference/);
@@ -94,6 +96,7 @@ test.describe("on a phone", () => {
     await expect(row.locator(".question-answer")).toHaveText(
       "Getting started, Reference · Neither, keep it",
     );
+    await expect(row.getByRole("button")).toContainText("1 more");
     await row.getByRole("button").click();
     await expect(row.locator(".chosen")).toHaveText([
       /Getting started/,
@@ -118,6 +121,21 @@ test.describe("on a phone", () => {
     ]);
   });
 
+  test("an answer that belongs to no one question stays in its line", async ({
+    page,
+  }) => {
+    const second = { question: "And which style?", options: asked.options };
+    await append(page, [
+      call(1, "q5", { questions: [asked, second] }),
+      result(2, "q5", { answers: [{ question: "", answer: "Ask me later" }] }),
+    ]);
+    await rows(page).getByRole("button").click();
+    await expect(rows(page).locator(".question-answer")).toHaveText(
+      "Ask me later",
+    );
+    await expect(rows(page).locator(".chosen")).toHaveCount(0);
+  });
+
   test("an unanswered one says so, and turning to planning is said in words", async ({
     page,
   }) => {
@@ -134,7 +152,8 @@ test.describe("on a phone", () => {
         title: "EnterPlanMode",
       } as TranscriptEvent,
     ]);
-    await expect(rows(page).getByRole("button")).toContainText("not answered");
+    const line = rows(page).locator(".question-answer");
+    await expect(line).toHaveText("Not answered");
     await expect(page.locator("hub-transcript")).toContainText(
       "Started planning",
     );
@@ -143,6 +162,7 @@ test.describe("on a phone", () => {
     );
     await rows(page).getByRole("button").click();
     await expect(rows(page)).toContainText("The user said no.");
+    await expect(line).toHaveText("Not answered");
   });
 });
 

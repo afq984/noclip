@@ -128,7 +128,7 @@ test("an unknown outcome asks for a Resume only where there is one", () => {
   );
   assert.equal(
     unknown({ state: "stopped" }),
-    "Can't send: the agent has ended",
+    "Can't send: the agent is stopped",
   );
 });
 
