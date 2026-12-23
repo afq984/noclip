@@ -67,17 +67,18 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	}
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
 		ExpectedJob: q.Run, AcceptIncompleteScan: q.AcceptIncompleteScan}
-	if err := m.store.DB.QueryRowContext(ctx, `SELECT harness,session,resume_job,coalesce(resume_turn,'')
-		FROM box_drivers WHERE box=? AND agent=?`, q.Box, q.Agent).
-		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn); err != nil {
+	var folder string // in full, which a.Cwd isn't
+	if err := m.store.DB.QueryRowContext(ctx, `SELECT d.harness,d.session,d.resume_job,coalesce(d.resume_turn,''),coalesce(s.folder,'')
+		FROM box_drivers d JOIN box_starts s USING(box,job) WHERE d.box=? AND d.agent=?`, q.Box, q.Agent).
+		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn, &folder); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotOpen, err)
 	}
-	// The session belongs to the folder it ran in, which a.Cwd is.
-	in, err := m.hostStart(ctx, all, s, a.Cwd)
+	// The session belongs to the folder it ran in.
+	in, err := m.hostStart(ctx, all, s, folder)
 	if err != nil {
 		return "", err
 	}
-	if s.Unboxed && in.folder != a.Cwd { // a link stands there now
+	if s.Unboxed && in.folder != folder { // a link stands there now
 		return "", &FolderError{Why: "missing", Folder: a.Cwd}
 	}
 	open := m.opened(q.Box)
