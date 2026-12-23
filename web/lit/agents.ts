@@ -2,7 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
-import type { Agent } from "../shared/protocol.ts";
+import type { Agent, Box } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
@@ -55,25 +55,43 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private listBusyUntil = 0;
   private displayedNeeds: Agent[] = [];
   private listTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether "No agents." can be said of an empty box: only of a running one the hub is in touch
+   * with. A button under the heading stands alone. */
+  private knownIdle(box: Box) {
+    const m = this.model,
+      off = !!m.boxSupport?.off;
+    return (
+      box.phase === "running" &&
+      !box.router &&
+      !off &&
+      !boxWhy(box, off) &&
+      !boxOffer(box, off)?.button &&
+      !m.boxAsks.stopped(box) &&
+      !(m.online && m.boxAsks.pending(box) === "stop")
+    );
+  }
   /** A list with no agents: that it's so, and how to begin, or why one can't. */
   private none() {
     const m = this.model;
-    return html`<p class="list-none">No agents running</p>
-      ${
-        firstAgent(m)
-          ? html`<div class="empty empty-first">
-              ${firstAgentButton(m, (path) => this.navigate(path))}
-            </div>`
-          : // Only where there's no host, no box takes an agent, and a box can be made.
-            m.boxSupport &&
-              !m.boxSupport.off &&
-              !m.boxes.some((b) => b.kind === "host" || takesAgents(m, b))
-            ? html`<p class="list-how">
-                To start one here, turn on host agents in hub.toml, or make a
-                box.
-              </p>`
-            : nothing
-      }`;
+    // Once: a group that's open and says it also says where.
+    const said = m.boxes.some(
+      (b) => !m.folded[`box:${b.box}`] && this.knownIdle(b),
+    );
+    return html`${said ? nothing : html`<p class="list-none">No agents running</p>`}
+    ${
+      firstAgent(m)
+        ? html`<div class="empty empty-first">
+            ${firstAgentButton(m, (path) => this.navigate(path))}
+          </div>`
+        : // Only where there's no host, no box takes an agent, and a box can be made.
+          m.boxSupport &&
+            !m.boxSupport.off &&
+            !m.boxes.some((b) => b.kind === "host" || takesAgents(m, b))
+          ? html`<p class="list-how">
+              To start one here, turn on host agents in hub.toml, or make a box.
+            </p>`
+          : nothing
+    }`;
   }
   /** The one place that mentions boxes to someone who has none. */
   private newBox() {
@@ -391,15 +409,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ].map((a) => this.row(a))}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
-                  // Said only when the app can know: of a running box the hub is in touch with.
-                  // A button under the heading stands alone.
-                  box.phase === "running" &&
-                  !why &&
-                  !inBox.length &&
-                  !box.router &&
-                  !off &&
-                  !stopping &&
-                  !offer?.button
+                  !inBox.length && this.knownIdle(box)
                     ? html`<p class="box-notice">No agents.</p>`
                     : nothing
                 }

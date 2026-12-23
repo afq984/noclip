@@ -37,10 +37,12 @@ for (const [what, viewport] of [
       .filter({ hasText: "New agent" });
     await expect(button).toBeVisible();
     await expect(page.getByText("Pick an agent")).toHaveCount(0);
-    // Said in the list, quiet, and above the button on a phone; nothing about needs or History.
-    await expect(page.locator("hub-agents .list-none")).toHaveText(
-      "No agents running",
+    // Said once: by the host's group, which says where; nothing about needs or History.
+    await expect(page.locator("hub-agents .box-notice")).toHaveText(
+      "No agents.",
     );
+    await expect(page.getByText("No agents running")).toHaveCount(1);
+    await expect(page.locator("hub-agents .list-none")).toHaveCount(0);
     await expect(page.getByText("Nothing needs you")).toHaveCount(0);
     await expect(page.getByText(/appear in History/)).toHaveCount(0);
     await expect(page.locator(".list-how")).toHaveCount(0);
@@ -81,6 +83,17 @@ for (const [box, shown] of [
       });
     }
   });
+
+test("folding the group that says it leaves the list to say it", async ({
+  page,
+}) => {
+  await page.setViewportSize(phone);
+  await firstDay(page);
+  const none = page.locator("hub-agents .list-none");
+  await expect(none).toHaveCount(0);
+  await page.locator('[data-testid="box-group"] .group-h').click();
+  await expect(none).toHaveText("No agents running");
+});
 
 test("offline, New agent can't be pressed", async ({ page }) => {
   await page.setViewportSize(desk);
