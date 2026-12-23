@@ -67,6 +67,7 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
+import { lostOutcome } from "./driver-word.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
@@ -542,7 +543,14 @@ export class HubApp extends SignalWatcher(LitElement) {
           }}
         ></hub-ask>
         ${
-          a.outcome === "unknown"
+          a.driver?.userStopped && a.outcome === "unknown"
+            ? html`<p class="ask-receipt stopped-midway" role="status">
+                Stopped while it was working.
+              </p>`
+            : nothing
+        }
+        ${
+          lostOutcome(a)
             ? html`<div
                 class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
                 data-testid="outcome-unknown"

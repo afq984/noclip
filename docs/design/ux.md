@@ -486,6 +486,10 @@ one that was never ready can't be resumed, so isn't told it can. Until it has en
 say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
 that nothing was stopped and why, until the user types, sends or leaves, the agent or its box
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
+One the user stopped in the middle of work, by this or by stopping its box or the host
+(`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
+conversation ends with "Stopped while it was working.". "Outcome unknown" is for one that ended by
+itself.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub

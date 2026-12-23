@@ -1246,8 +1246,9 @@ test("Stop is in the box's sheet, which takes no press at first", async ({
   await expect(
     group.getByRole("button", { name: "Start", exact: true }),
   ).toBeVisible();
-  // The user stopped it: the unfinished turn is said here, not in Needs you.
-  await expect(group.getByTestId("agent-row")).toContainText("Outcome unknown");
+  // The user stopped it: it reads so, and it isn't in Needs you.
+  await expect(group.getByTestId("agent-row")).toContainText("Stopped");
+  await expect(group.getByTestId("agent-row")).not.toContainText("unknown");
   await expect(
     page.getByTestId("needs-you").getByTestId("agent-row"),
   ).not.toContainText(["a-scenario"]);

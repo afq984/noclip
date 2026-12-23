@@ -7,7 +7,7 @@ import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
 import { asOf, bySince, statusWord, time } from "./presentation.ts";
-import { driverShown } from "./driver-word.ts";
+import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
@@ -34,7 +34,7 @@ import {
 export function turnWaitsForBox(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   return (
-    a.outcome === "unknown" &&
+    lostOutcome(a) &&
     !!box &&
     ["stopping", "stopped", "starting"].includes(boxStatus(box).status)
   );
@@ -135,7 +135,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
     const stale = a.stale || !m.online;
     const box = boxOf(m, a);
-    const unknown = a.outcome === "unknown";
+    const unknown = lostOutcome(a);
     // A box agent's group row is one line only while Needs you shows it.
     const compact =
       (a.status === "blocked" || !!a.chatQuestion || unknown) &&
