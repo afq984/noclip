@@ -221,10 +221,10 @@
   --scrollbar: 10px; /* 6 px of it drawn [app-scrollbar-width] */
   --row-fine: 32px; /* rows and controls with a mouse [h-8] */
   --conv-gap: 16px; /* between a conversation's parts */
-  /* The conversation's margin: 16 px up to a width of 480, growing evenly to 48 px at 832, where
+  /* The conversation's margin: 12 px up to a width of 400, growing evenly to 48 px at 832, where
      its text has its full measure. --pane-w is the room it has. */
   --pane-w: 100vw;
-  --conv-inset: clamp(16px, 16px + (var(--pane-w) - 480px) / 11, 48px);
+  --conv-inset: clamp(12px, 12px + (var(--pane-w) - 400px) / 12, 48px);
   --header-h: 52px; /* [workspace-topbar-height] */
   --list-w: 16rem; /* 256px sidebar [SIDEBAR_WIDTH] */
   --answer-max-lines: 4;

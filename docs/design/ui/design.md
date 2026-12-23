@@ -94,7 +94,7 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch; their
 a mouse, their marks 16 px; the first mark and the last stand where the rows' content begins and ends.
 
 **The conversation's column.** Text, field, cards, strips and filter stand between the same two lines
-at every width, with a scroll bar or without. The margin is 16 px up to a room of 480 px, grows evenly
+at every width, with a scroll bar or without. The margin is 12 px up to a room of 400 px, grows evenly
 to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
 
 **Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables

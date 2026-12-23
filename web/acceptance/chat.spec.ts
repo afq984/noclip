@@ -1663,7 +1663,7 @@ test("chat chrome follows the touch and desktop measurements", async ({
       await expect(prompt.locator("time")).toHaveText(/\d\d:\d\d/);
       await expect
         .poll(async () => (await prompt.boundingBox())?.height ?? 0)
-        .toBeGreaterThanOrEqual(touch ? 44 : 36);
+        .toBeGreaterThanOrEqual(touch ? 44 : 32);
       await page.getByTestId("chat-switch").click();
       await expect(page.getByTestId("filter-all")).toHaveCount(0);
       await page.getByRole("button", { name: "Close dialog" }).click();
@@ -1727,8 +1727,8 @@ test("attachment controls show the tray and the keyboard-accessible viewer", asy
     "Also check what users see when the refresh fails. Before and after the token expires:";
   await page.getByTestId("composer-input").fill(draft);
   for (const [width, height, expected] of [
-    [390, 844, 186],
-    [1440, 900, 162],
+    [390, 844, 174],
+    [1440, 900, 150],
   ] as const) {
     await page.setViewportSize({ width, height });
     await expect

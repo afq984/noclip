@@ -442,7 +442,6 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
     "move",
     "task",
     "plan",
-    "question",
     "other",
   ] as const;
   const events: TranscriptEvent[] = tools.map((tool, i) => ({
@@ -482,9 +481,9 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
   );
   await open(page, "/a/local/claude");
   const summary = page.locator("summary.step--summary");
-  await expect(summary.locator(".tool")).toHaveText("15 steps");
+  await expect(summary.locator(".tool")).toHaveText("14 steps");
   await expect(summary.locator(".target")).toHaveText(
-    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 3 others, 2 thoughts · 2 failed",
+    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 2 others, 2 thoughts · 2 failed",
   );
   await expect(summary.locator(".chip--danger")).toHaveText("✕ 2");
   await summary.click();

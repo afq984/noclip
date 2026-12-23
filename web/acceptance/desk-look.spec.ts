@@ -199,7 +199,7 @@ for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
       expect(Math.abs(right! - field[1]!)).toBeLessThanOrEqual(0.5);
       const pane = (await page.locator(".conv-pane").first().boundingBox())!;
       const margin = left! - pane.x;
-      expect(margin).toBeGreaterThanOrEqual(16);
+      expect(margin).toBeGreaterThanOrEqual(12);
       expect(right! - left!).toBeLessThanOrEqual(736);
       expect(margin - (pane.x + pane.width - right!)).toBeCloseTo(0, 0);
     }

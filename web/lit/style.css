@@ -650,7 +650,8 @@ button.group-h:active {
   color: var(--text);
 }
 @media (pointer: fine) {
-  .btn.box-act {
+  .btn.box-act,
+  .box-act.box-wait {
     min-height: var(--control-sm);
   }
 }
@@ -4281,7 +4282,7 @@ hub-chat-message {
 }
 .chat-sheet:has(.chat-sheet-head) .sheet-close {
   position: absolute;
-  top: 4px;
+  top: calc((var(--header-h) - var(--target)) / 2);
   right: 16px;
   margin-right: -12px;
 }

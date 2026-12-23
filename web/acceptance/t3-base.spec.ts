@@ -283,11 +283,12 @@ for (const touch of [false, true])
       touch ? 44 : 32,
     );
     // The typed-answer radio is level with the middle of its field's first line.
+    const line = touch ? 22 : 16;
     const typed = card.locator(".opt--text");
     const pick = (await typed.locator('input[type="radio"]').boundingBox())!;
     const field = (await typed.getByTestId("ask-text").boundingBox())!;
     expect(
-      Math.abs(pick.y + pick.height / 2 - (field.y + 22)),
+      Math.abs(pick.y + pick.height / 2 - (field.y + line)),
     ).toBeLessThanOrEqual(1);
     // The chosen row keeps its rounded ends inside the card: nothing scrolls sideways.
     expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
@@ -317,10 +318,10 @@ for (const touch of [false, true])
         }
         return out;
       },
-      { from: rowBox.x + 1, to: field.x, y: field.y + 22 },
+      { from: rowBox.x + 1, to: field.x, y: field.y + line },
     );
     expect(misses).toEqual([]);
-    await page.mouse.click(rowBox.x + 3, field.y + 22);
+    await page.mouse.click(rowBox.x + 3, field.y + line);
     await expect(typed.locator('input[type="radio"]')).toBeChecked();
     // Queue keeps the Send arrow; its state line sits inside the composer card.
     await expect(
