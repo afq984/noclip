@@ -41,7 +41,7 @@ function trouble(model: HubStore, m: BoxMessage): [string, risky?: boolean] {
 function progress(model: HubStore, m: BoxMessage) {
   const s = m.state;
   if (!s)
-    return m.first || (model.online && model.boxSends.sendingNow(m))
+    return m.first || model.boxSends.sendingNow(model, m)
       ? "Sending…"
       : "◷ Held on this device";
   if (s.state === "queued") {
@@ -68,7 +68,7 @@ export function boxPending(
   if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
-  const cancel = sends.cancellable(m);
+  const cancel = sends.cancellable(model, m);
   return html`<article
     class="pending-message"
     data-testid="pending-message"

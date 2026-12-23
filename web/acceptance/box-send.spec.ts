@@ -244,3 +244,37 @@ test("a queued message the agent then refuses comes back with Send again", async
   await expect(pending(page)).toHaveCount(0);
   expect(await sends(page)).toBe(2);
 });
+
+test("a message just sent reads Sending from its first frame, at one height", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+  // Every state the row's line goes through, with its height.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { lines: string[] }).lines =
+      []);
+    new MutationObserver(() => {
+      for (const line of document.querySelectorAll<HTMLElement>(
+        '[data-testid="pending-message"] .msg-meta',
+      ))
+        seen.push(
+          `${line.innerText.trim()} ${line.getBoundingClientRect().height}`,
+        );
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+  await send(page, "Check the links too.");
+  await expect(pending(page)).toContainText("Sending…");
+  await page.waitForTimeout(300); // for the save, and the post after it
+  const lines = await page.evaluate(
+    () => (window as unknown as { lines: string[] }).lines,
+  );
+  expect([...new Set(lines)]).toEqual([expect.stringMatching(/^Sending… /)]);
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  await expect(pending(page)).toHaveCount(0);
+});

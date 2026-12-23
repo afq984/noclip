@@ -77,11 +77,17 @@ export class BoxSends {
       ? this.all.filter((m) => m.box === at.box && m.agent === at.agent)
       : [];
   }
-  /** Whether its line says "Sending…". One the hub has put off stays held
-   * through its retries, or the line would flicker at each. */
-  sendingNow(m: BoxMessage) {
-    this.tick.get();
-    return !m.notNow && this.posting.has(m.rid);
+  /** Whether its line says "Sending…": from the tap, unless there's no connection, or the hub
+   * has put off it or the one it waits behind. One put off stays held through its retries,
+   * or the line would flicker at each. */
+  sendingNow(model: HubStore, m: BoxMessage) {
+    const ahead = this.all.find(
+      (x) =>
+        x.box === m.box &&
+        x.agent === m.agent &&
+        !(x.state || x.first || x.rejected || x.elsewhere),
+    );
+    return model.online && !m.notNow && !ahead?.notNow;
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
@@ -89,11 +95,13 @@ export class BoxSends {
   }
   /** Whether to offer Cancel: for a message the hub can't have. "wait" while one it has put
    * off is being tried again, as that try may be the one it saves. */
-  cancellable(m: BoxMessage): "yes" | "wait" | undefined {
+  cancellable(model: HubStore, m: BoxMessage): "yes" | "wait" | undefined {
     this.tick.get();
     const clean = this.posting.get(m.rid);
     if (clean !== undefined) return clean && m.notNow ? "wait" : undefined;
-    return !m.posted || (m.notNow && m.unsaved) ? "yes" : undefined;
+    if (m.posted) return m.notNow && m.unsaved ? "yes" : undefined;
+    // None for one on its way, so that its row doesn't change under the finger.
+    return this.sendingNow(model, m) ? undefined : "yes";
   }
 
   restore(saved: SavedBoxSends | undefined) {
@@ -370,7 +378,7 @@ export class BoxSends {
   /** Cancels a message the hub can't have, and puts its text back in the draft. */
   takeBack(model: HubStore, m: BoxMessage) {
     const now = this.find(m.rid);
-    if (!now || this.cancellable(now) !== "yes") return;
+    if (!now || this.cancellable(model, now) !== "yes") return;
     model.setDraft([model.draft, now.text].filter(Boolean).join("\n"));
     this.dismiss(model, now);
   }

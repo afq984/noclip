@@ -70,7 +70,9 @@ test("a message is saved before it's posted, and a later run posts it again unde
   await first.model.compose("Check the links.");
   await settle();
   const [asked] = first.posted();
-  assert.ok(first.model.boxSends.sendingNow(first.model.boxSends.all[0]!));
+  assert.ok(
+    first.model.boxSends.sendingNow(first.model, first.model.boxSends.all[0]!),
+  );
   assert.equal(asked!.box, "b-scenario");
   assert.equal(asked!.agent, "a-scenario");
   assert.deepEqual(asked!.aim, { run: "j-scenario" });
@@ -316,7 +318,7 @@ test("a message the hub put off doesn't read as sending while it's tried again",
   mock.timers.tick(5000);
   await settle();
   assert.equal(posted().length, 2);
-  assert.equal(model.boxSends.sendingNow(model.boxSends.all[0]!), false);
+  assert.equal(model.boxSends.sendingNow(model, model.boxSends.all[0]!), false);
 });
 
 for (const reload of [false, true])
@@ -375,7 +377,7 @@ test("one the hub put off can be cancelled, and its text is the draft again", as
   await app.model.compose("When you're up.");
   await settle();
   const [m] = app.model.boxSends.all;
-  assert.equal(app.model.boxSends.cancellable(m!), "yes");
+  assert.equal(app.model.boxSends.cancellable(app.model, m!), "yes");
   app.model.setDraft("Typed since.");
   app.model.boxSends.takeBack(app.model, m!);
   assert.equal(app.model.boxSends.all.length, 0);
@@ -388,7 +390,7 @@ test("a try under way can't be cancelled, and neither can one that lost an answe
   const hub = boxHub("starting");
   const first = await run(t, hub);
   const of = (app: typeof first) =>
-    app.model.boxSends.cancellable(app.model.boxSends.all[0]!);
+    app.model.boxSends.cancellable(app.model, app.model.boxSends.all[0]!);
   await first.model.compose("When you're up.");
   await settle();
   assert.equal(of(first), "yes");
@@ -408,4 +410,43 @@ test("a try under way can't be cancelled, and neither can one that lost an answe
   await settle();
   assert.ok(second.model.boxSends.all[0]!.notNow);
   assert.equal(of(second), undefined);
+});
+
+/** What a waiting message's line says of it, and whether it has a Cancel. */
+const line = ({ model }: { model: HubStore }, i: number) => {
+  const m = model.boxSends.all[i]!;
+  return [
+    model.boxSends.sendingNow(model, m),
+    model.boxSends.cancellable(model, m),
+  ];
+};
+
+test("a message just sent reads sending from the first, with no Cancel", async (t) => {
+  const hub = boxHub("working");
+  hub.holdSendRequests(true);
+  const app = await run(t, hub);
+  const one = app.model.compose("One.");
+  // Before it's saved or posted.
+  assert.equal(app.posted().length, 0);
+  assert.deepEqual(line(app, 0), [true, undefined]);
+  await one;
+  await settle();
+  // One behind it, which waits for the first's answer.
+  await app.model.compose("Two.");
+  await settle();
+  assert.equal(app.posted().length, 1);
+  assert.deepEqual(line(app, 1), [true, undefined]);
+  hub.online(false);
+  await settle();
+  assert.deepEqual(line(app, 1), [false, "yes"]);
+});
+
+test("one behind a message the hub put off is held with it", async (t) => {
+  const app = await run(t, boxHub("starting"));
+  await app.model.compose("One.");
+  await settle();
+  await app.model.compose("Two.");
+  await settle();
+  assert.deepEqual(line(app, 0), [false, "yes"]);
+  assert.deepEqual(line(app, 1), [false, "yes"]);
 });
