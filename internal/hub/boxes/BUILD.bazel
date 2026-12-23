@@ -113,6 +113,7 @@ go_test(
         "//internal/hub",
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
+        "//internal/msgwire",
         "//internal/testherdr",
         "@org_golang_x_sys//unix",
     ],
