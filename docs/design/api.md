@@ -1192,8 +1192,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
   next message, but doesn't answer it before.
 - **`hit`** on the Interrupt's state names what it ended then: the `promptUid` of each message in that turn, also another
-  device's or agent's. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
-  interrupted. The app can offer to go on. Without `hit`, no message was hit, or that result isn't in yet.
+  device's or agent's, but only the last 4. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
+  interrupted. The app can offer to go on. Without `hit`, no message was hit, or that result isn't in yet, or the user
+  ended that turn on purpose too, with an Interrupt of its own or a Stop.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the

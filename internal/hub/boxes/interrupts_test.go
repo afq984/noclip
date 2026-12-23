@@ -331,10 +331,10 @@ func TestInterruptHit(t *testing.T) {
 				e := event{End: at.Stdout + 1, Kind: kind, Turn: turn, Correlation: line, Version: 1, Payload: []byte(payload)}
 				check(t, p.observe(t.Context(), p.k, at, prefix{[]byte("x"), []event{e}}, prefix{}, at.decoder))
 			}
-			// Two messages, one of them another device's, that wait behind turn t.
+			// Messages of two devices wait behind turn t, more than a state names.
 			var lines, uids []string
 			p.paired(t, "other")
-			for i, device := range []string{"device", "other"} {
+			for i, device := range []string{"device", "other", "other", "device", "device", "other"} {
 				q := prompt(p.b, p.k)
 				q.Device, q.RID, q.Agent = device, testRID(50+i), firstLine
 				p.admitted(t, q)
@@ -385,8 +385,8 @@ func TestInterruptHit(t *testing.T) {
 				next()
 			}
 			after := reads()
-			if c.hit != slices.Equal(after.Hit, uids) || c.hit != (after.Version > before.Version) || !c.hit && after.Hit != nil {
-				t.Fatalf("read %+v, then %+v, messages %v", before, after, uids)
+			if c.hit != slices.Equal(after.Hit, uids[2:]) || c.hit != (after.Version > before.Version) || !c.hit && after.Hit != nil {
+				t.Fatalf("read %+v, then %+v, messages %v", before, after, uids[2:])
 			}
 		})
 	}
@@ -506,32 +506,69 @@ func TestInterruptAgent(t *testing.T) {
 	}
 }
 
-// The same from an agent whose turn ends by itself as the Interrupt comes.
+// The same from an agent whose turn ends by itself as the Interrupt comes. The
+// next turn ends with it, or goes on until the user ends it on purpose.
 func TestInterruptHitAgent(t *testing.T) {
-	f := liveFleet(t, 1)
-	f.paired(t, "device")
-	id := f.ids[0]
-	late := `field request_id; r=$v; echo '{"type":"result","subtype":"success","is_error":false}'; next
-			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$r"
-			echo '{"type":"result","subtype":"error_during_execution","is_error":true}'; next ;;
-		*'"never"'*)
-			field request_id`
-	script := strings.Replace(works, "field request_id", late, 1)
-	dir := f.agent(t, id, "a", "sid="+claude.LineID(id, "session", "a")+script)
-	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
-	f.message(t, "device", id, "a", "one")
-	var turn string
-	until(t, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
-	second := f.rid(t, id, f.message(t, "device", id, "a", "two"))
-	until(t, "both messages", func() bool { return len(took(t, dir)) == 2 })
-	d, err := f.loadDriver(t.Context(), id, "a")
-	check(t, err)
-	rid := randomRID()
-	_, err = f.m.Send(t.Context(), Send{Device: "device", RID: rid, Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
-	check(t, err)
-	until(t, "the message that was hit", func() bool { return f.appSays(t, "device")[rid].Hit != nil })
-	says := f.appSays(t, "device")
-	if s := says[rid]; s.Reason != "turn_changed" || !slices.Equal(s.Hit, []string{says[second].PromptUID}) {
-		t.Fatalf("reads %+v, beside %+v", s, says[second])
+	const late = `field request_id
+			if [ -z "$was" ]; then
+				was=1; r=$v; echo '{"type":"result","subtype":"success","is_error":false}'; next
+				printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$r"
+				[ -n "$on_purpose" ] || { echo '{"type":"result","subtype":"error_during_execution","is_error":true}'; next; }
+				continue
+			fi`
+	for _, then := range []string{"ends", "is interrupted", "is stopped"} {
+		t.Run(then, func(t *testing.T) {
+			f := liveFleet(t, 1)
+			f.paired(t, "device")
+			id := f.ids[0]
+			script := "sid=" + claude.LineID(id, "session", "a") + strings.Replace(works, "field request_id", late, 1)
+			if then != "ends" {
+				script = "on_purpose=1; " + script
+			}
+			dir := f.agent(t, id, "a", script)
+			until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+			f.message(t, "device", id, "a", "one")
+			var turn, next string
+			until(t, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
+			message := f.message(t, "device", id, "a", "two")
+			until(t, "both messages", func() bool { return len(took(t, dir)) == 2 })
+			d, err := f.loadDriver(t.Context(), id, "a")
+			check(t, err)
+			press := func(turn string) (rid string) {
+				t.Helper()
+				rid = randomRID()
+				_, err := f.m.Send(t.Context(), Send{Device: "device", RID: rid, Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
+				check(t, err)
+				return rid
+			}
+			first, second := press(turn), ""
+			until(t, "the answer", func() bool { return f.appSays(t, "device")[first].Reason == "turn_changed" })
+			if then != "ends" {
+				until(t, "the next turn", func() bool { next = f.turnOf(t, id, "a"); return next != "" && next != turn })
+			}
+			switch then {
+			case "is interrupted":
+				second = press(next)
+			case "is stopped":
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: "stop", Box: id, Agent: "a", Run: d.Job}))
+			}
+			until(t, "the end of the second message's turn", func() bool {
+				var n int
+				check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_events e JOIN box_requests r USING(box) WHERE r.hub_id=? AND e.turn=r.line_id
+					AND e.kind='result' AND e.decision='applied' AND instr(CAST(e.payload AS TEXT),?)>0`, message, endedEarly).Scan(&n))
+				return n == 1
+			})
+			says := f.appSays(t, "device")
+			var hit []string
+			if then == "ends" {
+				hit = []string{says[f.rid(t, id, message)].PromptUID}
+			}
+			if s := says[first]; s.Reason != "turn_changed" || !slices.Equal(s.Hit, hit) {
+				t.Errorf("reads %+v, want %v", s, hit)
+			}
+			if s := says[second]; second != "" && (s.Outcome != "delivered" || s.Hit != nil) {
+				t.Errorf("the second one reads %+v", s)
+			}
+		})
 	}
 }

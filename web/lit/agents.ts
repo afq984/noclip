@@ -15,7 +15,7 @@ import { icon } from "./icons.ts";
 import { newAgent } from "./agent-start.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
-  backgroundLine,
+  rowSays,
   boxName,
   boxNote,
   boxOf,
@@ -152,18 +152,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ? `Asks in chat: ${a.chatQuestion.text}`
         : a.unreadChat && a.line2?.src === "chat"
           ? html`<b>New message:</b> ${a.line2.text}`
-          : (a.ask?.title ??
-            backgroundLine(a) ??
-            (driven
-              ? (driven.line ?? a.line2?.text)
-              : (a.line2?.text ??
-                (a.status === "unknown"
-                  ? "Status unknown"
-                  : // Said of a terminal agent that has had output before: a start
-                    // isn't trouble. A box's agent with no line says nothing.
-                    a.completionSeq && !a.box
-                    ? "No recent output"
-                    : "")))),
+          : rowSays(a, driven),
     ].filter(Boolean);
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}

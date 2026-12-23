@@ -64,12 +64,19 @@ export function composerLine(
     return { show: "resume", text, resume } as const;
   }
   // The host starts itself; a box is the user's to start, in its sheet.
-  if (
-    box &&
-    box.kind !== "host" &&
-    boxOffer(box, !!model.boxSupport?.off)?.button === "Start"
-  )
+  const off = !!model.boxSupport?.off;
+  const offer =
+    box && !model.boxAsks.stopped(box) ? boxOffer(box, off)?.button : undefined;
+  if (box && box.kind !== "host" && offer === "Start")
     return { show: "start-box", text: hint, box: box.box } as const;
+  // A box or the host that's stuck is stopped from here too, in the same sheet. One that still
+  // takes messages keeps the line for how Send will go.
+  if (box && offer === "Stop…" && !takesAgents(model, box)) {
+    const stopping = model.online && model.boxAsks.pending(box) === "stop";
+    const text = stopping ? "Stopping…" : model.boxAsks.failure(box) || held;
+    const host = box.kind === "host";
+    return { show: "stop-box", text, box: box.box, host, stopping } as const;
+  }
   if (chat) return { show: "chat", chat } as const;
   if (a.questions?.length && !held) return;
   if (hint) return { show: "hint", text: hint, whole: !!held } as const;

@@ -49,6 +49,7 @@ import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
+  backgroundCounts,
   boxHold,
   boxName,
   boxNote,
@@ -56,6 +57,7 @@ import {
   inStoppedFold,
   listOrder,
   showsStopped,
+  shownStatus,
 } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { startsItself } from "../shared/box-status.ts";
@@ -653,7 +655,9 @@ export class HubApp extends SignalWatcher(LitElement) {
               })}
           ></textarea>
           ${
-            line?.show === "resume" || line?.show === "start-box"
+            line?.show === "resume" ||
+            line?.show === "start-box" ||
+            line?.show === "stop-box"
               ? html`<div
                   class="composer-hint composer-hint--whole composer-resume"
                 >
@@ -678,13 +682,16 @@ export class HubApp extends SignalWatcher(LitElement) {
                         >
                           ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
                         </button>`
-                      : html`<button
-                          type="button"
-                          class="btn btn-quiet"
-                          @click=${() => (this.boxSheet = line.box)}
-                        >
-                          Start box…
-                        </button>`
+                      : line.show === "stop-box" && line.stopping
+                        ? nothing
+                        : html`<button
+                            type="button"
+                            class="btn btn-quiet"
+                            ?disabled=${line.show === "stop-box" && !m.online}
+                            @click=${() => (this.boxSheet = line.box)}
+                          >
+                            ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
+                          </button>`
                   }
                 </div>`
               : line?.show === "refused"
@@ -785,7 +792,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
           >
           <span class="meta"
-            >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
         </div>
         <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
@@ -880,6 +887,14 @@ export class HubApp extends SignalWatcher(LitElement) {
             </div>`
       }
     </section>`;
+  }
+  /** The state as the list says it, then what runs in the background (choice 3). */
+  private headerStatus(a: Agent) {
+    const m = this.hub,
+      state = shownStatus(m, a),
+      { since: _, turnStartedAt: __, ...untimed } = a;
+    // Only an open turn is timed.
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
@@ -1344,7 +1359,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord(m.agent) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...m.agent, status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

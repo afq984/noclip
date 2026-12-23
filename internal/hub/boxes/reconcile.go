@@ -14,6 +14,10 @@ import (
 // so that the attempt can name the agent.
 var settleTimeout = 20 * time.Second
 
+// openAnyway is how long a full journal may keep a box closed while its agents
+// write on. Only an idle pass tells a stuck line there, and one may never come.
+var openAnyway = 5 * time.Second
+
 type recoveryWork struct {
 	agents []child
 	last   map[child]uint64
@@ -94,16 +98,20 @@ func caughtUp(got streamProgress, target wire.Stream) bool {
 	return got.Stalled || got.End >= target.End && (!target.EOF || got.EOF)
 }
 
+// stuck says that an agent's line may be stuck in a full journal.
+func (p outputPass) stuck(k child) bool {
+	s, got := p.status[k], p.seen[k]
+	return (s.Stdout.Full || s.Stderr.Full || got.Stdout.Full || got.Stderr.Full) && got.unsure()
+}
+
 // reached says the pass read every agent as far as the box had come when it
 // began, or as much as one visit reads: the live loop reads the rest. With a
 // full journal, only an idle pass tells whether a line that isn't whole is stuck,
-// and admission opens no box before that.
+// and admission opens no box before that, or before the pass is late.
 func (p outputPass) reached() bool {
 	for k, s := range p.status {
 		got := p.seen[k]
-		full := s.Stdout.Full || s.Stderr.Full || got.Stdout.Full || got.Stderr.Full
-		stuck := full && !got.Capped && (got.Partial || got.Stdout.Stalled || got.Stderr.Stalled)
-		if stuck || !got.More && (!caughtUp(got.Stdout, s.Stdout) || !caughtUp(got.Stderr, s.Stderr)) {
+		if !p.late && p.stuck(k) || !got.More && (!caughtUp(got.Stdout, s.Stdout) || !caughtUp(got.Stderr, s.Stderr)) {
 			return false
 		}
 	}
@@ -126,6 +134,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 	var done chan struct{}
 	var pass outputPass
 	var asked bool
+	begun := time.Now()
 	for {
 		w, err := r.work(ctx, b)
 		if err != nil {
@@ -175,6 +184,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 			if err != nil {
 				return outputPass{}, cmp.Or(context.Cause(ctx), err)
 			}
+			pass.late = time.Since(begun) > openAnyway
 			if pass.blocked {
 				return pass, refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)
 			}
@@ -187,7 +197,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 			select {
 			case <-done:
 				// Reconfirm from durable positions against a fresh watch.
-				done, pass = nil, outputPass{}
+				done, pass, begun = nil, outputPass{}, time.Now()
 			case <-ctx.Done():
 			case <-time.After(idle):
 			}

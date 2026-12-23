@@ -66,6 +66,7 @@ go_library(
 
 go_test(
     name = "boxes_test",
+    timeout = "long",  # On a busy machine a shard comes close to five minutes.
     srcs = [
         "activity_test.go",
         "admission_crash_test.go",
@@ -150,7 +151,7 @@ go_test(
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
         "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
     },  # keep
-    shard_count = 4,
+    shard_count = 8,
     deps = [
         "//internal/agentwire",
         "//internal/box/client",

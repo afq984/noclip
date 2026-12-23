@@ -183,7 +183,7 @@ export class MockBoxes {
       const run = "j-scenario";
       const all: [string, Partial<Agent>][] = [
         ["a-1-stopped", { driver: { state: "stopped", run, resume: true } }],
-        ["a-2-idle", { driver: { state: "live", run }, status: "idle" }],
+        ["a-2-idle", { driver: { state: "live", run }, status: "idle", completionSeq: 3 }],
         ["a-3-failed", { driver: { state: "failed", run, reason: "init_failed" } }],
         ["a-4-stopped", { driver: { state: "stopped", run, resume: true } }],
         ["a-5-unknown", { driver: { state: "stopped", run, resume: true }, outcome: "unknown" }],

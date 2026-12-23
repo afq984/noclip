@@ -12,7 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
-import { resultsSeen } from "./boxes.ts";
+import { firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
@@ -47,6 +47,9 @@ import type {
 import { LocalData } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
+/** How long an emptied `background` is still shown: a harness empties its list just before the
+ * turn that a finished task starts (api.md §2.9, "Background work"). A guess at enough. */
+const lull = 1000;
 /** How long an unsent answer stays for an agent the list doesn't have. */
 const answerWait = 24 * 60 * 60 * 1000;
 /** The draft key for what is written on a prompt's card. No conversation's key starts so. */
@@ -621,6 +624,7 @@ export class HubStore extends HubState {
   }
   dispose() {
     clearTimeout(this.reopen);
+    this.forgetLulls();
     this.savePages();
     this.boxCreate.stop();
     this.boxSends.stop();
@@ -816,7 +820,9 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
+        this.forgetLulls();
         this.agents = m.agents.map(named);
+        this.seeFirstList();
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
         this.dropAnswers();
@@ -847,7 +853,7 @@ export class HubStore extends HubState {
         this.boxSends.pump(this);
         break;
       case "agents.delta": {
-        const upsert = (m.upsert ?? []).map(named),
+        const upsert = (m.upsert ?? []).map((a) => this.overLull(named(a))),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,
@@ -1430,6 +1436,49 @@ export class HubStore extends HubState {
     void this.chat.loadAllHistory();
     void this.loadPeerChat();
   }
+  /** The waits for an agent's next record, its background work held meanwhile. */
+  private lulls = new Map<string, ReturnType<typeof setTimeout>>();
+  private forgetLulls() {
+    for (const timer of this.lulls.values()) clearTimeout(timer);
+    this.lulls.clear();
+  }
+  /** The record to show for an agent's new one: an idle agent whose background work has just
+   * gone keeps it for a moment, so that nothing flashes before the turn that follows. */
+  private overLull(a: Agent) {
+    const id = identity(a);
+    clearTimeout(this.lulls.get(id));
+    this.lulls.delete(id);
+    const before = this.agents.find((b) => identity(b) === id);
+    if (!a.box || a.background || a.status !== "idle" || !before?.background)
+      return a;
+    this.lulls.set(
+      id,
+      setTimeout(() => {
+        this.lulls.delete(id);
+        // Only the held work goes: the agent may have changed meanwhile without a new record.
+        this.agents = this.agents.map((b) => {
+          if (identity(b) !== id) return b;
+          const { background: _, ...rest } = b;
+          return rest;
+        });
+        this.seeResults();
+      }, lull),
+    );
+    return { ...a, background: before.background };
+  }
+  /** What a device's first list holds counts as seen: else all that ever finished reads Done. */
+  private seeFirstList() {
+    if (this.read[firstList]) return;
+    const seen = this.agents
+      .filter((a) => a.box)
+      .map((a) => [resultsSeen(a), a.completionSeq] as const);
+    this.read = {
+      ...this.read,
+      ...Object.fromEntries(seen),
+      [firstList]: 1,
+    };
+    void this.storage.set("read", this.read);
+  }
   /** The box's or host agent on screen has shown what it finished. */
   private seeResults() {
     const a = this.agent;
@@ -1551,6 +1600,7 @@ export class HubStore extends HubState {
     this.inputStatuses.clear();
     for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     this.interruptTimers.clear();
+    this.forgetLulls();
     this.agents = [];
     this.approvalDefaults = [];
     this.machines = [];

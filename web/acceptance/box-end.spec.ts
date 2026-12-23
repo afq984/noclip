@@ -65,26 +65,35 @@ test("Start again opens New agent with the same place", async ({ page }) => {
   ).toContainText("Box agent-init-failed");
 });
 
-test("and with the message this device sent", async ({ page }) => {
+/** Starts an agent from New agent with a first message, and it doesn't become ready: the
+ * message never reaches it. */
+async function startFailing(page: Page) {
   await page.goto("/new?mock=1&scenario=box-running");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await page.locator(".new-agent .place").first().click();
+  await page.evaluate(() => window.__mockHub!.failNextBox("init_failed"));
   await page.locator(".new-agent textarea").fill("Fix the flaky test.");
   await page.locator(".new-agent textarea").press("Control+Enter");
   await expect(page).toHaveURL(/\/a\/box:/);
-  const term = decodeURIComponent(new URL(page.url()).pathname.split("/")[3]!);
-  await page.evaluate(
-    (t) =>
-      window.__mockHub!.boxScene(t, {
-        driver: { state: "failed", run: "j-gone", reason: "init_failed" },
-        status: "unknown",
-      }),
-    term,
-  );
+}
+
+test("and with the message this device sent", async ({ page }) => {
+  await startFailing(page);
   await again(page).click();
   await expect(page.locator(".new-agent textarea")).toHaveValue(
     "Fix the flaky test.",
   );
+});
+
+test("a failed start's message stands with no card of its own", async ({
+  page,
+}) => {
+  await startFailing(page);
+  const message = page.getByTestId("pending-message");
+  await expect(failure(page)).toBeVisible();
+  await expect(message).toContainText("Fix the flaky test.");
+  await expect(message.getByTestId("send-refusal")).toHaveCount(0);
+  await expect(message.getByRole("button")).toHaveCount(0);
 });
 
 test("a failed Resume is resumed, not started again", async ({ page }) => {

@@ -21,7 +21,9 @@ export const statusMarks: Record<Status, string> = {
 };
 /** The one status word the header, list and live region use. */
 export function statusWord(a: Agent) {
-  return a.ask?.kind === "question"
+  // A box's or host agent is blocked on its `questions`; it never carries an `ask`.
+  return a.ask?.kind === "question" ||
+    (a.status === "blocked" && a.questions?.length)
     ? "Has a question"
     : a.ask?.kind === "permission"
       ? "Needs approval"

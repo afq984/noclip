@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// logged is a log that can be read while it's written.
 type logged struct {
 	mu sync.Mutex
 	b  bytes.Buffer

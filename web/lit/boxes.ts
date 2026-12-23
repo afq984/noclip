@@ -16,6 +16,8 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
+/** The key in `read` that says this device has had its first list of agents from the hub. */
+export const firstList = "first list";
 /** Where `read` keeps how many results of a box's or host agent this device has seen. */
 export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
 /**
@@ -26,7 +28,11 @@ export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
 export function shownStatus(model: HubStore, a: Agent) {
   if (!a.box || a.status !== "idle") return a.status;
   if (a.background?.agents) return "working";
-  return a.completionSeq > (model.read[resultsSeen(a)] ?? 0) ? "done" : "idle";
+  // Nothing is Done before the first list: a stored one may be from before this was kept.
+  return model.read[firstList] &&
+    a.completionSeq > (model.read[resultsSeen(a)] ?? 0)
+    ? "done"
+    : "idle";
 }
 const counted = (n: number, what: string) => `${n} ${what}${n > 1 ? "s" : ""}`;
 /** A row's second line for work in the background: its agents, or, with no turn open, its
@@ -37,6 +43,40 @@ export function backgroundLine(a: Agent) {
     return counted(agents, "subagent");
   if (commands && a.status === "idle")
     return `${counted(commands, "command")} running`;
+}
+/**
+ * What a row's second line says of the agent itself: what it asks first, then its work in the
+ * background, then what it's doing or last wrote (`line2`).
+ */
+export function rowSays(a: Agent, driven: { line?: string } | undefined) {
+  return (
+    a.ask?.title ??
+    // The first words of a box agent's first question, as plain text.
+    (a.status === "blocked"
+      ? a.questions?.[0]?.parts[0]?.question
+      : undefined) ??
+    backgroundLine(a) ??
+    (driven
+      ? (driven.line ?? a.line2?.text)
+      : (a.line2?.text ??
+        (a.status === "unknown"
+          ? "Status unknown"
+          : // Said of a terminal agent that has had output before: a start
+            // isn't trouble. A box's agent with no line says nothing.
+            a.completionSeq && !a.box
+            ? "No recent output"
+            : "")))
+  );
+}
+/** The counts the conversation's header puts after the state's word. */
+export function backgroundCounts(a: Agent) {
+  const { agents, commands } = a.background ?? {};
+  if (agents)
+    return [
+      counted(agents, "subagent"),
+      ...(commands ? [counted(commands, "command")] : []),
+    ];
+  return commands ? [`${counted(commands, "command")} running`] : [];
 }
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
