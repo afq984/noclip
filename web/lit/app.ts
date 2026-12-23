@@ -515,7 +515,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           class="composer"
           id="composer"
           tabindex="-1"
-          aria-label="Composer"
+          aria-label=${`Message ${a.name}`}
           @mousedown=${(e: MouseEvent) => {
             // Keep the field's focus (and its ring) when the card around it is clicked.
             if (!this.composerControl(e.target)) e.preventDefault();
