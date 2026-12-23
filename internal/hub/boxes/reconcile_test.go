@@ -155,7 +155,7 @@ func cutWorker(t *testing.T, op, cut string) {
 			check(t, e)
 			_, err = r.dispatchPrompt(ctx, w, allowPrompt)
 		case "interrupt":
-			_, err = r.interrupt(ctx, k, request{Source: "device", Key: "before", Kind: "interrupt", Turn: "open"})
+			_, err = r.issueInterrupt(ctx, k, request{Source: "device", Key: "before", Kind: "interrupt", Turn: "open"})
 		case "close":
 			_, err = r.stopInput(ctx, k, endRequest("drain"))
 		case "forget":

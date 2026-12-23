@@ -369,7 +369,7 @@ func TestBoxSendNotSaved(t *testing.T) {
 	}{
 		"recovering":          {func(*boxSend) {}, true, sendError("box_unavailable")},
 		"recovering, expired": {func(s *boxSend) { s.HeldMS = sendMaxHeld + 1 }, true, sendError("box_unavailable")},
-		"interrupt":           {func(s *boxSend) { s.Kind, s.Turn, s.Text = "interrupt", "t", "" }, false, sendError("not_supported")},
+		"interrupt":           {func(s *boxSend) { s.Kind, s.Turn, s.Text = "interrupt", "t", "" }, false, sendError("bad_request")},
 		"malformed":           {func(s *boxSend) { s.Text = "" }, false, sendError("bad_request")},
 		"revoked":             {func(s *boxSend) { s.Device = "revoked" }, false, errRevoked},
 		"unknown device":      {func(s *boxSend) { s.Device = "nobody" }, false, errRevoked},

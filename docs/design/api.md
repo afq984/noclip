@@ -1148,8 +1148,17 @@ device and `rid`, apart from the terminal queue. A box message's state is
   through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
   A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
   it sends.
-- **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one.
-  `not_supported` until the hub has it.
+- **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one, and the
+  hub never holds one or writes it again. It isn't counted in the limits below. The hub looks through what the agent wrote
+  and it hasn't read yet, reads that first if a turn ended in it, and then checks in the transaction that saves the write
+  that the named turn is open. Output that never pauses holds an Interrupt up for 0.3 seconds at most. For 10 seconds
+  after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
+  only end the next.
+- **What the hub can't rule out:** Claude Code ends whatever turn is open when the Interrupt arrives, so when the named
+  turn ends within the milliseconds the line takes, and a message already waits in Claude Code, that message's turn is
+  ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
+  The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
+  next message, but doesn't answer it before.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
@@ -1157,8 +1166,9 @@ bound, a batch included. It checks the stored values when it opens the store, af
 serve with one past the bound. A `since` outside the range is `bad_request`.
 
 **Refused for good, or not now.** A lasting refusal is saved and answered as `box.send.state` `done`: the message is
-finished, and a new try needs a new `rid`. A passing one saves nothing and is `err{code, retry: true}`: the app keeps a
-prompt in its outbox and posts it again as a retry. So a prompt written offline survives a hub restart under its `rid`.
+finished, and a new try needs a new `rid`. With a passing one this post saved nothing, and the answer is
+`err{code, retry: true}`: the app keeps a prompt in its outbox and posts it again as a retry. So a prompt written offline
+survives a hub restart under its `rid`.
 
 | Saved refusal | `outcome` · `reason` |
 |---|---|
@@ -1175,7 +1185,7 @@ prompt in its outbox and posts it again as a retry. So a prompt written offline 
 | No answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
-| Another write holds the slot an Interrupt needs | `busy` |
+| For 2 seconds another write held the slot an Interrupt needs, or the hub hadn't read the end of a turn | `busy` |
 
 These carry `retry: true`. A box that isn't in the hub's list is `not_found`, without it. `internal`, also without it,
 means that the hub can't tell whether the message was saved. The app keeps it as unanswered, offers no Cancel, and asks
@@ -1216,6 +1226,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
 | The harness refused it after the write | `done`, failed |
+| The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
 
 `receipt` lists what the harness said, apart from the outcome: `acknowledged`, `started`, `still_queued`, `refused`,
 `cancelled`, `discarded`, and `conflict` when two can't both be true. It can arrive while `sending`, and later evidence
@@ -1255,7 +1266,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
-| `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
+| `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |

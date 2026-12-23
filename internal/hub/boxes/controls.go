@@ -16,17 +16,6 @@ func interruptLine(k child, q request, cancel bool) (inputLine, error) {
 	return l, err
 }
 
-// Recheck the intended turn at allocation. The CLI may have reached
-// another turn by the time the line arrives.
-func (r *router) interrupt(ctx context.Context, k child, q request) (input, error) {
-	if q.Kind != "interrupt" || q.Turn == "" {
-		return input{}, errStale
-	}
-	return r.issueInput(ctx, input{child: k, request: q}, nil, func(ctx context.Context, db records) (input, bool, error) {
-		return db.saveLine(ctx, k, q, nil, func() (inputLine, error) { return interruptLine(k, q, false) })
-	})
-}
-
 type stopPlan struct {
 	runtime      string
 	final, fresh bool

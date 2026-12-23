@@ -131,9 +131,13 @@ const sendMaxHeld = 30 * 60 * 1000 // ms
 
 var errRevoked = errors.New("device revoked")
 
-// A message goes with its device's request.
+// A message goes with its device's request. An Interrupt's still lacks the turn.
 func (s boxSend) request() request {
-	return request{Source: s.Device, Key: "send/" + s.RID, Kind: "message"}
+	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: s.Kind}
+	if s.Kind == "text" {
+		q.Kind = "message"
+	}
+	return q
 }
 
 // The line is made before its transaction, which holds the store's only connection.
@@ -155,21 +159,28 @@ func paired(ctx context.Context, c *sql.Conn, device string) error {
 // saveSend writes a message's record and, unless it is refused for good, the
 // held request for the run.
 func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason string, line inputLine) (out sendRecord, err error) {
+	var held uint64
 	if reason == "" {
 		w := input{child: k, request: s.request(), inputLine: line, LineBytes: len(line.Body), State: "held",
 			digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
 		if err := insertRequest(ctx, c, &w); err != nil {
 			return out, err
 		}
-		out.HubID = w.HubID
+		held = w.HubID
 	}
-	out.Reason, out.At = reason, time.Now().UnixMilli()
+	return recordSend(ctx, c, s, held, reason)
+}
+
+// recordSend writes the record of a message, whose request hubID is, or which is
+// refused for good.
+func recordSend(ctx context.Context, c *sql.Conn, s boxSend, hubID uint64, reason string) (out sendRecord, err error) {
+	out.HubID, out.Reason, out.At = hubID, reason, time.Now().UnixMilli()
 	if out.Version, err = store.Version(ctx, c); err != nil {
 		return out, err
 	}
 	_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
-		VALUES(?,?,?,?,?,'message',nullif(?,0),nullif(?,''),?,?,?)`,
-		s.Device, s.RID, s.digest(), s.Box, s.Agent, out.HubID, out.Reason, out.At, out.At, out.Version)
+		VALUES(?,?,?,?,?,?,nullif(?,0),nullif(?,''),?,?,?)`,
+		s.Device, s.RID, s.digest(), s.Box, s.Agent, s.request().Kind, out.HubID, out.Reason, out.At, out.At, out.Version)
 	return out, err
 }
 
@@ -265,7 +276,8 @@ func (r records) dropHolds(ctx context.Context, box string) error {
 	return err
 }
 
-// send admits a box.send, and wakes the live loop, which sends it.
+// send admits a box.send, and wakes the live loop, which sends a message. An
+// Interrupt is sent at once.
 func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
 	m.mu.Lock()
 	db, r := m.store, m.routers[s.Box]
@@ -283,6 +295,9 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 		}
 	}
 	defer m.Wake(s.Box)
+	if s.Kind == "interrupt" {
+		return r.interrupt(ctx, records{db}, s, open)
+	}
 	return records{db}.admit(ctx, s, open, limits)
 }
 
@@ -290,11 +305,8 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 // for the run it names. With an error nothing is saved. The order of answers is
 // the mock hub's (web/shared/mockhub.ts, accept and decideBox).
 func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLimits) (out sendRecord, err error) {
-	if !s.valid() {
+	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
-	}
-	if s.Kind == "interrupt" { // Its write is allocated with its record, by dispatch.
-		return out, sendError("not_supported")
 	}
 	var line inputLine
 	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 {

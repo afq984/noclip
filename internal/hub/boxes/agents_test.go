@@ -1,6 +1,8 @@
 package boxes
 
 import (
+	"cmp"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -28,9 +30,10 @@ func TestAgents(t *testing.T) {
 		resume        bool
 		outcome       string
 		live          string
+		status        string
 	}{
 		{name: "not ready yet", queries: []string{process("startup='waiting'")}, state: "initializing"},
-		{name: "ready", queries: []string{ready}, state: "live"},
+		{name: "ready", queries: []string{ready}, state: "live", status: "idle"},
 		{name: "no answer yet", queries: []string{"UPDATE box_drivers SET disposition='starting'"}, state: "starting"},
 		{name: "the box can't tell", queries: []string{"UPDATE box_drivers SET disposition='unknown'"}, state: "unconfirmed", reason: "start_unconfirmed"},
 		{name: "exit unknown", queries: []string{ready, process("exit_unknown=1")}, state: "unconfirmed", reason: "exit_unknown"},
@@ -63,7 +66,7 @@ func TestAgents(t *testing.T) {
 			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
 				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
-				Kind: "claude", HarnessName: "Claude Code", Status: "unknown", Cwd: "/work", Outcome: c.outcome,
+				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
 			if !reflect.DeepEqual(got, []hub.Agent{want}) {
@@ -71,6 +74,99 @@ func TestAgents(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The status follows what the reader saved of the agent's output. since and asOf
+// are set only for a change the hub saw.
+func TestAgentsStatus(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	var app hub.Agent
+	read := func(status string, completions int64, turn, timed bool) {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		check(t, errors.Join(bad, err))
+		a := got[0]
+		if a.Status != status || a.CompletionSeq != completions || (a.Turn != "") != turn || (a.Since != 0) != timed || a.AsOf != a.Since {
+			t.Fatalf("got %s, want %s after %d, turn %v, timed %v", asJSON(a), status, completions, turn, timed)
+		}
+		if strings.Contains(a.Turn, secondLine) {
+			t.Fatal("the harness's ID as the turn: ", a.Turn)
+		}
+		app = a
+	}
+	read("idle", 0, false, false)
+	// noclip refuses a request for permission itself, so the user is never told of it.
+	permit := func(q string) string {
+		return `{"type":"control_request","request_id":"` + q + `","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"b"}}` + "\n"
+	}
+	p.feed(t, startedFrame)
+	p.feed(t, permit("11111111-1111-4111-8111-111111111111"))
+	read("working", 0, true, true)
+	turn, since := app.Turn, app.Since
+	app.Since, app.AsOf = since-5, since-5 // nothing changed: the times stay
+	read("working", 0, true, true)
+	if app.Since != since-5 || app.Turn != turn {
+		t.Fatal(app.Since, since, app.Turn, turn)
+	}
+	p.feed(t, askFrame(firstLine, "one"))
+	read("blocked", 0, true, true)
+	p.feed(t, askFrame(secondLine, "two")+`{"type":"control_cancel_request","request_id":"`+firstLine+`"}`+"\n")
+	read("blocked", 0, true, true)
+	p.feed(t, `{"type":"control_cancel_request","request_id":"`+secondLine+`"}`+"\n")
+	read("working", 0, true, true)
+	p.feed(t, askFrame(firstLine, "again")+resultFrame)
+	read("idle", 1, false, true)
+	p.feed(t, permit("22222222-2222-4222-8222-222222222222")) // a subagent's, between turns
+	read("idle", 1, false, true)
+	p.feed(t, startedFrame)
+	read("working", 1, true, true)
+	if app.Turn == turn {
+		t.Fatal("a new turn has the old handle")
+	}
+	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it may still run its turn
+	read("unknown", 1, true, true)
+}
+
+// The count kept on the driver is the count of applied results, whatever is
+// saved twice or rolled back.
+func TestAgentsCompletionCount(t *testing.T) {
+	p := newOutputPeer(t)
+	ctx := t.Context()
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	count := func(want int) {
+		t.Helper()
+		var kept, fresh int
+		check(t, p.db.DB.QueryRow(`SELECT d.completions,(SELECT count(*) FROM box_starts n JOIN box_events e
+			USING(box,instance,process) WHERE n.box=d.box AND n.agent=d.agent AND e.kind='result' AND e.decision='applied')
+			FROM box_drivers d WHERE d.box=?`, p.b.ID).Scan(&kept, &fresh))
+		if kept != want || fresh != want {
+			t.Fatalf("kept %d, counted %d, want %d", kept, fresh, want)
+		}
+	}
+	p.feed(t, startedFrame)
+	in, d := p.decode(t, resultFrame, "")
+	check(t, p.commit(ctx, p.k, in, d))
+	count(1)
+	check(t, p.commit(ctx, p.k, in, d)) // the same output again
+	p.restart(t)
+	check(t, p.commit(ctx, p.k, in, d))
+	count(1)
+	const add = `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,version,payload,decision)
+		SELECT box,instance,process,'stdout',1000000,0,'result','other',1,x'','applied' FROM box_processes`
+	cut := errors.New("cut")
+	if err := p.db.Tx(ctx, func(c *sql.Conn) error {
+		_, err := c.ExecContext(ctx, add)
+		return errors.Join(err, cut)
+	}); !errors.Is(err, cut) {
+		t.Fatal(err)
+	}
+	count(1)
+	p.exec(t, add)
+	if _, err := p.db.DB.Exec(add); err == nil {
+		t.Fatal("saved an event twice")
+	}
+	count(2)
 }
 
 // A hub that never used boxes has no tables to read.

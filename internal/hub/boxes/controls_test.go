@@ -28,7 +28,7 @@ func endAsync(ctx context.Context, r *router, k child, q request) <-chan writeRe
 }
 
 func interruptAsync(ctx context.Context, r *router, k child, q request) <-chan writeResult {
-	return promptAsync(func() (input, error) { return r.interrupt(ctx, k, q) })
+	return promptAsync(func() (input, error) { return r.issueInterrupt(ctx, k, q) })
 }
 
 func interruptFrame(t *testing.T, c net.Conn, k child, q request, id uint64, cancel bool) string {
@@ -58,6 +58,16 @@ func localStop(t *testing.T, ch <-chan writeResult, k child, q request) input {
 		t.Fatalf("local stop %+v", got)
 	}
 	return got.input
+}
+
+// issueInterrupt is an Interrupt without the app's record of it.
+func (r *router) issueInterrupt(ctx context.Context, k child, q request) (input, error) {
+	if q.Kind != "interrupt" || q.Turn == "" {
+		return input{}, errStale
+	}
+	return r.issueInput(ctx, input{child: k, request: q}, nil, func(ctx context.Context, db records) (input, bool, error) {
+		return db.saveLine(ctx, k, q, nil, func() (inputLine, error) { return interruptLine(k, q, false) })
+	})
 }
 
 func TestStopBusy(t *testing.T) {
@@ -98,7 +108,7 @@ func TestStopBusy(t *testing.T) {
 			check(t, wire.Write(c, wire.Reply{Outcome: "unknown"}))
 			wantWrite(t, running, 1, client.Unknown)
 			refused(t, "waiting dispatch after Stop", receive(t, next).err)
-			_, err = r.interrupt(ctx, k, request{Source: "device", Key: "interrupt", Kind: "interrupt", Turn: "t"})
+			_, err = r.issueInterrupt(ctx, k, request{Source: "device", Key: "interrupt", Kind: "interrupt", Turn: "t"})
 			refused(t, "interrupt after Stop", err)
 			f.open(t, b, later)
 			f.status(t, k, "ready/closed")
@@ -174,7 +184,7 @@ func TestInterruptPriority(t *testing.T) {
 		t.Fatal("changed settled interrupt")
 	}
 	q.Turn = firstLine
-	_, err = r.interrupt(ctx, k, q)
+	_, err = r.issueInterrupt(ctx, k, q)
 	if !errors.Is(err, errStale) {
 		t.Fatalf("accepted changed intent: %v", err)
 	}
@@ -198,7 +208,7 @@ func TestInterruptStale(t *testing.T) {
 		t.Fatalf("stale Turn: %v", err)
 	}
 	q.Turn, q.Source = "u", "hub"
-	_, err := r.interrupt(ctx, k, q)
+	_, err := r.issueInterrupt(ctx, k, q)
 	refused(t, "hub interrupt", err)
 	var n int
 	check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests").Scan(&n))
@@ -683,7 +693,7 @@ func TestStopDetach(t *testing.T) {
 			case "interrupt":
 				advertise(t, f, k, cancelFlag)
 				q.Kind, q.Turn = op, "at:0"
-				call = func() error { _, err := r.interrupt(ctx, k, q); return err }
+				call = func() error { _, err := r.issueInterrupt(ctx, k, q); return err }
 			}
 			done := attempt(call)
 			c := startPeer(t, l, b.Instance)

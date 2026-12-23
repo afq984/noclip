@@ -35,74 +35,11 @@ func TestRealClaudeInBox(t *testing.T) {
 		isolateClaude(t)
 		return
 	}
-	ifs, err := net.Interfaces()
-	check(t, err)
-	for _, i := range ifs {
-		if i.Flags&net.FlagLoopback == 0 {
-			t.Fatalf("network interface %s is reachable; refusing to run the CLI", i.Name)
-		}
-	}
 	model := &scriptedModel{}
-	api := httptest.NewServer(model)
-	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
-
-	f := newFleet(t, 1)
-	f.hear()
-	unit := f.s.Unit
-	f.s.Unit = func(ctx context.Context, id, op string) (string, error) {
-		if op == "stop" {
-			f.mu.Lock()
-			box := f.units[id]
-			f.mu.Unlock()
-			if box != nil {
-				terminate(t, box.Process.Pid)
-			}
-		}
-		return unit(ctx, id, op)
-	}
-	// Where the hub looks for the CLI, with what points it at the stand-in added
-	// to the hub's own environment for it.
-	cli := filepath.Join(f.s.Home, ".local/bin/claude")
-	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
-	check(t, os.WriteFile(cli, []byte(fmt.Sprintf(`#!/bin/sh
-export ANTHROPIC_BASE_URL=%[1]s ANTHROPIC_API_KEY=noclip-test-dummy HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s NO_PROXY=127.0.0.1,localhost
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
-exec /opt/claude "$@"
-`, api.URL)), 0700))
-	q := creation()
-	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
-	made, err := f.m.Create(t.Context(), q, f.s)
-	check(t, err)
-	id := made.ID
-	f.ids = append(f.ids, id)
-	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
-	f.opened(t, id)
-
+	f, id := realFleet(t, model)
 	begun := time.Now()
-	started, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "claude"})
-	check(t, err)
+	started, state := realAgent(t, f, id, model)
 	agent := started.Agent
-	t.Cleanup(func() {
-		if t.Failed() {
-			for _, frame := range f.told(id, agent) {
-				t.Logf("frame: %.300s", frame)
-			}
-			for _, said := range model.requests() {
-				t.Logf("asked: %.300s", said)
-			}
-			t.Log("run:", f.run(t, id, agent))
-		}
-	})
-	state := func() string {
-		agents, bad, err := Agents(t.Context(), f.db, id, untold)
-		check(t, bad)
-		check(t, err)
-		if len(agents) != 1 || agents[0].Term != agent || agents[0].Driver.Run != started.Run {
-			t.Fatal("the box's agents are", agents)
-		}
-		return agents[0].Driver.State + " " + agents[0].Driver.Reason
-	}
-	until(t, "the agent to be live", func() bool { return state() == "live " })
 	t.Logf("live after %s", time.Since(begun).Round(time.Millisecond))
 
 	// Messages, the way box.send will write them.
@@ -160,6 +97,83 @@ exec /opt/claude "$@"
 	}
 }
 
+// realFleet is an open box whose agents are the pinned CLI, and ask model.
+func realFleet(t *testing.T, model *scriptedModel) (*fleet, string) {
+	t.Helper()
+	ifs, err := net.Interfaces()
+	check(t, err)
+	for _, i := range ifs {
+		if i.Flags&net.FlagLoopback == 0 {
+			t.Fatalf("network interface %s is reachable; refusing to run the CLI", i.Name)
+		}
+	}
+	api := httptest.NewServer(model)
+	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
+
+	f := newFleet(t, 1)
+	f.hear()
+	unit := f.s.Unit
+	f.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "stop" {
+			f.mu.Lock()
+			box := f.units[id]
+			f.mu.Unlock()
+			if box != nil {
+				terminate(t, box.Process.Pid)
+			}
+		}
+		return unit(ctx, id, op)
+	}
+	// Where the hub looks for the CLI, with what points it at the stand-in added
+	// to the hub's own environment for it.
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte(fmt.Sprintf(`#!/bin/sh
+export ANTHROPIC_BASE_URL=%[1]s ANTHROPIC_API_KEY=noclip-test-dummy HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s NO_PROXY=127.0.0.1,localhost
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
+exec /opt/claude "$@"
+`, api.URL)), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	id := made.ID
+	f.ids = append(f.ids, id)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.opened(t, id)
+	return f, id
+}
+
+// realAgent starts one and waits until it's live. state is its driver's.
+func realAgent(t *testing.T, f *fleet, id string, model *scriptedModel) (started StartedAgent, state func() string) {
+	t.Helper()
+	started, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "claude"})
+	check(t, err)
+	agent := started.Agent
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, frame := range f.told(id, agent) {
+				t.Logf("frame: %.300s", frame)
+			}
+			for _, said := range model.requests() {
+				t.Logf("asked: %.300s", said)
+			}
+			t.Log("run:", f.run(t, id, agent))
+		}
+	})
+	state = func() string {
+		agents, bad, err := Agents(t.Context(), f.db, id, untold)
+		check(t, bad)
+		check(t, err)
+		if len(agents) != 1 || agents[0].Term != agent || agents[0].Driver.Run != started.Run {
+			t.Fatal("the box's agents are", agents)
+		}
+		return agents[0].Driver.State + " " + agents[0].Driver.Reason
+	}
+	until(t, "the agent to be live", func() bool { return state() == "live " })
+	return started, state
+}
+
 // terminate does what stopping the box's unit does (KillMode=control-group): a
 // SIGTERM to every process in it, which all end on it.
 func terminate(t *testing.T, box int) {
@@ -215,15 +229,20 @@ func isolateClaude(t *testing.T) {
 	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
 	check(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	limit := 90 * time.Second
+	rounds := os.Getenv(interruptRounds)
+	if rounds != "" {
+		limit = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), limit+10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net",
 		"--unshare-ipc", "--unshare-uts", "--new-session", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
 		"--symlink", "usr/sbin", "/sbin", "--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc",
 		"--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/etc", "--dir", "/run", "--dir", "/home",
 		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", exe, "/opt/probe",
-		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=90s")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideReal + "=1"}
+		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideReal + "=1", interruptRounds + "=" + rounds}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
@@ -232,8 +251,9 @@ func isolateClaude(t *testing.T) {
 }
 
 // scriptedModel answers every message with one word, and one that says @slow
-// not until the CLI has gone.
+// not until the CLI has gone. The rest of an answer waits for hold, if there is one.
 type scriptedModel struct {
+	hold func(ctx context.Context, said string)
 	mu   sync.Mutex
 	seen []string // each request's messages
 }
@@ -283,6 +303,9 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(said, "@slow") {
 		<-r.Context().Done()
 		return
+	}
+	if m.hold != nil {
+		m.hold(r.Context(), said)
 	}
 	event("content_block_stop", map[string]any{"index": 0})
 	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})

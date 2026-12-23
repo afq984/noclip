@@ -37,8 +37,8 @@ func (x *connection) refuseSend(id, code string, again bool) {
 func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 	aim := get[struct{ Run, Turn string }](req, "aim")
 	payload := get[struct {
-		Text   string
-		Blocks json.RawMessage
+		Text, Key string
+		Blocks    json.RawMessage
 	}](req, "payload")
 	q := boxes.Send{Device: x.device, RID: get[string](req, "rid"), Box: get[string](req, "box"), Agent: get[string](req, "agent"),
 		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Text: payload.Text, Blocks: payload.Blocks}
@@ -46,7 +46,7 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 	_, term := req["term"]
 	held := json.Unmarshal(req["heldMs"], &q.HeldMS)
 	switch {
-	case x.s.Boxes == nil || m || term || held != nil:
+	case x.s.Boxes == nil || m || term || held != nil || (q.Kind == "interrupt") != (payload.Key == "Escape"):
 		x.err(id, "bad_request")
 		return
 	case x.s.Boxes.Off != "":
@@ -56,6 +56,14 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		x.refuseSend(id, "rate_limited", true)
 		return
 	}
+	if q.Kind == "interrupt" { // it can wait for a moment, which mustn't hold up the connection
+		go x.saveBoxSend(id, q)
+	} else {
+		x.saveBoxSend(id, q)
+	}
+}
+
+func (x *connection) saveBoxSend(id string, q boxes.Send) {
 	s, err := x.s.Boxes.Send(x.ctx, q, x.s.Queue.Limits.TextBytes, x.s.Queue.Limits.PerAgent)
 	if err == nil {
 		x.reply(id, sendState(s), 0)
