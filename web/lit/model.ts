@@ -467,6 +467,17 @@ export class HubStore extends HubState {
         machine?.state === "incompatible" ||
         (machine?.state === "connecting" && this.awayMachine === id);
     this.awayMachine = away ? id : undefined;
+    // This computer's conversations are read from their files while no terminal is connected
+    // (api.md): away only where the hub couldn't give this one.
+    if (
+      away &&
+      id === "local" &&
+      (this.page
+        ? this.page.liveness.reason === "unwatched"
+        : !this.key ||
+          this.unavailableTranscript.get() !== conversationID(id, this.key))
+    )
+      return undefined;
     if (away) return [machine!.label || machine!.m, "is unreachable"];
     // A box is no machine, and is never in the list.
     if (this.ready && id && !machine && !isBoxTarget(id))

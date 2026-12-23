@@ -129,7 +129,25 @@ export class HubSettings extends SignalWatcher(LitElement) {
         held messages
       </p>
       <h2 class="section-heading">Machines</h2>
-      ${m.machines.map((machine) => html`<div class="setting-row"><span>${machine.label}</span><span>${machine.state === "up" ? "✓ Connected" : "Not connected"}</span></div>`)}
+      ${m.machines
+        // This computer's is its link to herdr: said by the list's rule, so not to someone who
+        // doesn't use it. Other computers were added by the user.
+        .filter(
+          (machine) =>
+            machine.m !== "local" ||
+            machine.state === "up" ||
+            machine.state === "incompatible" ||
+            m.agents.some((a) => a.m === "local"),
+        )
+        .map(
+          (machine) =>
+            html`<div class="setting-row">
+              <span>${machine.label}</span
+              ><span
+                >${machine.state === "up" ? "✓ Connected" : "Not connected"}</span
+              >
+            </div>`,
+        )}
       <h2 class="section-heading">Devices</h2>
       ${m.devices.map(
         (d) =>

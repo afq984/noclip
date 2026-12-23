@@ -178,6 +178,7 @@ async function emptyHub(page: Page, state: "up" | "down", keep = false) {
                 firstSeenAt: hubNow - 4 * 86_400_000,
                 lastSeenAt: hubNow - 3 * 86_400_000,
                 live: false,
+                open: false,
               },
               {
                 m: "local",
@@ -189,6 +190,7 @@ async function emptyHub(page: Page, state: "up" | "down", keep = false) {
                 firstSeenAt: hubNow - 9 * 86_400_000,
                 lastSeenAt: hubNow - 8 * 86_400_000,
                 live: false,
+                open: false,
               },
             ],
       },
@@ -214,9 +216,13 @@ test("a machine that isn't there and lists nothing has no heading", async ({
   ).toBeVisible();
   await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
   await page.getByRole("button", { name: "Settings" }).click();
+  // Nor in Settings, to someone who doesn't use herdr; other computers stay.
+  await expect(
+    page.locator(".setting-row").filter({ hasText: "devbox" }),
+  ).toBeVisible();
   await expect(
     page.locator(".setting-row").filter({ hasText: "Local" }),
-  ).toContainText("Not connected");
+  ).toHaveCount(0);
   await expect(page.getByText(/⚠|Unreachable/)).toHaveCount(0);
 });
 
@@ -280,7 +286,7 @@ for (const [what, viewport] of [
     await page.goto("/history?mock=1&scenario=box-host");
     const rows = page.locator(".history-row");
     await expect(rows).toHaveCount(2);
-    // The machine is named where there's a box as well; nothing says an ended one is ended.
+    // This computer isn't named; nothing says an ended one is ended.
     await expect(rows.first()).toContainText("Fix the sendq retry");
     await expect(rows.first()).toContainText("~/s · 3d");
     await expect(rows.first()).not.toContainText(/Ended|Live|codex/);
@@ -306,8 +312,8 @@ for (const [what, viewport] of [
     await expect(
       page.getByText("isn't connected, so this can't be opened now."),
     ).toBeVisible();
-    // Nothing stands before the machine in an old conversation's header, so no dot does.
-    await expect(page.locator(".where")).toHaveText(/^\s*Local\s+· History/);
+    // Nothing stands before the name in an old conversation's header, so no dot does.
+    await expect(page.locator(".where")).toHaveText(/^\s*Terminal\s+· History/);
   });
 
 for (const [what, viewport, touch] of [

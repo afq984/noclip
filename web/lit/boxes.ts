@@ -1,4 +1,4 @@
-import { isBoxTarget } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import {
   boxReason,
   boxStatus,
@@ -17,6 +17,17 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
+/** What to call the machine or box at an address: never the bare address. */
+export function placeName(model: HubStore, m: string) {
+  const box = model.boxes.find((box) => boxMachine(box.box) === m);
+  if (box) return boxName(box);
+  if (isBoxTarget(m)) return m === boxMachine("host") ? "Host" : "Box";
+  return model.machines.find((machine) => machine.m === m)?.label ?? m;
+}
+/** Whether an address is this computer: its terminals', or its host agents'. History names
+ * neither. */
+export const thisComputer = (m: string) =>
+  m === "local" || m === boxMachine("host");
 /** The key in `read` that says this device has had its first list of agents from the hub. */
 export const firstList = "first list";
 /** Where `read` keeps how many results of a box's or host agent this device has seen. */

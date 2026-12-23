@@ -62,6 +62,8 @@ import {
   boxName,
   boxNote,
   boxOf,
+  placeName,
+  thisComputer,
   inStoppedFold,
   listOrder,
   showsStopped,
@@ -942,7 +944,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!box)
       return html`<span class="where"
         >${a ? "·" : ""}
-        ${m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine}
+        ${
+          // An old conversation from a terminal of this computer.
+          !a && m.machine === "local"
+            ? "Terminal"
+            : placeName(m, m.machine ?? "")
+        }
         ${rest}</span
       >`;
     // In parts, so that a long label or path is cut and the box's state never is.
@@ -1044,9 +1051,11 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
-    // Machines that aren't connected and have rows here: theirs can't be opened.
+    // Machines that aren't connected and have rows here that can't be opened. This computer's
+    // are mostly read from their files all the same.
     const away = m.machines.filter(
-      (x) => x.state !== "up" && m.history.some((row) => row.m === x.m),
+      (x) =>
+        x.state !== "up" && m.history.some((row) => row.m === x.m && !row.open),
     );
     return html`<section class="standard-page history-page">
       <header class="pane-header">
@@ -1072,7 +1081,14 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
-      ${away.map((x) => html`<p class="history-away" role="status">${x.label || x.m} isn't connected, so these can't be opened now.</p>`)}
+      ${away.map((x) => {
+        const all = m.history.every((row) => row.m !== x.m || !row.open);
+        const name = x.m === "local" ? "herdr" : x.label || x.m;
+        return html`<p class="history-away" role="status">
+          ${name} isn't connected, so ${all ? "these" : "the greyed ones"} can't
+          be opened now.
+        </p>`;
+      })}
       ${
         m.history.length
           ? html`<div class="history-rows">
@@ -1090,21 +1106,20 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
   private pastRow(row: HistoryRow, away: Machine[]) {
     const m = this.hub;
-    const box = m.boxes.find((b) => b.box === row.m);
-    // The machine is said only when there's more than one to have run on.
-    const machine =
-      m.machines.length + m.boxes.length > 1
-        ? box
-          ? boxName(box)
-          : (m.machines.find((x) => x.m === row.m)?.label ?? row.m)
-        : "";
-    const folder =
-      row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
+    const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
+    // A box or host agent that's still listed is opened as itself, where Resume is.
+    const agent = isBoxTarget(row.m)
+      ? m.agents.find((a) => a.m === row.m && a.term === row.term)
+      : undefined;
+    // Its folder is listed from its home, which the row's own may not be.
+    const folder = agent?.cwd
+      ? shownFolder(agent.cwd)
+      : row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
     const where = [machine, folder].filter(Boolean).join(" · ");
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
-      class=${`row history-row ${away.some((x) => x.m === row.m) ? "stale" : ""}`}
-      @click=${() => this.navigate(row.live ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
+      class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}
+      @click=${() => this.navigate(row.live || agent ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
     >
       <span class="row-name"
         ><bdi>${row.label || row.title || row.term}</bdi></span

@@ -1316,12 +1316,16 @@ export class MockHub {
           err("coordinator");
           break;
         }
-        // As the hub does: it reads nothing from a machine it has no link to.
-        if (!isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up") {
+        const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
+        const away = !isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up";
+        // As the hub does: it reads nothing from a machine it has no link to, but for this
+        // computer's conversations that their files have (`open` in History).
+        const files = away && q.m === "local"
+          && this.fixtures.agents.history?.some((row) => row.m === q.m && row.key === key && row.open);
+        if (away && !files) {
           err("machine_unreachable");
           break;
         }
-        const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
         const identity = `${q.m}/${key}`;
         const p = this.pages.get(identity);
         if (!p) {
@@ -1366,6 +1370,8 @@ export class MockHub {
           m: q.m,
           t: "conv.page",
           re,
+          // Read from a file, the session may still run: the hub can't tell (api.md).
+          ...(files ? { liveness: { state: "none" as const, reason: "unwatched" } } : {}),
           events: clone(events),
           previousPrompt:
             q.t === "conv.open" &&
