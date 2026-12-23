@@ -103,9 +103,13 @@ const sentReceipts = `(SELECT coalesce(sum(DISTINCT CASE e.kind||' '||CASE WHEN 
 // runGoing says that the run of a request r may still say something about it.
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`
 
+// A run's history grows without end, so what these read of it is bounded: CROSS
+// JOIN and INDEXED BY hold SQLite to the answers of one request, or the few
+// answers to a run's control requests, and from there to one turn.
+//
 // tookLate says that the turn an Interrupt r names had its result before the
 // harness took the Interrupt. It then ended the next turn, or none.
-const tookLate = `EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
+const tookLate = `EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match CROSS JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
 	WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='control_ok' AND e.decision='applied'
 	AND t.kind='result' AND t.turn=r.turn AND t.decision='applied' AND t.end_offset<e.end_offset)`
 
@@ -117,14 +121,14 @@ const endedEarly = `"subtype":"error_during_execution"`
 // has ended interrupted since. With tookLate it isn't the one the Interrupt names.
 // It's none if the harness also took a Stop, or an Interrupt that names that turn,
 // before the turn's result: the user wanted it to end.
-const hitTurn = `(SELECT t.turn FROM box_events e INDEXED BY box_event_match JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
+const hitTurn = `(SELECT t.turn FROM box_events e INDEXED BY box_event_match CROSS JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
 	WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='control_ok' AND e.decision='applied'
 	AND t.kind='result' AND t.decision='applied' AND t.end_offset>e.end_offset AND instr(CAST(t.payload AS TEXT),'` + endedEarly + `')>0
 	AND t.turn=(SELECT o.turn FROM box_events o WHERE (o.box,o.instance,o.process,o.stream)=(e.box,e.instance,e.process,'stdout')
 		AND o.end_offset<e.end_offset AND o.kind='turn' AND o.decision='applied' ORDER BY o.end_offset DESC LIMIT 1)
-	AND NOT EXISTS (SELECT 1 FROM box_requests q JOIN box_events a INDEXED BY box_event_match ON a.box=q.box AND a.matched_hub_id=q.hub_id
-		WHERE q.box=r.box AND q.job=r.job AND (q.kind='stop' OR q.kind='interrupt' AND q.turn=t.turn)
-		AND a.kind='control_ok' AND a.decision='applied' AND a.end_offset<t.end_offset))`
+	AND NOT EXISTS (SELECT 1 FROM box_events a INDEXED BY box_event_turn CROSS JOIN box_requests q ON q.box=a.box AND q.hub_id=a.matched_hub_id
+		WHERE (a.box,a.instance,a.process)=(e.box,e.instance,e.process) AND a.kind='control_ok' AND a.decision='applied'
+		AND a.end_offset<t.end_offset AND (q.kind='stop' OR q.kind='interrupt' AND q.turn=t.turn)))`
 
 // hitLines are the line IDs of the hub's messages in that turn. i is the
 // Interrupt's input.

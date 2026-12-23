@@ -1,7 +1,9 @@
 package boxes
 
 import (
+	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -153,5 +155,41 @@ func TestSendStates(t *testing.T) {
 	since(1<<40, 100, "")
 	if _, ok, err := ReadSend(ctx, f.db, "other", testRID(1)); ok || err != nil {
 		t.Fatal("another device's message", ok, err)
+	}
+}
+
+// queryPlan is how SQLite would run a query: a line for each table it reads.
+func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, make([]any, strings.Count(query, "?"))...)
+	check(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		check(t, rows.Scan(&id, &parent, &unused, &detail))
+		if strings.HasPrefix(detail, "S") && !strings.Contains(detail, "subquery") { // SEARCH or SCAN
+			plan = append(plan, detail)
+		}
+	}
+	check(t, rows.Err())
+	return plan
+}
+
+// What reads a run's history finds its rows by a request, a turn or a place in
+// the output, or reads the answers to control requests, which are few. With a
+// join the other way round it walks all turns of the box.
+func TestInterruptQueriesStayBounded(t *testing.T) {
+	p := newOutputPeer(t)
+	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters} {
+		plan := queryPlan(t, p.db.DB, query)
+		if len(plan) < 6 {
+			t.Fatal(name, plan)
+		}
+		for _, step := range plan {
+			if !regexp.MustCompile(`hub_id=\?|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH d .*job=\?|^SEARCH [ac] .*kind=\?`).MatchString(step) {
+				t.Errorf("%s: %s", name, step)
+			}
+		}
 	}
 }
