@@ -174,6 +174,7 @@ func installSetupFiles(ctx context.Context, bin, units int, exe []byte) error {
 	for _, s := range []setupFile{
 		{bin, "noclip", exe, 0700},
 		{units, "noclip-box@.service", []byte(launch.UnitTemplate), 0600},
+		{units, "noclip-host.service", []byte(launch.HostUnit), 0600},
 		{units, "noclip.service", hubUnit, 0600},
 	} {
 		same, err := s.matches()
@@ -265,7 +266,7 @@ func boxUnit(ctx context.Context, id, op, root string) (string, error) {
 	if !launch.ValidID(id) {
 		return "", errors.New("invalid box ID")
 	}
-	name := "noclip-box@" + id + ".service"
+	name := launch.UnitName(id)
 	if op == "start" || op == "stop" {
 		return setupCommand(ctx, "systemctl", "--user", op, name)
 	}

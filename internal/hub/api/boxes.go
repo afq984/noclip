@@ -43,6 +43,12 @@ func (e NotSetUp) Error() string {
 	return strings.ToValidUTF8(string(e[:512]), "") + "…"
 }
 
+// BoxesOff refuses a request about an agent in a box while boxes are off and the app
+// hasn't been told, because the host is on. It says why they are.
+type BoxesOff string
+
+func (e BoxesOff) Error() string { return NotSetUp(e).Error() }
+
 // boxRequest answers a box request, refusing in the mock's order.
 func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
@@ -141,6 +147,9 @@ func (x *connection) stopAgent(id string, req map[string]json.RawMessage) {
 }
 
 func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
+	if why, ok := errors.AsType[BoxesOff](err); ok {
+		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
+	}
 	if err == nil {
 		return map[string]any{"t": "ok"}
 	}
@@ -184,13 +193,24 @@ func wireSize(s string) int {
 
 // started is the reply to agent.start. Errors are logged, not sent.
 func (s *Server) started(box string, made boxes.StartedAgent, err error) map[string]any {
+	if why, ok := errors.AsType[BoxesOff](err); ok {
+		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
+	}
 	switch {
 	case err == nil:
 		return map[string]any{"t": "ok", "box": box, "agent": made.Agent, "run": made.Run}
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrFolder):
-		return boxError("bad_request", "bad_request", map[string]string{"reason": "folder"})
+		detail := map[string]string{"reason": "folder"}
+		if f, ok := errors.AsType[*boxes.FolderError](err); ok {
+			for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
+				if v != "" {
+					detail[name] = v
+				}
+			}
+		}
+		return boxError("bad_request", "bad_request", detail)
 	case errors.Is(err, boxes.ErrNotOffered):
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
@@ -353,6 +373,7 @@ func (x *connection) pushState(v any) {
 		x.out.push(d, 1)
 	case state.Snapshot:
 		x.epoch, x.av = d.Epoch, d.V
-		x.out.push(d, 1)
+		x.unsent = pages(d)
+		x.sendPages()
 	}
 }

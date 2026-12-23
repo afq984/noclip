@@ -114,11 +114,7 @@ func TestBoxSendLink(t *testing.T) {
 		f.exec(t, "DELETE FROM box_sends")
 		link(held)
 	}
-	check(t, f.discardHeld(ctx, held))
-	if _, err := loadInput(ctx, f.db.DB, k, q); !errors.Is(err, errStale) {
-		t.Fatalf("discard without a reason: %v", err)
-	}
-	f.exec(t, "UPDATE box_sends SET reason='cancelled'")
+	check(t, f.discardHeld(ctx, held, "cancelled"))
 	got, err := loadInput(ctx, f.db.DB, k, q)
 	check(t, err)
 	if got.State != "discarded" || got.Body != nil {
@@ -240,7 +236,7 @@ func TestHeldInput(t *testing.T) {
 	if !send || w.InputID != 1 || w.HubID != held.HubID {
 		t.Fatalf("bad dispatch: %+v", w)
 	}
-	refused(t, "discard after dispatch", f.discardHeld(ctx, held))
+	refused(t, "discard after dispatch", f.discardHeld(ctx, held, "cancelled"))
 	got, send, err := f.saveInput(ctx, k, q, data, true)
 	check(t, err)
 	if send || !reflect.DeepEqual(got, w) {
@@ -251,9 +247,9 @@ func TestHeldInput(t *testing.T) {
 	f.open(t, b, w, h)
 	stale := h
 	stale.Instance = "old"
-	refused(t, "stale discard", f.discardHeld(ctx, stale))
-	check(t, f.discardHeld(ctx, h))
-	refused(t, "discard twice", f.discardHeld(ctx, h))
+	refused(t, "stale discard", f.discardHeld(ctx, stale, "cancelled"))
+	check(t, f.discardHeld(ctx, h, "cancelled"))
+	refused(t, "discard twice", f.discardHeld(ctx, h, "cancelled"))
 	got, send, err = f.saveInput(ctx, k, h.request, data, false)
 	check(t, err)
 	if send || got.InputID != 0 || got.State != "discarded" || got.Body != nil {

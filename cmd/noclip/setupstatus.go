@@ -22,6 +22,7 @@ type setupStatus struct {
 	Binary   string `json:"binary"`   // "same as the running hub", "differs from the running hub", "missing" or "unknown"
 	HubUnit  string `json:"hubUnit"`  // "installed", "differs", "missing" or "unknown"
 	BoxUnit  string `json:"boxUnit"`  // "installed", "differs", "missing" or "unknown"
+	HostUnit string `json:"hostUnit"` // "installed", "differs", "missing" or "unknown"
 	Resolver string `json:"resolver"` // "ok" or why boxes can't start
 }
 
@@ -67,6 +68,7 @@ func readSetupStatus(ctx context.Context, home, config string, exe []byte) setup
 		Binary:   binary,
 		HubUnit:  unitStatus(config+"/systemd/user/noclip.service", hubUnit),
 		BoxUnit:  unitStatus(config+"/systemd/user/noclip-box@.service", []byte(launch.UnitTemplate)),
+		HostUnit: unitStatus(config+"/systemd/user/noclip-host.service", []byte(launch.HostUnit)),
 		Resolver: resolverStatus(),
 	}
 }

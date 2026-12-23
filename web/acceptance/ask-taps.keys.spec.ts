@@ -193,6 +193,11 @@ for (const c of cards)
           for (let target = 0; target < count; target++)
             for (const where of ["low", "high"] as const) {
               await arrange(page, before);
+              // Each cell is a new use of the card, but follows the last tap faster than a person
+              // could: without this, its first tap is that tap's double (lit/press-guard.ts).
+              await page.evaluate(() =>
+                window.dispatchEvent(new WheelEvent("wheel")),
+              );
               const at = await point(page, target, where);
               if (!at) continue;
               tapped.add(target);

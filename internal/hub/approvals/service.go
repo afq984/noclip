@@ -36,6 +36,7 @@ type Service struct {
 	duration     time.Duration
 	mu           sync.Mutex
 	held         map[string]*held
+	used         map[*held]bool // Allows reported as used that a late result can still correct.
 }
 
 type WriteFrame func(context.Context, agentwire.Relay) error
@@ -59,6 +60,7 @@ type held struct {
 	deciding     bool
 	sendID       int64
 	typedAnswers bool
+	acked        bool
 	answered     bool
 	terminal     bool
 	by           string
@@ -67,7 +69,7 @@ type held struct {
 }
 
 func New(db *store.Store, registry Registry, duration time.Duration) *Service {
-	return &Service{store: db, registry: registry, duration: duration, held: make(map[string]*held)}
+	return &Service{store: db, registry: registry, duration: duration, held: make(map[string]*held), used: make(map[*held]bool)}
 }
 
 func (s *Service) settings(ctx context.Context, ref hub.AgentRef, boot string, who agentwire.Attribution) (hub.ApprovalSettings, error) {
@@ -133,6 +135,17 @@ func (s *Service) Open(ctx context.Context, ref hub.AgentRef, boot string, who a
 	mode := agentwire.AskMode{Mode: "observe"}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, h := range s.held {
+		if h.ref == ref && h.acked { // Its result comes at once, and until then this question would get no hold.
+			s.mu.Unlock()
+			select {
+			case <-h.stop:
+			case <-time.After(500 * time.Millisecond):
+			}
+			s.mu.Lock()
+			break
+		}
+	}
 	if ctx.Err() != nil {
 		return mode, nil, ctx.Err()
 	}
@@ -275,12 +288,16 @@ func socketGone(err error) bool {
 func (s *Service) waitForClosedHook(h *held) {
 	if !h.hookClosed {
 		h.hookClosed = true
-		go s.closedHook(h)
+		wait := time.Second
+		if h.acked && h.expected["behavior"] == "deny" {
+			wait = 4 * time.Second
+		}
+		go s.closedHook(h, wait)
 	}
 }
 
-func (s *Service) closedHook(h *held) {
-	timer := time.NewTimer(time.Second)
+func (s *Service) closedHook(h *held, wait time.Duration) {
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-h.stop:
@@ -290,6 +307,11 @@ func (s *Service) closedHook(h *held) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.held[h.id] != h || h.answered {
+		return
+	}
+	if h.acked && h.expected["behavior"] == "allow" {
+		// A used allow leaves no proof until the tool ends.
+		s.decisionUsed(h)
 		return
 	}
 	state := "interrupted"
@@ -455,6 +477,9 @@ func (s *Service) pushDecision(ctx context.Context, ref hub.AgentRef, id, device
 	if h.answered {
 		return coordapi.SendResult{Outcome: "delivered"}, nil
 	}
+	if h.acked {
+		return coordapi.SendResult{}, h
+	}
 	if s.held[id] == h {
 		var relayError *proto.Error
 		if errors.As(err, &relayError) && relayError.Code == "approval_answered_at_terminal" {
@@ -528,26 +553,34 @@ func (s *Service) reserveDecision(ctx context.Context, ref hub.AgentRef, id, dev
 	}
 	h.deciding, h.sendID = true, sendID
 	if h.open.Tool.Kind != "question" {
-		h.expected = map[string]string{"label": label}
+		h.expected = map[string]string{"label": label, "behavior": decision.Behavior}
 	}
 	s.registry.ExactState(ref, id, "sending", "", "")
 	return coordapi.SendResult{}, h
 }
 
-func (s *Service) Ack(ref hub.AgentRef, conn uint64) error {
+// Ack records that the hook wrote the decision. Claude ignores it after an answer
+// at the terminal, so its transcript settles a deny, and an allow unless the
+// dialog was shown just before.
+func (s *Service) Ack(ref hub.AgentRef, conn uint64, shown bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, h := range s.held {
-		if h.ref != ref || h.conn != conn || !h.deciding || h.answered {
+		if h.ref != ref || h.conn != conn || !h.deciding || h.answered || h.acked {
 			continue
+		}
+		if h.open.Tool.Kind != "question" {
+			if h.who.Kind != "claude" || shown && h.expected["behavior"] == "allow" {
+				s.decisionUsed(h)
+			} else {
+				h.acked = true
+				s.waitForClosedHook(h)
+			}
+			return nil
 		}
 		h.answered = true
 		h.ack <- true
-		if h.open.Tool.Kind != "question" {
-			delete(s.held, h.id)
-			close(h.stop)
-			s.registry.ExactState(h.ref, h.id, "answered", h.by, h.expected["label"])
-		} else if h.result != nil {
+		if h.result != nil {
 			s.questionReceipt(h, h.result.Answers)
 		} else {
 			// The coordinator follows the transcript briefly after the ACK.
@@ -564,6 +597,25 @@ func (s *Service) Ack(ref hub.AgentRef, conn uint64) error {
 	return NotFound
 }
 
+// decisionUsed runs under the service lock.
+func (s *Service) decisionUsed(h *held) {
+	h.answered = true
+	h.ack <- true
+	delete(s.held, h.id)
+	close(h.stop)
+	s.registry.ExactState(h.ref, h.id, "answered", h.by, h.expected["label"])
+	s.used[h] = true
+	time.AfterFunc(5*time.Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.used, h)
+	})
+}
+
+func (h *held) produced(ref hub.AgentRef, conn uint64, result agentwire.AskResult) bool {
+	return h.ref == ref && h.conn == conn && h.open.SessionID == result.SessionID && (result.CallID == "" || h.open.CallID == "" || h.open.CallID == result.CallID)
+}
+
 func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResult) {
 	var releases []*held
 	s.mu.Lock()
@@ -571,8 +623,21 @@ func (s *Service) Result(ref hub.AgentRef, conn uint64, result agentwire.AskResu
 		s.mu.Unlock()
 		s.releaseFrames(releases)
 	}()
+	for h := range s.used {
+		if h.produced(ref, conn, result) && result.Source != "" && result.Source != "hook" {
+			delete(s.used, h)
+			s.registry.ExactState(h.ref, h.id, "answered_elsewhere", "", "Answered at the terminal")
+		}
+	}
 	for _, h := range s.held {
-		if h.ref != ref || h.conn != conn || h.open.SessionID != result.SessionID || result.CallID != "" && h.open.CallID != "" && h.open.CallID != result.CallID {
+		if !h.produced(ref, conn, result) {
+			continue
+		}
+		if h.acked && result.Source == "hook" {
+			s.decisionUsed(h)
+			continue
+		} else if h.acked && result.Source == "" {
+			s.finish(h, "unknown")
 			continue
 		}
 		// A phone tool approval writes its ACK before the hook exits and

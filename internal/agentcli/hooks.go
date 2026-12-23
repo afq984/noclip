@@ -79,6 +79,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		ToolInput      json.RawMessage `json:"tool_input"`
 		Cwd            string          `json:"cwd"`
 		PermissionMode string          `json:"permission_mode"`
+		AgentID        string          `json:"agent_id"`
 	}
 	if kind == "agy" {
 		input.AgyHookInput, err = decodeAgyHook(event, data)
@@ -127,7 +128,7 @@ func (t terminal) hook(ctx context.Context, args []string) int {
 		hello.Version, hello.Agent = 2, kind
 	}
 	if event == "PermissionRequest" {
-		t.approve(ctx, hookCtx, hello, agentwire.AskRequest{SessionID: payload.SessionID, TurnID: payload.TurnID, Cwd: payload.Cwd, PermissionMode: payload.PermissionMode, ToolName: payload.ToolName, Raw: payload.ToolInput}, &outcome)
+		t.approve(ctx, hookCtx, hello, agentwire.AskRequest{SessionID: payload.SessionID, TurnID: payload.TurnID, Cwd: payload.Cwd, PermissionMode: payload.PermissionMode, AgentID: payload.AgentID, ToolName: payload.ToolName, Raw: payload.ToolInput}, &outcome)
 		return 0
 	}
 	var c *client

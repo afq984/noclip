@@ -237,7 +237,8 @@ closing it keeps Screen open. Leaving Screen closes the pad. Screen replaces Tra
 
 **Interactions.** Tap a tool row to expand it. ⋯ → *Jump to prompt* opens a sheet listing every
 prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-transcripts' index);
-tap to load around it. View switches are instant from the in-memory frame or cache, then refresh.
+tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
+switches are instant from the in-memory frame or cache, then refresh.
 
 **Desktop.** From 900 px: a 320 px agent list and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 768 px column. Below 900 px,
@@ -278,9 +279,10 @@ prompts".
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
-composer; if its machine is unreachable: "Showing the copy on this phone, devbox is unreachable"
-(or "Not on this phone, and devbox is unreachable"); if the file is gone: "The transcript no
-longer exists on devbox."
+composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
+composer's place (with nothing saved, "devbox is unreachable" instead of the text), on one line that
+cuts the machine's name; for a machine the hub's list doesn't have, "devbox isn't connected to this
+hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.
@@ -358,9 +360,18 @@ and appear read-only as "Set on the hub".
 
 Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
 (iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
-deletes drafts, held messages and the cache on this device.") then clears IndexedDB, the push
-subscription and the credential. **Revoke** confirms ("Revoke Work laptop? It loses access until
-paired again."). Laptop: one column, ≤ 640 px.
+deletes drafts, held messages and the cache on this device.") then tells the hub when there is a
+connection, which drops the device and its push subscription (it waits 2 s at most, and says nothing
+if it can't). It then clears IndexedDB, the push subscription and the credential, and closes the
+notifications; a revoked device does the same. While another open page still holds the data, Pairing
+says "Still deleting saved data. Close any other noclip tab or window." If deleting fails it says
+"Couldn't delete saved data. Close noclip and open it again.", and if that deletion was already unfinished at the start, "If that doesn't help, clear
+this site's data in your browser's settings." Pairing with a different hub deletes the previous
+one's data and says what was unsent: "Deleted your drafts and 2 unsent messages for the old hub."
+With drafts or unsent messages stored, the pairing screen says beforehand, unless the hub is the
+same one: "Pairing with a different hub deletes your drafts and 2 unsent messages." After pairing
+the same hub again, what was sent but not confirmed isn't sent again by itself. **Revoke** confirms
+("Revoke Work laptop? It loses access until paired again."). Laptop: one column, ≤ 640 px.
 
 ### 4.6 Entry from a push notification
 
@@ -413,6 +424,48 @@ attention row starts with the box. Then come the box groups in the hub's order, 
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
 user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
 heading says why the box can't take work; a running box says nothing.
+A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
+restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
+The box's name gives way to the heading's word, which is never cut.
+Under the heading there is a sentence only for what the word and the button don't say: a check
+that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
+box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
+know adds nothing.
+
+**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
+no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
+the button it says what would end, counting only agents that still run, one that waits for an answer
+as unfinished: "3 agents running, 2 with unfinished work. It may be lost; files stay.", or "2 agents
+with unfinished work. …" when all are, or "3 agents running. Files stay.", or "No agents running.
+Files stay." Of a box that's just starting it says "Files stay.", and of one the hub is out of touch
+with "Can't tell what's running. Unfinished work may be lost; files stay." A
+box that waits for the user also has a quiet button under its heading: **Start** (stopped, failed, not installed),
+**Stop…**, which opens the sheet with the reason (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again**, which sends a start (an unconfirmed Start, a failed check).
+Start never asks. After a press, Start turns into "Starting…" and Stop closes the sheet with the
+heading at "Stopping…", until the hub's state takes over; its reply can come before its list does. A
+refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start: ‹the hub's
+message›", or, where the hub has no words and sends its code as the message, "Couldn't start. The
+hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disabled. Nothing is held
+or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
+until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
+changes. A Stop works while a Start waits.
+
+**New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
+`welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
+can start ticked (a tick copies that login into the box); with only one, it just names it. Above
+**Create box** it says, for the first box, "A box is a separate place on the hub's computer where
+agents work.", and always "Your logins for these are copied in. A box can't be deleted yet." With
+boxes off it says only that, with the hub's reason. The app saves the Create and its key before
+sending it. Until the hub answers, the sheet is locked, and the app asks again with that key: after
+a reconnect, after a reload, or 2 s after a silence, so no second box is made. The sheet closes when
+the box shows up in the list. On `ok` the app sends one `box.start`, unless the Create was saved by
+an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
+…"; `noLogin` adds "No Codex login to copy." under the box.
+
+**Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
+the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
+can't check it." A hub with no boxes says nothing of them in the list.
 
 ```
 ┌──────────────────────────────────────┐
@@ -436,7 +489,6 @@ heading says why the box can't take work; a running box says nothing.
 │ ▣ infra              Needs a restart │
 │ ○ plan            Idle · as of 09:40 │
 │ ▣ sandbox                  Starting… │
-│   No agents yet.                     │
 ├──────────────────────────────────────┤
 │ LOCAL                                │
 │ ○ notes                    Idle · 2m │
@@ -445,10 +497,11 @@ heading says why the box can't take work; a running box says nothing.
 
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
-| Starting | Starting… | none yet; "No agents yet." | — |
-| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too; no Stop | disabled: "Can't send yet: box data · Recovering" |
-| Running, needs a restart | Needs a restart | as of the last contact; no notice under them, since the heading says it. The box keeps running, and restarting can lose turns in progress: that warning belongs on a Restart action's confirmation, if one is built | disabled, as above |
-| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you* | disabled until Resume |
+| Starting | Starting… | none yet | — |
+| Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
+| Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
+| Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
+| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
@@ -669,8 +722,12 @@ the dock, between transcript and composer:
 - Options are rows at least 44 px tall on touch (32 px with a mouse). The card is capped at 55 dvh
   and scrolls within itself; on a short screen only the card gives way, down to its actions and a
   row. While it scrolls, a 1.5 rem fade at each edge with more behind it is the cue (T3 Code's
-  `scrollFade`), with no scroll bar; the fade stays off the chosen row. If even the key pad and the composer can't fit, the dock itself
-  scrolls, so every control stays reachable.
+  `scrollFade`), with no scroll bar; the fade stays off the chosen row. While anything is below, a small
+  chevron also sits on the line over the actions, also when the chosen row has the fade off; it takes
+  no room and no tap. If even the key pad and the composer can't fit, the dock itself scrolls, so every
+  control stays reachable.
+  On a phone Send is at least 88 px wide and "Answer at the terminal" wraps to make room; beside that
+  button, a count of answers or the hint has its own line above them.
   **Choosing an answer never brings Send to a place where it wasn't:** the actions are always pinned
   to the card's bottom edge, Send keeps one size whatever is chosen, and a choice never scrolls the
   dock. So a second tap meant for an option can't confirm it.
@@ -754,7 +811,16 @@ or the card, the control disabled or moved, or a pointer cancel voids the press,
 back before the release; so does a card that arrives under a resting finger. A click from the keyboard or
 a script has no press and is not checked. An assistive technology's activation may arrive with one
 (Chromium's accessibility action sends a mouse press and click on the control) and then passes as an
-ordinary press does. A composing key's events are the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
+ordinary press does. A press that begins within 500 ms and 32 px (with a mouse, 8 px) of the last one, on something else, is
+the second half of a double tap and is not counted: the keyboard, or a card that grew, has moved Send
+under the finger. After a press on a text field or the bare page the wait is 1 s, so that a triple tap
+does nothing either. A press that is not counted starts no new wait, so a button pressed again and
+again gets through, and the key pad is one control, so its keys can be pressed in quick turn. A tap on bare page does not start such a pair unless it takes the focus from a text
+field; a swipe or a turn of the wheel between two presses leaves them no pair. A change of viewport alone
+refuses nothing. The same pointer rule holds for an agent's question card in the transcript. The double tap
+rule alone also holds for what can't be undone outside the cards (Stop, the composer's Send, Cancel, Retry,
+Send anyway, the key pad), so a deliberate press there counts the first time. A composing key's events are
+the input method's. Navigation clears the selection. A changed dialog clears it and shows the prompt-changed
 notice; no answer is sent automatically.
 
 ### 6.4 Sending, and when the screen changed
@@ -771,7 +837,18 @@ pointer is on the chosen row, then commit with Enter), and waits for the dialog 
 | changed (pre-check failed, no key sent) | card redraws with the new dialog, outlined, "The prompt changed, nothing was pressed"; inert 600 ms so a thumb in flight can't hit a new option |
 | gone | "Already answered at the terminal" (or "from ‹device›" if the send log knows); card folds |
 | mismatch | "The highlight didn't reach your choice, so Enter wasn't sent." Card redraws from a fresh read |
-| unknown | "No proof the answer went. [Show screen]"; the card stays. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+| unknown | "Can't tell if your answer counted. Check the screen."; the card stays, and that line replaces "This prompt may already be answered." unless contact with the machine is lost. Every Ask tap gets a fresh request id; the dialog id stops a second answer |
+
+Once the card is gone, a failed answer's line ("Not sent: …" or the unknown one) shows above the
+message field only while nothing newer has gone to that agent and no later prompt has a receipt.
+
+What is written on a card and not sent (the chosen options, a typed answer, a reason) is kept on
+the device for that prompt alone, like a composer draft, and is never sent by itself. It comes back
+after a reload, after a lost connection, and after a hub restart if the prompt keeps its ID. It
+doesn't come back after a hub restart for a prompt that Claude's hook holds: the hook gives up, and
+the card is then a screen card with another key. It is dropped once the prompt is answered or gone
+or its agent is removed. While the list lacks the agent, as just after a hub restart, it is kept
+until a day after the last edit (the day is the team's choice, not the owner's).
 
 A dialog that closes with no send-log entry leaves the receipt "Answered at the terminal". Offline,
 Send is accepted and **held**: the button reads "Held", the others lock, Cancel undoes it, and it

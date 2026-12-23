@@ -30,6 +30,7 @@ go_library(
         "coordinators.go",
         "coordinators_bazel.go",
         "coordinators_plain.go",
+        "host.go",
         "listen.go",
         "main.go",
         "setup.go",
@@ -39,6 +40,7 @@ go_library(
     embedsrcs = [
         ":box_asset",
         ":coordinator_assets",
+        ":msg_asset",
         "noclip.service",
     ],  # keep
     importpath = "github.com/afq984/noclip/cmd/noclip",
@@ -147,6 +149,7 @@ go_test(
     srcs = [
         "box_test.go",
         "boxcreate_test.go",
+        "boxhost_test.go",
         "boxlist_test.go",
         "boxprogram_test.go",
         "boxproof_test.go",
@@ -155,6 +158,7 @@ go_test(
         "boxsettings_test.go",
         "boxsupervise_test.go",
         "boxunit_test.go",
+        "host_test.go",
         "integration_test.go",
         "listen_test.go",
         "main_test.go",
@@ -165,6 +169,7 @@ go_test(
         ":noclip",
         "//cmd/noclip-box",
         "//internal/box/launch:noclip-box@.service",
+        "//internal/box/launch:noclip-host.service",
         "//testdata/collie:screens",
         "@herdr_linux_amd64//file",
     ],  # keep
@@ -173,9 +178,11 @@ go_test(
         "NOCLIP_BIN": "$(rootpath :noclip)",
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
+        "NOCLIP_HOST_UNIT": "$(rootpath //internal/box/launch:noclip-host.service)",
         "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [
+        "//internal/box/client",
         "//internal/box/creds",
         "//internal/box/launch",
         "//internal/box/wire",
@@ -207,6 +214,13 @@ case "$$src" in
   */linux_arm64) cp "$$src" "$(location :coordinators/coord-linux-arm64)" ;;
 esac
 done""",
+)
+
+genrule(
+    name = "msg_asset",
+    srcs = ["//cmd/noclip-msg"],
+    outs = ["box/noclip-msg"],
+    cmd = "cp $(location //cmd/noclip-msg) $@",
 )
 
 genrule(

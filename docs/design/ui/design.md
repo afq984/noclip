@@ -56,7 +56,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   the conversation runs short, only the Ask card gives way: the composer keeps its actual height,
   and with Screen open the footer and one terminal line stay whole. The card's actions are always
   pinned to its bottom edge; in a card too short to pin its head as well, the head scrolls with the
-  body. If even the key pad and the composer
+  body. A small down chevron on the line over the actions says that more is below. If even the key pad and the composer
   can't fit, the dock itself scrolls, so Type, Send and every key stay reachable.
 - **Screen** replaces the transcript; inverse video uses selected background, accent text and weight 600.
   Custom/256 foregrounds are neutral; dim is muted. Fit selects the largest of Screen's own six sizes
@@ -184,7 +184,7 @@ Check the URL and your network.").
 | Enter, Space | an option | choose or toggle it; never sends |
 | Enter | Send | send |
 | Enter, Space held | anywhere on the card | a repeating Enter does nothing; a Space release counts only where the press began |
-| pointer press | any card control | counts only if it began on that control, usable, with the same card and answer, and it has stayed usable and in place |
+| pointer press | any control of the approval card, or of the transcript's question card | counts only if it began on that control, usable, with the same card and answer, and it has stayed usable and in place; not as the second half of a double tap on something else |
 | Enter | typed-answer field | send, only when the typed answer is checked, has text and the card is complete; otherwise a line under the field says what is missing (Shift+Enter does nothing: one line) |
 | Enter | deny-reason field | send No with the reason, on a complete card (Shift+Enter: new line) |
 | Esc | Ask card, any option or button | collapse it; focus goes to its head row (the **Esc button** sends Escape to the agent) |

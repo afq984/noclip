@@ -85,7 +85,7 @@ func TestScanRegistryStarts(t *testing.T) {
 			h := always(c.run).serve(t, l, b.Instance)
 			i := f.resumeClaude(t, b)
 			i.AcceptIncompleteScan = c.accept
-			if _, err := r.startClaude(t.Context(), i, scanRegistry); !errors.Is(err, c.want) {
+			if _, err := r.startClaude(t.Context(), i, scanRegistry, messaging{}); !errors.Is(err, c.want) {
 				t.Fatalf("%v, want %v", err, c.want)
 			}
 			h.ran(t, registryCommand(t, b))

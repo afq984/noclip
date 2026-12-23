@@ -414,7 +414,7 @@ func TestDefaultOffSpareQuestionAndDecidingTool(t *testing.T) {
 	if len(released) != 0 {
 		t.Fatal("turning the default off released a question or deciding tool")
 	}
-	if err := s.Ack(toolRef, 1); err != nil {
+	if err := s.Ack(toolRef, 1, false); err != nil {
 		t.Fatalf("deciding tool lost its hold: %v", err)
 	}
 	if err := s.Release(questionMode.Ask); err != nil {
@@ -663,7 +663,7 @@ func TestPossiblyAnsweredQuestionKeepsItsScreenLocked(t *testing.T) {
 			case "hook close":
 				closeHook()
 			case "ACK with missing result":
-				if err := s.Ack(h.ref, h.conn); err != nil {
+				if err := s.Ack(h.ref, h.conn, false); err != nil {
 					t.Fatal(err)
 				}
 				s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: h.open.SessionID})
@@ -769,7 +769,7 @@ func TestDecisionAckCanArriveDuringFrameWrite(t *testing.T) {
 			t.Error(relay.Frame.Push)
 		}
 		acked := make(chan error, 1)
-		go func() { acked <- s.Ack(h.ref, h.conn) }()
+		go func() { acked <- s.Ack(h.ref, h.conn, false) }()
 		select {
 		case err := <-acked:
 			if err != nil {
@@ -842,7 +842,7 @@ func TestTerminalToolResultRefusesPendingPhoneDecision(t *testing.T) {
 		t.Fatal("decision did not start")
 	}
 	s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s", CallID: "tool"})
-	if err := s.Ack(h.ref, h.conn); !errors.Is(err, NotFound) {
+	if err := s.Ack(h.ref, h.conn, false); !errors.Is(err, NotFound) {
 		t.Fatalf("late ACK was accepted: %v", err)
 	}
 	if got := <-done; got.Outcome != "refused" || got.Reason != "dialog_gone" {
@@ -912,5 +912,142 @@ func TestPushClaudeDecision(t *testing.T) {
 			}
 			waitState(t, r, observedState{h.id, "interrupted"})
 		})
+	}
+}
+
+// Claude ignores a hook's decision once the terminal has answered, so the ACK
+// alone must not report a decision as delivered.
+func TestClaudeTranscriptSettlesPhoneDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name, behavior string
+		shown          bool
+		source         string // "none": the transcript has no result.
+		outcome, state string
+		after, before  time.Duration
+	}{
+		{"deny used", "deny", true, "hook", "delivered", "answered", 0, time.Second},
+		{"deny after terminal Yes", "deny", true, "user_temporary", "refused", "answered_elsewhere", 0, time.Second},
+		{"deny with no result", "deny", true, "none", "unknown", "unknown", 3 * time.Second, 5 * time.Second},
+		{"deny with no source", "deny", true, "", "unknown", "unknown", 0, time.Second},
+		{"allow with the dialog shown", "allow", true, "none", "delivered", "answered", 0, time.Second},
+		{"allow used", "allow", false, "hook", "delivered", "answered", 0, time.Second},
+		{"allow after terminal No", "allow", false, "user", "refused", "answered_elsewhere", 0, time.Second},
+		{"allow with no rejection", "allow", false, "none", "delivered", "answered", 900 * time.Millisecond, 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, r, h := claudeDecisionFixture(t)
+			result := agentwire.AskResult{SessionID: "s", CallID: "tool", Source: tc.source}
+			h.write = func(_ context.Context, relay agentwire.Relay) error {
+				if relay.Frame.Push == "decide" {
+					if err := s.Ack(h.ref, h.conn, tc.shown); err != nil {
+						t.Error(err)
+					}
+					if tc.source != "none" {
+						go s.Result(h.ref, h.conn, result)
+					}
+				}
+				return nil
+			}
+			start := time.Now()
+			got := s.Decide(t.Context(), h.ref, h.id, "phone", "label", 1, agentwire.Decision{InputSHA: "digest", Behavior: tc.behavior})
+			if took := time.Since(start); got.Outcome != tc.outcome || took < tc.after || took > tc.before {
+				t.Fatalf("%+v after %v, want %s in %v to %v", got, took, tc.outcome, tc.after, tc.before)
+			}
+			waitState(t, r, observedState{h.id, "sending"})
+			waitState(t, r, observedState{h.id, tc.state})
+			if tc.name != "allow with the dialog shown" {
+				return
+			}
+			s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s", CallID: "another", Source: "user"})
+			result.Source = "hook"
+			s.Result(h.ref, h.conn, result)
+			result.Source = "user"
+			s.Result(h.ref, h.conn, result)
+			waitState(t, r, observedState{h.id, "answered_elsewhere"})
+			if len(r.states) != 0 {
+				t.Fatalf("a result that names no terminal answer changed the card: %+v", <-r.states)
+			}
+		})
+	}
+}
+
+func claudeDecisionFixture(t *testing.T) (*Service, *testRegistry, *held) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	r := &testRegistry{states: make(chan observedState, 8)}
+	s := New(db, r, time.Minute)
+	questionSendRow(t, s)
+	if _, err := db.DB.Exec(`INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at)
+		VALUES('approval','local','pane',1,'h','permission',1)`); err != nil {
+		t.Fatal(err)
+	}
+	h := testHold(t, s, "approval", "bash", 1)
+	h.who.Kind, h.ready, h.open.CallID, h.open.InputSHA = "claude", true, "tool", "digest"
+	h.opened = make(chan struct{})
+	close(h.opened)
+	return s, r, h
+}
+
+func TestAcknowledgedDenySurvivesALostWriteReply(t *testing.T) {
+	s, _, h := claudeDecisionFixture(t)
+	h.write = func(context.Context, agentwire.Relay) error {
+		if err := s.Ack(h.ref, h.conn, false); err != nil {
+			t.Error(err)
+		}
+		time.AfterFunc(50*time.Millisecond, func() {
+			s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s", CallID: "tool", Source: "hook"})
+		})
+		return errors.New("lost coordinator reply")
+	}
+	if got := s.Decide(t.Context(), h.ref, h.id, "phone", "No", 1, agentwire.Decision{InputSHA: "digest", Behavior: "deny"}); got.Outcome != "delivered" {
+		t.Fatal(got)
+	}
+}
+
+type openRegistry struct {
+	*testRegistry
+	opened func()
+}
+
+func (r openRegistry) OpenExact(context.Context, hub.AgentRef, agentwire.AskOpen, time.Time) (string, error) {
+	r.opened()
+	return "", nil
+}
+
+// The registry gives no hold while an earlier answer is still on its way.
+func TestNextQuestionWaitsForTheDenyBeforeIt(t *testing.T) {
+	for _, settles := range []bool{true, false} {
+		s, r, h := claudeDecisionFixture(t)
+		var took time.Duration
+		start, settled := time.Now(), false
+		s.registry = openRegistry{r, func() {
+			took = time.Since(start)
+			select {
+			case <-h.stop:
+				settled = true
+			default:
+			}
+		}}
+		h.deciding, h.expected = true, map[string]string{"behavior": "deny"}
+		if err := s.Ack(h.ref, h.conn, true); err != nil {
+			t.Fatal(err)
+		}
+		if settles {
+			time.AfterFunc(50*time.Millisecond, func() {
+				s.Result(h.ref, h.conn, agentwire.AskResult{SessionID: "s", CallID: "tool", Source: "hook"})
+			})
+		}
+		next := agentwire.AskOpen{SessionID: "s", CallID: "next", Tool: agentwire.Tool{Kind: "bash"}}
+		if _, _, err := s.Open(t.Context(), h.ref, "", h.who, next, 2, h.write); err != nil {
+			t.Fatal(err)
+		}
+		if settled != settles || took > 800*time.Millisecond {
+			t.Fatalf("opened after %v, earlier deny settled=%t, want %t", took, settled, settles)
+		}
 	}
 }

@@ -72,10 +72,31 @@ Why one process, not a keeper that holds the pipes plus a worker that can restar
 - **No promise needs it.** The box decisions promise that agents survive hub restarts, and a turn whose box process
   died shows as unknown with resume offered.
 
+## The host box
+
+Host agents run on the host, as the user, in a box without its walls: the same box program and protocol, with no
+namespace and no mount. It has the fixed ID `host`, which the box launcher refuses, and a unit of its own,
+`noclip-host.service` (`internal/box/launch/noclip-host.service`). Its command, `noclip host start`, takes no
+argument and reads no box's settings. It reads `$XDG_CONFIG_HOME/noclip/host/settings.json`, checked as a box's
+settings are, which names only the box program's version and the hub's state folder; makes the journal folder
+`<state>/boxes/host` and the socket, as for a box; and becomes `noclip-box` in the user's home.
+
+The box program gets only `HOME` and a box's `PATH`, and keeps the user manager's umask. There's no PID
+namespace: stopping the unit ends its control group, but after a crash of the box program agents can work on
+until systemd ends them, and what they started through `systemd-run --user` is outside the unit and goes on.
+
+In the hub the host is one more box record, under the ID `host`, turned on by `host_agents = true`
+(`internal/hub/boxes/host.go`). Its setup is chosen by that ID alone and has no step that fills a home: the record is
+never made by `Create`, which copies logins into the home of the box it inserts, here the user's own. Its creator is
+the device `host`, a name no paired device has. No mount is checked, and boxes that are off don't turn it off. A host
+agent's command has a box's environment and, of the hub's, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
+`SSH_AUTH_SOCK`, `USER` and `SHELL`; never a `HERDR_` variable. Turning the setting off leaves a running host alone:
+`systemctl --user stop noclip-host.service`.
+
 ## Setup
 
-Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip` and both
-`noclip.service` and `noclip-box@.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`).
+Run `noclip setup` as the hub user. It installs the running binary at `~/.local/bin/noclip`, and
+`noclip.service`, `noclip-box@.service` and `noclip-host.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`).
 It leaves starting and enabling the hub to the owner, who may still need to configure the listener and web assets
 or arrange a handover from a running hub. Once ready, run `systemctl --user enable --now noclip.service` for
 automatic starts, or `systemctl --user start noclip.service` for this run alone.
@@ -424,19 +445,16 @@ Forgetting a running child fails. Later requests for a forgotten number report a
 
 ## Agent messaging
 
-1. An agent runs `noclip-msg send ...`. The command talks to `/run/noclip/agent.sock`, which exists only inside its
-   own box.
-2. The box process tells which agent ran the command: it checks the caller's process ID against its own children,
-   which is the existing agent socket's approach (README: `SO_PEERCRED`, pidfd, parent chain) inside the box's own PID
-   namespace. It then forwards the request to the hub over `box.sock`.
-3. The hub's router for that box checks the link rules (Authority). It turns the message into a prompt through the
-   target's harness adapter and writes it through the box process. A message to an agent outside the box has no
-   address to go to.
-4. **While the hub restarts,** messaging pauses: the command waits for a while, then fails with a clear error, and the
-   agents keep running. (Routing inside the box would avoid the pause, but would put harness interfaces into the
-   long-lived box process.)
+1. An agent runs `noclip-msg`. The command sends one request to the hub's own socket in the box's journal folder,
+   `/run/noclip/state/msg.sock`, and prints the answer ([agent-messages.md](agent-messages.md)). The box process takes
+   no part.
+2. The hub takes the box from the socket the request came through, and the agent from the token in the run's
+   environment. A message to an agent outside the box has no address to go to.
+3. **While the hub restarts,** the command repeats its request for up to 60 s, then fails with a clear error, and the
+   agents keep running.
 
-Within a box, an agent can fake another agent's messages. A box is one trust domain, so that is accepted.
+**Only the host box's agents have this for now.** A box can write its journal folder, so a program in it can replace
+the socket there. Within a box that is accepted, as is one agent reading another's token: a box is one trust domain.
 
 ## Lifetime
 

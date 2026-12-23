@@ -177,20 +177,31 @@ func (h *boxHub) end(id string) {
 	}
 }
 
+// asked marks what a request does. The manager's supervisor also looks at units,
+// at any time, and mustn't take the failure meant for the next request.
+type asked struct{}
+
 // unit stands in for the user manager.
-func (h *boxHub) unit(_ context.Context, id, op string) (string, error) {
-	if hold := h.hold; hold != nil && op != "show" {
-		hold(op)
+func (h *boxHub) unit(ctx context.Context, id, op string) (string, error) {
+	h.mu.Lock()
+	hold := h.hold
+	h.mu.Unlock()
+	if hold != nil && op != "show" {
+		hold(op) // without the lock: what is held up holds nothing else up
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch op {
 	case "show":
-		if h.fail == "check_failed" {
+		fail := h.fail
+		if ctx.Value(asked{}) == nil {
+			fail = ""
+		}
+		if fail == "check_failed" {
 			h.fail = ""
 			return "", errors.New("Failed to connect to bus")
 		}
-		if h.fail == "unit_active" {
+		if fail == "unit_active" {
 			h.fail = ""
 			h.units[id] = &standIn{stray: true}
 		}
@@ -354,7 +365,7 @@ func (h *boxHub) power(ctx context.Context, id string, on bool) error {
 		ctx, cancel = context.WithTimeout(ctx, time.Second)
 		defer cancel()
 	}
-	return m.SetRunning(ctx, id, s, on)
+	return m.SetRunning(context.WithValue(ctx, asked{}, true), id, s, on)
 }
 
 func (h *boxHub) close() {
@@ -438,11 +449,18 @@ func TestSharedBoxExamples(t *testing.T) {
 			var conns [2]*websocket.Conn // the phone's and the tablet's
 			var upserts [2][]hub.Box
 			var welcome, snapshot map[string]json.RawMessage
-			// next reads one message, noting the boxes it tells of.
+			// next reads one message, noting the boxes it tells of. The hub opens a
+			// running box on its own time, which changes only its router.
+			var said [2]map[string]string
 			next := func(device int) map[string]json.RawMessage {
 				m := read(t, conns[device])
 				if get[string](m, "t") == "agents.delta" {
-					upserts[device] = append(upserts[device], get[[]hub.Box](m, "boxUpsert")...)
+					for _, b := range get[[]hub.Box](m, "boxUpsert") {
+						if now := b.Phase + " " + b.Reason; said[device][b.Box] != now {
+							said[device][b.Box] = now
+							upserts[device] = append(upserts[device], b)
+						}
+					}
 				}
 				return m
 			}
@@ -454,6 +472,10 @@ func TestSharedBoxExamples(t *testing.T) {
 					conns[1-i] = c
 					send(t, c, map[string]any{"t": "resume", "id": "r"})
 					welcome, snapshot = w, read(t, c)
+					said[1-i] = map[string]string{}
+					for _, b := range get[[]hub.Box](snapshot, "boxes") {
+						said[1-i][b.Box] = b.Phase + " " + b.Reason
+					}
 				}
 			}
 			// drain waits for everything said so far to reach both devices.
@@ -480,7 +502,9 @@ func TestSharedBoxExamples(t *testing.T) {
 			var after []hub.Box // the list after the last restart
 			for _, q := range e.Send {
 				if failure, ok := q["fail"]; ok {
+					boxHub.mu.Lock()
 					boxHub.fail = failure.(string)
+					boxHub.mu.Unlock()
 					continue
 				}
 				if _, ok := q["restart"]; ok {

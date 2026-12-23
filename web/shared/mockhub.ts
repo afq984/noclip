@@ -146,6 +146,9 @@ export class MockHub {
   private spent = new Map<string, { by: string; at: number }>();
   private answerFailure: Reason | undefined;
   typedAnswerFailure(reason?: Reason) { this.answerFailure = reason; }
+  private answerLost = false;
+  /** The next answer ends `unknown`: the hub can't tell whether it went. The prompt stays. */
+  loseNextAnswer() { this.answerLost = true; }
   private holdAskOutcomes = false;
   holdAskResults(hold: boolean) {
     this.holdAskOutcomes = hold;
@@ -576,6 +579,15 @@ export class MockHub {
     if (stage === "ready" && this.savedChat) agent.chat = this.savedChat;
     this.delta(agent, [machine]);
   }
+  /** The hub's link to a machine comes or goes. Going, it ends the watches without a word. */
+  setMachine(m: string, state: "up" | "connecting" | "down") {
+    const machine = this.fixtures.agents.machines.find((entry) => entry.m === m)!;
+    machine.state = state;
+    if (state !== "up")
+      for (const c of this.clients)
+        for (const watch of c.watches) if (watch.startsWith(`${m}/`)) c.watches.delete(watch);
+    this.agentDelta({ upsert: [], machines: [machine] });
+  }
   setChatIdleWake(idleWake: boolean) {
     const a = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
     a.chat = { ...a.chat!, idleWake };
@@ -708,6 +720,15 @@ export class MockHub {
     if (reason) a.status = "unknown";
     a.stale = unseen(a, this.boxes.boxes.find((b) => b.box === a.box!.box));
   }
+  private heldBoxes: (() => void)[] | undefined;
+  holdBoxRequests(hold: boolean) {
+    const held = this.heldBoxes;
+    this.heldBoxes = hold ? [] : undefined;
+    if (!hold) held?.forEach((request) => request());
+  }
+  upsert(upsert: Agent[], boxUpsert: Box[]) {
+    this.agentDelta({ upsert, boxUpsert });
+  }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
     "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
     const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
@@ -832,6 +853,18 @@ export class MockHub {
   /** The terminal moves on to another conversation, as after /clear. */
   setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
     this.patchAgent(m, term, { conv: { key, liveness } });
+  }
+  private unlisted: Agent[] = [];
+  /** The hub restarts, and the app is back before any agent is listed again. */
+  restartEmpty() {
+    this.unlisted = this.agents.splice(0);
+    this.restart();
+  }
+  listAgain() {
+    for (const a of this.unlisted.splice(0)) {
+      this.agents.push(a);
+      this.delta(a);
+    }
   }
   removeAgent(m: string, term: string) {
     this.agents = this.agents.filter((a) => !(a.m === m && a.term === term));
@@ -971,6 +1004,10 @@ export class MockHub {
         && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
       if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
       this.accept(c, send);
+      return;
+    }
+    if (this.heldBoxes && q.t.startsWith("box.")) {
+      this.heldBoxes.push(() => this.request(c, q));
       return;
     }
     const boxReply = this.boxes.handle(c.device, q);
@@ -1245,6 +1282,11 @@ export class MockHub {
         this.conversationReads++;
         if (q.t === "conv.open" && this.refuseConversation) {
           err("coordinator");
+          break;
+        }
+        // As the hub does: it reads nothing from a machine it has no link to.
+        if (!isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up") {
+          err("machine_unreachable");
           break;
         }
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
@@ -1814,6 +1856,11 @@ export class MockHub {
             return;
           }
         }
+        if (this.answerLost) {
+          this.answerLost = false;
+          this.finish(r, "unknown");
+          return;
+        }
         const ask = a.ask;
         if (this.spent.has(ask.id)) {
           refuse("dialog_gone", this.spent.get(ask.id));
@@ -2069,6 +2116,9 @@ export interface MockControl {
   failNextBox(failure: BoxFailure): void;
   pageSnapshots(bytes: number): void;
   restartHub(): void;
+  setMachine(m: string, state: "up" | "connecting" | "down"): void;
+  restartEmpty(): void;
+  listAgain(): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
@@ -2102,8 +2152,13 @@ export interface MockControl {
   replaceAsk(): void;
   raceAsk(): void;
   typedAnswerFailure(reason?: Reason): void;
+  loseNextAnswer(): void;
   holdAskResults(hold: boolean): void;
   inspect(): ReturnType<MockHub["inspect"]>;
+  /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
+  upsert(agents: object[], boxes: object[]): void;
+  /** Box requests wait, unanswered and undone, until let go. */
+  holdBoxRequests(hold: boolean): void;
 }
 declare global {
   interface Window {
@@ -2224,6 +2279,9 @@ export async function createMockTransport(): Promise<Transport> {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
+    setMachine: (m, state) => hub.setMachine(m, state),
+    restartEmpty: () => hub.restartEmpty(),
+    listAgain: () => hub.listAgain(),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
@@ -2259,8 +2317,11 @@ export async function createMockTransport(): Promise<Transport> {
     replaceAsk: () => hub.replaceAsk(),
     raceAsk: () => hub.raceAsk(),
     typedAnswerFailure: (reason) => hub.typedAnswerFailure(reason),
+    loseNextAnswer: () => hub.loseNextAnswer(),
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
+    upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
+    holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
   };
   return hub.transport();
 }

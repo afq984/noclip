@@ -39,6 +39,15 @@ func owe(t *testing.T, f *apiFixture) (v int) {
 		SELECT ?,printf('send-%08d',i),x'','local','t1','text','{}','done','delivered',1,1,i FROM n`, owedRows, f.device.ID)
 	exec(`UPDATE meta SET v=? WHERE k='send_version'`, owedRows)
 
+	// A list bigger than the deltas that will be owed, or the hub sends it again instead.
+	f.s.State.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running"})
+	for n := range 10 { // each delta within what one carries
+		agents := []hub.Agent{}
+		for i := range 30 * (n + 1) {
+			agents = append(agents, boxAgent("b-1", i, true))
+		}
+		f.s.State.BoxAgents("b-1", agents)
+	}
 	v = int(f.s.State.Catchup("", 0)[0].(state.Snapshot).V)
 	for i := range owedDeltas {
 		change(t, f, []string{"working", "idle"}[i%2])
@@ -131,6 +140,7 @@ func TestCatchUpSendsEachOnce(t *testing.T) {
 			got := &catchingUp{v: from, messages: map[string]int{}, rows: map[string]int{}}
 			dial := func() *websocket.Conn {
 				c := connect(t, f, websocket.CompressionDisabled)
+				c.SetReadLimit(128 << 10) // a page of the list
 				got.resume(t, f, c, id)
 				return c
 			}

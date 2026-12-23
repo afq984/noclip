@@ -12,7 +12,8 @@ export type BoxStatus =
   | "restart"
   | "stopping"
   | "failed"
-  | "deleting";
+  | "deleting"
+  | "unknown";
 type Shown = { status: BoxStatus; why: string };
 const phases: Record<Box["phase"], Shown> = {
   creating: { status: "preparing", why: "Preparing the box." },
@@ -25,8 +26,8 @@ const phases: Record<Box["phase"], Shown> = {
 /** What the app says before it asks the hub to create or stop a box. */
 export const boxWarnings = {
   // The team's choice while deletion isn't built (council session 031).
-  create: "A box can be stopped but not yet deleted, and its home keeps the copied logins.",
-  stop: "This ends every process in the box. Unfinished turns show as unknown, and output noclip hasn't read may be lost.",
+  create: "Your logins for these are copied in. A box can't be deleted yet.",
+  stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */
 const notes = {
@@ -44,17 +45,24 @@ const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "i
   recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then Resume." },
   closed: { status: "failed", why: "The hub has closed this box. Its log says why; Stop still works." },
 };
+const known = new Set<string>([...Object.keys(notes), ...Object.keys(reasons), "unit_active", "incompatible"]);
+/** The box's reason, if this build knows it. A newer hub may send another: it then says nothing. */
+export const boxReason = (box: Box): BoxReason | undefined =>
+  box.reason && known.has(box.reason) ? box.reason : undefined;
 export function boxStatus(box: Box): Shown {
-  if (box.router === "restart" || box.reason === "incompatible")
+  const reason = boxReason(box);
+  // A phase this build doesn't know claims nothing.
+  const phase: Shown = phases[box.phase] ?? { status: "unknown", why: "" };
+  if (box.router === "restart" || reason === "incompatible")
     return { status: "restart", why: "This box speaks an incompatible version. Stop it, then start it." };
-  if (box.reason === "check_failed" || box.reason === "settings_changed")
-    return { status: box.router ? "recovering" : phases[box.phase].status, why: notes[box.reason] };
+  if (reason === "check_failed" || reason === "settings_changed")
+    return { status: box.router ? "recovering" : phase.status, why: notes[reason] };
   // A Start leaves it alone; Stop ends it.
-  if (box.reason === "unit_active")
+  if (reason === "unit_active")
     return { status: "failed", why: "An unexpected box process is running. Stop the box to end it." };
-  if (box.reason) return reasons[box.reason];
+  if (reason) return reasons[reason];
   if (box.router) return { status: "recovering", why: "Reconnecting to the box." };
-  return phases[box.phase];
+  return phase;
 }
 
 const suspended = "noclip can't follow this agent any further and sends it nothing. Work it already had may still run. Stop it. If it had become ready, you can then Resume it.";

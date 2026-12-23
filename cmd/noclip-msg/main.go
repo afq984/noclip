@@ -1,0 +1,248 @@
+// Command noclip-msg is how an agent that noclip runs starts other agents and
+// writes to them. It sends one request to the hub's socket and prints the
+// answer; it has no other powers. See docs/design/agent-messages.md.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+const usage = `usage, with the message on standard input:
+  noclip-msg start --name NAME [--folder DIR] [--model MODEL] <<'EOF'
+  noclip-msg send AGENT-ID|starter <<'EOF'
+  noclip-msg list
+`
+
+// Exit codes.
+const (
+	done = iota
+	refused
+	misused
+	unreached // nothing was saved
+	unsure    // it may be saved
+)
+
+// timing is how long the command tries: patience for the whole, reply for one
+// attempt's answer, pause between attempts.
+type timing struct{ patience, reply, pause time.Duration }
+
+var normal = timing{60 * time.Second, 15 * time.Second, 500 * time.Millisecond}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, normal))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, t timing) int {
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(stderr, "noclip-msg: "+format+"\n", a...)
+		return code
+	}
+	q, err := parse(args)
+	if err != nil {
+		return fail(misused, "%v\n%s", err, usage)
+	}
+	socket := getenv(msgwire.SocketEnv)
+	q.V, q.Token = msgwire.Version, getenv(msgwire.TokenEnv)
+	if socket == "" || q.Token == "" {
+		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent.",
+			msgwire.SocketEnv, msgwire.TokenEnv)
+	}
+	if q.Op != "list" {
+		if q.Text, err = text(stdin); err != nil {
+			return fail(misused, "%v. Nothing was sent.", err)
+		}
+		q.Key = rand.Text()
+	}
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(q); err != nil || line.Len() > msgwire.MaxRequest {
+		return fail(misused, "the request is too long. Nothing was sent.")
+	}
+
+	var maybe bool // an attempt may have been saved
+	var last error
+	for deadline := time.Now().Add(t.patience); ; {
+		until := time.Now().Add(t.reply)
+		if until.After(deadline) {
+			until = deadline
+		}
+		a, sent, err := exchange(socket, line.Bytes(), until)
+		switch {
+		case err != nil:
+			last, maybe = err, maybe || sent
+		case a.OK:
+			report(stdout, q, a)
+			return done
+		case a.Error == msgwire.Busy:
+			last = errors.New(a.Message)
+		case a.Error == msgwire.Unknown:
+			last, maybe = errors.New(a.Message), true
+		case maybe && a.Error == msgwire.BadToken:
+			// Who asks is checked before the key, so this doesn't say
+			// what became of the earlier attempt.
+			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q.Op))
+		default:
+			return fail(refused, "%s", a.Message)
+		}
+		if time.Now().Add(t.pause).After(deadline) {
+			break
+		}
+		time.Sleep(t.pause)
+	}
+	if maybe && q.Op != "list" {
+		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q.Op))
+	}
+	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
+		t.patience, last)
+}
+
+func mayBeSaved(op string) string {
+	if op == "start" {
+		return "The agent may have started: look with `noclip-msg list` before you start it again."
+	}
+	return "The message may have been saved: sending it again may deliver it twice."
+}
+
+// parse reads the arguments into a request.
+func parse(args []string) (msgwire.Request, error) {
+	var q msgwire.Request
+	if len(args) == 0 {
+		return q, errors.New("no command")
+	}
+	q.Op, args = args[0], args[1:]
+	switch q.Op {
+	case "start":
+		f := flag.NewFlagSet("start", flag.ContinueOnError)
+		f.SetOutput(io.Discard)
+		f.StringVar(&q.Name, "name", "", "")
+		f.StringVar(&q.Folder, "folder", "", "")
+		f.StringVar(&q.Model, "model", "", "")
+		if err := f.Parse(args); err != nil {
+			return q, err
+		}
+		if f.NArg() != 0 {
+			return q, fmt.Errorf("unexpected %q: the message goes on standard input", f.Arg(0))
+		}
+		if q.Name == "" || len(q.Name) > msgwire.MaxName || !utf8.ValidString(q.Name) ||
+			strings.ContainsFunc(q.Name, unicode.IsControl) {
+			return q, fmt.Errorf("start needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
+		}
+		if q.Folder != "" {
+			folder, err := filepath.Abs(q.Folder)
+			if err != nil {
+				return q, err
+			}
+			q.Folder = folder
+		}
+	case "send":
+		if len(args) != 1 || args[0] == "" || args[0][0] == '-' {
+			return q, errors.New("send takes one agent's ID or `starter`; the message goes on standard input")
+		}
+		q.To = args[0]
+	case "list":
+		if len(args) != 0 {
+			return q, errors.New("list takes no arguments")
+		}
+	default:
+		return q, fmt.Errorf("unknown command %q", q.Op)
+	}
+	return q, nil
+}
+
+// text reads the message, without the newline that ends a heredoc.
+func text(r io.Reader) (string, error) {
+	const over = msgwire.MaxText + 2 // the newline, and one byte that shows more
+	b, err := io.ReadAll(io.LimitReader(r, over))
+	if err != nil {
+		return "", fmt.Errorf("can't read standard input: %w", err)
+	}
+	full := len(b) == over
+	b = bytes.TrimSuffix(b, []byte("\n"))
+	switch {
+	case full || len(b) > msgwire.MaxText:
+		return "", fmt.Errorf("the message is over %d bytes: write it to a file and send the file's path", msgwire.MaxText)
+	case !utf8.Valid(b):
+		return "", errors.New("the message isn't UTF-8 text")
+	case len(bytes.TrimSpace(b)) == 0:
+		return "", errors.New("no message on standard input")
+	}
+	return string(b), nil
+}
+
+// exchange is one attempt. sent says the hub may have the whole request.
+func exchange(socket string, line []byte, until time.Time) (a msgwire.Answer, sent bool, err error) {
+	// Through the opened folder, so that no path is too long for a socket.
+	dir, err := os.Open(filepath.Dir(socket))
+	if err != nil {
+		return a, false, err
+	}
+	defer dir.Close()
+	d := net.Dialer{Deadline: until}
+	c, err := d.Dial("unix", fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(socket)))
+	if err != nil {
+		return a, false, err
+	}
+	defer c.Close()
+	if err := c.SetDeadline(until); err != nil {
+		return a, false, err
+	}
+	// The newline comes last, so a failed write leaves no request to act on.
+	if _, err := c.Write(line); err != nil {
+		return a, false, err
+	}
+	b, err := bufio.NewReader(io.LimitReader(c, msgwire.MaxAnswer)).ReadBytes('\n')
+	if err != nil {
+		return a, true, fmt.Errorf("no whole answer: %w", err)
+	}
+	if err := json.Unmarshal(b, &a); err != nil || !a.OK && a.Error == "" {
+		return a, true, errors.New("an answer that can't be read")
+	}
+	return a, true, nil
+}
+
+func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
+	name := a.Name
+	switch q.Op {
+	case "start":
+		if name == "" {
+			name = q.Name
+		}
+		fmt.Fprintf(w, "Started %s (%s). You'll get its last message when its turn ends.\n", name, a.Agent)
+	case "send":
+		if name == "" {
+			name = a.Agent
+		}
+		fmt.Fprintf(w, "Saved for %s. It goes in as soon as it can.\n", name)
+	default:
+		if len(a.Agents) == 0 && a.More == 0 {
+			fmt.Fprintln(w, "You haven't started any agent.")
+		}
+		for _, g := range a.Agents {
+			since := ""
+			if g.Since > 0 {
+				since = " for " + max(time.Since(time.UnixMilli(g.Since)), 0).Round(time.Second).String()
+			}
+			fmt.Fprintf(w, "%s  %s  %s%s\n", g.Agent, g.Name, g.State, since)
+		}
+		if a.More > 0 {
+			fmt.Fprintf(w, "%d older ones aren't shown.\n", a.More)
+		}
+	}
+}

@@ -11,10 +11,13 @@ go_library(
         "claude.go",
         "controls.go",
         "helper.go",
+        "host.go",
+        "hostfolder.go",
         "inputs.go",
         "issuer.go",
         "list.go",
         "live.go",
+        "messages.go",
         "observations.go",
         "opening.go",
         "output.go",
@@ -23,11 +26,12 @@ go_library(
         "reader.go",
         "reconcile.go",
         "reconnect.go",
-        "refuse.go",
         "records.go",
+        "refuse.go",
         "release.go",
         "rotation.go",
         "router.go",
+        "sends.go",
         "starts.go",
         "supervisor.go",
         "writer.go",
@@ -42,6 +46,7 @@ go_library(
         "//internal/hub",
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
+        "//internal/msgwire",
         "@org_golang_x_sys//unix",
     ],
 )
@@ -63,6 +68,8 @@ go_test(
         "eligible_test.go",
         "exited_test.go",
         "helper_test.go",
+        "host_test.go",
+        "hostfolder_test.go",
         "initialize_cut_test.go",
         "inputs_test.go",
         "issuer_test.go",
@@ -71,6 +78,7 @@ go_test(
         "live_kill_test.go",
         "live_loop_test.go",
         "live_test.go",
+        "messages_test.go",
         "observations_test.go",
         "opening_agents_test.go",
         "opening_box_test.go",
@@ -79,6 +87,7 @@ go_test(
         "power_test.go",
         "prompts_test.go",
         "reader_test.go",
+        "realclaude_test.go",
         "reconcile_test.go",
         "reconnect_test.go",
         "records_test.go",
@@ -89,6 +98,7 @@ go_test(
         "resume_test.go",
         "rotation_test.go",
         "router_test.go",
+        "sends_test.go",
         "starts_test.go",
         "startup_test.go",
         "stopped_input_test.go",
@@ -101,9 +111,14 @@ go_test(
     data = [
         "//cmd/noclip-box",  # keep
         "//internal/transcript:testdata",
+        "@claude_code_linux_amd64//:claude",  # keep
     ],
     embed = [":boxes"],
-    env = {"NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)"},  # keep
+    # TestRealClaudeInBox runs the pinned CLI in bubblewrap, against a local stub.
+    env = {
+        "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
+        "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
+    },  # keep
     shard_count = 4,
     deps = [
         "//internal/box/client",
@@ -113,6 +128,7 @@ go_test(
         "//internal/hub",
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
+        "//internal/msgwire",
         "//internal/testherdr",
         "@org_golang_x_sys//unix",
     ],

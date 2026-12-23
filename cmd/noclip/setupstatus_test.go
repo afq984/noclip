@@ -28,7 +28,7 @@ func TestReadSetupStatus(t *testing.T) {
 		t.Setenv("CODE", code)
 		t.Setenv("WANT_UID", strconv.Itoa(os.Getuid()))
 	}
-	install := func(t *testing.T, home, config string, bin, hub, box []byte) {
+	install := func(t *testing.T, home, config string, bin, hub, box, host []byte) {
 		t.Helper()
 		if err := os.MkdirAll(home+"/.local/bin", 0755); err != nil {
 			t.Fatal(err)
@@ -45,12 +45,15 @@ func TestReadSetupStatus(t *testing.T) {
 		if err := os.WriteFile(config+"/systemd/user/noclip-box@.service", box, 0600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(config+"/systemd/user/noclip-host.service", host, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Run("nothing installed", func(t *testing.T) {
 		home, config := t.TempDir(), t.TempDir()
 		fakeLoginctl(t, "Linger=no", "0")
 		got := readSetupStatus(context.Background(), home, config, []byte("running hub"))
-		want := setupStatus{Linger: "no", Binary: "missing", HubUnit: "missing", BoxUnit: "missing", Resolver: "ok"}
+		want := setupStatus{Linger: "no", Binary: "missing", HubUnit: "missing", BoxUnit: "missing", HostUnit: "missing", Resolver: "ok"}
 		if got != want {
 			t.Errorf("got %+v, want %+v", got, want)
 		}
@@ -59,9 +62,9 @@ func TestReadSetupStatus(t *testing.T) {
 		home, config := t.TempDir(), t.TempDir()
 		fakeLoginctl(t, "Linger=yes", "0")
 		exe := []byte("running hub")
-		install(t, home, config, exe, hubUnit, []byte(launch.UnitTemplate))
+		install(t, home, config, exe, hubUnit, []byte(launch.UnitTemplate), []byte(launch.HostUnit))
 		got := readSetupStatus(context.Background(), home, config, exe)
-		want := setupStatus{Linger: "yes", Binary: "same as the running hub", HubUnit: "installed", BoxUnit: "installed", Resolver: "ok"}
+		want := setupStatus{Linger: "yes", Binary: "same as the running hub", HubUnit: "installed", BoxUnit: "installed", HostUnit: "installed", Resolver: "ok"}
 		if got != want {
 			t.Errorf("got %+v, want %+v", got, want)
 		}
@@ -69,9 +72,9 @@ func TestReadSetupStatus(t *testing.T) {
 	t.Run("everything installed but differs", func(t *testing.T) {
 		home, config := t.TempDir(), t.TempDir()
 		fakeLoginctl(t, "Linger=yes", "0")
-		install(t, home, config, []byte("old binary"), []byte("old hub unit"), []byte("old box unit"))
+		install(t, home, config, []byte("old binary"), []byte("old hub unit"), []byte("old box unit"), []byte("old host unit"))
 		got := readSetupStatus(context.Background(), home, config, []byte("running hub"))
-		want := setupStatus{Linger: "yes", Binary: "differs from the running hub", HubUnit: "differs", BoxUnit: "differs", Resolver: "ok"}
+		want := setupStatus{Linger: "yes", Binary: "differs from the running hub", HubUnit: "differs", BoxUnit: "differs", HostUnit: "differs", Resolver: "ok"}
 		if got != want {
 			t.Errorf("got %+v, want %+v", got, want)
 		}
@@ -94,7 +97,7 @@ func TestReadSetupStatus(t *testing.T) {
 		home, config := t.TempDir(), t.TempDir()
 		fakeLoginctl(t, "Linger=yes", "0")
 		exe := []byte("running hub")
-		install(t, home, config, exe, hubUnit, []byte(launch.UnitTemplate))
+		install(t, home, config, exe, hubUnit, []byte(launch.UnitTemplate), []byte(launch.HostUnit))
 		if got := readSetupStatus(context.Background(), home, config, nil).Binary; got != "unknown" {
 			t.Errorf("Binary got %q, want %q", got, "unknown")
 		}

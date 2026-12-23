@@ -937,6 +937,11 @@ func runChannelHandoffMode(t *testing.T, name string, headless bool) {
 	if name == "ComposerPreserved" && !strings.Contains(realScreen(f.builder), "untouched composer draft") {
 		t.Fatal("composer draft was lost")
 	}
+	if name != "AutoReply" {
+		// The planner has its answer before the builder has sent its reply
+		// command's result. Ending first can cut that request off.
+		realWait(t, "builder's last request", func() bool { return b.results()[fmt.Sprintf("toolu_reply_%d", total)] != nil })
+	}
 	assertHandoff(t, f, p, b, total, name == "AutoReply")
 }
 

@@ -35,3 +35,37 @@ test("the synchronous draft journal survives navigation before the IndexedDB deb
   memory.set("hub-lit-draft-recovery", "bad JSON");
   assert.equal(first.draftJournal(), undefined);
 });
+
+test("a page opened before a pairing ended writes nothing back", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value),
+      removeItem: (key: string) => memory.delete(key),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const here = new LocalData(),
+    other = new LocalData();
+  here.journalDrafts({ a: "draft" });
+  here.end();
+  assert.equal(memory.get("hub-lit-draft-recovery"), undefined);
+  other.journalDrafts({ a: "written back" });
+  here.journalDrafts({ a: "while deleting" });
+  assert.equal(memory.get("hub-lit-draft-recovery"), undefined);
+  assert.equal(new LocalData().unfinished, true);
+  assert.equal(other.stale, false);
+  here.ended();
+  assert.equal(other.stale, true);
+  assert.equal(here.stale, false);
+  other.journalDrafts({ a: "written back" });
+  assert.equal(memory.get("hub-lit-draft-recovery"), undefined);
+  here.journalDrafts({ a: "the next pairing's" });
+  assert.deepEqual(new LocalData().draftJournal(), { a: "the next pairing's" });
+});

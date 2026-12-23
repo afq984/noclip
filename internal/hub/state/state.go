@@ -2,6 +2,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,6 +19,10 @@ import (
 	"time"
 )
 
+// maxDelta is the most bytes of one agents.delta, half of what closes the socket,
+// and maxOwed of the deltas queued at once (api.md §2.9).
+const maxDelta, maxOwed = 64 << 10, 1 << 20
+
 type Delta struct {
 	T                string                `json:"t"`
 	Epoch            string                `json:"epoch"`
@@ -27,6 +32,7 @@ type Delta struct {
 	Machines         []hub.Machine         `json:"machines,omitempty"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 	BoxUpsert        []hub.Box             `json:"boxUpsert,omitempty"` // published alone
+	size             int                   // encoded
 }
 
 func (d Delta) MarshalJSON() ([]byte, error) {
@@ -53,6 +59,7 @@ type Snapshot struct {
 	Machines         []hub.Machine         `json:"machines"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 	Boxes            []hub.Box             `json:"boxes,omitempty"`
+	More             bool                  `json:"more,omitempty"` // further pages follow
 }
 type managerAbsence struct {
 	since time.Time
@@ -96,6 +103,7 @@ func (r *Registry) publish(d Delta) {
 	d.T = "agents.delta"
 	d.Epoch = r.Epoch
 	d.V = r.v
+	d.size = encodedSize(d)
 	r.journal = append(r.journal, d)
 	if len(r.journal) > 1024 {
 		r.journal = r.journal[1:]
@@ -185,49 +193,91 @@ func (r *Registry) RecheckMachine(machine string) {
 		r.CheckScreen(ref, id)
 	}
 }
+
+// Catchup is what an app at (epoch, v) lacks: the deltas since, or the list,
+// which goes in pages, where the journal doesn't reach back that far, a delta is
+// too big to send or they are too much to queue at once.
 func (r *Registry) Catchup(epoch string, v int64) []any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.catchup(epoch, v)
+}
+
+// Resume is Catchup for an app that comes back and says where it got to: it gets
+// the list, too, where that is smaller than the deltas it is owed.
+func (r *Registry) Resume(epoch string, v int64) []any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out, owed := r.catchup(epoch, v), 0
+	for _, m := range out {
+		if d, ok := m.(Delta); ok {
+			owed += d.size
+		}
+	}
+	if owed > maxDelta { // below that the list isn't worth measuring
+		if s := r.snapshot(); owed > encodedSize(s) {
+			return []any{s}
+		}
+	}
+	return out
+}
+func (r *Registry) catchup(epoch string, v int64) []any {
 	out := []any{}
 	r.expireAnswered()
 	r.flushMetadata()
 	if epoch == r.Epoch && v >= 0 && v <= r.v && (v == r.v || (len(r.journal) > 0 && v >= r.journal[0].V-1)) {
+		owed, fits := 0, true
 		for _, d := range r.journal {
 			if d.V > v {
 				out = append(out, d)
+				owed, fits = owed+d.size, fits && d.size <= maxDelta
 			}
 		}
-		return out
+		if fits && owed <= maxOwed {
+			return out
+		}
 	}
+	return []any{r.snapshot()}
+}
+func encodedSize(v any) int { b, _ := json.Marshal(v); return len(b) }
+func (r *Registry) snapshot() Snapshot {
 	ms := make([]hub.Machine, 0, len(r.machines))
 	for _, m := range r.machines {
 		ms = append(ms, m)
 	}
 	sort.Slice(ms, func(i, j int) bool { return ms[i].M < ms[j].M })
 	defaults, _ := approvalDefaults(context.Background(), r.Store.DB)
-	return []any{Snapshot{
+	return Snapshot{
 		T: "agents.snapshot", Epoch: r.Epoch, V: r.v, Agents: r.all(), Machines: ms,
 		ApprovalDefaults: defaults, Boxes: slices.Clone(r.boxes),
-	}}
+	}
 }
 
 // ListedBox is a box as the app was last told of it.
 func (r *Registry) ListedBox(id string) (hub.Box, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, found := slices.BinarySearchFunc(r.boxes, id, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !found {
+	i := r.boxAt(id)
+	if i < 0 {
 		return hub.Box{}, false
 	}
 	return r.boxes[i], true
 }
 
-// Box records a box as the app should now see it, and publishes a change.
+func (r *Registry) boxAt(id string) int {
+	return slices.IndexFunc(r.boxes, func(b hub.Box) bool { return b.Box == id })
+}
+
+// Box records a box as the app should now see it, and publishes a change. Boxes
+// are listed oldest first, and by ID where two are as old (api.md §2.9).
 func (r *Registry) Box(b hub.Box) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, found := slices.BinarySearchFunc(r.boxes, b.Box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !found {
+	i := r.boxAt(b.Box)
+	if i < 0 {
+		i, _ = slices.BinarySearchFunc(r.boxes, b, func(x, y hub.Box) int {
+			return cmp.Or(cmp.Compare(x.Created, y.Created), strings.Compare(x.Box, y.Box))
+		})
 		r.boxes = slices.Insert(r.boxes, i, b)
 	} else if reflect.DeepEqual(r.boxes[i], b) {
 		return
@@ -257,8 +307,8 @@ func unseen(a hub.Agent, b hub.Box) bool {
 func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i, known := slices.BinarySearchFunc(r.boxes, box, func(a hub.Box, id string) int { return strings.Compare(a.Box, id) })
-	if !known {
+	i := r.boxAt(box)
+	if i < 0 {
 		return
 	}
 	m, d, listed := "box:"+box, Delta{}, map[string]bool{}

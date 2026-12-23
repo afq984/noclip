@@ -4,13 +4,38 @@ import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
+import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { statusWords, time } from "./presentation.ts";
+import { asOf, bySince, stateWord, time } from "./presentation.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { boxNote, boxOf } from "./boxes.ts";
+import {
+  boxNote,
+  boxOf,
+  boxOffer,
+  boxWaits,
+  boxWhy,
+  listOrder,
+} from "./boxes.ts";
+/** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
+ * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
+export function turnWaitsForBox(model: HubStore, a: Agent) {
+  const box = boxOf(model, a);
+  return (
+    a.outcome === "unknown" &&
+    !!box &&
+    ["stopping", "stopped", "starting"].includes(boxStatus(box).status)
+  );
+}
+/** Whether an agent waits in Needs you. */
+export function needsYou(model: HubStore, a: Agent) {
+  if (!agentHasNeed(a)) return false;
+  return (
+    a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
+  );
+}
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -21,6 +46,26 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private listBusyUntil = 0;
   private displayedNeeds: Agent[] = [];
   private listTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The one place that mentions boxes to someone who has none. */
+  private newBox() {
+    const m = this.model;
+    // Not before the list is there to end with it.
+    if (!m.boxSupport || !(m.ready || m.agents.length || m.boxes.length))
+      return nothing;
+    const { waiting, failure } = m.boxCreate;
+    return html`<div class="machine-group new-box">
+      <button
+        class="group-h"
+        @click=${() => this.dispatchEvent(new CustomEvent("box-new", { bubbles: true }))}
+      >
+        <span>+ New box</span
+        ><span class="note"
+          >${waiting && !m.boxSupport.off ? "Creating…" : ""}</span
+        >
+      </button>
+      ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+    </div>`;
+  }
   protected createRenderRoot() {
     return this;
   }
@@ -77,7 +122,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? "Needs approval"
           : unknown
             ? "Outcome unknown"
-            : statusWords[a.status];
+            : stateWord(a.status);
+    // Nothing is counted from a time the hub didn't give.
+    const age = stale
+      ? asOf(a)
+      : a.since === undefined
+        ? ""
+        : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -98,9 +149,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ></span
       >
       <span
-        class=${`row-state ${a.status === "blocked" || a.chatQuestion || unknown ? "row-state--attention" : ""}`}
-        ><span class="row-word">${word} · </span
-        >${stale ? `as of ${time(a.asOf)}` : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`}</span
+        class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
+        ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
       ${
         compact
@@ -126,9 +176,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
 
   protected render() {
     const m = this.model;
-    const next = m.agents
-      .filter(agentHasNeed)
-      .sort((a, b) => a.since - b.since);
+    const rows = listOrder(m);
+    const next = m.agents.filter((a) => needsYou(m, a)).sort(bySince);
     if (Date.now() > this.listBusyUntil || !this.displayedNeeds.length)
       this.displayedNeeds = next;
     else
@@ -178,41 +227,111 @@ export class HubAgents extends SignalWatcher(LitElement) {
         </section>
         <div class="machine-groups">
           ${m.boxes.map((box) => {
-            const inBox = m.agents.filter((a) => a.box?.box === box.box);
-            const note = boxNote(box);
+            const logins = m.boxCreate.noLogin(box.box).map((file) => {
+              // The harness whose login it is, by the file's folder.
+              const harness = m.boxSupport?.harnesses.find((h) =>
+                file.startsWith(`.${h.kind}/`),
+              );
+              return harness?.name ?? file;
+            });
+            const inBox = rows.filter((a) => a.box?.box === box.box);
+            const off = !!m.boxSupport?.off;
+            const pending = m.online ? m.boxAsks.pending(box) : undefined;
+            const halted = m.boxAsks.stopped(box);
+            const stopping = pending === "stop";
+            const note = stopping ? "Stopping…" : boxNote(box, off);
+            const offer = halted || stopping ? undefined : boxOffer(box, off);
+            const why = halted
+              ? "Its processes have stopped."
+              : stopping
+                ? ""
+                : boxWhy(box, off);
+            const failure = m.boxAsks.failure(box);
+            const openSheet = () =>
+              this.dispatchEvent(
+                new CustomEvent("box-sheet", {
+                  detail: box.box,
+                  bubbles: true,
+                }),
+              );
             return html`<section
               data-testid="box-group"
               data-box=${box.box}
               class="machine-group box-group"
             >
-              <h2>
-                <button
-                  class="group-h"
-                  aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
-                  @click=${() => m.toggleMachine(`box:${box.box}`)}
-                >
-                  ${icon("box")}<span
-                    ><span class="sr-only">Box </span>${box.label}</span
-                  ><span class="chev" aria-hidden="true">›</span
-                  ><span class="note note--box">${note}</span>
-                </button>
-              </h2>
+              <div class="box-head">
+                <h2>
+                  <button
+                    class="group-h"
+                    aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
+                    @click=${() => m.toggleMachine(`box:${box.box}`)}
+                  >
+                    ${icon("box")}<span class="box-name"
+                      ><span class="sr-only">Box </span>${box.label}</span
+                    ><span class="chev" aria-hidden="true">›</span
+                    ><span
+                      class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
+                      >${note}</span
+                    >
+                  </button>
+                </h2>
+                ${
+                  // The room is kept where a box offers nothing, so the words stay in one column.
+                  offer
+                    ? html`<button
+                        class="icon-btn box-more"
+                        aria-label=${`Box ${box.label} actions`}
+                        @click=${openSheet}
+                      >
+                        ${icon("more")}
+                      </button>`
+                    : off
+                      ? nothing
+                      : html`<span class="box-more"></span>`
+                }
+              </div>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
+                ${why ? html`<p class="box-notice">${why}</p>` : nothing}
+                ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+                ${logins.length ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
+                ${
+                  pending === "start"
+                    ? html`<p class="box-act box-wait" role="status">
+                        <span class="spinner"></span
+                        >${offer?.button === "Check again" ? "Checking…" : "Starting…"}
+                      </p>`
+                    : offer?.button
+                      ? html`<button
+                          class="btn btn-quiet box-act"
+                          data-once
+                          ?disabled=${!m.online}
+                          @click=${() => (offer.button === "Stop…" ? openSheet() : void m.boxAsks.send(m, box, "start"))}
+                        >
+                          ${offer.button}
+                        </button>`
+                      : nothing
+                }
                 ${[
                   ...inBox.filter((a) => !isQuiet(a)),
                   ...inBox.filter(isQuiet),
                 ].map((a) => this.row(a))}
                 ${
-                  // The heading's note says the box's state; nothing repeats it here.
-                  !inBox.length
-                    ? html`<p class="box-notice">
-                        ${box.phase === "starting" ? "No agents yet." : "No agents in this box."}
-                      </p>`
+                  // Said only when the app can know: of a running box the hub is in touch with.
+                  // A button under the heading stands alone.
+                  box.phase === "running" &&
+                  !why &&
+                  !inBox.length &&
+                  !box.router &&
+                  !off &&
+                  !stopping &&
+                  !offer?.button
+                    ? html`<p class="box-notice">No agents.</p>`
                     : nothing
                 }
               </div>
             </section>`;
           })}
+          ${m.boxes.length ? this.newBox() : nothing}
           ${m.machines.map(
             (machine) =>
               html`<section
@@ -261,6 +380,15 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     ${managed.map((a) => this.row(a))}
                   </div>
                 </section>`
+              : nothing
+          }
+          ${m.boxes.length ? nothing : this.newBox()}
+          ${
+            // A hub that never had boxes is not told of them here (api.md §2.9, `off`).
+            m.boxSupport?.off && m.boxes.length
+              ? html`<p class="boxes-off" data-testid="boxes-off">
+                  Boxes are off: ${m.boxSupport.off}
+                </p>`
               : nothing
           }
         </div>

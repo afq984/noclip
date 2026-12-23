@@ -442,9 +442,80 @@ kbd {
   width: 16px;
   height: 16px;
 }
+.box-group .box-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .box-group .note--box {
+  flex: none;
+}
+.box-group .note--waits {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
+}
+.box-head {
+  display: flex;
+  align-items: center;
+}
+.box-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+.box-more {
+  flex: none;
+  width: var(--target);
+  margin-top: var(--space-3);
+}
+/* Its text starts where the rows' names do. */
+.box-act {
+  margin: 0 var(--space-2) var(--space-2)
+    calc(
+      var(--space-2) + var(--space-0) + 12px + var(--space-2) - var(--space-3)
+    );
+}
+.box-act:disabled,
+.box-sheet-act:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+.box-act:disabled:hover {
+  background: transparent;
+}
+.box-wait {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
+}
+.box-sheet-title + .box-sheet-act {
+  margin-top: var(--space-4);
+}
+.new-box-form {
+  display: grid;
+  gap: var(--space-3);
+}
+.new-box-form > p {
+  margin-block: 0;
+}
+.new-box-form input:not([type="checkbox"]) {
+  width: 100%;
+}
+.box-harnesses {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.new-box-form .box-sheet-act {
+  justify-self: start;
+}
+.new-box-form .box-sheet-act .spinner {
+  margin-right: var(--space-2);
+}
+.box-sheet-title {
+  overflow-wrap: anywhere;
 }
 .box-notice {
   margin: 0 var(--space-2) var(--space-2)
@@ -452,6 +523,19 @@ kbd {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.sheet-none {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.boxes-off {
+  margin: var(--space-3) calc(var(--space-2) + var(--space-0)) var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 .preview-banner {
   flex: none;
@@ -479,6 +563,10 @@ kbd {
 }
 .outcome-card p {
   flex: 1;
+}
+.outcome-card--quiet {
+  border-color: var(--border);
+  background: var(--bg-content);
 }
 .row.stale {
   opacity: 1;
@@ -549,6 +637,26 @@ kbd {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A box's label and what follows it give way; its state, in between, keeps its width. */
+.conv-title .meta > .where--box {
+  display: contents;
+}
+.conv-title .meta .where--box > * {
+  flex: none;
+}
+.conv-title .meta .where--box > .where-label,
+.conv-title .meta .where--box > .where-rest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conv-title .meta .where--box > .where-label {
+  flex-shrink: 1000; /* before "managed by" */
+}
+.conv-title .meta .where--box > .where-rest {
+  flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
 }
 .conv-title .meta .word--attention {
   color: var(--attention-text);
@@ -1391,6 +1499,29 @@ hub-ask > .ask[data-collapsed="false"] {
     white-space: nowrap;
   }
 }
+/* More of the card is below: a chevron on the line over the buttons. It takes no room and no tap. */
+.ask-actions .ask-more {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% -50%;
+  place-items: center;
+  width: 24px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-app);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.ask[data-more="true"] .ask-actions .ask-more {
+  display: grid;
+}
+.ask-more svg {
+  width: 12px;
+  height: 12px;
+}
 .ask-actions[hidden] {
   display: none;
 }
@@ -1400,6 +1531,10 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask-actions .btn-quiet {
   padding: 0 var(--space-1);
+}
+/* Only "Answer at the terminal" gives way. */
+.ask-actions .btn-quiet:not(.ask-release) {
+  flex: none;
 }
 .ask-actions .btn-primary {
   flex: none;
@@ -1417,10 +1552,10 @@ hub-ask > .ask[data-collapsed="false"] {
   overflow: hidden;
   visibility: hidden;
 }
-/* A narrow phone: Send gives a little, so "Answer at the terminal" keeps its words inside. */
+/* A narrow phone: Send gives a little, and "Answer at the terminal" wraps to make room. */
 @media (max-width: 380px) {
   .ask-actions .btn-primary {
-    min-width: 0;
+    min-width: 88px;
     padding: 0 var(--space-2);
   }
   .ask .ask-actions .count {
@@ -1432,6 +1567,26 @@ hub-ask > .ask[data-collapsed="false"] {
   /* An empty spacer still costs a gap. */
   .ask .ask-actions .spacer {
     margin-left: calc(-1 * var(--space-1));
+  }
+}
+/* On a phone a count of answers, "Answer at the terminal" and Send don't fit one line: the count,
+   or the hint in its place, gets a line of its own above the buttons. */
+@media (max-width: 430px) {
+  .ask[data-collapsed="false"] .ask-actions:has(.ask-release):has(.count) {
+    padding-top: var(--space-5);
+  }
+  /* The hint is drawn for a mouse only, and needs that line also where there is no count. */
+  @media (pointer: fine) {
+    .ask[data-collapsed="false"]
+      .ask-actions:has(.ask-release):has(.ask-hint:not(:empty)) {
+      padding-top: var(--space-5);
+    }
+  }
+  .ask .ask-actions:has(.ask-release) :is(.count, .ask-hint:not(:empty)) {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    margin: 0;
   }
 }
 /* With a mouse the card's buttons are T3 Code's 36 px controls. */
@@ -1594,13 +1749,17 @@ hub-ask > .ask[data-collapsed="false"] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The recovery note is the one hint that must be read whole: it wraps, to two lines at the width
-   a 44 px Send leaves on a phone. */
-.composer-hint--danger {
-  color: var(--danger);
+/* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
+   on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+.composer-hint--danger,
+.composer-hint--whole {
   white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
   text-overflow: clip;
+}
+.composer-hint--danger {
+  color: var(--danger);
 }
 .composer-hint::first-letter {
   text-transform: uppercase;
@@ -1839,6 +1998,21 @@ p {
   padding: var(--space-4);
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+/* The composer's inset, which leaves a short machine name whole on a narrow phone. */
+.away-note {
+  padding-inline: var(--space-3);
+}
+.away-line {
+  display: flex;
+  white-space: nowrap;
+}
+.away-line > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.away-line > :last-child {
+  flex: none;
 }
 .pairing {
   max-width: var(--measure);

@@ -135,7 +135,7 @@ func cutWorker(t *testing.T, op, cut string) {
 			defer done()
 			s, err := f.planStart(call, b, i)
 			check(t, err)
-			cmd, err := claudeCommand(b.Home, &s)
+			cmd, err := claudeCommand(b.Home, &s, messaging{}, "")
 			check(t, err)
 			_, err = r.client.Start(call, s.ID, cmd, func(p client.Pending) error {
 				check(t, f.saveStart(call, s, p))
@@ -144,7 +144,7 @@ func cutWorker(t *testing.T, op, cut string) {
 			})
 			t.Fatalf("survived save %v", err)
 		}
-		_, err = r.issueStart(ctx, i, func(s *start) (client.Command, error) { return claudeCommand(b.Home, s) })
+		_, err = r.issueStart(ctx, i, func(s *start) (client.Command, error) { return claudeCommand(b.Home, s, messaging{}, "") })
 	} else {
 		d, e := f.loadDriver(ctx, b.ID, secondLine)
 		check(t, e)

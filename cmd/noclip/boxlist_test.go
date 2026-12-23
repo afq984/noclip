@@ -66,7 +66,7 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	recordCutOff(t, db)
 	recordAgent(t, db, "running")
 	registry := state.New(db)
-	showBoxes(t.Context(), db, registry, nil)
+	showBoxes(t.Context(), db, registry, nil, false)
 	if got := listedAgents(registry.All()); got != "box:b-1 a-1 starting true" { // the hub is still recovering it
 		t.Fatal(got)
 	}
@@ -131,16 +131,16 @@ func TestShowBoxes(t *testing.T) {
 		{fmt.Errorf("%w: %w", errBoxRecords, errors.New("sql: no rows in result set")), errBoxRecords.Error()},
 	} {
 		registry := state.New(db)
-		if got := showBoxes(t.Context(), db, registry, tc.off); got.Off != tc.says || listed(registry) != string(want) {
+		if got := showBoxes(t.Context(), db, registry, tc.off, false); got.Off != tc.says || listed(registry) != string(want) {
 			t.Fatal(got.Off, listed(registry))
 		}
 	}
 	// Records that can't be read are not the same as no boxes, and startup's reason comes first.
 	createCheck(t, db.Close())
-	if got := showBoxes(t.Context(), db, state.New(db), nil); got.Off != "the hub can't read its box records; its log says why" {
+	if got := showBoxes(t.Context(), db, state.New(db), nil, false); got.Off != "the hub can't read its box records; its log says why" {
 		t.Fatal(got.Off)
 	}
-	if got := showBoxes(t.Context(), db, state.New(db), errors.New("startup")); got.Off != "startup" {
+	if got := showBoxes(t.Context(), db, state.New(db), errors.New("startup"), false); got.Off != "startup" {
 		t.Fatal(got.Off)
 	}
 }

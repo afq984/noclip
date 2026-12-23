@@ -93,6 +93,13 @@ func openWorker(t *testing.T, run string) {
 	}
 	check(t, x.err)
 	fmt.Println("answered")
+	answered := time.Now()
+	written := func() (n int) {
+		check(t, db.DB.QueryRow(`SELECT count(*) FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+			WHERE r.kind='message' AND i.outcome='written'`).Scan(&n))
+		return n
+	}
+	before := written()
 	r, pass := x.pass.owner, x.pass
 	d, err := records{db}.loadDriver(ctx, x.id, secondLine)
 	check(t, err)
@@ -111,12 +118,21 @@ func openWorker(t *testing.T, run string) {
 		check(t, err)
 		pass, err = r.readBox(ctx, w.agents, pass, nil, func(child, claude.Live) {})
 		check(t, err)
+		if before >= 0 && written() > before {
+			fmt.Println("written")
+			before = -1
+		}
+		if before >= 0 && time.Since(answered) > 30*time.Second {
+			t.Fatal("no prompt was written")
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
 // Kill the hub at random moments while agents write and end: two of three times
 // soon after an opening began, else after it. No output and no prompt is lost or doubled.
+// Every sixth life is killed only after it wrote a prompt, as a loaded machine
+// may not get that far in any other.
 func TestOpenKilledHub(t *testing.T) {
 	if run := os.Getenv(openCut); run != "" {
 		openWorker(t, run)
@@ -142,6 +158,9 @@ func TestOpenKilledHub(t *testing.T) {
 		wait := "opening\n"
 		if run%3 == 0 {
 			wait += "answered\n"
+		}
+		if run%6 == 0 {
+			wait += "written\n"
 		}
 		_, err = io.ReadFull(started, make([]byte, len(wait)))
 		check(t, err)
@@ -231,7 +250,7 @@ func TestOpenKilledHub(t *testing.T) {
 		check(t, json.Unmarshal(line, &m))
 		got = append(got, m.UUID)
 	}
-	if len(sent) == 0 || !slices.Equal(sent, got) {
+	if len(sent) < 5 || !slices.Equal(sent, got) { // five lives waited for one
 		t.Errorf("wrote %d prompts, and the agent got %d", len(sent), len(got))
 	}
 	t.Logf("%d prompts written", len(sent))

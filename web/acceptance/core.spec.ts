@@ -96,6 +96,95 @@ test("opening a conversation loads its real parser events", async ({
   ).toBeVisible();
 });
 
+const away = (page: Page, state: "up" | "connecting" | "down") =>
+  page.evaluate(
+    (state) => window.__mockHub!.setMachine("devbox", state),
+    state,
+  );
+const devboxRow =
+  '[data-testid="machine-group"] [data-agent="devbox/question"]';
+
+test("a conversation that isn't stored says that its machine is away", async ({
+  page,
+}) => {
+  await boot(page);
+  await away(page, "connecting");
+  await page.locator(devboxRow).click();
+  const transcript = page.getByTestId("transcript");
+  const line = transcript.getByText("devbox is unreachable");
+  // The first attempt to connect is not yet a machine that is away.
+  await expect(transcript.getByText("Loading conversation…")).toBeVisible();
+  await away(page, "down");
+  await expect(line).toBeVisible();
+  // The page says it, so no banner does as well.
+  await expect(page.getByText(/cannot reach this machine/)).toHaveCount(0);
+  // A retry is.
+  await away(page, "connecting");
+  await expect(line).toBeVisible();
+  await away(page, "down");
+  await expect(line).toBeVisible();
+  await away(page, "up");
+  await expect(transcript.getByTestId("event").first()).toBeVisible();
+  await expect(line).toHaveCount(0);
+});
+
+test("a conversation read earlier shows from the phone while its machine is away", async ({
+  page,
+}) => {
+  const transcript = page.getByTestId("transcript");
+  const event = transcript.getByTestId("event").first();
+  await boot(page, "/a/devbox/question");
+  await expect(event).toBeVisible();
+  // The app starts again, on the list.
+  await boot(page);
+  await away(page, "down");
+  await page.locator(devboxRow).click();
+  await expect(event).toBeVisible();
+  const note = page.getByText("devbox is unreachable · showing a saved copy");
+  await expect(note).toBeInViewport();
+  // Not in the transcript, which scrolls: a long copy would leave it far above the screen.
+  await expect(transcript.getByText(/saved copy/)).toHaveCount(0);
+  // One line on a narrow phone, however long the machine's name: the name is what gets cut.
+  await page.setViewportSize({ width: 360, height: 740 });
+  const line = page.locator(".away-line");
+  const height = (await line.boundingBox())!.height;
+  await line
+    .locator("span")
+    .first()
+    .evaluate((name) => {
+      name.textContent =
+        "a-build-machine-with-a-very-long-name.example.internal";
+    });
+  const fit = await line.evaluate((line) => {
+    const [name, rest] = [...line.children] as HTMLElement[];
+    return {
+      cut: name!.scrollWidth > name!.clientWidth,
+      end: rest!.getBoundingClientRect().right,
+      words: rest!.scrollWidth <= rest!.clientWidth,
+      height: line.getBoundingClientRect().height,
+    };
+  });
+  expect(fit).toMatchObject({ cut: true, words: true, height });
+  expect(fit.end).toBeLessThanOrEqual(360);
+  await away(page, "up");
+  await expect(note).toHaveCount(0);
+});
+
+test("a conversation on a machine the hub doesn't list says so", async ({
+  page,
+}) => {
+  await boot(page, "/c/a-machine-since-removed/claude/fixture");
+  const line = page.locator(".away-line");
+  await expect(line).toHaveText(
+    "a-machine-since-removed isn't connected to this hub",
+  );
+  await expect(page.getByText(/cannot reach this machine/)).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(
+    await line.evaluate((line) => line.getBoundingClientRect().right),
+  ).toBeLessThanOrEqual(360);
+});
+
 for (const kind of ["agy", "claude", "codex"] as const) {
   test(`a fresh ${kind} agent shows an empty transcript while running`, async ({
     page,

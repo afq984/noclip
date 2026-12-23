@@ -10,10 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/store"
 )
 
 type child struct {
@@ -442,13 +445,22 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 		k.Box, k.Instance, k.Process)
 }
 
-func (r records) discardHeld(ctx context.Context, w input) error {
+// An app's message keeps why it was dropped, saved with the discard.
+func (r records) discardHeld(ctx context.Context, w input, reason string) error {
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
-		return changeOne(ctx, c, `UPDATE box_requests SET state='discarded',body=NULL WHERE box=?1 AND job=?2
+		if err := changeOne(ctx, c, `UPDATE box_requests SET state='discarded',body=NULL WHERE box=?1 AND job=?2
 			AND source=?3 AND request_key=?4 AND hub_id=?8 AND state='held' AND NOT EXISTS
 			(SELECT 1 FROM box_inputs WHERE box=?1 AND source=?3 AND request_key=?4) AND EXISTS (SELECT 1 FROM box_starts
 			WHERE box=?1 AND job=?2 AND instance=?5 AND start_id=?6 AND process=?7)`,
-			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process, w.HubID)
+			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process, w.HubID); err != nil || !strings.HasPrefix(w.Key, "send/") {
+			return err
+		}
+		version, err := store.Version(ctx, c)
+		if err != nil {
+			return err
+		}
+		return changeOne(ctx, c, `UPDATE box_sends SET reason=?,at=?,version=? WHERE box=? AND hub_id=?`,
+			reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
 	})
 }
 

@@ -46,9 +46,13 @@ var ClaudeModes, ClaudeModels = []string{claude.ModeNoAsk}, []string{"default"}
 // whether it is saved, and only then may it be. ctx must outlive the app's
 // connection, as a start cut off part way closes the box until it is reached
 // again.
-func (m *Manager) StartAgent(ctx context.Context, s Setup, q AgentStart) (StartedAgent, error) {
+func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (StartedAgent, error) {
 	var none StartedAgent
-	if q.Folder != "" && !mounted(s.Home, q.Folder) {
+	s, ok := all.For(q.Box)
+	if !ok {
+		return none, ErrNotOpen
+	}
+	if !s.Unboxed && q.Folder != "" && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
 	m.mu.Lock()
@@ -84,13 +88,25 @@ func (m *Manager) StartAgent(ctx context.Context, s Setup, q AgentStart) (Starte
 		return none, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 
+	r := records{m.store}
+	// On the host the folder is checked here, and the agent starts where its
+	// links lead now.
+	var in startIn
+	if s.Unboxed {
+		if in.folder, err = r.hostFolder(ctx, s, q.Folder); err != nil {
+			return none, err
+		}
+		in.env = s.Env
+		if !m.open(q.Box) {
+			m.startHost(ctx, all)
+		}
+	}
 	m.mu.Lock()
 	open := m.routers[q.Box]
 	m.mu.Unlock()
 	if open == nil || !m.open(q.Box) {
 		return none, ErrNotOpen
 	}
-	r := records{m.store}
 	b, err := r.load(ctx, q.Box)
 	if err != nil {
 		return none, err
@@ -109,7 +125,7 @@ func (m *Manager) StartAgent(ctx context.Context, s Setup, q AgentStart) (Starte
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
-	got, err := open.startClaude(ctx, intent, nil)
+	got, err := open.startClaude(ctx, intent, nil, messaging{s.RunKey, s.DataHome}, in)
 	if got.Outcome == "" {
 		// A save can fail at its commit and still be there. Only what the
 		// records don't have is answered as not started.

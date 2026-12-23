@@ -262,6 +262,11 @@ the sync target without arguments.
 Run `bazel test //web:acceptance_test //web:keys_test //web/client:e2e_test` for the browser
 suites. Bazel builds the apps and supplies the pinned Chromium.
 
+The acceptance and keys targets are sharded (`shard_count` in `web/BUILD.bazel`): each shard is
+a separate run with its own server, directories and time limit, takes its share of the cases
+with Playwright's `--shard`, and leaves its own log and outputs under
+`bazel-testlogs/web/<target>/shard_<n>_of_<m>/`.
+
 ### Chromium host requirements
 
 `http_archive` pins the full Linux x86_64 Chromium 158.0.8127.18 expected by

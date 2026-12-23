@@ -62,7 +62,12 @@ async function setup(
     ? card.getByRole("button", { name: "Send answers" })
     : card.getByTestId("ask-send");
   const why = block.locator(".why");
-  if (several) await press(other!.getByRole("checkbox", { name: /Search/ }));
+  if (several) {
+    await press(other!.getByRole("checkbox", { name: /Search/ }));
+    // The automation scrolls to the other question at once and may tap the same spot. A finger
+    // would have to swipe there; a second tap this soon is a double tap (lit/press-guard.ts).
+    await page.waitForTimeout(500);
+  }
 
   const choices = async (choice: Choice) => {
     await expect(typed).toBeChecked({ checked: choice === "typed" });

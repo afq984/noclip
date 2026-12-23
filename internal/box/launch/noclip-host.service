@@ -1,0 +1,35 @@
+# The host box, as a systemd user unit: agents run in it on the host, as the
+# user, outside every box. Install it in ~/.config/systemd/user/. The hub starts
+# and stops it with `systemctl --user start|stop noclip-host`.
+#
+# The command is fixed. The launcher reads the box program's version and the
+# hub's state folder from $XDG_CONFIG_HOME/noclip/host/settings.json, which the
+# hub writes. It takes no argument and reads no box's settings.
+
+[Unit]
+Description=noclip host agents
+# No dependency on the hub's unit: restarting the hub leaves every agent
+# running.
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/noclip host start
+StandardOutput=journal
+StandardError=journal
+# Only the unit ends what agents left behind: the host box has no PID
+# namespace of its own.
+KillMode=control-group
+# A stop that waits longer than the hub does reads as unconfirmed.
+TimeoutStopSec=10
+# The hub starts it again when it is next used.
+Restart=no
+# All host agents and their builds share these. Threads count as tasks, and
+# swap has a limit of its own: compressed swap would undo the memory limit.
+TasksMax=65536
+MemoryMax=50%
+MemorySwapMax=25%
+# A process the kernel kills for lack of memory, such as a large build, does not
+# end the box and every agent in it.
+OOMPolicy=continue
+# Under memory pressure, the kernel kills these processes before the hub.
+OOMScoreAdjust=200

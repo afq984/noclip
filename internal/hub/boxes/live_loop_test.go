@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -108,6 +109,27 @@ func TestLiveTimeLimit(t *testing.T) {
 	}
 }
 
+// A box that stops answering while an ended agent is released is opened again.
+func TestLiveHungRelease(t *testing.T) {
+	old := callTimeout
+	t.Cleanup(func() { callTimeout = old })
+	callTimeout = 100 * time.Millisecond
+	p := readyPeer(t)
+	admit(p.r)
+	proc := drainedProcess()
+	prev := p.confirm(t, proc)
+	proc.Number = p.k.Process
+	proc.Stdout.End, proc.Stderr.End = prev.seen[p.k].Stdout.End, prev.seen[p.k].Stderr.End
+	ch := attempt(func() error { return p.m.live(p.r, prev, nil) })
+	listed(t, p.watch, proc)
+	inputFrame(t, p.c, "forget", p.k, 0, nil) // it gets no answer
+	refused(t, "a release that hangs", receive(t, ch))
+	if !p.r.closedNow() {
+		t.Error("the box still takes work")
+	}
+	p.state(t, "0/0/11/00/pending") // the next opening finishes it
+}
+
 // closedNow reports whether the router takes no work.
 func (r *router) closedNow() bool {
 	r.mu.Lock()
@@ -125,7 +147,17 @@ func TestLiveEnds(t *testing.T) {
 	ch := attempt(func() error { return p.m.live(p.r, prev, nil) })
 	listed(t, startPeer(t, p.l, p.b.Instance), proc)
 	_, line := initBytes(t, p.k)
-	inputFrame(t, startPeer(t, p.l, p.b.Instance), "write", p.k, 1, line) // it gets no answer
+	// The write, which gets no answer. The loop's watch is a list on a connection
+	// of its own, and dials first where saving the Initialize takes longer than
+	// the loop rests.
+	var q wire.Request
+	check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q))
+	if q.Op == "list" {
+		check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q))
+	}
+	if q.Op != "write" || q.Process != p.k.Process || q.ID != 1 || !bytes.Equal(q.Data, line) {
+		t.Fatalf("got %s %d/%d (%d bytes), want the Initialize", q.Op, q.Process, q.ID, len(q.Data))
+	}
 	p.r.pause()
 	refused(t, "the loop of a closed box", receive(t, ch))
 	p.r.mu.Lock()

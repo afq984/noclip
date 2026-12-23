@@ -1,0 +1,120 @@
+# Messages between agents: what `noclip-msg` and the hub say to each other
+
+`noclip-msg` is how an agent starts others and writes to them. It is a small program of its own with no hub commands.
+This page is its protocol with the hub; `internal/msgwire` holds the types and limits.
+
+## Where
+
+**Only the host box's agents have it for now** (`boxes.hasMessages`): no other box gets the variables below or a
+start-up text that names the command, and the hub listens for no other. There the command says at once that messages
+aren't available here.
+
+Each run's environment has:
+
+| Variable | What |
+|---|---|
+| `NOCLIP_MSG_SOCKET` | The hub's Unix socket. In a box, `/run/noclip/state/msg.sock`, in the journal folder the box already has. For the host box, `msg.sock` in its journal folder on the host (`boxes/host` in the hub's state folder). |
+| `NOCLIP_MSG_TOKEN` | Who asks: `<run>.<MAC>`, made from a secret of the hub and the run's ID (`boxes.RunToken`, `boxes.TokenRun`). The command only passes it on. |
+
+The programs folder, `/run/noclip/bin` in a box, is on the run's `PATH`, so `noclip-msg` is found by name. The hub
+installs it there as `noclip-msg`, and a newer one replaces it, also under a running box.
+
+The command opens the socket's folder and connects through `/proc/self/fd`, so the path may be longer than the 108
+bytes of a socket's address.
+
+## One request, one answer
+
+A connection carries one request and one answer, each a JSON object on one line, ending in a newline. A request is at
+most 128 KiB, which holds any 16 KiB text however JSON escapes it, and an answer at most 256 KiB. The hub gives a
+connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
+
+Every request has `v` (1), `op` and `token`. `start` and `send` also have `key`, at most 64 bytes, which the command
+makes afresh for each invocation and repeats on every retry of it.
+
+### `start`
+
+```json
+{"v":1,"op":"start","token":"j-4f1c.9Qm","key":"MZXW6YTBOI5GQZLSMVXA","name":"ui-author","folder":"/home/u/d/ui","model":"default","text":"Read tasks/x.md and build section 1."}
+```
+
+```json
+{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author"}
+```
+
+- `name`: 1 to 64 bytes, no control character. The sender picks it, so it must not be able to shape the line noclip
+  writes above a message.
+- `folder` is absolute, or left out. In a box the new agent gets its starter's, and the hub refuses another.
+- `model` is one of the box's list, or left out.
+- `ok` means the agent and its first message are saved, however the start then goes.
+
+### `send`
+
+```json
+{"v":1,"op":"send","token":"j-4f1c.9Qm","key":"KRSXG5CTMVRXEZLUNBSW","to":"a-018f3c2a91b4-81d2c07e","text":"Two points from the review: …"}
+{"v":1,"op":"send","token":"j-81d2.Kp0","key":"ONSWG4TFOQQHI2DJOMQG","to":"starter","text":"Section 1 is built."}
+```
+
+```json
+{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author"}
+```
+
+- `to` is an agent's ID, or `starter`.
+- `agent` and `name` in the answer are the receiver's. `name` may be empty.
+- `ok` means the message is saved.
+
+### `list`
+
+The agents the caller started, and no others. No `key`: it changes nothing.
+
+```json
+{"v":1,"op":"list","token":"j-4f1c.9Qm"}
+```
+
+```json
+{"ok":true,"agents":[{"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","state":"working","since":1766500000000}],"more":0}
+```
+
+- `state` is printed as it is: `starting`, `working`, `blocked`, `idle`, `exited`, `failed` or `unknown`.
+- `since` is when it got into that state, in Unix milliseconds, or 0 where the hub doesn't know.
+- The hub leaves out the oldest to stay within the answer's limit and counts them in `more`.
+
+`text` is UTF-8, not only white space, at most 16384 bytes. The command drops one final newline, the heredoc's.
+
+## Refusals
+
+```json
+{"ok":false,"error":"limit","message":"30 messages between you and ui-author in the last hour, so this one wasn't sent. End your turn and tell the user."}
+```
+
+The command prints `message` as it is, so it says what happened and what to do. `error` is a short word; the command
+acts on two:
+
+| `error` | Meaning | The command |
+|---|---|---|
+| `busy` | Nothing was saved, and the same request may succeed soon, as while a box recovers | repeats it |
+| `unknown` | The hub can't say whether it was saved | repeats it |
+| anything else, such as `token`, `bad_request`, `not_allowed`, `not_running`, `limit` | Final: nothing was saved | stops |
+
+## What the hub must do, so that nothing is sent twice
+
+1. Check the token: its MAC, and that the run is the current one of an agent of the box whose socket this is.
+2. Look the `key` up, among this agent's. A saved one gets the saved answer, before any other check: a repeat
+   after a lost answer must not be refused for a limit, or because the receiver has stopped since.
+3. Only then check the rest, and save the key and the message in one step.
+
+A final refusal promises that nothing is saved under this key.
+
+A start can take up to 30 s, longer than a connection's 10 s. The hub answers `unknown` in time, and the command's
+repeat with the same key gets the saved answer.
+
+## The command's end
+
+| Exit | Meaning |
+|---:|---|
+| 0 | Done. |
+| 1 | The hub refused. Nothing was saved. |
+| 2 | Wrong use, a text that can't be sent, or no messages here. The hub wasn't asked. |
+| 3 | The hub wasn't reached, or was busy, for 60 s. Nothing was saved. |
+| 4 | A request went out and no answer says what became of it. It may be saved, and a new invocation has a new key, so running it again may deliver it twice. |
+
+While the hub is away, with no socket there or nothing listening on it, the command tries again every half second.

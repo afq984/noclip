@@ -19,7 +19,9 @@ func (m *Manager) Supervise(ctx context.Context, s Setup) error {
 	err := m.store.DB.QueryRowContext(ctx, `SELECT coalesce(group_concat(id,' '),'') FROM boxes
 		WHERE phase IN ('starting','running','stopping')`).Scan(&ids)
 	for _, id := range strings.Fields(ids) {
-		m.supervise(id, s)
+		if own, ok := s.For(id); ok {
+			m.supervise(id, own)
+		}
 	}
 	return err
 }

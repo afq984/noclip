@@ -814,6 +814,7 @@ export class ChatModel {
     since?: number,
   ) {
     const cid = request.cid;
+    this.host.retireAnswers(request);
     if (!this.host.online || !this.host.authenticated) {
       await this.persistHeld([
         ...this.held.get().filter((entry) => entry.request.cid !== cid),

@@ -1,8 +1,11 @@
 package transcript
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -29,6 +32,106 @@ func TestTrimmingLimits(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// Cutting a copy leaves the original whole, for every kind of event.
+
+// Copy names each field that it copies. A new field that can be shared is found
+// here: copy it if anything that cuts a preview changes it, or list it.
+func TestCopy(t *testing.T) {
+	shared := []string{"Boundary", "Call.Channel", "Call.Diff.Files.Hunks", "Call.Diff.Files.More", "Call.Plan", "Call.Questions", "Call.Range",
+		"Result.Answers", "Result.Channel", "Result.Diff.Files.Hunks", "Result.Diff.Files.More", "Result.Exit", "Result.Images",
+		"Unknown", "User.Images", "User.Sends"}
+	for _, more := range []bool{true, false} { // whether the parser has cut the texts already
+		var events, want [1]Event
+		fill(reflect.ValueOf(&events).Elem(), more)
+		fill(reflect.ValueOf(&want).Elem(), more)
+		copied := Copy(events[:])
+		if !reflect.DeepEqual(copied, want[:]) {
+			t.Fatal("a copy differs")
+		}
+		got := common(reflect.ValueOf(copied[0]), reflect.ValueOf(events[0]), "")
+		slices.Sort(got)
+		if want := slices.DeleteFunc(slices.Clone(shared), func(s string) bool { return !more && strings.HasSuffix(s, "More") }); !slices.Equal(got, want) {
+			t.Errorf("a copy shares %q, want %q", got, want)
+		}
+		Trim(copied, "key", "0123456789abcdef")
+		if !reflect.DeepEqual(events, want) {
+			t.Error("cutting a copy changed the events")
+		}
+		if reflect.DeepEqual(copied, want[:]) {
+			t.Error("nothing was cut")
+		}
+	}
+	if Copy(nil) != nil {
+		t.Error("a copy of nothing")
+	}
+}
+
+// fill sets every field to something, texts to long ones. Without more it
+// leaves each More empty.
+func fill(v reflect.Value, more bool) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(strings.Repeat("line\n", 5000))
+	case reflect.Int, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Pointer:
+		if more || v.Type() != reflect.TypeFor[*More]() {
+			v.Set(reflect.New(v.Type().Elem()))
+			fill(v.Elem(), more)
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		fallthrough
+	case reflect.Array:
+		for i := range v.Len() {
+			fill(v.Index(i), more)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type() != reflect.TypeFor[time.Time]() {
+				fill(v.Field(i), more)
+			}
+		}
+	default:
+		panic("a new kind of field: " + v.Type().String())
+	}
+}
+
+// common names what a and b both point to. An embedded struct has no name.
+func common(a, b reflect.Value, name string) (out []string) {
+	switch a.Kind() {
+	case reflect.Pointer:
+		if a.IsNil() {
+			return nil
+		}
+		if a.Pointer() == b.Pointer() {
+			return []string{name}
+		}
+		return common(a.Elem(), b.Elem(), name)
+	case reflect.Slice:
+		if a.Pointer() == b.Pointer() {
+			return []string{name}
+		}
+		return common(a.Index(0), b.Index(0), name)
+	case reflect.Struct:
+		for i := range a.NumField() {
+			f := a.Type().Field(i)
+			if f.Type == reflect.TypeFor[time.Time]() {
+				continue
+			}
+			field := name
+			if !f.Anonymous {
+				field = strings.TrimPrefix(name+"."+f.Name, ".")
+			}
+			out = append(out, common(a.Field(i), b.Field(i), field)...)
+		}
+	}
+	return out
+}
+
 func TestDiffCaps(t *testing.T) {
 	lines := make([]string, 200)
 	for i := range lines {

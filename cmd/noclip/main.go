@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -48,7 +49,7 @@ type settings struct {
 	CoordinatorArgs                                             []string
 	Machines                                                    []machines.Profile
 	PublicURL, PushSubject, Listen, Coordinator, Assets         string
-	Dev                                                         bool
+	Dev, HostAgents                                             bool
 	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	Limits                                                      sendq.Limits
 	Channel                                                     channel.Limits
@@ -124,7 +125,7 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				continue
 			}
 			switch k {
-			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies":
+			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies", "host_agents":
 				ignored[k] = true
 				continue
 			}
@@ -147,12 +148,16 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			case "assets":
 				c.Assets = value
 			}
-		case "dev":
+		case "dev", "host_agents":
 			b, e := strconv.ParseBool(v)
 			if e != nil {
 				return e
 			}
-			c.Dev = b
+			if k == "dev" {
+				c.Dev = b
+			} else {
+				c.HostAgents = b
+			}
 		case "coordinator_args":
 			if e = json.Unmarshal([]byte(v), &c.CoordinatorArgs); e != nil || len(c.CoordinatorArgs) > 16 {
 				return errors.New("invalid coordinator_args")
@@ -383,6 +388,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
 	}
+	// `noclip host start` replaces this process with the host box, before any
+	// of the hub's setup runs. It takes no argument, so it can start no other.
+	if len(os.Args) > 1 && os.Args[1] == "host" {
+		err := errors.New("usage: noclip host start")
+		if len(os.Args) == 3 && os.Args[2] == "start" {
+			err = launch.HostReexec(hostStage)
+		}
+		fmt.Fprintln(os.Stderr, "noclip host:", err)
+		os.Exit(1)
+	}
+	if len(os.Args) == 2 && os.Args[1] == hostStage {
+		c, err := hostConfig(os.Getenv)
+		if err == nil {
+			err = launch.Host(c)
+		}
+		fmt.Fprintln(os.Stderr, "noclip host:", err)
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{
@@ -491,8 +514,8 @@ func run() error {
 			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
 				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
 				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
-			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; resolver: %s\n",
-				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.Resolver)
+			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; noclip-host.service %s; resolver: %s\n",
+				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.HostUnit, v.Setup.Resolver)
 		} else {
 			fmt.Println(string(out))
 		}
@@ -545,10 +568,11 @@ func run() error {
 		return e
 	}
 	registry := state.New(db)
-	host := &hubBoxes{db: db, off: off} // before anything changes a box
+	// before anything changes a box
+	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
 	host.tell, host.read = tellBox(db, registry)
 	defer host.close()
-	if used && off == nil {
+	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
@@ -585,11 +609,20 @@ func run() error {
 			return e
 		}
 		defer web.close()
-		web.handler.Boxes = showBoxes(ctx, db, registry, off)
+		if host.runKey, e = base64.RawURLEncoding.DecodeString(web.auth.Info().HMACKey); e != nil {
+			return e
+		}
+		// With the host on, boxes that are off are refused one by one: telling
+		// the app that boxes are off would hide the host too.
+		shown := off
+		if host.usable() {
+			shown = nil
+		}
+		web.handler.Boxes = showBoxes(ctx, db, registry, shown, host.hostAgents)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
-		host.supervise(ctx, serving)              // once the app's list is filled
-		unstoppable = web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+		host.supervise(ctx, serving)                             // once the app's list is filled
 	}
 	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
 		logCtx, stopLog := context.WithCancel(ctx)
