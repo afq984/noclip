@@ -1030,11 +1030,13 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
 - Push: installed app only (iOS 16.4+), permission from a tap, every push visible (§4.4, §9).
 - Storage: separate from Safari's (§4.4). Call `navigator.storage.persist()`; cap the cache at
   50 MB, oldest out; never evict the credential, the outbox or drafts.
-- Keyboard and viewport: `viewport-fit=cover`; `interactive-widget=resizes-content` helps only
-  Chromium (Android), iOS ignores it, so size the app to `visualViewport.height` and track its
-  `resize`/`scroll` so the composer rides the keyboard;
-  treat a > 150 px shrink as keyboard-open *(Collie)* and hide the Latest pill while
-  it is open. Never `user-scalable=no`.
+- Keyboard and viewport: `viewport-fit=cover`; while a text field has the focus, size the app to
+  `visualViewport.height` at its `offsetTop` and track its `resize`/`scroll`, so the composer and a
+  card's actions ride the keyboard (`web/lit/keyboard.ts`); treat a > 150 px shrink as keyboard-open
+  *(Collie)*. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
+  slides and jumps on focus ([WebKit 332686](https://bugs.webkit.org/show_bug.cgi?id=332686), open
+  on 2026-12-23). Planned, not built: hide the Latest pill while the keyboard is open. Never
+  `user-scalable=no`.
 - Safe areas: `env(safe-area-inset-*)` on the header, composer, and sides in landscape.
 - Standalone (`display-mode: standalone` or `navigator.standalone`): no browser back button, so Back
   is always on screen; `overscroll-behavior: none`. On resume the socket is dead: reconnect at once

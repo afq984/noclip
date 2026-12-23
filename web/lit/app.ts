@@ -46,6 +46,7 @@ import { boxHold, boxNote, boxOf, listOrder } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
+import "./keyboard.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
