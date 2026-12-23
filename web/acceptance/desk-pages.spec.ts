@@ -246,3 +246,26 @@ test("two presses at once on Close go back one screen", async ({ newPage }) => {
     expect(path(page)).toBe("/a/local/claude");
   }
 });
+
+test("Escape closes New agent and keeps what was typed, a sheet first", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/claude?mock=1&scenario=boxes");
+  await expect(list(page)).toBeVisible();
+  const open = list(page).getByRole("button", { name: "New agent" });
+  const screen = page.getByTestId("new-agent");
+  const field = screen.getByRole("textbox", { name: "Message" });
+  await open.click();
+  await field.fill("Fix the links");
+  await screen.getByRole("button", { name: "Another folder…" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(screen).toHaveCount(0);
+  expect(path(page)).toBe("/a/local/claude");
+  await open.click();
+  await expect(field).toHaveValue("Fix the links");
+});
