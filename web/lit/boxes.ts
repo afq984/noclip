@@ -174,7 +174,7 @@ export function stopWarning(box: Box, agents: Agent[]) {
 /**
  * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
  * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
- * box takes no work now; its last outcome is unknown; its own state.
+ * box takes no work now; its last outcome is unknown and Resume is offered; its own state.
  */
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
@@ -198,7 +198,9 @@ export function boxHold(model: HubStore, a: Agent) {
       boxReason(box) === "closed")
   )
     return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
-  if (a.outcome === "unknown") return "Resume the agent to send";
+  // Only where Resume is the way on. A starting agent keeps the outcome until it is live.
+  if (a.outcome === "unknown" && (!a.driver || a.driver.resume))
+    return "Resume the agent to send";
   // The preview's box agents behave as terminals.
   if (!isBoxTarget(a.m) || !a.driver) return "";
   // A starting or initializing agent takes a message too: it waits for the agent.
