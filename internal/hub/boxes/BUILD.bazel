@@ -81,6 +81,7 @@ go_test(
         "eligible_test.go",
         "exited_test.go",
         "faulted_test.go",
+        "flood_left_test.go",
         "helper_test.go",
         "host_test.go",
         "hostfolder_test.go",

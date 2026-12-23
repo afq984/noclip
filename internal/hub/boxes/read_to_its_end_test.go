@@ -10,9 +10,9 @@ import (
 // What an ended process wrote last may reach the box after the hub has seen it
 // gone, and isn't given up.
 func TestReadToItsEnd(t *testing.T) {
-	grace := stopGrace
-	stopGrace = time.Hour
-	t.Cleanup(func() { stopGrace = grace })
+	grace, limit := stopGrace, readLimit
+	stopGrace, readLimit = time.Hour, 10*time.Hour
+	t.Cleanup(func() { stopGrace, readLimit = grace, limit })
 	const mib = 1 << 20
 	type look struct {
 		end, read int64

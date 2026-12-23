@@ -50,6 +50,7 @@ type outputPass struct {
 	blocked bool // the shared journal stalled after an idle watch
 	More    bool
 	Stalled []child
+	cut     bool // for a release: its output was still coming
 }
 
 func (s streamProgress) current(w wire.Stream) bool {
