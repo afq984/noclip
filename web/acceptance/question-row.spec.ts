@@ -102,6 +102,22 @@ test.describe("on a phone", () => {
     ]);
   });
 
+  test("words typed beside a choice are shown with it", async ({ page }) => {
+    await append(page, [
+      call(1, "q4", { questions: [{ ...asked, multiple: true }] }),
+      result(2, "q4", {
+        answers: [
+          { question: asked.question, answer: "Reference, and the FAQ" },
+        ],
+      }),
+    ]);
+    await rows(page).getByRole("button").click();
+    await expect(rows(page).locator(".chosen")).toHaveText([
+      /Chosen: Reference/,
+      /Your answer: and the FAQ/,
+    ]);
+  });
+
   test("an unanswered one says so, and turning to planning is said in words", async ({
     page,
   }) => {

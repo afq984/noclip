@@ -167,6 +167,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private previousPending = 0;
   private previousKey = "";
   private scrollPositions = new Map<string, ScrollPosition>();
+  /** Where the last move to the end came to. */
+  private endTop = -1;
   private restoringScroll:
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
@@ -660,9 +662,16 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const el = this.log;
     if (!el || this.restoringScroll || this.scrollKey !== this.previousKey)
       return;
+    const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    // A move to the end is told a frame later, and more may have come under it: that's no
+    // one scrolling away.
+    if (!atEnd && this.following && el.scrollTop === this.endTop) {
+      this.scrollToEnd();
+      return;
+    }
     // Resuming early lets the next live update pull us through the remaining
     // gap, adding a jump to an otherwise native wheel step.
-    this.following = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    this.following = atEnd;
     this.scrollPositions.set(
       this.scrollKey,
       this.following ? "end" : el.scrollTop,
@@ -673,7 +682,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   };
   private scrollToEnd() {
     const el = this.log;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    this.endTop = el.scrollTop;
   }
   latest() {
     this.following = true;
