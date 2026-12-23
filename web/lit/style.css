@@ -876,6 +876,13 @@ hub-new-agent {
 }
 .conv-title .meta .where--box > .where-rest {
   flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
+  container-type: inline-size;
+}
+/* Where only its dot would show, nothing does. */
+@container (max-width: 2.2em) {
+  .where-rest > span {
+    display: none;
+  }
 }
 .conv-title .meta .word--attention {
   color: var(--attention-text);
@@ -1841,6 +1848,10 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask-note--muted {
   background: var(--bg-subtle);
+}
+/* Over the question it's about: as far from it as from what stands above. */
+.ask-note--above {
+  margin-bottom: var(--space-2);
 }
 .ask[data-state="sending"] .opt,
 .ask[data-state="held"] .opt,

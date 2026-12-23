@@ -47,6 +47,9 @@ for (const [device, viewport, touch] of [
       await open(page);
       await expect(card(page)).toContainText("Which generator?");
       await expect(answers(page)).toBeDisabled();
+      // One question: there is nothing to count.
+      await expect(answers(page)).toHaveText("Send answer");
+      await expect(card(page)).not.toContainText("answered");
       await choose(page);
       await expect(receipt(page)).toHaveText("You chose One");
       await expect(card(page)).toContainText("Which theme?");
@@ -206,6 +209,8 @@ test("a question cut to fit is filled in", async ({ page }) => {
     "Small and fast, one binary, and nothing else to install.",
   );
   await expect(card(page)).toContainText("Which colours should it have?");
+  await expect(card(page)).toContainText("0 of 2 answered");
+  await expect(answers(page)).toHaveText("Send answers");
 });
 
 test.describe("what can only be read", () => {
@@ -225,6 +230,9 @@ test.describe("what can only be read", () => {
     await expect(card(page)).toContainText(plan);
     await expect(card(page).locator("input")).toHaveCount(0);
     await expect(answers(page)).toHaveCount(0);
+    await expect(page.locator(".conv-header .meta")).toContainText(
+      "Has a plan",
+    );
     await expect(page.locator(".conv-header .meta")).toContainText("Plan mode");
     await expect(hint(page)).toHaveCount(0);
     await expect(page.getByTestId("composer-stop")).toBeVisible();

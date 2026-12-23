@@ -988,7 +988,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
       ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
-      <span class="where-rest">${rest}</span></span
+      <span class="where-rest"><span>${rest}</span></span></span
     >`;
   }
   private managedMeta(a: Agent) {

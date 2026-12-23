@@ -33,7 +33,7 @@ async function answerAstro(page: Page) {
   const card = page.getByTestId("ask-card");
   await expect(card).not.toContainText("From the screen");
   await card.getByRole("radio", { name: /Astro/ }).check();
-  await card.getByRole("button", { name: "Send answers" }).click();
+  await card.getByTestId("ask-send").click();
   await expect(page.getByTestId("transcript")).toContainText(
     "Going with Astro",
     reply,
@@ -159,11 +159,11 @@ for (const size of sizes)
       const card = page.getByTestId("ask-card");
       await page.evaluate(() => window.__mockHub!.online(false));
       await card.getByRole("radio", { name: /Astro/ }).check();
-      await card.getByRole("button", { name: "Send answers" }).click();
+      await card.getByTestId("ask-send").click();
       await card.getByRole("button", { name: "Cancel" }).click();
       await page.evaluate(() => window.__mockHub!.online(true));
       await card.getByRole("radio", { name: /Hugo/ }).check();
-      await card.getByRole("button", { name: "Send answers" }).click();
+      await card.getByTestId("ask-send").click();
       await expect(page.getByTestId("ask-receipt")).toHaveText(
         /^✓You chose Hugo · \d\d:\d\d$/,
         reply,
@@ -195,7 +195,7 @@ for (const size of sizes)
       }, long);
       const card = page.getByTestId("ask-card");
       await card.getByRole("radio", { name: new RegExp(long) }).check();
-      await card.getByRole("button", { name: "Send answers" }).click();
+      await card.getByTestId("ask-send").click();
       await expect(page.getByTestId("ask-receipt")).toContainText(long, reply);
       const log = page.getByTestId("transcript");
       expect(

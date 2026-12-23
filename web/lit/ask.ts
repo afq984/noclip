@@ -1325,7 +1325,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
                       </p>`
                     : nothing
                 }
-                ${unused ? html`<p class="ask-note ask-note--danger" role="alert">${unused}</p>` : nothing}
+                ${unused ? html`<p class="ask-note ask-note--danger ask-note--above" role="alert">${unused}</p>` : nothing}
                 ${sent && m.boxAnswers.unconfirmed(sent) ? html`<p class="ask-note ask-note--muted" role="status">Not confirmed yet</p>` : nothing}
                 ${offline && !sent ? html`<p class="ask-note ask-note--muted" role="status">Offline. You can send this when you reconnect.</p>` : nothing}
                 ${this.promptChanged && ask.state !== "fallback" ? html`<p class="ask-note ask-note--attention" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
@@ -1499,8 +1499,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 <span class="ask-hint" role="status"
                   >${this.hint ? "Press Send to answer" : ""}</span
                 >
-                ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
-                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" data-widest=${!exactQuestions && !m.push.checking && state !== "sending" && ask.options.some((o) => o.needsText) ? "Send answer" : nothing} ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
+                ${exactQuestions && questions.length > 1 ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" data-widest=${!exactQuestions && !m.push.checking && state !== "sending" && ask.options.some((o) => o.needsText) ? "Send answer" : nothing} ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? (questions.length > 1 ? "Send answers" : "Send answer") : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}
