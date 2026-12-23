@@ -63,7 +63,8 @@ type liveAgent struct {
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
-		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop')
+		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
+			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())

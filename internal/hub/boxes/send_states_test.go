@@ -168,7 +168,7 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 		var id, parent, unused int
 		var detail string
 		check(t, rows.Scan(&id, &parent, &unused, &detail))
-		if strings.HasPrefix(detail, "S") && !strings.Contains(detail, "subquery") { // SEARCH or SCAN
+		if (strings.HasPrefix(detail, "SEARCH ") || strings.HasPrefix(detail, "SCAN ")) && !strings.Contains(detail, "subquery") { // SEARCH or SCAN
 			plan = append(plan, detail)
 		}
 	}
@@ -176,18 +176,19 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 	return plan
 }
 
-// What reads a run's history finds its rows by a request, a turn or a place in
+// What reads a box's or a run's history finds its rows by a request, a turn or a place in
 // the output, or reads the answers to control requests, which are few. With a
 // join the other way round it walks all turns of the box.
-func TestInterruptQueriesStayBounded(t *testing.T) {
+func TestQueriesStayBounded(t *testing.T) {
 	p := newOutputPeer(t)
-	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters} {
+	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters,
+		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id"} {
 		plan := queryPlan(t, p.db.DB, query)
 		if len(plan) < 6 {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
-			if !regexp.MustCompile(`hub_id=\?|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH d .*job=\?|^SEARCH [ac] .*kind=\?`).MatchString(step) {
+			if !regexp.MustCompile(`hub_id=\?|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|d|b|f|boxes|devices|box_instances|box_processes) |INDEX box_pending_input `).MatchString(step) {
 				t.Errorf("%s: %s", name, step)
 			}
 		}
