@@ -121,6 +121,7 @@ go_test(
         "supervisor_box_test.go",
         "supervisor_test.go",
         "transcript_test.go",
+        "unsaved_test.go",
         "views_test.go",
         "writer_test.go",
     ],

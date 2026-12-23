@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -89,6 +91,14 @@ func (s state) valid(stdout int64) bool {
 type decoder struct {
 	state
 	out Output
+}
+
+// NoConversation reports that a CLI asked to resume the session answered that
+// it has none saved: a line on stderr, among those the state keeps.
+func NoConversation(saved []byte, session string) bool {
+	var s state
+	return json.Unmarshal(saved, &s) == nil &&
+		slices.Contains(strings.Split(string(s.StderrTail), "\n"), "No conversation found with session ID: "+session)
 }
 
 // fields is a frame's envelope: its top-level fields, each read on its own,

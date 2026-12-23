@@ -1085,7 +1085,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
-  `why: "missing"` for the link.
+  `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
+  the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
+  Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
 - **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
   have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss. The hub's log
   has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
