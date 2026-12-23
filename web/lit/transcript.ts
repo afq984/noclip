@@ -7,21 +7,37 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { Page, TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore, Pending } from "./model.ts";
 import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
+import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
+import { boxPending } from "./box-send-view.ts";
+import { isBoxTarget } from "../shared/box-address.ts";
 import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
 type ScrollPosition = number | "end";
 type HistoryAnchor = { msg: string; offset: number };
-type TranscriptAnchor = { id: string; offset: number; msg?: string };
+type TranscriptAnchor = {
+  id: string;
+  offset: number;
+  msg?: string;
+  uid?: string;
+};
+type Place = TranscriptAnchor & {
+  uid: string;
+  /** Not a row the reader saw, but one near those. A closed group stands for it. */
+  near?: true;
+};
+/** As many earlier pages as are read to find the reader's place: a box's hub holds about 1 MiB,
+ * 64 KiB to a page. */
+const seekPages = 20;
 
 function spacer(height: number) {
   return html`<div
@@ -30,6 +46,56 @@ function spacer(height: number) {
       if (element instanceof HTMLElement) element.style.height = `${height}px`;
     })}
   ></div>`;
+}
+
+/** Where to put a reader whose screen showed `places`, top first, on a page that replaced theirs.
+ * `before` is the order of the page they were on. Their own rows if the page has the topmost, or
+ * has a part above it, so that the row was withdrawn; then, if the whole screen was, the rows
+ * nearest to it in that order. Undefined if the page begins below the reader, unless `anyway`:
+ * then earlier pages are worth reading. */
+function placesOn(
+  places: Place[],
+  before: TranscriptEvent[],
+  page: Page,
+  anyway = false,
+): Place[] | undefined {
+  const uids = page.events.flatMap((e) => e.uid ?? []);
+  const here = new Set(uids);
+  const top = places[0]!;
+  if (here.has(top.uid)) return places;
+  const order = new Map(
+    before.flatMap((e) => e.uid ?? []).map((uid, i) => [uid, i]),
+  );
+  const from = order.get(top.uid)!;
+  // It reaches past the reader if something stands ahead of what it shares with their page, or
+  // that begins above them.
+  const first = uids.findIndex((uid) => order.has(uid));
+  const past =
+    anyway ||
+    page.fromStart ||
+    page.stops ||
+    first > 0 ||
+    (!first && order.get(uids[0]!)! < from);
+  if (!past) return;
+  if (places.some((p) => here.has(p.uid))) return places;
+  const to = order.get(places.at(-1)!.uid)!;
+  const distance = (at: number) => (at < from ? from - at : at - to);
+  return [...order]
+    .filter(([uid]) => here.has(uid))
+    .sort((a, b) => distance(a[1]) - distance(b[1]))
+    .slice(0, 16)
+    .map(([uid, at]) => ({
+      id: uid,
+      uid,
+      // What follows the gap moves up to where the reader's rows began.
+      offset: at < from ? 0 : Math.max(0, top.offset),
+      near: true,
+    }));
+}
+/** Whether a turn measured with one of these is as high with the other: by `uid`, a box's page
+ * that replaces another keeps its heights. */
+function sameHeight(a: TranscriptEvent, b: TranscriptEvent) {
+  return a === b || (!!a.uid && a.uid === b.uid);
 }
 
 function receiptLead(r: { lead: string; label?: string }) {
@@ -51,7 +117,7 @@ function pendingView(p: Pending, model: HubStore) {
     </div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Held by noclip · goes in when the agent can take it" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
+      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Waiting · goes in at a safe point" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
       ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${
@@ -111,6 +177,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private groupedVirtual = false;
   private groupedEvents: TranscriptEvent[] | undefined;
   private anchor: TranscriptAnchor | undefined;
+  /** What the reader has on screen that has a `uid`, from the top: a box's places. */
+  private places: Place[] = [];
+  /** Set while earlier pages are read for the reader's place, with the page they're on: it
+   * stays on screen until the place is there. */
+  private seek:
+    { shown: Page; pages: number; failures: number; at: number } | undefined;
+  private previousPage: Page | undefined;
+  /** Go to the oldest rows once they're drawn. */
+  private toTop = false;
   private observed = new Set<Element>();
   private filterAnchor: TranscriptAnchor | undefined;
   private jumpedMessage = "";
@@ -218,6 +293,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const current = this.model.chat.filter;
     const log = this.log;
     if (!log || current === filter) return;
+    this.seek = undefined;
     const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop <= 48;
     if (current === "chat" || filter === "chat") {
       if (
@@ -268,7 +344,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         return;
       }
     }
-    const event = slot?.event;
+    const event = slot?.event && this.placeOf(slot.event);
     const top = log.getBoundingClientRect().top;
     const visible = [
       ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
@@ -353,53 +429,145 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       !rect || rect.top >= area.bottom || rect.bottom <= area.top;
   }
 
+  /** The page the rows on screen are of. */
+  private get shown() {
+    return this.seek ? this.seek.shown : this.model.page;
+  }
+
   private rememberAnchor() {
     const log = this.log;
     this.anchor = undefined;
+    this.places = [];
     if (!log || this.following) return;
-    const top = log.getBoundingClientRect().top;
+    const { top, bottom } = log.getBoundingClientRect();
     for (const element of this.querySelectorAll<HTMLElement>(
       "[data-event-id]",
     )) {
       // Closed details may still give descendants layout rectangles in Chromium.
-      const { chatMsg, eventId } = element.dataset;
+      const { chatMsg, eventId, uid } = element.dataset;
       if (
         (!eventId && !chatMsg) ||
         element.closest("details:not([open]) > :not(summary)")
       )
         continue;
       const rect = element.getBoundingClientRect();
-      if (rect.height && rect.bottom > top) {
-        this.anchor = {
-          id: eventId ?? "",
-          offset: rect.top - top,
-          ...(chatMsg ? { msg: chatMsg } : {}),
-        };
-        break;
-      }
+      if (!rect.height || rect.bottom <= top) continue;
+      if (this.anchor && rect.top >= bottom) break;
+      const at = {
+        id: eventId ?? "",
+        offset: rect.top - top,
+        ...(chatMsg ? { msg: chatMsg } : {}),
+      };
+      this.anchor ??= at;
+      // With `uid`s, all that's on screen is kept: a new page may lack the first.
+      if (uid) this.places.push({ ...at, uid });
     }
   }
   private restoreAnchor() {
     const log = this.log,
       anchor = this.anchor;
     if (!log || !anchor || this.following) return true;
-    for (const element of this.querySelectorAll<HTMLElement>(
-      "[data-event-id]",
-    )) {
-      if (
-        (anchor.msg
-          ? element.dataset.chatMsg !== anchor.msg
-          : element.dataset.eventId !== anchor.id) ||
-        element.closest("details:not([open]) > :not(summary)")
-      )
-        continue;
-      const rect = element.getBoundingClientRect();
-      if (!rect.height) continue;
-      log.scrollTop +=
-        rect.top - log.getBoundingClientRect().top - anchor.offset;
-      return true;
-    }
+    const elements = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
+    // An event without a `uid` doesn't stand in for one with: its ID may now be another's.
+    for (const at of this.places.length ? this.places : [anchor])
+      for (let element of elements) {
+        if (
+          at.msg
+            ? element.dataset.chatMsg !== at.msg
+            : element.dataset.eventId !== at.id
+        )
+          continue;
+        const folded = element.closest("details:not([open]) > :not(summary)");
+        if (folded) {
+          if (!("near" in at)) continue;
+          element = folded.parentElement!.querySelector("summary")!;
+        }
+        const rect = element.getBoundingClientRect();
+        if (!rect.height) continue;
+        log.scrollTop += rect.top - log.getBoundingClientRect().top - at.offset;
+        return true;
+      }
     return false;
+  }
+  /** A box's page can replace the one on screen and begin below what the reader is at, which is
+   * then read for, by `uid`. Terminal agents have none, and nothing changes for them. */
+  private findPlace(page: Page) {
+    const top = this.places[0];
+    if (this.following || this.seek || !top || !this.previousPage) return;
+    if (!page.events.some((e) => e.uid === top.uid))
+      this.seek = {
+        shown: this.previousPage,
+        pages: 0,
+        failures: this.model.earlierFailures,
+        at: 0,
+      };
+  }
+  /** Ends the search, before anything is drawn: the page has a place for the reader, or there's
+   * no more to read. Says where to put them, if anywhere. */
+  private endSeek(): Place[] | undefined {
+    const page = this.model.page,
+      seek = this.seek;
+    if (!seek || !page) return;
+    // The reader has gone to the end, or to where nothing has a `uid`.
+    if (this.following || !this.places.length) {
+      this.seek = undefined;
+      return;
+    }
+    // What's on screen now: they may have read on in the old page meanwhile.
+    let places = placesOn(this.places, seek.shown.events, page);
+    if (!places) {
+      if (
+        // The last page asked for counts once it's here.
+        !(seek.pages >= seekPages && this.model.canReadEarlier) &&
+        seek.failures === this.model.earlierFailures
+      )
+        return;
+      places = placesOn(this.places, seek.shown.events, page, true)!;
+    }
+    this.seek = undefined;
+    return places;
+  }
+  /** Has the reader put there, once the new page is drawn. */
+  private goTo(places: Place[]) {
+    this.places = places;
+    this.anchor = places[0];
+    if (!places.length) {
+      // Nothing of the page they were on is left: the oldest comes nearest.
+      this.start = 0;
+      this.end = Math.min(this.turnList.length, 16);
+      this.toTop = true;
+      return;
+    }
+    const turn = (uid: string) =>
+      this.turnList.some((t) => t.events.some((e) => e.uid === uid));
+    const first = places.find((p) => turn(p.uid));
+    if (first) this.showTurn((event) => event.uid === first.uid);
+  }
+  /** Asks for the next earlier page. Not so fast that the hub refuses it (20 `conv.*` a second). */
+  private readOn() {
+    const seek = this.seek;
+    if (!seek || !this.model.canReadEarlier) return;
+    const wait = seek.at + 100 - Date.now();
+    if (wait > 0) {
+      setTimeout(() => this.requestUpdate(), wait);
+      return;
+    }
+    seek.at = Date.now();
+    seek.pages++;
+    this.model.earlier();
+  }
+  /** Has the window of a long conversation hold the turn with this event. */
+  private showTurn(wanted: (event: TranscriptEvent) => boolean) {
+    const index = this.turnList.findIndex((turn) => turn.events.some(wanted));
+    if (index < 0 || (index >= this.start && index < this.end)) return;
+    this.start = Math.max(0, index - 4);
+    this.end = Math.min(this.turnList.length, index + 16);
+    this.requestUpdate();
+  }
+  /** What stands on the screen for the event with this ID. */
+  private placeOf(id: string) {
+    const event = this.model.page?.events.find((e) => e.id === id);
+    return event ? placeKey(event) : id;
   }
   private observer = new ResizeObserver((entries) => {
     let changed = false;
@@ -430,6 +598,26 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  connectedCallback() {
+    super.connectedCallback();
+    // `toggle` doesn't bubble.
+    this.addEventListener("toggle", this.toggled, true);
+  }
+  /** Keeps what the reader opens or closes: a folded group by each of its rows, since a page
+   * may start in the middle of one. */
+  private toggled = (event: Event) => {
+    const details = event.target as HTMLDetailsElement;
+    const group = details.matches(".folded-steps");
+    const rows = group
+      ? [...details.querySelectorAll<HTMLElement>("[data-uid]")]
+      : [details.closest<HTMLElement>("[data-uid]")];
+    for (const row of rows)
+      this.model.unfold(
+        group ? "steps" : "details",
+        row?.dataset.uid,
+        details.open,
+      );
+  };
   disconnectedCallback() {
     super.disconnectedCallback();
     this.observer.disconnect();
@@ -502,20 +690,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     });
   }
   async jumpTo(id: string) {
-    const index = this.turnList.findIndex((turn) =>
-      turn.events.some((e) => e.id === id),
-    );
+    if (this.seek) {
+      this.seek = undefined;
+      this.requestUpdate();
+      await this.updateComplete;
+    }
     this.following = false;
     this.anchor = undefined;
-    if (index >= 0) {
-      this.start = Math.max(0, index - 4);
-      this.end = Math.min(this.turnList.length, index + 16);
-      this.requestUpdate();
-    }
+    this.showTurn((e) => e.id === id);
     await this.updateComplete;
     const item = [
       ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
-    ].find((el) => el.dataset.eventId === id);
+    ].find((el) => el.dataset.eventId === this.placeOf(id));
     if (item && this.log) {
       this.log.scrollTop +=
         item.getBoundingClientRect().top -
@@ -528,6 +714,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const key = this.scrollKey;
     if (key !== this.previousKey) {
       this.anchor = undefined;
+      this.places = [];
+      this.seek = undefined;
       this.heights.clear();
       // Another conversation's window says nothing about this one, though IDs may be the same.
       this.turnList = [];
@@ -544,8 +732,16 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       } else {
         this.restoringScroll = undefined;
       }
-    } else if (this.restoreAnchor()) {
-      this.rememberAnchor();
+    } else {
+      if (this.restoreAnchor()) this.rememberAnchor();
+      const page = this.model.page;
+      if (
+        page &&
+        this.previousEvents &&
+        page.events !== this.previousEvents &&
+        this.model.chat.filter !== "chat"
+      )
+        this.findPlace(page);
     }
     const workingKey = `${this.model.route}:${this.model.entryVersion}:${this.model.online}`;
     const newRow = workingKey !== this.workingKey;
@@ -555,8 +751,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
     if (this.model.agent?.status === "working" && !this.workingSince)
       this.workingSince = Date.now();
+    const goTo = this.endSeek();
     const events =
-      this.model.chat.filter === "chat" ? undefined : this.model.page?.events;
+      this.model.chat.filter === "chat" ? undefined : this.shown?.events;
     const virtual =
       !!events &&
       events.length > 150 &&
@@ -576,7 +773,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         if (
           !old ||
           old.events.length !== turn.events.length ||
-          old.events.some((event, i) => event !== turn.events[i])
+          old.events.some((event, i) => !sameHeight(event, turn.events[i]!))
         )
           this.heights.delete(turn.id);
       }
@@ -600,17 +797,24 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         this.end = this.turnList.length;
       }
     }
+    if (goTo) this.goTo(goTo);
   }
   protected updated() {
     const chat = this.model.chat.filter === "chat";
     const events = chat ? undefined : this.model.page?.events,
       key = this.scrollKey;
     const changed = events !== this.previousEvents;
-    const pendingChanged = this.model.sends.length > this.previousPending;
+    const sent =
+      this.model.sends.length + this.model.boxSends.of(this.model.agent).length;
+    const pendingChanged = sent > this.previousPending;
     const navigation = key !== this.previousKey;
     this.previousKey = key;
     this.previousEvents = events;
-    this.previousPending = this.model.sends.length;
+    this.previousPage = chat ? undefined : this.model.page;
+    this.previousPending = sent;
+    if (this.toTop && this.log) this.log.scrollTop = 0;
+    this.toTop = false;
+    this.readOn();
     // Newly created hub-events render in their own Lit update. Keep the old
     // snapshot until those children can supply the same event again.
     const children = [...this.querySelectorAll("hub-event")];
@@ -793,26 +997,24 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderWorking() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
+    // The hub lists no output line for a box's or the host's agent, so nothing is said of its
+    // output: the text growing above may be it.
+    const line =
+      m.agent?.line2?.text ?? (m.agent?.box ? "" : "Waiting for output");
+    const age =
+      m.agent?.box && m.agent.stale
+        ? asOf(m.agent)
+        : since === undefined
+          ? ""
+          : html`<hub-age precise .since=${since} .now=${m.now}></hub-age>`;
     return m.agent?.status === "working"
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"
-            >Working ·
-            ${
-              m.agent.box && m.agent.stale
-                ? asOf(m.agent) && `${asOf(m.agent)} ·`
-                : since !== undefined
-                  ? html`<hub-age
-                        precise
-                        .since=${since}
-                        .now=${m.now}
-                      ></hub-age>
-                      ·`
-                  : nothing
-            }
-            ${m.agent.line2?.text ?? "Waiting for output"}</span
+            >Working${age ? html` · ${age}` : nothing}${line ? ` · ${line}` : nothing}</span
           >${
-            m.online && !boxHold(m, m.agent)
+            // A box agent can't be interrupted until the hub says it can (api.md §2.9).
+            m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
               ? html`<button
                   type="button"
                   class="btn btn-quiet stop"
@@ -840,7 +1042,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderTranscript() {
     const m = this.model,
       agent = m.agent,
-      page = m.page,
+      page = this.shown,
       events = page?.events ?? [];
     const total = this.positions.at(-1) ?? 0;
     const waiting =
@@ -848,6 +1050,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       !m.push.pending &&
       !events.length &&
       (!m.key ||
+        agent.transcript === false ||
         page?.liveness.state === "pending" ||
         page?.liveness.state === "none");
     const away = m.away(),
@@ -862,7 +1065,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${cannot ?? "Loading conversation…"}</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>` : !page ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`
@@ -887,8 +1090,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         (p) => p.request.rid,
         (p) => pendingView(p, m),
       )}
+      ${repeat(
+        m.boxSends.of(m.agent),
+        (row) => row.rid,
+        (row) => boxPending(m, row, events),
+      )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
+      ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
       ${
         pending.length
@@ -907,7 +1116,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   protected render() {
     const m = this.model,
-      page = m.page,
+      page = this.shown,
       events = page?.events ?? [];
     const chatOnly = m.chat.filter === "chat";
     const loaded = this.scrollReady;
@@ -930,7 +1139,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
               }}
             >
-              ▲ ${m.agent.label || m.agent.name} asked you · Show
+              ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
             </button>`
           : nothing
       }

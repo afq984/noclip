@@ -1,0 +1,92 @@
+import { html, nothing } from "lit";
+import { encodedBytes } from "../shared/box-budget.ts";
+import type { HubMessage } from "../shared/protocol.ts";
+import {
+  homeRelative,
+  picks,
+  shownFolder,
+  takesAgents,
+  type Place,
+} from "./agent-start.ts";
+import { couldnt } from "./box-asks.ts";
+import type { HubStore } from "./model.ts";
+
+/** A start the hub refused, and what it had asked for: nothing was saved. */
+export type Refusal = Extract<HubMessage, { t: "err" }> & { asked: Place };
+
+const words = {
+  missing: "No such folder: ",
+  not_folder: "Not a folder: ",
+  no_access: "No access to ",
+};
+
+// The forms the hub refuses whatever the box's state, with no reason given (`badFolder`,
+// internal/hub/api/boxes.go).
+const badPath = (folder: string) =>
+  folder !== "" &&
+  folder !== "/" &&
+  (encodedBytes(folder) - 2 > 256 ||
+    /\p{Cc}/u.test(folder) ||
+    folder
+      .replace(/^\//, "")
+      .split("/")
+      .some((part) => !part || part === "." || part === ".."));
+
+/** A refused folder the hub says no more about, in words, or "" if the folder isn't why. */
+export function plainFolder(model: HubStore, refusal: Refusal) {
+  const { box, folder } = refusal.asked;
+  if (refusal.code === "bad_request" && badPath(folder))
+    return `Can't use this path: ${shownFolder(folder)}. Leave out ".", ".." and doubled slashes.`;
+  if (refusal.detail?.reason !== "folder") return "";
+  const at = model.boxes.find((b) => b.box === box);
+  return at && at.kind !== "host"
+    ? `Box ${at.label} can't use this folder: ${shownFolder(folder)}`
+    : `Can't start in this folder: ${shownFolder(folder)}`;
+}
+
+/** Why a start was refused, above the message (app-start-agent-ux.md section 4). A refused folder
+ * is named as the hub resolved it. */
+export function startRefused(
+  model: HubStore,
+  refusal: Refusal,
+  use: (place: Place) => void,
+) {
+  const detail = refusal.detail;
+  const { why, folder, from, boxFolder } = detail ?? {};
+  const explained =
+    detail?.reason === "folder" &&
+    !!folder &&
+    (why === "box_home" || (!!why && why in words));
+  if (!explained)
+    return html`<p class="box-notice" role="alert">
+      ${plainFolder(model, refusal) || couldnt("start", refusal)}
+    </p>`;
+  const link = from ? ` (from ${from})` : "";
+  if (why !== "box_home")
+    return html`<p class="box-notice" role="alert">
+      ${words[why as keyof typeof words]}${folder}${link}
+    </p>`;
+  // What noclip does, not what a running agent can't: only the starting folder is checked.
+  const box = model.boxes.find((b) => b.box === detail.box);
+  const takes = takesAgents(model, box) && picks(model, box).length > 0;
+  return html`<div class="box-notice start-refused" role="alert">
+    <p>
+      This folder is in
+      ${box ? html`the box <b>${box.label}</b>` : "a box's home"}. noclip starts
+      no host agents there, since they'd trust whatever the box left in it.
+    </p>
+    <p class="mono">${folder}${link}</p>
+    ${
+      // A box's journal folder has none: no box can use it.
+      box && takes && boxFolder !== undefined
+        ? html`<button
+            type="button"
+            class="btn"
+            @click=${() => use({ box: box.box, folder: homeRelative(boxFolder) })}
+          >
+            Use box ${box.label}
+          </button>`
+        : nothing
+    }
+  </div>`;
+}

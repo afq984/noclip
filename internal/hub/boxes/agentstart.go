@@ -4,6 +4,7 @@ package boxes
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
@@ -22,7 +24,31 @@ import (
 type AgentStart struct {
 	Device, Key, Box, Harness string
 	Folder, Mode, Model       string
-	Name                      string // a label only; addresses and records use the ID
+	Message                   StartMessage // zero for none
+	Name                      string       // a label only; addresses and records use the ID
+
+	asked *asked // for a start that an agent asked for
+}
+
+// StartMessage is a new agent's first message, with the rid a box.send of it
+// would carry.
+type StartMessage struct{ RID, Text string }
+
+// Valid says whether the message has the form of a box.send, with at most limit
+// bytes of text.
+func (m StartMessage) Valid(limit int) bool {
+	return sendRID.MatchString(m.RID) && m.Text != "" && len(m.Text) <= limit && utf8.ValidString(m.Text) &&
+		!strings.ContainsFunc(m.Text, control)
+}
+
+// A repeat of a key is the same request only with the same rid and text: the hub
+// has the message under that rid alone, and an app left waiting under another
+// would take it for lost and send it again. A valid rid has a fixed length.
+func (m StartMessage) digest() string {
+	if m == (StartMessage{}) {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.RID+m.Text)))
 }
 
 // StartedAgent is a saved start: the agent and its first run.
@@ -61,7 +87,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	defer done()
 
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Harness: q.Harness, Operation: "create",
-		Requested: startChoices{q.Folder, q.Mode, q.Model}, Name: q.Name}
+		Requested: startChoices{q.Folder, q.Mode, q.Model}, Message: q.Message.digest(), Name: q.Name}
 	// The lookups don't stop with ctx: an agent that is saved must be found.
 	saved, err := scanStart(m.store.DB.QueryRowContext(context.WithoutCancel(ctx),
 		selectStart+` WHERE box=? AND source=? AND request_key=?`, q.Box, q.Device, q.Key))
@@ -102,6 +128,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
+	in.first, in.asked = q.Message, q.asked
 	return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
 }
 
@@ -133,6 +160,10 @@ func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, 
 		// records don't have is answered as not started.
 		var lookup error
 		switch got, lookup = (records{m.store}).savedStart(context.WithoutCancel(ctx), id, intent); {
+		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrKeyReused): // the message's rid
+			return none, ErrKeyReused
+		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrCallerGone):
+			return none, ErrCallerGone
 		case errors.Is(lookup, sql.ErrNoRows):
 			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
 		case lookup != nil:

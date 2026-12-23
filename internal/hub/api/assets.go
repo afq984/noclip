@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-var hashedAsset = regexp.MustCompile(`[.-][0-9a-fA-F]{8,}[.-]`)
+// A content hash in a file's name: hexadecimal, or the eight base32 characters esbuild writes.
+var hashedAsset = regexp.MustCompile(`[.-]([0-9a-fA-F]{8,}|[A-Z2-7]{8})[.-]`)
 
 func (s *Server) assets(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" && r.Method != "HEAD" {

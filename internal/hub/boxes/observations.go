@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -220,13 +221,14 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		decision := "recorded"
 		var match sql.NullInt64
+		var key string
 		switch e.Kind {
 		case "receipt", "listed", "control_ok", "control_error":
-			err := c.QueryRowContext(ctx, `SELECT (SELECT r.hub_id FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
-				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','interrupt','stop') END)`,
-				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match)
-			if err != nil {
+				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','interrupt','stop') END`,
+				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match, &key)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if match.Valid {
@@ -246,6 +248,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			correlation,version,payload,decision,matched_hub_id)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''),?,?)`, append(args, decision, match)...); err != nil {
 			return err
+		}
+		if decision == "applied" && match.Valid {
+			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
+				return err
+			}
 		}
 		if decision != "applied" || batch != nil {
 			continue

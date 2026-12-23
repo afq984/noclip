@@ -437,3 +437,38 @@ func TestHostileRows(tst *testing.T) {
 		})
 	}
 }
+
+// Claude Code's own rows of an Interrupt, and of a resume after one, aren't
+// anyone's words. The same words from the user, or a model, are.
+func TestInterrupted(tst *testing.T) {
+	row := func(typ, marks, text string) string {
+		return fmt.Sprintf(`{"type":%q,%s"message":{"content":[{"type":"text","text":%q}]}}`, typ, marks, text)
+	}
+	const plain, tool = "[Request interrupted by user]", "[Request interrupted by user for tool use]"
+	for name, c := range map[string]struct{ row, want string }{
+		"file":           {row("user", `"rowSource":"harness",`, plain), "notice interrupted"},
+		"for a tool":     {row("user", `"rowSource":"harness",`, tool), "notice interrupted"},
+		"older CLI":      {row("user", `"interruptedMessageId":"msg_1",`, plain), "notice interrupted"},
+		"live":           {row("user", `"parent_tool_use_id":null,`, plain), "notice interrupted"},
+		"typed":          {row("user", `"rowSource":"local","promptSource":"sdk",`, plain), "user"},
+		"typed, live":    {row("user", `"parent_tool_use_id":null,"isReplay":true,`, plain), "user"},
+		"typed, no mark": {row("user", "", plain), "user"},
+		"other words":    {row("user", `"rowSource":"harness",`, "go on"), "user"},
+		"no response":    {row("assistant", `"isApiErrorMessage":false,`, "No response requested."), "text"},
+		"synthetic":      {strings.Replace(row("assistant", `"isApiErrorMessage":false,`, "No response requested."), `"content"`, `"model":"<synthetic>","content"`, 1), ""},
+		"an API error":   {strings.Replace(row("assistant", `"isApiErrorMessage":true,`, "No response requested."), `"content"`, `"model":"<synthetic>","content"`, 1), "text"},
+		"synthetic else": {strings.Replace(row("assistant", "", "You've hit your limit"), `"content"`, `"model":"<synthetic>","content"`, 1), "text"},
+	} {
+		var got []string
+		for _, e := range parse(tst, c.row, false) {
+			if e.Notice != nil {
+				got = append(got, "notice "+e.Notice.Code)
+			} else {
+				got = append(got, string(e.Kind))
+			}
+		}
+		if s := strings.Join(got, ","); s != c.want {
+			tst.Errorf("%s: %q, want %q", name, s, c.want)
+		}
+	}
+}

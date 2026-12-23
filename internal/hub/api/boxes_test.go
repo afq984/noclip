@@ -53,7 +53,7 @@ func TestBoxRequestsAreNotServedYet(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	c, _ := connectWelcome(t, f)
-	for i, q := range []string{"box.delete", "box.send", "agent.discard"} {
+	for i, q := range []string{"box.delete", "agent.discard"} {
 		id := fmt.Sprint(i)
 		send(t, c, map[string]any{"t": q, "id": id})
 		if r := read(t, c); get[string](r, "re") != id || get[string](r, "code") != "not_supported" {
@@ -93,8 +93,19 @@ func TestAgentStart(t *testing.T) {
 	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Name != "Fix the build" || q.Device == "" {
 		t.Fatal(q)
 	}
+	rid := "b" + strings.Repeat("0", 64)
+	message := func(rid, text any) map[string]any {
+		return map[string]any{"message": map[string]any{"rid": rid, "text": text}}
+	}
+	if got := ask(message(rid, "fix\n\tit")); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	if got := asked[1].Message; got != (boxes.StartMessage{RID: rid, Text: "fix\n\tit"}) {
+		t.Fatal(got)
+	}
 	for want, forms := range map[string][]map[string]any{
-		"bad_request": {{"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
+		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
+			{"message": "a"}, {"message": nil}, {"message": map[string]any{}}, {"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
 			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)},
 			{"name": ""}, {"name": "a\nb"}, {"name": strings.Repeat("n", 65)}, {"name": 5}},
 		"not_supported": {{"mode": ""}},
@@ -105,7 +116,7 @@ func TestAgentStart(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 1 {
+	if len(asked) != 2 {
 		t.Fatal("a refused form reached the manager", asked)
 	}
 	for _, c := range []struct {

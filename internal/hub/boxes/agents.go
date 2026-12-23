@@ -5,15 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // Agents is box's agents as the app is told them, in ID order, as far as the
-// records say. A run's status, turn and questions aren't read yet, and since and
-// asOf aren't known. Everything shown comes from the saved start, never from the
-// box's output.
+// records say. A run's questions aren't read yet. No text shown comes from the
+// box's output. since and asOf are when this hub saw the change: what it only
+// found as it is has none.
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
 // from there while the driver still says so, as none of its records can change
@@ -42,6 +44,12 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 			}
 			a = old
 			a.Stale = !a.Driver.Ended()
+		} else if had {
+			a.Since, a.AsOf = old.Since, old.AsOf
+			if a.Status != old.Status || a.Turn != old.Turn || a.CompletionSeq != old.CompletionSeq {
+				a.Since = time.Now().UnixMilli()
+				a.AsOf = a.Since
+			}
 		}
 		out = append(out, a)
 	}
@@ -69,25 +77,41 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 }
 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
-	var job, harness, session, starter string
+	var job, harness, session, starter, turn, home string
+	var opened int64
 	var r run
-	var resume, lost bool
+	var resume, lost, asks bool
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
 	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,d.name,coalesce(s.starter,''),coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
+		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
+		coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
+			AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0),
+		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance AND q.process=p.process
+			AND q.turn=d.turn AND q.kind='question' AND q.decision='applied' AND NOT EXISTS
+			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
+			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
+			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
+		d.completions,(SELECT home FROM boxes WHERE id=d.box),
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
 			AND l.process=p.process AND l.kind='loss' AND (l.code='unused' OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &r.unread); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &r.unread); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
+	homes := []string{home}            // the box's own
+	if box == launch.HostID {
+		homes = homesOf(home) // a host agent's folder has its links followed
+	}
+	a.Cwd = homeShort(a.Cwd, homes...)
 	if starter != "owner" { // else the user started it
 		a.StartedBy = starter
 	}
@@ -98,6 +122,19 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	if lost {
 		a.Outcome = "unknown"
+	}
+	if turn != "" { // the hub's own handle, not the harness's ID
+		a.Turn = fmt.Sprintf("t-%s-%d", job, opened)
+	}
+	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
+		switch {
+		case asks:
+			a.Status = "blocked"
+		case turn != "":
+			a.Status = "working"
+		default:
+			a.Status = "idle"
+		}
 	}
 	return a, nil
 }

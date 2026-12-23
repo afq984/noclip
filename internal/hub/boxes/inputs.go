@@ -10,13 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/store"
 )
 
 type child struct {
@@ -114,16 +111,24 @@ func (r records) openInputs(ctx context.Context, b box) ([]input, error) {
 		(SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)`, b.ID, b.Instance)
 }
 
-const currentHold = `EXISTS (SELECT 1 FROM box_processes p JOIN box_instances b USING(box,instance)
+// holdRuns says a hold's agent still takes input. Only one that isn't suspended
+// has a current hold.
+const holdRuns = `EXISTS (SELECT 1 FROM box_processes p JOIN box_instances b USING(box,instance)
 	JOIN box_drivers d ON d.box=p.box AND d.job=s.job AND d.agent=s.agent AND d.harness=s.harness
 	WHERE (p.box,p.instance,p.process)=(s.box,s.instance,s.process) AND b.retired_at IS NULL
 	AND d.disposition='live' AND d.session IS s.session AND p.input_state='open' AND p.forget_state='kept'
-	AND p.exit_code IS NULL AND p.exit_unknown=0 AND NOT EXISTS (SELECT 1 FROM box_stream_ranges f
-	WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process) AND f.kind='fault'))`
+	AND p.exit_code IS NULL AND p.exit_unknown=0)`
 
-// A hold follows its original job even after Resume replaces the driver.
+const currentHold = `(` + holdRuns + ` AND NOT EXISTS (SELECT 1 FROM box_stream_ranges f
+	WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault'))`
+
+// revokedHold says a hold's device was unpaired.
+const revokedHold = `EXISTS (SELECT 1 FROM devices WHERE id=r.source AND revoked_at IS NOT NULL)`
+
+// Holds that never go. A hold follows its original job even after Resume
+// replaces the driver. One of a pending start still waits for its process.
 func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
-	return r.inputs(ctx, ` WHERE r.box=? AND r.state='held' AND NOT `+currentHold, id)
+	return r.inputs(ctx, ` WHERE r.box=? AND r.state='held' AND s.process IS NOT NULL AND (NOT `+currentHold+` OR `+revokedHold+`)`, id)
 }
 
 // The writer checks eligibility again in the allocation transaction.
@@ -372,8 +377,8 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 			if err := insertRequest(ctx, c, &w); err != nil {
 				return err
 			}
-		} else if err := changeOne(ctx, c, `UPDATE box_requests SET state='dispatched'
-			WHERE box=? AND hub_id=? AND state='held'`, k.Box, w.HubID); err != nil {
+		} else if err := errors.Join(changeOne(ctx, c, `UPDATE box_requests SET state='dispatched'
+			WHERE box=? AND hub_id=? AND state='held'`, k.Box, w.HubID), sendChanged(ctx, c, w, "")); err != nil {
 			return err
 		}
 		w.InputID = id
@@ -452,23 +457,48 @@ func (r records) discardHeld(ctx context.Context, w input, reason string) error 
 			AND source=?3 AND request_key=?4 AND hub_id=?8 AND state='held' AND NOT EXISTS
 			(SELECT 1 FROM box_inputs WHERE box=?1 AND source=?3 AND request_key=?4) AND EXISTS (SELECT 1 FROM box_starts
 			WHERE box=?1 AND job=?2 AND instance=?5 AND start_id=?6 AND process=?7)`,
-			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process, w.HubID); err != nil || !strings.HasPrefix(w.Key, "send/") {
+			w.Box, w.Job, w.Source, w.Key, w.Instance, w.ID, w.Process, w.HubID); err != nil {
 			return err
 		}
-		version, err := store.Version(ctx, c)
-		if err != nil {
-			return err
-		}
-		return changeOne(ctx, c, `UPDATE box_sends SET reason=?,at=?,version=? WHERE box=? AND hub_id=?`,
-			reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
+		return sendChanged(ctx, c, w, reason)
 	})
 }
 
 func (r records) settleInput(ctx context.Context, w input, outcome client.Outcome) error {
-	return r.finishInput(ctx, w, outcome, false)
+	return r.finishInput(ctx, w, outcome, false, false)
 }
 
-func (r records) finishInput(ctx context.Context, w input, outcome client.Outcome, missing bool) error {
+// maxCuts is how often in a row an agent's writes may be cut off before a
+// message is given up. It may be what ends the hub each time. A cut write leaves
+// only a gap in the input IDs, so what deletes old rows must keep the latest.
+const maxCuts = 3
+
+// takeBack settles a prompt of which the box says that nothing was written, and
+// that nothing will be under its input ID. It goes back on hold, before any later
+// one, while its run takes input. Otherwise it's discarded. stopped says the box
+// doesn't take the agent's input any more. Each cut leaves a gap in the IDs.
+func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
+	if err := changeOne(ctx, c, "DELETE FROM box_inputs WHERE box=? AND instance=? AND process=? AND input_id=? AND outcome='notWritten'",
+		w.Box, w.Instance, w.Process, w.InputID); err != nil {
+		return err
+	}
+	var reason string
+	if err := c.QueryRowContext(ctx, `SELECT CASE WHEN ?3 OR NOT `+holdRuns+` THEN 'agent_gone'
+		WHEN NOT `+currentHold+` THEN 'agent_suspended'
+		WHEN last_input_id-(SELECT coalesce(max(input_id),0) FROM box_inputs i
+			WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process))>=?4 THEN 'not_written' ELSE '' END
+		FROM box_starts s JOIN box_processes USING(box,instance,process) WHERE s.box=?1 AND s.job=?2`,
+		w.Box, w.Job, stopped, maxCuts).Scan(&reason); err != nil {
+		return err
+	}
+	if err := changeOne(ctx, c, `UPDATE box_requests SET state=CASE ?3 WHEN '' THEN 'held' ELSE 'discarded' END,
+		body=CASE ?3 WHEN '' THEN body END WHERE box=?1 AND hub_id=?2 AND state='dispatched'`, w.Box, w.HubID, reason); err != nil {
+		return err
+	}
+	return sendChanged(ctx, c, w, reason)
+}
+
+func (r records) finishInput(ctx context.Context, w input, outcome client.Outcome, missing, stopped bool) error {
 	if outcome != client.Written && outcome != client.NotWritten && outcome != client.Unknown {
 		return errStale
 	}
@@ -508,8 +538,14 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		return changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
+		if outcome == client.NotWritten && w.Kind == "message" && w.LineID != "" {
+			return takeBack(ctx, c, w, stopped)
+		}
+		if err := changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
 			WHERE box=? AND source=? AND request_key=? AND job=? AND state='dispatched'`,
-			release, w.Box, w.Source, w.Key, w.Job)
+			release, w.Box, w.Source, w.Key, w.Job); err != nil {
+			return err
+		}
+		return sendChanged(ctx, c, w, "")
 	})
 }

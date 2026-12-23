@@ -309,7 +309,9 @@ func TestHostFollowsItsFolders(t *testing.T) {
 	createCheck(t, err)
 	host.Unit = s.Host.Unit
 	s.Host = &host
-	if err := e.m.SetRunning(t.Context(), launch.HostID, s, true); err == nil {
+	// The start fails in this stand-in, but not for the folders: a stopped host takes them.
+	err = e.m.SetRunning(t.Context(), launch.HostID, s, true)
+	if _, refused := errors.AsType[boxes.Moved](err); err == nil || refused {
 		t.Fatal(err, units.all())
 	}
 	if !slices.Contains(units.all(), "start") {

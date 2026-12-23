@@ -49,6 +49,12 @@ const known = new Set<string>([...Object.keys(notes), ...Object.keys(reasons), "
 /** The box's reason, if this build knows it. A newer hub may send another: it then says nothing. */
 export const boxReason = (box: Box): BoxReason | undefined =>
   box.reason && known.has(box.reason) ? box.reason : undefined;
+/** A stopped or failed host is no obstacle: the hub starts it for a start or a resume of one of
+ * its agents (api.md §2.9). A closed one, or one with an unexpected process, it can't. */
+export const startsItself = (box: Box) =>
+  box.kind === "host" &&
+  box.phase === "stopped" &&
+  !["closed", "unit_active"].includes(boxReason(box) ?? "");
 export function boxStatus(box: Box): Shown {
   const reason = boxReason(box);
   // A phase this build doesn't know claims nothing.

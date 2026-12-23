@@ -27,10 +27,14 @@ type Boxes struct {
 	Power func(ctx context.Context, box string, on bool) error
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
+	// Send runs box.send, with welcome.limits.
+	Send func(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error)
 	// Stop runs agent.stop.
 	Stop func(context.Context, boxes.AgentStop) error
 	// Resume runs agent.resume, and returns the new run.
 	Resume func(context.Context, boxes.AgentResume) (string, error)
+	// Converse opens a box agent's conversation; without it there is none.
+	Converse func(box, agent string) (Conversation, error)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
@@ -56,7 +60,7 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
 	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case t == "box.delete" || t == "agent.discard" || t == "box.send": // box.send has its own answers
+	case t == "box.delete" || t == "agent.discard":
 		x.err(id, "not_supported")
 	case x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
@@ -115,12 +119,16 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
 		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"),
 		Name: get[string](req, "name")}
+	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
+		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
+	}
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("name") && !agentwire.ValidName(q.Name):
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) ||
+		given("name") && !agentwire.ValidName(q.Name) || given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")
@@ -326,6 +334,9 @@ func powered(box string, err error) map[string]any {
 	}
 	if why, ok := errors.AsType[NotSetUp](err); ok {
 		msg = why.Error()
+	}
+	if why, ok := errors.AsType[boxes.Moved](err); ok {
+		msg = NotSetUp(why.Error()).Error() // cut like the others
 	}
 	if code == "outcome_unknown" {
 		return boxError(code, msg, nil)

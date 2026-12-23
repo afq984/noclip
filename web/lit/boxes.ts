@@ -3,6 +3,7 @@ import {
   boxReason,
   boxStatus,
   boxWarnings,
+  startsItself,
   type BoxStatus,
 } from "../shared/box-status.ts";
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
@@ -12,6 +13,9 @@ import type { HubStore } from "./model.ts";
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
 }
+/** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
+export const boxName = (box: Box) =>
+  box.kind === "host" ? "Host" : `Box ${box.label}`;
 /** Agents as the list shows them: box by box, each box's rows by `term`, then the terminals'.
  * A box agent's `term` is its ID, which begins with its creation time (hub-13b2-plan.md), so a
  * new agent goes last and no row moves, whatever order the hub sent them in. */
@@ -60,10 +64,13 @@ const waiting = new Set([
 ]);
 export const boxWaits = (note: string) => waiting.has(note);
 // With boxes off, the hub checks on no box: one recorded as running may or may not be.
-const unchecked = (box: Box, off: boolean) => off && box.phase === "running";
+const unchecked = (box: Box, off: boolean) =>
+  off && box.kind !== "host" && box.phase === "running";
 /** The word a box's heading shows, or "" while it runs normally. */
 export function boxNote(box: Box, off = false) {
   if (unchecked(box, off)) return "Not checked";
+  // Nothing for the user to fix, whatever stopped it.
+  if (startsItself(box)) return words.stopped;
   const { status } = boxStatus(box);
   // An incompatible box needs a restart whatever else is said of it.
   if (status === "restart") return words.restart;
@@ -164,23 +171,50 @@ export function stopWarning(box: Box, agents: Agent[]) {
   const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
   return `${whose} with unfinished work. It may be lost; files stay.`;
 }
-/** Why the composer can't send to a box agent, or "" when it can. */
+/**
+ * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
+ * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
+ * box takes no work now; its last outcome is unknown and Resume is offered; its own state.
+ */
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
-  // The app sends no box message yet, and the hub refuses a terminal send that names a box
-  // (api.md §2.9).
-  if (isBoxTarget(a.m)) return "Can't send to agents in boxes yet";
   if (!box) return "Can't send: this agent's box is gone";
   const off = !!model.boxSupport?.off;
+  if (off && box.kind !== "host")
+    return `Can't send yet. Boxes are off: ${model.boxSupport!.off}`;
+  // An ended agent on a stopped host is held by having ended, not by the host.
+  const wakes =
+    startsItself(box) &&
+    (a.driver?.state === "stopped" || a.driver?.state === "failed");
+  if (wakes && a.driver?.resume) return "Host stopped. Resume starts it again.";
   // Not by the word: a running box whose settings changed still takes work. The router says
   // whether it does (api.md §2.9), and a closed box refuses everything.
   if (
-    unchecked(box, off) ||
-    box.phase !== "running" ||
-    box.router ||
-    boxReason(box) === "closed"
+    !wakes &&
+    (unchecked(box, off) ||
+      box.phase !== "running" ||
+      box.router ||
+      boxReason(box) === "closed")
   )
-    return `Can't send yet: box ${box.label} · ${boxNote(box, off)}`;
-  return a.outcome === "unknown" ? "Resume the agent to send" : "";
+    return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
+  // Only where Resume is the way on. A starting agent keeps the outcome until it is live.
+  if (a.outcome === "unknown" && (!a.driver || a.driver.resume))
+    return "Resume the agent to send";
+  // The preview's box agents behave as terminals.
+  if (!isBoxTarget(a.m) || !a.driver) return "";
+  // A starting or initializing agent takes a message too: it waits for the agent.
+  const ended = {
+    stopping: "Can't send: the agent is stopping",
+    stopped: "Can't send: the agent has ended",
+    failed: "Can't send: the agent didn't start",
+    unconfirmed: "Can't send: noclip can't tell what became of this agent",
+    starting: "",
+    initializing: "",
+    live: "",
+  }[a.driver.state];
+  return (
+    ended ||
+    (a.driver.reason ? "Can't send: noclip can't follow this agent" : "")
+  );
 }

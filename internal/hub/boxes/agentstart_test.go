@@ -73,7 +73,7 @@ func TestStartAgent(t *testing.T) {
 	}
 	agents, bad, err := Agents(t.Context(), f.db, made.ID, untold)
 	check(t, errors.Join(bad, err))
-	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != f.s.Home || a.Driver.State != "initializing" ||
+	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != "~" || a.Driver.State != "initializing" ||
 		a.Name != "Fix the build" || a.StartedBy != "" {
 		t.Fatal(a, *a.Driver)
 	}
@@ -121,6 +121,20 @@ func TestStartAgent(t *testing.T) {
 		t.Fatal(a, *a.Driver)
 	}
 
+	// ~ is the box's home, also beside a folder really named ~.
+	check(t, os.MkdirAll(filepath.Join(f.s.Home, "~", "work"), 0700))
+	for asked, want := range map[string]string{"~": f.s.Home, "~/work": filepath.Join(f.s.Home, "work")} {
+		home := ask
+		home.Key, home.Folder = "home "+asked, asked
+		made, err := start(home)
+		check(t, err)
+		var folder string
+		check(t, f.db.DB.QueryRow("SELECT folder FROM box_starts WHERE job=?", made.Run).Scan(&folder))
+		if folder != want {
+			t.Errorf("%s started in %s, not %s", asked, folder, want)
+		}
+	}
+
 	// What is saved is answered whatever the box does now.
 	check(t, f.m.SetRunning(t.Context(), made.ID, f.s, false))
 	if got, err := start(ask); err != nil || got != first {
@@ -133,6 +147,124 @@ func TestStartAgent(t *testing.T) {
 	if _, err := start(ask); !errors.Is(err, ErrUnknown) {
 		t.Fatal(err)
 	}
+}
+
+// A first message is saved with its start, as admission saves a held one, or
+// neither is.
+func TestStartAgentWithMessage(t *testing.T) {
+	f := newFleet(t, 1)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n"), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	f.ids = append(f.ids, made.ID)
+	check(t, f.m.SetRunning(t.Context(), made.ID, f.s, true))
+	f.opened(t, made.ID)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := f.db.DB.Exec(query, args...)
+		check(t, err)
+	}
+	exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_phone','d',x'00','a',1,1)`)
+	rid := func(c string) string { return "b" + strings.Repeat(c, 64) }
+	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude", Message: StartMessage{rid("1"), "fix the test"}}
+	start := func(q AgentStart) (StartedAgent, error) { return f.m.StartAgent(t.Context(), f.s, q) }
+	saved := func() (got [3]int) {
+		for i, table := range []string{"box_drivers", "box_sends", "box_requests WHERE kind='message'"} {
+			got[i] = count(t, f.db, table)
+		}
+		return got
+	}
+	refuses := func(want error, change func(*AgentStart)) {
+		t.Helper()
+		other, before := ask, saved()
+		change(&other)
+		if got, err := start(other); err == nil || want != nil && !errors.Is(err, want) || got != (StartedAgent{}) || saved() != before {
+			t.Fatal(got, err, before, saved())
+		}
+	}
+
+	// A write that fails, and a revoked device, leave nothing of the start.
+	exec("CREATE TRIGGER no BEFORE INSERT ON box_sends BEGIN SELECT RAISE(ABORT,'full'); END")
+	refuses(ErrNotOpen, func(*AgentStart) {})
+	exec("DROP TRIGGER no")
+	exec("UPDATE devices SET revoked_at=1")
+	refuses(ErrNotOpen, func(*AgentStart) {})
+	exec("UPDATE devices SET revoked_at=NULL")
+
+	first, err := start(ask)
+	check(t, err)
+	if got := saved(); got != [3]int{1, 1, 1} {
+		t.Fatal(got)
+	}
+	// A box.send of it would be the same message: it waits, for this run.
+	message := boxSend{Device: "dev_phone", RID: ask.Message.RID, Box: made.ID, Agent: first.Agent, Kind: "text", Run: first.Run, Text: ask.Message.Text}
+	sent, err := f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	check(t, err)
+	var state, job string
+	var body []byte
+	check(t, f.db.DB.QueryRow("SELECT state,job,body FROM box_requests WHERE hub_id=? AND source='dev_phone' AND request_key=?",
+		sent.HubID, "send/"+ask.Message.RID).Scan(&state, &job, &body))
+	if sent.Reason != "" || sent.Version == 0 || state != "held" || job != first.Run || !strings.Contains(string(body), ask.Message.Text) {
+		t.Fatal(sent, state, job, string(body))
+	}
+	if _, err := (records{f.db}).openInputs(t.Context(), box{ID: made.ID, Instance: instanceOf(t, f, made.ID)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := start(ask); err != nil || got != first || saved() != [3]int{1, 1, 1} {
+		t.Fatal(got, err, saved())
+	}
+	for _, change := range []func(*AgentStart){
+		func(q *AgentStart) { q.Message.Text = "another" },
+		func(q *AgentStart) { q.Message.RID = rid("2") },
+		func(q *AgentStart) { q.Message = StartMessage{} },
+		func(q *AgentStart) { q.Key = "two" }, // the rid is another message's
+		func(q *AgentStart) { q.Key, q.Message.Text = "two", "another" },
+	} {
+		refuses(ErrKeyReused, change)
+	}
+
+	// Without a message nothing is written, and a repeat can't add one.
+	plain := AgentStart{Device: "dev_phone", Key: "plain", Box: made.ID, Harness: "claude"}
+	_, err = start(plain)
+	check(t, err)
+	if got := saved(); got != [3]int{2, 1, 1} {
+		t.Fatal(got)
+	}
+	plain.Message = StartMessage{rid("3"), "late"}
+	if _, err := start(plain); !errors.Is(err, ErrKeyReused) {
+		t.Fatal(err)
+	}
+
+	// A start that fails, here for a folder the box doesn't have, discards the
+	// message in the step that records it.
+	gone := ask
+	gone.Key, gone.Folder, gone.Message.RID = "gone", "/tmp/noclip-no-such-folder", rid("4")
+	failed, err := start(gone)
+	check(t, err)
+	before := saved()
+	message = boxSend{Device: "dev_phone", RID: rid("4"), Box: made.ID, Agent: failed.Agent, Kind: "text",
+		Run: failed.Run, Text: gone.Message.Text}
+	sent, err = f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	check(t, err)
+	check(t, f.db.DB.QueryRow("SELECT state,job,body FROM box_requests WHERE hub_id=? AND source='dev_phone' AND request_key=?",
+		sent.HubID, "send/"+rid("4")).Scan(&state, &job, &body))
+	if sent.Reason != "not_written" || state != "discarded" || job != failed.Run || body != nil {
+		t.Fatal(sent, state, job, string(body))
+	}
+	if got, err := start(gone); err != nil || got != failed || saved() != before {
+		t.Fatal(got, err, before, saved())
+	}
+}
+
+func instanceOf(t *testing.T, f *fleet, box string) (instance string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow("SELECT instance FROM box_instances WHERE box=? AND retired_at IS NULL", box).Scan(&instance))
+	return instance
 }
 
 // IDs begin with the time, and follow the newest even when the clock went back.

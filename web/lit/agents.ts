@@ -6,12 +6,16 @@ import type { Agent } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { asOf, bySince, stateWord, time } from "./presentation.ts";
+import { asOf, bySince, statusWord, time } from "./presentation.ts";
+import { driverShown } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
+import { newAgent } from "./agent-start.ts";
+import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
+  boxName,
   boxNote,
   boxOf,
   boxOffer,
@@ -115,20 +119,45 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : inNeeds && !groupShown;
     const current =
       m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
+    const driven = driverShown(a);
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
-          : unknown
-            ? "Outcome unknown"
-            : stateWord(a.status);
+          : statusWord(a);
     // Nothing is counted from a time the hub didn't give.
     const age = stale
       ? asOf(a)
       : a.since === undefined
         ? ""
         : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
+    // What line 2 says after the state's word. An empty part takes its separator with it.
+    const rest = [
+      needs
+        ? box
+          ? boxName(box)
+          : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)
+        : "",
+      manager
+        ? html`Managed by <bdi>${manager.label || manager.name}</bdi>`
+        : "",
+      a.chatQuestion
+        ? `Asks in chat: ${a.chatQuestion.text}`
+        : a.unreadChat && a.line2?.src === "chat"
+          ? html`<b>New message:</b> ${a.line2.text}`
+          : (a.ask?.title ??
+            (driven
+              ? (driven.line ?? a.line2?.text)
+              : (a.line2?.text ??
+                (a.status === "unknown"
+                  ? "Status unknown"
+                  : // Said of an agent that has had output before: a start isn't
+                    // trouble. The hub lists no output line for a box's agent.
+                    a.completionSeq && !a.box
+                    ? "No recent output"
+                    : "")))),
+    ].filter(Boolean);
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -144,7 +173,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
         aria-hidden="true"
       ></span>
       <span class="row-name"
-        >${a.label || a.name}${badge(a.unreadChat ?? 0)}<span class="flags"
+        ><bdi>${a.label || a.name}</bdi>${badge(a.unreadChat ?? 0)}<span
+          class="flags"
           >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
@@ -152,26 +182,17 @@ export class HubAgents extends SignalWatcher(LitElement) {
         class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
         ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
-      ${
-        compact
-          ? nothing
-          : html`<span
-              class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
-              ><span class="row-word">${word} · </span
-              >${needs ? `${box ? `Box ${box.label}` : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)} · ` : ""}${manager ? `Managed by ${manager.label || manager.name} · ` : ""}${
-                a.chatQuestion
-                  ? `Asks in chat: ${a.chatQuestion.text}`
-                  : a.unreadChat && a.line2?.src === "chat"
-                    ? html`<b>New message:</b> ${a.line2.text}`
-                    : (a.ask?.title ??
-                      a.line2?.text ??
-                      (a.status === "unknown"
-                        ? "Status unknown"
-                        : "No recent output"))
-              }</span
-            >`
-      }
+      ${compact ? nothing : this.line2(a, word, rest)}
     </button>`;
+  }
+
+  private line2(a: Agent, word: string, rest: unknown[]) {
+    // The blank keeps the row's height.
+    return html`<span
+      class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+      ><span class="row-word">${word}${rest.length ? " · " : ""}</span
+      >${rest.length ? rest.map((part, i) => html`${i ? " · " : ""}${part}`) : "\u00a0"}</span
+    >`;
   }
 
   protected render() {
@@ -203,6 +224,18 @@ export class HubAgents extends SignalWatcher(LitElement) {
         >
           ${this.health}
         </button>
+        ${
+          canStartAgents(m)
+            ? html`<button
+                class="icon-btn"
+                aria-label="New agent"
+                title="New agent (Alt+A)"
+                @click=${() => this.navigate(newAgent)}
+              >
+                ${icon("plus")}
+              </button>`
+            : nothing
+        }
         <button
           class="icon-btn"
           aria-label="History"
@@ -220,7 +253,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
       </header>
       <div class="list-scroll">
         <section data-testid="needs-you" class="needs-section">
-          <h2 class="group-h group-h--attention">
+          <h2
+            class=${`group-h ${this.displayedNeeds.length ? "group-h--attention" : ""}`}
+          >
             ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
           </h2>
           ${this.displayedNeeds.map((a) => this.row(a, true))}
@@ -240,7 +275,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const halted = m.boxAsks.stopped(box);
             const stopping = pending === "stop";
             const note = stopping ? "Stopping…" : boxNote(box, off);
-            const offer = halted || stopping ? undefined : boxOffer(box, off);
+            const host = box.kind === "host";
+            // The app has no Stop for the host.
+            const offer =
+              host || halted || stopping ? undefined : boxOffer(box, off);
             const why = halted
               ? "Its processes have stopped."
               : stopping
@@ -266,8 +304,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     aria-expanded=${!m.folded[`box:${box.box}`] ? "true" : "false"}
                     @click=${() => m.toggleMachine(`box:${box.box}`)}
                   >
-                    ${icon("box")}<span class="box-name"
-                      ><span class="sr-only">Box </span>${box.label}</span
+                    ${icon(host ? "host" : "box")}<span class="box-name"
+                      >${host ? "Host" : html`<span class="sr-only">Box </span>${box.label}`}</span
                     ><span class="chev" aria-hidden="true">›</span
                     ><span
                       class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
@@ -392,7 +430,20 @@ export class HubAgents extends SignalWatcher(LitElement) {
               : nothing
           }
         </div>
-        ${!m.ready ? html`<div class="skeleton">Connecting to your workspace…</div>` : !m.agents.length ? html`<p class="empty">No agents running. Conversations appear in History once the hub has seen them.</p>` : nothing}
+        ${
+          !m.ready
+            ? html`<div class="skeleton">Connecting to your workspace…</div>`
+            : firstAgent(m)
+              ? html`<div class="empty empty-first">
+                  ${firstAgentButton(m, (path) => this.navigate(path))}
+                </div>`
+              : !m.agents.length
+                ? html`<p class="empty">
+                    No agents running. Conversations appear in History once the
+                    hub has seen them.
+                  </p>`
+                : nothing
+        }
       </div>
     </section>`;
   }

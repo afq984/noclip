@@ -1,4 +1,5 @@
 import "./age.ts";
+import { driverShown } from "./driver-word.ts";
 import { html, nothing } from "lit";
 import type { Agent, Status } from "../shared/protocol.ts";
 export const statusWords: Record<Status, string> = {
@@ -24,9 +25,8 @@ export function statusWord(a: Agent) {
     ? "Has a question"
     : a.ask?.kind === "permission"
       ? "Needs approval"
-      : a.outcome === "unknown"
-        ? "Outcome unknown"
-        : stateWord(a.status);
+      : (driverShown(a)?.word ??
+        (a.outcome === "unknown" ? "Outcome unknown" : stateWord(a.status)));
 }
 /** "as of 09:56" for a last-known state, or "" when the hub gave no time. */
 export const asOf = (a: Agent) =>

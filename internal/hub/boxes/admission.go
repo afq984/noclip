@@ -138,7 +138,9 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 		FROM box_instances WHERE `+runningInstance+` AND revision=?3 AND protocol=?4
 		AND EXISTS (SELECT 1 FROM boxes WHERE id=?1 AND runtime_dir=?5)
 		AND NOT EXISTS (SELECT 1 FROM box_starts WHERE box=?1 AND instance=?2 AND outcome='pending')
-		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND outcome='pending')`,
+		AND NOT EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+			JOIN box_processes p USING(box,instance,process) WHERE i.box=?1 AND i.instance=?2 AND i.outcome='pending'
+			AND NOT (r.kind<>'initialize' AND p.input_state='open'))`,
 		b.ID, b.Instance, b.Launch, wire.Version, b.RuntimeDir).Scan(&count)
 	if err != nil || count != len(pass.seen) {
 		return nil, refuse(child{}, "its launch, starts and writes can't be confirmed", cmp.Or(err, errStale))

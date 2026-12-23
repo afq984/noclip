@@ -90,6 +90,7 @@ type liveLoop struct {
 	last   map[string]string // each run's input and start-up
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
+	stuck  sync.Map          // messages whose failure is logged, by number
 	owed   map[string]bool   // runs that may still be owed a refusal
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
@@ -157,6 +158,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+		x.m.convs.live(by[k].AgentRun, l) // before Changed
 		if x.m.agents.Live != nil {
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
@@ -171,11 +173,43 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		if err == nil {
 			err = x.tend(ctx, a, before[a.child], *pass)
 		}
-		if a.changed && x.m.agents.Changed != nil {
-			x.m.agents.Changed(a.AgentRun)
+		if a.changed {
+			x.m.convs.changed(a.AgentRun)
+			if x.m.agents.Changed != nil {
+				x.m.agents.Changed(a.AgentRun)
+			}
 		}
 	}
+	if err == nil {
+		err = x.deliver(ctx) // once for each agent, and only now that its closed input is known
+	}
 	return busy, err
+}
+
+// deliver sends each agent its oldest held message, once it can take one. What
+// the pass read may have made room, so it's judged after each. A message that
+// can't go yet, or whose turn is taken, stays held for the next pass.
+func (x *liveLoop) deliver(ctx context.Context) error {
+	db := records{x.local.db}
+	if err := db.dropHolds(ctx, x.local.id); err != nil {
+		return err
+	}
+	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
+	for _, w := range heads {
+		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			sent, err := x.dispatchPrompt(ctx, w, claude.Eligible)
+			switch {
+			case ctx.Err() != nil:
+			case err == nil && sent.Outcome != "":
+				x.m.Wake(x.local.id) // for the next one
+			case err != nil:
+				if _, logged := x.stuck.LoadOrStore(w.HubID, true); !logged {
+					log.Printf("box %s: message %d to %s not sent: %v", w.Box, w.HubID, w.Job, err)
+				}
+			}
+		})
+	}
+	return err
 }
 
 // tend does what a pass showed of one agent.
@@ -192,10 +226,21 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
+	// A write an earlier hub left goes before a refusal the agent is owed: part of
+	// it may be in the pipe, and a process has one open write at a time. The pass
+	// after it settles refuses. One the box never got is a held message again, and
+	// that and the refusal then go in either order.
 	if x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
 		if err := x.refuseOwed(ctx, a); err != nil {
 			return err
 		}
+	}
+	if a.writing && !x.tended(a.Process) { // by an earlier hub
+		x.beside.Go(func() {
+			if x.settle(ctx, a.child) == nil && ctx.Err() == nil {
+				x.m.Wake(x.local.id)
+			}
+		})
 	}
 	if a.stopAsked {
 		x.end(ctx, a)
@@ -219,12 +264,31 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
-		if a.changed = true; err == nil && x.m.agents.Ended != nil {
-			x.m.agents.Ended(a.AgentRun)
+		if a.changed = true; err == nil {
+			x.m.convs.ended(a.AgentRun)
+			if x.m.agents.Ended != nil {
+				x.m.agents.Ended(a.AgentRun)
+			}
 		}
 		return err
 	}
 	return nil
+}
+
+// tended says that a call has an agent's write in hand, or waits to.
+func (r *router) tended(process int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.writers[process] != nil
+}
+
+// settle asks the box about an agent's open write, for as long as it takes.
+func (x *liveLoop) settle(ctx context.Context, k child) error {
+	open, err := records{x.local.db}.inputs(ctx, " WHERE r.box=? AND r.job=? AND i.outcome='pending'", k.Box, k.Job)
+	for _, w := range open { // at most one
+		err = x.recoverInput(ctx, w)
+	}
+	return err
 }
 
 // refuseOwed starts the next refusal an agent is owed, beside the loop, since

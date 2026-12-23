@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { firstWords, takesAgents } from "./agent-start.ts";
+import type { Box } from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
+
+test("a start's name is the message's first words, cleaned as the hub asks", () => {
+  const cases: [string, string][] = [
+    ["Fix the login redirect", "Fix the login redirect"],
+    ["\r\n\n  Fix it\nand the rest", "Fix it"],
+    ["\u200b\n\ufeffPasted\ttext\r\nmore", "Pasted text"],
+    ["a\u202eb c\u200bd\u0007e", "ab cde"],
+    // An emoji keeps its joiners and selectors; one with nothing before it goes.
+    ["❤\ufe0f\u200d🔥 👩\u200d💻 review", "❤\ufe0f\u200d🔥 👩\u200d💻 review"],
+    ["\u200d\ufe0fgo", "go"],
+    ["/home/me/src/web/index.ts", "/home/me/src/web/index.ts"],
+    [
+      "Fix the build before the release goes out tonight",
+      "Fix the build before the release goes out tonight",
+    ],
+    // All the hub takes is kept: cut between words, or inside one that alone is too long.
+    [
+      "Fix the build before the release goes out tonight, then write the notes",
+      "Fix the build before the release goes out tonight, then write…",
+    ],
+    [
+      "/home/me/d/noclip/web/lit/components/agents/rows/very/long/agent-start.ts",
+      "/home/me/d/noclip/web/lit/components/agents/rows/very/long/ag…",
+    ],
+    // Sixteen emoji are 64 B, too many with the "…"; none is cut in two.
+    ["🔥".repeat(30), `${"🔥".repeat(15)}…`],
+    ["👩\u200d💻".repeat(20), `${"👩\u200d💻".repeat(5)}…`],
+    // Go writes "<" as six bytes.
+    ["<".repeat(40), `${"<".repeat(10)}…`],
+    // Nothing to see: no name at all.
+    [" \u200b\u3164 \u2800 ", ""],
+    ["\u0301", ""],
+  ];
+  for (const [text, name] of cases)
+    assert.equal(firstWords(text), name, JSON.stringify(text));
+});
+
+test("a stopped host takes a start, since the hub starts it; a box doesn't", () => {
+  const model = { boxSupport: { harnesses: [] } } as unknown as HubStore;
+  const takes = (box: Partial<Box>) =>
+    takesAgents(model, { phase: "stopped", ...box } as Box);
+  const host = { kind: "host" } as const;
+  assert.ok(takes(host));
+  assert.ok(takes({ ...host, reason: "exited" }));
+  assert.ok(takes({ ...host, reason: "start_failed" }));
+  assert.ok(!takes({ ...host, reason: "closed" }));
+  assert.ok(!takes({ ...host, reason: "unit_active" }));
+  assert.ok(!takes({ ...host, phase: "running", router: "recovering" }));
+  assert.ok(!takes({ ...host, phase: "stopping" }));
+  assert.ok(!takes({ reason: "exited" }));
+  // Closed, a box keeps the phase it was saved with.
+  assert.ok(!takes({ ...host, phase: "running", reason: "closed" }));
+  assert.ok(!takes({ phase: "running", reason: "closed" }));
+  assert.ok(takes({ phase: "running" }));
+});

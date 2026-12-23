@@ -50,6 +50,8 @@ type RecordSend = {
   /** The request a box send's first state answers. */
   reply?: string;
   receipt?: BoxReceipt[];
+  /** A box message's event in the conversation. */
+  promptUid?: string;
   device: string;
   connection: MockTransport;
   request: Send;
@@ -333,6 +335,15 @@ export class MockHub {
         r.receipt = ["acknowledged", receipt];
         this.transition(r, r.state);
       }
+    }
+  }
+  /** A box's harness refuses what it queued and never started on: a message already
+   * `delivered` turns `failed`, under a later version. */
+  refuseWaiting() {
+    for (const r of this.sends.values()) {
+      if (r.receipt?.join() !== "acknowledged") continue;
+      r.receipt = ["acknowledged", "refused"];
+      this.finish(r, "failed");
     }
   }
   private fixtureAgent(term: string) {
@@ -818,6 +829,8 @@ export class MockHub {
     text: string,
     device = "terminal",
     publish = true,
+    uid?: string,
+    from?: { agent?: string; name?: string },
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -825,9 +838,11 @@ export class MockHub {
       Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
     const event: TranscriptEvent = {
       id: `${off}:0`,
+      ...(uid ? { uid } : {}),
       kind: "user",
       source: "prompt",
       text,
+      ...(from ? { from } : {}),
     };
     this.prompts
       .get(identity)!
@@ -994,6 +1009,8 @@ export class MockHub {
     if (q.t === "box.send") {
       if (!this.boxes.harnesses || "m" in q || "term" in q || !isBoxRid(q.rid)
         || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run) { err("bad_request"); return; }
+      // Nothing is saved, and the same message can be posted again, as the hub answers.
+      if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.
       const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
       // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
@@ -1011,7 +1028,14 @@ export class MockHub {
       return;
     }
     const boxReply = this.boxes.handle(c.device, q);
-    if (boxReply) { this.emit(c, { ...boxReply, re }); return; }
+    if (boxReply) {
+      this.emit(c, { ...boxReply, re });
+      // A start's first message is saved with it, and then goes as any other.
+      if (q.t === "agent.start" && q.message && boxReply.t === "ok")
+        this.accept(c, { t: "send", id: "", rid: q.message.rid, m: boxMachine(q.box), term: boxReply.agent!, kind: "text",
+          aim: { run: boxReply.run! }, payload: { text: q.message.text }, clientAt: this.clock, heldMs: 0 } as unknown as Send);
+      return;
+    }
     // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
@@ -1511,7 +1535,8 @@ export class MockHub {
   /** What the client is told: a box message has a message and a stream of its own. */
   private wire(r: RecordSend, re?: string): SendState | BoxSendState {
     const state = isBoxTarget(r.request.m)
-      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}) } as BoxSendState
+      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}),
+        ...(r.promptUid ? { promptUid: r.promptUid } : {}) } as BoxSendState
       : r.state;
     return { ...state, ...(re ? { re } : {}) };
   }
@@ -1630,8 +1655,10 @@ export class MockHub {
     };
     this.sends.set(key, r);
     // A box send has no accepted state: its first one answers the request.
-    if (isBoxTarget(q.m)) r.reply = q.id;
-    else this.transition(r, r.state, q.id);
+    if (isBoxTarget(q.m)) {
+      r.reply = q.id;
+      if (q.kind === "text") r.promptUid = `u${q.rid.slice(1, 17)}`;
+    } else this.transition(r, r.state, q.id);
     if (isBoxTarget(q.m) && q.kind !== "text" && q.kind !== "interrupt") {
       this.finish(r, "refused", "not_supported");
       return;
@@ -1690,7 +1717,8 @@ export class MockHub {
     const refusal = this.boxes.refusal(a, q);
     if (refusal) {
       // A held prompt stays held while its box recovers.
-      if (!releasing || refusal !== "box_unavailable") this.finish(r, "refused", refusal);
+      if (!releasing || refusal !== "box_unavailable")
+        this.finish(r, "refused", this.boxes.unwritten(a, q) ? "not_written" : refusal);
       return;
     }
     // Room left in the type: images aren't taken in the first trial.
@@ -1723,7 +1751,7 @@ export class MockHub {
     }
     r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
-      r.state = { ...r.state, promptId: this.append(q.m, a.conv!.key, q.payload.text, r.device) };
+      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid);
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");
@@ -2116,6 +2144,7 @@ export interface MockControl {
   failNextBox(failure: BoxFailure): void;
   pageSnapshots(bytes: number): void;
   restartHub(): void;
+  boxesOff(why: string): void;
   setMachine(m: string, state: "up" | "connecting" | "down"): void;
   restartEmpty(): void;
   listAgain(): void;
@@ -2134,7 +2163,7 @@ export interface MockControl {
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], bounds?: ChatReplayBounds): void;
   appendChatEvents(events: TranscriptEvent[]): void;
   growTurn(m: string, key: string): void;
-  append(m: string, key: string, text: string): void;
+  append(m: string, key: string, text: string, from?: { agent?: string; name?: string }): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
@@ -2147,6 +2176,7 @@ export interface MockControl {
   patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
   online(value: boolean): void;
   advance(): void;
+  refuseWaiting(): void;
   tick(ms: number): void;
   stalePrompt(): void;
   replaceAsk(): void;
@@ -2279,6 +2309,7 @@ export async function createMockTransport(): Promise<Transport> {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
+    boxesOff: (why) => { hub.boxes.off = why; hub.restart(); },
     setMachine: (m, state) => hub.setMachine(m, state),
     restartEmpty: () => hub.restartEmpty(),
     listAgain: () => hub.listAgain(),
@@ -2297,8 +2328,8 @@ export async function createMockTransport(): Promise<Transport> {
     replayChatTranscript: (events, messages, bounds) => hub.replayChatTranscript(events, messages, bounds),
     appendChatEvents: (events) => hub.appendChatEvents(events),
     growTurn: (m, key) => hub.growTurn(m, key),
-    append: (m, key, text) => {
-      hub.append(m, key, text);
+    append: (m, key, text, from) => {
+      hub.append(m, key, text, undefined, undefined, undefined, from);
     },
     resetPage: (m, key) => hub.resetPage(m, key),
     inputFailure: reason => hub.inputFailure(reason),
@@ -2312,6 +2343,7 @@ export async function createMockTransport(): Promise<Transport> {
     patchAsk: (update, m, term) => hub.patchAsk(update, m, term),
     online: (v) => hub.online(v),
     advance: () => hub.advance(),
+    refuseWaiting: () => hub.refuseWaiting(),
     tick: (ms) => hub.tick(ms),
     stalePrompt: () => hub.stalePrompt(),
     replaceAsk: () => hub.replaceAsk(),
