@@ -1236,11 +1236,15 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
+    // What's in the list of agents anyway isn't repeated here, except to a search.
+    const searching = this.query.trim() !== "";
+    const rows = searching
+      ? m.history
+      : m.history.filter((row) => !row.live && !this.listedAgent(row));
     // Machines that aren't connected and have rows here that can't be opened. This computer's
     // are mostly read from their files all the same.
     const away = m.machines.filter(
-      (x) =>
-        x.state !== "up" && m.history.some((row) => row.m === x.m && !row.open),
+      (x) => x.state !== "up" && rows.some((row) => row.m === x.m && !row.open),
     );
     return html`<section class="standard-page history-page">
       <header class="pane-header">
@@ -1267,7 +1271,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
       ${away.map((x) => {
-        const all = m.history.every((row) => row.m !== x.m || !row.open);
+        const all = rows.every((row) => row.m !== x.m || !row.open);
         const which = all ? "these" : "the greyed ones";
         // This computer isn't named, and someone who doesn't use herdr would know nothing to do
         // with its name.
@@ -1280,27 +1284,38 @@ export class HubApp extends SignalWatcher(LitElement) {
         </p>`;
       })}
       ${
-        m.history.length
+        rows.length
           ? html`<div class="history-rows">
-              ${m.history.map((row) => this.pastRow(row, away))}
+              ${rows.map((row) => this.pastRow(row, away))}
             </div>`
           : html`<div class="empty">
               <span class="empty-mark">◷</span>
-              <h2>No conversations yet</h2>
-              <p>They appear once the hub has seen an agent.</p>
+              <h2>
+                ${m.history.length ? "No past conversations" : "No conversations yet"}
+              </h2>
+              <p>
+                ${m.history.length ? "Those in your list show up in a search." : "They appear once the hub has seen an agent."}
+              </p>
               ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
             </div>`
       }
     </section>`;
+  }
+  /** The box or host agent a History row belongs to, while it's in the list of agents. */
+  private listedAgent(row: HistoryRow) {
+    return isBoxTarget(row.m)
+      ? this.hub.agents.find((a) => a.m === row.m && a.term === row.term)
+      : undefined;
   }
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
   private pastRow(row: HistoryRow, away: Machine[]) {
     const m = this.hub;
     const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
     // A box or host agent that's still listed is opened as itself, where Resume is.
-    const agent = isBoxTarget(row.m)
-      ? m.agents.find((a) => a.m === row.m && a.term === row.term)
-      : undefined;
+    const agent = this.listedAgent(row);
+    const running = agent
+      ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
+      : row.live;
     const where = [machine, row.cwd].filter(Boolean).join(" · ");
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
@@ -1312,7 +1327,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       >
       <span class="row-line2 history-line"
         >${where ? html`<span class="history-where">${where}</span><span>&nbsp;·&nbsp;</span>` : nothing}<span
-          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${row.live ? " · Live" : ""}</span
+          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${running ? " · Running" : ""}</span
         ></span
       >
     </button>`;

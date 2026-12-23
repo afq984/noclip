@@ -46,9 +46,11 @@ const files = () => [
   }),
 ];
 const rows = (page: Page) => page.locator(".history-row");
-const openHistory = async (page: Page) => {
+/** The host agent is in the list of agents, so only a search shows its row. */
+const openHistory = async (page: Page, search = "") => {
   await page.goto("/history?mock=1&scenario=box-host-mixed");
-  await expect(rows(page)).toHaveCount(2);
+  if (search) await page.getByRole("searchbox").fill(search);
+  await expect(rows(page)).toHaveCount(search ? 2 : 1);
 };
 
 for (const [device, viewport] of [
@@ -62,7 +64,7 @@ for (const [device, viewport] of [
       page,
     }) => {
       await withHistory(page, files());
-      await openHistory(page);
+      await openHistory(page, "claude");
       await expect(page.locator(".history-away")).toHaveCount(0);
       await expect(page.locator(".history-row.stale")).toHaveCount(0);
       await expect(rows(page).first().locator(".history-where")).toHaveText(
@@ -94,7 +96,7 @@ for (const [device, viewport] of [
       page,
     }) => {
       await withHistory(page, files());
-      await openHistory(page);
+      await openHistory(page, "claude");
       await rows(page).nth(1).click();
       await expect(page).toHaveURL(/\/a\/box:host\/a-1-stopped/);
       await expect(page.getByTestId("resume")).toBeVisible();
@@ -105,6 +107,37 @@ for (const [device, viewport] of [
     });
   });
 
+test("what's in the list of agents is left out, but for a search", async ({
+  page,
+}) => {
+  await withHistory(page, [
+    ...files(),
+    row({ key: "claude/running", title: "At work now", live: true }),
+  ]);
+  await openHistory(page);
+  await expect(rows(page)).toContainText("From a terminal");
+  const search = page.getByRole("searchbox");
+  await search.fill("work");
+  await expect(rows(page)).toHaveText(/At work now.*· Running/s);
+  // A listed agent that has stopped is found too, and isn't running.
+  await search.fill("host agent");
+  await expect(rows(page)).toHaveText(/A host agent's/);
+  await expect(rows(page)).not.toContainText("Running");
+  await search.fill("");
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("History with nothing but listed agents says where they are", async ({
+  page,
+}) => {
+  await withHistory(page, files().slice(1));
+  await page.goto("/history?mock=1&scenario=box-host-mixed");
+  await expect(
+    page.getByRole("heading", { name: "No past conversations" }),
+  ).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+});
+
 test("only the rows that can't be opened are greyed, and said", async ({
   page,
 }) => {
@@ -112,7 +145,8 @@ test("only the rows that can't be opened are greyed, and said", async ({
     ...files().slice(0, 1),
     row({ key: "agy/gone", term: "t-gone", title: "No file", open: false }),
   ]);
-  await openHistory(page);
+  await page.goto("/history?mock=1&scenario=box-host-mixed");
+  await expect(rows(page)).toHaveCount(2);
   await expect(page.locator(".history-away")).toHaveText(
     "The greyed ones can't be opened now.",
   );
