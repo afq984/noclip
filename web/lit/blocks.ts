@@ -14,6 +14,9 @@ export function blocks(
   events: TranscriptEvent[],
   model: HubStore,
   chat?: ChatSlots,
+  /** Every event of the page that's on screen, which `events` is part of. It isn't always the
+   * model's page: the old one stays up while a new one is read. */
+  all: TranscriptEvent[] = events,
 ) {
   const replaces = (event: TranscriptEvent) =>
     !!(
@@ -26,7 +29,7 @@ export function blocks(
           );
         })())
     );
-  const loaded = callNames(model.page?.events ?? events);
+  const loaded = callNames(all);
   events = events.filter(
     (e) =>
       (!chat?.skipped.has(e.id) || chat.cards.has(e.id)) &&

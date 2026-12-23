@@ -520,9 +520,11 @@ test("a conversation says its records in the reader's words", async ({
     });
   });
   await page.goto("/a/local/claude?mock=1");
-  const rows = page.locator("summary.step");
-  await expect(rows.filter({ hasText: "Bash" })).toContainText("1 line");
+  await expect(page.getByRole("button", { name: /^Bash/ })).toContainText(
+    "1 line",
+  );
   await expect(page.getByText("1 lines")).toHaveCount(0);
+  const rows = page.locator("summary.step");
   for (const heading of [
     "Command output",
     "Summary of the conversation so far",

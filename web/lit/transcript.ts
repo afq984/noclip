@@ -1091,7 +1091,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 (turn) => turn.id,
                 (turn) =>
                   html`<div class="virtual-turn" data-turn=${turn.id}>
-                    ${blocks(turn.events, m, slots)}
+                    ${blocks(turn.events, m, slots, events)}
                   </div>`,
               )}
               ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
