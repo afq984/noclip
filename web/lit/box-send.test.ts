@@ -450,3 +450,23 @@ test("one behind a message the hub put off is held with it", async (t) => {
   assert.deepEqual(line(app, 0), [false, "yes"]);
   assert.deepEqual(line(app, 1), [false, "yes"]);
 });
+
+test("while a tapped notification is checked, only a message already posted reads sending", async (t) => {
+  const hub = boxHub("working");
+  hub.holdSendRequests(true);
+  const app = await run(t, hub);
+  await app.model.compose("One.");
+  await settle();
+  app.model.push.open({
+    t: "push.open",
+    url: "/a/local/one",
+    ask: { id: "a", hash: "h", title: "Allow?", options: [] },
+  });
+  await app.model.compose("Two.");
+  await settle();
+  assert.equal(app.posted().length, 1);
+  assert.deepEqual(line(app, 0), [true, undefined]);
+  assert.deepEqual(line(app, 1), [false, "yes"]);
+  app.model.push.clear();
+  assert.deepEqual(line(app, 1), [true, undefined]);
+});

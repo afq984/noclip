@@ -79,7 +79,8 @@ export class BoxSends {
   }
   /** Whether its line says "Sending…": from the tap, unless there's no connection, or the hub
    * has put off it or the one it waits behind. One put off stays held through its retries,
-   * or the line would flicker at each. */
+   * or the line would flicker at each. None is posted while a tapped notification is
+   * checked, so only one posted before that still reads so. */
   sendingNow(model: HubStore, m: BoxMessage) {
     const ahead = this.all.find(
       (x) =>
@@ -87,7 +88,8 @@ export class BoxSends {
         x.agent === m.agent &&
         !(x.state || x.first || x.rejected || x.elsewhere),
     );
-    return model.online && !m.notNow && !ahead?.notNow;
+    const paused = model.push.pending && !m.posted;
+    return model.online && !paused && !m.notNow && !ahead?.notNow;
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
