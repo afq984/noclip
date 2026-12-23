@@ -1,6 +1,6 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
-import { isBoxTarget } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import {
   boxReadText,
   inputRecoveryText,
@@ -412,7 +412,7 @@ export class HubStore extends HubState {
       this.machine &&
       this.key &&
       r.id === conversationID(this.machine, this.key)
-      ? boxReadText(r.code)
+      ? boxReadText(r.code, this.machine === boxMachine("host"))
       : undefined;
   }
   /** Asks once more for a box conversation the hub refused for now, after a pause that

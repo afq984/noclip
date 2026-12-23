@@ -1899,3 +1899,30 @@ test("a box conversation refused for now is asked for again while it is on scree
   t.mock.timers.tick(60_000);
   assert.equal(sent.length, 3, "after leaving");
 });
+
+test("a refused open of a host agent's conversation names the host, not a box", async (t) => {
+  const { model } = await setup(t);
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:host",
+      term: "a",
+      box: { box: "host", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:host/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  for (const [code, says] of [
+    ["box_unavailable", "Host can’t be read right now."],
+    ["box_failed", "The conversation couldn’t be read from Host."],
+    ["queue_full", "Too many conversations are being read. Trying again."],
+    ["not_found", "This part of the conversation could not be found."],
+  ]) {
+    receive({ t: "err", re, code, msg: code });
+    assert.equal(model.refusal, says);
+  }
+});
