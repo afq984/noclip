@@ -2,7 +2,8 @@ import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
 // Create, Start and Resume are saved before the app says they're under way: a reload loses
-// nothing it has said it's doing. A store that fails or doesn't answer leaves no button dead.
+// nothing it has said it's doing. A store that fails or doesn't answer leaves none of the three
+// buttons dead, and a message's text stays in its field until it's saved.
 
 /** Holds back every write to the app's store: a write transaction opened before them, and kept
  * busy, has the app's wait behind it. A reload drops them, as it drops one not yet done. */
@@ -240,4 +241,47 @@ test("a Start and a Resume whose writes have no answer go on too", async ({
   await holdWrites(page);
   await page.getByTestId("resume").click();
   await expect(page.getByTestId("resume")).toHaveCount(0);
+});
+
+for (const [whose, url] of [
+  ["a box", "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working"],
+  ["a terminal", "/a/local/live?mock=1"],
+] as const)
+  test(`a message to ${whose} agent stays in its field until it's saved`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    await field.fill("Precious words");
+    await holdWrites(page);
+    await page.getByTestId("composer-send").click();
+    // Well past the limit that Create, Start and Resume give their writes.
+    await page.waitForTimeout(1500);
+    await expect(field).toHaveValue("Precious words");
+    await page.reload();
+    await expect(field).toHaveValue("Precious words");
+  });
+
+test("a Start whose write is given up on keeps its message until the hub answers", async ({
+  page,
+}) => {
+  const screen = await newStart(page);
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { askRequest(message: { t: string }): unknown };
+    };
+    const ask = hub.askRequest.bind(hub);
+    hub.askRequest = (message) =>
+      message.t === "agent.start" ? new Promise(() => {}) : ask(message);
+  });
+  await holdWrites(page);
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(screen.getByRole("button", { name: "Starting…" })).toBeVisible();
+  await page.goto(hostStart);
+  await page.getByRole("button", { name: "New agent" }).click();
+  await screen.getByRole("button", { name: /Home/ }).click();
+  await expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+    "Look around",
+  );
 });

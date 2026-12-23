@@ -161,18 +161,20 @@ test("a write the store won't take answers false and says so", async (t) => {
   assert.equal(storage.warning, "");
 });
 
-test("a write without an answer is given up on, and a later one still wins", async (t) => {
+test("a write without an answer is waited for, unless the caller gives a limit", async (t) => {
   const fake = database(t);
   const storage = new LocalData();
   await storage.set("a", 0);
   fake.silent = true;
-  const since = Date.now();
-  assert.equal(await storage.set("a", 1), false);
-  assert.ok(Date.now() - since >= 900);
+  let answer: boolean | undefined;
+  const unlimited = storage.set("a", 1).then((done) => (answer = done));
+  assert.equal(await storage.set("b", 1, 100), false);
   assert.match(storage.warning, /Couldn't save/);
+  assert.equal(answer, undefined);
   fake.silent = false;
   // The browser runs overlapping writes in the order they were made.
   for (const done of fake.held) done();
+  assert.equal(await unlimited, true);
   assert.equal(await storage.set("a", 2), true);
   assert.equal(fake.rows.get("a"), 2);
   assert.equal(storage.warning, "");

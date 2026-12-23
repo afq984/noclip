@@ -28,8 +28,9 @@ const cantSave =
   "Couldn't save on this device. Free up storage, then close noclip and open it again.";
 /** Said of a write that failed or has had no answer, until a write goes through. */
 const unsaved = "Couldn't save on this device; keep this tab open.";
-/** How long a write goes unanswered before the app goes on as if it had failed. */
-const patience = 1000;
+/** The limit that Create, Start and Resume give their write: a button that does nothing is
+ * worse than a press a reload can lose. Writes that keep typed text have none. */
+export const pressLimit = 1000;
 
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
@@ -262,9 +263,10 @@ export class LocalData {
         }),
     );
   }
-  /** False if the database is there and didn't take the write, or hasn't said in time that it
-   * did; it may still take it later. It never throws. */
-  set(key: string, value: unknown): Promise<boolean> {
+  /** False if the database is there and didn't take the write. It never throws. It waits for
+   * the write however long that takes, unless the caller gives a `limit` in milliseconds: then
+   * it answers false after that, and the write may still be taken later. */
+  set(key: string, value: unknown, limit?: number): Promise<boolean> {
     const written = this.using(
       true,
       (db) =>
@@ -287,7 +289,7 @@ export class LocalData {
         this.warning = unsaved;
         resolve(false);
       };
-      const timer = setTimeout(failed, patience);
+      const timer = limit === undefined ? undefined : setTimeout(failed, limit);
       void written.then(
         (done) => {
           clearTimeout(timer);

@@ -6,6 +6,7 @@ import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import type { Refusal } from "./start-refused.ts";
 import { boxText } from "./box-send.ts";
+import { pressLimit } from "./storage.ts";
 
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
@@ -314,7 +315,7 @@ export class AgentStart {
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
     this.keeping.set(true);
-    await model.storage.set("agentStart", record);
+    await model.storage.set("agentStart", record, pressLimit);
     this.keeping.set(false);
     // The pairing ended, the phone is a new device, or the app is going.
     if (mine !== this.sent) return;
