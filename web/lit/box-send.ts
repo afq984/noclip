@@ -454,10 +454,15 @@ export class BoxSends {
   takeBack(model: HubStore, m: BoxMessage) {
     const now = this.find(m.rid);
     if (!now || this.cancellable(model, now) !== "yes") return;
-    // Where the field already holds words, they are the newer ones, and stay the ones it's for.
-    if (!hasWords(model.draft)) model.terminalWords.back(model, now.rid);
-    model.setDraft([model.draft, now.text].filter(Boolean).join("\n"));
-    this.dismiss(model, now);
+    this.edit(model, now);
+  }
+  /** Puts a message's text back in the draft, to be changed and sent or not. */
+  edit(model: HubStore, m: BoxMessage) {
+    // Where the field already holds a terminal's words, they are the newer ones, and stay the
+    // ones it's for.
+    if (!hasWords(model.draft)) model.terminalWords.back(model, m.rid);
+    model.setDraft([model.draft, m.text].filter(Boolean).join("\n"));
+    this.dismiss(model, m);
   }
   /** Drops one that was never posted, or one the user has seen the end of. */
   dismiss(model: HubStore, m: BoxMessage) {
