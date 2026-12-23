@@ -188,7 +188,9 @@ test("a machine that isn't there and lists nothing has no heading", async ({
   ).toBeVisible();
   await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByText("Not connected")).toBeVisible();
+  await expect(
+    page.locator(".setting-row").filter({ hasText: "Local" }),
+  ).toContainText("Not connected");
   await expect(page.getByText(/⚠|Unreachable/)).toHaveCount(0);
 });
 
@@ -287,7 +289,21 @@ test("“Nothing needs you” isn't in the colour of what does", async ({
   const heading = page.getByTestId("needs-you").getByRole("heading");
   await expect(heading).toContainText("Needs you");
   await expect(heading).toHaveClass(/group-h--attention/);
-  await firstDay(page);
+  // Agents that ask for nothing: with none at all, the heading isn't there.
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        agents: json.agents.filter(
+          (a: { status: string }) => a.status === "idle",
+        ),
+      },
+    });
+  });
+  await page.reload();
   await expect(heading).toHaveText("Nothing needs you");
   await expect(heading).not.toHaveClass(/group-h--attention/);
 });
