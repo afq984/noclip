@@ -32,6 +32,10 @@ export const thisComputer = (m: string) =>
 export const firstList = "first list";
 /** Where `read` keeps how many results of a box's or host agent this device has seen. */
 export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
+/** Where `read` keeps that this device has had a start that failed on screen. By run: a later
+ * attempt that fails too is news again. */
+export const failureSeen = (a: Agent) =>
+  `failed ${a.m}/${a.term} ${a.driver?.run}`;
 /**
  * The row's status. The hub leaves a box's or host agent "idle" while agents of its own run
  * behind its turn (api.md, "Background work"): it's still working. It says no "done" of one
@@ -131,11 +135,15 @@ export function toggleStopped(model: HubStore, box: string) {
 }
 /**
  * Whether an agent's row goes in that fold: it has stopped, and there's nothing more to say of
- * it. One that couldn't start, or lost a turn's outcome, stays out. So does the one that's open,
+ * it. One that lost a turn's outcome stays out, as does one that couldn't start until it has been
+ * on screen. So does the one that's open,
  * while the fold is closed: a tap inside an open fold moves no row.
  */
 export function inStoppedFold(model: HubStore, a: Agent) {
-  const ended = a.driver?.state === "stopped" || stoppedUnready(a);
+  const ended =
+    a.driver?.state === "stopped" ||
+    stoppedUnready(a) ||
+    (a.driver?.state === "failed" && !!model.read[failureSeen(a)]);
   if (!a.box || !ended || lostOutcome(a)) return false;
   const open = model.agent?.m === a.m && model.agent.term === a.term;
   return !open || showsStopped(model, a.box.box);

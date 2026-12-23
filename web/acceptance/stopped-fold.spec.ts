@@ -127,3 +127,27 @@ test("on a phone the open agent folds once the list is back", async ({
   await expect(fold(page, 2)).toBeVisible();
   expect(await names(page)).toEqual(atWork);
 });
+
+test.describe("on a phone, a start that failed", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("joins the fold once it was opened and left", async ({ page }) => {
+    await open(page);
+    expect(await names(page)).toEqual(atWork);
+    await rows(page).filter({ hasText: "a-3-failed" }).click();
+    await expect(page.getByTestId("start-failed")).toBeVisible();
+    // Not from under the finger while it's open.
+    expect(await names(page)).toEqual(atWork);
+    await page.getByTestId("back-agents").click();
+    const left = atWork.filter((name) => name !== "a-3-failed");
+    await expect(fold(page, 3)).toBeVisible();
+    expect(await names(page)).toEqual(left);
+    // A later attempt that fails too is news again.
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-3-failed", {
+        driver: { state: "failed", run: "j-next", reason: "init_failed" },
+      }),
+    );
+    await expect(fold(page, 2)).toBeVisible();
+    expect(await names(page)).toEqual(atWork);
+  });
+});
