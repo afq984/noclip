@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 import type { Agent } from "../shared/protocol.ts";
@@ -79,23 +80,20 @@ test("a working agent is said to lose its unfinished work", async ({
   );
 });
 
-for (const [folder, written] of [
-  ["~", "~"],
-  ["~/My notes", "~/'My notes'"],
-  ["~/a/it's $HOME; `x`", "~/'a/it'\\''s $HOME; `x`'"],
-  ["/srv/a b", "'/srv/a b'"],
-  ["~/back\\slash", "~/'back'\\\\'slash'"],
-  ["~/données/été", "~/données/été"],
-  ["~/a$(id)", "~/'a$(id)'"],
-] as const)
-  test(`the folder is written so that the shell takes it: ${folder}`, async ({
+// The hub's tests run the same lines in a shell, and one with Claude Code (boxes/bothways_test.go).
+const lines = JSON.parse(
+  readFileSync(
+    new URL("../lit/testdata/terminal-lines.json", import.meta.url),
+    "utf8",
+  ),
+) as { cwd: string; command: string }[];
+for (const { cwd, command: line } of lines)
+  test(`the folder is written so that the shell takes it: ${cwd}`, async ({
     page,
   }) => {
-    await open(page, { cwd: folder, driver: ended });
+    await open(page, { cwd, driver: ended });
     await ask(page);
-    await expect(command(page)).toHaveText(
-      `cd ${written} && claude --resume ${session}`,
-    );
+    await expect(command(page)).toHaveText(line.replace("SESSION", session));
   });
 
 test("where the browser refuses the clipboard, the command is selected", async ({

@@ -237,8 +237,8 @@ func claudes(t *testing.T) (found []string) {
 }
 
 // isolateClaude reruns this test inside bubblewrap, with the box program and the
-// pinned CLI and no network but loopback.
-func isolateClaude(t *testing.T) {
+// pinned CLI and no network but loopback. more is what else bubblewrap is told.
+func isolateClaude(t *testing.T, more ...string) {
 	bin := testherdr.RequireBinary(t, "NOCLIP_CLAUDE_BIN")
 	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
@@ -250,12 +250,14 @@ func isolateClaude(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), limit+10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net",
+	args := append([]string{"--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net",
 		"--unshare-ipc", "--unshare-uts", "--new-session", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
 		"--symlink", "usr/sbin", "/sbin", "--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc",
 		"--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/etc", "--dir", "/run", "--dir", "/home",
 		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", exe, "/opt/probe",
-		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+		"--chdir", "/tmp"}, more...)
+	args = append(args, "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideReal + "=1", interruptRounds + "=" + rounds}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
