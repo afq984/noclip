@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/history"
 )
 
@@ -96,6 +97,45 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
 		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
 		"elsewhere 00000008 Away open=false", "local 00000009 Gone open=false")
+	// Only a Claude Code conversation of this computer's that no agent has can
+	// go on, and on the host while it is on.
+	goesOn := func(rows []historyRow) (out []string) {
+		for _, r := range rows {
+			if c := r.Continue; c != nil {
+				out = append(out, r.Key[len("claude/"):][:8]+" "+c.Box+c.Why)
+			}
+		}
+		return out
+	}
+	if got := fmt.Sprint(goesOn(rows)); got != "[00000004 host_off 00000002 host_off 00000001 host_off]" {
+		t.Fatal(got)
+	}
+	f.s.State.Box(hub.Box{Box: "host", Kind: "host", Harnesses: []string{"claude"}, Phase: "running"})
+	on, _ := ask(map[string]any{})
+	if got := fmt.Sprint(goesOn(on)); got != "[00000004 host 00000002 host 00000001 host]" {
+		t.Fatal(got)
+	}
+	// A start that failed to take one over leaves it to be taken again.
+	for _, q := range []string{
+		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan,outcome)
+			VALUES('host','i',2,'j-2','agent','device','k2','a-2','claude',1,'` + sessionID(4) + `','attach','/h/src','m','m','owner',1,'off',0,'notStarted')`,
+		`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-2','j-2','claude','Took','` + sessionID(4) + `','ended')`,
+	} {
+		_, err := f.s.Store.DB.Exec(q)
+		check(t, err)
+	}
+	failed, _ := ask(map[string]any{})
+	expect(failed[:1], "local 00000004 Task 4 open=true")
+	_, err := f.s.Store.DB.Exec(`UPDATE box_drivers SET disposition='live' WHERE agent='a-2'`)
+	check(t, err)
+	taken, _ := ask(map[string]any{"q": "Took"})
+	expect(taken, "box:host 00000004 Took open=true")
+	if got := fmt.Sprint(goesOn(taken), len(taken)); got != "[] 1" {
+		t.Fatal(got)
+	}
+	_, err = f.s.Store.DB.Exec(`DELETE FROM box_drivers WHERE agent='a-2'`)
+	check(t, err)
 	if rows[0].Cwd != "/home/u/web" || rows[0].Live || rows[0].Term != "" || rows[2].Live {
 		t.Fatalf("%+v", rows)
 	}
@@ -112,7 +152,7 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	// A conversation a host agent had and a terminal showed is one row, the
 	// terminal's while it runs there. Boxes off, the host agent's isn't listed
 	// as this computer's.
-	_, err := f.s.Store.DB.Exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+	_, err = f.s.Store.DB.Exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
 		VALUES('local','claude/` + sessionID(3) + `','claude','t3','Resumed',1,5,6)`)
 	check(t, err)
 	only := map[string]any{"q": "Helper"}

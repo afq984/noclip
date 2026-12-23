@@ -1112,7 +1112,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   hub takes the file, the session's ID and the folder it ran in from its own look at this computer's conversations,
   never from the app, and the new agent resumes that session as it is. `box` is `host`, and `harness` `claude`: a
   Codex conversation, or any box, is `not_supported`, as a box has no conversation that noclip didn't start. With
-  `folder` or `message` it is `bad_request`; the app sends its message once the agent is there.
+  `folder` or `message` it is `bad_request`; the app sends its message once the agent is there. Without a `name`
+  the agent gets the conversation's title, cut to fit, where that is a name.
   - `not_found`: the key names no conversation that History would list. The folder is refused as `agent.resume`
     refuses one, `why: "missing"` also for a folder that has become a link.
   - `session_taken`: an agent has this session, `detail: {box, agent}`, and the app opens that one. A start that failed

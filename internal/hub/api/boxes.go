@@ -13,9 +13,11 @@ import (
 	"unicode"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // Boxes is what an app is told about boxes, and what it can ask.
@@ -118,15 +120,27 @@ func (x *connection) powerBox(id, box string, on bool) {
 func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
 		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"),
-		Name: get[string](req, "name")}
+		Name: get[string](req, "name"), AcceptIncompleteScan: get[bool](req, "acceptIncompleteScan")}
 	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
 		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
 	}
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
+	var kept transcript.Key // the conversation to go on with
+	if given("session") {
+		var err error
+		key := get[string](req, "session")
+		if kept, err = transcript.ParseKey(key); err != nil || kept.Subagent != "" || given("folder") || given("message") {
+			x.err(id, "bad_request")
+			return
+		}
+		q.Session, q.Conversation = kept.Session, x.s.conversation(key)
+	}
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
+		x.err(id, "not_supported") // a box has no conversation noclip didn't start
 	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) ||
 		given("name") && !agentwire.ValidName(q.Name) || given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
 		x.err(id, "bad_request")
@@ -137,6 +151,23 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 			made, err := x.s.Boxes.Start(context.Background(), q)
 			x.reply(id, x.s.started(q.Box, made, err), 0)
 		}()
+	}
+}
+
+// conversation finds one of this computer's conversations among those History
+// lists, by its key: its folder and title, as its file has them.
+func (s *Server) conversation(key string) func() (folder, title string, ok bool) {
+	return func() (string, string, bool) {
+		if s.Files == nil {
+			return "", "", false
+		}
+		for _, f := range s.Files.Sessions() {
+			if f.Key == key {
+				head, ok := s.Files.Head(f)
+				return head.Cwd, head.Title, ok
+			}
+		}
+		return "", "", false
 	}
 }
 
@@ -256,6 +287,13 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 	if why, ok := errors.AsType[BoxesOff](err); ok {
 		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
 	}
+	if taken, ok := errors.AsType[boxes.Taken](err); ok {
+		return boxError("session_taken", "session_taken", map[string]string{"box": taken.Box, "agent": taken.Agent})
+	}
+	if why, ok := errors.AsType[boxes.Refusal](err); ok { // the session is held, or that can't be told
+		log.Printf("box %s: no agent started: %v", box, err)
+		return boxError(string(why), string(why), nil)
+	}
 	switch {
 	case err == nil:
 		return map[string]any{"t": "ok", "box": box, "agent": made.Agent, "run": made.Run}
@@ -263,6 +301,8 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrFolder):
 		return folderRefused(err)
+	case errors.Is(err, boxes.ErrNoConversation):
+		return boxError("not_found", "not_found", nil)
 	case errors.Is(err, boxes.ErrNotOffered):
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
