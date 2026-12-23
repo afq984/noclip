@@ -95,12 +95,15 @@ func caughtUp(got streamProgress, target wire.Stream) bool {
 }
 
 // reached says the pass read every agent as far as the box had come when it
-// began. A busy agent always has more. A full journal needs an idle pass, which
-// tells a stall.
+// began, or as much as one visit reads: the live loop reads the rest. With a
+// full journal, only an idle pass tells whether a line that isn't whole is stuck,
+// and admission opens no box before that.
 func (p outputPass) reached() bool {
 	for k, s := range p.status {
 		got := p.seen[k]
-		if s.Stdout.Full || s.Stderr.Full || got.Stdout.Full || got.Stderr.Full || !caughtUp(got.Stdout, s.Stdout) || !caughtUp(got.Stderr, s.Stderr) {
+		full := s.Stdout.Full || s.Stderr.Full || got.Stdout.Full || got.Stderr.Full
+		stuck := full && !got.Capped && (got.Partial || got.Stdout.Stalled || got.Stderr.Stalled)
+		if stuck || !got.More && (!caughtUp(got.Stdout, s.Stdout) || !caughtUp(got.Stderr, s.Stderr)) {
 			return false
 		}
 	}
@@ -150,7 +153,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 			for _, k := range w.agents {
 				p, ok := pass.status[k]
 				got := pass.seen[k]
-				if !ok || p.LastID > w.last[k] || !caughtUp(got.Stdout, p.Stdout) || !caughtUp(got.Stderr, p.Stderr) {
+				if !ok || p.LastID > w.last[k] || !got.More && (!caughtUp(got.Stdout, p.Stdout) || !caughtUp(got.Stderr, p.Stderr)) {
 					return outputPass{}, refuse(k, "its writes or output don't match the saved ones", errStale)
 				}
 				if p.Exit != nil || p.ExitUnknown {

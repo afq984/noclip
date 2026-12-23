@@ -340,6 +340,91 @@ func TestDeliveryAgentEnds(t *testing.T) {
 	}
 }
 
+// An agent took its message while no hub ran, and said so behind more output
+// than opening the box reads. That still counts for the message, also when the
+// agent has ended since.
+func TestDeliveryBacklog(t *testing.T) {
+	for _, then := range []string{"ends", "goes on"} {
+		t.Run(then, func(t *testing.T) {
+			f := liveFleet(t, 1)
+			f.paired(t, "device")
+			id := f.ids[0]
+			script := `read -r line; printf '%s\n' "$line" >>"$dir/in"; wait go
+				i=0; while [ $i -lt 60 ]; do i=$((i+1)); printf '{"type":"assistant","n":"%s"}\n' "$long"; done
+				uuid=${line##*\"uuid\":\"}; uuid=${uuid%%\"*}
+				for state in queued started; do
+					printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"` + claude.LineID(id, "session", "a") + `"}\n' "$uuid" $state
+				done
+				echo '{"type":"result","subtype":"success","is_error":false}'; : >"$dir/said"; `
+			script = `long=$(head -c 50000 /dev/zero | tr '\0' x); ` + script
+			if then == "goes on" {
+				script += takes(id, "a")
+			}
+			dir := f.agent(t, id, "a", script)
+			until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+			first := f.message(t, "device", id, "a", "1")
+			until(t, "the write", func() bool { return f.says(t, id, first) == "dispatched written -" })
+			f.message(t, "device", id, "a", "2")
+			f.m.Bar()
+			if !f.m.Close() {
+				t.Fatal("a box call is left")
+			}
+			f.m = nil
+			check(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0600))
+			until(t, "the agent's output", func() bool { _, err := os.Stat(filepath.Join(dir, "said")); return err == nil })
+			f.hub(t)
+			f.opened(t, id)
+			var read int64
+			check(t, f.db.DB.QueryRow("SELECT stdout_consumed FROM box_processes").Scan(&read))
+			t.Logf("opened after %d bytes", read)
+			var seen []string // what the first message read, one after the other
+			until(t, "both messages", func() bool {
+				all, err := SendsSince(t.Context(), f.db, "device", 0, 10)
+				check(t, err)
+				open := 0
+				for _, s := range all {
+					if s.State != "done" {
+						open++
+					}
+					if s.RID != f.rid(t, id, first) {
+						continue
+					}
+					now := strings.TrimSpace(strings.Join(append([]string{s.State, s.Outcome}, s.Receipt...), " "))
+					if len(seen) == 0 || seen[len(seen)-1] != now {
+						seen = append(seen, now)
+					}
+				}
+				return open == 0
+			})
+			if len(seen) == 0 || seen[len(seen)-1] != "done delivered acknowledged started" {
+				t.Errorf("the first one read %q", seen)
+			}
+			for _, now := range seen {
+				if now != "sending" && !strings.HasPrefix(now, "done delivered") {
+					t.Errorf("it read %q on the way: %q", now, seen)
+				}
+			}
+			second, arrived := "discarded - agent_gone", 1
+			if then == "goes on" {
+				second, arrived = "dispatched written -", 2
+			}
+			if got := f.says(t, id, first+1); got != second {
+				t.Errorf("the second one reads %q, want %q", got, second)
+			}
+			if got := took(t, dir); len(got) != arrived {
+				t.Errorf("was sent %d messages, want %d", len(got), arrived)
+			}
+		})
+	}
+}
+
+// rid is the app's name for a message.
+func (f *fleet) rid(t *testing.T, box string, message uint64) (rid string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow("SELECT rid FROM box_sends WHERE box=? AND hub_id=?", box, message).Scan(&rid))
+	return rid
+}
+
 // A message that waits for a new run ends with it when the run never starts,
 // also when nobody can tell. None is dropped while the start is pending.
 func TestDeliveryStartFails(t *testing.T) {

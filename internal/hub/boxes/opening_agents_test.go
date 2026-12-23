@@ -140,7 +140,8 @@ func TestOpenBlamesNoAgent(t *testing.T) {
 	}
 }
 
-// A backlog that takes many passes is read to its end before the box opens.
+// A box opens once each agent was visited, however much is still unread. The
+// live loop reads the rest from where the opening stopped.
 func TestOpenBacklog(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr"} {
 		t.Run(stream, func(t *testing.T) {
@@ -161,10 +162,38 @@ func TestOpenBacklog(t *testing.T) {
 			})
 			check(t, x.err)
 			at := p.point(t, p.k)
-			if at.Stdout+at.Stderr != end || x.pass.More {
+			if got := at.Stdout + at.Stderr; got == 0 || got == end || !x.pass.More {
 				t.Fatalf("read %+v of %d, more %v", at, end, x.pass.More)
 			}
 		})
+	}
+}
+
+// What one visit left unread doesn't keep a box closed. A line that may be stuck
+// in a full journal does, until an idle pass has told.
+func TestReached(t *testing.T) {
+	ahead := wire.Process{Stdout: wire.Stream{End: 9}}
+	full := wire.Process{Stdout: wire.Stream{End: 9, Full: true}}
+	for _, c := range []struct {
+		name string
+		read readProgress
+		box  wire.Process
+		want bool
+	}{
+		{"read to the end", readProgress{Stdout: streamProgress{End: 9}}, ahead, true},
+		{"a part line at the end", readProgress{Stdout: streamProgress{End: 9}, Partial: true}, ahead, true},
+		{"not visited", readProgress{}, ahead, false},
+		{"a visit's worth", readProgress{Stdout: streamProgress{End: 5}, More: true}, ahead, true},
+		{"a visit's worth, the journal full", readProgress{Stdout: streamProgress{End: 5}, More: true}, full, true},
+		{"a part line, the journal full", readProgress{Stdout: streamProgress{End: 5}, More: true, Partial: true}, full, false},
+		{"stalled, the journal full", readProgress{Stdout: streamProgress{End: 5, Stalled: true}, More: true}, full, false},
+		{"given up, the journal full", readProgress{Stdout: streamProgress{End: 5, Stalled: true}, Capped: true}, full, true},
+	} {
+		k := child{Process: 1}
+		p := outputPass{status: map[child]wire.Process{k: c.box}, seen: map[child]readProgress{k: c.read}, More: true}
+		if got := p.reached(); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }
 

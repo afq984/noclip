@@ -128,7 +128,9 @@ box whose agents write, and at least 50 ms, so that busy boxes leave the databas
 
 **What it tells,** in order for each box and only after saving: each live frame, that an agent's
 process is gone, and that an agent's record changed. Receivers only queue. What was read
-while a box was being opened isn't told, so they read again after each opening.
+while a box was being opened isn't told, so they read again after each opening. Opening reads
+only a little over 512 KiB of each agent. The loop reads what is left and tells of it like of
+anything new, however old it is.
 
 ## Migration rule
 
