@@ -2055,8 +2055,10 @@ test("a start without an answer is given up, or tried again", async ({
   await expect(notice).toHaveCount(0);
   await expect(field).toBeEditable();
   await expect(field).toHaveValue("go");
+  // Exact: the "No answer" notice has the same sentence in it.
   const maybe = screen.getByText(
     "The agent may have started; look in the list.",
+    { exact: true },
   );
   await expect(maybe).toBeVisible();
   await press(2);
