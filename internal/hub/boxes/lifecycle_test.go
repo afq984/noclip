@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -820,7 +821,11 @@ func TestUnitFreshAttempt(t *testing.T) {
 				s := u.s
 				s.DataHome = s.Home + "/elsewhere"
 				s.Republish = func(string, launch.Settings, SaveFolder) error { t.Fatal("published under changed roots"); return nil }
-				refused(t, "moved roots", u.m.SetRunning(ctx, u.id, s, true))
+				why, ok := errors.AsType[Moved](u.m.SetRunning(ctx, u.id, s, true))
+				if !ok || why.Was != u.s.DataHome || why.Now != s.DataHome || !strings.Contains(why.Error(), "XDG_DATA_HOME") {
+					t.Fatal("moved roots:", why)
+				}
+				check(t, u.m.SetRunning(ctx, u.id, s, false)) // a Stop needs only the runtime folder
 				if u.installs != 1 || u.starts != 0 {
 					t.Fatal("wrote despite relocation")
 				}

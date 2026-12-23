@@ -235,6 +235,9 @@ func powered(box string, err error) map[string]any {
 	if why, ok := errors.AsType[NotSetUp](err); ok {
 		msg = why.Error()
 	}
+	if why, ok := errors.AsType[boxes.Moved](err); ok {
+		msg = NotSetUp(why.Error()).Error() // cut like the others
+	}
 	if code == "outcome_unknown" {
 		return boxError(code, msg, nil)
 	}

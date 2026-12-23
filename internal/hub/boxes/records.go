@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -24,6 +25,35 @@ type records struct{ db *store.Store }
 
 type roots struct {
 	Home, ConfigHome, DataHome, RuntimeDir, StateDir string
+}
+
+// Moved refuses a request for a box that was set up with a folder the hub no
+// longer has there. The app is shown it: the paths are the host's own.
+type Moved struct{ Folder, Was, Now string }
+
+func (e Moved) Error() string {
+	return fmt.Sprintf("this box was set up with %s at %s, and the hub now has %s: restart the hub with the first to use the box",
+		e.Folder, e.Was, e.Now)
+}
+
+// moved names the first folder a request needs that isn't where the box was set
+// up with it. A Stop needs only the runtime folder, which comes first.
+func moved(was, now roots, on bool) error {
+	for _, f := range []struct{ name, was, now string }{
+		{"the runtime folder (XDG_RUNTIME_DIR)", was.RuntimeDir, now.RuntimeDir},
+		{"the home folder (HOME)", was.Home, now.Home},
+		{"the config folder (XDG_CONFIG_HOME)", was.ConfigHome, now.ConfigHome},
+		{"the data folder (XDG_DATA_HOME)", was.DataHome, now.DataHome},
+		{"the hub's state folder", was.StateDir, now.StateDir},
+	} {
+		if f.was != f.now {
+			return Moved{f.name, f.was, f.now}
+		}
+		if !on {
+			break
+		}
+	}
+	return nil
 }
 
 // A snapshot of one box and its active instance. Zero revisions and the
