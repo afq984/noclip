@@ -40,8 +40,10 @@ function refusal(
     return "Can’t resume: noclip couldn’t check what else uses this session.";
   if (reply.code === "scan_incomplete")
     return "noclip couldn’t check every process for this session.";
-  if (reply.code === "box_unavailable")
-    return "Can’t resume: the box isn’t ready.";
+  if (reply.code === "box_unavailable") {
+    const host = model.boxes.find((b) => b.box === box)?.kind === "host";
+    return `Can’t resume: the ${host ? "host" : "box"} isn’t ready.`;
+  }
   if (why && folder) {
     const at = shownFolder(folder);
     return {

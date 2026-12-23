@@ -238,3 +238,58 @@ test("an agent that may be on another session is named as the cause", async ({
     "Can’t resume: another agent may have moved to another session. Stop it first.",
   );
 });
+
+// The host's program died: its phase says failed, and the hub starts it for the next start or
+// resume.
+const hostAgent = (term: string) =>
+  `/a/box:host/${term}?mock=1&scenario=box-host-failed`;
+
+test("an agent of a failed host is resumed, and that starts the host", async ({
+  page,
+}) => {
+  await page.goto(hostAgent("a-scenario"));
+  await expect(hint(page)).toHaveText("Host stopped. Resume starts it again.");
+  await expect(page.getByText("Failed")).toHaveCount(0);
+  await field(page).fill("Go on.");
+  await expect(send(page)).toBeDisabled();
+  await resume(page).click();
+  await expect(resume(page)).toHaveCount(0);
+  await expect(send(page)).toBeEnabled();
+  // The host runs again: the other agent's Resume is as for any.
+  await page.getByTestId("back-agents").click();
+  await page
+    .getByTestId("agents-list")
+    .locator('[data-agent="box:host/a-second"]')
+    .first()
+    .click();
+  await expect(hint(page)).toHaveText("Can't send: the agent has ended");
+  await expect(resume(page)).toBeVisible();
+});
+
+test("New agent starts on a failed host, and says so once", async ({
+  page,
+}) => {
+  await page.goto("/new?mock=1&scenario=box-host-failed");
+  const screen = page.getByTestId("new-agent");
+  await screen.locator(".place", { hasText: "Home" }).click();
+  await expect(
+    screen.getByText("Host stopped. It starts again with the next agent."),
+  ).toHaveCount(1);
+  await expect(screen.getByText("Failed")).toHaveCount(0);
+  await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page).toHaveURL(/\/a\/box:host\//);
+});
+
+test("a stopped box is started from there, and then Resume is offered", async ({
+  page,
+}) => {
+  await open(page, "ended-stopped-box");
+  await expect(hint(page)).toContainText("Can't send yet: box");
+  await page.getByRole("button", { name: "Start box…" }).click();
+  // The sheet takes no press for its first 600 ms.
+  await page.clock.runFor(700);
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(resume(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start box…" })).toHaveCount(0);
+});

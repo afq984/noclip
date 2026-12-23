@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstWords } from "./agent-start.ts";
+import { firstWords, takesAgents } from "./agent-start.ts";
+import type { Box } from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
 
 test("a start's name is the message's first words, cleaned as the hub asks", () => {
   const cases: [string, string][] = [
@@ -28,4 +30,19 @@ test("a start's name is the message's first words, cleaned as the hub asks", () 
   ];
   for (const [text, name] of cases)
     assert.equal(firstWords(text), name, JSON.stringify(text));
+});
+
+test("a stopped host takes a start, since the hub starts it; a box doesn't", () => {
+  const model = { boxSupport: { harnesses: [] } } as unknown as HubStore;
+  const takes = (box: Partial<Box>) =>
+    takesAgents(model, { phase: "stopped", ...box } as Box);
+  const host = { kind: "host" } as const;
+  assert.ok(takes(host));
+  assert.ok(takes({ ...host, reason: "exited" }));
+  assert.ok(takes({ ...host, reason: "start_failed" }));
+  assert.ok(!takes({ ...host, reason: "closed" }));
+  assert.ok(!takes({ ...host, reason: "unit_active" }));
+  assert.ok(!takes({ ...host, phase: "running", router: "recovering" }));
+  assert.ok(!takes({ ...host, phase: "stopping" }));
+  assert.ok(!takes({ reason: "exited" }));
 });

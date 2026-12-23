@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
+import { startsItself } from "../shared/box-status.ts";
 import {
   picks,
   recentPlaces,
@@ -209,6 +210,13 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               this.gaveUp
                 ? html`<p class="box-notice" role="alert">
                     The agent may have started; look in the list.
+                  </p>`
+                : nothing
+            }
+            ${
+              m.boxes.some(startsItself)
+                ? html`<p class="box-notice">
+                    Host stopped. It starts again with the next agent.
                   </p>`
                 : nothing
             }

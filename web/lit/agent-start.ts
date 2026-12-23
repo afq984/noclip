@@ -1,3 +1,4 @@
+import { startsItself } from "../shared/box-status.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
@@ -122,7 +123,9 @@ export function recentPlaces(model: HubStore): Place[] {
 
 /** Whether a box takes an agent now. */
 export const takesAgents = (model: HubStore, box: Box | undefined) =>
-  !!box && !model.boxSupport?.off && box.phase === "running" && !box.router;
+  !!box &&
+  !model.boxSupport?.off &&
+  ((box.phase === "running" && !box.router) || startsItself(box));
 
 /** Each harness and model that can be started in a box, the hub's default first. */
 export function picks(model: HubStore, box: Box | undefined) {
