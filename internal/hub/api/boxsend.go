@@ -109,7 +109,8 @@ func (x *connection) catchupBoxSends() {
 		return // no box was ever made, or the next look finds them
 	}
 	for _, s := range all {
-		if s.Started() && time.Since(time.UnixMilli(s.At)) < startedAfter {
+		// A time to come says that the clock was set back, not how long to wait.
+		if age := time.Since(time.UnixMilli(s.At)); s.Started() && 0 <= age && age < startedAfter {
 			return
 		}
 		x.out.push(sendState(s), 2)

@@ -263,6 +263,11 @@ func TestBoxSendStartedWaits(t *testing.T) {
 	if took := time.Since(begun); took < startedAfter {
 		t.Fatal("told after", took)
 	}
+	// The hub's clock was set back since.
+	m.says(1, "refused", 4, begun.Add(time.Hour))
+	if p := nextState(t, c); p.Version != 4 || len(p.Receipt) != 2 {
+		t.Fatalf("after the clock was set back: %+v", p)
+	}
 }
 
 // send.query takes the rids of both kinds. The other two know no box message.
