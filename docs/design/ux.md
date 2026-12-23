@@ -649,7 +649,7 @@ agents, and box tools come later.
 ### 4.8 Starting an agent
 
 **+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
-agent will start. It's there where the hub can start an agent in the host or in a box. The places are
+agent will start. At a desk its × leads back to the screen it was opened over. It's there where the hub can start an agent in the host or in a box. The places are
 the folders of the agents the user started, newest first, then the home of each place with none, and
 the first time none is ticked. One quiet choice beside **Start** holds the harness and model, the
 last picked if the box still offers it. **Another folder…** opens a sheet with the host and the
@@ -1075,7 +1075,7 @@ expand):
 | WebFetch, WebSearch | `Fetch example.com` | result text |
 | other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
-A failed step shows `✕ exit 1` / `✕ failed` / `✕ denied` in the error token and stays folded.
+A failed step shows `✕ exit 1`, `failed · 20 lines` or `denied` in the error token and stays folded.
 Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
 count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
 While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it

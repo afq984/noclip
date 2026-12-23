@@ -2862,6 +2862,9 @@ hub-transcript {
 }
 @supports selector(::-webkit-scrollbar) {
   @media (hover: hover) and (pointer: fine) {
+    :root {
+      --conv-inset-min: calc(var(--scrollbar) + var(--space-2));
+    }
     [data-testid="transcript"],
     .conversation-dock {
       scrollbar-gutter: stable both-edges;

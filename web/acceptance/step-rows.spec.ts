@@ -228,3 +228,39 @@ async function atTheEnd(rows: Locator) {
   for (const look of looks)
     expect(look).toEqual({ words: look.words, picture: true, end: 15 });
 }
+
+test("a step that went wrong says so in words", async ({ page }) => {
+  const outcomes = [
+    ["ok", undefined, "20 lines"],
+    ["error", undefined, "failed · 20 lines"],
+    ["error", 2, "✕ exit 2"],
+    ["denied", undefined, "denied"],
+  ] as const;
+  const events = outcomes.flatMap(([status, exit], i) => [
+    {
+      kind: "call",
+      id: `${3 * i}:0`,
+      callId: `c${i}`,
+      tool: "exec",
+      name: "Bash",
+      title: "make",
+    },
+    {
+      kind: "result",
+      id: `${3 * i + 1}:0`,
+      callId: `c${i}`,
+      status,
+      exit,
+      lines: 20,
+      text: "output",
+    },
+    { kind: "text", id: `${3 * i + 2}:0`, text: "ok" },
+  ]) as TranscriptEvent[];
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  const chips = page.locator(".tool-toggle .chip");
+  await expect(chips).toHaveText(outcomes.map(([, , words]) => words));
+  await expect(page.locator(".tool-toggle .chip--danger")).toHaveCount(3);
+});

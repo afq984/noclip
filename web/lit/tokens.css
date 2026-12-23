@@ -222,9 +222,15 @@
   --row-fine: 32px; /* rows and controls with a mouse [h-8] */
   --conv-gap: 16px; /* between a conversation's parts */
   /* The conversation's margin: 12 px up to a width of 400, growing evenly to 48 px at 832, where
-     its text has its full measure. --pane-w is the room it has. */
+     its text has its full measure. --pane-w is the room it has. With a mouse the least is a little
+     more, which holds the scroll bar and what a step's row reaches past the text. */
   --pane-w: 100vw;
-  --conv-inset: clamp(12px, 12px + (var(--pane-w) - 400px) / 12, 48px);
+  --conv-inset-min: 12px;
+  --conv-inset: clamp(
+    var(--conv-inset-min),
+    12px + (var(--pane-w) - 400px) / 12,
+    48px
+  );
   --header-h: 52px; /* [workspace-topbar-height] */
   --list-w: 16rem; /* 256px sidebar [SIDEBAR_WIDTH] */
   --answer-max-lines: 4;

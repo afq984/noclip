@@ -17,6 +17,8 @@ function startAgain(model: HubStore, a: Agent) {
     harness: a.kind,
   });
   model.navigate(newAgent);
+  // Its × leads back to this conversation.
+  history.replaceState({ ...history.state, over: true }, "", location.href);
   // Not over a start that is on its way. What was already written there stays.
   if (!model.agentStart.waiting && text && !model.draft.includes(text))
     model.setDraft([model.draft, text].filter(Boolean).join("\n"));

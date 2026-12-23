@@ -191,3 +191,58 @@ test("on a phone each is a whole screen with a way back", async ({
     expect(path(page)).toBe("/");
   }
 });
+
+for (const over of ["/a/local/claude", "/history"])
+  test(`the × of New agent leads back to ${over}`, async ({ newPage }) => {
+    const page = await newPage(desk);
+    await page.goto(`${over}?mock=1&scenario=boxes`);
+    await expect(list(page)).toBeVisible();
+    const open = list(page).getByRole("button", { name: "New agent" });
+    await open.click();
+    // Pressed again on it, it's still one step away.
+    await open.click();
+    const close = page.getByRole("button", { name: "Close new agent" });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await close.click();
+    await expect(page.getByTestId("new-agent")).toHaveCount(0);
+    expect(path(page)).toBe(over);
+  });
+
+test("the × of New agent opened by its address leads to the list, and a phone has Back alone", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await page.goto("/new?mock=1&scenario=boxes");
+  const close = page.getByRole("button", { name: "Close new agent" });
+  await close.click();
+  await expect(page.getByTestId("new-agent")).toHaveCount(0);
+  expect(path(page)).toBe("/");
+  const small = await newPage(phone);
+  await small.goto("/new?mock=1&scenario=boxes");
+  await expect(
+    small.getByRole("button", { name: "Back to Agents" }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
+    small.getByRole("button", { name: "Close new agent" }),
+  ).toHaveCount(0);
+});
+
+test("two presses at once on Close go back one screen", async ({ newPage }) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/codex?mock=1");
+  await expect(list(page)).toBeVisible();
+  await page.locator('.machine-groups [data-agent="local/claude"]').click();
+  for (const round of [1, 2]) {
+    await button(page, "History").click();
+    await expect(region(page, "History"), `round ${round}`).toBeVisible();
+    await page.evaluate(() => {
+      const close = document.querySelector<HTMLElement>(".page-close")!;
+      close.click();
+      close.click();
+    });
+    await expect(region(page, "History")).toHaveCount(0);
+    // A second step back would come a moment later.
+    await page.waitForTimeout(300);
+    expect(path(page)).toBe("/a/local/claude");
+  }
+});
