@@ -211,6 +211,23 @@ func (h *hubBoxes) stop(serving hubServing) func(context.Context, boxes.AgentSto
 	}
 }
 
+// resume runs the app's agent.resume.
+func (h *hubBoxes) resume(serving hubServing) func(context.Context, boxes.AgentResume) (string, error) {
+	return func(ctx context.Context, q boxes.AgentResume) (string, error) {
+		m, setup, err := h.ready(serving, q.Box)
+		if err != nil && q.Box != launch.HostID && h.off != nil {
+			return "", api.BoxesOff(h.off.Error())
+		}
+		if err != nil { // an earlier request with this key may have saved its run
+			return "", fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
+		}
+		setup.RunKey = h.runKey
+		run, err := m.ResumeAgent(ctx, setup, q)
+		h.read(q.Box)
+		return run, err
+	}
+}
+
 // supervise keeps the recorded boxes open from now on. Without boxes it does
 // nothing. With the host on, it records it and starts its unit, so that it is
 // there to pick; with it off, it leaves a running one alone and says so.

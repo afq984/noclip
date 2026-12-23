@@ -1021,7 +1021,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
 | `agent.start{key,box,harness,folder?,mode?,model?,name?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1071,7 +1071,10 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
-- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
+- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
+  host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
+  as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
+  `why: "missing"` for the link.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
   (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.

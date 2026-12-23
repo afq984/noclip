@@ -283,6 +283,10 @@ func TestHostStartAgentWithBoxesOff(t *testing.T) {
 	if _, ok := errors.AsType[api.BoxesOff](err); !ok {
 		t.Fatal(err)
 	}
+	_, err = h.resume(e.h)(t.Context(), boxes.AgentResume{Box: "b-one", Agent: "a-1", Run: "j-1", Device: "dev_phone", Key: "k"})
+	if _, ok := errors.AsType[api.BoxesOff](err); !ok {
+		t.Fatal(err)
+	}
 }
 
 // The host's folders follow the hub's, so it starts after they moved.

@@ -29,6 +29,8 @@ type Boxes struct {
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 	// Stop runs agent.stop.
 	Stop func(context.Context, boxes.AgentStop) error
+	// Resume runs agent.resume, and returns the new run.
+	Resume func(context.Context, boxes.AgentResume) (string, error)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
@@ -66,8 +68,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.startAgent(id, req)
 	case t == "agent.stop":
 		x.stopAgent(id, req)
-	default: // agent.resume
-		x.err(id, "not_supported")
+	default:
+		x.resumeAgent(id, req)
 	}
 }
 
@@ -147,11 +149,29 @@ func (x *connection) stopAgent(id string, req map[string]json.RawMessage) {
 }
 
 func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
-	if why, ok := errors.AsType[BoxesOff](err); ok {
-		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
-	}
 	if err == nil {
 		return map[string]any{"t": "ok"}
+	}
+	return s.refusedAgent("agent.stop", q.Box, q.Agent, err)
+}
+
+// folderRefused says why a folder can't be an agent's.
+func folderRefused(err error) map[string]any {
+	detail := map[string]string{"reason": "folder"}
+	if f, ok := errors.AsType[*boxes.FolderError](err); ok {
+		for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
+			if v != "" {
+				detail[name] = v
+			}
+		}
+	}
+	return boxError("bad_request", "bad_request", detail)
+}
+
+// refusedAgent is the reply to a request about an agent that didn't go.
+func (s *Server) refusedAgent(request, box, agent string, err error) map[string]any {
+	if why, ok := errors.AsType[BoxesOff](err); ok {
+		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
 	}
 	if state, ok := errors.AsType[boxes.AgentState](err); ok {
 		return boxError("agent_state", "agent_state", map[string]string{"reason": string(state)})
@@ -162,16 +182,48 @@ func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrUnknown):
-		log.Printf("box %s: agent.stop: %v", q.Box, err)
+		log.Printf("box %s: %s: %v", box, request, err)
 		return boxError("outcome_unknown", "outcome_unknown", nil)
 	}
-	log.Printf("box %s: agent %s not stopped: %v", q.Box, q.Agent, err)
-	b, _ := s.State.ListedBox(q.Box)
+	log.Printf("box %s: agent %s: %s: %v", box, agent, request, err)
+	b, _ := s.State.ListedBox(box)
 	status := boxState(b)
 	if status == "running" { // and yet it takes no work
 		status = "recovering"
 	}
 	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+}
+
+// resumeAgent answers agent.resume.
+func (x *connection) resumeAgent(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	q := boxes.AgentResume{Device: x.device, Key: get[string](req, "key"), Box: at.Box, Agent: at.Agent, Run: get[string](req, "run"),
+		AcceptIncompleteScan: get[bool](req, "acceptIncompleteScan")}
+	switch _, listed := x.s.State.ListedBox(q.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !boxKey.MatchString(q.Key) || q.Run == "":
+		x.err(id, "bad_request")
+	default:
+		go func() { // the resume goes on when this connection drops
+			run, err := x.s.Boxes.Resume(context.Background(), q)
+			x.reply(id, x.s.resumed(q, run, err), 0)
+		}()
+	}
+}
+
+func (s *Server) resumed(q boxes.AgentResume, run string, err error) map[string]any {
+	if err == nil {
+		return map[string]any{"t": "ok", "run": run}
+	}
+	if why, ok := errors.AsType[boxes.Refusal](err); ok {
+		log.Printf("box %s: agent %s not resumed: %v", q.Box, q.Agent, err)
+		return boxError(string(why), string(why), nil)
+	}
+	if errors.Is(err, boxes.ErrFolder) {
+		return folderRefused(err)
+	}
+	return s.refusedAgent("agent.resume", q.Box, q.Agent, err)
 }
 
 // badFolder, badModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
@@ -202,15 +254,7 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrFolder):
-		detail := map[string]string{"reason": "folder"}
-		if f, ok := errors.AsType[*boxes.FolderError](err); ok {
-			for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
-				if v != "" {
-					detail[name] = v
-				}
-			}
-		}
-		return boxError("bad_request", "bad_request", detail)
+		return folderRefused(err)
 	case errors.Is(err, boxes.ErrNotOffered):
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
