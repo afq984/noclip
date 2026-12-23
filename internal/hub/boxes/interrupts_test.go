@@ -314,6 +314,76 @@ func TestInterruptStates(t *testing.T) {
 	p.later(t, "done unknown")
 }
 
+// Where a plan waits, the mode that the agent left for it goes back in one write
+// with the Interrupt. If the agent refuses it, its record goes on to say plan mode.
+func TestInterruptPlan(t *testing.T) {
+	p := newInterruptPeer(t)
+	p.event(t, p.k, "turn", "t", "")
+	turn := p.turnOf(t, p.b.ID, firstLine)
+	said := func(frames ...string) {
+		t.Helper()
+		var session string
+		check(t, p.db.DB.QueryRow("SELECT session FROM box_starts WHERE process=?", p.k.Process).Scan(&session))
+		init := `{"type":"system","subtype":"init","session_id":"` + session + `","permissionMode":"bypassPermissions"}`
+		o, err := claude.Decode(claude.Input{Session: session, Stdout: []byte(strings.Join(append([]string{init}, frames...), "\n") + "\n")})
+		check(t, err)
+		p.exec(t, "UPDATE box_processes SET adapter_version=?,adapter_state=?", o.Version, o.State)
+	}
+	mode := func() string {
+		t.Helper()
+		a, err := readAgent(t.Context(), p.db, p.b.ID, firstLine)
+		check(t, err)
+		return a.Mode
+	}
+	lines := func(modes ...string) (all []byte, last string) {
+		t.Helper()
+		key := "send/" + testRID(p.n)
+		line, err := claude.InterruptLine(claude.LineID(p.b.ID, "device", key), false)
+		check(t, err)
+		all = line.Bytes
+		for _, m := range modes {
+			line, err = claude.ModeLine(claude.LineID(p.b.ID, "device", key+"/mode"), m)
+			check(t, err)
+			all = append(all, line.Bytes...)
+		}
+		return all, line.ID
+	}
+	const plans = `{"type":"system","subtype":"status","permissionMode":"plan"}`
+	said(plans)
+	if mode() != "plan" {
+		t.Fatal("the agent isn't in plan mode")
+	}
+	got := p.press(t, turn)
+	if want, _ := lines(); !bytes.Equal((<-p.writes).Data, want) {
+		t.Fatal("more than an Interrupt went to an agent without a plan")
+	}
+	p.want(t, got, "sending")
+	p.reply <- "notWritten"
+	p.later(t, "done refused not_written")
+
+	said(plans, `{"type":"control_request","request_id":"`+requestID(1)+`","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode",`+
+		`"tool_use_id":"toolu_1","input":{},"requires_user_interaction":true}}`)
+	got = p.press(t, turn)
+	want, id := lines("bypassPermissions")
+	if q := <-p.writes; !bytes.Equal(q.Data, want) {
+		t.Fatalf("got %s, want %s", q.Data, want)
+	}
+	p.want(t, got, "sending")
+	p.reply <- "written"
+	p.control(t, p.k, "control_error", id)
+	stop, err := claude.InterruptLine(claude.LineID(p.b.ID, "device", "send/"+testRID(p.n)), false)
+	check(t, err)
+	p.control(t, p.k, "control_ok", stop.ID)
+	p.later(t, "done delivered acknowledged")
+	if mode() != "plan" {
+		t.Error("a refused mode doesn't show")
+	}
+	said(plans, `{"type":"system","subtype":"status","permissionMode":"bypassPermissions"}`)
+	if got := mode(); got != "" {
+		t.Errorf("the agent is in mode %q", got)
+	}
+}
+
 // An Interrupt that ended another turn than the one it names says which messages
 // were in it, once that turn's result is in.
 func TestInterruptHit(t *testing.T) {

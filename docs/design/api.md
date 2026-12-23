@@ -1190,7 +1190,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   and it hasn't read yet, reads that first if a turn ended in it, and then checks in the transaction that saves the write
   that the named turn is open. Output that never pauses holds an Interrupt up for 0.3 seconds at most. For 10 seconds
   after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
-  only end the next.
+  only end the next. If a plan waits for approval, the agent also leaves plan mode, for the mode it began in
+  ([adapter](adapter-claude.md), "Interrupt, Drain and Stop now"): else "go ahead" would only bring the next plan. If the
+  harness refuses that, the agent's `mode` stays.
 - **What the hub can't rule out:** Claude Code ends whatever turn is open when the Interrupt arrives, so when the named
   turn ends within the milliseconds the line takes, and a message already waits in Claude Code, that message's turn is
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
@@ -1312,6 +1314,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |
+| `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
 | `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
