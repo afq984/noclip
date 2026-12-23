@@ -316,7 +316,8 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   assert.equal(await result({ t: "send.verify", rid: rid("prompt-01") }), "not_supported");
 
   const resume = { t: "agent.resume", key: "u1", run: agent(id).driver!.run, box: ref } as const;
-  assert.equal(await result({ ...resume, run: "j-old" }), "agent_state");
+  const late = await request({ ...resume, run: "j-old" });
+  assert.ok(late.t === "err" && late.detail?.reason === "run_changed");
   hub.boxes.failNext("session_held");
   assert.equal(await result(resume), "session_held");
   hub.boxes.failNext("scan_incomplete");

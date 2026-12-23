@@ -60,7 +60,9 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	switch {
 	case !s.Unboxed && m.opened(q.Box) == nil:
 		return "", ErrNotOpen
-	case !a.Driver.Resume || a.Driver.Run != q.Run:
+	case a.Driver.Run != q.Run:
+		return "", AgentState("run_changed")
+	case !a.Driver.Resume:
 		return "", AgentState(a.Driver.State)
 	}
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
