@@ -21,8 +21,8 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
  * once; the first of these is shown:
  *
  * 1. The hub refused what was just sent: its sentence, as an alert.
- * 2. Stop: "Stopping…", or why it failed (`stop`). Only where there is a turn to stop (turnToStop),
- *    so it never meets 3 or 4.
+ * 2. Stop: "Stopping…", or why it failed (`stop`). Where Stop stands (`turn`, from turnToStop) and
+ *    has nothing to say, there is no line at all: it never meets 3 or 4.
  * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
  *    never while the agent is stopping). Beside it: what became of the last tap, or else `hint`.
  * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
@@ -35,17 +35,21 @@ export function composerLine(
   {
     hint,
     held,
+    turn,
     stop,
     chat,
   }: {
     hint: string;
     held: string;
+    turn?: string | undefined;
     stop?: string | undefined;
     chat?: ChatLine;
   },
 ) {
   if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
   if (stop) return { show: "hint", text: stop, whole: true } as const;
+  // How Send will go is no news while the button is Stop.
+  if (turn) return;
   const box = boxOf(model, a);
   if (a.driver?.resume && takesAgents(model, box)) {
     const resume = model.boxResumes.of(a);

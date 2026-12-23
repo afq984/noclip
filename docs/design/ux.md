@@ -956,7 +956,8 @@ after the hub ack if still working. Keys are never held offline.
 For an agent in a box or on the host, Stop takes Send's place in the composer while the agent has an
 open turn and the field is empty; typing brings Send back. It ignores presses for 600 ms after it
 appears, so a double tap on Send can't interrupt. Each press posts one Interrupt, never posted
-again (`api.md` §2.9). The hint line reads "Stopping…" until the turn ends; a refusal, or 30 s with
+again (`api.md` §2.9). The hint line is empty beside Stop: how a message goes in is said from the
+first letter, when the button is Send. It reads "Stopping…" until the turn ends; a refusal, or 30 s with
 the turn still open, says so and offers Stop again.
 
 An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub

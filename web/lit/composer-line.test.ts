@@ -109,3 +109,20 @@ test("an unknown outcome asks for a Resume only where there is one", () => {
     "Can't send: the agent has ended",
   );
 });
+
+test("nothing is said beside Stop until it has something to say", () => {
+  const working = { ...agent(box, { state: "live" }), turn: "t1" };
+  const beside = (stop?: string) =>
+    composerLine(model(box), working, {
+      hint: "goes in at a safe point",
+      held: "",
+      turn: "t1",
+      stop,
+    });
+  assert.equal(beside(), undefined);
+  assert.deepEqual(beside("Stopping…"), {
+    show: "hint",
+    text: "Stopping…",
+    whole: true,
+  });
+});

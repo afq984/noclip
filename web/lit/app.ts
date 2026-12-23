@@ -492,6 +492,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const line = composerLine(m, a, {
       hint,
       held,
+      turn,
       stop: stopNote,
       ...(chat && { chat }),
     });
