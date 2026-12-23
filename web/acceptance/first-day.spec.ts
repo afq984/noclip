@@ -37,7 +37,13 @@ for (const [what, viewport] of [
       .filter({ hasText: "New agent" });
     await expect(button).toBeVisible();
     await expect(page.getByText("Pick an agent")).toHaveCount(0);
-    await expect(page.getByText("No agents running")).toHaveCount(0);
+    // Said in the list, quiet, and above the button on a phone; nothing about needs or History.
+    await expect(page.locator("hub-agents .list-none")).toHaveText(
+      "No agents running",
+    );
+    await expect(page.getByText("Nothing needs you")).toHaveCount(0);
+    await expect(page.getByText(/appear in History/)).toHaveCount(0);
+    await expect(page.locator(".list-how")).toHaveCount(0);
     const box = (await button.boundingBox())!;
     const middle = box.x + box.width / 2;
     if (viewport === desk) expect(middle).toBeGreaterThan(desk.width / 2);
@@ -62,7 +68,11 @@ for (const [box, shown] of [
     await page.setViewportSize(desk);
     await firstDay(page, box);
     if (shown === "none") {
-      await expect(page.getByText("Pick an agent")).toBeVisible();
+      // Nowhere to start one: the list says why, the middle says nothing.
+      await expect(page.locator("hub-agents .list-how")).toHaveText(
+        "To start one here, turn on host agents in hub.toml, or make a box.",
+      );
+      await expect(page.locator(".desktop-empty")).toHaveText("");
       await expect(newAgent(page)).toHaveCount(0);
     } else {
       await expect(newAgent(page)).toBeVisible();
@@ -102,21 +112,81 @@ test("with agents, the empty screen is as before", async ({ page }) => {
   await expect(page.locator(".empty-first")).toHaveCount(0);
 });
 
-test("a hub that can start no agent says what it said before", async ({
-  page,
-}) => {
-  await page.setViewportSize(desk);
+for (const [what, query, how] of [
+  ["a hub with no box yet says how to begin", "", true],
+  [
+    "a hub without box support says only that no agent runs",
+    "&scenario=box-old-hub",
+    false,
+  ],
+] as const)
+  test(what, async ({ page }) => {
+    await page.setViewportSize(desk);
+    await emptyHub(page, "up");
+    await page.goto(`/?mock=1${query}`);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await expect(page.locator("hub-agents .list-none")).toBeVisible();
+    await expect(page.getByText("Pick an agent")).toHaveCount(0);
+    await expect(page.locator(".desktop-empty")).toHaveText("");
+    await expect(page.locator(".list-how")).toHaveCount(how ? 1 : 0);
+    // Making a box stays, last.
+    if (how) {
+      const line = (await page.locator(".list-how").boundingBox())!;
+      const box = (await page
+        .getByRole("button", { name: "+ New box" })
+        .boundingBox())!;
+      expect(box.y).toBeGreaterThan(line.y);
+    }
+  });
+
+/** The mock's hub with no agents, and `local` in the state named. */
+async function emptyHub(page: Page, state: "up" | "down", keep = false) {
   await page.route("**/fixtures/agents.json", async (route) => {
     const response = await route.fetch();
+    const json = await response.json();
     await route.fulfill({
       response,
-      json: { ...(await response.json()), agents: [] },
+      json: {
+        ...json,
+        agents: keep ? json.agents : [],
+        machines: json.machines.map((machine: { m: string }) =>
+          machine.m === "local" ? { ...machine, state } : machine,
+        ),
+      },
     });
   });
-  await page.goto("/?mock=1");
+}
+
+test("a machine that isn't there and lists nothing has no heading", async ({
+  page,
+}) => {
+  await page.setViewportSize(phone);
+  await emptyHub(page, "down");
+  await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.getByText("No agents running")).toBeVisible();
-  await expect(page.getByText("Pick an agent")).toBeVisible();
+  await expect(
+    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
+  ).toHaveCount(0);
+  await expect(page.getByText(/unreachable|not connected/i)).toHaveCount(0);
+  // It comes back with its heading once it's there.
+  await page.evaluate(() => window.__mockHub!.setMachine("local", "up"));
+  await expect(
+    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
+  ).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByText("Not connected")).toBeVisible();
+  await expect(page.getByText(/⚠|Unreachable/)).toHaveCount(0);
+});
+
+test("a machine that isn't there but has agents listed says so", async ({
+  page,
+}) => {
+  await emptyHub(page, "down", true);
+  await page.goto("/?mock=1");
+  await expect(
+    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
+  ).toContainText("not connected");
 });
 
 for (const [what, viewport, touch] of [

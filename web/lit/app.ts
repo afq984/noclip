@@ -941,6 +941,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${firstAgentButton(this.hub, (path) => this.navigate(path))}
         </div>
       </section>`;
+    // With no agents there's nothing to pick.
+    if (!this.hub.agents.length)
+      return html`<section class="conv-pane desktop-empty"></section>`;
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
       .sort(bySince);
@@ -1360,7 +1363,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...m.agent, status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...m.agent, status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? `${m.agents.filter((a) => needsYou(m, a)).length} agents need you` : m.ready ? "No agents running" : ""}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

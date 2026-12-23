@@ -113,8 +113,9 @@ and Settings. Sheets such as Connection details and Jump to prompt have no route
 **Purpose:** every agent on every machine; the ones needing you one tap away.
 
 **Content.** *Needs you* on top: blocked agents across machines, then errored ones, each longest
-wait first. Then machine groups: Local, then herdr's order; a header may say "⚠ unreachable since
-14:02". Order inside a group is stable (herdr pane order) and never follows status *(collie)*; an
+wait first. Then machine groups: Local, then herdr's order; a header may say "not connected since
+14:02". A machine that isn't connected and has no agent listed has no header: it may be off on
+purpose. Order inside a group is stable (herdr pane order) and never follows status *(collie)*; an
 agent in *Needs you* also keeps its slot in its group as a one-line ▲ row, so nothing in the group
 moves when it leaves. Row line 1: mark, name, ■ if unseen, ✎ if this device holds a draft, "Word ·
 age". Line 2: blocked → dialog title; error → status `msg`; working → `msg` or latest tool step;
@@ -145,7 +146,7 @@ for assistive technology only.
 │ ◐ search-index          Working · 6m │
 │   cargo build --release      ▂▂▂▂▁▁▁ │
 ├──────────────────────────────────────┤
-│ SANDBOX-2  ⚠ unreachable since 14:02 │
+│ SANDBOX-2  not connected since 14:02 │
 │ ○ fuzz           Idle · as of 14:02  │
 └──────────────────────────────────────┘
 ```
@@ -158,7 +159,7 @@ for assistive technology only.
 | One machine unreachable | only that group goes stale |
 | Nothing needs you | header reads "Nothing needs you" (one line); the section shrinks under settle-then-move |
 | Agent gone | row reads "– Ended 14:10" in place and leaves on the next visit to the list; History keeps it |
-| No agents | "No agents running on Local, devbox, sandbox-2." + link to History |
+| No agents | "No agents running", and the New agent button where an agent can be started. With no host and no box that takes agents: "To start one here, turn on host agents in hub.toml, or make a box." "+ New box" comes last. No *Needs you*; on desktop the middle holds the button or nothing |
 | Unpaired | Pairing screen |
 
 **Interactions.** Tap a row: open the conversation; a blocked agent opens with its Ask card ready

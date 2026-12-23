@@ -2260,6 +2260,17 @@ p {
 .history-row small {
   display: block;
 }
+/* A list with no agents. */
+.list-none,
+.list-how {
+  padding: var(--space-3) calc(var(--space-2) + var(--space-0)) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.list-how {
+  padding-top: var(--space-2);
+}
 .ended,
 .skeleton {
   padding: var(--space-4);
