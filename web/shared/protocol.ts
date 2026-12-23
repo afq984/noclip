@@ -114,7 +114,9 @@ type EventBody =
         | "channel"
         | "hook-prompt"
         /** A view of a box's live messages began partway through one. */
-        | "joined-late";
+        | "joined-late"
+        /** The user's Interrupt ended the turn here. */
+        | "interrupted";
       target?: string;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
