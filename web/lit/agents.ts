@@ -12,7 +12,7 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { newAgent, takesAgents } from "./agent-start.ts";
+import { newAgent, picks } from "./agent-start.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   rowSays,
@@ -73,9 +73,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
   /** A list with no agents: that it's so, and how to begin, or why one can't. */
   private none() {
     const m = this.model;
-    // Once: a group that's open and says it also says where.
+    // Once: a group that's open and says there are none also says where.
     const said = m.boxes.some(
-      (b) => !m.folded[`box:${b.box}`] && this.knownIdle(b),
+      (b) =>
+        !m.folded[`box:${b.box}`] &&
+        this.knownIdle(b) &&
+        picks(m, b).length > 0,
     );
     return html`${said ? nothing : html`<p class="list-none">No agents running</p>`}
     ${
@@ -83,10 +86,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ? html`<div class="empty empty-first">
             ${firstAgentButton(m, (path) => this.navigate(path))}
           </div>`
-        : // Only where there's no host, no box takes an agent, and a box can be made.
-          m.boxSupport &&
-            !m.boxSupport.off &&
-            !m.boxes.some((b) => b.kind === "host" || takesAgents(m, b))
+        : // Only where there's no host and no box at all, and one can be made: a listed one says
+          // itself what it needs.
+          m.boxSupport && !m.boxSupport.off && !m.boxes.length
           ? html`<p class="list-how">
               To start one here, turn on host agents in hub.toml, or make a box.
             </p>`
@@ -410,7 +412,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
                   !inBox.length && this.knownIdle(box)
-                    ? html`<p class="box-notice">No agents.</p>`
+                    ? html`<p class="box-notice">
+                        ${picks(m, box).length ? "No agents." : "Agents can't be started here."}
+                      </p>`
                     : nothing
                 }
               </div>
@@ -418,11 +422,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
           })}
           ${m.boxes.length && m.agents.length ? this.newBox() : nothing}
           ${
-            // A machine that isn't there and has nothing listed may well be off on purpose.
+            // A machine that isn't there and has nothing listed may well be off on purpose. One
+            // of another version is a fault the user can mend.
             m.machines
               .filter(
                 (machine) =>
                   machine.state === "up" ||
+                  machine.state === "incompatible" ||
                   m.agents.some((a) => a.m === machine.m && !a.box),
               )
               .map(
@@ -441,7 +447,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         <span>${machine.label}</span
                         ><span class="chev" aria-hidden="true">›</span
                         ><span class="note"
-                          >${machine.state === "up" ? "" : `not connected${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
+                          >${machine.state === "up" ? "" : machine.state === "incompatible" ? "version doesn't match" : `not connected${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
                         >
                       </button>
                     </h2>

@@ -70,10 +70,8 @@ for (const [box, shown] of [
     await page.setViewportSize(desk);
     await firstDay(page, box);
     if (shown === "none") {
-      // Nowhere to start one: the list says why, the middle says nothing.
-      await expect(page.locator("hub-agents .list-how")).toHaveText(
-        "To start one here, turn on host agents in hub.toml, or make a box.",
-      );
+      // Nowhere to start one. The box says what it needs; nobody is told to make another.
+      await expect(page.locator(".list-how")).toHaveCount(0);
       await expect(page.locator(".desktop-empty")).toHaveText("");
       await expect(newAgent(page)).toHaveCount(0);
     } else {
@@ -192,6 +190,44 @@ test("a machine that isn't there and lists nothing has no heading", async ({
     page.locator(".setting-row").filter({ hasText: "Local" }),
   ).toContainText("Not connected");
   await expect(page.getByText(/⚠|Unreachable/)).toHaveCount(0);
+});
+
+test("a machine of another version keeps its heading, with no agents", async ({
+  page,
+}) => {
+  await emptyHub(page, "up");
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.setMachine("local", "incompatible" as "down"),
+  );
+  await expect(
+    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
+  ).toContainText("version doesn't match");
+});
+
+test("an empty host that can start no agent says so", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await firstDay(page);
+  await page.evaluate(() =>
+    window.__mockHub!.upsert(
+      [],
+      [
+        {
+          box: "host",
+          label: "Host",
+          kind: "host",
+          harnesses: [],
+          phase: "running",
+        },
+      ],
+    ),
+  );
+  await expect(page.locator("hub-agents .box-notice")).toHaveText(
+    "Agents can't be started here.",
+  );
+  await expect(page.locator("hub-agents .list-none")).toBeVisible();
+  await expect(page.locator(".list-how")).toHaveCount(0);
 });
 
 test("a machine that isn't there but has agents listed says so", async ({
