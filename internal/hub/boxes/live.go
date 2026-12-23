@@ -150,7 +150,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	x.last = last
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
-		by[k].changed = by[k].changed || len(d.Observations)+len(d.Faults)+len(faults) > 0
+		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
 		for _, o := range d.Observations {
 			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
 		}

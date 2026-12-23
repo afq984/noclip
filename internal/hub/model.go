@@ -221,6 +221,8 @@ type Agent struct {
 	// A box agent's open questions, oldest first, and how many more are open than are shown.
 	Questions     []BoxQuestion `json:"questions,omitempty"`
 	MoreQuestions int           `json:"moreQuestions,omitempty"`
+	// Background is a box agent's work that still runs beside or after its main turn; nil when none is known.
+	Background *BoxBackground `json:"background,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -258,6 +260,12 @@ type Agent struct {
 	Queued        int              `json:"queued"`
 	Stale         bool             `json:"stale"`
 	AsOf          int64            `json:"asOf,omitempty"`
+}
+
+// BoxBackground is how much work still runs beside or after an agent's main turn.
+type BoxBackground struct {
+	Agents   int `json:"agents,omitempty"`
+	Commands int `json:"commands,omitempty"`
 }
 
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.

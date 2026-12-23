@@ -3,6 +3,7 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -88,7 +89,8 @@ func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d",
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
-	var saved []byte // the decoder's state, of an attempt that ended unready
+	var saved []byte      // the decoder's state, of an attempt that ended unready
+	var background []byte // and what a live one counts in the background
 	var r run
 	var resume, lost, asks bool
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
@@ -102,11 +104,13 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
 			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
 		d.completions,(SELECT home FROM boxes WHERE id=d.box),
-		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END
+		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
+		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -147,6 +151,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			a.Status = "working"
 		default:
 			a.Status = "idle"
+		}
+		if background != nil {
+			a.Background = new(hub.BoxBackground)
+			if err := json.Unmarshal(background, a.Background); err != nil {
+				return hub.Agent{}, err
+			}
 		}
 	}
 	return a, nil

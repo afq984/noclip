@@ -1285,12 +1285,18 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |
+| `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
 | Who sent a prompt | The saved request's device, never an echo. |
 
 Model, mode, harness version, events the adapter doesn't recognise, messages, loss amounts and a question's words are the
 box's own. They are bounded and only displayed.
+
+**Background work.** The status stays `idle` while it runs, as the agent takes a message at once. "Finished" waits for
+the main turn's end and for no `agents`. `commands` don't hold it back, as a server left running would for good; they
+stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
+`working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
 **Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. Their
 words are the harness's, with control characters and direction marks made visible. A withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has

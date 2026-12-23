@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
@@ -341,6 +343,62 @@ func TestLastLines(t *testing.T) {
 		if got := lastLines([]byte(c.printed)); got != c.want || len(got) > 512 || !utf8.ValidString(got) {
 			t.Errorf("%.40q: %d B %.60q, want %.60q", c.printed, len(got), got, c.want)
 		}
+	}
+}
+
+// A recorded run of the pinned CLI with a subagent and a command in the
+// background: what is counted, and the turns it starts itself as each ends.
+func TestAgentsBackground(t *testing.T) {
+	recorded, err := os.ReadFile("claude/testdata/background-agent.jsonl")
+	check(t, err)
+	lines := strings.SplitAfter(strings.ReplaceAll(string(recorded), "61f04ebb-0000-4000-8000-000000000000", firstLine), "\n")
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	var app hub.Agent
+	turns, at := map[string]bool{}, 0
+	// then feeds the lines up to upto. since says whether that was a change to
+	// date, which the hub does with the time it sees it.
+	then := func(upto int, status string, completions int64, background *hub.BoxBackground, since bool) {
+		t.Helper()
+		if upto > at {
+			p.feed(t, strings.Join(lines[at:upto], ""))
+			at = upto
+		}
+		if app.Term != "" {
+			app.Since, app.AsOf = 1, 1
+		}
+		before := time.Now().UnixMilli()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		check(t, errors.Join(bad, err))
+		a := got[0]
+		if a.Status != status || a.CompletionSeq != completions || !reflect.DeepEqual(a.Background, background) ||
+			app.Term != "" && since != (a.Since >= before) || (a.Turn != "") != (status == "working") {
+			t.Fatalf("at line %d: %s", upto, asJSON(a))
+		}
+		if a.Turn != "" && a.Turn != app.Turn {
+			if turns[a.Turn] {
+				t.Fatal("an old turn's handle again")
+			}
+			turns[a.Turn] = true
+		}
+		app = a
+	}
+	both, command := &hub.BoxBackground{Agents: 1, Commands: 1}, &hub.BoxBackground{Commands: 1}
+	then(0, "idle", 0, nil, false)
+	then(23, "working", 0, both, true)
+	then(33, "idle", 1, both, true) // the main turn ended: the subagent is still waited for
+	p.exec(t, "UPDATE box_processes SET input_state='closing'")
+	then(33, "unknown", 1, nil, true)
+	p.exec(t, "UPDATE box_processes SET input_state='open'")
+	then(33, "idle", 1, both, true)
+	then(37, "idle", 1, command, false) // the subagent ended
+	then(46, "working", 1, command, true)
+	then(47, "idle", 2, command, true)
+	then(50, "idle", 2, nil, false) // and the command
+	then(59, "working", 2, nil, true)
+	then(60, "idle", 3, nil, true)
+	if len(turns) != 3 {
+		t.Fatal(len(turns), "turns")
 	}
 }
 

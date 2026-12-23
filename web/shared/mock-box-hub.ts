@@ -69,7 +69,7 @@ export const boxScenarios = {
     agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
     error: "Error: no API key found\n    at Session.start" }) },
-  "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: 1 } },
+  "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: { agents: 1, commands: 1 } } },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },

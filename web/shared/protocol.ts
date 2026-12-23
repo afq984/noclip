@@ -362,11 +362,13 @@ export interface Agent extends ChatAgent {
   /** The agent in the same box that started this one. */
   startedBy?: string;
   /**
-   * How many subagents and other background work still run after or beside the
-   * main turn. The agent takes a message at once, so its status stays `idle`;
-   * it has finished only when its turn has ended and this is 0.
+   * Work that still runs after or beside the main turn, counted: subagents and
+   * the like, and commands. The agent takes a message at once, so its status
+   * stays `idle`; it has finished when its turn has ended and no `agents` run.
+   * A command may never end, so it doesn't hold that back, and stays shown.
+   * A zero is left out, and the field when both are.
    */
-  background?: number;
+  background?: { agents?: number; commands?: number };
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */

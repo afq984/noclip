@@ -1,8 +1,15 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+# The listing's test reads it too.
+exports_files(
+    ["testdata/background-agent.jsonl"],
+    visibility = ["//internal/hub/boxes:__pkg__"],
+)
+
 go_library(
     name = "claude",
     srcs = [
+        "background.go",
         "command.go",
         "cut.go",
         "decode.go",
@@ -32,6 +39,7 @@ go_library(
 go_test(
     name = "claude_test",
     srcs = [
+        "background_test.go",
         "cli_test.go",
         "command_test.go",
         "cut_test.go",
