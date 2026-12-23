@@ -313,3 +313,24 @@ test("an agent's message is shown as that agent's, never in the user's bubble", 
   await expect(mixed!.locator("bdi")).toHaveText("mixed senders");
   await expect(mixed!.locator(".msg-quote")).toBeVisible();
 });
+
+test("a message a hub with boxes off refuses is kept, and the app says why", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+  await send(page, "Check the links too.");
+  await expect(pending(page)).toContainText("Sending…");
+  await page.evaluate(() => {
+    window.__mockHub!.boxesOff("The hub listens on TCP.");
+    window.__mockHub!.holdSendRequests(false);
+  });
+  await expect(
+    page.getByText("Boxes are off: The hub listens on TCP."),
+  ).toBeVisible();
+  await expect(pending(page)).toContainText("Check the links too.");
+  await expect(pending(page)).toContainText("Held on this device");
+  await expect(said(page).filter({ hasText: "Check the links" })).toHaveCount(
+    0,
+  );
+});

@@ -44,6 +44,14 @@ export type SavedBoxSends = {
 /** A send still `sending` after this is said to be unconfirmed. */
 const late = 30_000;
 
+/** How long after `started` the app's copy still waits for the conversation to show the
+ * message. It may never: the conversation may not be open or readable, and a row joined from
+ * several messages has only one's `uid`. */
+const awaited = 10_000;
+
+const started = (s: BoxSendState | undefined) =>
+  !!s?.receipt?.includes("started");
+
 /** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
 export class BoxSends {
   private list = new Signal.State<BoxMessage[]>([]);
@@ -57,6 +65,8 @@ export class BoxSends {
   /** The messages the hub says are `sending`, each with the wait until that's called late. */
   private sending = new Map<string, ReturnType<typeof setTimeout>>();
   private overdue = new Set<string>();
+  /** The messages the agent has started on, each with the wait until its copy goes anyway. */
+  private leaving = new Map<string, ReturnType<typeof setTimeout>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Replies to requests of an earlier connection or pairing are ignored. */
   private generation = 0;
@@ -106,11 +116,14 @@ export class BoxSends {
     return this.sendingNow(model, m) ? undefined : "yes";
   }
 
-  restore(saved: SavedBoxSends | undefined) {
+  restore(model: HubStore, saved: SavedBoxSends | undefined) {
     this.device = saved?.device;
     this.since = saved?.since ?? 0;
     this.list.set(saved?.messages ?? []);
-    for (const m of this.all) if (m.state) this.time(m.rid, m.state);
+    for (const m of this.all) {
+      if (m.state) this.time(m.rid, m.state);
+      if (started(m.state)) this.leave(model, m.rid);
+    }
   }
   private save(model: HubStore) {
     return model.storage.set("boxSends", {
@@ -131,6 +144,19 @@ export class BoxSends {
     this.list.set(this.all.filter((m) => m.rid !== rid));
     this.records.delete(rid);
     this.settled(rid);
+    clearTimeout(this.leaving.get(rid));
+    this.leaving.delete(rid);
+  }
+  /** The agent has started on it, and the conversation on screen doesn't show it yet. */
+  private leave(model: HubStore, rid: string) {
+    if (this.leaving.has(rid)) return;
+    this.leaving.set(
+      rid,
+      setTimeout(() => {
+        const m = this.find(rid);
+        if (m) this.dismiss(model, m);
+      }, awaited),
+    );
   }
 
   asDevice(model: HubStore, device: string) {
@@ -139,6 +165,8 @@ export class BoxSends {
       this.generation++;
       this.posting.clear();
       this.since = 0;
+      // One the agent has started on arrived: nothing is left to say of it.
+      for (const m of this.all) if (started(m.state)) this.drop(m.rid);
       this.list.set(
         this.all.map(({ notNow, ...m }) => ({ ...m, elsewhere: true })),
       );
@@ -225,7 +253,10 @@ export class BoxSends {
     }
     const m = this.find(state.rid);
     if (m && !m.elsewhere) {
-      if (state.state === "none") {
+      if (state.state === "none" && started(m.state)) {
+        this.drop(m.rid);
+        changed = true;
+      } else if (state.state === "none") {
         // The hub had it and no longer does. It isn't posted again: it may have arrived.
         if (m.state || m.first) {
           this.change(m.rid, {
@@ -241,13 +272,22 @@ export class BoxSends {
           changed = true;
         }
       } else if (!m.state || state.version > m.state.version) {
-        if (state.receipt?.includes("started")) this.drop(m.rid);
+        // `started` can overtake the conversation's event on a slow link, so the copy
+        // goes now only if the conversation shows it, or never will.
+        const uid = state.promptUid;
+        const at = model.agent?.box;
+        const shown =
+          at?.box === m.box &&
+          at.agent === m.agent &&
+          model.page?.events.some((e) => e.uid === uid);
+        if (started(state) && (!uid || shown)) this.drop(m.rid);
         else {
           const { notNow, rejected, unsaved, ...rest } = m;
           this.list.set(
             this.all.map((x) => (x === m ? { ...rest, state } : x)),
           );
           this.time(m.rid, state);
+          if (started(state)) this.leave(model, m.rid);
         }
         changed = true;
       }
@@ -409,6 +449,8 @@ export class BoxSends {
     clearTimeout(this.timer);
     for (const timer of this.sending.values()) clearTimeout(timer);
     this.sending.clear();
+    for (const timer of this.leaving.values()) clearTimeout(timer);
+    this.leaving.clear();
   }
   reset() {
     this.stop();

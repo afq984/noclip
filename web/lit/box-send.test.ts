@@ -8,6 +8,7 @@ import type { Fixtures } from "../shared/mockhub.ts";
 import type { BoxSend, ClientMessage } from "../shared/protocol.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { HubStore } from "./model.ts";
+import { boxHold } from "./boxes.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
@@ -469,4 +470,75 @@ test("while a tapped notification is checked, only a message already posted read
   assert.deepEqual(line(app, 1), [false, "yes"]);
   app.model.push.clear();
   assert.deepEqual(line(app, 1), [true, undefined]);
+});
+
+/** A state saying that the agent has started on the app's first message. */
+const startedOn = (app: Awaited<ReturnType<typeof run>>, promptUid: string) => {
+  const m = app.model.boxSends.all[0]!;
+  app.model.boxSends.receive(app.model, {
+    t: "box.send.state",
+    rid: m.rid,
+    version: (m.state?.version ?? 0) + 1,
+    at: Date.now(),
+    state: "done",
+    outcome: "delivered",
+    receipt: ["acknowledged", "started"],
+    promptUid,
+  });
+};
+
+test("a message the agent started on waits for the conversation to show it, but not for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hub = boxHub("working");
+  const storage = new Map<string, unknown>();
+  const app = await run(t, hub, storage);
+  await app.model.compose("One.");
+  await settle();
+  // The conversation doesn't show it yet, as on a slow link.
+  startedOn(app, "not-shown");
+  t.mock.timers.tick(9_999);
+  assert.equal(app.model.boxSends.all.length, 1);
+  // A later run of the app waits again, and lets it go.
+  app.model.dispose();
+  const next = await run(t, hub, storage);
+  assert.equal(next.model.boxSends.all.length, 1);
+  t.mock.timers.tick(10_000);
+  assert.equal(next.model.boxSends.all.length, 0);
+});
+
+test("a message the conversation already shows goes once the agent starts on it", async (t) => {
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  await app.model.compose("One.");
+  await settle();
+  const uid = app.model.page!.events.find((e) => e.uid)?.uid ?? "shown";
+  hub.append(
+    "box:b-scenario",
+    "claude/a-scenario",
+    "One.",
+    undefined,
+    true,
+    uid,
+  );
+  await settle();
+  startedOn(app, uid);
+  assert.equal(app.model.boxSends.all.length, 0);
+});
+
+test("with boxes off the message is kept, and the app says why it can't go", async (t) => {
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  hub.boxes.off = "The hub listens on TCP.";
+  await app.model.compose("One.");
+  await settle();
+  assert.equal(app.model.boxSends.all[0]!.rejected, undefined);
+  assert.deepEqual(line(app, 0), [false, "yes"]);
+  hub.restart();
+  hub.online(true);
+  await settle();
+  assert.equal(app.model.boxSends.all.length, 1);
+  assert.equal(
+    boxHold(app.model, app.model.agent!),
+    "Can't send yet. Boxes are off: The hub listens on TCP.",
+  );
 });

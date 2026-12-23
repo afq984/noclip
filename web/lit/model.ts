@@ -627,7 +627,7 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.agentStart.restore(this, starting, choice);
-    this.boxSends.restore(boxSends);
+    this.boxSends.restore(this, boxSends);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;

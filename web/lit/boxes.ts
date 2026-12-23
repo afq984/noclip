@@ -173,6 +173,8 @@ export function boxHold(model: HubStore, a: Agent) {
   if (!a.box) return "";
   if (!box) return "Can't send: this agent's box is gone";
   const off = !!model.boxSupport?.off;
+  if (off && box.kind !== "host")
+    return `Can't send yet. Boxes are off: ${model.boxSupport!.off}`;
   // Not by the word: a running box whose settings changed still takes work. The router says
   // whether it does (api.md §2.9), and a closed box refuses everything.
   if (
