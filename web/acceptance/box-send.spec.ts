@@ -334,3 +334,26 @@ test("a message a hub with boxes off refuses is kept, and the app says why", asy
     0,
   );
 });
+
+test("a long sender's name gives way to the message's words", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, "working");
+  await page.evaluate(
+    ([m]) =>
+      window.__mockHub!.append(
+        m!,
+        "claude/a-scenario",
+        "The tests pass on both.",
+        { agent: "a-2", name: "\u5be9".repeat(32) },
+      ),
+    [agent],
+  );
+  const row = page.getByTestId("agent-message").locator("summary");
+  const name = (await row.locator(".msg-dir").boundingBox())!;
+  const words = (await row.locator(".target").boundingBox())!;
+  expect(words.width).toBeGreaterThan(80);
+  expect(name.x + name.width).toBeLessThanOrEqual(words.x);
+  expect(words.x + words.width).toBeLessThanOrEqual(390);
+});
