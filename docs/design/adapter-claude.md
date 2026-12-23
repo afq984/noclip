@@ -304,6 +304,8 @@ came, and `answers`, with the text of each question as the key and as its value 
 the user's own words. In place of `answers`, `response` holds one text as the reply to all of them. **Measured** with
 2.1.332 and 2.1.355:
 
+- The harness finds a value only under the question's exact text, so half a character that the model cut in two goes back
+  as it came. Under any other text the model is told that the user didn't answer.
 - The model gets the values as they are. Own words needn't match an option, and 16 KiB of them arrive whole.
 - Claude Code prints an answer that it took, the same line on its standard output, and the turn goes on. For a second
   one, or one that comes after the question was withdrawn, it prints nothing and does nothing.

@@ -1205,7 +1205,8 @@ first state on. The app hides its own copy once the conversation shows an event 
     on `none` it leaves the next try to the user.
   - The first answer that is saved has the question, whichever device it's from. A later one is refused, and `by` in the
     reply names the device that was first. If the box says that nothing of the first was written, the question takes
-    another one.
+    another one, also from a device that read `question_answered`. After an answer that reads unknown the agent takes no
+    more input, so another one reads refused · agent_gone.
   - Only what the hub's own record calls a question of the agent's (`kind: "ask"`) gets an answer. A plan's approval is
     the same line to Claude Code, so an answer aimed at one is refused `not_supported`, and one that names anything else
     `question_gone`, whatever ID is sent.

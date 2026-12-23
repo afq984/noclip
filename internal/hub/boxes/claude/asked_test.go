@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -52,6 +53,12 @@ func TestAnswerLine(t *testing.T) {
 	}
 	l, err := a.AnswerLine(id, request, map[string]string{"Which <one>?": "A & \"B\"\n"}, "")
 	if want := line(`{"Which <one>?":"A & \"B\"\n"}`); err != nil || string(l.Bytes) != want || l.ID != id {
+		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
+	}
+	// Half a character in a question stays as it came, and names it in the answers.
+	cut := ReadAsked([]byte(`{"tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which \ud83c one?"},{"question":"And?"},{"question":null}]}}`))
+	l, err = cut.AnswerLine(id, request, map[string]string{cut.Questions[0].Question: "A", "And?": "B", "": "C"}, "")
+	if want := `"answers":{"Which \ud83c one?":"A","And?":"B","":"C"},"questions":[{"question":"Which \ud83c one?"},`; err != nil || !strings.Contains(string(l.Bytes), want) {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
 	l, err = a.AnswerLine(id, request, nil, "Neither")

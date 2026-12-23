@@ -497,7 +497,7 @@ func TestRealClaudeAnswer(t *testing.T) {
 		want []string
 	}{
 		"picks": {Send{Answers: []agentwire.Answer{{Q: 0, Picks: []int{1}}, {Q: 1, Picks: []int{0, 1}, Text: "and <L>"}}},
-			[]string{`Which color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`}},
+			[]string{`color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`}},
 		"words": {Send{Text: "Neither.\nAsk me later."}, []string{`Neither.`, `Ask me later.`}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -511,7 +511,7 @@ func TestRealClaudeAnswer(t *testing.T) {
 					return map[string]any{"label": label, "description": "about " + label}
 				}
 				return "I'll ask.", "AskUserQuestion", map[string]any{"questions": []any{
-					map[string]any{"question": "Which color?", "header": "Color", "multiSelect": false, "options": []any{option("Red"), option("Blue & green")}},
+					map[string]any{"question": json.RawMessage(`"Which \ud83c color?"`), "header": "Color", "multiSelect": false, "options": []any{option("Red"), option("Blue & green")}},
 					map[string]any{"question": "Which sizes?", "header": "Size", "multiSelect": true, "options": []any{option("S"), option("M")}}}}
 			}}
 			f, id := realFleet(t, model)
@@ -548,6 +548,7 @@ func TestRealClaudeAnswer(t *testing.T) {
 			}
 			until(t, "the turn's end", func() bool { return read().Status == "idle" })
 			said, _ := got.Load().(string)
+			_, said, _ = strings.Cut(said, `"tool_result"`) // without the question itself
 			for _, want := range c.want {
 				if b := asJSON(want); !strings.Contains(said, want) && !strings.Contains(said, string(b[1:len(b)-1])) {
 					t.Errorf("the model wasn't told %q", want)

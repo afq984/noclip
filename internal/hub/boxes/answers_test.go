@@ -82,19 +82,14 @@ func (p answerPeer) refused(t *testing.T, q Send, want string) {
 	}
 }
 
-// goes sends an answer that is written with this outcome.
+// goes sends an answer that is written with this outcome. The reply says that it's
+// saved, and may come before the write.
 func (p answerPeer) goes(t *testing.T, q Send, outcome string) (line []byte) {
 	t.Helper()
-	got := p.sends(t, q)
-	select {
-	case w := <-p.writes:
-		line = w.Data
-	case a := <-got:
-		t.Fatalf("not written: %+v, %v", a.SendState, a.error)
-	}
-	a := <-got
+	a := <-p.sends(t, q)
 	check(t, a.error)
 	p.reads(t, a.SendState, "sending")
+	line = (<-p.writes).Data
 	p.reply <- outcome
 	until(t, "the write", func() bool {
 		var n int
