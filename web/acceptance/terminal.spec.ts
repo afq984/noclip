@@ -74,7 +74,9 @@ test("a working agent is said to lose its unfinished work", async ({
 }) => {
   await open(page, { status: "working" });
   await ask(page);
-  await expect(sheet(page)).toContainText("Its unfinished work ends.");
+  await expect(sheet(page)).toContainText(
+    "Stop the agent first; its unfinished work ends. With both open, messages get lost.",
+  );
 });
 
 for (const [folder, written] of [
@@ -84,6 +86,7 @@ for (const [folder, written] of [
   ["/srv/a b", "'/srv/a b'"],
   ["~/back\\slash", "~/'back'\\\\'slash'"],
   ["~/données/été", "~/données/été"],
+  ["~/a$(id)", "~/'a$(id)'"],
 ] as const)
   test(`the folder is written so that the shell takes it: ${folder}`, async ({
     page,
@@ -165,4 +168,26 @@ test("a box's agent has none", async ({ page }) => {
   );
   await menu(page);
   await expect(item(page)).toHaveCount(0);
+});
+
+test("offline there's no command: the agent may have been resumed since", async ({
+  page,
+}) => {
+  await open(page, { driver: ended });
+  await ask(page);
+  await expect(command(page)).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(sheet(page)).toContainText("Needs a live connection");
+  await expect(command(page)).toHaveCount(0);
+});
+
+test("a folder name with a control character gets no command", async ({
+  page,
+}) => {
+  await open(page, { cwd: "~/a\u001b[201~b", driver: ended });
+  await ask(page);
+  await expect(sheet(page)).toContainText(
+    "noclip can’t write a command for this folder’s name.",
+  );
+  await expect(command(page)).toHaveCount(0);
 });

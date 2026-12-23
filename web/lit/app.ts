@@ -1550,7 +1550,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 }
                 <button
                   type="button"
-                  class="switch-row"
+                  class="switch-row switch-row--plain"
                   role="switch"
                   aria-checked=${m.recordsShown}
                   @click=${() => m.setRecords(!m.recordsShown)}

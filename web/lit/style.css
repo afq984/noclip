@@ -3058,6 +3058,13 @@ details > summary.step + .step-body {
 [aria-checked="true"] > .switch::after {
   transform: translateX(16px);
 }
+/* One line among a menu's entries, so no heading's weight, and level with its switch. */
+.switch-row--plain .label {
+  font-weight: var(--weight-normal);
+}
+.switch-row--plain .switch {
+  grid-row: 1;
+}
 .switch-row[aria-disabled="true"] {
   cursor: default;
 }

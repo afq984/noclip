@@ -77,6 +77,11 @@ export class HubTerminalSheet extends SheetElement {
     this.timer = setTimeout(() => (this.copied = false), 2000);
   }
   private command(a: Agent) {
+    // Another device may have resumed it since the list last came.
+    if (!this.model.online) return html`<p>Needs a live connection</p>`;
+    // Pasted into a terminal, a control character in a folder's name could run something else.
+    if (/\p{Cc}/u.test(a.cwd ?? ""))
+      return html`<p>noclip can’t write a command for this folder’s name.</p>`;
     const command = terminalCommand(a.cwd ?? "", a.session!);
     return html`<p>Run this on the computer noclip runs on:</p>
       <div class="terminal-command">
@@ -97,8 +102,9 @@ export class HubTerminalSheet extends SheetElement {
       return html`<p role="status">Stopping…</p>`;
     const trouble = m.agentStops.of(a)?.trouble;
     return html`<p>
-        Stop the agent first. With both open, messages get
-        lost.${unfinishedWork(a) ? " Its unfinished work ends." : ""}
+        Stop the agent
+        first${unfinishedWork(a) ? "; its unfinished work ends" : ""}. With both
+        open, messages get lost.
       </p>
       ${trouble ? html`<p role="alert">${trouble.text}</p>` : nothing}
       ${m.online ? nothing : html`<p>Needs a live connection</p>`}
