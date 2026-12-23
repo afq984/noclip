@@ -1304,6 +1304,7 @@ hub-new-agent {
   stroke-width: 1.6;
 }
 .step .chev {
+  margin-inline-start: auto;
   transition: transform var(--dur-fold) var(--ease);
 }
 .step[aria-expanded="true"] .chev {
@@ -3307,14 +3308,25 @@ hub-event:has([data-kind="agent-notice"])
   color: var(--text-muted);
   opacity: 0.6;
 }
-/* In the middle of the column: a row's result and arrow stand at its end. */
-.jump-latest {
-  position: absolute;
-  inset-inline: 0;
-  width: fit-content;
-  margin-inline: auto;
-  bottom: var(--space-3);
+/* The buttons over the text. They are in what scrolls, so that a wheel or finger on one scrolls it
+   too, and stick to its bottom edge without taking room. In the middle: a row's result and arrow
+   stand at its end. Each has a place of its own, so neither moves when the other comes or goes. */
+.jumps {
+  position: sticky;
+  bottom: calc(var(--space-3) - var(--space-5));
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  height: 0;
+}
+.jumps > button {
+  flex: none;
+  max-width: 100%;
+}
+.jump-latest {
   border-radius: var(--radius-full);
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
@@ -3840,11 +3852,6 @@ details > summary.step + .step-body {
 
 /* the "question waiting" pill above the dock when the inline question is scrolled away */
 .jump-ask {
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-3);
-  z-index: 2;
-  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -3852,13 +3859,22 @@ details > summary.step + .step-body {
   padding: 0 var(--space-4);
   border: 1px solid var(--attention-border);
   border-radius: var(--radius-full);
-  background: var(--attention-bg);
+  /* Solid: it lies over text. */
+  background: linear-gradient(var(--attention-bg) 0 0) var(--bg-content);
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: var(--weight-strong);
   color: var(--attention-text);
   white-space: nowrap;
+}
+
+.jump-ask:last-child {
+  margin-bottom: calc(var(--target) + var(--space-2));
+}
+.jump-ask > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- composer with chat on: attach button, pre-send chips ---------- */

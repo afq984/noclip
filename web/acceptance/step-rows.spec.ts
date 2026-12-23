@@ -1,0 +1,230 @@
+import { expect, test } from "../shared/browser-test.ts";
+import type { Locator, Page } from "../shared/browser-test.ts";
+import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import type { TranscriptEvent } from "../shared/protocol.ts";
+
+const sizes = [
+  { name: "at a desk", width: 1106, height: 723, touch: false },
+  { name: "on a phone", width: 390, height: 844, touch: true },
+];
+const opened = (
+  newPage: (options: object) => Promise<Page>,
+  size: (typeof sizes)[number],
+) =>
+  newPage({
+    viewport: { width: size.width, height: size.height },
+    hasTouch: size.touch,
+  });
+
+/** Scrolls up as a user does. Never through a locator of a button: Playwright would scroll to it. */
+async function scrollUp(page: Page, by: number) {
+  const log = (await page.getByTestId("transcript").boundingBox())!;
+  await page.mouse.move(log.x + log.width / 2, log.y + 40);
+  await page.mouse.wheel(0, -by);
+}
+/** Where a button is, once it's whole in the visible part with nothing over its middle. */
+async function placed(page: Page, button: Locator) {
+  await expect(button).toBeInViewport({ ratio: 1 });
+  const place = (await button.boundingBox())!;
+  const log = (await page.getByTestId("transcript").boundingBox())!;
+  expect(place.y).toBeGreaterThanOrEqual(log.y);
+  expect(place.y + place.height).toBeLessThanOrEqual(log.y + log.height);
+  expect(
+    Math.abs(place.x + place.width / 2 - log.x - log.width / 2),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    await button.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(
+        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+      );
+    }),
+  ).toBe(true);
+  return place;
+}
+const press = (page: Page, at: Awaited<ReturnType<typeof placed>>) =>
+  page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+const top = (page: Page) =>
+  page.getByTestId("transcript").evaluate((el) => el.scrollTop);
+
+for (const size of sizes) {
+  test(`Latest stays in view while a long conversation scrolls, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/local/claude?mock=1&scenario=long");
+    const latest = page.getByTestId("jump-latest");
+    await expect.poll(() => top(page)).toBeGreaterThan(3000);
+    await scrollUp(page, 600);
+    await expect(latest).toHaveCount(1);
+    const first = await placed(page, latest);
+    await scrollUp(page, 1500);
+    expect(await placed(page, latest)).toEqual(first);
+    // A wheel over the button scrolls the text under it.
+    const before = await top(page);
+    await page.mouse.move(
+      first.x + first.width / 2,
+      first.y + first.height / 2,
+    );
+    await page.mouse.wheel(0, -200);
+    await expect.poll(() => top(page)).toBeLessThan(before);
+    await press(page, await placed(page, latest));
+    await expect(latest).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page
+          .getByTestId("transcript")
+          .evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+      )
+      .toBeLessThan(2);
+  });
+
+  test(`Latest and the question's button have a place each, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/local/builder?mock=1&scenario=chat");
+    const latest = page.getByTestId("jump-latest"),
+      ask = page.getByTestId("chat-jump");
+    await expect.poll(() => top(page)).toBeGreaterThan(100);
+    await scrollUp(page, 2000);
+    await expect(ask).toHaveCount(1);
+    await expect(latest).toHaveCount(1);
+    const upper = await placed(page, ask),
+      lower = await placed(page, latest);
+    expect(upper.y + upper.height).toBeLessThanOrEqual(lower.y);
+    await press(page, upper);
+    // The question is there now, and Latest hasn't moved into the place just pressed.
+    await expect(ask).toHaveCount(0);
+    if (await latest.count()) expect(await placed(page, latest)).toEqual(lower);
+    await scrollUp(page, 2000);
+    await expect(latest).toHaveCount(1);
+    await press(page, await placed(page, latest));
+    await expect(latest).toHaveCount(0);
+  });
+
+  test(`every kind of step has its picture first and its arrow at the end, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    let n = 0;
+    const id = () => `${n++}:0` as const;
+    const say = (): TranscriptEvent => ({ kind: "text", id: id(), text: "ok" });
+    const tools = [
+      "exec",
+      "edit",
+      "read",
+      "search",
+      "fetch",
+      "delete",
+      "move",
+      "task",
+      "plan",
+      "other",
+      "question",
+      "proposal",
+    ] as const;
+    const notices = [
+      "command-output",
+      "summary",
+      "background",
+      "task-notification",
+      "hook-prompt",
+      "non-human-origin",
+      "something-new",
+    ];
+    const events = [
+      ...tools.flatMap((tool) => [
+        {
+          kind: "call",
+          id: id(),
+          callId: `call-${tool}`,
+          tool,
+          name: tool,
+          title: tool,
+        },
+        say(),
+      ]),
+      // Has its words only, with nothing after them.
+      {
+        kind: "call",
+        id: id(),
+        callId: "planning",
+        tool: "other",
+        name: "EnterPlanMode",
+        title: "",
+      },
+      say(),
+      { kind: "thinking", id: id(), text: "a thought" },
+      say(),
+      ...notices.map((code) => ({ kind: "notice", id: id(), code, text: "x" })),
+      {
+        kind: "user",
+        id: id(),
+        text: "Done.",
+        from: { agent: "helper", name: "helper" },
+      },
+      // Three together make a group.
+      ...["a", "b", "c"].map((callId) => ({
+        kind: "call",
+        id: id(),
+        callId,
+        tool: "read",
+        name: "Read",
+        title: callId,
+      })),
+    ] as TranscriptEvent[];
+    await page.route("**/fixtures/claude.json", (r) =>
+      r.fulfill({ json: { ...claude, events } }),
+    );
+    await page.goto("/a/local/claude?mock=1");
+    const rows = page.getByTestId("transcript").locator(".step");
+    await expect(page.locator(".step--summary")).toHaveCount(1);
+    await page.locator(".step--summary").click();
+    await expect(rows).toHaveCount(
+      tools.length + 1 + 1 + notices.length + 1 + 1 + 3,
+    );
+    await atTheEnd(rows);
+    // A patch in a question for approval lists its files the same way.
+    await page.goto("/a/devbox/permission?mock=1&scenario=exact-bash");
+    await expect(page.getByTestId("ask-card")).toBeVisible();
+    await page.evaluate(() =>
+      window.__mockHub!.patchAsk({
+        tool: { name: "apply_patch", kind: "codex_patch" },
+        input: {
+          files: [
+            { path: "a.ts", op: "modify", added: 1, removed: 0, hunks: [] },
+            { path: "b.ts", op: "delete", added: 0, removed: 1, hunks: [] },
+          ],
+        },
+      }),
+    );
+    const files = page.getByTestId("ask-card").locator(".step");
+    await expect(files).toHaveCount(2);
+    await atTheEnd(files);
+    // What agents write to each other.
+    await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states");
+    const messages = page.getByTestId("transcript").locator(".step--msg");
+    await expect(messages.first()).toBeVisible();
+    await atTheEnd(messages);
+  });
+}
+
+async function atTheEnd(rows: Locator) {
+  const looks = await rows.evaluateAll((all) =>
+    all.map((row) => {
+      const arrow = row.querySelector(".chev")?.getBoundingClientRect();
+      return {
+        words: row.textContent!.replace(/\s+/g, " ").trim(),
+        picture: row.firstElementChild!.classList.contains("step-icon"),
+        end:
+          arrow &&
+          Math.round(
+            row.getBoundingClientRect().right - (arrow.left + arrow.right) / 2,
+          ),
+      };
+    }),
+  );
+  for (const look of looks)
+    expect(look).toEqual({ words: look.words, picture: true, end: 15 });
+}

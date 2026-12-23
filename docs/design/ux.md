@@ -1096,7 +1096,8 @@ stays open after it finishes so nothing jumps.
 - **Scroll.** The view follows new content while within 48 px of the bottom; scrolling up stops
   following, and the keyboard opening doesn't count as a scroll. Scrolled up, a pill over the dock
   in the middle of the column, clear of the rows' results and arrows, reads "↓ Latest" or "↓ 3 new";
-  tapping it jumps and resumes following. Sending always jumps to the latest. A one-line pinned overlay at the top shows the prompt the visible turn
+  tapping it jumps and resumes following. The "▲ ‹agent› asked you · Show" pill stands above it, each
+  in its own place, and a wheel over either scrolls the text. Sending always jumps to the latest. A one-line pinned overlay at the top shows the prompt the visible turn
   answers; tap to jump to it *(collie)*. Scroll position is kept per conversation for the session.
 - **Working.** While `working` the last row reads `◐ Working · 1m 12s · ‹activity›` (herdr-core
   `msg`, else the running step), plus `· 3/7` from a Todo list and a hairline bar from `progress`.
