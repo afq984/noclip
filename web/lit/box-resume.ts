@@ -1,6 +1,7 @@
 import { Signal } from "signal-polyfill";
 import type { Agent, HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { pressLimit } from "./storage.ts";
 import { shownFolder } from "./agent-start.ts";
 
 /** A Resume with no answer is asked again unasked for this long, as a start is. */
@@ -81,9 +82,9 @@ export class BoxResumes {
     this.list.set(new Map());
     this.saving.clear();
   }
-  private save(model: HubStore) {
+  private save(model: HubStore, limit?: number) {
     const rows = new Map([...this.list.get(), ...this.saving]);
-    return model.storage.set("agentResume", [...rows.values()]);
+    return model.storage.set("agentResume", [...rows.values()], limit);
   }
   private put(model: HubStore, resume: Resume) {
     this.list.set(
@@ -110,7 +111,7 @@ export class BoxResumes {
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing.
     this.saving.set(id, resume);
-    await this.save(model);
+    await this.save(model, pressLimit);
     // The pairing ended while it was saved.
     if (this.saving.get(id) !== resume) return;
     this.saving.delete(id);

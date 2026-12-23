@@ -2,6 +2,7 @@ import { Signal } from "signal-polyfill";
 import { boxReason } from "../shared/box-status.ts";
 import { couldnt } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
+import { pressLimit } from "./storage.ts";
 
 /** A Create as it's saved before it's sent, until the hub answers it (api.md §2.9). */
 export type Creating = { key: string; label: string; harnesses: string[] };
@@ -78,7 +79,7 @@ export class BoxCreate {
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
     this.keeping.set(true);
-    await model.storage.set("boxCreate", record);
+    await model.storage.set("boxCreate", record, pressLimit);
     this.keeping.set(false);
     // The pairing ended, or the app is going: nothing more is done here.
     if (mine !== this.sent) return;
