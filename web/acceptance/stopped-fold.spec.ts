@@ -75,6 +75,30 @@ test.describe("at a desk", () => {
   });
 });
 
+test("a host with nothing but stopped agents shows them", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-host-failed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(fold(page, 2)).toHaveAttribute("aria-expanded", "true");
+  await expect(rows(page)).toHaveCount(2);
+  // The first one resumes, and the other doesn't vanish.
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "idle",
+      driver: { state: "live", run: "j-next" },
+    }),
+  );
+  await expect(fold(page, 1)).toHaveAttribute("aria-expanded", "true");
+  await expect(rows(page)).toHaveCount(2);
+  // The user's own closing is kept, over a reload too.
+  await page.reload();
+  await expect(fold(page, 2)).toHaveAttribute("aria-expanded", "true");
+  await fold(page, 2).click();
+  await expect(rows(page)).toHaveCount(0);
+  await page.reload();
+  await expect(fold(page, 2)).toHaveAttribute("aria-expanded", "false");
+  await expect(rows(page)).toHaveCount(0);
+});
+
 test("on a phone the open agent folds once the list is back", async ({
   page,
 }) => {

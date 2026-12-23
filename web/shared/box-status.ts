@@ -80,7 +80,7 @@ const drivers: Record<NonNullable<Driver["reason"]>, string> = {
   session_moved: suspended,
   output_unusable: suspended,
   exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
-  output_lost: "Part of its output is missing.",
+  output_lost: "Part of its output may be missing.",
 };
 /** What a question's card says while a box's questions can't be answered from the app. */
 export const answerNote = "Can’t be answered here yet. Press Stop, then write your answer.";

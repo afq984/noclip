@@ -12,6 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
+import { resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
@@ -294,6 +295,8 @@ export class HubStore extends HubState {
   get canReadEarlier() {
     return this.online && !!this.opened?.answered && !this.beforeRequests.size;
   }
+  /** The boxes whose stopped agents this page has shown unasked (showsStopped). */
+  readonly stoppedKeptOpen = new Set<string>();
   /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
   readonly unfolded = new Set<string>();
   /** Keeps what was opened or closed. Without a `uid` the page alone remembers it. */
@@ -487,7 +490,11 @@ export class HubStore extends HubState {
   private visibility = () => {
     // A hidden app may be closed without another word.
     if (document.visibilityState === "hidden") this.savePages();
-    else this.agentStart.watch(this);
+    else {
+      this.agentStart.watch(this);
+      // What finished while the app was away is on screen now.
+      this.seeResults();
+    }
     this.syncScreen();
   };
   /** Pages with text the device's copy hasn't got yet. */
@@ -851,6 +858,8 @@ export class HubStore extends HubState {
         for (const a of upsert)
           if (!this.agents.some((b) => identity(a) === identity(b)))
             this.agents = [...this.agents, a];
+        // One that finishes while it's on screen is seen.
+        this.seeResults();
         this.reconcileInputStatus();
         this.retireAnswered(upsert);
         this.dropAnswers(remove);
@@ -1412,6 +1421,16 @@ export class HubStore extends HubState {
     void this.chat.loadAllHistory();
     void this.loadPeerChat();
   }
+  /** The box's or host agent on screen has shown what it finished. */
+  private seeResults() {
+    const a = this.agent;
+    if (!a?.box || !this.online) return;
+    if (globalThis.document?.visibilityState === "hidden") return;
+    const key = resultsSeen(a);
+    if ((this.read[key] ?? 0) >= a.completionSeq) return;
+    this.read = { ...this.read, [key]: a.completionSeq };
+    void this.storage.set("read", this.read);
+  }
   openRoute() {
     // The conversation that was open may be left here.
     this.savePages();
@@ -1441,6 +1460,7 @@ export class HubStore extends HubState {
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
+      this.seeResults();
       void this.loadPeerChat();
     }
     if (this.route === "/history")
@@ -1534,6 +1554,7 @@ export class HubStore extends HubState {
     this.ready = false;
     this.read = {};
     this.folded = { managed: true };
+    this.stoppedKeptOpen.clear();
     this.fetched = new Map();
     this.history = [];
     this.devices = [];
@@ -2027,7 +2048,12 @@ export class HubStore extends HubState {
     }
   }
   toggleMachine(m: string) {
-    this.folded = { ...this.folded, [m]: !this.folded[m] };
+    this.setFold(m, !this.folded[m]);
+  }
+  /** Keeps how the user left a part of the list, or forgets it. */
+  setFold(key: string, value: boolean | undefined) {
+    const { [key]: _, ...rest } = this.folded;
+    this.folded = value === undefined ? rest : { ...rest, [key]: value };
     void this.storage.set("folded", this.folded);
   }
   setRules(rules: Partial<Rules>) {

@@ -6,11 +6,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -41,6 +43,7 @@ type interruptPeer struct {
 	n      int
 	unread atomic.Pointer[string]
 	reads  atomic.Int32
+	onRead atomic.Pointer[func()] // runs before each read
 	writes chan wire.Request
 	reply  chan string // the outcome of each
 }
@@ -75,6 +78,9 @@ func (p *interruptPeer) serve(c net.Conn) {
 		out := wire.Reply{First: q.Consumed}
 		if q.Op == "read" {
 			p.reads.Add(1)
+			if do := p.onRead.Load(); do != nil {
+				(*do)()
+			}
 			unread := *p.unread.Load()
 			at := min(int(q.Offset-q.Consumed), len(unread))
 			out.Data = []byte(unread[at:min(at+64<<10, len(unread))])
@@ -187,6 +193,46 @@ func TestInterruptUnread(t *testing.T) {
 	}
 }
 
+// A turn that ends while its Interrupt is saved: nothing is written, whether the
+// hub has read the end or not, and the next turn's Interrupt goes.
+func TestInterruptLastLook(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unread", true: "read"}[read], func(t *testing.T) {
+			p := newInterruptPeer(t)
+			p.event(t, p.k, "turn", "t", "")
+			first, end := p.turnOf(t, p.b.ID, firstLine), `{"subtype":"success","type":"result"}`+"\n"
+			looked := make(chan bool)
+			saved := func() {
+				if p.requests(t) == 1 { // it's saved
+					p.onRead.Store(nil)
+					if read {
+						p.event(t, p.k, "result", "t", "")
+						p.event(t, p.k, "turn", "u", "")
+					} else {
+						p.unread.Store(&end)
+					}
+					close(looked)
+				}
+			}
+			p.onRead.Store(&saved)
+			p.want(t, p.press(t, first), "sending")
+			<-looked
+			p.later(t, "done refused turn_changed")
+			if !read {
+				p.event(t, p.k, "result", "t", "")
+				p.event(t, p.k, "turn", "u", "")
+				p.unread.Store(new(string))
+			}
+			got := p.press(t, p.turnOf(t, p.b.ID, firstLine))
+			if q := <-p.writes; q.ID != 2 {
+				t.Errorf("wrote input %d", q.ID)
+			}
+			p.want(t, got, "sending")
+			p.reply <- "written"
+		})
+	}
+}
+
 // An agent that prints thousands of frames a second is interrupted all the same.
 func TestInterruptPrinting(t *testing.T) {
 	f := liveFleet(t, 1)
@@ -265,6 +311,85 @@ func TestInterruptStates(t *testing.T) {
 	turn = p.turnOf(t, p.b.ID, firstLine)
 	write(5, "unknown")
 	p.later(t, "done unknown")
+}
+
+// An Interrupt that ended another turn than the one it names says which messages
+// were in it, once that turn's result is in.
+func TestInterruptHit(t *testing.T) {
+	for name, c := range map[string]struct {
+		early  bool   // the answer comes before the named turn's result
+		result string // of the next turn
+		over   bool   // that comes before the answer too
+		hit    bool
+	}{"hit": {false, "error_during_execution", false, true}, "ran": {false, "success", false, false},
+		"in time": {true, "error_during_execution", false, false}, "over": {false, "error_during_execution", true, false}} {
+		t.Run(name, func(t *testing.T) {
+			p := newInterruptPeer(t)
+			said := func(kind, turn, line, payload string) {
+				t.Helper()
+				at := p.point(t, p.k)
+				e := event{End: at.Stdout + 1, Kind: kind, Turn: turn, Correlation: line, Version: 1, Payload: []byte(payload)}
+				check(t, p.observe(t.Context(), p.k, at, prefix{[]byte("x"), []event{e}}, prefix{}, at.decoder))
+			}
+			// Two messages, one of them another device's, that wait behind turn t.
+			var lines, uids []string
+			p.paired(t, "other")
+			for i, device := range []string{"device", "other"} {
+				q := prompt(p.b, p.k)
+				q.Device, q.RID, q.Agent = device, testRID(50+i), firstLine
+				p.admitted(t, q)
+				heads, err := p.holdHeads(t.Context(), p.b)
+				check(t, err)
+				w, _, err := p.dispatchHeld(t.Context(), heads[0])
+				check(t, err)
+				check(t, p.settleInput(t.Context(), w, client.Written))
+				lines, uids = append(lines, w.LineID), append(uids, promptUID(w.LineID))
+			}
+			said("turn", "t", "", `{}`)
+			got := p.press(t, p.turnOf(t, p.b.ID, firstLine))
+			<-p.writes
+			p.want(t, got, "sending")
+			p.reply <- "written"
+			line := claude.LineID(p.b.ID, "device", "send/"+testRID(p.n))
+			reads := func() SendState {
+				t.Helper()
+				s, _, err := ReadSend(t.Context(), p.db, "device", testRID(p.n))
+				check(t, err)
+				return s
+			}
+			until(t, "the write", func() bool {
+				var n int
+				check(t, p.db.DB.QueryRow("SELECT count(*) FROM box_inputs WHERE outcome='pending'").Scan(&n))
+				return n == 0
+			})
+			if c.early {
+				said("control_ok", "", line, `{}`)
+			}
+			said("result", "t", "", `{"error":false,"subtype":"success"}`)
+			said("turn", lines[0], "", `{"by":"started"}`)
+			for _, l := range lines {
+				said("receipt", lines[0], l, `{"state":"started"}`)
+			}
+			next := func() { said("result", lines[0], "", `{"error":true,"subtype":"`+c.result+`"}`) }
+			if c.over {
+				next()
+			}
+			if !c.early {
+				said("control_ok", "", line, `{}`)
+			}
+			before := reads()
+			if len(before.Hit) != 0 || (before.Reason == "turn_changed") == c.early {
+				t.Fatalf("reads %+v", before)
+			}
+			if !c.over {
+				next()
+			}
+			after := reads()
+			if c.hit != slices.Equal(after.Hit, uids) || c.hit != (after.Version > before.Version) || !c.hit && after.Hit != nil {
+				t.Fatalf("read %+v, then %+v, messages %v", before, after, uids)
+			}
+		})
+	}
 }
 
 // Interrupts that no write is saved for.
@@ -378,5 +503,35 @@ func TestInterruptAgent(t *testing.T) {
 	until(t, "the last turn's end", func() bool { return f.turnOf(t, id, "a") == "" })
 	if got := f.run(t, id, "a"); got != "ready open - kept live" || interrupts() != 2 {
 		t.Fatalf("the agent is %s after %d interrupts", got, interrupts())
+	}
+}
+
+// The same from an agent whose turn ends by itself as the Interrupt comes.
+func TestInterruptHitAgent(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	late := `field request_id; r=$v; echo '{"type":"result","subtype":"success","is_error":false}'; next
+			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$r"
+			echo '{"type":"result","subtype":"error_during_execution","is_error":true}'; next ;;
+		*'"never"'*)
+			field request_id`
+	script := strings.Replace(works, "field request_id", late, 1)
+	dir := f.agent(t, id, "a", "sid="+claude.LineID(id, "session", "a")+script)
+	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+	f.message(t, "device", id, "a", "one")
+	var turn string
+	until(t, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
+	second := f.rid(t, id, f.message(t, "device", id, "a", "two"))
+	until(t, "both messages", func() bool { return len(took(t, dir)) == 2 })
+	d, err := f.loadDriver(t.Context(), id, "a")
+	check(t, err)
+	rid := randomRID()
+	_, err = f.m.Send(t.Context(), Send{Device: "device", RID: rid, Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
+	check(t, err)
+	until(t, "the message that was hit", func() bool { return f.appSays(t, "device")[rid].Hit != nil })
+	says := f.appSays(t, "device")
+	if s := says[rid]; s.Reason != "turn_changed" || !slices.Equal(s.Hit, []string{says[second].PromptUID}) {
+		t.Fatalf("reads %+v, beside %+v", s, says[second])
 	}
 }

@@ -15,6 +15,7 @@ import { icon } from "./icons.ts";
 import { newAgent } from "./agent-start.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
+  backgroundLine,
   boxName,
   boxNote,
   boxOf,
@@ -23,7 +24,9 @@ import {
   boxWhy,
   inStoppedFold,
   listOrder,
+  shownStatus,
   showsStopped,
+  toggleStopped,
 } from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
  * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
@@ -122,12 +125,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const current =
       m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
     const driven = driverShown(a);
+    const state = shownStatus(m, a);
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
-          : statusWord(a);
+          : statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
     const age = stale
       ? asOf(a)
@@ -149,13 +153,14 @@ export class HubAgents extends SignalWatcher(LitElement) {
         : a.unreadChat && a.line2?.src === "chat"
           ? html`<b>New message:</b> ${a.line2.text}`
           : (a.ask?.title ??
+            backgroundLine(a) ??
             (driven
               ? (driven.line ?? a.line2?.text)
               : (a.line2?.text ??
                 (a.status === "unknown"
                   ? "Status unknown"
-                  : // Said of an agent that has had output before: a start isn't
-                    // trouble. The hub lists no output line for a box's agent.
+                  : // Said of a terminal agent that has had output before: a start
+                    // isn't trouble. A box's agent with no line says nothing.
                     a.completionSeq && !a.box
                     ? "No recent output"
                     : "")))),
@@ -171,7 +176,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       }}
     >
       <span
-        class=${`mark mark--${unknown ? "unknown" : a.status}`}
+        class=${`mark mark--${unknown ? "unknown" : state}`}
         aria-hidden="true"
       ></span>
       <span class="row-name"
@@ -189,11 +194,11 @@ export class HubAgents extends SignalWatcher(LitElement) {
   }
 
   private line2(a: Agent, word: string, rest: unknown[]) {
-    // The blank keeps the row's height.
+    // With nothing to say, the line holds the word alone, which only a narrow list shows.
     return html`<span
-      class=${`row-line2 ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+      class=${`row-line2 ${rest.length ? "" : "row-line2--word"} ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
       ><span class="row-word">${word}${rest.length ? " · " : ""}</span
-      >${rest.length ? rest.map((part, i) => html`${i ? " · " : ""}${part}`) : "\u00a0"}</span
+      >${rest.map((part, i) => html`${i ? " · " : ""}${part}`)}</span
     >`;
   }
 
@@ -204,7 +209,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     return html`<button
         class="group-h stopped-fold"
         aria-expanded=${shown ? "true" : "false"}
-        @click=${() => m.toggleMachine(`stopped:${box}`)}
+        @click=${() => toggleStopped(m, box)}
       >
         <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
         ><span class="chev" aria-hidden="true">›</span>
@@ -295,9 +300,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const stopping = pending === "stop";
             const note = stopping ? "Stopping…" : boxNote(box, off);
             const host = box.kind === "host";
-            // The app has no Stop for the host.
-            const offer =
-              host || halted || stopping ? undefined : boxOffer(box, off);
+            const offer = halted || stopping ? undefined : boxOffer(box, off);
             const why = halted
               ? "Its processes have stopped."
               : stopping
@@ -334,7 +337,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </h2>
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
-                  offer
+                  offer && !host
                     ? html`<button
                         class="icon-btn box-more"
                         aria-label=${`Box ${box.label} actions`}
@@ -364,7 +367,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                           ?disabled=${!m.online}
                           @click=${() => (offer.button === "Stop…" ? openSheet() : void m.boxAsks.send(m, box, "start"))}
                         >
-                          ${offer.button}
+                          ${host && offer.button === "Stop…" ? "Stop host…" : offer.button}
                         </button>`
                       : nothing
                 }

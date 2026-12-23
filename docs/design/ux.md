@@ -51,6 +51,13 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 - **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
   opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
   hub's settle time against the device's read marker, never from a literal `done`.
+- **A box's or host agent** gets no `done` and no settle time from the hub. Its row reads Done ● while
+  it's idle, with no `background.agents`, and has a result (`completionSeq`) this device hasn't had
+  on screen, and Idle from then on.
+- **Work in the background** (`background`, box and host agents). While `agents` run, the row reads
+  Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
+  then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
+  where the state word leads it.
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
@@ -424,6 +431,8 @@ attention row starts with the box. Then come the box groups in the hub's order, 
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
 user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box's
 stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
+Where no agent of a box or the host is left at work, as after the computer restarts, the line is
+open, unless the user closed it then; it stays open while the page does.
 One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
 line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
 A box heading says why the box can't take work; a running box says nothing. A heading is orange only
@@ -452,6 +461,14 @@ hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disa
 or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
 until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
+
+**The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it
+has a button under its heading: **Stop host…** (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again** (an unconfirmed Start, a failed check while it's up). The
+sheet reads "Host · ‹its state›", then "Ends 2 agents, 1 in the middle of work. Files stay.", or,
+out of touch, "Ends every host agent. Unfinished work may be lost; files stay.", then "The host
+starts again with the next agent or Resume." (closed: "It stays closed; the hub's log says why."),
+and **Stop host**.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub

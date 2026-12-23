@@ -94,7 +94,7 @@ test("a failed Resume is resumed, not started again", async ({ page }) => {
   await expect(page.getByTestId("resume")).toBeVisible();
 });
 
-const lost = "Part of its output is missing.";
+const lost = "Part of its output may be missing.";
 const moved =
   "It switched to another conversation, which noclip doesn't show. Resume returns to this one.";
 
