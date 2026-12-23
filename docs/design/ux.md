@@ -297,7 +297,9 @@ Where one of those needs a name, as in the header of an old conversation, it's "
 A box or host agent's row opens the agent while it's listed, with its folder as listed there. This
 computer's conversations are read from their files while herdr isn't connected. Only rows that can't
 be opened are muted, under one line: "‹machine› isn't connected, so these can't be opened now."
-("the greyed ones" where others of its rows open; this computer's is "herdr" there).
+("the greyed ones" where others of its rows open), and for this computer's only "These can't be
+opened now.", with "This conversation can't be opened now." on the page of one. An old conversation
+is named as its row is, and has no Screen.
 
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."

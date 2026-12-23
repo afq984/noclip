@@ -822,13 +822,20 @@ export class HubApp extends SignalWatcher(LitElement) {
         </button>
         <div class="conv-title">
           <span class="name"
-            ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
+            ><bdi
+              >${a?.label || a?.name || this.pastName() || "Conversation"}</bdi
+            ></span
           >
           <span class="meta"
             >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
         </div>
-        <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
+        <div
+          class="segmented"
+          role="group"
+          aria-label="View"
+          ?hidden=${!!box || !a}
+        >
           <button
             data-testid="view-transcript-desktop"
             aria-pressed=${m.view === "transcript"}
@@ -849,7 +856,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </div>
         <button
           class="btn view-toggle"
-          ?hidden=${!!box}
+          ?hidden=${!!box || !a}
           data-testid="view-screen"
           aria-label="Screen"
           title="Screen"
@@ -935,6 +942,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
     return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+  }
+  /** The name an old conversation's row has in History. */
+  private pastName() {
+    const m = this.hub;
+    const row = m.history.find((r) => r.m === m.machine && r.key === m.key);
+    return row?.label || row?.title;
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
@@ -1083,10 +1096,15 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
       ${away.map((x) => {
         const all = m.history.every((row) => row.m !== x.m || !row.open);
-        const name = x.m === "local" ? "herdr" : x.label || x.m;
+        const which = all ? "these" : "the greyed ones";
+        // This computer isn't named, and someone who doesn't use herdr would know nothing to do
+        // with its name.
         return html`<p class="history-away" role="status">
-          ${name} isn't connected, so ${all ? "these" : "the greyed ones"} can't
-          be opened now.
+          ${
+            x.m === "local"
+              ? `${which[0]!.toUpperCase()}${which.slice(1)} can't be opened now.`
+              : `${x.label || x.m} isn't connected, so ${which} can't be opened now.`
+          }
         </p>`;
       })}
       ${

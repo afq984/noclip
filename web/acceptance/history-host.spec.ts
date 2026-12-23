@@ -80,6 +80,11 @@ for (const [device, viewport] of [
         /^\s*Terminal\s+· History\s*$/,
       );
       await expect(page.getByTestId("event").first()).toBeVisible();
+      // Named as its row was, and with no screen: nothing runs there.
+      await expect(page.locator(".conv-title .name")).toHaveText(
+        "From a terminal",
+      );
+      await expect(page.getByRole("button", { name: "Screen" })).toHaveCount(0);
       await expect(page.locator(".away-note")).toHaveCount(0);
       await expect(page.getByText(/unreachable|connected/)).toHaveCount(0);
       await expect(page.getByText("Read only")).toBeVisible();
@@ -114,10 +119,15 @@ test("only the rows that can't be opened are greyed, and said", async ({
   ]);
   await openHistory(page);
   await expect(page.locator(".history-away")).toHaveText(
-    "herdr isn't connected, so the greyed ones can't be opened now.",
+    "The greyed ones can't be opened now.",
   );
   await expect(page.locator(".history-row.stale")).toHaveCount(1);
   await expect(page.locator(".history-row.stale")).toContainText("No file");
+  await rows(page).nth(1).click();
+  await expect(
+    page.getByText("This conversation can't be opened now."),
+  ).toBeVisible();
+  await expect(page.locator(".conv-title .name")).toHaveText("No file");
 });
 
 test("a host agent's conversation that's no longer listed still says Host", async ({

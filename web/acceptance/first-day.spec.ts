@@ -291,9 +291,7 @@ for (const [what, viewport] of [
     await expect(rows.first()).toContainText("~/s · 3d");
     await expect(rows.first()).not.toContainText(/Ended|Live|codex/);
     await expect(rows.first()).toHaveClass(/stale/);
-    await expect(
-      page.getByText("isn't connected, so these can't be opened now."),
-    ).toBeVisible();
+    await expect(page.getByText("These can't be opened now.")).toBeVisible();
     const title = (await page
       .getByRole("heading", { name: "History" })
       .boundingBox())!;
@@ -310,7 +308,7 @@ for (const [what, viewport] of [
     await expect(age).toHaveText("8d");
     await rows.first().click();
     await expect(
-      page.getByText("isn't connected, so this can't be opened now."),
+      page.getByText("This conversation can't be opened now."),
     ).toBeVisible();
     // Nothing stands before the name in an old conversation's header, so no dot does.
     await expect(page.locator(".where")).toHaveText(/^\s*Terminal\s+· History/);
