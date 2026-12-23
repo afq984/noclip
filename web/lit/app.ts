@@ -23,7 +23,8 @@ import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
-import { composerLine, turnToStop } from "./composer-line.ts";
+import { composerLine, takesStop, turnToStop } from "./composer-line.ts";
+import { boxQuestions } from "./box-question.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -504,6 +505,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       : !!held || !m.key || !m.draft.trim();
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
+        ${boxQuestions(a, takesStop(a, held))}
         <hub-ask
           ?hidden=${this.dock === "keys"}
           @open-keys=${() => {

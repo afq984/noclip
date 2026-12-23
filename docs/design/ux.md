@@ -604,6 +604,11 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | offline | Hold | kept in this device's outbox (§5.4) |
 | session not yet known | (disabled) | reason shown under the field |
 
+A box or host agent's open questions stand in a card above the field, with their options, to read
+only for now: the hub takes no answer yet. Under them: "Can't be answered here yet. Press Stop, then
+write your answer." (without the second sentence where there is no Stop), and nothing is said beside
+the field. Answering from the card comes next: the user answers from the agent's view (decisions).
+
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB
 ("Too long to send from here, max 16 KB"). Text goes as typed, including slash commands.
