@@ -162,8 +162,9 @@ export class AgentStart {
     { box: string; agent: string; text: string } | undefined
   >(undefined);
   private sent = 0;
-  /** While a press is being saved: nothing shows it yet, and a second press does nothing. */
-  private saving = false;
+  /** While a press is being saved: nothing says it's under way, the field takes no typing,
+   * and a second press does nothing. */
+  private keeping = new Signal.State(false);
   private arrived = false;
   /** Set once it's too late to send the start unasked. */
   private late = new Signal.State(false);
@@ -287,6 +288,9 @@ export class AgentStart {
       !tooLong(boxText(text).trim())
     );
   }
+  get saving() {
+    return this.keeping.get();
+  }
   async press(model: HubStore, typed: string) {
     if (this.saving || !this.ready(model, typed)) return;
     const place = this.place(model)!;
@@ -309,10 +313,10 @@ export class AgentStart {
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
-    this.saving = true;
+    this.keeping.set(true);
     await model.storage.set("agentStart", record);
-    this.saving = false;
-    // The pairing ended, or the app is going: nothing more is done here.
+    this.keeping.set(false);
+    // The pairing ended, the phone is a new device, or the app is going.
     if (mine !== this.sent) return;
     this.record.set(record);
     this.watch(model);
@@ -358,7 +362,9 @@ export class AgentStart {
       });
       this.record.set(undefined);
       // The message is the hub's now, and is kept like any other until the agent starts on it.
-      model.dropDraft(newAgent);
+      // A field that holds something else by now keeps it.
+      const draft = boxText(model.drafts[newAgent] ?? "").trim();
+      if (draft === record.message.text) model.dropDraft(newAgent);
       model.boxSends.adopt(model, {
         rid: record.message.rid,
         box: record.box,
@@ -394,6 +400,12 @@ export class AgentStart {
   }
   /** The phone is a new device: a start the old one saved is never asked again. */
   elsewhere(model: HubStore) {
+    // A press still being saved was never sent: it's dropped, and its text stays a draft.
+    if (this.saving) {
+      this.stop();
+      void model.storage.set("agentStart", this.record.get());
+      return;
+    }
     const record = this.asking;
     if (!record) return;
     this.stop();

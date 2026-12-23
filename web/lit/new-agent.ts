@@ -265,7 +265,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               rows="2"
               enterkeyhint="enter"
               .value=${live(text)}
-              ?readonly=${start.waiting}
+              ?readonly=${start.waiting || start.saving}
               @input=${(event: Event) => {
                 const { value } = event.target as HTMLTextAreaElement;
                 m.setDraft(value);
