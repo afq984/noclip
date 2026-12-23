@@ -1,7 +1,8 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 
-// A sheet takes a press at once, but for the second half of a double tap (press-guard.ts).
+// A sheet takes a press at once, but not the further taps of the run that opened it
+// (press-guard.ts).
 
 const url = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
 const stopKeys = (page: Page) =>
@@ -72,6 +73,26 @@ for (const [device, viewport, touch] of [
       await expect(question(page)).toBeVisible();
       expect(await stopKeys(page)).toBe(0);
       // The refused press started no new wait: the next one counts.
+      await page.waitForTimeout(600);
+      await press(page, touch ? spot : await middle(answer(page)));
+      await expect(question(page)).toHaveCount(0);
+      expect(await stopKeys(page)).toBe(1);
+    });
+
+    test("a triple tap, however unhurried, stops nothing", async ({ page }) => {
+      await openMenu(page);
+      await press(page, await middle(stopItem(page)));
+      const button = await middle(answer(page));
+      await page.keyboard.press("Escape");
+      await openMenu(page);
+      const spot = touch ? button : await middle(stopItem(page));
+      // Each within half a second of the one before, the last well over that after the first.
+      for (let tap = 0; tap < 4; tap++) {
+        if (tap) await page.waitForTimeout(300);
+        await press(page, spot);
+      }
+      await expect(question(page)).toBeVisible();
+      expect(await stopKeys(page)).toBe(0);
       await page.waitForTimeout(600);
       await press(page, touch ? spot : await middle(answer(page)));
       await expect(question(page)).toHaveCount(0);
