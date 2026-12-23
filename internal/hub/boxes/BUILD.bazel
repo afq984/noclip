@@ -37,8 +37,8 @@ go_library(
         "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/boxes/claude",
-        "//internal/transcript/conv",
         "//internal/hub/store",
+        "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],
 )
@@ -60,7 +60,6 @@ go_test(
         "issuer_test.go",
         "lifecycle_test.go",
         "list_test.go",
-        "views_test.go",
         "live_kill_test.go",
         "live_loop_test.go",
         "live_test.go",
@@ -88,6 +87,7 @@ go_test(
         "supervisor_box_test.go",
         "supervisor_test.go",
         "transcript_test.go",
+        "views_test.go",
         "writer_test.go",
     ],
     data = [
@@ -105,8 +105,8 @@ go_test(
         "//internal/hub",
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
-        "//internal/transcript/conv",
         "//internal/testherdr",
+        "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],
 )

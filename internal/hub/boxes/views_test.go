@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -768,4 +769,74 @@ func TestViewsNoFile(t *testing.T) {
 	w.add(a, promptLine(1, "hi"))
 	w.add(a, answerLine(2, "m", "hello"))
 	w.sees(e, "user:hi|text:hello")
+}
+
+// A file that should be there and isn't, as one Claude Code deleted for its age,
+// is a fault: what was shown stays, and an agent opened then isn't called empty.
+// The records say when it should be there.
+func TestViewsFileGone(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	begun := func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", begun: true}
+	}
+	w.m.convs.box("b", true)
+	w.add(a, promptLine(1, "hi"))
+	begun()
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.mu.Lock()
+	delete(w.files, "s-ba")
+	w.mu.Unlock()
+	before := w.count("b")
+	w.m.convs.box("b", false)
+	w.m.convs.box("b", true)
+	until(t, "a read of the reopened box", func() bool { w.clock.move(time.Second); return w.count("b") > before })
+	settle()
+	if got := e.look(); got != "user:hi" {
+		t.Error("after the box opened again:", got)
+	}
+	e.r.Close()
+	w.clock.move(time.Minute)
+	until(t, "the view to go", func() bool {
+		w.m.convs.mu.Lock()
+		defer w.m.convs.mu.Unlock()
+		return len(w.m.convs.views) == 0
+	})
+	w.sees(w.open(a), "unread")
+}
+
+// A file may be missing only until the first turn has ended, and never for a
+// resumed agent.
+func TestViewsRecordBegun(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	const result = `echo '{"type":"command_lifecycle","command_uuid":"0b5fc1de-3a77-4c0e-9d55-6f2a41b7e913","state":"started"}'; ` +
+		`echo '{"type":"result","subtype":"success","is_error":false}'; `
+	dir := f.agent(t, id, "a", "wait go; "+result+"wait quit")
+	begun := func() bool {
+		got, err := f.m.viewRecord(t.Context(), viewKey{id, "a"})
+		check(t, err)
+		return got.begun
+	}
+	until(t, "ready", func() bool { return strings.HasPrefix(f.run(t, id, "a"), "ready") })
+	if begun() {
+		t.Error("begun before a turn ended")
+	}
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	for end := time.Now().Add(5 * time.Second); !begun(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			var kinds string
+			check(t, f.db.DB.QueryRow("SELECT coalesce(group_concat(kind||' '||decision||' '||process),'none') FROM box_events").Scan(&kinds))
+			t.Fatal("events:", kinds, f.run(t, id, "a"))
+		}
+	}
+	f.exec(t, "DELETE FROM box_events WHERE kind='result'")
+	f.exec(t, "PRAGMA ignore_check_constraints=1") // a resume has columns of its own
+	f.exec(t, "UPDATE box_starts SET operation='resume' WHERE agent='a'")
+	if !begun() {
+		t.Error("a resumed agent isn't begun")
+	}
 }

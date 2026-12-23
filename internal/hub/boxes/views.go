@@ -327,6 +327,7 @@ type viewState struct {
 	open    bool
 	stale   bool // read the record again
 	session string
+	begun   bool         // the session must have a file
 	dead    string       // a run whose frames are another session's
 	next    *claude.View // started over, and not read yet
 	limited bool         // takes no live messages until the turn ends
@@ -520,7 +521,7 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 	if s.session != "" && got.session != s.session {
 		s.startOver()
 	}
-	s.session = got.session
+	s.session, s.begun = got.session, got.begun
 	if got.moved {
 		s.moved(got.run)
 	}
@@ -575,8 +576,9 @@ func (v *openView) took(s *viewState, got readDone) {
 		return // started over while it ran
 	}
 	switch {
-	// A session without a file, as a new agent's, has nothing in it yet.
-	case got.err == nil || errors.Is(got.err, claude.ErrNoFile):
+	// A new agent's session has no file until its first turn. Later that's a
+	// fault: Claude Code deletes old files, for one.
+	case got.err == nil || !s.begun && errors.Is(got.err, claude.ErrNoFile):
 		s.retry, s.next = 0, nil
 		v.view, v.blank = got.into, ""
 		if s.again {
@@ -659,16 +661,19 @@ type viewRecord struct {
 	session, run string
 	moved        bool // the run may be on another session than the record's
 	exited       bool
+	begun        bool // it was resumed, or a turn has ended
 }
 
 func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, err error) {
 	err = m.store.DB.QueryRowContext(ctx, `SELECT s.session,d.job,
 		coalesce(p.bad_move OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' AND f.code IN ('reset','session_change')),0),
-		d.disposition='ended' OR coalesce(p.exit_code IS NOT NULL OR p.exit_unknown,0)
+		d.disposition='ended' OR coalesce(p.exit_code IS NOT NULL OR p.exit_unknown,0),
+		s.operation<>'create' OR EXISTS (SELECT 1 FROM box_events e WHERE e.box=p.box AND e.instance=p.instance
+			AND e.process=p.process AND e.kind='result')
 		FROM box_drivers d JOIN box_starts s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=? AND d.harness='claude' AND s.session<>''`, k.box, k.agent).
-		Scan(&got.session, &got.run, &got.moved, &got.exited)
+		Scan(&got.session, &got.run, &got.moved, &got.exited, &got.begun)
 	return got, err
 }
 
