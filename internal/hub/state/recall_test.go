@@ -35,7 +35,8 @@ func TestRecalled(t *testing.T) {
 	r.Doing("b", "stepped", "r", "Edit now", "", false)
 	r.Recalled("b", "stepped", "r", "Edit a", "All done.", 100)
 	r.Recalled("b", "new", "r", "Edit a", "All done.", 100)
-	for term, want := range map[string]string{"stepped": `{"src":"step","text":"Edit now"}`, "new": `{"src":"reply","text":"All done."}`} {
+	// The turn it saw begin has said nothing: the file's reply is of before.
+	for term, want := range map[string]string{"stepped": `{"src":"step","text":"Edit now"}`, "new": ""} {
 		if a, _, _ := r.Get("box:b", term); string(a.Line2) != want {
 			t.Error(term, string(a.Line2))
 		}

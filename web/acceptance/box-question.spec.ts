@@ -1,6 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 import type { BoxFailure } from "../shared/mock-box-hub.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // A box or host agent's open question: answered on the card, or from the field. A plan, and
 // whatever else can't be answered, is only read.
@@ -63,6 +64,56 @@ for (const [device, viewport, touch] of [
       ]);
     });
   });
+
+test("the line above the field goes once the question's row shows the answer", async ({
+  page,
+}) => {
+  await open(page);
+  const agent = await page.evaluate(() => {
+    const a = window
+      .__mockHub!.inspect()
+      .agents.find((a) => a.term === "a-scenario")!;
+    return { key: a.conv!.key, words: a.questions![0]!.parts[0]!.question };
+  });
+  const append = (events: object[]) =>
+    page.evaluate(
+      ([key, events]) =>
+        window.__mockHub!.appendEvents(
+          "box:b-scenario",
+          key as string,
+          events as TranscriptEvent[],
+        ),
+      [agent.key, events] as const,
+    );
+  await append([
+    {
+      id: "900000001:0",
+      uid: "asked-call",
+      kind: "call",
+      callId: "asked",
+      name: "AskUserQuestion",
+      tool: "question",
+      title: agent.words,
+      questions: [{ question: agent.words, options: [{ label: "One" }] }],
+    },
+  ]);
+  await choose(page);
+  await expect(receipt(page)).toHaveText("You chose One");
+  await append([
+    {
+      id: "900000002:0",
+      uid: "asked-result",
+      kind: "result",
+      callId: "asked",
+      status: "ok",
+      lines: 1,
+      text: "",
+      answers: [{ question: agent.words, answer: "One" }],
+    },
+  ]);
+  await expect(page.locator(".question-answer")).toHaveText("One");
+  await expect(receipt(page)).toHaveCount(0);
+});
 
 test("what's written into an empty field answers the question", async ({
   page,

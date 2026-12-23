@@ -107,19 +107,23 @@ func TestLines(t *testing.T) {
 
 const ordinary = "Running the tests of the package once more, with a longer timeout"
 
-// A step is never shown once its run or its turn is over, whatever said so.
+// A step is never shown once its run or its turn is over, whatever said so, and
+// what was written stays in a later turn only while that turn may be the same.
 func TestLinesOldStep(t *testing.T) {
-	for name, over := range map[string]func(*state.Registry, *hub.Agent){
-		"stopped, then resumed": func(r *state.Registry, a *hub.Agent) {
+	for name, c := range map[string]struct {
+		over func(*state.Registry, *hub.Agent)
+		line string
+	}{
+		"stopped, then resumed": {func(r *state.Registry, a *hub.Agent) {
 			a.Status, a.Driver = "unknown", &hub.Driver{State: "stopped", Run: "j"}
 			r.BoxAgents(lineBox, []hub.Agent{*a})
 			a.Status, a.Driver = "working", &hub.Driver{State: "live", Run: "k"}
-		},
-		"a new run": func(_ *state.Registry, a *hub.Agent) { a.Driver = &hub.Driver{State: "live", Run: "k"} },
-		"the box closed": func(r *state.Registry, _ *hub.Agent) {
+		}, ""},
+		"a new run": {func(_ *state.Registry, a *hub.Agent) { a.Driver = &hub.Driver{State: "live", Run: "k"} }, ""},
+		"the box closed": {func(r *state.Registry, _ *hub.Agent) {
 			r.Box(hub.Box{Box: lineBox, Harnesses: []string{}, Phase: "running", Router: "recovering"})
 			r.Box(hub.Box{Box: lineBox, Harnesses: []string{}, Phase: "running"})
-		},
+		}, `{"src":"reply","text":"On it."}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -130,15 +134,55 @@ func TestLinesOldStep(t *testing.T) {
 				r.Doing(lineBox, a.Term, "j", "rm -r build", "", false)
 				time.Sleep(5 * time.Second)
 				synctest.Wait()
-				over(r, &a)
+				c.over(r, &a)
 				r.BoxAgents(lineBox, []hub.Agent{a})
 				time.Sleep(time.Minute)
-				if got := string(r.Catchup("", 0)[0].(state.Snapshot).Agents[0].Line2); got != `{"src":"reply","text":"On it."}` {
+				if got := string(r.Catchup("", 0)[0].(state.Snapshot).Agents[0].Line2); got != c.line {
 					t.Error(got)
 				}
 			})
 		})
 	}
+}
+
+// A new turn shows nothing until it has brought something, also in the same
+// words as the last.
+func TestLinesNewTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := state.New(hubtest.Store(t))
+		a := lineAgent(1, "working")
+		p := newPhone(t, r, a)
+		const last = `{"src":"reply","text":"All done."}`
+		listed := func(when, status, line string) {
+			t.Helper()
+			a.Status = status
+			r.BoxAgents(lineBox, []hub.Agent{a})
+			if got, _ := p.news(t); strings.Join(got, "\n") != "agent "+status+" "+line {
+				t.Errorf("%s: %q", when, got)
+			}
+		}
+		r.Doing(lineBox, a.Term, "j", "", "All done.", false)
+		r.Doing(lineBox, a.Term, "j", "", "", true)
+		listed("idle", "idle", last)
+		listed("the next turn", "working", "")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		p.news(t)
+		r.Doing(lineBox, a.Term, "j", "", "All done.", false)
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if got, _ := p.news(t); strings.Join(got, "\n") != "line "+last {
+			t.Errorf("said again: %q", got)
+		}
+		// With the last turn's result and the next turn's start both unrecorded,
+		// as when a message waited for it.
+		r.Doing(lineBox, a.Term, "j", "", "", true)
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if got, _ := p.news(t); strings.Join(got, "\n") != "line " {
+			t.Errorf("after the result: %q", got)
+		}
+	})
 }
 
 // A lone carriage return ends a line, too.
