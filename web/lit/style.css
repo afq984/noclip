@@ -1915,6 +1915,13 @@ hub-ask > .ask[data-collapsed="false"] {
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
 /* The composer is T3 Code's card: the field on top, attach and a round Send below. */
+/* What a tap on "Continue here" starts, said before it. */
+.continue-note {
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
 .composer {
   cursor: text;
   display: grid;

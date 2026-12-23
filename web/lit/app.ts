@@ -950,33 +950,107 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${
         a
           ? this.composer()
-          : html`<div class="ended">
-              <hub-ask
-                ?hidden=${this.dock === "keys"}
-                @open-keys=${() => {
-                  m.setView("screen");
-                  this.dock = "keys";
-                  m.terminalInput = true;
-                }}
-                .model=${m}
-                .composerFocused=${this.composerFocused}
-                @answer-feedback=${() => {
-                  this.feedbackPlaceholder = true;
-                  this.querySelector<HTMLTextAreaElement>(
-                    "[data-testid=composer-input]",
-                  )?.focus();
-                }}
-              ></hub-ask
-              >${
-                // Only what the hub knows to have ended: one read from its files may still run.
-                m.page?.liveness.state === "exited"
-                  ? "Ended conversation · "
-                  : ""
-              }Read
-              only
-            </div>`
+          : this.offered()
+            ? this.continueDock()
+            : html`<div class="ended">
+                <hub-ask
+                  ?hidden=${this.dock === "keys"}
+                  @open-keys=${() => {
+                    m.setView("screen");
+                    this.dock = "keys";
+                    m.terminalInput = true;
+                  }}
+                  .model=${m}
+                  .composerFocused=${this.composerFocused}
+                  @answer-feedback=${() => {
+                    this.feedbackPlaceholder = true;
+                    this.querySelector<HTMLTextAreaElement>(
+                      "[data-testid=composer-input]",
+                    )?.focus();
+                  }}
+                ></hub-ask
+                >${
+                  // Only what the hub knows to have ended: one read from its files may still run.
+                  m.page?.liveness.state === "exited"
+                    ? "Ended conversation · "
+                    : ""
+                }Read
+                only${
+                  this.hostOff()
+                    ? html`<p>
+                        To continue it here, turn on host agents in hub.toml.
+                      </p>`
+                    : nothing
+                }
+              </div>`
       }
     </section>`;
+  }
+  /** Whether the old conversation on screen can go on here. */
+  private offered() {
+    const offer = this.hub.continues.row(this.hub)?.continue;
+    return this.hub.route.startsWith("/c/") && !!offer && "box" in offer;
+  }
+  private hostOff() {
+    const offer = this.hub.continues.row(this.hub)?.continue;
+    return this.hub.route.startsWith("/c/") && !!offer && "why" in offer;
+  }
+  /** Where an old conversation goes on: what's typed stays, and is never sent by itself. */
+  private continueDock() {
+    const m = this.hub,
+      machine = m.machine!,
+      key = m.key!,
+      tap = m.continues.of(machine, key);
+    return html`<div class="conversation-dock dock">
+      <div class="dock-inner">
+        <p class="continue-note">
+          Goes on as a host agent: it can do anything you can, without asking.
+          Commands from the terminal don’t come along.
+        </p>
+        <form class="composer" @submit=${(e: Event) => e.preventDefault()}>
+          <textarea
+            class="field"
+            aria-label="Message the agent"
+            data-testid="composer-input"
+            .value=${m.draft}
+            placeholder="Message the agent…"
+            rows="1"
+            enterkeyhint="enter"
+            @input=${(e: Event) => {
+              const el = e.target as HTMLTextAreaElement;
+              m.setDraft(el.value);
+              this.resizeComposer(el);
+            }}
+            @keydown=${(e: KeyboardEvent) => enterToSend(e, () => {})}
+          ></textarea>
+          <div class="composer-hint composer-hint--whole composer-resume">
+            <p id="composer-hint" role="status">
+              ${tap?.trouble?.text ?? "Continue here to send"}
+            </p>
+            <button
+              type="button"
+              class="btn btn-quiet"
+              data-testid="continue"
+              data-once
+              ?disabled=${!m.online}
+              aria-disabled=${!!tap?.waiting}
+              @click=${() => void m.continues.press(m, machine, key)}
+            >
+              ${tap?.waiting ? "Continuing…" : tap?.trouble?.code === "scan_incomplete" ? "Continue anyway" : "Continue here"}
+            </button>
+          </div>
+          <button
+            type="submit"
+            class="btn btn-primary send"
+            data-testid="composer-send"
+            title="Send"
+            disabled
+          >
+            ${icon("send")}<span class="sr-only">Send</span>
+          </button>
+        </form>
+      </div>
+    </div>`;
   }
   /** The state as the list says it, then what runs in the background (choice 3). */
   private headerStatus(listed: Agent) {
@@ -989,8 +1063,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   /** The name an old conversation's row has in History. */
   private pastName() {
-    const m = this.hub;
-    const row = m.history.find((r) => r.m === m.machine && r.key === m.key);
+    const row = this.hub.continues.row(this.hub);
     return row?.label || row?.title;
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
@@ -1184,11 +1257,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const agent = isBoxTarget(row.m)
       ? m.agents.find((a) => a.m === row.m && a.term === row.term)
       : undefined;
-    // Its folder is listed from its home, which the row's own may not be.
-    const folder = agent?.cwd
-      ? shownFolder(agent.cwd)
-      : row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
-    const where = [machine, folder].filter(Boolean).join(" · ");
+    const where = [machine, row.cwd].filter(Boolean).join(" · ");
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
       class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}

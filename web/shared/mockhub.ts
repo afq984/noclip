@@ -866,6 +866,22 @@ export class MockHub {
     const off = Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
     this.pushEvents(m, key, messages.map((x, i) => ({ id: `${off}:${i}`, kind: "user", source: "prompt", ...x })));
   }
+  /** An old conversation has gone on as this agent: it has the pages, and History lists it
+   * once, as the agent's. */
+  private goOn(m: string, term: string, key: string) {
+    const row = this.fixtures.agents.history?.find((r) => r.key === key);
+    const page = this.pages.get(`local/${key}`);
+    if (page) {
+      this.pages.set(`${m}/${key}`, { ...clone(page), m });
+      this.cursors.set(`${m}/${key}`, new Map([[page.cursor, page.events.length]]));
+    }
+    if (!row) return;
+    const a = this.agents.find((a) => a.m === m && a.term === term)!;
+    a.name ||= row.title ?? "";
+    delete row.continue;
+    Object.assign(row, { m, term, live: true });
+    this.delta(a);
+  }
   /** Appends events to a conversation, as the hub reads them from its file. */
   appendEvents(m: string, key: string, events: TranscriptEvent[]) {
     this.pushEvents(m, key, events);
@@ -1050,6 +1066,8 @@ export class MockHub {
     }
     const boxReply = this.boxes.handle(c.device, q);
     if (boxReply) {
+      if (q.t === "agent.start" && q.session && boxReply.t === "ok")
+        this.goOn(boxMachine(q.box), boxReply.agent!, q.session);
       this.emit(c, { ...boxReply, re });
       // A start's first message is saved with it, and then goes as any other.
       if (q.t === "agent.start" && q.message && boxReply.t === "ok")
@@ -1534,7 +1552,8 @@ export class MockHub {
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
         const rows = (this.fixtures.agents.history ?? [])
-          .filter((r) => `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""}`.toLowerCase().includes(words))
+          .filter((r) => (!q.m || r.m === q.m)
+            && `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""} ${r.key}`.toLowerCase().includes(words))
           .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
           .slice(0, q.limit ?? 50);
         this.emit(c, { t: "history.page", re, rows });

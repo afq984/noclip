@@ -294,7 +294,7 @@ prompts".
 list's row: the name, then folder and age, and "Live" where it is. A box or another computer is named
 before the folder; this computer's conversations aren't, whether from a terminal or a host agent.
 Where one of those needs a name, as in the header of an old conversation, it's "Terminal" or "Host".
-A box or host agent's row opens the agent while it's listed, with its folder as listed there. This
+A box or host agent's row opens the agent while it's listed. This
 computer's conversations are read from their files while herdr isn't connected. Only rows that can't
 be opened are muted, under one line: "‹machine› isn't connected, so these can't be opened now."
 ("the greyed ones" where others of its rows open), and for this computer's only "These can't be
@@ -309,6 +309,15 @@ which is only read only): "devbox is unreachable · showing a saved copy" above 
 composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
 connected, so this can't be opened now." instead of the text); for a machine the hub's list doesn't have, "devbox isn't connected to this
 hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
+
+**Continue here** (tasks/switch-ux.md). Where the row says the conversation can go on (`continue`), the
+composer's place has, above the field, "Goes on as a host agent: it can do anything you can, without
+asking. Commands from the terminal don't come along.", and at the field "Continue here to send" with
+**Continue here** where Resume stands. What's typed stays and is never sent by itself. After the tap
+("Continuing…") the same page becomes the agent's, with the draft; where another tap or device was
+first, it opens that agent the same way. A refusal is said at the field: still open elsewhere
+(`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
+agents off: "To continue it here, turn on host agents in hub.toml."
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.

@@ -11,7 +11,7 @@ export type BoxReply =
   | Omit<Extract<HubMessage, { t: "err" }>, "re">;
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
-  | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable"
+  | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable" | "session_taken"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
@@ -533,10 +533,12 @@ export class MockBoxes {
     const box = this.boxes.find((b) => b.box === q.box);
     if (!box) return fail("not_found");
     const bad = badChoices(q) ?? (q.message && badMessage(q.message) ? fail("bad_request") : undefined)
+      // Going on with a conversation takes neither (api.md §2.9).
+      ?? (q.session && (q.folder !== undefined || q.message) ? fail("bad_request") : undefined)
       ?? this.refusedFolder(q.folder);
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name, q.message?.rid, q.message?.text]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name, q.message?.rid, q.message?.text, q.session]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     this.wake(box);
@@ -545,11 +547,24 @@ export class MockBoxes {
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
+    if (q.session) {
+      if (q.harness !== "claude" || box.kind !== "host") return fail("not_supported");
+      const failure = this.take("session_held", "scan_failed")
+        ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
+      if (failure) return fail(failure);
+      // Another tap or device was first: an agent has the session.
+      const taken = this.host.agents().find((a) => a.conv?.key === q.session && a.box?.box === q.box);
+      if (this.take("session_taken") || taken) {
+        const agent = taken?.term ?? this.host.agents().find((a) => a.box?.box === q.box)!.term;
+        return fail("session_taken", { box: q.box, agent });
+      }
+    }
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}),
       // Started without a name, an agent has none: the app shows its folder's.
       name: q.name ?? "" };
+    if (q.session) a.conv = { key: q.session, liveness: "live" };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });

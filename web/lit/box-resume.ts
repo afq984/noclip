@@ -22,6 +22,22 @@ export type Resume = {
   trouble?: { code: string; text: string } | undefined;
 };
 
+/** What's told of a folder that a Resume or a "Continue here" can't start in. */
+export function folderTrouble(
+  what: "resume" | "continue",
+  why: string,
+  folder: string,
+) {
+  const at = shownFolder(folder);
+  const said = {
+    missing: `the folder ${at} is gone`,
+    not_folder: `${at} is no longer a folder`,
+    no_access: `noclip has no access to ${at}`,
+    box_home: `${at} is now in a box’s home`,
+  }[why as "missing"];
+  return `Can’t ${what}: ${said}.`;
+}
+
 /** What the user is told of a refusal. `agent_state` alone is no error: the list is behind. */
 function refusal(
   model: HubStore,
@@ -45,20 +61,12 @@ function refusal(
   if (reply.code === "scan_failed")
     return "Can’t resume: noclip couldn’t check what else uses this session.";
   if (reply.code === "scan_incomplete")
-    return "noclip couldn’t check every process for this session.";
+    return "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.";
   if (reply.code === "box_unavailable") {
     const host = model.boxes.find((b) => b.box === box)?.kind === "host";
     return `Can’t resume: the ${host ? "host" : "box"} isn’t ready.`;
   }
-  if (why && folder) {
-    const at = shownFolder(folder);
-    return {
-      missing: `Can’t resume: the folder ${at} is gone.`,
-      not_folder: `Can’t resume: ${at} is no longer a folder.`,
-      no_access: `Can’t resume: noclip has no access to ${at}.`,
-      box_home: `Can’t resume: ${at} is now in a box’s home.`,
-    }[why];
-  }
+  if (why && folder) return folderTrouble("resume", why, folder);
   return "Couldn’t resume. The hub’s log says why.";
 }
 
