@@ -17,6 +17,9 @@ export class BoxCreate {
   private logins = new Signal.State(new Map<string, string[]>());
   private shown = new Signal.State(0);
   private sent = 0;
+  /** While a press is being saved: nothing says it's under way, the fields take no typing,
+   * and a second press does nothing. */
+  private keeping = new Signal.State(false);
   /** The boxes listed when Create was pressed. Unset for a Create saved by an earlier run of the
    * app: its box is not started for the user. */
   private before: Set<string> | undefined;
@@ -60,16 +63,26 @@ export class BoxCreate {
       picked: on ? [...others, kind] : others,
     });
   }
+  get saving() {
+    return this.keeping.get();
+  }
   async press(model: HubStore) {
     const label = this.label.trim();
     const harnesses = this.picked(model);
-    if (!model.online || this.waiting || !label || !harnesses.length) return;
+    if (this.saving || !model.online || this.waiting) return;
+    if (!label || !harnesses.length) return;
     const record = { key: crypto.randomUUID(), label, harnesses };
     this.before = new Set(model.boxes.map((b) => b.box));
     this.said.set("");
-    this.record.set(record);
-    // Saved before it's sent: however the answer is lost, the same key is asked again.
+    // Saved before it shows as under way or is sent: a reload then loses nothing the app has
+    // said it's doing, and however the answer is lost, the same key is asked again.
+    const mine = this.sent;
+    this.keeping.set(true);
     await model.storage.set("boxCreate", record);
+    this.keeping.set(false);
+    // The pairing ended, or the app is going: nothing more is done here.
+    if (mine !== this.sent) return;
+    this.record.set(record);
     await this.send(model);
   }
   /** A Create an earlier run saved. It goes at the next welcome. */

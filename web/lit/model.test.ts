@@ -2492,3 +2492,30 @@ test("a row says a question first, then background work, then what the agent doe
     "Which one?",
   );
 });
+
+test("what's typed while a start is being saved stays a draft once it has started", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, sent, start } = await starter(t, hub);
+  const pressed = start("go");
+  assert.ok(model.agentStart.saving && !model.agentStart.waiting);
+  model.setDraft("go, and report back");
+  await pressed;
+  await settle();
+  assert.equal(sent().length, 1);
+  assert.equal(model.drafts["/new"], "go, and report back");
+});
+
+test("a start still being saved when the phone turns out to be a new device isn't sent", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, storage, sent, start } = await starter(t, hub);
+  const pressed = start("go");
+  model.agentStart.elsewhere(model);
+  await pressed;
+  await settle();
+  assert.equal(sent().length, 0);
+  assert.equal(storage.get("agentStart"), undefined);
+  assert.ok(!model.agentStart.waiting && !model.agentStart.saving);
+  assert.equal(model.drafts["/new"], "go");
+});

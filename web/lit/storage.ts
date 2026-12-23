@@ -1,3 +1,4 @@
+import { Signal } from "signal-polyfill";
 import { boxPreview } from "../shared/preview.ts";
 
 /** In localStorage, which every page of the app sees. ENDED changes when pages opened before must
@@ -25,12 +26,23 @@ function write(key: string, value?: string) {
 /** Said when the store can't be told whose its data is: only a new start with room helps. */
 const cantSave =
   "Couldn't save on this device. Free up storage, then close noclip and open it again.";
+/** Said of a write that failed or has had no answer, until a write goes through. */
+const unsaved = "Couldn't save on this device; keep this tab open.";
+/** How long a write goes unanswered before the app goes on as if it had failed. */
+const patience = 1000;
 
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
   private name = boxPreview ? "hub-lit-preview" : "hub-lit-v1";
   private journal = `${this.name === "hub-lit-v1" ? "hub-lit" : this.name}-draft-recovery`;
-  warning = "";
+  private said = new Signal.State("");
+  /** What the app says of this store. */
+  get warning() {
+    return this.said.get();
+  }
+  set warning(text: string) {
+    this.said.set(text);
+  }
   /** Set while erasing and after it succeeds: nothing is read or written. */
   private erasing = false;
   private since = read(ENDED);
@@ -218,29 +230,74 @@ export class LocalData {
     this.erasing = done;
     return done;
   }
-  async get<T>(key: string): Promise<T | undefined> {
-    const db = await this.database();
-    if (!db) return undefined;
-    return new Promise((resolve) => {
-      const r = db.transaction("data").objectStore("data").get(key);
-      r.onsuccess = () => resolve(r.result as T | undefined);
-      r.onerror = () => resolve(undefined);
-    });
+  /** Runs `use` on the database, and once more on a new connection if this one takes nothing
+   * any more: a browser may close it, as iOS does to an app in the background. `none` where
+   * there is no database, or the pairing is ending. It throws if the second try fails too.
+   * Calls begin their transactions in the order they were made, so a later write wins. */
+  private async using<T>(none: T, use: (db: IDBDatabase) => Promise<T>) {
+    for (let again = false; ; again = true) {
+      const opened = this.database();
+      try {
+        const db = await opened;
+        // The end may have come while the database opened.
+        if (this.gone) return none;
+        if (db) return await use(db);
+        if (!again) return none;
+        throw new Error("The database didn't open again.");
+      } catch (error) {
+        if (this.db === opened) this.db = undefined;
+        if (again) throw error;
+      }
+    }
   }
-  /** False if the database is there and didn't take the write. */
-  async set(key: string, value: unknown): Promise<boolean> {
-    const db = await this.database();
-    // The end may have come while the database opened.
-    if (!db || this.gone) return true;
+  /** It throws rather than call something that can't be read unsaved. */
+  get<T>(key: string): Promise<T | undefined> {
+    return this.using<T | undefined>(
+      undefined,
+      (db) =>
+        new Promise((resolve) => {
+          const r = db.transaction("data").objectStore("data").get(key);
+          r.onsuccess = () => resolve(r.result as T | undefined);
+          r.onerror = () => resolve(undefined);
+        }),
+    );
+  }
+  /** False if the database is there and didn't take the write, or hasn't said in time that it
+   * did; it may still take it later. It never throws. */
+  set(key: string, value: unknown): Promise<boolean> {
+    const written = this.using(
+      true,
+      (db) =>
+        new Promise<boolean>((resolve) => {
+          const tx = db.transaction("data", "readwrite");
+          tx.objectStore("data").put(value, key);
+          tx.oncomplete = () => {
+            if (this.warning === unsaved) this.warning = "";
+            resolve(true);
+          };
+          tx.onerror = () => {
+            this.warning = "Device storage is full; keep this tab open.";
+            resolve(false);
+          };
+          tx.onabort = () => resolve(false);
+        }),
+    );
     return new Promise((resolve) => {
-      const tx = db.transaction("data", "readwrite");
-      tx.objectStore("data").put(value, key);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => {
-        this.warning = "Device storage is full; keep this tab open.";
+      const failed = () => {
+        this.warning = unsaved;
         resolve(false);
       };
-      tx.onabort = () => resolve(false);
+      const timer = setTimeout(failed, patience);
+      void written.then(
+        (done) => {
+          clearTimeout(timer);
+          resolve(done);
+        },
+        () => {
+          clearTimeout(timer);
+          failed();
+        },
+      );
     });
   }
 }

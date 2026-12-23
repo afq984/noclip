@@ -27,8 +27,9 @@ export class HubNewBox extends SheetElement {
           <p>Boxes are off: ${off}</p>`,
       );
     const create = m.boxCreate;
-    // Its choices are fixed until the hub answers: they go with its key.
+    // Its choices are fixed from the press until the hub answers: they go with its key.
     const waiting = !!create.waiting;
+    const fixed = waiting || create.saving;
     const listed = m.boxSupport?.harnesses ?? [];
     const picked = create.picked(m);
     const label = create.label;
@@ -48,7 +49,7 @@ export class HubNewBox extends SheetElement {
             id="box-name"
             autocomplete="off"
             .value=${live(label)}
-            ?disabled=${waiting}
+            ?disabled=${fixed}
             @input=${(event: Event) => create.type((event.target as HTMLInputElement).value)}
           />
           ${long ? html`<p>That name is too long.</p>` : nothing}
@@ -56,7 +57,7 @@ export class HubNewBox extends SheetElement {
             // With only one there's nothing to choose.
             listed.length === 1 && listed[0]!.agents
               ? html`<p>${listed[0]!.name}</p>`
-              : html`<fieldset class="box-harnesses" ?disabled=${waiting}>
+              : html`<fieldset class="box-harnesses" ?disabled=${fixed}>
                   <legend class="sr-only">Harnesses</legend>
                   ${listed.map(
                     (h) =>

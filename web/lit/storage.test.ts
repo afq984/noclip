@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { setImmediate } from "node:timers";
 import { LocalData } from "./storage.ts";
 
 test("the synchronous draft journal survives navigation before the IndexedDB debounce", (t) => {
@@ -68,4 +69,111 @@ test("a page opened before a pairing ended writes nothing back", (t) => {
   assert.equal(memory.get("hub-lit-draft-recovery"), undefined);
   here.journalDrafts({ a: "the next pairing's" });
   assert.deepEqual(new LocalData().draftJournal(), { a: "the next pairing's" });
+});
+
+/** An IndexedDB whose connections can be closed by the browser, take nothing, or go silent. */
+function database(t: { after: (fn: () => void) => void }) {
+  const rows = new Map<string, unknown>();
+  const fake = {
+    rows,
+    opened: 0,
+    broken: false,
+    silent: false,
+    /** The writes made while silent, in the order they were made. */
+    held: [] as (() => void)[],
+    close: () => {},
+  };
+  const open = () => {
+    fake.opened++;
+    let closed = false;
+    fake.close = () => (closed = true);
+    const result = {
+      transaction() {
+        if (closed || fake.broken)
+          throw new DOMException("The connection is closing.");
+        const tx = {
+          oncomplete: undefined as (() => void) | undefined,
+          objectStore: () => ({
+            put(value: unknown, key: string) {
+              const done = () => {
+                rows.set(key, value);
+                tx.oncomplete?.();
+              };
+              if (fake.silent) fake.held.push(done);
+              else setImmediate(done);
+            },
+            get(key: string) {
+              const r = {
+                result: undefined as unknown,
+                onsuccess: () => {},
+              };
+              setImmediate(() => {
+                r.result = rows.get(key);
+                r.onsuccess();
+              });
+              return r;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+    const request = { result, onsuccess: () => {} };
+    setImmediate(() => request.onsuccess());
+    return request;
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", {
+    configurable: true,
+    value: { open },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "indexedDB", previous);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  });
+  return fake;
+}
+
+test("a connection the browser closed is opened again, and writes keep their order", async (t) => {
+  const fake = database(t);
+  const storage = new LocalData();
+  assert.equal(await storage.set("a", 1), true);
+  fake.close();
+  assert.equal(await storage.get("a"), 1);
+  fake.close();
+  const both = [storage.set("a", 2), storage.set("a", 3)];
+  assert.deepEqual(await Promise.all(both), [true, true]);
+  assert.equal(fake.rows.get("a"), 3);
+  assert.equal(fake.opened, 3);
+  assert.equal(storage.warning, "");
+});
+
+test("a write the store won't take answers false and says so", async (t) => {
+  const fake = database(t);
+  const storage = new LocalData();
+  fake.broken = true;
+  assert.equal(await storage.set("a", 1), false);
+  assert.match(storage.warning, /Couldn't save/);
+  // Nothing read is better than "nothing saved".
+  await assert.rejects(storage.get("a"));
+  fake.broken = false;
+  assert.equal(await storage.set("a", 2), true);
+  assert.equal(storage.warning, "");
+});
+
+test("a write without an answer is given up on, and a later one still wins", async (t) => {
+  const fake = database(t);
+  const storage = new LocalData();
+  await storage.set("a", 0);
+  fake.silent = true;
+  const since = Date.now();
+  assert.equal(await storage.set("a", 1), false);
+  assert.ok(Date.now() - since >= 900);
+  assert.match(storage.warning, /Couldn't save/);
+  fake.silent = false;
+  // The browser runs overlapping writes in the order they were made.
+  for (const done of fake.held) done();
+  assert.equal(await storage.set("a", 2), true);
+  assert.equal(fake.rows.get("a"), 2);
+  assert.equal(storage.warning, "");
 });

@@ -129,7 +129,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
       name: name || listed?.label || listed?.name || "",
     });
     // A newer hub may tell of more than this app knows.
-    const [before, after] = noticeWords[event!] ?? ["Notice about", ""];
+    const [before, after] = Object.hasOwn(noticeWords, event!)
+      ? noticeWords[event!]
+      : ["Notice about", ""];
     const said = !!(e.text || e.more);
     return html`<div class="agent-notice" data-testid="agent-notice">
       <div class="agent-notice-line">
@@ -140,6 +142,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
                 type="button"
                 class="agent-notice-name"
                 data-testid="notice-agent"
+                aria-label=${`Open ${who}`}
                 data-agent=${`${listed.m}/${listed.term}`}
                 @click=${() => this.model.navigate(`/a/${listed.m}/${listed.term}`)}
               >
