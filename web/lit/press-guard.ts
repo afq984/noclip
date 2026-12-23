@@ -40,6 +40,11 @@ let press:
 /** The last press that could move what is on screen, and whether `press` was the second of two. */
 let last: { at: number; x: number; y: number; on: Element | null } | undefined;
 let second = false;
+/** For a sheet, taps that follow one another in one place are one run, the refused ones included:
+ * where and when the last tap was, and what the run's first was on. `held` is whether `press` is
+ * a later tap of a run, on something else than the first. */
+let run: typeof last;
+let held = false;
 
 /** How far a pan of the visual viewport has moved the screen from the layout. */
 const pan = () => ({
@@ -79,12 +84,16 @@ function start(event: PointerEvent) {
   const at = performance.now();
   const x = event.clientX - pan().x;
   const y = event.clientY - pan().y;
+  const reach = event.pointerType === "mouse" ? 8 : near;
   second =
     !!last &&
     at - last.at < (last.on ? soon : 2 * soon) &&
-    Math.hypot(x - last.x, y - last.y) <
-      (event.pointerType === "mouse" ? 8 : near) &&
+    Math.hypot(x - last.x, y - last.y) < reach &&
     last.on !== on;
+  const more =
+    !!run && at - run.at < soon && Math.hypot(x - run.x, y - run.y) < reach;
+  held = more && run!.on !== on;
+  run = { at, x, y, on: more ? run!.on : on };
   // A refused press changes nothing: the wait counts from the last one taken, so a button pressed
   // again and again gets through. A tap on bare page moves nothing, unless it takes the focus from
   // a field and so closes the keyboard.
@@ -118,7 +127,7 @@ function end(event: PointerEvent) {
   if (event.type === "pointercancel") {
     press.control = undefined;
     // A scroll, not a tap.
-    last = undefined;
+    last = run = undefined;
   }
 }
 
@@ -152,15 +161,22 @@ function click(event: MouseEvent) {
 }
 
 /** A wheel scrolls between two clicks as a swipe does between two taps: they are no pair. */
-const scrolled = () => (last = undefined);
+const scrolled = () => (last = run = undefined);
 
-/** `data-once` marks, outside the cards, what can't be undone: Stop, Send, Cancel. A sheet, its
- * backdrop included, is one too: a double tap would press what the first tap has just put under
- * the finger, or close the sheet again. The double tap rule alone holds there, so that a
- * deliberate press counts the first time, also on a button that moves as the transcript grows. */
+/** `data-once` marks, outside the cards, what can't be undone: Stop, Send, Cancel. The double tap
+ * rule alone holds there, so that a deliberate press counts the first time, also on a button that
+ * moves as the transcript grows. A sheet, its backdrop included, holds against the whole run of
+ * taps that opened it: a second or third tap would press what has just come under the finger, or
+ * close the sheet again, before anything was read. A short pause ends the run, and a press
+ * elsewhere counts at once. */
 function once(event: MouseEvent) {
-  if (!event.detail || !second) return;
-  if (!(event.target as Element).closest?.("[data-once], .sheet-backdrop"))
+  if (!event.detail) return;
+  const target = event.target as Element;
+  const sheet = !!target.closest?.(".sheet-backdrop");
+  if (
+    !(second && (sheet || target.closest?.("[data-once]"))) &&
+    !(held && sheet)
+  )
     return;
   event.preventDefault();
   event.stopPropagation();

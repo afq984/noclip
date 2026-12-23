@@ -1280,21 +1280,6 @@ test("a box's sheet says what stays, and a key closes it once", async ({
   await expect(dialog).toBeVisible();
 });
 
-test("impatient pressing gets through to Stop", async ({ page }) => {
-  await page.goto("/?mock=1&scenario=box-settings-changed");
-  const dialog = page.getByRole("dialog");
-  await page.getByRole("button", { name: "Stop…" }).click();
-  const at = (await dialog
-    .getByRole("button", { name: "Stop box" })
-    .boundingBox())!;
-  // Every 400 ms or so: a refused press doesn't put it off.
-  for (let press = 0; press < 3; press++) {
-    await page.waitForTimeout(400);
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  }
-  await expect(dialog).toHaveCount(0);
-});
-
 test("a Stop works while Check again waits, and leaves the focus on the box", async ({
   page,
 }) => {

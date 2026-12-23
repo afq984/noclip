@@ -38,10 +38,7 @@ export function boxEnd(model: HubStore) {
   if (d.state !== "failed") return nothing;
   const unready = stoppedUnready(a);
   // The harness wrote `error`: it's shown as text, and decides nothing.
-  return html`<section
-    class=${unready ? "start-stopped" : "start-failed"}
-    data-testid="start-failed"
-  >
+  return html`<section class="start-failed" data-testid="start-failed">
     ${
       unready
         ? html`<p class="system-note">Stopped before it was ready.</p>`

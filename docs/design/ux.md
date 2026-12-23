@@ -466,7 +466,7 @@ refusal adds nothing, since the box's state says it, except `setup`: "Couldn't s
 message›", or, where the hub has no words and sends its code as the message, "Couldn't start. The
 hub's log says why." (for a Stop, "Couldn't stop"). Offline the buttons are disabled. Nothing is held
 or sent again. A closed box that was stopped reads "Its processes have stopped." and offers no Stop
-until the app is opened again. A sheet takes a press at once, but for the second half of a double tap: within 500 ms and 32 px (with a mouse 8 px) of the press before it and on something else, its backdrop included, which counts as if it never happened. It closes on Escape, and closes when the box's state
+until the app is opened again. A sheet takes a press at once, but not the further taps of the run that opened it: each within 500 ms and 32 px (with a mouse 8 px) of the tap before, its backdrop included, is refused, however long the run. After a short pause, or elsewhere, a press counts at once. It closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
 
 **The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it

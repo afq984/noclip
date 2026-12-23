@@ -1,9 +1,9 @@
 import { LitElement, html, type TemplateResult } from "lit";
 import { SignalWatcher } from "@lit-labs/signals";
 
-/** A sheet that opens under a finger: the second half of a double tap does nothing in it, its
- * backdrop included (press-guard.ts, by the backdrop's class). It closes on Escape wherever the
- * focus is, and then gives the focus back. */
+/** A sheet that opens under a finger: the further taps of a double or triple tap do nothing in it,
+ * its backdrop included (press-guard.ts, by the backdrop's class). It closes on Escape wherever
+ * the focus is, and then gives the focus back. */
 export class SheetElement extends SignalWatcher(LitElement) {
   protected from: Element | null = null;
   // On the window, since a click on the sheet's text takes the focus out of it.
