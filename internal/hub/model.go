@@ -203,6 +203,8 @@ type Driver struct {
 	Run    string `json:"run"`
 	Reason string `json:"reason,omitempty"`
 	Resume bool   `json:"resume,omitempty"`
+	// Error is the harness's last lines from a start that failed: its words, to show as text only.
+	Error string `json:"error,omitempty"`
 }
 
 // Ended reports whether the run is over: nothing about it changes before the next one.

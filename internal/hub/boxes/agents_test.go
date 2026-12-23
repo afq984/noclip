@@ -301,6 +301,49 @@ func TestAgentsCompletionCount(t *testing.T) {
 	count(2)
 }
 
+// A failed start carries what the harness printed, and no other run does.
+func TestAgentsDriverError(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='waiting'")
+	in, d := p.decode(t, "", "\x1b[31mError:\x1b[0m no such setting\n")
+	check(t, p.commit(t.Context(), p.k, in, d))
+	said := func() string {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, untold)
+		check(t, errors.Join(bad, err))
+		return got[0].Driver.State + ":" + got[0].Driver.Error
+	}
+	if got := said(); got != "initializing:" {
+		t.Fatal(got)
+	}
+	p.exec(t, "UPDATE box_drivers SET disposition='ended'")
+	if got := said(); got != "failed:Error: no such setting" {
+		t.Fatal(got)
+	}
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	if got := said(); got != "stopped:" {
+		t.Fatal(got)
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	long := strings.Repeat("é", 400) // 800 B
+	for _, c := range []struct{ printed, want string }{
+		{"", ""},
+		{"  \n\x1b]0;title\x07\x1b[2K\r\n", ""},
+		{"one\r\ntwo\ttabbed\x00\u202e\n", "one\ntwo\ttabbed"},
+		{"bad \xff byte", "bad \uFFFD byte"},
+		{strings.Repeat("first\n", 200) + "last", strings.Repeat("first\n", 84) + "last"},
+		{long, strings.Repeat("é", 256)},
+		{"x" + long, strings.Repeat("é", 256)},
+		{strings.Repeat("a", 600) + "\n" + strings.Repeat("b", 100), strings.Repeat("b", 100)},
+	} {
+		if got := lastLines([]byte(c.printed)); got != c.want || len(got) > 512 || !utf8.ValidString(got) {
+			t.Errorf("%.40q: %d B %.60q, want %.60q", c.printed, len(got), got, c.want)
+		}
+	}
+}
+
 // A hub that never used boxes has no tables to read.
 func TestAgentsWithoutBoxes(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "state"))

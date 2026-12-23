@@ -939,7 +939,9 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
 - **Unknown is said.** `outcome_unknown`, a `..._unconfirmed` reason and an unknown loss are neither success nor
   failure.
 - **Hub's words only.** The hub chooses box statuses, driver states, reasons, IDs and `turn`; no text from a box's
-  output goes into them. A loss amount rests on the box's report and is for display only.
+  output goes into them. A loss amount rests on the box's report and is for display only. The exception is
+  `driver.error`, on a `failed` driver: the harness's last lines on stderr as plain text, at most 512 B and never cut
+  within a character, shown as text and deciding nothing. It's left out if nothing was printed.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
@@ -1298,6 +1300,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
+| `driver.error` | 512 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
 
 The hub bounds every other string of a record too, so one record never fills a page.

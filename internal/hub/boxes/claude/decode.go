@@ -80,6 +80,13 @@ type state struct {
 	StderrTail   []byte `json:"stderrTail,omitempty"`
 }
 
+// Stderr is the end of what a process wrote to stderr, from its saved state.
+func Stderr(saved []byte) []byte {
+	var s state
+	json.Unmarshal(saved, &s)
+	return s.StderrTail
+}
+
 // valid checks what a saved state must hold before it is used.
 func (s state) valid(stdout int64) bool {
 	return validUUID(s.Session) && s.Unrecognized >= 0 && s.StderrBytes >= 0 && len(s.StderrTail) <= stderrTail &&

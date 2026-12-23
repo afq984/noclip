@@ -9,6 +9,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -79,6 +80,7 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
+	var saved []byte // the decoder's state, of an attempt that ended unready
 	var r run
 	var resume, lost, asks bool
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
@@ -92,11 +94,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0),
 		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
 			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
-		d.completions,(SELECT home FROM boxes WHERE id=d.box)
+		d.completions,(SELECT home FROM boxes WHERE id=d.box),
+		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -110,6 +113,9 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
 	a.Driver.State, a.Driver.Reason = r.driver()
+	if a.Driver.State == "failed" {
+		a.Driver.Error = lastLines(claude.Stderr(saved))
+	}
 	if session != "" {
 		a.Conv = &hub.Conv{Key: harness + "/" + session, Liveness: liveness[a.Driver.State]}
 	}
