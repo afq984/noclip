@@ -46,8 +46,13 @@ export class BoxStops {
       heldMs: 0,
       payload: { key: "Escape" },
     });
-    if (reply?.t === "box.send.state") this.receive(reply);
-    else this.fail(rid, reply ? refused : unanswered);
+    if (reply?.t === "box.send.state") return this.receive(reply);
+    // These two errors don't say that the hub saved nothing.
+    const maybe =
+      !reply ||
+      (reply.t === "err" &&
+        (reply.code === "outcome_unknown" || reply.code === "internal"));
+    this.fail(rid, maybe ? unanswered : refused);
   }
   /** `delivered` says only that the harness got it: the turn ends with its own result. */
   receive(state: BoxSendState) {

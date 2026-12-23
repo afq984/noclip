@@ -74,6 +74,9 @@ test("Stop interrupts the open turn once, and is offered again without an answer
 
   await page.clock.runFor(31_000);
   await expect(hint(page)).toHaveText("Stop isn’t confirmed. Try again.");
+  await expect(page.locator(".composer [role=status]")).toHaveText(
+    "Stop isn’t confirmed. Try again.",
+  );
   expect(await sends(page)).toEqual([interrupt]);
   await stop(page).click();
   // This one the mock's agent takes: the turn ends, and Send is back.
@@ -110,6 +113,54 @@ test("a double tap on Send doesn't stop the agent", async ({ page }) => {
   await tap();
   expect((await sends(page)).map((s) => s.kind)).toEqual(["text"]);
 });
+
+test("Stop is described by nothing, and its words are read out as they change", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await expect(hint(page)).toContainText("without interrupting");
+  await expect(stop(page)).not.toHaveAttribute("aria-describedby");
+  const said = page.locator(".composer [role=status]");
+  await expect(said).toHaveText("");
+  const region = await said.elementHandle();
+  await page.clock.runFor(700);
+  await fail(page, "unacknowledged");
+  await stop(page).click();
+  await expect(said).toHaveText("Stopping…");
+  // The same element as before the press.
+  expect(await region!.evaluate((e) => e.textContent)).toBe("Stopping…");
+  await expect(stop(page)).not.toHaveAttribute("aria-describedby");
+});
+
+for (const [what, touch] of [
+  ["a desk", false],
+  ["a phone", true],
+] as const)
+  test.describe(what, () => {
+    test.use({
+      viewport: touch
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 800 },
+      hasTouch: touch,
+      isMobile: touch,
+    });
+    // By the turn's end, and by the connection's.
+    for (const how of ["ends", "drops"] as const)
+      test(`focus stays in the composer when the turn ${how} under Stop, on ${what}`, async ({
+        page,
+      }) => {
+        await open(page, "working");
+        await expect(stop(page)).toBeVisible();
+        await page.clock.runFor(700);
+        await stop(page).focus();
+        if (how === "ends") await page.keyboard.press("Enter");
+        else await page.evaluate(() => window.__mockHub!.online(false));
+        await expect(page.locator(".composer .send")).toBeDisabled();
+        await expect(
+          touch ? page.locator(".composer") : field(page),
+        ).toBeFocused();
+      });
+  });
 
 test("no Stop where nothing can be sent", async ({ page }) => {
   await open(page, "suspended");

@@ -260,7 +260,11 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.hub.terminalInput = this.dock === "keys";
   }
   private entryVersion = -1;
+  private stopHadFocus = false;
   protected willUpdate() {
+    this.stopHadFocus = !!document.activeElement?.matches(
+      "[data-testid=composer-stop]",
+    );
     if (this.entryVersion !== this.hub.entryVersion) {
       this.entryVersion = this.hub.entryVersion;
       this.dock = "";
@@ -510,6 +514,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         <form
           class="composer"
           id="composer"
+          tabindex="-1"
           @mousedown=${(e: MouseEvent) => {
             // Keep the field's focus (and its ring) when the card around it is clicked.
             if (!this.composerControl(e.target)) e.preventDefault();
@@ -573,7 +578,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : stopNote ? html`<p class="composer-hint composer-hint--whole" id="composer-hint" role="status">${stopNote}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
+          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : stopNote ? html`<p class="composer-hint composer-hint--whole" id="composer-hint">${stopNote}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
           <button
             type=${turn ? "button" : "submit"}
             class="btn btn-primary send"
@@ -583,10 +588,10 @@ export class HubApp extends SignalWatcher(LitElement) {
             ?disabled=${turn ? !m.online : disabled}
             aria-disabled=${stopping}
             title=${turn ? "Stop" : `${sendLabel} (Ctrl+Enter)`}
-            aria-describedby=${hint || chat || note || stopNote ? "composer-hint" : nothing}
+            aria-describedby=${!turn && (hint || chat || note) ? "composer-hint" : nothing}
             @click=${() => {
               // A double tap on Send ends here, on the Stop that took its place.
-              if (turn && Date.now() - this.stopSince >= 600)
+              if (turn && performance.now() - this.stopSince >= 600)
                 void m.boxStops.press(m, a);
             }}
           >
@@ -604,6 +609,12 @@ export class HubApp extends SignalWatcher(LitElement) {
                   )
             }<span class="sr-only">${turn ? "Stop" : sendLabel}</span>
           </button>
+          ${
+            // There before it has words, so that a screen reader reads them out.
+            a.box
+              ? html`<span class="sr-only" role="status">${stopNote}</span>`
+              : nothing
+          }
         </form>
       </div>
     </div>`;
@@ -802,8 +813,17 @@ export class HubApp extends SignalWatcher(LitElement) {
         .turn ?? "";
     if (turn !== this.stopTurn) {
       this.stopTurn = turn;
-      this.stopSince = Date.now();
+      this.stopSince = performance.now();
     }
+    // The turn ended or the connection dropped under Stop, and a disabled button drops the
+    // focus. It stays in the composer: in the field at a desk, where a phone's keyboard would
+    // come up, so there on the card.
+    const button = this.querySelector<HTMLButtonElement>(".composer .send");
+    if (this.stopHadFocus && button?.disabled)
+      (matchMedia("(pointer: fine)").matches
+        ? this.querySelector<HTMLElement>("[data-testid=composer-input]")
+        : button.form
+      )?.focus();
     if (this.hub.route !== this.shownRoute) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
