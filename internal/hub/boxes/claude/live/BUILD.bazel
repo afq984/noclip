@@ -2,18 +2,24 @@ load("@rules_go//go:def.bzl", "go_test")
 
 go_test(
     name = "live_test",
+    # A test that runs out of time cleans nothing up, and each version may take over two minutes.
+    timeout = "long",
     srcs = ["live_test.go"],
     data = [
         "//cmd/noclip",
         "//cmd/noclip-box",
+        "//cmd/noclip-msg",
         "//internal/box/launch:noclip-box@.service",
         "@claude_code_linux_amd64//:claude",
+        "@claude_code_newer_linux_amd64//:claude",
     ],  # keep
     env = {
         "NOCLIP_BIN": "$(rootpath //cmd/noclip)",
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
+        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
         "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
+        "NOCLIP_CLAUDE_NEWER_BIN": "$(rootpath @claude_code_newer_linux_amd64//:claude)",
     },  # keep
     # It starts a unit in the user's own service manager, so it runs only when
     # asked, outside the sandbox.

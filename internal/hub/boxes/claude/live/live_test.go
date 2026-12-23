@@ -1,13 +1,14 @@
-// Package live drives the pinned Claude Code through a real noclip box: the
+// Package live drives each pinned Claude Code through a real noclip box: the
 // box unit in the user's own service manager, the box process and the box
 // client, with a Messages stub on the box's own loopback and a fresh home.
 // TestPinnedCLI sends a prompt, interrupts it once text has streamed, then
-// interrupts a turn before any text and after a result. It checks each step
-// as observations this repository's decoder reports from the box's output,
-// and counts the requests the stub saw.
+// interrupts a turn before any text and after a result. In a last turn the
+// agent runs a command: noclip-msg and rm must work in its shell. It checks
+// each step as observations this repository's decoder reports from the box's
+// output, and counts the requests the stub saw.
 //
 // The pinned CLI reaches the box the way a user's installation does: the
-// test's home holds it at ~/.local/share/claude/versions/2.1.332, linked from
+// test's home holds it at ~/.local/share/claude/versions/VERSION, linked from
 // ~/.local/bin/claude, and the box's settings name the claude harness, so the
 // launcher's own harness mounts bring it in.
 //
@@ -45,6 +46,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,7 +74,12 @@ const (
 	slow  = "@slow"  // text every 100 ms until the client goes away
 	hold  = "@hold"  // nothing until the client goes away
 	plain = "@plain" // a short answer
+	shell = "@shell" // has the agent run inShell, then a short answer
 )
+
+// inShell shows, in a file, how the agent's shell finds noclip-msg and rm, and
+// that both work: noclip-msg without arguments ends with 2.
+const inShell = `{ command -v noclip-msg; noclip-msg 2>/dev/null; echo $?; touch made && rm made && [ ! -e made ] && echo removed; command -v rm; } > ../seen 2>&1`
 
 // stubMain serves the Messages API on the box's loopback. It prints
 // "listening PORT", then for each request "request METHOD PATH MARKER",
@@ -104,7 +111,7 @@ func stubMain() {
 		// context after it.
 		marker := "none"
 		for i := len(req.Messages) - 1; i >= 0 && marker == "none"; i-- {
-			for _, m := range []string{slow, hold, plain} {
+			for _, m := range []string{slow, hold, plain, shell} {
 				if bytes.Contains(req.Messages[i].Content, []byte(m)) {
 					marker = m
 				}
@@ -143,6 +150,15 @@ func stubMain() {
 		}
 		event("message_start", map[string]any{"message": map[string]any{"id": "msg_stub", "type": "message", "role": "assistant",
 			"model": req.Model, "content": []any{}, "stop_reason": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 0}}})
+		if marker == shell && !bytes.Contains(req.Messages[len(req.Messages)-1].Content, []byte("tool_result")) {
+			args, _ := json.Marshal(map[string]string{"command": inShell, "description": "look"})
+			event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_shell", "name": "Bash", "input": map[string]any{}}})
+			event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": string(args)}})
+			event("content_block_stop", map[string]any{"index": 0})
+			event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]int{"output_tokens": 1}})
+			event("message_stop", map[string]any{})
+			return
+		}
 		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
 		delta("ok")
 		for i := 0; marker == slow && i < 600; i++ {
@@ -278,6 +294,10 @@ func property(t *testing.T, unit, name string) string {
 // The test's own names: its temporary folders, and its boxes' IDs.
 const rootPattern, idPrefix = "nlc", "claude-"
 
+// rootFolder isn't /tmp: with a home there, Claude Code 2.1.355 leaves out the
+// rm of its own that it has in a user's home.
+const rootFolder = "/var/tmp"
+
 // refuseLeftovers fails before anything is made, and touches nothing, if the
 // user's manager has any noclip-box@ unit loaded or can resolve the
 // template, or a runtime unit file or drop-in, a box's runtime folder or an
@@ -293,7 +313,7 @@ func refuseLeftovers(t *testing.T, runtime string) {
 		t.Fatalf("the noclip-box@ template is %s; this test won't touch it", state)
 	}
 	var left []string
-	for dir, prefix := range map[string]string{"/tmp": rootPattern, runtime + "/systemd/user": "noclip-box@", runtime + "/noclip/boxes": ""} {
+	for dir, prefix := range map[string]string{rootFolder: rootPattern, runtime + "/systemd/user": "noclip-box@", runtime + "/noclip/boxes": ""} {
 		entries, err := os.ReadDir(dir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("can't look for leftovers in %s: %v", dir, err)
@@ -309,12 +329,18 @@ func refuseLeftovers(t *testing.T, runtime string) {
 	}
 }
 
-// TestPinnedCLI runs the pinned CLI in a box from the unit template. A drop-in
+// TestPinnedCLI runs each pinned CLI in a box from the unit template. A drop-in
 // for the box's instance runs this build's noclip with a home, settings and
 // folders in a temporary folder. The home holds the pinned CLI where the
 // user's own installation goes, so the launcher's harness mount is what
 // brings it into the box.
 func TestPinnedCLI(t *testing.T) {
+	for _, v := range []struct{ version, bin string }{{"2.1.332", "NOCLIP_CLAUDE_BIN"}, {"2.1.355", "NOCLIP_CLAUDE_NEWER_BIN"}} {
+		t.Run(v.version, func(t *testing.T) { inBox(t, v.version, runfile(t, v.bin)) })
+	}
+}
+
+func inBox(t *testing.T, version, bin string) {
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if runtime == "" {
 		t.Fatal("XDG_RUNTIME_DIR is not set: run with --test_env=XDG_RUNTIME_DIR")
@@ -335,7 +361,7 @@ func TestPinnedCLI(t *testing.T) {
 			t.Errorf("cleanup: the box's runtime folder is left: %v", err)
 		}
 	})
-	root, err := os.MkdirTemp("/tmp", rootPattern)
+	root, err := os.MkdirTemp(rootFolder, rootPattern)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,12 +371,12 @@ func TestPinnedCLI(t *testing.T) {
 		}
 	})
 	home := root + "/home"
-	version := filepath.Join(home, ".local/share/claude/versions/2.1.332")
-	copyFile(t, runfile(t, "NOCLIP_CLAUDE_BIN"), version, 0755)
+	installed := filepath.Join(home, ".local/share/claude/versions", version)
+	copyFile(t, bin, installed, 0755)
 	if err := os.MkdirAll(home+"/.local/bin", 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(version, home+"/.local/bin/claude"); err != nil {
+	if err := os.Symlink(installed, home+"/.local/bin/claude"); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -359,6 +385,7 @@ func TestPinnedCLI(t *testing.T) {
 	}
 	copyFile(t, runfile(t, "NOCLIP_BIN"), root+"/bin/noclip", 0755)
 	copyFile(t, runfile(t, "NOCLIP_BOX_BIN"), root+"/data/noclip/box-programs/noclip-box-1", 0700)
+	copyFile(t, runfile(t, "NOCLIP_MSG_BIN"), root+"/data/noclip/box-programs/noclip-msg", 0700)
 	copyFile(t, exe, root+"/data/noclip/box-programs/claude-stub", 0700)
 	settings := fmt.Sprintf(`{"program":"noclip-box-1","harnesses":["claude"],"picks":[],"state":%q,"protect":[]}`, root+"/state")
 	if err := os.MkdirAll(root+"/config/noclip/boxes", 0700); err != nil {
@@ -416,7 +443,7 @@ func TestPinnedCLI(t *testing.T) {
 	}
 	t.Logf("box %s, instance %s", id, b.Instance())
 	x := &boxRun{t: t, ctx: ctx, b: b}
-	x.drive(home)
+	x.drive(home, version)
 }
 
 // boxRun drives one box through its client. It is the box's only issuer of
@@ -718,7 +745,7 @@ func (c *cli) textsWithin(after, upTo int64) []string {
 	return out
 }
 
-func (x *boxRun) drive(home string) {
+func (x *boxRun) drive(home, version string) {
 	t := x.t
 	// The stub, on the box's own loopback.
 	stub := &stubLog{x: x, p: x.start(client.Command{Args: []string{launch.ProgramsDir + "/claude-stub", "stub"}, Env: []string{}})}
@@ -731,7 +758,7 @@ func (x *boxRun) drive(home string) {
 if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then echo reachable; fi
 mkdir "$HOME/project"`, port)
 	want := "./.local\n./.local/bin\n./.local/bin/claude\n./.local/share\n./.local/share/claude\n./.local/share/claude/versions\n" +
-		"./.local/share/claude/versions/2.1.332\nreachable\n"
+		"./.local/share/claude/versions/" + version + "\nreachable\n"
 	if got != want {
 		t.Fatalf("in the box's home, before the CLI:\n%s\nwant\n%s", got, want)
 	}
@@ -742,7 +769,7 @@ mkdir "$HOME/project"`, port)
 		t.Fatal(err)
 	}
 	cmd, err := claude.Command(home, claude.Start{Operation: claude.Create, Session: session, Folder: home + "/project",
-		Mode: claude.ModeNoAsk, StockText: "Stock text.", Snapshot: claude.SnapshotDefault})
+		Mode: claude.ModeNoAsk, StockText: "Stock text.", Snapshot: claude.SnapshotDefault, Programs: launch.ProgramsDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -854,7 +881,19 @@ mkdir "$HOME/project"`, port)
 	mark, d := len(c.obs), line(prompt(plain+" three"), "k-6")
 	c.write(d)
 	if o := c.obs[c.await(mark, "result", d.ID, "")]; string(o.Payload) != completed {
+		t.Errorf("the third prompt's result: %s", o.Payload)
+	}
+
+	// The agent's own shell. Claude Code may put an rm of its own first.
+	mark, e := len(c.obs), line(prompt(shell+" four"), "k-7")
+	c.write(e)
+	if o := c.obs[c.await(mark, "result", e.ID, "")]; string(o.Payload) != completed {
 		t.Errorf("the last prompt's result: %s", o.Payload)
+	}
+	seen := x.script(`cat "$HOME/seen"`)
+	t.Logf("in the agent's shell:\n%s", seen)
+	if !regexp.MustCompile(`^` + launch.ProgramsDir + `/noclip-msg\n2\nremoved\n(/usr/bin|` + home + `/\.claude/rm-guard/[0-9a-f]{32})/rm\n$`).MatchString(seen) {
+		t.Error("noclip-msg or rm isn't as it should be there")
 	}
 
 	// Input closed: the output ends and the CLI exits. Then the network's
@@ -875,8 +914,8 @@ mkdir "$HOME/project"`, port)
 		o := x.read(stub.p, "stdout", int64(len(stub.log)))
 		stub.log, stub.eof = stub.log+string(o.Data), o.EOF
 	}
-	x.check(c, stub.log, []prompted{{a.ID, aborted, "cancelled"}, {h.ID, aborted, "cancelled"}, {d.ID, completed, "completed"}},
-		append([]string{init.ID}, controls...))
+	x.check(c, stub.log, []prompted{{a.ID, aborted, "cancelled"}, {h.ID, aborted, "cancelled"}, {d.ID, completed, "completed"}, {e.ID, completed, "completed"}},
+		append([]string{init.ID}, controls...), version)
 }
 
 // prompted is a prompt's expected end: its result, and its last receipt.
@@ -890,14 +929,15 @@ type prompted struct{ key, result, receipt string }
 //   - each prompt's receipts say queued, started, then how it ended, in the
 //     job's session, the last after its turn's result;
 //   - each turn has exactly one init, which confirms the job's session, lists
-//     its prompt and no other, and advertises the pinned version and both
+//     its prompt and no other, and advertises its version and both
 //     capabilities, as the state holds them at that frame;
 //   - no turn is open at the end;
 //   - decoding the whole output at once, or across a restart at any frame
 //     boundary, gives what the reads gave, live items and state included;
 //   - the session file is in the box's home, and the stopped stub's log
-//     shows one request per prompt, ended as the run ended it.
-func (x *boxRun) check(c *cli, stubLog string, prompts []prompted, controls []string) {
+//     shows one request per prompt and one more for the command, ended as the
+//     run ended them.
+func (x *boxRun) check(c *cli, stubLog string, prompts []prompted, controls []string, version string) {
 	t := x.t
 	var turns, keyed, inits, listed []string
 	counted, receipts := map[string]int{}, map[string][]string{}
@@ -1008,7 +1048,7 @@ func (x *boxRun) check(c *cli, stubLog string, prompts []prompted, controls []st
 					Version string
 				}
 			}
-			if json.Unmarshal(first.State, &st) != nil || st.Init.Version != "2.1.332" ||
+			if json.Unmarshal(first.State, &st) != nil || st.Init.Version != version ||
 				!slices.Equal(st.Init.Flags, []string{claude.FlagLifecycle, claude.FlagCancelQueued}) {
 				t.Errorf("the init at %d: %+v", end, st.Init)
 			}
@@ -1021,12 +1061,13 @@ func (x *boxRun) check(c *cli, stubLog string, prompts []prompted, controls []st
 	}
 	lines := strings.Split(strings.TrimSuffix(stubLog, "\n"), "\n")
 	var gone int
-	if len(lines) == 8 { // how much text the slow request sent varies
+	if len(lines) == 12 { // how much text the slow request sent varies
 		fmt.Sscanf(lines[2], "end "+slow+" gone %d", &gone)
 		lines[2] = fmt.Sprintf("end %s gone %d", slow, min(gone, 3))
 	}
 	if !slices.Equal(lines[1:], []string{"request POST /v1/messages " + slow, "end " + slow + " gone 3", "request POST /v1/messages " + hold,
-		"end " + hold + " gone 0", "request POST /v1/messages " + plain, "end " + plain + " done 1", "stopped"}) || gone < 3 {
+		"end " + hold + " gone 0", "request POST /v1/messages " + plain, "end " + plain + " done 1",
+		"request POST /v1/messages " + shell, "end " + shell + " done 0", "request POST /v1/messages " + shell, "end " + shell + " done 1", "stopped"}) || gone < 3 {
 		t.Errorf("the stub's log:\n%s", stubLog)
 	}
 	t.Logf("the stub's log:\n%s", stubLog)
