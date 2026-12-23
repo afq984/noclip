@@ -2134,7 +2134,9 @@ test("an agent that couldn't start says so in the list, its header and aloud", a
   await expect(
     page.getByRole("status").filter({ hasText: ": Couldn't start" }),
   ).toBeAttached();
-  const row = page.getByTestId("agent-row");
+  const row = page
+    .getByTestId("agent-row")
+    .filter({ hasText: "Couldn't start" });
   await expect(row).toContainText("Couldn't start");
   await expect(row).toContainText("Error: no API key found");
   await expect(row).not.toContainText("Status unknown");
