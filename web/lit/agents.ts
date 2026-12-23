@@ -174,7 +174,11 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         : (a.line2?.text ??
                           (a.status === "unknown"
                             ? "Status unknown"
-                            : "No recent output"))))
+                            : // Said of an agent that has had output before: a start isn't
+                              // trouble. The hub lists no output line for a box's agent.
+                              a.completionSeq && !a.box
+                              ? "No recent output"
+                              : "\u00a0"))))
               }</span
             >`
       }
@@ -239,7 +243,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
       </header>
       <div class="list-scroll">
         <section data-testid="needs-you" class="needs-section">
-          <h2 class="group-h group-h--attention">
+          <h2
+            class=${`group-h ${this.displayedNeeds.length ? "group-h--attention" : ""}`}
+          >
             ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
           </h2>
           ${this.displayedNeeds.map((a) => this.row(a, true))}

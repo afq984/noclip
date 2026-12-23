@@ -143,3 +143,68 @@ for (const [what, viewport, touch] of [
       }
     });
   });
+
+/** The list with its first agent changed. */
+async function listOf(page: Page, change: object) {
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const list = await response.json();
+    Object.assign(list.agents[0], change);
+    await route.fulfill({ response, json: list });
+  });
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+}
+
+for (const [completionSeq, words] of [
+  [0, ""],
+  [3, "No recent output"],
+] as const)
+  test(`a row with no output line, after ${completionSeq} results`, async ({
+    page,
+  }) => {
+    await listOf(page, {
+      label: "quiet",
+      status: "working",
+      line2: undefined,
+      ask: undefined,
+      completionSeq,
+    });
+    const row = page.getByTestId("agent-row").filter({ hasText: "quiet" });
+    await expect(row.first()).toContainText("Working");
+    await expect(row.getByText("No recent output")).toHaveCount(words ? 1 : 0);
+  });
+
+test("the width cuts a long name, and the marks after it stay", async ({
+  page,
+}) => {
+  const label = `Fix the build ${"before the release ".repeat(4)}`.trim();
+  await page.setViewportSize(phone);
+  await listOf(page, { label, unreadChat: 2 });
+  const name = page.locator(".row-name").filter({ hasText: label }).first();
+  const cut = await name.evaluate((line) => {
+    const text = line.querySelector("bdi")!;
+    const badge = line.querySelector(".badge")!.getBoundingClientRect();
+    return {
+      name: text.scrollWidth - text.clientWidth,
+      badge: badge.right - line.getBoundingClientRect().right,
+      width: badge.width,
+    };
+  });
+  expect(cut.name).toBeGreaterThan(0);
+  expect(cut.badge).toBeLessThanOrEqual(0);
+  expect(cut.width).toBeGreaterThanOrEqual(20);
+});
+
+test("“Nothing needs you” isn't in the colour of what does", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const heading = page.getByTestId("needs-you").getByRole("heading");
+  await expect(heading).toContainText("Needs you");
+  await expect(heading).toHaveClass(/group-h--attention/);
+  await firstDay(page);
+  await expect(heading).toHaveText("Nothing needs you");
+  await expect(heading).not.toHaveClass(/group-h--attention/);
+});

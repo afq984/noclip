@@ -65,7 +65,9 @@ for (const size of [
       ).toBeVisible();
       await expect(page.getByTestId("stop")).toHaveCount(0);
       await send(page, "Then the README.");
-      await expect(pending(page)).toContainText("Held by noclip");
+      await expect(pending(page)).toContainText(
+        "Waiting · goes in at a safe point",
+      );
       await expect(pending(page)).toContainText("Then the README.");
       await expect(said(page)).toHaveCount(0);
       await status(page, "idle");

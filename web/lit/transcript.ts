@@ -53,7 +53,7 @@ function pendingView(p: Pending, model: HubStore) {
     </div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Held by noclip · goes in when the agent can take it" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
+      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Waiting · goes in at a safe point" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
       ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${
