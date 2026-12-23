@@ -7,7 +7,13 @@ import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
 import { BoxAsks } from "./box-asks.ts";
-import { boxOffer, listOrder, stopWarning } from "./boxes.ts";
+import {
+  boxOffer,
+  listOrder,
+  showsStopped,
+  stopWarning,
+  toggleStopped,
+} from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -851,6 +857,41 @@ test("stopped agents go after their box's others, newest first, but not the one 
   // Opened inside the fold, it stays there.
   model.folded = { "stopped:b-1": true };
   assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+});
+
+test("a box with nothing but ended agents shows them, and goes on showing them", async (t) => {
+  const { model } = await setup(t);
+  const agent = (term: string, state: "live" | "stopped" | "failed") =>
+    ({
+      ...fixtures.agents.agents[0]!,
+      m: "box:b-1",
+      term,
+      box: { box: "b-1", agent: term },
+      driver: { state, run: `j-${term}` },
+    }) as Agent;
+  const ended = [agent("a-1", "stopped"), agent("a-2", "failed")];
+  const shows = () => showsStopped(model, "b-1");
+  model.agents = ended;
+  assert.ok(shows());
+  // One resumes: the others don't vanish.
+  model.agents = [agent("a-1", "live"), ended[1]!];
+  assert.ok(shows());
+  // The user's own closing is heeded, then and the next time.
+  toggleStopped(model, "b-1");
+  assert.ok(!shows());
+  model.agents = ended;
+  assert.ok(shows());
+  toggleStopped(model, "b-1");
+  assert.ok(!shows());
+  assert.equal(model.folded["stopped:b-1"], false);
+  // Closing it while others work isn't kept: it opens when they've all ended.
+  toggleStopped(model, "b-1");
+  model.agents = [agent("a-1", "live"), ended[1]!];
+  toggleStopped(model, "b-1");
+  assert.equal(model.folded["stopped:b-1"], undefined);
+  assert.ok(!shows());
+  model.agents = ended;
+  assert.ok(shows());
 });
 
 test("offline sends retain their rid and original aim across reconnect", async (t) => {

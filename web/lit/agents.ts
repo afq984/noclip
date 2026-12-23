@@ -24,6 +24,7 @@ import {
   inStoppedFold,
   listOrder,
   showsStopped,
+  toggleStopped,
 } from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
  * the user, who stopped it and can't Resume until it runs: not in Needs you, and not orange. */
@@ -204,7 +205,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     return html`<button
         class="group-h stopped-fold"
         aria-expanded=${shown ? "true" : "false"}
-        @click=${() => m.toggleMachine(`stopped:${box}`)}
+        @click=${() => toggleStopped(m, box)}
       >
         <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
         ><span class="chev" aria-hidden="true">›</span>

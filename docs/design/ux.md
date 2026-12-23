@@ -424,6 +424,8 @@ attention row starts with the box. Then come the box groups in the hub's order, 
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
 user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box's
 stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
+Where no agent of a box or the host is left at work, as after the computer restarts, the line is
+open, unless the user closed it then; it stays open while the page does.
 One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
 line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
 A box heading says why the box can't take work; a running box says nothing. A heading is orange only

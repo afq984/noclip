@@ -16,9 +16,39 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
-/** Whether a box's "Stopped · 7" fold is open. It's closed until asked. */
-export const showsStopped = (model: HubStore, box: string) =>
-  !!model.folded[`stopped:${box}`];
+/** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
+function allEnded(model: HubStore, box: string) {
+  const all = model.agents.filter((a) => a.box?.box === box);
+  return (
+    !!all.length &&
+    all.every(
+      (a) => a.driver?.state === "stopped" || a.driver?.state === "failed",
+    )
+  );
+}
+/**
+ * Whether a box's "Stopped · 7" fold is open: as the user left it, and else closed. But not
+ * where there is nothing but ended agents, as after the computer restarts: then they're what
+ * the user came for. One opened for that stays open while the page does, or the other rows
+ * would go as the first one resumes.
+ */
+export function showsStopped(model: HubStore, box: string) {
+  const chosen = model.folded[`stopped:${box}`];
+  if (chosen !== undefined) return chosen;
+  if (!allEnded(model, box)) return model.stoppedKeptOpen.has(box);
+  // Not by a list saved by an earlier run, which the hub's may soon replace.
+  if (model.ready) model.stoppedKeptOpen.add(box);
+  return true;
+}
+/** Opens or closes the fold. A closing is kept only where it would otherwise be open. */
+export function toggleStopped(model: HubStore, box: string) {
+  const open = !showsStopped(model, box);
+  model.stoppedKeptOpen.delete(box);
+  model.setFold(
+    `stopped:${box}`,
+    open ? true : allEnded(model, box) ? false : undefined,
+  );
+}
 /**
  * Whether an agent's row goes in that fold: it has stopped, and there's nothing more to say of
  * it. One that couldn't start, or lost a turn's outcome, stays out. So does the one that's open,

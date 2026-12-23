@@ -294,6 +294,8 @@ export class HubStore extends HubState {
   get canReadEarlier() {
     return this.online && !!this.opened?.answered && !this.beforeRequests.size;
   }
+  /** The boxes whose stopped agents this page has shown unasked (showsStopped). */
+  readonly stoppedKeptOpen = new Set<string>();
   /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
   readonly unfolded = new Set<string>();
   /** Keeps what was opened or closed. Without a `uid` the page alone remembers it. */
@@ -1534,6 +1536,7 @@ export class HubStore extends HubState {
     this.ready = false;
     this.read = {};
     this.folded = { managed: true };
+    this.stoppedKeptOpen.clear();
     this.fetched = new Map();
     this.history = [];
     this.devices = [];
@@ -2027,7 +2030,12 @@ export class HubStore extends HubState {
     }
   }
   toggleMachine(m: string) {
-    this.folded = { ...this.folded, [m]: !this.folded[m] };
+    this.setFold(m, !this.folded[m]);
+  }
+  /** Keeps how the user left a part of the list, or forgets it. */
+  setFold(key: string, value: boolean | undefined) {
+    const { [key]: _, ...rest } = this.folded;
+    this.folded = value === undefined ? rest : { ...rest, [key]: value };
     void this.storage.set("folded", this.folded);
   }
   setRules(rules: Partial<Rules>) {
