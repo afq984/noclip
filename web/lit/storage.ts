@@ -32,7 +32,8 @@ const unsaved = "Couldn't save on this device; keep this tab open.";
  * worse than a press a reload can lose. Writes that keep typed text have none. */
 export const pressLimit = 1000;
 /** Said of a message that nothing saved and nothing sent: its field keeps it. */
-export const notSent = "Not sent: it couldn't be saved on this device.";
+export const notSent =
+  "Not sent: this device couldn't save it. Send it again when you reconnect.";
 
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;

@@ -335,7 +335,9 @@ for (const [whose, url] of messageFields)
       await spoil(page);
       await page.getByTestId("composer-send").click();
       await expect(
-        page.getByText("Not sent: it couldn't be saved on this device."),
+        page.getByText(
+          "Not sent: this device couldn't save it. Send it again when you reconnect.",
+        ),
       ).toBeVisible();
       await expect(field).toHaveValue("Precious words");
       const queued = page
