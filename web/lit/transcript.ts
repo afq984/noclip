@@ -1201,21 +1201,23 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       @scroll=${this.onScroll}
     >
       ${chatOnly || m.chatWithoutTranscript ? this.renderHistory() : this.renderTranscript()}
-      ${
-        loaded && this.questionOutside && m.agent?.chatQuestion
-          ? html`<button
-              type="button"
-              class="jump-ask"
-              data-testid="chat-jump"
-              @click=${() => {
-                if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
-              }}
-            >
-              ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
-            </button>`
-          : nothing
-      }
-      ${loaded && !this.following ? html`<button class="jump-latest" data-testid="jump-latest" @click=${() => this.latest()}>↓ Latest</button>` : nothing}
+      <div class="jumps">
+        ${
+          loaded && this.questionOutside && m.agent?.chatQuestion
+            ? html`<button
+                type="button"
+                class="jump-ask"
+                data-testid="chat-jump"
+                @click=${() => {
+                  if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
+                }}
+              >
+                ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
+              </button>`
+            : nothing
+        }
+        ${loaded && !this.following ? html`<button class="jump-latest" data-testid="jump-latest" @click=${() => this.latest()}>↓ Latest</button>` : nothing}
+      </div>
     </div>`;
   }
 }

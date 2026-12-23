@@ -1,3 +1,4 @@
+import { stepIcon } from "./icons.ts";
 import { html, nothing } from "lit";
 import type { Ask, AskDetail, FileDiff } from "../shared/protocol.ts";
 import { lineCount } from "./presentation.ts";
@@ -259,11 +260,13 @@ export function exactSubject(
           (file, index) =>
             html` <details ?open=${index === 0}>
               <summary class="step">
-                <span class="tool"
+                ${stepIcon(file.moveTo ? "move" : file.op === "delete" ? "delete" : "edit")}<span
+                  class="tool"
                   >${file.moveTo ? "Move" : file.op === "add" ? "Add" : file.op === "delete" ? "Delete" : "Update"}</span
                 ><span class="target"
                   >${file.path}${file.moveTo ? " → " + file.moveTo : ""}</span
                 ><span class="chip">${counts(file)}</span>
+                <span class="chev" aria-hidden="true"></span>
               </summary>
               ${fileDiff(file, clip, false, false, true)}
             </details>`,
