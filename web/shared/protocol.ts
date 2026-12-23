@@ -369,6 +369,12 @@ export interface Agent extends ChatAgent {
   managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
+  /**
+   * A Claude Code host agent's session, once it has a conversation: with `cwd`,
+   * what `claude --resume` needs in a terminal. Two writers lose messages, so
+   * the app offers the command only once `driver` says the agent has ended.
+   */
+  session?: string;
   /** The agent in the same box that started this one. */
   startedBy?: string;
   /**
@@ -690,6 +696,12 @@ export interface HistoryRow {
   live: boolean;
   /** conv.open of m and key would give the conversation now. */
   open: boolean;
+  /**
+   * Whether this conversation can go on as an agent, by agent.start with
+   * `session: key`: in `box`, or not while host agents are off. Absent where it
+   * can't be.
+   */
+  continue?: { box: string } | { why: "host_off" };
 }
 export interface Device {
   id: string;
@@ -720,7 +732,9 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
-  | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed";
+  | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
+  | "session_taken";
 export interface Meta {
   hubId: string;
   version: string | number;
@@ -765,6 +779,14 @@ export type ClientMessage =
       harness: string;
       /** A folder the box can use, as the box sees it. A relative path starts at its home. */
       folder?: string;
+      /**
+       * A HistoryRow's `key`, to go on with that conversation instead of
+       * beginning one. The hub finds its folder: with `folder` or `message` it
+       * is bad_request.
+       */
+      session?: string;
+      /** After scan_incomplete, as with agent.resume. */
+      acceptIncompleteScan?: boolean;
       mode?: string;
       model?: string;
       /** What the list calls the agent: the app sends the first words of the message. */
@@ -923,6 +945,8 @@ export type HubMessage =
         code?: string;
         reason?: string;
         box?: string;
+        /** With session_taken. */
+        agent?: string;
         file?: string;
         /** With reason "folder": what is wrong with it. */
         why?: "missing" | "not_folder" | "no_access" | "box_home";

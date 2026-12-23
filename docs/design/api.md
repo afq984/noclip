@@ -1042,7 +1042,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?,name?,message?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1108,6 +1108,19 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   is `rid_conflict`, so the app never waits for a `rid` the hub doesn't have. A `rid` the device has used for another
   message is `rid_conflict` too, and saves nothing. If the start fails, the message is `done`, refused · not_written,
   saved in the step that records the failure.
+- **Going on with a conversation** that noclip didn't start: `agent.start` with `session`, a History row's `key`. The
+  hub takes the file, the session's ID and the folder it ran in from its own look at this computer's conversations,
+  never from the app, and the new agent resumes that session as it is. `box` is `host`, and `harness` `claude`: a
+  Codex conversation, or any box, is `not_supported`, as a box has no conversation that noclip didn't start. With
+  `folder` or `message` it is `bad_request`; the app sends its message once the agent is there.
+  - `not_found`: the key names no conversation that History would list. The folder is refused as `agent.resume`
+    refuses one, `why: "missing"` also for a folder that has become a link.
+  - `session_taken`: an agent has this session, `detail: {box, agent}`, and the app opens that one. A start that failed
+    before it was ready doesn't count, so it can be tried again, with a new key.
+  - `session_held`, `scan_failed` and `scan_incomplete` as for `agent.resume`, saving nothing.
+  - History then lists the conversation once, as the host agent's. A row that can go on carries
+    `continue: {box: "host"}`, or `{why: "host_off"}` while host agents are off: a Claude Code conversation of this
+    computer's that no agent has. Other rows carry no `continue`.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
@@ -1321,6 +1334,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 |---|---|
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
+| `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
@@ -1468,7 +1482,6 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
 - **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
 - **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
   once.
-- **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
 
 ## 3. Pairing and auth
 
