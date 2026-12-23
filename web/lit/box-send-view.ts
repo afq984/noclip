@@ -63,11 +63,12 @@ export function boxPending(
   events: TranscriptEvent[],
 ) {
   const [wrong, risky] = trouble(model, m);
-  const echo = m.state?.promptId;
+  const echo = m.state?.promptUid;
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && echo && events.some((e) => e.id === echo)) return nothing;
+  if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
+  const cancel = sends.cancellable(m);
   return html`<article
     class="pending-message"
     data-testid="pending-message"
@@ -122,15 +123,16 @@ export function boxPending(
         : html`<div class="msg-meta">
             ${progress(model, m)}
             ${
-              m.posted
-                ? nothing
-                : html`<button
+              cancel
+                ? html`<button
                     class="btn btn-quiet"
                     data-once
-                    @click=${() => sends.dismiss(model, m)}
+                    ?disabled=${cancel === "wait"}
+                    @click=${() => sends.takeBack(model, m)}
                   >
                     Cancel
                   </button>`
+                : nothing
             }
           </div>`
     }

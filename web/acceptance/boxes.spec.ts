@@ -1456,7 +1456,8 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
   // What it sends names the box, never a terminal.
   await send.click();
   await expect(page.getByTestId("pending-message")).toContainText("Go on");
-  expect(await sends()).toEqual(["box:b-scenario"]);
+  // The row stands before the post: the message is saved first.
+  await expect.poll(sends).toEqual(["box:b-scenario"]);
 });
 
 // One status for each box, with the contract's sentence where there is a reason (api.md §2.9).

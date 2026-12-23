@@ -1593,7 +1593,7 @@ export class HubStore extends HubState {
     // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
     if (isBoxTarget(a.m)) {
       const draftKey = this.draftKey;
-      await this.boxSends.press(this, a, text);
+      if (!(await this.boxSends.press(this, a, text))) return;
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;
     }

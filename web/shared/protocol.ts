@@ -113,7 +113,9 @@ type EventBody =
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
-export type TranscriptEvent = { id: EventID; ts?: string } & EventBody;
+/** `uid` names an event of a box for good, also where `id` is numbered anew:
+ * for the reader's place and opened groups, never for merging. */
+export type TranscriptEvent = { id: EventID; uid?: string; ts?: string } & EventBody;
 export interface AskInput {
   command?: string;
   description?: string;
@@ -605,7 +607,8 @@ export type BoxSendState = {
   kind?: "text" | "interrupt";
   version: number;
   at: number;
-  promptId?: EventID;
+  /** The `uid` of the conversation's event for this message, in every state of it. */
+  promptUid?: string;
   receipt?: BoxReceipt[];
 } & (
   | { state: "queued" | "sending"; queuePos?: number }
