@@ -11,7 +11,7 @@ import (
 // Turns is what the records say of how an agent's turns went.
 type Turns struct {
 	// User says that one of the run's latest n ended turns took in a message of
-	// the user's.
+	// the user's, or an answer.
 	User bool
 	// Succeeded says that one of those n turns ended well.
 	Succeeded bool
@@ -28,19 +28,19 @@ type Turns struct {
 	EndedWithBox bool
 }
 
-// fromUser picks the box_requests r that are a message of the user's: neither an
-// agent's nor noclip's own.
-const fromUser = `r.kind='message' AND r.source NOT LIKE 'agent:%' AND r.source NOT LIKE 'noclip:%'`
+// fromUser picks the box_requests r that are a message or an answer of the user's:
+// neither an agent's nor noclip's own.
+const fromUser = `r.kind IN ('message','answer') AND r.source NOT LIKE 'agent:%' AND r.source NOT LIKE 'noclip:%'`
 
 // tookUsers says that the turn named turn, of the start s, took in a message of the
-// user's. A turn takes one in by opening with it, or later, as a receipt or the
-// harness's list of the turn's messages says.
+// user's, or an answer. A turn takes a message in by opening with it, or later, as
+// a receipt or the harness's list of the turn's messages says.
 func tookUsers(turn string) string {
 	return `(EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.line_id=` + turn + ` AND ` + fromUser + `)
 		OR EXISTS (SELECT 1 FROM box_events v INDEXED BY box_event_turn
 			CROSS JOIN box_requests r ON r.box=v.box AND r.hub_id=v.matched_hub_id
-			WHERE v.box=s.box AND v.instance=s.instance AND v.process=s.process AND v.kind IN ('listed','receipt') AND v.turn=` + turn + ` AND v.decision='applied'
-			AND (v.kind='listed' OR CAST(v.payload AS TEXT)->>'state'='started') AND r.job=s.job AND ` + fromUser + `))`
+			WHERE v.box=s.box AND v.instance=s.instance AND v.process=s.process AND v.kind IN ('listed','receipt','answer') AND v.turn=` + turn + ` AND v.decision='applied'
+			AND (v.kind<>'receipt' OR CAST(v.payload AS TEXT)->>'state'='started') AND r.job=s.job AND ` + fromUser + `))`
 }
 
 // latestResults reads a run's results from the end of its output, so that the

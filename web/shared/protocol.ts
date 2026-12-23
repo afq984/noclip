@@ -314,7 +314,10 @@ export interface BoxQuestion {
    */
   kind?: "ask" | "plan";
   since: number;
-  /** The harness's words, cut to fit. Display only. An answer names an option by its place, which stays. */
+  /**
+   * The harness's words, cut to fit. Display only. An answer names an option by its place, which
+   * stays. A plan is one part; its `question` is empty if the harness didn't send the text.
+   */
   parts: Question[];
   /** Something was cut, if only a description. `ask.fetch` has the whole. */
   clipped?: true;

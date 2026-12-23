@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -100,6 +101,10 @@ func TestBoxSendDigest(t *testing.T) {
 		"moved boundary": func(s *boxSend) { s.Agent, s.Kind = "a", "btext" },
 		"blocks":         func(s *boxSend) { s.Blocks = []promptBlock{{Kind: "image", Data: []byte("1")}} },
 		"other blocks":   func(s *boxSend) { s.Blocks = []promptBlock{{Kind: "image", Data: []byte("2")}} },
+		"answer":         func(s *boxSend) { s.Kind = "ask" },
+		"question":       func(s *boxSend) { s.Kind, s.Question = "ask", "q" },
+		"picks":          func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{1}}} },
+		"other picks":    func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{2}}} },
 	} {
 		changed := s
 		change(&changed)

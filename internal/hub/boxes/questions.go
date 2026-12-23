@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -59,6 +61,12 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 
 // questionID names a question to the app by where in its run's output it stands.
 func questionID(job string, end int64) string { return fmt.Sprintf("q-%s-%d", job, end) }
+
+// questionEnd is where that is. It isn't ok for the name of anything else.
+func questionEnd(job, id string) (end int64, ok bool) {
+	end, err := strconv.ParseInt(strings.TrimPrefix(id, "q-"+job+"-"), 10, 64)
+	return end, err == nil && questionID(job, end) == id
+}
 
 // eventAt is where one event is kept.
 type eventAt struct {

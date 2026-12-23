@@ -16,10 +16,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -478,6 +480,84 @@ func TestRealClaudePlanStop(t *testing.T) {
 			until(t, "the last turn's end", func() bool { return read().Status == "idle" })
 			if a := read(); a.Mode != "" || !model.asked("doesn't want to proceed") {
 				t.Errorf("mode %q; or the plan wasn't turned down", a.Mode)
+			}
+		})
+	}
+}
+
+// The pinned Claude Code takes the user's answers to its question, and hands them
+// to the model as they were given.
+func TestRealClaudeAnswer(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	for name, c := range map[string]struct {
+		Send
+		want []string
+	}{
+		"picks": {Send{Answers: []agentwire.Answer{{Q: 0, Picks: []int{1}}, {Q: 1, Picks: []int{0, 1}, Text: "and <L>"}}},
+			[]string{`Which color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`}},
+		"words": {Send{Text: "Neither.\nAsk me later."}, []string{`Neither.`, `Ask me later.`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got atomic.Value
+			model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
+				if strings.Contains(said, "toolu_AskUserQuestion") {
+					got.Store(said)
+					return "Thanks.", "", nil
+				}
+				option := func(label string) map[string]any {
+					return map[string]any{"label": label, "description": "about " + label}
+				}
+				return "I'll ask.", "AskUserQuestion", map[string]any{"questions": []any{
+					map[string]any{"question": "Which color?", "header": "Color", "multiSelect": false, "options": []any{option("Red"), option("Blue & green")}},
+					map[string]any{"question": "Which sizes?", "header": "Size", "multiSelect": true, "options": []any{option("S"), option("M")}}}}
+			}}
+			f, id := realFleet(t, model)
+			f.paired(t, "device")
+			started, _ := realAgent(t, f, id, model)
+			read := func() hub.Agent {
+				a, err := readAgent(t.Context(), f.db, id, started.Agent)
+				check(t, err)
+				return a
+			}
+			send := func(q Send) (s SendState, reads func() SendState) {
+				t.Helper()
+				q.Device, q.RID, q.Box, q.Agent, q.Run = "device", randomRID(), id, started.Agent, started.Run
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				return s, func() SendState {
+					s, _, err := ReadSend(t.Context(), f.db, "device", q.RID)
+					check(t, err)
+					return s
+				}
+			}
+			send(Send{Kind: "text", Text: "Begin"})
+			until(t, "the question", func() bool { return len(read().Questions) == 1 })
+			asked := read().Questions[0]
+			if asked.Kind != "ask" || len(asked.Parts) != 2 || !asked.Parts[1].Multiple {
+				t.Fatalf("asked %+v", asked)
+			}
+			c.Send.Kind, c.Send.Question = "ask", asked.ID
+			if s, _ := send(c.Send); s.State != "sending" {
+				t.Fatalf("reads %+v", s)
+			}
+			if s, _ := send(c.Send); s.Reason != "question_answered" {
+				t.Errorf("a second answer reads %+v", s)
+			}
+			until(t, "the turn's end", func() bool { return read().Status == "idle" })
+			said, _ := got.Load().(string)
+			for _, want := range c.want {
+				if b := asJSON(want); !strings.Contains(said, want) && !strings.Contains(said, string(b[1:len(b)-1])) {
+					t.Errorf("the model wasn't told %q", want)
+				}
+			}
+			all := f.appSays(t, "device")
+			for _, s := range all {
+				if s.Kind == "ask" && s.Reason == "" && s.Outcome != "delivered" {
+					t.Errorf("reads %+v", s)
+				}
 			}
 		})
 	}
