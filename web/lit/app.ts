@@ -220,7 +220,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
-      isPage(this.hub.route) &&
+      (isPage(this.hub.route) || this.hub.route === newAgent) &&
       !e.defaultPrevented &&
       !e.isComposing &&
       !e.repeat &&
@@ -398,8 +398,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   private get overScreen() {
     return !!(history.state as { over?: boolean } | null)?.over;
   }
-  /** Leaves Settings, History or New agent for the screen it was opened over: by its button, and a
-   * page also by the list's button that opened it and by Escape. The browser's Back does the same. */
+  /** Leaves Settings, History or New agent for the screen it was opened over: by its button, by
+   * Escape, and a page also by the list's button that opened it. The browser's Back does the same. */
   private leavePage() {
     if (this.leaving) return;
     if (!this.overScreen) return this.navigate("/");
