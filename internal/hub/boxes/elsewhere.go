@@ -42,6 +42,7 @@ type elsewhere struct {
 	now   *hub.BoxElsewhere // as the app is told
 	own   claude.Holder     // the agent's own process, once its entry was read
 	path  string            // the session's file, once there is one
+	shown int64             // its size when the page was last told to read it
 	size  int64             // of the file, when its last words were looked at
 	until time.Time         // look at them until then
 }
@@ -84,6 +85,13 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 			is.size, is.until = -1, o.looked.Add(lookAfter)
 		}
 		is.look(o, a.session, holders, bad, since)
+		// No frame tells of what another program files, nor of its last rows.
+		if was.now != nil || is.now != nil {
+			if size, ok := is.file(o, a.session); ok && size != is.shown {
+				is.shown = size
+				x.m.convs.filed(a.AgentRun)
+			}
+		}
 		of[a.Run] = is
 		if known && reflect.DeepEqual(was.now, is.now) {
 			continue
@@ -133,11 +141,8 @@ func (e *elsewhere) look(o *others, session string, holders []claude.Holder, bad
 	if !written {
 		e.now = nil
 	}
-	if e.path == "" {
-		e.path, _ = rows.Find(o.home, session) // none before the first message
-	}
-	file, err := os.Stat(e.path)
-	if err != nil || file.Size() == e.size {
+	size, ok := e.file(o, session)
+	if !ok || size == e.size {
 		return
 	}
 	by, err := claude.SaidElsewhere(e.path, e.own)
@@ -145,10 +150,23 @@ func (e *elsewhere) look(o *others, session string, holders []claude.Holder, bad
 		o.log("the end of a session's file can't be read: " + err.Error())
 		return
 	}
-	e.size = file.Size()
+	e.size = size
 	if by == "" {
 		e.now = nil
 	} else if !written {
 		e.now = &hub.BoxElsewhere{State: "written", Terminal: by == claude.Terminal, Since: since}
 	}
+}
+
+// file finds the session's file, and says how big it is. There is none before the
+// first message.
+func (e *elsewhere) file(o *others, session string) (size int64, ok bool) {
+	if e.path == "" {
+		e.path, _ = rows.Find(o.home, session)
+	}
+	file, err := os.Stat(e.path)
+	if err != nil {
+		return 0, false
+	}
+	return file.Size(), true
 }

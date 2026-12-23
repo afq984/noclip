@@ -89,6 +89,7 @@ const (
 	evLost         // frames were dropped
 	evEnded        // the run's process is gone
 	evChanged      // the record changed
+	evFiled        // the session's file got rows that no frame tells of
 	evOpened       // the box
 	evClosed
 )
@@ -322,6 +323,7 @@ func (c *convs) push(a AgentRun, e viewEvent) {
 func (c *convs) live(a AgentRun, l claude.Live) { c.push(a, viewEvent{kind: evLive, live: l}) }
 func (c *convs) ended(a AgentRun)               { c.push(a, viewEvent{kind: evEnded}) }
 func (c *convs) changed(a AgentRun)             { c.push(a, viewEvent{kind: evChanged}) }
+func (c *convs) filed(a AgentRun)               { c.push(a, viewEvent{kind: evFiled}) }
 
 func (c *convs) box(id string, open bool) {
 	c.mu.Lock() // only a manager's supervisors call it
@@ -494,6 +496,8 @@ func (v *openView) take(s *viewState) {
 			v.target(s).Ended(e.run) // not under mu, which the live loop takes
 		case evChanged:
 			s.stale = true
+		case evFiled:
+			s.want = true
 		case evOpened:
 			// What the old opening left unfinished goes, and the records and file may have changed.
 			s.open, s.stale, s.retry, s.opening, s.limited = true, true, 0, true, false

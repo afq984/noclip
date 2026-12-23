@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -98,8 +99,34 @@ func (f *fleet) files(t *testing.T, session, typ, entrypoint, text string) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	check(t, err)
 	defer file.Close()
-	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "entrypoint": entrypoint, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "uuid": rand.Text(), "entrypoint": entrypoint, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		"message": map[string]any{"role": typ, "content": []map[string]string{{"type": "text", "text": text}}}}))
+}
+
+// pageShows waits until an agent's page has this among its texts.
+func (f *fleet) pageShows(t *testing.T, agent, text string) {
+	t.Helper()
+	r, err := f.m.Converse(launch.HostID, agent)
+	check(t, err)
+	defer r.Close()
+	var all []string
+	defer func() {
+		if t.Failed() {
+			t.Logf("the page has %.500q", all)
+		}
+	}()
+	until(t, "the page to show "+text, func() bool {
+		for _, e := range r.Next().Entries {
+			for _, event := range e.Events {
+				if event.User != nil {
+					all = append(all, event.User.Text)
+				} else if event.Text != nil {
+					all = append(all, event.Text.Text)
+				}
+			}
+		}
+		return slices.Contains(all, text)
+	})
 }
 
 // While another program has a host agent's session, no message goes to the agent,
@@ -170,8 +197,14 @@ func TestElsewhere(t *testing.T) {
 	// Something was said in the terminal. The next hub finds that too.
 	term = f.holds(t, session, "cli")
 	f.elsewhere(t, boss.Agent, fmt.Sprintf("open terminal=true pid=%d dated=true", term.Process.Pid))
+	r, err := f.m.Converse(launch.HostID, boss.Agent) // the page stays open
+	check(t, err)
+	defer r.Close()
 	f.files(t, session, "user", "cli", "said in the terminal")
+	f.pageShows(t, boss.Agent, "said in the terminal")
+	f.files(t, session, "assistant", "cli", "and answered")
 	term.ends()
+	f.pageShows(t, boss.Agent, "and answered")
 	f.elsewhere(t, boss.Agent, "written terminal=true pid=0 dated=true")
 	fourth := say("the fourth")
 	held(fourth)
@@ -303,6 +336,7 @@ func TestRealClaudeElsewhere(t *testing.T) {
 		keys.WriteString("\r")
 		time.Sleep(500 * time.Millisecond)
 	}
+	f.pageShows(t, agent, "three badger")
 	time.Sleep(500 * time.Millisecond)
 	end()
 	f.elsewhere(t, agent, "written terminal=true pid=0 dated=true")
