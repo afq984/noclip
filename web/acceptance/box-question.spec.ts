@@ -762,3 +762,17 @@ for (const [kind, answers, waits] of [
     await expect(hint(page)).toHaveText(waits);
     await expect(field(page)).toHaveValue("Use Hugo");
   });
+
+test("an old plan that was never answered keeps its row while a later turn works", async ({
+  page,
+}) => {
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  await append(page, [call("1")]);
+  // Its own turn: the card may come any moment.
+  await expect(rows(page)).toHaveCount(0);
+  await append(page, [
+    { id: "2000:0", kind: "user", source: "prompt", text: "Something else" },
+  ]);
+  await expect(rows(page)).toHaveCount(1);
+});

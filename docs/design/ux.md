@@ -476,7 +476,8 @@ user watches directly, with "Managed by ‹manager›" on line 2, and never ente
 stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
 Where no agent of a box or the host is left at work, as after the computer restarts, the line is
 open, unless the user closed it then; it stays open while the page does.
-One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
+One whose outcome is unknown stays out of it, and one that couldn't start until this device has had
+it on screen: then it has been said (tasks/first-day-ux-4.md, point 7). So does the open one while the
 line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
 A box heading says why the box can't take work; a running box says nothing. A heading is orange only
 when the box waits for the user: "Not installed", "Failed", "Needs a restart", "Not confirmed",

@@ -12,7 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
-import { firstList, resultsSeen } from "./boxes.ts";
+import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { AgentStops } from "./agent-stop.ts";
 import { BoxCreate } from "./box-create.ts";
@@ -1529,8 +1529,12 @@ export class HubStore extends HubState {
     if (!a?.box || !this.online) return;
     if (globalThis.document?.visibilityState === "hidden") return;
     const key = resultsSeen(a);
-    if ((this.read[key] ?? 0) >= a.completionSeq) return;
-    this.read = { ...this.read, [key]: a.completionSeq };
+    const failed =
+      a.driver?.state === "failed" && !this.read[failureSeen(a)]
+        ? { [failureSeen(a)]: 1 }
+        : undefined;
+    if ((this.read[key] ?? 0) >= a.completionSeq && !failed) return;
+    this.read = { ...this.read, [key]: a.completionSeq, ...failed };
     void this.storage.set("read", this.read);
   }
   openRoute() {
@@ -1562,9 +1566,10 @@ export class HubStore extends HubState {
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
-      this.seeResults();
       void this.loadPeerChat();
     }
+    // Also an agent with no conversation: a start that failed may have none.
+    this.seeResults();
     if (this.route === "/history")
       this.send({ t: "history.query", id: this.id() });
     else if (this.route.startsWith("/c/") && m && this.key && this.online)
