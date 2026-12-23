@@ -194,6 +194,56 @@ func TestAgentsQuestions(t *testing.T) {
 	}
 }
 
+// The words come from the box: what a terminal would obey is made visible, and
+// a question that is too long keeps its answers as long as they fit.
+func TestQuestionWords(t *testing.T) {
+	read := func(input any) hub.BoxQuestion {
+		t.Helper()
+		q := fitQuestion(hub.BoxQuestion{ID: "q-1", Since: 1, Parts: questionParts(asJSON(map[string]any{"tool_name": "T\x07", "input": input}))})
+		if len(asJSON(q)) > 1024 {
+			t.Fatal("too big: ", len(asJSON(q)))
+		}
+		return q
+	}
+	ask := func(header, question string, options ...hub.QuestionChoice) map[string]any {
+		return map[string]any{"header": header, "question": question, "options": options}
+	}
+	all := func(parts ...map[string]any) any { return map[string]any{"questions": parts} }
+
+	got := read(all(ask("h\x1b", "a\x00b\u202e", hub.QuestionChoice{Label: "l\x07", Description: "d\u200f"})))
+	if want := []hub.QuestionPart{{Header: "h␛", Question: `a␀b\u202e`, Options: []hub.QuestionChoice{{Label: "l␇", Description: `d\u200f`}}}}; !reflect.DeepEqual(got.Parts, want) || got.Clipped {
+		t.Fatalf("%q", got.Parts)
+	}
+	for _, input := range []any{map[string]any{}, all(ask("", ""))} {
+		if q := read(input); q.Parts[0].Question != "Claude Code is waiting for you: T␇" {
+			t.Fatalf("%q", q.Parts)
+		}
+	}
+	if q := read(map[string]any{"plan": "do\x1b it"}); q.Parts[0].Header != "Plan" || q.Parts[0].Question != "do␛ it" {
+		t.Fatalf("%q", q.Parts)
+	}
+
+	long := strings.Repeat("why ", 500)
+	labels := []hub.QuestionChoice{{Label: "Yes", Description: long}, {Label: "No", Description: long}}
+	bare := []hub.QuestionChoice{{Label: "Yes"}, {Label: "No"}}
+	// The descriptions go first, and then nothing else need.
+	q := read(all(ask("Store", "Which?", labels...)))
+	if want := []hub.QuestionPart{{Header: "Store", Question: "Which?", Options: bare}}; !q.Clipped || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%q", q.Parts)
+	}
+	// Then the text, of the longest question first: both keep their answers.
+	q = read(all(ask("One", "Short?", labels...), ask("Two", long, labels...)))
+	if len(q.Parts) != 2 || q.Parts[0].Question != "Short?" || !strings.HasPrefix(long, q.Parts[1].Question) || len(q.Parts[1].Question) < 500 ||
+		q.Parts[1].Header != "Two" || !reflect.DeepEqual(q.Parts[0].Options, bare) || !reflect.DeepEqual(q.Parts[1].Options, bare) || !q.Clipped {
+		t.Fatalf("%q", q.Parts)
+	}
+	// Labels that don't fit beside any text leave the first question's text alone.
+	q = read(all(ask("h", "Which of these?", hub.QuestionChoice{Label: long}), ask("", "And?")))
+	if want := []hub.QuestionPart{{Question: "Which of these?"}}; !q.Clipped || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%q", q.Parts)
+	}
+}
+
 // The folder is told with the box's home as ~, and no other folder is.
 func TestAgentsFolderUnderHome(t *testing.T) {
 	f := newFixture(t)

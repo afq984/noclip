@@ -15,17 +15,50 @@ export const boxLimits = {
 export const encodedBytes = (v: unknown) =>
   new TextEncoder().encode(JSON.stringify(v).replace(/[<>&\u2028\u2029]/g, "\\u0000")).length;
 
+/** How far a question's text is cut while its header and its answers' labels stay. */
+const leastQuestion = 64;
+const shorter = (text: string[]) => text.slice(0, Math.floor(text.length * 0.9));
+
+/**
+ * A question that is too big: its answers' descriptions go first, then its questions' text, the longest first.
+ * Headers and labels stay while they fit; else only as much of the first question's text is left as does.
+ */
+function fitQuestion(q: BoxQuestion): BoxQuestion {
+  const fits = (v: BoxQuestion) => encodedBytes(v) <= boxLimits.question;
+  if (fits(q)) return q;
+  const texts = q.parts.map((p) => [...p.question].slice(0, boxLimits.question));
+  const cut = (most: number): BoxQuestion => ({
+    id: q.id,
+    since: q.since,
+    parts: q.parts.map((p, i) => ({
+      ...p,
+      question: texts[i]!.slice(0, most).join(""),
+      ...(p.options && { options: p.options.map(({ label }) => ({ label })) }),
+    })),
+    clipped: true,
+  });
+  let next = cut(boxLimits.question);
+  if (fits(cut(leastQuestion))) {
+    while (!fits(next)) {
+      const long = texts.reduce((at, t, i) => (t.length > texts[at]!.length ? i : at), 0);
+      texts[long] = shorter(texts[long]!);
+      next = cut(boxLimits.question);
+    }
+    return next;
+  }
+  let text = texts[0] ?? [];
+  do {
+    next = { id: q.id, since: q.since, parts: [{ question: text.join("") }], clipped: true };
+    text = shorter(text);
+  } while (!fits(next));
+  return next;
+}
+
 /** The oldest open questions that fit, each cut to size, and how many are left out. */
 export function shownQuestions(open: BoxQuestion[]) {
   const shown: BoxQuestion[] = [];
   for (const q of open) {
-    let next = q;
-    // The whole item counts. One that is too big keeps only as much of its first question's text as fits.
-    let text = [...(q.parts[0]?.question ?? "")];
-    while (encodedBytes(next) > boxLimits.question) {
-      next = { id: q.id, since: q.since, parts: [{ question: text.join("") }], clipped: true };
-      text = text.slice(0, Math.floor(text.length * 0.9));
-    }
+    const next = fitQuestion(q); // The whole item counts.
     if (encodedBytes([...shown, next]) > boxLimits.questions) break;
     shown.push(next);
   }

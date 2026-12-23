@@ -1244,8 +1244,8 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 Model, mode, harness version, events the adapter doesn't recognise, messages, loss amounts and a question's words are the
 box's own. They are bounded and only displayed.
 
-**Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. A
-withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has
+**Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. Their
+words are the harness's, with control characters and direction marks made visible. A withdrawal removes one; the turn's result, or the end of the run, removes them all. They never appear as `ask`, which has
 the fields a terminal answer is aimed with. **Read-only in the first trial** (the team's proposal, not the owner's
 decision, which is that "the user answers an agent's questions from the agent's view"): answering would be
 `box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
@@ -1295,7 +1295,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | What | Limit |
 |---|---|
 | `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
-| One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
+| One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |

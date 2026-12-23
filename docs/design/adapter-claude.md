@@ -188,9 +188,9 @@ an offending frame.
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
-| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent or `false`; in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
+| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent, `false` or damaged (not `true`); in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
 | Any other `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
-| `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
+| `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` of `AskUserQuestion`, `ExitPlanMode` or no name whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
 | `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
 | `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
 | `result` before any turn opened in this process | `startup` | |

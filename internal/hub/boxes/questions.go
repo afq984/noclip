@@ -1,14 +1,17 @@
 package boxes
 
 // The open questions of an agent's turn, as the app shows them: the harness's
-// words, cut to the contract's budgets (api.md §2.9).
+// words, made safe to show and cut to the contract's budgets (api.md §2.9).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -16,6 +19,9 @@ import (
 const (
 	maxQuestionItem = 1024 // one question, as encoded
 	maxQuestionList = 3072 // and an agent's list of them
+	// leastQuestion is as far as a question's text is cut while its header and
+	// its answers' labels stay.
+	leastQuestion = 64
 )
 
 // openQuestion picks from box_events q those still waiting for an answer: not
@@ -27,35 +33,54 @@ const openQuestion = `q.kind='question' AND q.decision='applied' AND NOT EXISTS
 	AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))`
 
 // readQuestions is run job's open questions, oldest first: those that fit, and
-// how many more there are. Each is dated now.
+// how many more there are. Each is dated now. Only what is shown is read.
 func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown []hub.BoxQuestion, more int, err error) {
-	rows, err := db.DB.QueryContext(ctx, `SELECT q.end_offset,q.payload FROM box_drivers d JOIN box_starts s USING(box,job)
+	open, err := openAt(ctx, db, box, job)
+	if err != nil {
+		return nil, 0, err
+	}
+	now := time.Now().UnixMilli()
+	for i, at := range open {
+		var payload []byte
+		if err := db.DB.QueryRowContext(ctx, `SELECT payload FROM box_events
+			WHERE box=? AND instance=? AND process=? AND stream=? AND end_offset=? AND ordinal=?`,
+			box, at.instance, at.process, at.stream, at.end, at.ordinal).Scan(&payload); err != nil {
+			return nil, 0, err
+		}
+		q := fitQuestion(hub.BoxQuestion{ID: fmt.Sprintf("q-%s-%d", job, at.end), Since: now, Parts: questionParts(payload)})
+		if encodedLen(append(shown, q)) > maxQuestionList {
+			return shown, len(open) - i, nil
+		}
+		shown = append(shown, q)
+	}
+	return shown, 0, nil
+}
+
+// eventAt is where one event is kept.
+type eventAt struct {
+	instance, stream      string
+	process, end, ordinal int64
+}
+
+// openAt is where run job's open questions are, oldest first, their text unread.
+func openAt(ctx context.Context, db *store.Store, box, job string) (open []eventAt, err error) {
+	rows, err := db.DB.QueryContext(ctx, `SELECT q.instance,q.process,q.stream,q.end_offset,q.ordinal
+		FROM box_drivers d JOIN box_starts s USING(box,job)
 		JOIN box_events q INDEXED BY box_event_turn
 		ON q.box=s.box AND q.instance=s.instance AND q.process=s.process AND q.turn=d.turn
 		WHERE d.box=? AND d.job=? AND `+openQuestion+` ORDER BY q.end_offset`, box, job)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer rows.Close()
-	now := time.Now().UnixMilli()
 	for rows.Next() {
-		var end int64
-		var payload []byte
-		if err := rows.Scan(&end, &payload); err != nil {
-			return nil, 0, err
+		var at eventAt
+		if err := rows.Scan(&at.instance, &at.process, &at.stream, &at.end, &at.ordinal); err != nil {
+			return nil, err
 		}
-		if more > 0 { // the list is full
-			more++
-			continue
-		}
-		q := fitQuestion(hub.BoxQuestion{ID: fmt.Sprintf("q-%s-%d", job, end), Since: now, Parts: questionParts(payload)})
-		if encodedLen(append(shown, q)) > maxQuestionList {
-			more = 1
-			continue
-		}
-		shown = append(shown, q)
+		open = append(open, at)
 	}
-	return shown, more, rows.Err()
+	return open, rows.Err()
 }
 
 // dateQuestions keeps the date of a question the app already has.
@@ -69,8 +94,9 @@ func dateQuestions(now, old []hub.BoxQuestion) {
 	}
 }
 
-// questionParts reads what Claude Code asked. Anything else it wants the user
-// for, or a damaged request, is named and no more.
+// questionParts reads what Claude Code asked, with control characters and
+// direction marks made visible. Anything else it wants the user for, or a
+// damaged request, is named and no more.
 func questionParts(payload []byte) (parts []hub.QuestionPart) {
 	var asked struct {
 		Tool  string `json:"tool_name"`
@@ -84,32 +110,66 @@ func questionParts(payload []byte) (parts []hub.QuestionPart) {
 		} `json:"input"`
 	}
 	json.Unmarshal(payload, &asked)
+	clean := agentwire.AskDisplay
+	waiting := clean("Claude Code is waiting for you: " + asked.Tool)
 	for _, q := range asked.Input.Questions {
-		parts = append(parts, hub.QuestionPart{Header: q.Header, Question: q.Question, Multiple: q.MultiSelect, Options: q.Options})
+		for i := range q.Options {
+			q.Options[i] = hub.QuestionChoice{Label: clean(q.Options[i].Label), Description: clean(q.Options[i].Description)}
+		}
+		parts = append(parts, hub.QuestionPart{Header: clean(q.Header), Question: cmp.Or(clean(q.Question), waiting),
+			Multiple: q.MultiSelect, Options: q.Options})
 	}
 	switch {
 	case len(parts) > 0:
 		return parts
 	case asked.Input.Plan != "":
-		return []hub.QuestionPart{{Header: "Plan", Question: asked.Input.Plan}}
+		return []hub.QuestionPart{{Header: "Plan", Question: clean(asked.Input.Plan)}}
 	}
-	return []hub.QuestionPart{{Question: "Claude Code is waiting for you: " + asked.Tool}}
+	return []hub.QuestionPart{{Question: waiting}}
 }
 
-// fitQuestion keeps of one that is too big only as much of its first part's
-// text as fits, and marks it clipped.
+// fitQuestion cuts one that is too big: its answers' descriptions go first,
+// then its questions' text, the longest first. Headers and labels stay while
+// they fit; else only as much of the first question's text is left as does.
 func fitQuestion(q hub.BoxQuestion) hub.BoxQuestion {
 	if encodedLen(q) <= maxQuestionItem {
 		return q
 	}
-	text := []rune(q.Parts[0].Question)
-	text = text[:min(len(text), maxQuestionItem)]
-	for {
-		q = hub.BoxQuestion{ID: q.ID, Since: q.Since, Parts: []hub.QuestionPart{{Question: string(text)}}, Clipped: true}
+	q.Clipped = true
+	parts := slices.Clone(q.Parts)
+	texts := make([][]rune, len(parts))
+	for i, p := range parts {
+		texts[i] = []rune(p.Question)
+		texts[i] = texts[i][:min(len(texts[i]), maxQuestionItem)]
+		parts[i].Options = nil
+		for _, o := range p.Options {
+			parts[i].Options = append(parts[i].Options, hub.QuestionChoice{Label: o.Label})
+		}
+	}
+	fits := func(most int) bool {
+		for i := range parts {
+			parts[i].Question = string(texts[i][:min(len(texts[i]), most)])
+		}
+		q.Parts = parts
+		return encodedLen(q) <= maxQuestionItem
+	}
+	if fits(leastQuestion) {
+		for !fits(maxQuestionItem) {
+			long := 0
+			for i := range texts {
+				if len(texts[i]) > len(texts[long]) {
+					long = i
+				}
+			}
+			texts[long] = texts[long][:len(texts[long])*9/10]
+		}
+		return q
+	}
+	for text := texts[0]; ; text = text[:len(text)*9/10] {
+		q.Parts = []hub.QuestionPart{{Question: string(text)}}
 		if encodedLen(q) <= maxQuestionItem {
 			return q
 		}
-		text = text[:len(text)*9/10]
 	}
 }
 

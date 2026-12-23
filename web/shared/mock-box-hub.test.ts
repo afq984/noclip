@@ -116,6 +116,13 @@ test("box frames stay within their budgets with real IDs and hostile text", asyn
   const [long] = shownQuestions([{ id: real("q-"), since: 0,
     parts: [{ header: "h", question: "", options: [{ label: "x".repeat(2000) }] }] }]).shown;
   assert.ok(long!.clipped && encodedBytes(long) <= boxLimits.question);
+  // Descriptions go first, then the longest question's text: headers and labels stay.
+  const described = [{ label: "Yes", description: "why ".repeat(500) }, { label: "No" }];
+  const [kept] = shownQuestions([{ id: real("q-"), since: 0, parts: [
+    { header: "One", question: "Short?", options: described }, { question: "why ".repeat(500), options: described }] }]).shown;
+  assert.deepEqual(kept!.parts.map((p) => p.options), [[{ label: "Yes" }, { label: "No" }], [{ label: "Yes" }, { label: "No" }]]);
+  assert.deepEqual([kept!.parts[0]!.header, kept!.parts[0]!.question], ["One", "Short?"]);
+  assert.ok(kept!.clipped && kept!.parts[1]!.question.length > 500 && encodedBytes(kept) <= boxLimits.question);
   assert.ok(bytes({ t: "presence", m: boxMachine(box.box), term: real("a-"), view: "transcript", visible: true,
     active: true }) <= 160);
   const worst = realAgent(box.box, { cwd: "d".repeat(boxLimits.folder), turn: real("t-"), outcome: "unknown",
