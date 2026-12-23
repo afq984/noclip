@@ -29,12 +29,27 @@ func TestRecalled(t *testing.T) {
 		}
 		r.Recalled("b", term, "r", "Edit a", "All done.", 100)
 	}
+	// A step the hub saw keeps the reply from the file, and a turn it saw begin
+	// gets no step of the one before.
+	r.BoxAgents("b", append(list, agent("stepped", "r", "working", 0), agent("new", "r", "working", 7)))
+	r.Doing("b", "stepped", "r", "Edit now", "", false)
+	r.Recalled("b", "stepped", "r", "Edit a", "All done.", 100)
+	r.Recalled("b", "new", "r", "Edit a", "All done.", 100)
+	for term, want := range map[string]string{"stepped": `{"src":"step","text":"Edit now"}`, "new": `{"src":"reply","text":"All done."}`} {
+		if a, _, _ := r.Get("box:b", term); string(a.Line2) != want {
+			t.Error(term, string(a.Line2))
+		}
+	}
+	r.Doing("b", "stepped", "r", "", "", true)
+	if said := r.lines.line(key("box:b", "stepped"), "idle"); string(said) != `{"src":"reply","text":"All done."}` {
+		t.Error("after the turn:", string(said))
+	}
 	for term, want := range map[string]struct {
 		since int64
 		line  string
 	}{
 		"early": {100, `{"src":"reply","text":"All done."}`},
-		"late":  {100, `{"src":"step","text":"Edit a"}`},
+		"late":  {0, `{"src":"step","text":"Edit a"}`}, // at work: since when isn't known
 		"seen":  {7, `{"src":"reply","text":"Newer."}`},
 		"moved": {0, `{"src":"reply","text":"All done."}`},
 	} {

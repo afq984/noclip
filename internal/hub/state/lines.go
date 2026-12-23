@@ -40,23 +40,32 @@ type recalled struct {
 	at  int64
 }
 
-// Recalled takes what a box's agent, that this hub has not seen at work, did
-// last, as its session's file has it: its line, and when. What the hub has seen
-// itself wins.
+// Recalled takes what a box's agent did last before this hub, as its session's
+// file has it: its line, and when. What the hub has seen itself wins.
 func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
 	k := key("box:"+box, agent)
-	l := &r.lines
-	l.mu.Lock()
-	if a := l.of[k]; a.run == "" {
-		l.of[k] = activity{run, shownLine(step), shownLine(reply)}
-	}
-	l.mu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	a, listed := r.agents[k]
+	// A change that the hub has seen may have begun a turn: the file's step can
+	// be of the one before.
+	if listed && a.Since != 0 {
+		step = ""
+	}
+	l := &r.lines
+	l.mu.Lock()
+	said := l.of[k]
+	if said.run == "" {
+		said.run, said.step = run, shownLine(step)
+	}
+	if said.reply == "" {
+		said.reply = shownLine(reply)
+	}
+	l.of[k] = said
+	l.mu.Unlock()
 	r.recalled[k] = recalled{run, at}
-	a, ok := r.agents[k]
-	if !ok {
-		return // not listed yet: it gets them when it is
+	if !listed {
+		return // it gets them when it is
 	}
 	old := a
 	r.date(k, &a)
@@ -68,10 +77,12 @@ func (r *Registry) Recalled(box, agent, run, step, reply string, at int64) {
 	}
 }
 
-// date gives an agent that has no time the one recalled of its run. r.mu is held.
+// date gives an agent that has no time the one recalled of its run, unless it is
+// at work: the app counts how long from its turn's start, which this isn't.
+// r.mu is held.
 func (r *Registry) date(k string, a *hub.Agent) {
 	was, ok := r.recalled[k]
-	if !ok || was.at == 0 || a.Since != 0 || a.Driver == nil || a.Driver.Run != was.run {
+	if !ok || was.at == 0 || a.Since != 0 || working(a.Status) || a.Driver == nil || a.Driver.Run != was.run {
 		return
 	}
 	a.Since = was.at

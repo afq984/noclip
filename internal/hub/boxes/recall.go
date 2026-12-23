@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
@@ -20,42 +21,63 @@ import (
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
-// recallEvery is how often to look for boxes that have opened.
-const recallEvery = 2 * time.Second
+const (
+	recallEvery = 2 * time.Second // between looks whether a box has opened
+	recallTries = 4               // of a read that fails in an open box
+)
 
 // remembered is an agent that the hub found as it is.
 type remembered struct {
 	AgentRun
 	session, folder, home string
+	tries                 int
 }
 
-// recall tells what each agent that the records have now did last, one at a
-// time, and returns when all have been read.
+// recall tells what each agent that the records have now did last, and returns
+// when all have been read. Each box's agents are read one at a time, apart from
+// the others', as a box may be slow or never open: tell is called from several
+// at once.
 func (m *Manager) recall(tell func(a AgentRun, what claude.Activity, at int64)) {
-	left, err := m.toRecall(m.ctx)
+	all, err := m.toRecall(m.ctx)
 	if err != nil {
 		log.Printf("the agents' last lines can't be read: %v", err)
 	}
+	boxes := map[string][]remembered{}
+	for _, a := range all {
+		boxes[a.Box] = append(boxes[a.Box], a)
+	}
+	var reading sync.WaitGroup
+	for _, left := range boxes {
+		reading.Go(func() { m.recallBox(left, tell) })
+	}
+	reading.Wait()
+}
+
+func (m *Manager) recallBox(left []remembered, tell func(a AgentRun, what claude.Activity, at int64)) {
 	for len(left) > 0 {
-		var later []remembered
-		for _, a := range left {
-			what, at, err := m.lastOf(m.ctx, a)
-			switch {
-			case m.ctx.Err() != nil:
-				return
-			case errors.Is(err, errAway):
-				later = append(later, a)
-			case err == nil:
-				tell(a.AgentRun, what, max(0, min(at.UnixMilli(), time.Now().UnixMilli())))
-			case !errors.Is(err, claude.ErrNoFile):
-				log.Printf("box %s: agent %s: its last line can't be read: %v", a.Box, a.Agent, err)
+		a, wait := left[0], time.Duration(0)
+		what, at, err := m.lastOf(m.ctx, a)
+		switch {
+		case m.ctx.Err() != nil:
+			return
+		case err == nil:
+			tell(a.AgentRun, what, max(0, min(at.UnixMilli(), time.Now().UnixMilli())))
+			left = left[1:]
+		case errors.Is(err, claude.ErrNoFile):
+			left = left[1:]
+		case errors.Is(err, errAway) || a.Box != launch.HostID && !m.open(a.Box):
+			wait = recallEvery // not the agent's fault
+		default:
+			log.Printf("box %s: agent %s: its last line can't be read: %v", a.Box, a.Agent, err)
+			left = left[1:]
+			if a.tries++; a.tries < recallTries {
+				left, wait = append(left, a), recallEvery<<a.tries
 			}
 		}
-		left = later
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-time.After(recallEvery):
+		case <-time.After(wait):
 		}
 	}
 }
@@ -82,7 +104,7 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 }
 
 // lastOf reads the end of a's session. It waits for its turn among the reads of
-// open conversations.
+// open conversations, and gives it up when it is slow, as they do.
 func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activity, at time.Time, err error) {
 	var r *router
 	if a.Box != launch.HostID {
@@ -96,7 +118,25 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 	if err := m.convs.turn.take(ctx, false); err != nil {
 		return what, at, err
 	}
-	defer m.convs.turn.give()
+	slow, stop := m.convs.clock.After(slowRead)
+	defer stop()
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		what, at, err = a.last(ctx, r)
+	}()
+	select {
+	case <-read:
+		m.convs.turn.give()
+	case <-slow: // it goes on, but holds up nobody
+		m.convs.turn.give()
+		<-read
+	}
+	return what, at, err
+}
+
+// last reads the file, in r if the agent is a box's.
+func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.Time, error) {
 	return claude.Last(ctx, a.folder, func(off, n int64) (claude.Range, error) {
 		if r == nil {
 			return fileRange(a.home, a.session, off, n)
