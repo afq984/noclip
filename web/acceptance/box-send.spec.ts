@@ -326,10 +326,13 @@ test("a message a hub with boxes off refuses is kept, and the app says why", asy
   await page.evaluate(() => {
     window.__mockHub!.boxesOff("The hub listens on TCP.");
     window.__mockHub!.holdSendRequests(false);
+    // The mock's restart drops the connection and leaves it down.
+    window.__mockHub!.online(true);
   });
-  await expect(
-    page.getByText("Boxes are off: The hub listens on TCP."),
-  ).toBeVisible();
+  // The list says it too, out of sight.
+  await expect(page.locator("#composer-hint")).toContainText(
+    "Boxes are off: The hub listens on TCP.",
+  );
   await expect(pending(page)).toContainText("Check the links too.");
   await expect(pending(page)).toContainText("Held on this device");
   await expect(said(page).filter({ hasText: "Check the links" })).toHaveCount(

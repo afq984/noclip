@@ -1441,14 +1441,13 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
     "placeholder",
     "Message a-scenario…",
   );
-  await expect(send).toHaveAttribute("title", "Send (Ctrl+Enter)");
+  // It takes a message, as any starting agent does, and asks for no second Resume.
+  await expect(send).toHaveAttribute("title", "Queue (Ctrl+Enter)");
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
-  await expect(send).toBeDisabled();
+  await expect(send).toBeEnabled();
   await expect(page.locator("#composer-hint")).toHaveText(
-    "Resume the agent to send",
+    "goes in when the agent is ready",
   );
-  await page.getByTestId("composer-input").press("Control+Enter");
-  expect(await sends()).toEqual([]);
 
   await open("box-agent-working");
   await expect(page.locator(".working-row")).toBeVisible();

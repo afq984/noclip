@@ -66,3 +66,27 @@ test("a closed box offers neither", () => {
     assert.equal(line(closed, agent(closed, ended))?.show, "hint");
   }
 });
+
+test("an unknown outcome asks for a Resume only where there is one", () => {
+  const unknown = (driver: Omit<Driver, "run">) =>
+    boxHold(model(box), {
+      ...agent(box, driver),
+      outcome: "unknown",
+    } as Agent);
+  assert.equal(unknown(ended), "Resume the agent to send");
+  // What follows a tap on Resume takes a message, as it does otherwise.
+  assert.equal(unknown({ state: "starting" }), "");
+  assert.equal(unknown({ state: "initializing" }), "");
+  assert.equal(
+    unknown({ state: "stopping" }),
+    "Can't send: the agent is stopping",
+  );
+  assert.equal(
+    unknown({ state: "live", reason: "stalled" }),
+    "Can't send: noclip can't follow this agent",
+  );
+  assert.equal(
+    unknown({ state: "stopped" }),
+    "Can't send: the agent has ended",
+  );
+});
