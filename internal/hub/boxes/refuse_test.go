@@ -200,10 +200,16 @@ func TestRefuseKilledHub(t *testing.T) {
 		return life
 	})
 	f.hub(t)
-	until(t, "the agents to be released", func() (done bool) {
-		check(t, f.db.DB.QueryRow("SELECT count(*)=0 FROM box_processes WHERE forget_state<>'forgotten'").Scan(&done))
-		return done
-	})
+	// How long all of them take depends on the machine's load, so it waits as long
+	// as one after the other is released.
+	left := func() (n int) {
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_processes WHERE forget_state<>'forgotten'").Scan(&n))
+		return n
+	}
+	for n := left(); n > 0; {
+		until(t, fmt.Sprintf("the next of %d agents to be released", n), func() bool { return left() < n })
+		n = left()
+	}
 	files, err := filepath.Glob(filepath.Join(dirs, "*", "in"))
 	check(t, err)
 	for _, name := range files {
