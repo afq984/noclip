@@ -542,3 +542,23 @@ test("with boxes off the message is kept, and the app says why it can't go", asy
     "Can't send yet. Boxes are off: The hub listens on TCP.",
   );
 });
+
+test("without a connection the copy stays, and waits anew once it's back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  await app.model.compose("One.");
+  await settle();
+  startedOn(app, "not-shown");
+  t.mock.timers.tick(4_000);
+  hub.online(false);
+  await settle();
+  t.mock.timers.tick(60_000);
+  assert.equal(app.model.boxSends.all.length, 1);
+  hub.online(true);
+  await settle();
+  t.mock.timers.tick(9_999);
+  assert.equal(app.model.boxSends.all.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(app.model.boxSends.all.length, 0);
+});

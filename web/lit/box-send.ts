@@ -44,8 +44,8 @@ export type SavedBoxSends = {
 /** A send still `sending` after this is said to be unconfirmed. */
 const late = 30_000;
 
-/** How long after `started` the app's copy still waits for the conversation to show the
- * message. It may never: the conversation may not be open or readable, and a row joined from
+/** How long after `started` the app's copy still waits, while connected, for the conversation
+ * to show the message. It may never: the conversation may not be open or readable, and a row joined from
  * several messages has only one's `uid`. */
 const awaited = 10_000;
 
@@ -153,7 +153,8 @@ export class BoxSends {
     this.leaving.set(
       rid,
       setTimeout(() => {
-        const m = this.find(rid);
+        // Without a connection the conversation can't bring it: `welcome` counts anew.
+        const m = model.authenticated ? this.find(rid) : undefined;
         if (m) this.dismiss(model, m);
       }, awaited),
     );
@@ -178,6 +179,13 @@ export class BoxSends {
   welcome(model: HubStore, version: number | undefined) {
     this.generation++;
     this.posting.clear();
+    // The page has to come first again, however long there was no connection.
+    for (const m of this.all)
+      if (started(m.state)) {
+        clearTimeout(this.leaving.get(m.rid));
+        this.leaving.delete(m.rid);
+        this.leave(model, m.rid);
+      }
     // A hub that reports less than the cursor has lost records.
     if (version !== undefined && version < this.since) this.since = 0;
     // One try after the connection is back, though not within 5 s of the last.
