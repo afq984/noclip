@@ -1,3 +1,4 @@
+import { boxReason, startsItself } from "../shared/box-status.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
@@ -121,7 +122,12 @@ export function recentPlaces(model: HubStore): Place[] {
 
 /** Whether a box takes an agent now. */
 export const takesAgents = (model: HubStore, box: Box | undefined) =>
-  !!box && !model.boxSupport?.off && box.phase === "running" && !box.router;
+  !!box &&
+  // Boxes being off says nothing of the host.
+  !(model.boxSupport?.off && box.kind !== "host") &&
+  // A closed box is listed with its saved phase and no router, and refuses everything.
+  ((box.phase === "running" && !box.router && boxReason(box) !== "closed") ||
+    startsItself(box));
 
 /** Each harness and model that can be started in a box, the hub's default first. */
 export function picks(model: HubStore, box: Box | undefined) {

@@ -3,6 +3,7 @@ import {
   boxReason,
   boxStatus,
   boxWarnings,
+  startsItself,
   type BoxStatus,
 } from "../shared/box-status.ts";
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
@@ -63,10 +64,13 @@ const waiting = new Set([
 ]);
 export const boxWaits = (note: string) => waiting.has(note);
 // With boxes off, the hub checks on no box: one recorded as running may or may not be.
-const unchecked = (box: Box, off: boolean) => off && box.phase === "running";
+const unchecked = (box: Box, off: boolean) =>
+  off && box.kind !== "host" && box.phase === "running";
 /** The word a box's heading shows, or "" while it runs normally. */
 export function boxNote(box: Box, off = false) {
   if (unchecked(box, off)) return "Not checked";
+  // Nothing for the user to fix, whatever stopped it.
+  if (startsItself(box)) return words.stopped;
   const { status } = boxStatus(box);
   // An incompatible box needs a restart whatever else is said of it.
   if (status === "restart") return words.restart;
@@ -167,19 +171,31 @@ export function stopWarning(box: Box, agents: Agent[]) {
   const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
   return `${whose} with unfinished work. It may be lost; files stay.`;
 }
-/** Why the composer can't send to a box agent, or "" when it can. */
+/**
+ * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
+ * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
+ * box takes no work now; its last outcome is unknown; its own state.
+ */
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
   if (!box) return "Can't send: this agent's box is gone";
   const off = !!model.boxSupport?.off;
+  if (off && box.kind !== "host")
+    return `Can't send yet. Boxes are off: ${model.boxSupport!.off}`;
+  // An ended agent on a stopped host is held by having ended, not by the host.
+  const wakes =
+    startsItself(box) &&
+    (a.driver?.state === "stopped" || a.driver?.state === "failed");
+  if (wakes && a.driver?.resume) return "Host stopped. Resume starts it again.";
   // Not by the word: a running box whose settings changed still takes work. The router says
   // whether it does (api.md §2.9), and a closed box refuses everything.
   if (
-    unchecked(box, off) ||
-    box.phase !== "running" ||
-    box.router ||
-    boxReason(box) === "closed"
+    !wakes &&
+    (unchecked(box, off) ||
+      box.phase !== "running" ||
+      box.router ||
+      boxReason(box) === "closed")
   )
     return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
   if (a.outcome === "unknown") return "Resume the agent to send";

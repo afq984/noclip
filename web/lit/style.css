@@ -1933,6 +1933,35 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 /* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
    on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+/* An ended agent's sentence, with Resume beside it. */
+.composer-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.composer-resume p {
+  flex: 1;
+  min-width: 0;
+}
+/* Send's height, so the composer doesn't move as an agent ends or resumes. The tap area is
+   larger than what's drawn. */
+.composer-resume button {
+  position: relative;
+  flex: none;
+  height: var(--target);
+  min-height: var(--target);
+}
+.composer-resume button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+@media (pointer: fine) {
+  .composer-resume button {
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
 .composer-hint--danger,
 .composer-hint--whole {
   white-space: normal;
@@ -3058,7 +3087,13 @@ details > summary.step + .step-body {
   font-family: var(--font-sans);
 }
 .step--msg .msg-dir {
-  flex: none;
+  /* It names a sender, who chose the name: it gives way, and leaves the words room. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-muted);
 }
 .msg-quote {

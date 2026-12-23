@@ -12,6 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
+import { BoxResumes, type Resume } from "./box-resume.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { BoxSends } from "./box-send.ts";
@@ -230,6 +231,8 @@ export class HubStore extends HubState {
       void this.storage.set("boxCreate", undefined);
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
+      this.boxResumes.reset();
+      void this.storage.set("agentResume", undefined);
     }
     this.boxSends.asDevice(this, device);
     if (before === device && !this.pending.some(elsewhere)) return;
@@ -645,6 +648,7 @@ export class HubStore extends HubState {
       starting,
       choice,
       boxSends,
+      resumes,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -663,6 +667,7 @@ export class HubStore extends HubState {
       this.storage.get<Starting>("agentStart"),
       this.storage.get<Choice>("agentChoice"),
       this.storage.get<SavedBoxSends>("boxSends"),
+      this.storage.get<Resume[]>("agentResume"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -677,7 +682,8 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.agentStart.restore(this, starting, choice);
-    this.boxSends.restore(boxSends);
+    this.boxResumes.restore(this, resumes);
+    this.boxSends.restore(this, boxSends);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -710,6 +716,7 @@ export class HubStore extends HubState {
   readonly boxAsks = new BoxAsks();
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
+  readonly boxResumes = new BoxResumes();
   readonly boxSends = new BoxSends();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
@@ -724,7 +731,9 @@ export class HubStore extends HubState {
       }
       // The hub answers a box request within 30 s, a start in a silent box after 10 s.
       const wait =
-        message.t.startsWith("box.") || message.t === "agent.start"
+        message.t.startsWith("box.") ||
+        message.t === "agent.start" ||
+        message.t === "agent.resume"
           ? 35_000
           : 10_000;
       const timeout = setTimeout(() => {
@@ -777,6 +786,7 @@ export class HubStore extends HubState {
           m.boxes?.off ? undefined : m.boxes?.sendVersion,
         );
         void this.agentStart.send(this);
+        this.boxResumes.welcome(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -1529,6 +1539,7 @@ export class HubStore extends HubState {
     this.error = "";
     this.push.clear();
     this.agentStart.reset();
+    this.boxResumes.reset();
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);

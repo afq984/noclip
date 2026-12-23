@@ -280,3 +280,82 @@ test("a message just sent reads Sending from its first frame, at one height", as
   await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
   await expect(pending(page)).toHaveCount(0);
 });
+
+test("an agent's message is shown as that agent's, never in the user's bubble", async ({
+  page,
+}) => {
+  await open(page, "working");
+  const name = `\u202e${"long ".repeat(10)}`;
+  const quote = `[noclip] Not from the user. From another agent, a-1.\n\nmine`;
+  await page.evaluate(
+    ([m, name, quote]) => {
+      const add = (text: string, from?: { agent?: string; name?: string }) =>
+        window.__mockHub!.append(m!, "claude/a-scenario", text, from);
+      add("Done.\nAll green.", { agent: "a-2", name: name! });
+      add("an agent's and mine", {});
+      add(quote!);
+    },
+    [agent, name, quote],
+  );
+  // What the user typed that only reads like an agent's is still theirs.
+  await expect(said(page).last()).toHaveText(quote);
+  await expect(said(page).filter({ hasText: "Done." })).toHaveCount(0);
+  await expect(
+    said(page).filter({ hasText: "an agent's and mine" }),
+  ).toHaveCount(0);
+  const [one, mixed] = await page.getByTestId("agent-message").all();
+  await expect(one!.locator("bdi")).toHaveText(
+    `${[...name].slice(0, 32).join("")}…`,
+  );
+  // An agent's is one line until it's opened.
+  await expect(one!.locator(".msg-quote")).toBeHidden();
+  await one!.locator("summary").click();
+  await expect(one!.locator(".msg-quote")).toHaveText("Done.\nAll green.");
+  // One that may hold the user's words shows them unasked.
+  await expect(mixed!.locator("bdi")).toHaveText("mixed senders");
+  await expect(mixed!.locator(".msg-quote")).toBeVisible();
+});
+
+test("a message a hub with boxes off refuses is kept, and the app says why", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+  await send(page, "Check the links too.");
+  await expect(pending(page)).toContainText("Sending…");
+  await page.evaluate(() => {
+    window.__mockHub!.boxesOff("The hub listens on TCP.");
+    window.__mockHub!.holdSendRequests(false);
+  });
+  await expect(
+    page.getByText("Boxes are off: The hub listens on TCP."),
+  ).toBeVisible();
+  await expect(pending(page)).toContainText("Check the links too.");
+  await expect(pending(page)).toContainText("Held on this device");
+  await expect(said(page).filter({ hasText: "Check the links" })).toHaveCount(
+    0,
+  );
+});
+
+test("a long sender's name gives way to the message's words", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, "working");
+  await page.evaluate(
+    ([m]) =>
+      window.__mockHub!.append(
+        m!,
+        "claude/a-scenario",
+        "The tests pass on both.",
+        { agent: "a-2", name: "\u5be9".repeat(32) },
+      ),
+    [agent],
+  );
+  const row = page.getByTestId("agent-message").locator("summary");
+  const name = (await row.locator(".msg-dir").boundingBox())!;
+  const words = (await row.locator(".target").boundingBox())!;
+  expect(words.width).toBeGreaterThan(80);
+  expect(name.x + name.width).toBeLessThanOrEqual(words.x);
+  expect(words.x + words.width).toBeLessThanOrEqual(390);
+});

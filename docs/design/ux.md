@@ -944,6 +944,11 @@ with the loose conversation aim, without confirmation. Ignore taps for 600 ms af
 While pending show Stopping… and aria-disabled. Reset on refusal or status change, or five seconds
 after the hub ack if still working. Keys are never held offline.
 
+An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub
+offers it and the box takes work (`api.md` §2.9). What was typed stays and isn't sent by itself. One
+request per tap, under a key the app saves: a lost answer is asked again with it, unasked for two
+minutes. `agent_state` is no error, the list being behind; a refusal is said in the sentence's place.
+
 
 ## 8. Low bandwidth
 

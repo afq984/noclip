@@ -23,6 +23,8 @@ function trouble(model: HubStore, m: BoxMessage): [string, risky?: boolean] {
   if (!s) return [""];
   if (boxDropped(s)) return [boxRecoveryText(s)];
   if (s.state !== "done") return [""];
+  // Kept only until the conversation shows it.
+  if (s.receipt?.includes("started")) return [""];
   if (s.outcome !== "delivered")
     return [
       boxRecoveryText(s),

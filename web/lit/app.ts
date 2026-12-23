@@ -23,6 +23,7 @@ import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
+import { composerLine } from "./composer-line.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -43,10 +44,12 @@ import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
+import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
+import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
@@ -422,7 +425,8 @@ export class HubApp extends SignalWatcher(LitElement) {
                   : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
-    const note = m.sendNote;
+    // Which of these the line under the field shows: composerLine.
+    const line = composerLine(m, a, { hint, held, ...(chat && { chat }) });
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
@@ -574,7 +578,65 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
+          ${
+            line?.show === "resume" || line?.show === "start-box"
+              ? html`<div
+                  class="composer-hint composer-hint--whole composer-resume"
+                >
+                  <p id="composer-hint" role="status">${line.text}</p>
+                  ${
+                    line.show === "resume"
+                      ? html`<button
+                          type="button"
+                          class="btn btn-quiet"
+                          data-testid="resume"
+                          data-once
+                          ?disabled=${!m.online}
+                          aria-disabled=${!!line.resume?.waiting}
+                          @click=${() => {
+                            // At a desk the cursor goes to what's typed: the button won't be there.
+                            if (matchMedia("(pointer: fine)").matches)
+                              this.querySelector<HTMLElement>(
+                                "[data-testid=composer-input]",
+                              )?.focus();
+                            void m.boxResumes.press(m, a);
+                          }}
+                        >
+                          ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
+                        </button>`
+                      : html`<button
+                          type="button"
+                          class="btn btn-quiet"
+                          @click=${() => (this.boxSheet = line.box)}
+                        >
+                          Start box…
+                        </button>`
+                  }
+                </div>`
+              : line?.show === "refused"
+                ? html`<p
+                    class="composer-hint composer-hint--danger"
+                    id="composer-hint"
+                    role="alert"
+                  >
+                    ${line.text}
+                  </p>`
+                : line?.show === "chat"
+                  ? html`<p
+                      class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
+                      id="composer-hint"
+                    >
+                      <b>${line.chat.word}</b> · ${line.chat.text}
+                    </p>`
+                  : line
+                    ? html`<p
+                        class=${`composer-hint ${line.held ? "composer-hint--whole" : ""}`}
+                        id="composer-hint"
+                      >
+                        ${line.text}
+                      </p>`
+                    : nothing
+          }
           <button
             type="submit"
             class="btn btn-primary send"
@@ -582,7 +644,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             data-once
             ?disabled=${disabled}
             title=${`${sendLabel} (Ctrl+Enter)`}
-            aria-describedby=${hint || chat || note ? "composer-hint" : nothing}
+            aria-describedby=${line ? "composer-hint" : nothing}
           >
             ${icon(sendLabel === "Type" ? "term" : sendLabel === "Hold" ? "hold" : "send")}<span
               class="sr-only"
@@ -597,7 +659,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent,
       box = boxOf(m, a),
-      note = box ? boxNote(box, !!m.boxSupport?.off) : "";
+      // A host that starts itself is said where the user acts, not beside every agent's name.
+      note = box && !startsItself(box) ? boxNote(box, !!m.boxSupport?.off) : "";
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
@@ -1064,7 +1127,9 @@ export class HubApp extends SignalWatcher(LitElement) {
                         )?.jumpTo(e.id);
                       }}
                     >
-                      <span>${"text" in e ? e.text : "Prompt"}</span>
+                      <span
+                        >${e.kind === "user" && e.from ? html`← <bdi>${sender(e.from)}</bdi>: ` : nothing}${"text" in e ? e.text : "Prompt"}</span
+                      >
                       ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
                     </button>`;
                   })}
