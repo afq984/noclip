@@ -331,3 +331,75 @@ test.describe("what can only be read", () => {
     await expect(card(page)).toHaveCount(0);
   });
 });
+
+/** Two questions open, the first answered from the field, and refused. */
+const two = (page: Page) =>
+  page.goto("/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question");
+
+test("a typed answer that's put back isn't the next question's", async ({
+  page,
+}) => {
+  await two(page);
+  await expect(card(page)).toContainText("Which generator?");
+  await fail(page, "answered_elsewhere");
+  await field(page).fill("Use Hugo");
+  await send(page).click();
+  await expect(receipt(page)).toHaveText("Already answered from Work laptop");
+  await expect(field(page)).toHaveValue("Use Hugo");
+  await expect(card(page)).toContainText("Which theme?");
+  // It was written for the other question: here it's a message, which waits.
+  await expect(hint(page)).toHaveText("Goes in once the question is answered");
+  await send(page).click();
+  await expect.poll(() => posted(page)).toHaveLength(2);
+  expect((await posted(page))[1]).toEqual({ kind: "text", text: "Use Hugo" });
+});
+
+test("a typed answer refused while the user is away is in the field on return", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await two(page);
+  await expect(card(page)).toBeVisible();
+  // The hub says nothing of it until the user has left.
+  await fail(page, "unacknowledged");
+  await field(page).fill("Use Hugo");
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  await page.getByTestId("back-agents").click();
+  await expect(card(page)).toBeHidden();
+  await page.evaluate(() =>
+    window.__mockHub!.refuseAnswers("question_answered"),
+  );
+  await page.goBack();
+  await expect(field(page)).toHaveValue("Use Hugo");
+});
+
+test("an answered question that's still listed takes nothing more", async ({
+  page,
+}) => {
+  await two(page);
+  await choose(page);
+  await expect(receipt(page)).toHaveText("You chose One");
+  await expect(card(page)).toContainText("Which theme?");
+  // As if the list were late: the first is named again.
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    const a = hub.inspect().agents.find((a) => a.term === "a-scenario")!;
+    hub.boxScene("a-scenario", {
+      questions: [
+        {
+          id: "q-scenario-0",
+          kind: "ask",
+          since: 0,
+          parts: [{ question: "Which generator?" }],
+        },
+        ...a.questions!,
+      ],
+    });
+  });
+  await expect(card(page)).toContainText("Which theme?");
+  await field(page).fill("Dark");
+  await send(page).click();
+  await expect(receipt(page)).toHaveText("You typed an answer");
+});

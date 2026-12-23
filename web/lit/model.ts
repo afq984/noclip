@@ -1650,6 +1650,10 @@ export class HubStore extends HubState {
     this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
+  /** Text put back into a conversation's field that isn't on screen. */
+  putDraft(key: string, text: string) {
+    this.writeDrafts({ ...this.drafts, [key]: text });
+  }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
     const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
@@ -1824,7 +1828,9 @@ export class HubStore extends HubState {
         const said = boxText(text);
         if (
           said.trim() &&
-          this.boxAnswers.press(this, a, a.questions![0]!, { text: said })
+          this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
+            text: said,
+          })
         )
           await this.clearSent(draftKey, text);
         return;

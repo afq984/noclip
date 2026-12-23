@@ -29,7 +29,9 @@ export type BoxAnswer = {
   /** The turn that asked, so that the receipt goes with it. */
   turn?: string | undefined;
   createdAt: number;
-  /** How often it was to be tried again: the hub said "not now", or no answer came. */
+  /** The draft it was written in, where a typed answer that isn't used goes back. */
+  draft?: string | undefined;
+  /** How often it was to be tried again: the hub said "not now". */
   tries?: number;
   outcome?: BoxSendState | undefined;
 };
@@ -130,6 +132,8 @@ export class BoxAnswers {
    * something else, so it's never sent as the answer. Forgotten with the app, which then takes
    * whatever is in the field as written before. */
   private before = new Map<string, boolean>();
+  /** Questions that an answer of ours has settled, though the list may name them a moment more. */
+  private done = new Set<string>();
   /** Replies to requests of an earlier connection or pairing are ignored. */
   private generation = 0;
 
@@ -152,6 +156,16 @@ export class BoxAnswers {
     return this.overdue.has(x.rid);
   }
 
+  /** The question that the card and the field are for: the one whose answer is on its way, else
+   * the oldest open that no answer of ours has settled. */
+  current(a: Agent | undefined): BoxQuestion | undefined {
+    if (!asksByQuestions(a)) return;
+    return (
+      this.pending(a)?.question ??
+      a.questions?.find((q) => !this.done.has(q.id))
+    );
+  }
+
   /**
    * What Send does while this agent waits: `answer` replies to the whole card, `message` sends a
    * message, which waits behind the question, and `wait` the same for what can't be answered
@@ -159,8 +173,8 @@ export class BoxAnswers {
    * the field as it was when it came.
    */
   mode(a: Agent, draft: string): "answer" | "message" | "wait" | undefined {
-    const q = a.questions?.[0];
-    if (!asksByQuestions(a) || !q) return;
+    const q = this.current(a);
+    if (!q) return;
     if (q.kind !== "ask") return "wait";
     if (!draft) this.before.set(q.id, false);
     else if (!this.before.has(q.id)) this.before.set(q.id, true);
@@ -226,6 +240,7 @@ export class BoxAnswers {
       chose,
       turn: a.turn,
       createdAt: Date.now(),
+      draft: model.draftKey,
     };
     // The one before has been said: only the newest is shown.
     for (const old of this.list.get())
@@ -279,13 +294,16 @@ export class BoxAnswers {
         state: "done",
         outcome: "refused",
       });
-    // Without a connection, `welcome` asks what became of it.
-    if (!model.online && !reply) return;
-    const tries = (x.tries ?? 0) + 1;
-    this.change(rid, { tries });
-    this.timers
-      .get(rid)
-      ?.push(setTimeout(() => void this.post(model, rid), boxRetryMs(tries)));
+    // Nothing was saved: it's posted again. Else whether the hub has it isn't known, and it's
+    // asked, never posted again; without a connection, `welcome` asks.
+    if (reply?.t === "err" && reply.retry) {
+      const tries = (x.tries ?? 0) + 1;
+      this.change(rid, { tries });
+      this.timers
+        .get(rid)
+        ?.push(setTimeout(() => void this.post(model, rid), boxRetryMs(tries)));
+    } else if (model.online)
+      model.send({ t: "send.query", id: model.id(), rids: [rid] });
   }
   /** No state: the hub has nothing of it, and the card opens again. */
   private settle(model: HubStore, rid: string, state?: BoxSendState) {
@@ -301,15 +319,29 @@ export class BoxAnswers {
         state: "none",
       },
     });
-    // Typed in the field and not used: it goes back there, to be sent or not.
     const unused =
       !state ||
       state.state === "none" ||
       (state.state === "done" &&
         (openAgain({ ...x, outcome: state }) || gone.has(state.reason ?? "")));
-    if (unused && "text" in x.payload && model.agent?.box?.agent === x.agent)
-      if (!model.draft) model.setDraft(x.payload.text);
+    if (!openAgain({ ...x, outcome: this.find(rid)!.outcome }))
+      this.done.add(x.question.id);
+    // Typed in the field and not used: it goes back there, to be sent or not.
+    if (unused && "text" in x.payload) this.putBack(model, x, x.payload.text);
     void this.save(model);
+  }
+  /** Into the draft it came from, if that's empty, also where the user has gone elsewhere. There
+   * it was written for its question: to any other it's text that was there before. */
+  private putBack(model: HubStore, x: BoxAnswer, text: string) {
+    const key = x.draft ?? model.draftKey;
+    if (model.drafts[key]) return;
+    const a = model.agents.find(
+      (a) => a.box?.box === x.box && a.box.agent === x.agent,
+    );
+    for (const q of a?.questions ?? [])
+      if (q.id !== x.question.id) this.before.set(q.id, true);
+    if (key === model.draftKey) model.setDraft(text);
+    else model.putDraft(key, text);
   }
   receive(model: HubStore, state: BoxSendState) {
     const x = this.find(state.rid);
@@ -337,6 +369,7 @@ export class BoxAnswers {
     this.posting.clear();
     this.overdue.clear();
     this.before.clear();
+    this.done.clear();
     this.list.set([]);
   }
 }

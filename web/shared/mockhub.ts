@@ -349,6 +349,12 @@ export class MockHub {
       this.finish(r, "failed");
     }
   }
+  /** The answers still on their way end refused, only now. */
+  refuseAnswers(reason: Reason) {
+    for (const r of this.sends.values())
+      if (r.request.kind === "ask" && isBoxTarget(r.request.m) && r.state.state !== "done")
+        this.finish(r, "refused", reason);
+  }
   private fixtureAgent(term: string) {
     const agent = this.agents.find((entry) => entry.term === term);
     if (!agent?.harnessName || !agent.capabilities)
@@ -2237,6 +2243,7 @@ export interface MockControl {
   online(value: boolean): void;
   advance(): void;
   refuseWaiting(): void;
+  refuseAnswers(reason: Reason): void;
   tick(ms: number): void;
   stalePrompt(): void;
   replaceAsk(): void;
@@ -2407,6 +2414,7 @@ export async function createMockTransport(): Promise<Transport> {
     online: (v) => hub.online(v),
     advance: () => hub.advance(),
     refuseWaiting: () => hub.refuseWaiting(),
+    refuseAnswers: (reason) => hub.refuseAnswers(reason),
     tick: (ms) => hub.tick(ms),
     stalePrompt: () => hub.stalePrompt(),
     replaceAsk: () => hub.replaceAsk(),

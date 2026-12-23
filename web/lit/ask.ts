@@ -141,25 +141,12 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.card = null;
     this.clips = [];
   }
-  /** A box agent's question that the card is for: the one whose answer is on its way, else the
-   * oldest open that no answer of ours has settled. */
-  private boxQuestion(): BoxQuestion | undefined {
-    const m = this.model,
-      a = m.agent;
-    if (!asksByQuestions(a)) return;
-    const sent = m.boxAnswers.pending(a);
-    if (sent) return sent.question;
-    const last = m.boxAnswers.of(a);
-    return a.questions?.find(
-      (q) => q.id !== last?.question.id || openAgain(last),
-    );
-  }
   /** The question on the card: a terminal's, a tapped notification's, or a box agent's. */
   private current(): Ask | undefined {
     const m = this.model;
     if (asksByQuestions(m.agent)) {
       // One that is only read too (a plan): the card's state is kept by the question's id.
-      const q = this.boxQuestion();
+      const q = this.model.boxAnswers.current(this.model.agent);
       return q && boxAsk(q);
     }
     return m.push.pending && m.push.value?.route === m.route
@@ -381,7 +368,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
       }
     }
     this.fitCard();
-    const q = this.boxQuestion();
+    const q = this.model.boxAnswers.current(this.model.agent);
     const ask = asksByQuestions(this.model.agent)
       ? q && boxAsk(q)
       : this.model.agent?.ask;
@@ -815,7 +802,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (ask.tool?.kind === "question") {
       const questions = this.questions(ask);
       const answers = this.answers(ask);
-      const box = this.boxQuestion();
+      const box = this.model.boxAnswers.current(this.model.agent);
       // Not before every question is here.
       if (box?.moreParts && !this.detail) return;
       if (
@@ -1126,7 +1113,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
   protected render() {
     const m = this.model,
       a = m.agent,
-      box = this.boxQuestion(),
+      box = this.model.boxAnswers.current(this.model.agent),
       ask = this.current();
     if (a && box && box.kind !== "ask")
       return html`${this.renderOutcome(a)}${this.renderReadOnly(a, box)}`;
