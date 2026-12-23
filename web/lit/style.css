@@ -2381,6 +2381,10 @@ hub-screen {
   display: none;
 }
 @media (min-width: 900px) {
+  /* The button is in the middle of the screen there. */
+  .empty-first {
+    display: none;
+  }
   .desktop-agents {
     display: flex;
     width: var(--list-w);

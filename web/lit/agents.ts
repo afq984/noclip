@@ -13,7 +13,7 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { newAgent } from "./agent-start.ts";
-import { canStartAgents } from "./new-agent.ts";
+import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   boxName,
   boxNote,
@@ -414,7 +414,20 @@ export class HubAgents extends SignalWatcher(LitElement) {
               : nothing
           }
         </div>
-        ${!m.ready ? html`<div class="skeleton">Connecting to your workspace…</div>` : !m.agents.length ? html`<p class="empty">No agents running. Conversations appear in History once the hub has seen them.</p>` : nothing}
+        ${
+          !m.ready
+            ? html`<div class="skeleton">Connecting to your workspace…</div>`
+            : firstAgent(m)
+              ? html`<div class="empty empty-first">
+                  ${firstAgentButton((path) => this.navigate(path))}
+                </div>`
+              : !m.agents.length
+                ? html`<p class="empty">
+                    No agents running. Conversations appear in History once the
+                    hub has seen them.
+                  </p>`
+                : nothing
+        }
       </div>
     </section>`;
   }

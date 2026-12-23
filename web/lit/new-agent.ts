@@ -10,6 +10,7 @@ import {
   takesAgents,
   tooLong,
   type Place,
+  newAgent,
 } from "./agent-start.ts";
 import { boxName, boxNote } from "./boxes.ts";
 import "./folder-sheet.ts";
@@ -327,6 +328,13 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     </section>`;
   }
 }
+/** Nothing has run yet: the empty screens say how to begin, and nothing else. */
+export const firstAgent = (model: HubStore) =>
+  model.ready && !model.agents.length && canStartAgents(model);
+export const firstAgentButton = (navigate: (path: string) => void) =>
+  html`<button class="btn btn-primary" @click=${() => navigate(newAgent)}>
+    New agent<kbd class="hint-fine">Alt A</kbd>
+  </button>`;
 /** Whether there's anywhere to start an agent. */
 export const canStartAgents = (model: HubStore) =>
   !model.boxSupport?.off && model.boxes.some((b) => picks(model, b).length > 0);

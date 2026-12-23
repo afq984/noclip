@@ -23,7 +23,7 @@ import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
-import { canStartAgents } from "./new-agent.ts";
+import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
   stateWord,
@@ -523,6 +523,12 @@ export class HubApp extends SignalWatcher(LitElement) {
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
             this.feedbackPlaceholder = false;
+            // At a desk the click on Send leaves the cursor where the next words go. On a phone
+            // the keyboard closing shows what happened.
+            if (matchMedia("(pointer: fine)").matches)
+              this.querySelector<HTMLElement>(
+                "[data-testid=composer-input]",
+              )?.focus();
             void m
               .compose()
               .then(() =>
@@ -745,6 +751,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     >`;
   }
   private emptyConversation() {
+    if (firstAgent(this.hub))
+      return html`<section class="conv-pane desktop-empty">
+        <div class="empty">
+          ${firstAgentButton((path) => this.navigate(path))}
+        </div>
+      </section>`;
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
       .sort(bySince);
