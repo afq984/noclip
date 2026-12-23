@@ -1094,6 +1094,7 @@ machine, is cut to 120 chars.
 |---|---|---|
 | permission | api-refactor needs approval | Bash: rm -rf build/ && make · devbox |
 | question | docs-site has a question | Which static site generator should I use? · sandbox-2 |
+| a box agent's plan | docs-site has a plan | ‹the plan's start› · sandbox-2 |
 | auth | api-refactor needs sign-in | Open the screen to continue · devbox |
 | blocked, no kind | api-refactor needs you | ‹dialog title or last screen line› · devbox |
 | turn failed, the agent still takes messages | fuzz hit an error | ‹status msg› · sandbox-2 |
