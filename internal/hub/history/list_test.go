@@ -139,6 +139,7 @@ func TestFIFOsAreRefused(t *testing.T) {
 func TestTitleIsWhatTheUserWrote(t *testing.T) {
 	home := t.TempDir()
 	write(t, claudeFile(home, sid), `{"type":"user","message":{"content":"[Request interrupted by user]"}}`,
+		`{"type":"user","message":{"content":"[noclip] Not from the user. From helper: done"}}`,
 		`{"type":"user","message":{"content":"<b>bold</b> is wrong in the page"}}`)
 	c := New(home)
 	if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != "<b>bold</b> is wrong in the page" {

@@ -56,7 +56,7 @@ type headEntry struct {
 var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|` +
 	`system-reminder|task-notification|environment_context|user_instructions|permissions instructions|bash-input|bash-stdout|bash-stderr|` +
 	`ide_opened_file|ide_selection|hook_prompt|turn_aborted|subagent_notification|user_shell_command)[ >/]` +
-	`|\[Request interrupted by user|# AGENTS\.md instructions)`)
+	`|\[Request interrupted by user|\[noclip\] Not from the user|# AGENTS\.md instructions)`)
 
 // Sessions is every conversation of the user's own, the latest written first. A
 // subagent's file of Claude Code's lies deeper or has another kind of name, and
