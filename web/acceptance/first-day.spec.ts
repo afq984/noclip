@@ -306,6 +306,8 @@ for (const [what, viewport] of [
     await expect(
       page.getByText("isn't connected, so this can't be opened now."),
     ).toBeVisible();
+    // Nothing stands before the machine in an old conversation's header, so no dot does.
+    await expect(page.locator(".where")).toHaveText(/^\s*Local\s+· History/);
   });
 
 for (const [what, viewport, touch] of [
@@ -445,6 +447,17 @@ for (const [what, viewport] of [
     const box = row.getByRole("checkbox");
     await expect(box).toBeEnabled();
     const was = await box.isChecked();
+    // The name is in the middle between the line above, the last row's, and its own.
+    const middle = await row.evaluate((row) => {
+      const above = row.previousElementSibling!.getBoundingClientRect().bottom;
+      const own = row.getBoundingClientRect().bottom;
+      const name = row.firstElementChild!.getBoundingClientRect();
+      return [
+        name.top + name.height / 2 - above,
+        own - name.top - name.height / 2,
+      ];
+    });
+    expect(Math.abs(middle[0]! - middle[1]!)).toBeLessThanOrEqual(1);
     const track = (await row.locator(".switch").boundingBox())!;
     expect([track.width, track.height]).toEqual([40, 24]);
     expect((await row.boundingBox())!.height).toBeLessThanOrEqual(46);

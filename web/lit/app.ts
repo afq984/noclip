@@ -927,7 +927,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const rest = `· ${a?.kind ?? "History"}${cwd ? ` · ${cwd}` : ""}`;
     if (!box)
       return html`<span class="where"
-        >·
+        >${a ? "·" : ""}
         ${m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine}
         ${rest}</span
       >`;

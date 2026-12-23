@@ -46,7 +46,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
           ["finished", "Finished"],
           ["chat", "Chat messages"],
           ["showText", "Show message text"],
-          ["unreachable", "Machine unreachable"],
+          ["unreachable", "Machine not connected"],
         ] as const
       ).map(
         ([key, label]) =>

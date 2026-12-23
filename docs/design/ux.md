@@ -1097,7 +1097,7 @@ notification.
 | Error | on | still `error` after 20 s |
 | Finished | on | a turn ≥ 1 min settled and no new turn began within 20 s |
 | Reminder | on | still blocked 15 min after the first push; once per episode |
-| Machine unreachable | off | > 5 min |
+| Machine not connected | off | > 5 min |
 
 No push for an agent whose conversation is visible **and in use** (a tap, scroll or keystroke in the
 last 2 min) on some device; clients report this over the socket, so a laptop tab left open on a desk
