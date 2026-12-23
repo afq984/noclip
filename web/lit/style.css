@@ -1920,6 +1920,19 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 /* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
    on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+/* An ended agent's sentence, with Resume beside it. */
+.composer-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.composer-resume p {
+  flex: 1;
+  min-width: 0;
+}
+.composer-resume button {
+  flex: none;
+}
 .composer-hint--danger,
 .composer-hint--whole {
   white-space: normal;

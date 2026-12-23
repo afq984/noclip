@@ -1,0 +1,133 @@
+import { Signal } from "signal-polyfill";
+import type { Agent, HubMessage } from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
+import { shownFolder } from "./agent-start.ts";
+
+/** A Resume with no answer is asked again unasked for this long, as a start is. */
+const persist = 120_000;
+/** How long the list may take to show what an answer meant. */
+const listed = 30_000;
+
+/** A tap on Resume, and what has become of it. Saved, so that it's always asked with one key. */
+export type Resume = {
+  key: string;
+  box: string;
+  agent: string;
+  /** The ended run it goes on from. A new run makes the whole record history. */
+  run: string;
+  pressed: number;
+  accept?: true | undefined;
+  waiting: boolean;
+  trouble?: { code: string; text: string } | undefined;
+};
+
+/** What the user is told of a refusal. `agent_state` alone is no error: the list is behind. */
+function refusal(
+  model: HubStore,
+  box: string,
+  reply: Extract<HubMessage, { t: "err" }>,
+) {
+  const { why, folder } = reply.detail ?? {};
+  if (reply.code === "session_held")
+    return "Can’t resume: another agent is using this session. End that one first.";
+  if (reply.code === "agent_state") {
+    const other = model.agents.find(
+      (a) => a.box?.box === box && a.driver?.reason === "session_moved",
+    );
+    return `Can’t resume: ${other?.label || other?.name || "another agent"} may have moved to another session. Stop it first.`;
+  }
+  if (reply.code === "scan_failed")
+    return "Can’t resume: noclip couldn’t check what else uses this session.";
+  if (reply.code === "scan_incomplete")
+    return "noclip couldn’t check every process for this session.";
+  if (reply.code === "box_unavailable")
+    return "Can’t resume: the box isn’t ready.";
+  if (why && folder) {
+    const at = shownFolder(folder);
+    return {
+      missing: `Can’t resume: the folder ${at} is gone.`,
+      not_folder: `Can’t resume: ${at} is no longer a folder.`,
+      no_access: `Can’t resume: noclip has no access to ${at}.`,
+      box_home: `Can’t resume: ${at} is now in a box’s home.`,
+    }[why];
+  }
+  return "Couldn’t resume. The hub’s log says why.";
+}
+
+/** Resume of a box agent's session (api.md §2.9, agent.resume). It never sends a message. */
+export class BoxResumes {
+  private list = new Signal.State(new Map<string, Resume>());
+
+  /** What has become of Resume for the run the agent has now. */
+  of(a: Agent) {
+    const resume = this.list.get().get(`${a.box?.box}/${a.box?.agent}`);
+    return resume && resume.run === a.driver?.run ? resume : undefined;
+  }
+  restore(model: HubStore, saved: Resume[] | undefined) {
+    this.list.set(new Map(saved?.map((r) => [`${r.box}/${r.agent}`, r])));
+  }
+  reset() {
+    this.list.set(new Map());
+  }
+  private put(model: HubStore, resume: Resume) {
+    this.list.set(
+      new Map(this.list.get()).set(`${resume.box}/${resume.agent}`, resume),
+    );
+    return model.storage.set("agentResume", [...this.list.get().values()]);
+  }
+  async press(model: HubStore, a: Agent) {
+    const last = this.of(a);
+    if (!a.box || !a.driver || last?.waiting) return;
+    const resume: Resume = {
+      // The same key until the run changes: a lost answer can't start a second one.
+      key: last?.key ?? crypto.randomUUID(),
+      box: a.box.box,
+      agent: a.box.agent,
+      run: a.driver.run,
+      pressed: Date.now(),
+      accept:
+        last?.trouble?.code === "scan_incomplete" || last?.accept || undefined,
+      waiting: true,
+    };
+    await this.put(model, resume);
+    await this.send(model, resume);
+  }
+  /** A new connection: what has no answer is asked again. */
+  welcome(model: HubStore) {
+    for (const resume of this.list.get().values())
+      if (resume.waiting) void this.send(model, resume);
+  }
+  private current(resume: Resume) {
+    return this.list.get().get(`${resume.box}/${resume.agent}`) === resume;
+  }
+  private async send(model: HubStore, resume: Resume) {
+    const end = (trouble?: Resume["trouble"]) => {
+      if (this.current(resume))
+        void this.put(model, { ...resume, waiting: false, trouble });
+    };
+    const late = () =>
+      end({ code: "", text: "Resume isn’t confirmed. Try again." });
+    if (Date.now() - resume.pressed > persist) return late();
+    if (!model.online || !this.current(resume)) return;
+    const reply = await model.askRequest({
+      t: "agent.resume",
+      id: model.id(),
+      key: resume.key,
+      box: { box: resume.box, agent: resume.agent },
+      run: resume.run,
+      ...(resume.accept ? { acceptIncompleteScan: true } : {}),
+    });
+    if (!this.current(resume)) return;
+    if (!reply || (reply.t === "err" && reply.code === "outcome_unknown")) {
+      setTimeout(() => void this.send(model, resume), 2000);
+      return;
+    }
+    // Saved, or overtaken by a crash or another tap: the list will show it.
+    if (
+      reply.t !== "err" ||
+      (reply.code === "agent_state" && reply.detail?.reason !== "session_move")
+    )
+      setTimeout(end, listed);
+    else end({ code: reply.code, text: refusal(model, resume.box, reply) });
+  }
+}

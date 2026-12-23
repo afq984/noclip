@@ -22,7 +22,7 @@ import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
-import { newAgent, shownFolder } from "./agent-start.ts";
+import { newAgent, shownFolder, takesAgents } from "./agent-start.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -416,6 +416,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                   : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
+    // An ended agent's way on, in place of the dead end (api.md §2.9, agent.resume).
+    // The hub offers it only of a run that has ended: never while one is stopping.
+    const ended = a.driver?.resume && takesAgents(m, boxOf(m, a));
+    const resume = ended ? m.boxResumes.of(a) : undefined;
     const note = m.sendNote;
     const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
     const disabled = m.chat.route
@@ -568,7 +572,36 @@ export class HubApp extends SignalWatcher(LitElement) {
               }
             }}
           ></textarea>
-          ${note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
+          ${
+            ended && !note
+              ? html`<div
+                  class="composer-hint composer-hint--whole composer-resume"
+                >
+                  <p id="composer-hint" role="status">
+                    ${resume?.trouble?.text ?? hint}
+                  </p>
+                  <button
+                    type="button"
+                    class="btn btn-quiet"
+                    data-testid="resume"
+                    data-once
+                    ?disabled=${!m.online}
+                    aria-disabled=${!!resume?.waiting}
+                    @click=${() => {
+                      // At a desk the cursor goes to what's typed: the button won't be there.
+                      if (matchMedia("(pointer: fine)").matches)
+                        this.querySelector<HTMLElement>(
+                          "[data-testid=composer-input]",
+                        )?.focus();
+                      void m.boxResumes.press(m, a);
+                    }}
+                  >
+                    ${resume?.waiting ? "Resuming…" : resume?.trouble?.code === "scan_incomplete" || resume?.accept ? "Resume anyway" : "Resume"}
+                  </button>
+                </div>`
+              : nothing
+          }
+          ${ended && !note ? nothing : note ? html`<p class="composer-hint composer-hint--danger" id="composer-hint" role="alert">${note}</p>` : chat ? html`<p class=${`composer-hint ${chat.attention ? "composer-hint--attention" : ""}`} id="composer-hint"><b>${chat.word}</b> · ${chat.text}</p>` : hint ? html`<p class=${`composer-hint ${held ? "composer-hint--whole" : ""}`} id="composer-hint">${hint}</p>` : nothing}
           <button
             type="submit"
             class="btn btn-primary send"

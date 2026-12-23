@@ -73,6 +73,9 @@ export const boxScenarios = {
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },
+  "agent-ended": { box: running, agent: driver("stopped", { resume: true }) },
+  "agent-ended-stopped-box": { box: { phase: "stopped" }, agent: driver("stopped", { resume: true }) },
+  "agent-ended-for-good": { box: running, agent: driver("stopped") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
   "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
   "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
@@ -517,6 +520,9 @@ export class MockBoxes {
     // A driver that may be on another session blocks every Resume in its box.
     if (this.host.agents().some((other) => other.box?.box === id && other.driver?.state !== "stopped"
       && (this.moved.has(other.term) || other.driver?.reason === "session_moved"))) return fail("agent_state", { reason: "session_move" });
+    // The folder is checked again, and then the session (api.md §2.9).
+    const folder = this.refusedFolder(a.cwd);
+    if (folder) return folder;
     const failure = this.take("session_held", "scan_failed")
       ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
     if (failure) return fail(failure);
@@ -526,6 +532,8 @@ export class MockBoxes {
     a.driver = { state: "starting", run };
     this.launch(a);
     if (a.driver.state === "live") this.host.resumed(a);
+    // Saved, and the hub can't say so: the same key gets the run.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ run });
   }
 }
