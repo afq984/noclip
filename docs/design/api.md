@@ -1230,9 +1230,8 @@ first state on. The app hides its own copy once the conversation shows an event 
   and it hasn't read yet, reads that first if a turn ended in it, and then checks in the transaction that saves the write
   that the named turn is open. Output that never pauses holds an Interrupt up for 0.3 seconds at most. For 10 seconds
   after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
-  only end the next. If a plan waits for approval, the agent also leaves plan mode, for the mode it began in
-  ([adapter](adapter-claude.md), "Interrupt, Drain and Stop now"): else "go ahead" would only bring the next plan. If the
-  harness refuses that, the agent's `mode` stays.
+  only end the next. An agent in plan mode stays in it, and "go ahead" brings its next plan: only an approval, below, ends
+  plan mode.
 - **An answer:** `kind: "ask"`, with a question's `id` as `aim.question`. `payload` is `{answers}`, one `{q, picks, text?}`
   for each part of the question, as for a terminal's: `q` is the part's place, `picks` are the options' places, more than
   one only where `multiple` says so, and `text` is the user's own words. Or it is `{text}`, one reply to the whole

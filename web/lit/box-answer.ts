@@ -11,7 +11,11 @@ import type {
 } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
-export type AnswerPayload = { answers: AskAnswer[] } | { text: string };
+export type AnswerPayload =
+  | { answers: AskAnswer[] }
+  | { text: string }
+  /** A plan's approval. A text for a plan says what to change, and never approves it. */
+  | { approve: true };
 
 /** An answer to a box agent's question, kept from the tap until the hub says what became of it
  * (api.md §2.9). The hub takes one answer to a question, the first it saved. */
@@ -105,10 +109,13 @@ export function outcomeWords(
   const s = a.outcome;
   if (!s || (s.state !== "done" && s.state !== "none")) return;
   if (s.state === "none") return { lead: unsent };
-  if (s.outcome === "delivered")
+  if (s.outcome === "delivered") {
+    if ("approve" in a.payload) return { lead: "You approved the plan" };
+    if (a.question.kind === "plan") return { lead: "You asked for changes" };
     return "text" in a.payload || a.payload.answers.some((x) => x.text)
       ? { lead: "You typed an answer" }
       : { lead: "You chose ", label: a.chose.join(", ") };
+  }
   if (s.outcome === "unconfirmed" || s.outcome === "unknown")
     return { lead: "Can’t tell if your answer counted." };
   if (s.reason === "question_gone")
@@ -172,15 +179,15 @@ export class BoxAnswers {
   }
 
   /**
-   * What Send does while this agent waits: `answer` replies to the whole card, `message` sends a
-   * message, which waits behind the question, and `wait` the same for what can't be answered
-   * here. Undefined with no question open. Asked at every draw, so that a question is seen with
+   * What Send does while this agent waits: `answer` replies to the whole card (to a plan: says
+   * what to change), `message` sends a message, which waits behind the question, and `wait` the
+   * same for what can't be answered here. Undefined with no question open. Asked at every draw, so that a question is seen with
    * the field as it was when it came.
    */
   mode(a: Agent, draft: string): "answer" | "message" | "wait" | undefined {
     const q = this.current(a);
     if (!q) return;
-    if (q.kind !== "ask") return "wait";
+    if (!q.kind) return "wait";
     if (!draft) this.before.set(q.id, false);
     else if (!this.before.has(q.id)) this.before.set(q.id, true);
     const pending = this.pending(a);

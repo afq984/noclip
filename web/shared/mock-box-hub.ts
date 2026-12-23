@@ -332,8 +332,7 @@ export class MockBoxes {
     if (failure)
       return failure === "answered_elsewhere" ? { reason: "question_answered", by: "Work laptop" } : { reason: failure };
     if (!asked) return { reason: "question_gone" };
-    // A plan's approval is another step, and nothing else can be answered.
-    if (asked.kind !== "ask") return { reason: "not_supported" };
+    if (!asked.kind) return { reason: "not_supported" };
     return;
   }
   /** The question has had its answer. */

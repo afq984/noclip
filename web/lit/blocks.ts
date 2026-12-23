@@ -122,6 +122,8 @@ export function blocks(
         parts.push(`${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}`);
       const steps =
         calls.length + chunk.filter((e) => e.kind === "thinking").length;
+      // A plan's row stands by itself, and takes no room while the card has the plan.
+      if (first.kind === "call" && first.tool === "proposal") return render();
       return steps >= 3
         ? html`<details
             class="steps folded-steps"

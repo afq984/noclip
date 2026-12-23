@@ -490,6 +490,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       : boxHold(m, a);
     // What Send does while a box agent's question is open.
     const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
+    const planOpen = m.boxAnswers.current(a)?.kind === "plan";
     const hint = held
       ? held
       : !m.key
@@ -500,7 +501,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? !m.draft
             ? ""
             : m.online
-              ? "Answers the question, instead of the options"
+              ? planOpen
+                ? "Asks for changes to the plan"
+                : "Answers the question, instead of the options"
               : "Offline. You can send this when you reconnect."
           : m.sendLabel === "Hold"
             ? "offline; sends when you reconnect"
@@ -509,7 +512,9 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ? ""
                 : mode === "wait"
                   ? "Waits until you press Stop"
-                  : "Goes in once the question is answered"
+                  : planOpen
+                    ? "Goes in once the plan is answered"
+                    : "Goes in once the question is answered"
               : m.sendLabel === "Type"
                 ? "types straight into the terminal"
                 : m.sendLabel === "Queue"

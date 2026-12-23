@@ -12,8 +12,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
@@ -203,22 +201,6 @@ func tellAll(ctx context.Context, c *sql.Conn, k child, turn, which string) erro
 	return nil
 }
 
-// leavePlan adds to an Interrupt of an agent whose plan waits for approval that
-// the mode goes back to the one the run was started in. Else the agent would stay
-// in plan mode, where it can only plan again, as noclip can't approve a plan yet.
-// noclip starts agents in the mode that asks least, so none is wider. In one write
-// with the Interrupt no message comes between, and the plan is turned down by then:
-// the mode alone would leave it waiting. Whether the harness took it shows in the
-// agent's mode. The records keep the answer, which matches no request.
-func (w *input) leavePlan(mode string) error {
-	if mode == "" {
-		return nil
-	}
-	line, err := claude.ModeLine(claude.LineID(w.Box, w.Source, w.Key+"/mode"), mode)
-	w.Body = append(w.Body, line.Bytes...)
-	return err
-}
-
 // turnEnd is in each frame that ends a turn. Text within a frame has its quotes
 // escaped, so it's never taken for this.
 var turnEnd = []byte(`"type":"result"`)
@@ -262,15 +244,14 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 		} else if reason == "" {
 			var ready, ending bool
 			var opened int64
-			var saved []byte
 			now := time.Now() // what was saved later is from before the clock was set back
 			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
-					AND m.at BETWEEN ?3 AND ?5 AND NOT `+sentReceipts+`&?4),p.adapter_state
+					AND m.at BETWEEN ?3 AND ?5 AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
-				Scan(&w.Turn, &ready, &opened, &ending, &saved); err != nil {
+				Scan(&w.Turn, &ready, &opened, &ending); err != nil {
 				return err
 			}
 			switch {
@@ -280,9 +261,6 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 				return nil
 			default:
 				if w.inputLine, err = interruptLine(k, w.request, false); err != nil {
-					return err
-				}
-				if err := w.leavePlan(claude.LeftForPlan(saved)); err != nil {
 					return err
 				}
 				w.LineBytes = len(w.Body)

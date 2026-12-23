@@ -866,6 +866,10 @@ export class MockHub {
     const off = Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
     this.pushEvents(m, key, messages.map((x, i) => ({ id: `${off}:${i}`, kind: "user", source: "prompt", ...x })));
   }
+  /** Appends events to a conversation, as the hub reads them from its file. */
+  appendEvents(m: string, key: string, events: TranscriptEvent[]) {
+    this.pushEvents(m, key, events);
+  }
   /** Appends the agent's own reply text to a conversation. */
   say(m: string, key: string, text: string) {
     const p = this.pages.get(`${m}/${key}`)!;
@@ -1807,6 +1811,9 @@ export class MockHub {
     } else {
       this.finish(r, "delivered");
       delete a.turn;
+      // The turn's end takes its open questions with it.
+      delete a.questions;
+      delete a.moreQuestions;
       this.setStatus(q.m, q.term, "idle");
     }
     this.afterDelivery?.(a, q);
@@ -1829,6 +1836,9 @@ export class MockHub {
     }
     if (!fate || fate === "waiting") r.receipt = ["acknowledged", "started"];
     this.finish(r, fate === "write_unknown" ? "unknown" : fate && fate !== "waiting" ? "failed" : "delivered");
+    // Only an approval ends plan mode.
+    if ((!fate || fate === "waiting") && "approve" in (r.request.payload as object))
+      delete a.mode;
     this.boxes.answered(a, question);
   }
   private decide(r: RecordSend, releasing = false) {
@@ -2235,6 +2245,7 @@ export interface MockControl {
   appendChatEvents(events: TranscriptEvent[]): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
+  appendEvents(m: string, key: string, events: TranscriptEvent[]): void;
   appendJoined(m: string, key: string, messages: JoinedMessage[]): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
@@ -2407,6 +2418,7 @@ export async function createMockTransport(): Promise<Transport> {
       hub.append(m, key, text, undefined, undefined, undefined, from);
     },
     appendJoined: (m, key, messages) => hub.appendJoined(m, key, messages),
+    appendEvents: (m, key, events) => hub.appendEvents(m, key, events),
     resetPage: (m, key) => hub.resetPage(m, key),
     inputFailure: reason => hub.inputFailure(reason),
     failNextManage: code => hub.failNextManage(code),

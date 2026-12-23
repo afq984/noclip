@@ -12,6 +12,7 @@ import { markdown } from "./markdown-view.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount } from "./presentation.ts";
+import { isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -101,6 +102,92 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   private fullDiff(diff: Diff | undefined) {
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
+  }
+  /** A plan's text, formatted as an agent's is. */
+  private planText(clip: Clip) {
+    const more = clip.more,
+      full = more && this.model.fetched.get(more.h);
+    const text =
+      full?.text ??
+      `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
+    return html`<div class="prose">${markdown(text)}</div>
+      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+  }
+  /** Whether the card has this plan now, so that it isn't there twice. */
+  private onCard(callId: string) {
+    const a = this.model.agent;
+    if (!a) return false;
+    // A box's card doesn't say which call asked: the turn that has no result yet is that one.
+    return a.box
+      ? a.status === "working" || a.status === "blocked"
+      : a.ask?.callId === callId;
+  }
+  /** A plan is something to read, not a tool's output: no tool name, and never red. */
+  private plan(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const r = this.result;
+    if (!r && this.onCard(e.callId)) return nothing;
+    const approved = r?.status === "ok" ? r.approved : undefined;
+    // The user approved something they hadn't read.
+    const changed =
+      !!approved && !!e.proposal && approved.sum !== e.proposal.sum;
+    const text = changed ? approved : (e.proposal ?? approved);
+    const said = r?.status === "denied" ? r.said : undefined;
+    const ending =
+      !r || r.status === "running"
+        ? ""
+        : r.status === "ok"
+          ? "approved"
+          : said
+            ? "changes asked"
+            : "not approved";
+    // What a terminal's user wrote isn't apart from the tool's own text.
+    const terminal = !isBoxTarget(this.model.machine ?? "");
+    const rest =
+      terminal && r && r.status !== "ok" && !said && (r.text || r.more)
+        ? r
+        : undefined;
+    const open = this.expanded;
+    return html`<div class="plan-row" data-testid="plan-row">
+      <button
+        class="step tool-toggle"
+        data-testid="tool-toggle"
+        aria-expanded=${open ? "true" : "false"}
+        ?disabled=${!text && !rest}
+        @click=${() => {
+          this.expanded = !this.expanded;
+          this.model.unfold("tool", e.uid, this.expanded);
+        }}
+      >
+        <span class="chev" aria-hidden="true">›</span
+        ><span class="tool">Plan</span
+        ><span class="target"><bdi>${e.proposal ? e.title : ""}</bdi></span>
+        ${ending ? html`<span class="chip">${ending}</span>` : nothing}
+      </button>
+      ${
+        changed
+          ? html`<p class="plan-changed">
+              The plan changed after you saw it. This is the version the agent
+              got.
+            </p>`
+          : nothing
+      }
+      ${
+        open && (text || rest)
+          ? html`<div class="step-body tool-body" data-testid="tool-body">
+              ${text ? this.planText(text) : nothing}
+              ${rest ? html`<div class="muted">${this.clip(rest)}</div>` : nothing}
+            </div>`
+          : nothing
+      }
+      ${
+        said
+          ? html`<div class="msg-user">
+                <span class="message-text">${said.text}</span>
+              </div>
+              ${said.more ? this.clip(said) : nothing}`
+          : nothing
+      }
+    </div>`;
   }
   /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
    * Some of a mixed one may be the user's, so that is open from the start. */
@@ -225,6 +312,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             </details>`;
         break;
       case "call":
+        if (e.tool === "proposal") {
+          body = this.plan(e);
+          break;
+        }
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
