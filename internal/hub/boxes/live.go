@@ -92,6 +92,7 @@ type liveLoop struct {
 	news   chan error        // nil unless a wait is under way
 	owed   map[string]bool   // runs that may still be owed a refusal
 	stops  map[string]*stopping
+	left   map[string]leftOpen // runs whose process is gone and output isn't
 	beside sync.WaitGroup
 }
 
@@ -100,7 +101,7 @@ type liveLoop struct {
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
-		owed: make(map[string]bool), stops: make(map[string]*stopping)}
+		owed: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
 	defer x.beside.Wait()
 	defer x.own.Close()
 	defer cancel()
@@ -209,10 +210,11 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 				x.m.Wake(x.local.id)
 			}
 		})
-	case exited && got.Stdout.EOF && got.Stderr.EOF:
+	case exited && (got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
 		call, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		err := x.release(call, a.child, pass, false)
+		// Output still open is someone else's by now: the loss is recorded.
+		err := x.release(call, a.child, pass, !got.Stdout.EOF || !got.Stderr.EOF)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
@@ -284,4 +286,45 @@ func (x *liveLoop) rest(ctx context.Context, pass outputPass, busy int32, wake <
 	case <-ctx.Done():
 	}
 	return ctx.Err()
+}
+
+// leftOpen is how far an ended process's output is read before it is waited for
+// no longer.
+type leftOpen struct {
+	since    time.Time // the process was found gone
+	out, err int64     // where its output had come then, and once marked, how far to read
+	marked   bool
+}
+
+// mostPiped is the most a pipe holds, unless root has raised the limit.
+const mostPiped = 1 << 20
+
+// readToItsEnd is whether all an ended process wrote is read, though its output
+// is still open. Only something it left behind holds that, such as a command in
+// a group of its own, which may stay for ever. It has stopGrace to close it.
+// Then what has come is read, and what comes later isn't the agent's.
+func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) bool {
+	was, ok := x.left[a.Run]
+	if !ok {
+		x.left[a.Run] = leftOpen{since: time.Now(), out: p.Stdout.End, err: p.Stderr.End}
+		return false
+	}
+	if !was.marked {
+		// What the process wrote last is in the box by now, unless the box stopped
+		// reading, and then no more than a pipe's worth was still to come.
+		upTo := func(then int64, now wire.Stream) (int64, bool) {
+			if now.End-then >= mostPiped {
+				return then + mostPiped, true
+			}
+			return now.End, !now.Full
+		}
+		out, readOut := upTo(was.out, p.Stdout)
+		diag, readDiag := upTo(was.err, p.Stderr)
+		if time.Since(was.since) < stopGrace || !readOut || !readDiag {
+			return false
+		}
+		was = leftOpen{was.since, out, diag, true}
+		x.left[a.Run] = was
+	}
+	return got.Stdout.End >= was.out && got.Stderr.End >= was.err && !p.Stdout.Gap && !p.Stderr.Gap
 }

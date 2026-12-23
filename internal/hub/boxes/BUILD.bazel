@@ -75,6 +75,7 @@ go_test(
         "initialize_cut_test.go",
         "inputs_test.go",
         "issuer_test.go",
+        "leftover_test.go",
         "lifecycle_test.go",
         "list_test.go",
         "live_kill_test.go",
