@@ -1667,6 +1667,58 @@ test("text that arrives for an earlier entry still lands in its place", (t) => {
   );
 });
 
+test("the host has a button only where starting itself doesn't mend it", () => {
+  const host = (more: object) =>
+    ({
+      box: "host",
+      label: "Host",
+      kind: "host",
+      harnesses: [],
+      phase: "running",
+      ...more,
+    }) as Box;
+  const offer = (more: object) => boxOffer(host(more))?.button ?? "";
+  for (const more of [
+    {},
+    { phase: "starting" },
+    { phase: "stopped" },
+    { phase: "stopped", reason: "start_failed" },
+    { phase: "stopped", reason: "check_failed" },
+    { router: "recovering" },
+  ])
+    assert.equal(offer(more), "", JSON.stringify(more));
+  for (const more of [
+    { router: "restart" },
+    { router: "recovering", reason: "stalled" },
+    { router: "recovering", reason: "recovery_failed" },
+    { phase: "stopped", reason: "unit_active" },
+    { reason: "closed" },
+    { phase: "stopping", reason: "stop_unconfirmed" },
+  ])
+    assert.equal(offer(more), "Stop…", JSON.stringify(more));
+  for (const more of [
+    { phase: "starting", reason: "start_unconfirmed" },
+    { reason: "check_failed" },
+  ])
+    assert.equal(offer(more), "Check again", JSON.stringify(more));
+
+  const agents = (["working", "idle"] as const).map(
+    (status) => ({ ...fixtures.agents.agents[0]!, status }) as Agent,
+  );
+  assert.equal(
+    stopWarning(host({}), agents),
+    "Ends 2 agents, 1 in the middle of work. Files stay.",
+  );
+  assert.equal(
+    stopWarning(host({}), agents.slice(1)),
+    "Ends 1 agent. Files stay.",
+  );
+  assert.equal(
+    stopWarning(host({ router: "restart" }), agents),
+    "Ends every host agent. Unfinished work may be lost; files stay.",
+  );
+});
+
 test("a box offers what its state allows, and nothing while boxes are off", () => {
   const offer = (more: object, off = false) => {
     const found = boxOffer(

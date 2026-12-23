@@ -298,9 +298,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const stopping = pending === "stop";
             const note = stopping ? "Stopping…" : boxNote(box, off);
             const host = box.kind === "host";
-            // The app has no Stop for the host.
-            const offer =
-              host || halted || stopping ? undefined : boxOffer(box, off);
+            const offer = halted || stopping ? undefined : boxOffer(box, off);
             const why = halted
               ? "Its processes have stopped."
               : stopping
@@ -337,7 +335,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </h2>
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
-                  offer
+                  offer && !host
                     ? html`<button
                         class="icon-btn box-more"
                         aria-label=${`Box ${box.label} actions`}
@@ -367,7 +365,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                           ?disabled=${!m.online}
                           @click=${() => (offer.button === "Stop…" ? openSheet() : void m.boxAsks.send(m, box, "start"))}
                         >
-                          ${offer.button}
+                          ${host && offer.button === "Stop…" ? "Stop host…" : offer.button}
                         </button>`
                       : nothing
                 }

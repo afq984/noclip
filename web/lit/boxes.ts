@@ -140,14 +140,17 @@ export function boxNote(box: Box, off = false) {
 /** The sentence under a box's heading: only what its word and button don't say. */
 export function boxWhy(box: Box, off = false) {
   if (unchecked(box, off)) return "";
+  const host = box.kind === "host";
   switch (boxReason(box)) {
     case "check_failed":
-      return "Couldn't check this box.";
+      return `Couldn't check ${host ? "the host" : "this box"}.`;
     case "incomplete":
       return "It can't start. Create a new box.";
     case "start_unconfirmed":
     case "stop_unconfirmed":
-      return boxStatus(box).why;
+      return host
+        ? boxStatus(box).why.replace("the box", "the host")
+        : boxStatus(box).why;
   }
   return "";
 }
@@ -158,6 +161,13 @@ export type BoxOffer = {
   button: "" | "Start" | "Stop…" | "Check again";
 };
 export function boxOffer(box: Box, off = false): BoxOffer | undefined {
+  const offer = offered(box, off);
+  if (box.kind !== "host") return offer;
+  // The host starts itself, and a Stop of it ends every agent on it: it has a button only
+  // where that doesn't mend it, and no ⋯.
+  if (!startsItself(box) && offer?.button) return offer;
+}
+function offered(box: Box, off: boolean): BoxOffer | undefined {
   if (
     off ||
     !["creating", "stopped", "starting", "running", "stopping"].includes(
@@ -199,6 +209,11 @@ const sheetWhys: Partial<Record<BoxReason, string>> = {
 /** The sheet's sentence on why the box waits. */
 export function boxSheetWhy(box: Box) {
   const reason = boxReason(box);
+  // Of the host it says what follows the Stop: its title has the state.
+  if (box.kind === "host")
+    return reason === "closed"
+      ? "It stays closed; the hub's log says why."
+      : "The host starts again with the next agent or Resume.";
   if (box.router === "restart") return boxStatus(box).why;
   if (!reason || reason === "incomplete" || reason === "pending_install")
     return "";
@@ -209,6 +224,7 @@ export function stopWarning(box: Box, agents: Agent[]) {
   // Nothing can be running in a box that's just starting.
   if (box.phase === "starting" && !box.reason && !box.router)
     return "Files stay.";
+  const host = box.kind === "host";
   // Out of touch, the list shows what was last seen, not what runs.
   const reason = boxReason(box);
   const known =
@@ -224,9 +240,12 @@ export function stopWarning(box: Box, agents: Agent[]) {
   const unfinished = runs.filter((a) =>
     ["working", "blocked", "unknown"].includes(a.status),
   ).length;
-  if (!known) return `Can't tell what's running. ${boxWarnings.stop}`;
+  if (!known)
+    return `${host ? "Ends every host agent." : "Can't tell what's running."} ${boxWarnings.stop}`;
   if (!count) return "No agents running. Files stay.";
   const what = `${count} agent${count > 1 ? "s" : ""}`;
+  if (host)
+    return `Ends ${what}${unfinished ? `, ${unfinished} in the middle of work` : ""}. Files stay.`;
   if (!unfinished) return `${what} running. Files stay.`;
   const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
   return `${whose} with unfinished work. It may be lost; files stay.`;

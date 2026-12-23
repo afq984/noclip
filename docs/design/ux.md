@@ -458,6 +458,14 @@ or sent again. A closed box that was stopped reads "Its processes have stopped."
 until the app is opened again. The sheet takes no press for its first 600 ms (a press in those first 600 ms starts the wait again), closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
 
+**The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it
+has a button under its heading: **Stop host…** (needs a restart, still running, closed, an
+unconfirmed Stop), or **Check again** (an unconfirmed Start, a failed check while it's up). The
+sheet reads "Host · ‹its state›", then "Ends 2 agents, 1 in the middle of work. Files stay.", or,
+out of touch, "Ends every host agent. Unfinished work may be lost; files stay.", then "The host
+starts again with the next agent or Resume." (closed: "It stays closed; the hub's log says why."),
+and **Stop host**.
+
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
 can start ticked (a tick copies that login into the box); with only one, it just names it. Above
