@@ -251,4 +251,13 @@ test("a button over the text stays solid under the pointer", async ({
   expect(
     await latest.evaluate((el) => getComputedStyle(el).backgroundColor),
   ).not.toMatch(/rgba|\//);
+  // It's in the middle, clear of what a row has at its end, also on a phone.
+  for (const width of [1106, 390]) {
+    await page.setViewportSize({ width, height: 723 });
+    const pill = (await latest.boundingBox())!;
+    const field = (await page.locator(".composer").boundingBox())!;
+    expect(
+      Math.abs(pill.x + pill.width / 2 - field.x - field.width / 2),
+    ).toBeLessThanOrEqual(1);
+  }
 });

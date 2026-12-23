@@ -3307,9 +3307,12 @@ hub-event:has([data-kind="agent-notice"])
   color: var(--text-muted);
   opacity: 0.6;
 }
+/* In the middle of the column: a row's result and arrow stand at its end. */
 .jump-latest {
   position: absolute;
-  right: var(--space-4);
+  inset-inline: 0;
+  width: fit-content;
+  margin-inline: auto;
   bottom: var(--space-3);
   z-index: 2;
   border-radius: var(--radius-full);
