@@ -1,5 +1,10 @@
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
+/** What stands for an event on the screen: its row, the block and group it's in, and what was
+ * opened there. A box numbers its IDs anew at times, and `uid` stays (api.md §2.9). Never for
+ * merging or sorting. */
+export const placeKey = (event: TranscriptEvent) => event.uid ?? event.id;
+
 const isStep = (event: TranscriptEvent) =>
   event.kind === "call" || event.kind === "result" || event.kind === "thinking";
 
