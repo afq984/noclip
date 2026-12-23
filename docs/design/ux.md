@@ -649,7 +649,8 @@ bubble and no box: "helper finished", "helper was interrupted", "helper hit an e
 "helper stopped", "helper stopped in the middle of its work", "helper didn't start", "Can't tell
 whether helper started".
 What that agent said folds under the row, closed at first. Its name opens it, while it's in the
-list. Rows that follow each other stand together.
+list. Words that don't fit beside the name go under it, so that the name is cut only when it's
+longer than a line. Rows that follow each other stand together.
 
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB

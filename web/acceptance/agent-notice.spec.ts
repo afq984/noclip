@@ -96,19 +96,80 @@ test.describe("on a phone", () => {
       { event: "stopped", agent: "a-gone", name: "gone" },
       { event: "ended", text: "Ready.", name: "\u5be9".repeat(32) },
       { event: "cut_off", name: "\u5be9".repeat(32) },
+      { event: "stopped", name: "a" },
+      // Words a newer hub may use, which are also names of every object's own workings.
+      { event: "toString" },
+      { event: "__proto__" },
     ]);
-    const [gone, long, longest] = await rows(page).all();
+    const [gone, long, longest, short, odd, odder] = await rows(page).all();
+    for (const unknown of [odd!, odder!])
+      await expect(unknown).toHaveText(/^\s*Notice about\s+helper\s*$/);
+    const target = await short!.getByRole("button").boundingBox();
+    expect(target!.width).toBeGreaterThanOrEqual(44);
+    expect(target!.height).toBeGreaterThanOrEqual(44);
     await expect(gone!).toHaveText(/gone\s*stopped/);
     await expect(gone!.getByRole("button")).toHaveCount(0);
-    // A long name gives way to what happened.
+    // A name longer than the line is cut; what happened goes under it.
     const words = long!.locator("[aria-expanded] > span").first();
     await expect(words).toBeInViewport({ ratio: 1 });
     await expect(
       longest!.getByText("stopped in the middle of its work"),
     ).toBeInViewport({ ratio: 1 });
-    await long!.getByTestId("notice-agent").click();
+    await long!.getByRole("button", { name: /^Open \u5be9+$/ }).click();
     await expect(page).toHaveURL(/\/a\/box:host\/a-2-idle/);
   });
+});
+
+test("in a narrow window with large text the words wrap and the name stays whole", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page);
+  await page.evaluate(() => (document.documentElement.style.fontSize = "24px"));
+  await tell(
+    page,
+    each.map(([notice]) => notice),
+  );
+  await expect(rows(page)).toHaveCount(each.length);
+  for (const row of await rows(page).all()) {
+    const name = row.locator(".agent-notice-name");
+    await name.scrollIntoViewIfNeeded();
+    await expect(name).toBeInViewport({ ratio: 1 });
+    expect(
+      await name.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    expect(
+      await row.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(0);
+  }
+});
+
+test("Jump to prompt lists no notice", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.append("box:host", "claude/a-6-working", "My own words"),
+  );
+  await tell(page, [{ event: "ended", text: "Section 1 is built." }]);
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "More" }).click();
+  const prompts = page.locator(".prompt-row");
+  await expect(prompts.filter({ hasText: "My own words" })).toHaveCount(1);
+  await expect(prompts.filter({ hasText: "Section 1" })).toHaveCount(0);
+});
+
+test("notices stand together in a long conversation too", async ({ page }) => {
+  await open(page);
+  // Enough for the transcript to draw it by prompt turns.
+  await page.evaluate(() => {
+    for (let i = 0; i < 170; i++)
+      window.__mockHub!.append("box:host", "claude/a-6-working", `Prompt ${i}`);
+  });
+  await tell(page, [{ event: "stopped" }, { event: "interrupted" }]);
+  await expect(rows(page)).toHaveCount(2);
+  const [first, second] = await Promise.all(
+    (await rows(page).all()).map((row) => row.boundingBox()),
+  );
+  expect(second!.y - first!.y).toBeLessThanOrEqual(45);
 });
 
 test("at a desk the name leaves the cursor in that agent's field", async ({
