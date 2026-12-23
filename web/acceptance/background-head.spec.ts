@@ -1,0 +1,65 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// What runs in the background, in the conversation's header (tasks/first-day-ux-2.md, choice 3).
+
+const head = (page: Page) =>
+  page.getByTestId("conversation").locator("header .meta");
+const scene = (page: Page, change: object) =>
+  page.evaluate((c) => window.__mockHub!.boxScene("a-scenario", c), change);
+const open = async (page: Page) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-background",
+  );
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+};
+
+test.use({
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+});
+
+test("subagents keep it working, with Send; a command doesn't", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(head(page)).toContainText("Working· 1 subagent· 1 command");
+  await expect(head(page)).not.toContainText("running");
+  await expect(page.getByTestId("composer-send")).toBeVisible();
+  await expect(page.getByTestId("composer-stop")).toHaveCount(0);
+  await scene(page, { background: { commands: 2 } });
+  await expect(head(page)).toContainText("Idle· 2 commands running");
+  // With a turn open, the subagents stand after its state.
+  await scene(page, {
+    status: "working",
+    turn: "t-2",
+    background: { agents: 2 },
+  });
+  await expect(head(page)).toContainText(/Working[^]*· 2 subagents/);
+});
+
+test("the instant with nothing before the next turn shows nothing", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  await scene(page, { background: { agents: 2 } });
+  await expect(head(page)).toContainText("Working· 2 subagents");
+  await scene(page, { background: undefined });
+  await page.clock.runFor(500);
+  await expect(head(page)).toContainText("Working· 2 subagents");
+  await scene(page, { status: "working", turn: "t-2" });
+  await page.clock.runFor(2000);
+  await expect(head(page)).toContainText("Working");
+  await expect(head(page)).not.toContainText("subagent");
+});
+
+test("and where no turn follows, it goes", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await scene(page, { background: undefined });
+  await page.clock.runFor(1100);
+  await expect(head(page)).toContainText("Idle");
+  await expect(head(page)).not.toContainText("subagent");
+});

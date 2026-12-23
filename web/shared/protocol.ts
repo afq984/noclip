@@ -633,6 +633,8 @@ export type BoxSendState = {
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
+  /** The `promptUid`s of the messages whose turn an Interrupt ended in place of the one it names, the last 4. */
+  hit?: string[];
 } & (
   | { state: "queued" | "sending"; queuePos?: number }
   | { state: "done"; outcome: Outcome; reason?: Reason }
@@ -966,6 +968,8 @@ export type HubMessage =
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
       approvalDefaults?: ApprovalDefault[];
+      /** New lines of box agents that didn't otherwise change. */
+      lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];
     }
   | { t: "sends.more"; since: number }
   | SendState

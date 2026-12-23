@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "approvals.go",
         "exact.go",
+        "lines.go",
         "state.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/state",
@@ -14,6 +15,7 @@ go_library(
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/store",
+        "//internal/transcript",
     ],
 )
 
@@ -22,6 +24,7 @@ go_test(
     srcs = [
         "catchup_test.go",
         "exact_test.go",
+        "lines_test.go",
         "state_test.go",
     ],
     deps = [

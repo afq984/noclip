@@ -23,7 +23,8 @@ import "./box-sheet.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
-import { composerLine, turnToStop } from "./composer-line.ts";
+import { composerLine, takesStop, turnToStop } from "./composer-line.ts";
+import { boxQuestions } from "./box-question.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -48,6 +49,7 @@ import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
+  backgroundCounts,
   boxHold,
   boxName,
   boxNote,
@@ -55,13 +57,14 @@ import {
   inStoppedFold,
   listOrder,
   showsStopped,
+  shownStatus,
 } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
-import { atDesk, enterToSend } from "./enter.ts";
+import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
@@ -117,6 +120,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
     this.addEventListener("box-new", this.openNewBox);
+    this.addEventListener("click", this.rowClicked);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -132,6 +136,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
     this.removeEventListener("box-new", this.openNewBox);
+    this.removeEventListener("click", this.rowClicked);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (
@@ -231,8 +236,48 @@ export class HubApp extends SignalWatcher(LitElement) {
       // Alt+N opens from Needs you; Alt+↑/↓ walk the groups.
       this.hub.nextOrigin = { id: `${a.m}/${a.term}`, needs: e.key === "n" };
       this.navigate(`/a/${a.m}/${a.term}`);
+      this.cursorTo(`${a.m}/${a.term}`);
     }
   };
+  /** The agent whose field the cursor is to go to once the field is there, or "". */
+  private cursorFor = "";
+  /** What had the focus when that was asked. */
+  private cursorFrom: Element | null = null;
+  /** At a desk, what's typed after opening an agent goes to it (ux.md §10). A phone's keyboard
+   * would come up over the conversation, so there nothing moves. */
+  private cursorTo(agent: string) {
+    if (!matchMedia("(pointer: fine)").matches) return;
+    this.cursorFor = agent;
+    this.cursorFrom = document.activeElement;
+    this.requestUpdate();
+  }
+  private rowClicked = (event: Event) => {
+    const row = (event.target as Element).closest<HTMLElement>(
+      "[data-testid=agent-row]",
+    );
+    if (row) this.cursorTo(row.dataset.agent!);
+  };
+  private placeCursor() {
+    const a = this.hub.agent,
+      field = this.querySelector<HTMLTextAreaElement>(
+        "[data-testid=composer-input]",
+      );
+    if (a && `${a.m}/${a.term}` === this.cursorFor) {
+      // A card's options are picked by their keys, and at a terminal agent of unknown status
+      // the field opens Screen: neither is for the cursor to decide.
+      if (!a.ask && (a.box || a.status !== "unknown")) {
+        if (!field) return;
+        // Not from where the reader has gone meanwhile.
+        const at = document.activeElement;
+        if (at === document.body || at === this.cursorFrom) {
+          field.focus();
+          field.setSelectionRange(field.value.length, field.value.length);
+          cameByItself(field);
+        }
+      }
+    }
+    this.cursorFor = "";
+  }
   private composerControl(target: EventTarget | null) {
     return (
       target instanceof Element &&
@@ -451,6 +496,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const line = composerLine(m, a, {
       hint,
       held,
+      turn,
       stop: stopNote,
       ...(chat && { chat }),
     });
@@ -461,6 +507,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       : !!held || !m.key || !m.draft.trim();
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
+        ${boxQuestions(a, takesStop(a, held))}
         <hub-ask
           ?hidden=${this.dock === "keys"}
           @open-keys=${() => {
@@ -608,7 +655,9 @@ export class HubApp extends SignalWatcher(LitElement) {
               })}
           ></textarea>
           ${
-            line?.show === "resume" || line?.show === "start-box"
+            line?.show === "resume" ||
+            line?.show === "start-box" ||
+            line?.show === "stop-box"
               ? html`<div
                   class="composer-hint composer-hint--whole composer-resume"
                 >
@@ -633,13 +682,16 @@ export class HubApp extends SignalWatcher(LitElement) {
                         >
                           ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
                         </button>`
-                      : html`<button
-                          type="button"
-                          class="btn btn-quiet"
-                          @click=${() => (this.boxSheet = line.box)}
-                        >
-                          Start box…
-                        </button>`
+                      : line.show === "stop-box" && line.stopping
+                        ? nothing
+                        : html`<button
+                            type="button"
+                            class="btn btn-quiet"
+                            ?disabled=${line.show === "stop-box" && !m.online}
+                            @click=${() => (this.boxSheet = line.box)}
+                          >
+                            ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
+                          </button>`
                   }
                 </div>`
               : line?.show === "refused"
@@ -740,7 +792,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
           >
           <span class="meta"
-            >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
         </div>
         <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
@@ -836,6 +888,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       }
     </section>`;
   }
+  /** The state as the list says it, then what runs in the background (choice 3). */
+  private headerStatus(a: Agent) {
+    const m = this.hub,
+      state = shownStatus(m, a),
+      { since: _, turnStartedAt: __, ...untimed } = a;
+    // Only an open turn is timed.
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+  }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
     // A box's folder is written from its home, as where it was chosen.
@@ -915,10 +975,14 @@ export class HubApp extends SignalWatcher(LitElement) {
         ? this.querySelector<HTMLElement>("[data-testid=composer-input]")
         : button.form
       )?.focus();
-    if (this.hub.route !== this.shownRoute) void this.returnFocus();
+    if (this.cursorFor) this.placeCursor();
+    const moved = this.hub.route !== this.shownRoute;
+    if (moved) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
     );
+    // The cursor stayed in the field while another agent's draft came into it.
+    if (moved && field && document.activeElement === field) cameByItself(field);
     if (field !== this.composerField) {
       this.composerResize.disconnect();
       if (field) this.composerResize.observe(field);
@@ -1295,7 +1359,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord(m.agent) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...m.agent, status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

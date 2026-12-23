@@ -942,6 +942,12 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
   output goes into them. A loss amount rests on the box's report and is for display only. The exception is
   `driver.error`, on a `failed` driver: the harness's last lines on stderr as plain text, at most 512 B and never cut
   within a character, shown as text and deciding nothing. It's left out if nothing was printed.
+- **`line2` is from the box's output,** as `driver.error` is: it is for display only, cleaned, and decides nothing.
+  While the agent works or is blocked it is the tool it last began to use in this run ("Edit docs/start.md", with the path under the agent's
+  folder, or the command; `src: "step"`), else the first line of what it last wrote (`src: "reply"`), at most 120
+  characters and 200 encoded bytes. Claude agents only. A new line alone doesn't send the agent: every 5 s one
+  `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved, so after a hub restart an
+  agent has none until it writes again.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
@@ -1095,9 +1101,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
   bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
   `unconfirmed`, never as not sent. `driver.reason`:
-  - `output_lost`: proposed sentence, "Part of this agent's output couldn't be read."
-  - `session_moved`, after a `/clear` or a change of session: proposed sentence, "This agent moved to another
-    conversation, which noclip doesn't follow. Resume goes on with the one before."
+  - `output_lost`: the app says "Part of its output may be missing."
+  - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
+    conversation, which noclip doesn't show. Resume returns to this one."
 - **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
   Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
   the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
@@ -1185,6 +1191,10 @@ first state on. The app hides its own copy once the conversation shows an event 
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
   The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
   next message, but doesn't answer it before.
+- **`hit`** on the Interrupt's state names what it ended then: the `promptUid` of each message in that turn, also another
+  device's or agent's, but only the last 4. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
+  interrupted. The app can offer to go on. Without `hit`, no message was hit, or that result isn't in yet, or the user
+  ended that turn on purpose too, with an Interrupt of its own or a Stop.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
@@ -1246,6 +1256,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
+| The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
 | The box says nothing of an Interrupt was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
@@ -1392,7 +1403,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1,280 B with the longest folder and name, a starter and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,536 B with the longest folder, name and `line2`, a starter and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 

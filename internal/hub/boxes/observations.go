@@ -263,6 +263,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
+		if decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(endedEarly)) {
+			if err := tellHits(ctx, c, k, e.Turn); err != nil {
+				return err
+			}
+		}
 		if decision == "applied" && e.Kind == "result" && batch != nil && batch.started {
 			if err := tell(ctx, c, k.startKey, func() error { return batch.turnEnded(ctx, c, k, e) }); err != nil {
 				return err

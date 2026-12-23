@@ -206,7 +206,7 @@ const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_requ
 
 // sendChanged gives an app's message a new version in the transaction that
 // changed its state, so that the app reads it again. Only a discarded one has a
-// reason. Other requests have no such record.
+// reason, and an Interrupt that wasn't written. Other requests have no such record.
 func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error {
 	if !strings.HasPrefix(w.Key, "send/") {
 		return nil
@@ -216,7 +216,8 @@ func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error
 		return err
 	}
 	return changeOne(ctx, c, `UPDATE box_sends SET reason=nullif(?1,''),at=?2,version=?3 WHERE box=?4 AND hub_id=?5
-		AND (?1<>'')=EXISTS (SELECT 1 FROM box_requests WHERE box=?4 AND hub_id=?5 AND state='discarded')`,
+		AND (?1<>'')=EXISTS (SELECT 1 FROM box_requests WHERE box=?4 AND hub_id=?5
+			AND (state='discarded' OR ?1='turn_changed' AND kind='interrupt'))`,
 		reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
 }
 

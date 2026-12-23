@@ -84,7 +84,8 @@ for (const colorScheme of ["light", "dark"] as const)
         .getByTestId("box-group")
         .locator('[data-agent="local/web-claude"]');
       await expect(row).toHaveCSS("border-radius", "8px");
-      // A one-line row is T3 Code's 32 px with a mouse: 20 px of text and 6 px of padding.
+      // A one-line row is T3 Code's 32 px with a mouse: 20 px of text and 6 px of padding. On
+      // touch it's as high as a two-line one, 50 px, so that no row moves when a line comes.
       const oneLine = page
         .getByTestId("box-group")
         .locator('[data-agent="local/api-claude"]');
@@ -95,7 +96,7 @@ for (const colorScheme of ["light", "dark"] as const)
             '[data-testid=box-group] [data-agent="local/api-claude"]',
           )
         ).height,
-      ).toBe(touch ? 44 : 32);
+      ).toBe(touch ? 50 : 32);
       await oneLine.hover();
       near(
         await pixel(

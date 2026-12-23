@@ -125,19 +125,27 @@ const currentHold = `(` + holdRuns + ` AND NOT EXISTS (SELECT 1 FROM box_stream_
 // revokedHold says a hold's device was unpaired.
 const revokedHold = `EXISTS (SELECT 1 FROM devices WHERE id=r.source AND revoked_at IS NOT NULL)`
 
+// isHeld finds a box's holds by their own index. Else SQLite looks through all
+// the messages the box ever had, on each pass of the live loop.
+const isHeld = `r.state='held' AND r.hub_id IN (SELECT hub_id FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND state='held')`
+
 // Holds that never go. A hold follows its original job even after Resume
 // replaces the driver. One of a pending start still waits for its process.
+const whereOld = ` WHERE r.box=?1 AND ` + isHeld + ` AND s.process IS NOT NULL AND (NOT ` + currentHold + ` OR ` + revokedHold + `)`
+
 func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
-	return r.inputs(ctx, ` WHERE r.box=? AND r.state='held' AND s.process IS NOT NULL AND (NOT `+currentHold+` OR `+revokedHold+`)`, id)
+	return r.inputs(ctx, whereOld, id)
 }
 
 // The writer checks eligibility again in the allocation transaction.
-func (r records) holdHeads(ctx context.Context, b box) ([]input, error) {
-	return r.inputs(ctx, ` WHERE r.box=?1 AND s.instance=?2 AND r.state='held' AND `+currentHold+`
-		AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)
+const whereHead = ` WHERE r.box=?1 AND s.instance=?2 AND ` + isHeld + ` AND ` + currentHold + `
+		AND EXISTS (SELECT 1 FROM box_instances WHERE ` + runningInstance + `)
 		AND EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=s.process AND startup='ready')
 		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=s.process AND outcome='pending')
-		AND r.hub_id=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=r.box AND job=r.job AND state='held')`, b.ID, b.Instance)
+		AND r.hub_id=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=r.box AND job=r.job AND state='held')`
+
+func (r records) holdHeads(ctx context.Context, b box) ([]input, error) {
+	return r.inputs(ctx, whereHead, b.ID, b.Instance)
 }
 
 func (r records) inputs(ctx context.Context, where string, args ...any) ([]input, error) {

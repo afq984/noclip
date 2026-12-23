@@ -33,6 +33,8 @@ type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
 	Ended   func(AgentRun)              // its process is gone, and all its frames were given
 	Changed func(AgentRun)              // read its record again; at most once a pass
+	// Activity is what a new frame says the agent is doing, when it says it.
+	Activity func(AgentRun, claude.Activity)
 }
 
 // OnAgents sets who is told of agents. Set it once, before any box call.
@@ -53,6 +55,7 @@ func (m *Manager) Wake(box string) {
 type liveAgent struct {
 	child
 	AgentRun
+	folder         string // the one it was started in
 	input, startup string // as saved
 	silent         bool   // nothing was ever written to it
 	writing        bool   // a write is under way
@@ -63,7 +66,9 @@ type liveAgent struct {
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
-		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop')
+		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
+			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
+		coalesce(s.folder,'')
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -73,7 +78,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -159,6 +164,11 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
+		if tell := x.m.agents.Activity; tell != nil {
+			if a := claude.ActivityOf(l, by[k].folder); a != (claude.Activity{}) {
+				tell(by[k].AgentRun, a)
+			}
+		}
 		if x.m.agents.Live != nil {
 			x.m.agents.Live(by[k].AgentRun, l)
 		}

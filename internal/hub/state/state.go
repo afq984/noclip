@@ -32,6 +32,7 @@ type Delta struct {
 	Machines         []hub.Machine         `json:"machines,omitempty"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
 	BoxUpsert        []hub.Box             `json:"boxUpsert,omitempty"` // published alone
+	Lines            []Line                `json:"lines,omitempty"`     // published alone
 	size             int                   // encoded
 }
 
@@ -89,10 +90,11 @@ type Registry struct {
 	ready                  map[string]bool
 	journal                []Delta
 	subs                   map[chan struct{}]bool
+	lines                  lines // what box agents are doing
 }
 
 func New(s *store.Store) *Registry {
-	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, managerAbsent: map[string]managerAbsence{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}}
+	return &Registry{screenSubject: map[string]*coordapi.ApprovalMatch{}, exact: map[string]*exactEpisode{}, screen: map[string]*hub.Dialog{}, rawStatus: map[string]string{}, absent: map[string]time.Time{}, managerAbsent: map[string]managerAbsence{}, lastMetadata: map[string]time.Time{}, pending: map[string]bool{}, Store: s, Epoch: hub.ID("e_", 16), agents: map[string]hub.Agent{}, machines: map[string]hub.Machine{}, ready: map[string]bool{}, subs: map[chan struct{}]bool{}, lines: lines{every: lineEvery, of: map[string]activity{}, fresh: map[string]bool{}}}
 }
 func key(m, t string) string { return m + "\x00" + t }
 func (r *Registry) publish(d Delta) {
@@ -286,8 +288,13 @@ func (r *Registry) Box(b hub.Box) {
 	d := Delta{BoxUpsert: []hub.Box{b}}
 	for k, a := range r.agents {
 		// Only a reading of the agents themselves shows that one is watched again.
-		if a.M == "box:"+b.Box && !a.Stale && unseen(a, b) {
+		if a.M != "box:"+b.Box || !unseen(a, b) {
+			continue
+		}
+		r.lines.stop(k) // what it does from here on isn't read
+		if !a.Stale {
 			a.Stale, a.AsOf = true, time.Now().UnixMilli() // the last contact
+			a.Line2 = r.lines.line(k, a.Status)
 			r.agents[k] = a
 			d.Upsert = append(d.Upsert, a)
 		}
@@ -315,7 +322,12 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	for _, a := range agents {
 		a.Stale = a.Stale || unseen(a, r.boxes[i]) // a.Stale: its records couldn't be read
 		listed[a.Term] = true
-		if old, ok := r.agents[key(m, a.Term)]; !ok || !reflect.DeepEqual(old, a) {
+		k := key(m, a.Term)
+		r.lines.settle(k, a)
+		// A new line alone doesn't send the agent: it goes with the others'.
+		old, ok := r.agents[k]
+		if a.Line2 = old.Line2; !ok || !reflect.DeepEqual(old, a) {
+			a.Line2 = r.lines.line(k, a.Status)
 			r.agents[key(m, a.Term)] = a
 			d.Upsert = append(d.Upsert, a)
 		}
@@ -323,6 +335,7 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	for k, a := range r.agents {
 		if a.M == m && !listed[a.Term] {
 			delete(r.agents, k)
+			r.lines.forget(k)
 			d.Remove = append(d.Remove, Removed{M: m, Term: a.Term})
 		}
 	}

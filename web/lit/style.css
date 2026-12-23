@@ -202,7 +202,7 @@ kbd {
 }
 .mark--done {
   border-radius: var(--radius-full);
-  background: var(--text-muted);
+  background: var(--ok);
 }
 .mark--working {
   border-radius: var(--radius-full);
@@ -332,24 +332,25 @@ kbd {
 .row {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
-  grid-template-rows: var(--leading-ui) auto;
+  /* Line 2 makes its own row, so that a name alone is in the middle. */
+  grid-template-rows: var(--leading-ui);
   column-gap: var(--space-2);
   row-gap: var(--space-0);
   align-items: center;
   align-content: center;
   padding: calc(var(--space-1) + var(--space-0))
     calc(var(--space-2) + var(--space-0));
-  min-height: var(--target);
+  /* The height of two lines from the start, so that no row moves when a second one comes. */
+  min-height: calc(
+    2 * (var(--space-1) + var(--space-0)) + var(--leading-ui) + var(--space-0) +
+      var(--leading-xs)
+  );
   border-radius: var(--radius-md);
   color: inherit;
   text-decoration: none;
 }
 .row:hover {
   background: var(--bg-row-hover);
-}
-.row:not(:has(.row-line2)) {
-  min-height: var(--target);
-  grid-template-rows: var(--leading-ui);
 }
 .row[aria-current="page"] {
   background: var(--bg-row-selected);
@@ -407,7 +408,13 @@ kbd {
 .row-line2 .row-word {
   display: none;
 }
+.row-line2--word {
+  display: none;
+}
 @container (max-width: 319px) {
+  .row-line2--word {
+    display: block;
+  }
   .row-state .row-word {
     display: none;
   }
@@ -750,6 +757,46 @@ hub-new-agent {
 }
 .outcome-card p {
   flex: 1;
+}
+/* A box agent's question, to read only. Its words scroll; the line under them stays. */
+.box-question {
+  display: flex;
+  flex-direction: column;
+  max-height: 40dvh;
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--attention-border);
+  border-radius: var(--radius-md);
+  background: var(--attention-bg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+:root[data-keyboard] .box-question {
+  max-height: calc(var(--app-height) * 0.3);
+}
+.box-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+.box-question-text {
+  font-weight: 600;
+}
+.box-question-head,
+.box-question-more,
+.box-question li span {
+  color: var(--text-muted);
+}
+.box-question ul {
+  padding-left: var(--space-4);
+}
+.box-question-note {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--attention-border);
 }
 .outcome-card--quiet {
   border-color: var(--border);
@@ -2591,6 +2638,26 @@ summary {
 .boundary {
   color: var(--text-muted);
   font-size: var(--text-sm);
+}
+/* Why a box agent didn't start: a word in the error colour, then the harness's own. */
+.start-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.start-failed-head {
+  color: var(--danger);
+  font-weight: 600;
+}
+.start-failed pre {
+  max-width: 100%;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .pending-message {
   display: grid;
