@@ -17,6 +17,8 @@ import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
+import { boxPending } from "./box-send-view.ts";
+import { isBoxTarget } from "../shared/box-address.ts";
 import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
@@ -802,12 +804,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const events = chat ? undefined : this.model.page?.events,
       key = this.scrollKey;
     const changed = events !== this.previousEvents;
-    const pendingChanged = this.model.sends.length > this.previousPending;
+    const sent =
+      this.model.sends.length + this.model.boxSends.of(this.model.agent).length;
+    const pendingChanged = sent > this.previousPending;
     const navigation = key !== this.previousKey;
     this.previousKey = key;
     this.previousEvents = events;
     this.previousPage = chat ? undefined : this.model.page;
-    this.previousPending = this.model.sends.length;
+    this.previousPending = sent;
     if (this.toTop && this.log) this.log.scrollTop = 0;
     this.toTop = false;
     this.readOn();
@@ -1012,7 +1016,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             }
             ${m.agent.line2?.text ?? "Waiting for output"}</span
           >${
-            m.online && !boxHold(m, m.agent)
+            // A box agent can't be interrupted until the hub says it can (api.md §2.9).
+            m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
               ? html`<button
                   type="button"
                   class="btn btn-quiet stop"
@@ -1087,6 +1092,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         (p) => p.request.rid,
         (p) => pendingView(p, m),
       )}
+      ${repeat(
+        m.boxSends.of(m.agent),
+        (row) => row.rid,
+        (row) => boxPending(m, row, events),
+      )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
@@ -1130,7 +1140,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
               }}
             >
-              ▲ ${m.agent.label || m.agent.name} asked you · Show
+              ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
             </button>`
           : nothing
       }

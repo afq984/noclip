@@ -1,0 +1,280 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+const agent = "box:b-scenario";
+/** Opens the one agent of a mock box scenario. */
+async function open(page: Page, scenario: string) {
+  await page.goto(
+    `/a/${agent}/a-scenario?mock=1&scenario=box-agent-${scenario}`,
+  );
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(field(page)).toBeVisible();
+}
+const field = (page: Page) => page.getByTestId("composer-input");
+const button = (page: Page) => page.getByTestId("composer-send");
+const pending = (page: Page) => page.getByTestId("pending-message");
+const said = (page: Page) =>
+  page.locator('[data-testid="transcript"] hub-event .msg-user');
+const sends = (page: Page) =>
+  page.evaluate(() => window.__mockHub!.inspect().sends.length);
+const status = (page: Page, value: "working" | "idle") =>
+  page.evaluate(
+    ([m, value]) =>
+      window.__mockHub!.setStatus(
+        m!,
+        "a-scenario",
+        value as "working" | "idle",
+      ),
+    [agent, value],
+  );
+async function send(page: Page, text: string) {
+  await field(page).fill(text);
+  await button(page).click();
+}
+
+for (const size of [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desktop", width: 1440, height: 900 },
+])
+  test.describe(size.name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("an agent whose subagents still work takes a message at once", async ({
+      page,
+    }) => {
+      await open(page, "background");
+      await expect(button(page)).toHaveAccessibleName("Send");
+      await send(page, "Check the links too.");
+      await expect(said(page)).toHaveText(["Check the links too."]);
+      await expect(pending(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("");
+      expect(await sends(page)).toBe(1);
+    });
+
+    test("a busy agent's message is held by noclip until it can take it", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      await expect(button(page)).toHaveAccessibleName("Queue");
+      await expect(page.locator("#composer-hint")).toHaveText(
+        "goes in at a safe point, without interrupting",
+      );
+      // The app can't interrupt a box agent yet (api.md §2.9).
+      await expect(
+        page.getByText("Working", { exact: false }).last(),
+      ).toBeVisible();
+      await expect(page.getByTestId("stop")).toHaveCount(0);
+      await send(page, "Then the README.");
+      await expect(pending(page)).toContainText("Held by noclip");
+      await expect(pending(page)).toContainText("Then the README.");
+      await expect(said(page)).toHaveCount(0);
+      await status(page, "idle");
+      await expect(said(page)).toHaveText(["Then the README."]);
+      await expect(pending(page)).toHaveCount(0);
+    });
+  });
+
+test("a message written offline goes once, when the hub is back", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(button(page)).toHaveAccessibleName("Hold");
+  await send(page, "Written on the train.");
+  await expect(pending(page)).toContainText("Held on this device");
+  await expect(
+    pending(page).getByRole("button", { name: "Cancel" }),
+  ).toBeVisible();
+  await expect(field(page)).toHaveValue("");
+  expect(await sends(page)).toBe(0);
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(said(page)).toHaveText(["Written on the train."]);
+  await expect(pending(page)).toHaveCount(0);
+  expect(await sends(page)).toBe(1);
+});
+
+test("a message cancelled before it was sent never goes", async ({ page }) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await send(page, "Never mind.");
+  await pending(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(pending(page)).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(button(page)).toHaveAccessibleName("Send");
+  await send(page, "This one.");
+  await expect(said(page)).toHaveText(["This one."]);
+  expect(await sends(page)).toBe(1);
+});
+
+test("a message the box never got says so and can be sent again", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("not_written"));
+  await send(page, "Are you there?");
+  await expect(pending(page)).toContainText("Your text is kept.");
+  await expect(said(page)).toHaveCount(0);
+  await pending(page).getByRole("button", { name: "Send again" }).click();
+  await expect(said(page)).toHaveText(["Are you there?"]);
+  await expect(pending(page)).toHaveCount(0);
+  expect(await sends(page)).toBe(2);
+});
+
+test("a message that may have arrived is sent again only after a yes", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("write_unknown"));
+  await send(page, "Delete the old branch.");
+  await expect(pending(page)).toContainText("could deliver it twice");
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await pending(page).getByRole("button", { name: "Send again" }).click();
+  await page.waitForTimeout(200);
+  expect(await sends(page)).toBe(1);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await pending(page).getByRole("button", { name: "Send again" }).click();
+  await expect(said(page)).toHaveText(["Delete the old branch."]);
+  expect(await sends(page)).toBe(2);
+});
+
+test("a refused message's text goes back to the field, or away", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("harness_refused"));
+  await send(page, "First.");
+  await expect(pending(page)).toContainText("The agent dropped it");
+  await field(page).fill("Typed since.");
+  await pending(page)
+    .getByRole("button", { name: "Edit retained text" })
+    .click();
+  await expect(pending(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Typed since.\nFirst.");
+  await page.evaluate(() => window.__mockHub!.failNextBox("harness_refused"));
+  await button(page).click();
+  await pending(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test("a starting agent's message waits on the device and goes when it can", async ({
+  page,
+}) => {
+  await open(page, "starting");
+  await expect(button(page)).toHaveAccessibleName("Queue");
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "goes in when the agent is ready",
+  );
+  await send(page, "When you're up.");
+  await expect(pending(page)).toContainText("Held on this device");
+  expect(await sends(page)).toBe(0);
+  // The hub said "not now" and saved nothing, so it can be taken back.
+  await pending(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(pending(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("When you're up.");
+});
+
+test("a message never started on is shown again once the run ends", async ({
+  page,
+}) => {
+  await open(page, "background");
+  // The harness takes it and doesn't say it started on it.
+  await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
+  await send(page, "After this, the index.");
+  await expect(said(page)).toHaveText(["After this, the index."]);
+  await expect(pending(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    const [a] = window
+      .__mockHub!.inspect()
+      .agents.filter((a) => a.term === "a-scenario");
+    window.__mockHub!.upsert(
+      [{ ...a, driver: { state: "stopped", run: "j-scenario" } }],
+      [],
+    );
+  });
+  await expect(pending(page)).toContainText("may not have worked on it");
+  await expect(
+    pending(page).getByRole("button", { name: "Send again" }),
+  ).toBeDisabled();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Can't send: the agent has ended",
+  );
+});
+
+test("a send with no result yet is called unconfirmed after 30 s", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await send(page, "Are you there?");
+  await expect(pending(page)).toContainText("Sending…");
+  await page.clock.fastForward(29_000);
+  await expect(pending(page)).toContainText("Sending…");
+  await page.clock.fastForward(2_000);
+  await expect(pending(page)).toContainText("Not confirmed yet");
+});
+
+test("an agent noclip can't follow takes nothing", async ({ page }) => {
+  await open(page, "stalled");
+  await field(page).fill("Hello?");
+  await expect(button(page)).toBeDisabled();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Can't send: noclip can't follow this agent",
+  );
+});
+
+test("a queued message the agent then refuses comes back with Send again", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
+  await send(page, "After this, the index.");
+  await expect(said(page)).toHaveText(["After this, the index."]);
+  await expect(pending(page)).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.refuseWaiting());
+  await expect(pending(page)).toContainText(
+    "The agent dropped it before starting on it. Your text is kept.",
+  );
+  await pending(page).getByRole("button", { name: "Send again" }).click();
+  await status(page, "idle"); // the mock's agent still works on the first turn
+  await expect(said(page)).toHaveText([
+    "After this, the index.",
+    "After this, the index.",
+  ]);
+  await expect(pending(page)).toHaveCount(0);
+  expect(await sends(page)).toBe(2);
+});
+
+test("a message just sent reads Sending from its first frame, at one height", async ({
+  page,
+}) => {
+  await open(page, "background");
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
+  // Every state the row's line goes through, with its height.
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { lines: string[] }).lines =
+      []);
+    new MutationObserver(() => {
+      for (const line of document.querySelectorAll<HTMLElement>(
+        '[data-testid="pending-message"] .msg-meta',
+      ))
+        seen.push(
+          `${line.innerText.trim()} ${line.getBoundingClientRect().height}`,
+        );
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+  await send(page, "Check the links too.");
+  await expect(pending(page)).toContainText("Sending…");
+  await page.waitForTimeout(300); // for the save, and the post after it
+  const lines = await page.evaluate(
+    () => (window as unknown as { lines: string[] }).lines,
+  );
+  expect([...new Set(lines)]).toEqual([expect.stringMatching(/^Sending… /)]);
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  await expect(pending(page)).toHaveCount(0);
+});

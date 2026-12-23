@@ -133,8 +133,13 @@ export class LocalData {
     const pending =
       (await this.get<{ state: string; dismissed?: boolean }[]>("pending")) ??
       [];
+    const boxSends = await this.get<{
+      messages: { state?: unknown; first?: true; rejected?: string }[];
+    }>("boxSends");
     const held =
       pending.filter((p) => p.state === "held" && !p.dismissed).length +
+      (boxSends?.messages.filter((m) => !m.state && !m.first && !m.rejected)
+        .length ?? 0) +
       ((await this.get<unknown[]>("heldChat"))?.length ?? 0);
     return [
       drafts ? "your drafts" : "",

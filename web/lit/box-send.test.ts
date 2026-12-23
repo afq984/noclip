@@ -1,0 +1,472 @@
+import { Session, mockAuth } from "../client/index.ts";
+import { mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
+import { MockHub } from "../shared/mockhub.ts";
+import type { Fixtures } from "../shared/mockhub.ts";
+import type { BoxSend, ClientMessage } from "../shared/protocol.ts";
+import type { SavedBoxSends } from "./box-send.ts";
+import { HubStore } from "./model.ts";
+import { boxDropped } from "../shared/recovery.ts";
+
+const fixtures = Object.fromEntries(
+  ["agents", "claude", "codex", "long", "asks", "screens", "fetch"].map(
+    (name) => [
+      name,
+      JSON.parse(
+        readFileSync(
+          new URL(`../shared/fixtures/${name}.json`, import.meta.url),
+          "utf8",
+        ),
+      ),
+    ],
+  ),
+) as unknown as Fixtures;
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await setImmediate();
+};
+type T = { after: (fn: () => void) => void };
+function boxHub(scenario: "background" | "working" | "starting") {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load(`agent-${scenario}`);
+  return hub;
+}
+/** One run of the app on a box agent's conversation, over `storage`. */
+async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
+  const model = new HubStore();
+  model.route = "/a/box:b-scenario/a-scenario";
+  Object.assign(model.storage, {
+    set: async (key: string, data: unknown) => {
+      storage.set(key, structuredClone(data));
+      return true;
+    },
+  });
+  model.storage.get = async <T>(key: string) => storage.get(key) as T;
+  const sent: ClientMessage[] = [];
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  transport.send = (m) => {
+    sent.push(m);
+    send(m);
+  };
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  return {
+    model,
+    storage,
+    sent,
+    transport,
+    posted: () => sent.filter((m): m is BoxSend => m.t === "box.send"),
+    saved: () => storage.get("boxSends") as SavedBoxSends,
+  };
+}
+
+test("a message is saved before it's posted, and a later run posts it again under its rid", async (t) => {
+  const hub = boxHub("background");
+  hub.holdSendRequests(true);
+  const first = await run(t, hub);
+  await first.model.compose("Check the links.");
+  await settle();
+  const [asked] = first.posted();
+  assert.ok(
+    first.model.boxSends.sendingNow(first.model, first.model.boxSends.all[0]!),
+  );
+  assert.equal(asked!.box, "b-scenario");
+  assert.equal(asked!.agent, "a-scenario");
+  assert.deepEqual(asked!.aim, { run: "j-scenario" });
+  assert.match(asked!.rid, /^b[0-9a-f]{64}$/);
+  assert.equal(first.saved().messages[0]!.posted, true);
+  // It isn't a terminal send as well.
+  assert.equal(
+    first.sent.some((m) => m.t === "send"),
+    false,
+  );
+  first.model.dispose();
+
+  const second = await run(t, hub, first.storage);
+  assert.deepEqual(
+    second.posted().map((m) => [m.rid, m.payload]),
+    [[asked!.rid, { text: "Check the links." }]],
+  );
+  hub.holdSendRequests(false);
+  await settle();
+  assert.equal(hub.inspect().sends.length, 1);
+  assert.deepEqual(second.model.boxSends.all, []);
+  assert.deepEqual(second.saved().messages, []);
+});
+
+test("a first message is asked about and never posted, also by a later run", async (t) => {
+  const hub = boxHub("background");
+  const rid = `b${"5".repeat(64)}`;
+  const storage = new Map<string, unknown>([
+    [
+      "boxSends",
+      {
+        since: 0,
+        messages: [
+          {
+            box: "b-scenario",
+            agent: "a-scenario",
+            run: "j-scenario",
+            rid,
+            text: "one",
+            createdAt: 1,
+            posted: true,
+            first: true,
+          },
+        ],
+      },
+    ],
+  ]);
+  const { sent, posted } = await run(t, hub, storage);
+  assert.deepEqual(
+    sent.filter((m) => m.t === "send.query").map((m) => m.rids),
+    [[rid]],
+  );
+  assert.equal(posted().length, 0);
+});
+
+test("only a push moves the cursor, which the next resume names", async (t) => {
+  const hub = boxHub("working");
+  const { model, saved } = await run(t, hub);
+  await model.compose("Then the README.");
+  await settle();
+  // The first state answers the request.
+  assert.equal(model.boxSends.all[0]!.state!.state, "queued");
+  assert.equal(model.resume().boxSends.since, 0);
+  // Its place in the queue changed, which is a push.
+  const second = await run(t, hub);
+  await second.model.compose("And the index.");
+  await settle();
+  hub.setStatus("box:b-scenario", "a-scenario", "idle");
+  await settle();
+  assert.ok(model.resume().boxSends.since > 0);
+  assert.equal(saved().since, model.resume().boxSends.since);
+});
+
+test("a phone paired again neither posts nor asks about what its old device wrote", async (t) => {
+  const hub = boxHub("background");
+  const old = { box: "b-scenario", agent: "a-scenario", run: "j-scenario" };
+  const storage = new Map<string, unknown>([
+    [
+      "boxSends",
+      {
+        device: "dev_old",
+        since: 9,
+        messages: [
+          { ...old, rid: `b${"1".repeat(64)}`, text: "one", createdAt: 1 },
+          {
+            ...old,
+            rid: `b${"2".repeat(64)}`,
+            text: "two",
+            createdAt: 2,
+            posted: true,
+          },
+        ],
+      },
+    ],
+  ]);
+  const { model, sent, saved } = await run(t, hub, storage);
+  assert.deepEqual(
+    model.boxSends.all.map((m) => [m.text, m.elsewhere]),
+    [
+      ["one", true],
+      ["two", true],
+    ],
+  );
+  assert.equal(
+    sent.some((m) => m.t === "box.send" || m.t === "send.query"),
+    false,
+  );
+  assert.equal(saved().device, "dev_phone");
+  assert.equal(saved().since, 0);
+});
+
+test("a message the hub had and no longer knows is not posted again", async (t) => {
+  const hub = boxHub("background");
+  const rid = `b${"3".repeat(64)}`;
+  const state = {
+    t: "box.send.state",
+    rid,
+    version: 4,
+    at: 1,
+    state: "sending",
+  };
+  const storage = new Map<string, unknown>([
+    [
+      "boxSends",
+      {
+        since: 4,
+        messages: [
+          {
+            box: "b-scenario",
+            agent: "a-scenario",
+            run: "j-scenario",
+            rid,
+            text: "one",
+            createdAt: 1,
+            posted: true,
+            state,
+          },
+        ],
+      },
+    ],
+  ]);
+  const { model, posted } = await run(t, hub, storage);
+  const [m] = model.boxSends.all;
+  assert.equal(m!.state!.state, "done");
+  assert.equal("outcome" in m!.state! && m!.state.outcome, "unconfirmed");
+  assert.deepEqual(posted(), []);
+  // The hub's highest version is lower than the cursor: it lost records.
+  assert.equal(model.resume().boxSends.since, 0);
+});
+
+test("a start's first message is kept and shown once, whichever answer brings it", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("running");
+  const rid = `b${"4".repeat(64)}`;
+  const start = {
+    t: "agent.start",
+    id: "s1",
+    key: "k1",
+    box: "b-scenario",
+    harness: "claude",
+    message: { rid, text: "Write the docs." },
+  } as const;
+  hub.boxes.failNext("not_written");
+  // The app goes before the reply: the next run repeats the request.
+  const first = await run(t, hub);
+  first.transport.send(start);
+  first.model.dispose();
+  await settle();
+  const { model, saved, posted } = await run(t, hub, first.storage);
+  assert.equal(model.boxSends.all.length, 0);
+  const reply = await model.askRequest({ ...start, id: model.id() });
+  assert.ok(reply?.t === "ok");
+  const message = {
+    rid,
+    box: "b-scenario",
+    agent: reply.agent!,
+    run: reply.run!,
+    text: "Write the docs.",
+  };
+  model.boxSends.adopt(model, message);
+  model.boxSends.adopt(model, message);
+  await settle();
+  assert.equal(model.boxSends.all.length, 1);
+  assert.equal(saved().messages.length, 1);
+  // The hub saved it with the start: it's only ever asked about.
+  assert.equal(posted().length, 0);
+  const [m] = model.boxSends.all;
+  assert.equal(m!.state!.state, "done");
+  assert.equal("reason" in m!.state! && m!.state.reason, "not_written");
+  assert.equal(hub.inspect().sends.length, 1);
+});
+
+test("after not now it waits 5 s, and a change of the agent gets one try", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("starting");
+  const { model, posted } = await run(t, hub);
+  const after = async (ms: number) => {
+    mock.timers.tick(ms);
+    await settle();
+  };
+  await model.compose("When you're up.");
+  await settle();
+  assert.equal(posted().length, 1);
+  assert.equal(model.boxSends.all[0]!.state, undefined);
+  await after(4999);
+  assert.equal(posted().length, 1);
+  await after(1);
+  assert.equal(posted().length, 2);
+  // The wait has doubled. A second one waits behind it, in order.
+  await model.compose("And then this.");
+  await after(8000);
+  assert.equal(posted().length, 2);
+  hub.boxes.scene("a-scenario", {
+    driver: { state: "live", run: "j-scenario" },
+    status: "idle",
+  });
+  await settle();
+  await after(999);
+  assert.equal(posted().length, 2);
+  await after(1);
+  assert.deepEqual(
+    posted().map((m) => "text" in m.payload && m.payload.text),
+    ["When you're up.", "When you're up.", "When you're up.", "And then this."],
+  );
+  // The first started a turn; the second is held behind it.
+  assert.deepEqual(
+    model.boxSends.all.map((m) => [m.text, m.state?.state]),
+    [["And then this.", "queued"]],
+  );
+  const held = posted()[2]!.heldMs;
+  assert.ok(held >= 14_000 && held < 15_000, `${held}`);
+});
+
+test("a message the hub put off doesn't read as sending while it's tried again", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("starting");
+  const { model, posted } = await run(t, hub);
+  await model.compose("When you're up.");
+  await settle();
+  hub.holdSendRequests(true);
+  mock.timers.tick(5000);
+  await settle();
+  assert.equal(posted().length, 2);
+  assert.equal(model.boxSends.sendingNow(model, model.boxSends.all[0]!), false);
+});
+
+for (const reload of [false, true])
+  test(`a delivered message the agent then refuses is shown again${reload ? ", also across a reload" : ""}`, async (t) => {
+    const hub = boxHub("background");
+    // The harness queues it and doesn't say it started on it.
+    hub.boxes.failNext("waiting");
+    let app = await run(t, hub);
+    await app.model.compose("After this, the index.");
+    await settle();
+    const taken = app.model.boxSends.all[0]!.state!;
+    assert.ok(taken.state === "done" && taken.outcome === "delivered");
+    assert.ok(!boxDropped(taken));
+    // The conversation has it, under the uid by which the app hides its own copy.
+    assert.ok(taken.promptUid);
+    assert.equal(
+      app.model.page!.events.filter((e) => e.uid === taken.promptUid).length,
+      1,
+    );
+    if (reload) app.model.dispose();
+    hub.refuseWaiting();
+    if (reload) app = await run(t, hub, app.storage);
+    await settle();
+    const [kept] = app.model.boxSends.all;
+    const state = kept!.state!;
+    assert.ok(state.state === "done" && state.outcome === "failed");
+    assert.ok(state.version > taken.version);
+    assert.ok(boxDropped(state));
+    assert.equal(kept!.text, "After this, the index.");
+  });
+
+test("what's sent, shown and saved has only the newlines and tabs a box takes", async (t) => {
+  const hub = boxHub("background");
+  hub.holdSendRequests(true);
+  const app = await run(t, hub);
+  app.model.setDraft("a\r\nb\rc\u0007\u001b\u007fd\te\u0085");
+  await app.model.compose();
+  await settle();
+  const clean = "a\nb\ncd\te\u0085";
+  assert.equal(app.model.boxSends.all[0]!.text, clean);
+  assert.equal(app.saved().messages[0]!.text, clean);
+  const { payload } = app.posted()[0]!;
+  assert.equal("text" in payload && payload.text, clean);
+  assert.equal(app.model.draft, "");
+  // With nothing left, nothing is sent and the draft stays.
+  app.model.setDraft("\u0007\r\n");
+  await app.model.compose();
+  await settle();
+  assert.equal(app.model.boxSends.all.length, 1);
+  assert.equal(app.model.draft, "\u0007\r\n");
+});
+
+test("one the hub put off can be cancelled, and its text is the draft again", async (t) => {
+  const hub = boxHub("starting");
+  const app = await run(t, hub);
+  await app.model.compose("When you're up.");
+  await settle();
+  const [m] = app.model.boxSends.all;
+  assert.equal(app.model.boxSends.cancellable(app.model, m!), "yes");
+  app.model.setDraft("Typed since.");
+  app.model.boxSends.takeBack(app.model, m!);
+  assert.equal(app.model.boxSends.all.length, 0);
+  assert.equal(app.model.draft, "Typed since.\nWhen you're up.");
+});
+
+test("a try under way can't be cancelled, and neither can one that lost an answer", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("starting");
+  const first = await run(t, hub);
+  const of = (app: typeof first) =>
+    app.model.boxSends.cancellable(app.model, app.model.boxSends.all[0]!);
+  await first.model.compose("When you're up.");
+  await settle();
+  assert.equal(of(first), "yes");
+  hub.holdSendRequests(true);
+  mock.timers.tick(5000);
+  await settle();
+  assert.equal(first.posted().length, 2);
+  assert.equal(of(first), "wait");
+  first.model.boxSends.takeBack(first.model, first.model.boxSends.all[0]!);
+  assert.equal(first.model.boxSends.all.length, 1);
+  // The app goes without the answer: from now on the hub may have it, whatever it says next.
+  first.model.dispose();
+  const second = await run(t, hub, first.storage);
+  assert.equal(of(second), undefined);
+  hub.holdSendRequests(false);
+  mock.timers.tick(60_000);
+  await settle();
+  assert.ok(second.model.boxSends.all[0]!.notNow);
+  assert.equal(of(second), undefined);
+});
+
+/** What a waiting message's line says of it, and whether it has a Cancel. */
+const line = ({ model }: { model: HubStore }, i: number) => {
+  const m = model.boxSends.all[i]!;
+  return [
+    model.boxSends.sendingNow(model, m),
+    model.boxSends.cancellable(model, m),
+  ];
+};
+
+test("a message just sent reads sending from the first, with no Cancel", async (t) => {
+  const hub = boxHub("working");
+  hub.holdSendRequests(true);
+  const app = await run(t, hub);
+  const one = app.model.compose("One.");
+  // Before it's saved or posted.
+  assert.equal(app.posted().length, 0);
+  assert.deepEqual(line(app, 0), [true, undefined]);
+  await one;
+  await settle();
+  // One behind it, which waits for the first's answer.
+  await app.model.compose("Two.");
+  await settle();
+  assert.equal(app.posted().length, 1);
+  assert.deepEqual(line(app, 1), [true, undefined]);
+  hub.online(false);
+  await settle();
+  assert.deepEqual(line(app, 1), [false, "yes"]);
+});
+
+test("one behind a message the hub put off is held with it", async (t) => {
+  const app = await run(t, boxHub("starting"));
+  await app.model.compose("One.");
+  await settle();
+  await app.model.compose("Two.");
+  await settle();
+  assert.deepEqual(line(app, 0), [false, "yes"]);
+  assert.deepEqual(line(app, 1), [false, "yes"]);
+});
+
+test("while a tapped notification is checked, only a message already posted reads sending", async (t) => {
+  const hub = boxHub("working");
+  hub.holdSendRequests(true);
+  const app = await run(t, hub);
+  await app.model.compose("One.");
+  await settle();
+  app.model.push.open({
+    t: "push.open",
+    url: "/a/local/one",
+    ask: { id: "a", hash: "h", title: "Allow?", options: [] },
+  });
+  await app.model.compose("Two.");
+  await settle();
+  assert.equal(app.posted().length, 1);
+  assert.deepEqual(line(app, 0), [true, undefined]);
+  assert.deepEqual(line(app, 1), [false, "yes"]);
+  app.model.push.clear();
+  assert.deepEqual(line(app, 1), [true, undefined]);
+});

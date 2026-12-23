@@ -136,6 +136,9 @@ export function boxRecoveryText(s: BoxSendState): string {
     return "Sent, but the agent never confirmed it. Sending it again could deliver it twice.";
   if (s.outcome === "failed")
     return "Sent, and the agent refused it. Your text is kept.";
+  // A box agent has no screen or keys to use instead.
+  if (s.reason === "not_supported")
+    return "Not sent: this agent can’t take it. Your text is kept.";
   const why = recoveryText({ ...s, t: "send.state" });
   return s.outcome === "cancelled" ? why : `${why} Your text is kept.`;
 }

@@ -1,0 +1,422 @@
+import { Signal } from "signal-polyfill";
+import { boxRid } from "../shared/box-address.ts";
+import { boxRetryMs } from "../shared/recovery.ts";
+import type { Agent, BoxSendState, HubMessage } from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
+
+/** The text as a box's hub takes it: CR LF and CR are newlines, and the other control
+ * characters it refuses, all of 0 to 31 and 127 but newline and tab, are left out. */
+export const boxText = (text: string) =>
+  text.replace(/\r\n?/g, "\n").replace(/(?![\n\t\u0080-\u009f])\p{Cc}/gu, "");
+
+/** A message to a box's agent, kept from the tap until its agent has started on it or the user
+ * lets it go (api.md §2.9). */
+export type BoxMessage = {
+  rid: string;
+  box: string;
+  agent: string;
+  /** The agent's run at the tap. A message never moves to a later one. */
+  run: string;
+  text: string;
+  createdAt: number;
+  /** Posted at least once, so the hub may have it. */
+  posted?: true;
+  /** What the hub last said of it. */
+  state?: BoxSendState;
+  /** It went inside `agent.start`, which saves it: it's asked about and never posted. */
+  first?: true;
+  /** To be tried again: the hub said "not now", or no answer told what became of it. */
+  notNow?: { tries: number; at: number; due: number };
+  /** Every attempt so far had an answer that saved nothing, so it can still be cancelled. */
+  unsaved?: boolean;
+  /** The hub rejected the request with this code, and saved nothing. */
+  rejected?: string;
+  /** Written by the device this phone was before it paired again. This one neither posts it nor
+   * asks about it: the hub would answer "none" and get it a second time. */
+  elsewhere?: true;
+};
+export type SavedBoxSends = {
+  device?: string | undefined;
+  since: number;
+  messages: BoxMessage[];
+};
+
+/** A send still `sending` after this is said to be unconfirmed. */
+const late = 30_000;
+
+/** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
+export class BoxSends {
+  private list = new Signal.State<BoxMessage[]>([]);
+  private tick = new Signal.State(0);
+  private since = 0;
+  private device: string | undefined;
+  /** The messages being posted, each with whether every attempt before this one saved nothing. */
+  private posting = new Map<string, boolean>();
+  /** The agent's and box's record when each "not now" was last looked at. */
+  private records = new Map<string, string>();
+  /** The messages the hub says are `sending`, each with the wait until that's called late. */
+  private sending = new Map<string, ReturnType<typeof setTimeout>>();
+  private overdue = new Set<string>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Replies to requests of an earlier connection or pairing are ignored. */
+  private generation = 0;
+
+  get all() {
+    return this.list.get();
+  }
+  get cursor() {
+    return this.since;
+  }
+  /** How many the hub isn't known to have. */
+  get unsent() {
+    return this.all.filter((m) => !m.state && !m.first && !m.rejected).length;
+  }
+  of(a: Agent | undefined) {
+    const at = a?.box;
+    return at
+      ? this.all.filter((m) => m.box === at.box && m.agent === at.agent)
+      : [];
+  }
+  /** Whether its line says "Sending…": from the tap, unless there's no connection, or the hub
+   * has put off it or the one it waits behind. One put off stays held through its retries,
+   * or the line would flicker at each. None is posted while a tapped notification is
+   * checked, so only one posted before that still reads so. */
+  sendingNow(model: HubStore, m: BoxMessage) {
+    const ahead = this.all.find(
+      (x) =>
+        x.box === m.box &&
+        x.agent === m.agent &&
+        !(x.state || x.first || x.rejected || x.elsewhere),
+    );
+    const paused = model.push.pending && !m.posted;
+    return model.online && !paused && !m.notNow && !ahead?.notNow;
+  }
+  unconfirmed(m: BoxMessage) {
+    this.tick.get();
+    return this.overdue.has(m.rid);
+  }
+  /** Whether to offer Cancel: for a message the hub can't have. "wait" while one it has put
+   * off is being tried again, as that try may be the one it saves. */
+  cancellable(model: HubStore, m: BoxMessage): "yes" | "wait" | undefined {
+    this.tick.get();
+    const clean = this.posting.get(m.rid);
+    if (clean !== undefined) return clean && m.notNow ? "wait" : undefined;
+    if (m.posted) return m.notNow && m.unsaved ? "yes" : undefined;
+    // None for one on its way, so that its row doesn't change under the finger.
+    return this.sendingNow(model, m) ? undefined : "yes";
+  }
+
+  restore(saved: SavedBoxSends | undefined) {
+    this.device = saved?.device;
+    this.since = saved?.since ?? 0;
+    this.list.set(saved?.messages ?? []);
+    for (const m of this.all) if (m.state) this.time(m.rid, m.state);
+  }
+  private save(model: HubStore) {
+    return model.storage.set("boxSends", {
+      device: this.device,
+      since: this.since,
+      messages: this.all,
+    } satisfies SavedBoxSends);
+  }
+  private find(rid: string) {
+    return this.all.find((m) => m.rid === rid);
+  }
+  private change(rid: string, changes: Partial<BoxMessage>) {
+    this.list.set(
+      this.all.map((m) => (m.rid === rid ? { ...m, ...changes } : m)),
+    );
+  }
+  private drop(rid: string) {
+    this.list.set(this.all.filter((m) => m.rid !== rid));
+    this.records.delete(rid);
+    this.settled(rid);
+  }
+
+  asDevice(model: HubStore, device: string) {
+    if (this.device === device) return;
+    if (this.device !== undefined) {
+      this.generation++;
+      this.posting.clear();
+      this.since = 0;
+      this.list.set(
+        this.all.map(({ notNow, ...m }) => ({ ...m, elsewhere: true })),
+      );
+    }
+    this.device = device;
+    void this.save(model);
+  }
+  /** A new connection. `version` is the hub's highest for this device, if it says. */
+  welcome(model: HubStore, version: number | undefined) {
+    this.generation++;
+    this.posting.clear();
+    // A hub that reports less than the cursor has lost records.
+    if (version !== undefined && version < this.since) this.since = 0;
+    // One try after the connection is back, though not within 5 s of the last.
+    this.list.set(
+      this.all.map((m) =>
+        m.notNow
+          ? { ...m, notNow: { ...m.notNow, due: m.notNow.at + 5000 } }
+          : m,
+      ),
+    );
+    this.ask(
+      model,
+      this.all.filter((m) => !m.elsewhere && (m.state || m.first)),
+    );
+    this.pump(model);
+  }
+  private ask(model: HubStore, messages: BoxMessage[]) {
+    for (let at = 0; at < messages.length; at += 50)
+      model.send({
+        t: "send.query",
+        id: model.id(),
+        rids: messages.slice(at, at + 50).map((m) => m.rid),
+      });
+  }
+
+  /** False if nothing was left to send once the text was cleaned. */
+  async press(model: HubStore, a: Agent, typed: string) {
+    const text = boxText(typed);
+    if (!text.trim()) return false;
+    this.add(a, text);
+    await this.save(model);
+    this.pump(model);
+    return true;
+  }
+  private add(a: Agent, text: string) {
+    this.list.set([
+      ...this.all,
+      {
+        rid: boxRid(),
+        box: a.box!.box,
+        agent: a.box!.agent,
+        run: a.driver?.run ?? "",
+        text,
+        createdAt: Date.now(),
+      },
+    ]);
+  }
+  /** Takes over the first message of an agent the hub has started, so that it's kept and its
+   * fate shown like any other. A second call for the same `rid` does nothing. */
+  adopt(
+    model: HubStore,
+    first: Pick<BoxMessage, "rid" | "box" | "agent" | "run" | "text">,
+  ) {
+    if (this.find(first.rid)) return;
+    const m: BoxMessage = {
+      ...first,
+      createdAt: Date.now(),
+      posted: true,
+      first: true,
+    };
+    this.list.set([...this.all, m]);
+    void this.save(model);
+    // What the hub pushed of it before now was about no message of ours.
+    this.ask(model, [m]);
+  }
+
+  receive(model: HubStore, state: BoxSendState) {
+    let changed = false;
+    // Only a push moves the cursor: a reply can overtake an earlier one.
+    if (!state.re && state.version > this.since) {
+      this.since = state.version;
+      changed = true;
+    }
+    const m = this.find(state.rid);
+    if (m && !m.elsewhere) {
+      if (state.state === "none") {
+        // The hub had it and no longer does. It isn't posted again: it may have arrived.
+        if (m.state || m.first) {
+          this.change(m.rid, {
+            state: {
+              t: "box.send.state",
+              rid: m.rid,
+              version: m.state?.version ?? 0,
+              at: Date.now(),
+              state: "done",
+              outcome: "unconfirmed",
+            },
+          });
+          changed = true;
+        }
+      } else if (!m.state || state.version > m.state.version) {
+        if (state.receipt?.includes("started")) this.drop(m.rid);
+        else {
+          const { notNow, rejected, unsaved, ...rest } = m;
+          this.list.set(
+            this.all.map((x) => (x === m ? { ...rest, state } : x)),
+          );
+          this.time(m.rid, state);
+        }
+        changed = true;
+      }
+    }
+    if (changed) void this.save(model);
+    this.pump(model);
+  }
+  private time(rid: string, state: BoxSendState) {
+    if (state.state !== "sending") return this.settled(rid);
+    if (this.sending.has(rid)) return;
+    this.sending.set(
+      rid,
+      setTimeout(() => {
+        this.overdue.add(rid);
+        this.tick.set(this.tick.get() + 1);
+      }, late),
+    );
+  }
+  private settled(rid: string) {
+    clearTimeout(this.sending.get(rid));
+    this.sending.delete(rid);
+    this.overdue.delete(rid);
+  }
+
+  private record(model: HubStore, m: BoxMessage) {
+    const a = model.agents.find(
+      (a) => a.box?.box === m.box && a.box.agent === m.agent,
+    );
+    const box = model.boxes.find((b) => b.box === m.box);
+    return JSON.stringify([
+      a?.driver,
+      a?.status,
+      a?.queued,
+      box?.phase,
+      box?.router,
+      box?.reason,
+    ]);
+  }
+  /** Posts what can be posted: each agent's oldest without a state, the next once it has one.
+   * Called whenever the list of agents or boxes changes, too. */
+  pump(model: HubStore) {
+    clearTimeout(this.timer);
+    if (!model.online || model.push.pending) return;
+    const agents = new Set<string>();
+    let next = Infinity;
+    for (const m of this.all) {
+      if (m.state || m.first || m.rejected || m.elsewhere) continue;
+      const agent = `${m.box}/${m.agent}`;
+      if (agents.has(agent)) continue;
+      agents.add(agent);
+      if (this.posting.has(m.rid)) continue;
+      if (m.notNow) {
+        let { due } = m.notNow;
+        const record = this.record(model, m);
+        // A change of the agent or its box gets one try, a second later.
+        if (this.records.has(m.rid) && this.records.get(m.rid) !== record) {
+          due = Math.min(due, Math.max(Date.now() + 1000, m.notNow.at + 5000));
+          this.change(m.rid, { notNow: { ...m.notNow, due } });
+        }
+        this.records.set(m.rid, record);
+        if (due > Date.now()) {
+          next = Math.min(next, due);
+          continue;
+        }
+      }
+      void this.post(model, m.rid);
+    }
+    if (next < Infinity)
+      this.timer = setTimeout(() => this.pump(model), next - Date.now());
+  }
+  private async post(model: HubStore, rid: string) {
+    const m = this.find(rid)!;
+    const generation = this.generation;
+    const clean = !m.posted || !!m.unsaved;
+    this.posting.set(rid, clean);
+    // Recorded before it goes: from then on the hub may have it.
+    this.change(rid, { posted: true, unsaved: false });
+    await this.save(model);
+    if (generation !== this.generation) return;
+    if (!model.online) {
+      this.posting.delete(rid);
+      return;
+    }
+    const reply = await model.askRequest({
+      t: "box.send",
+      id: model.id(),
+      rid,
+      box: m.box,
+      agent: m.agent,
+      kind: "text",
+      aim: { run: m.run },
+      clientAt: model.now,
+      heldMs: Math.max(0, Date.now() - m.createdAt),
+      payload: { text: m.text },
+    });
+    if (generation !== this.generation) return;
+    this.posting.delete(rid);
+    this.tick.set(this.tick.get() + 1);
+    this.answered(model, rid, clean, reply);
+  }
+  private answered(
+    model: HubStore,
+    rid: string,
+    clean: boolean,
+    reply?: HubMessage,
+  ) {
+    const m = this.find(rid);
+    if (!m) return this.pump(model);
+    if (reply?.t === "box.send.state") return this.receive(model, reply);
+    // Whether the answer says that the hub saved nothing.
+    const refused =
+      reply?.t === "err" &&
+      reply.code !== "outcome_unknown" &&
+      reply.code !== "internal";
+    if (refused && !reply.retry) this.change(rid, { rejected: reply.code });
+    // With the connection gone, the next welcome posts it again.
+    else if (reply || model.online) {
+      const tries = (m.notNow?.tries ?? 0) + 1;
+      const at = Date.now();
+      this.change(rid, {
+        notNow: { tries, at, due: at + boxRetryMs(tries) },
+        unsaved: clean && refused,
+      });
+      this.records.set(rid, this.record(model, m));
+    }
+    void this.save(model);
+    this.pump(model);
+  }
+
+  /** Cancels a message the hub can't have, and puts its text back in the draft. */
+  takeBack(model: HubStore, m: BoxMessage) {
+    const now = this.find(m.rid);
+    if (!now || this.cancellable(model, now) !== "yes") return;
+    model.setDraft([model.draft, now.text].filter(Boolean).join("\n"));
+    this.dismiss(model, now);
+  }
+  /** Drops one that was never posted, or one the user has seen the end of. */
+  dismiss(model: HubStore, m: BoxMessage) {
+    this.drop(m.rid);
+    void this.save(model);
+    this.pump(model);
+  }
+  /** A new message with the same text, aimed at the run the agent has now. */
+  async again(model: HubStore, m: BoxMessage) {
+    const a = model.agent;
+    if (
+      !this.find(m.rid) ||
+      !a?.box ||
+      !this.of(a).some((x) => x.rid === m.rid)
+    )
+      return;
+    this.drop(m.rid);
+    await this.press(model, a, m.text);
+  }
+
+  /** The app is going: what's kept is the next run's. */
+  stop() {
+    this.generation++;
+    clearTimeout(this.timer);
+    for (const timer of this.sending.values()) clearTimeout(timer);
+    this.sending.clear();
+  }
+  reset() {
+    this.stop();
+    this.posting.clear();
+    this.records.clear();
+    this.overdue.clear();
+    this.device = undefined;
+    this.since = 0;
+    this.list.set([]);
+  }
+}
