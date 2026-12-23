@@ -1,10 +1,14 @@
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 
-/** A turn that ended without a result and without the user's doing. One that the user's own Stop
- * cut off is shown as stopped. */
+/** A turn that ended without a result, without the user's doing, and that's still the thing to say.
+ * One that the user's own Stop cut off is shown as stopped. A resumed run keeps the outcome until
+ * it's live, in case it fails, and says nothing of it meanwhile (api.md §2.9). */
 export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
-  a.outcome === "unknown" && !a.driver?.userStopped;
+  a.outcome === "unknown" &&
+  !a.driver?.userStopped &&
+  a.driver?.state !== "starting" &&
+  a.driver?.state !== "initializing";
 /** What a box or host agent's driver says beyond its status (api.md §2.9): the word, and the
  * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
 export function driverShown(

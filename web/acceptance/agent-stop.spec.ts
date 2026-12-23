@@ -325,3 +325,15 @@ test("one that ended by itself still says its outcome is unknown", async ({
   await expect(page.getByTestId("outcome-unknown")).toBeVisible();
   await expect(page.locator(".stopped-midway")).toHaveCount(0);
 });
+
+for (const [scenario, word] of [
+  ["box-agent-resuming", "Starting"],
+  ["box-agent-resume-failed", "Couldn't start"],
+])
+  test(`${scenario} isn't told over that the outcome is unknown`, async ({
+    page,
+  }) => {
+    await page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
+    await expect(page.locator(".conv-header .meta")).toContainText(word!);
+    await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+  });

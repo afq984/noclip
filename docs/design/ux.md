@@ -538,7 +538,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet | — |
-| Stopped | Stopped | unfinished turns read "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
+| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
@@ -549,8 +549,8 @@ brackets while it can't take work. An agent whose driver ended without a turn re
 only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
 re-sent." The work may have finished before its report was lost, so the card doesn't say it
 stopped. The last thing seen is in the transcript just above, and on the list's second line.
-**Resume** starts the harness on the same session and clears the card; it doesn't settle that
-turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+**Resume** starts the harness on the same session and clears the card, from the start on; it doesn't
+settle that turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 ```
 ┌──────────────────────────────────────┐
