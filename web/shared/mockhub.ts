@@ -1092,7 +1092,8 @@ export class MockHub {
           const asking = this.agents.find((a) => agentID(a) === agentID({ m: boxMachine(q.box), term: q.agent }));
           const questions = asking && this.boxes.whole(asking, q.dialog);
           if (!questions) err("not_found");
-          else this.emit(c, { t: "ask.detail", re: q.id, dialog: q.dialog, inputSha: "", input: {}, questions });
+          else this.emit(c, { t: "ask.detail", re: q.id, dialog: q.dialog, inputSha: "", input: {}, questions,
+            ...(q.dialog === "q-plan-endless" ? { truncated: { bytes: 70000, lines: 900 } } : {}) });
           break;
         }
         const a = this.agents.find((a) => a.ask?.id === q.dialog);

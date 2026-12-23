@@ -10,6 +10,8 @@ export function readOnlyBody(
   plan: boolean,
   parts: AskQuestion[],
   q: BoxQuestion,
+  /** Even what `ask.fetch` brought was cut. */
+  truncated?: boolean,
 ) {
   if (plan)
     // Formatted as an agent's text is: it's something to read.
@@ -17,10 +19,19 @@ export function readOnlyBody(
         ${
           parts[0]?.question
             ? markdown(parts[0].question)
-            : html`<p>The agent has a plan and waits for your approval.</p>`
+            : html`<p>
+                The agent has a plan, but its text didn’t come. Ask to see it,
+                or approve it as it is.
+              </p>`
         }
       </div>
-      ${q.clipped ? html`<p class="box-question-more">Shortened to fit.</p>` : nothing}`;
+      ${
+        truncated
+          ? html`<p class="box-question-more">The rest is too long to show.</p>`
+          : q.clipped
+            ? html`<p class="box-question-more">Shortened to fit.</p>`
+            : nothing
+      }`;
   return html`<div class="ask-read-body" tabindex="0">
     ${parts.map(
       (part) =>

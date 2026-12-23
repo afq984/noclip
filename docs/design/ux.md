@@ -675,7 +675,10 @@ again, with "Your answer didn't reach the agent. Send it again." Still on its wa
 the card says "Not confirmed yet" (tasks/answer-questions-ux.md).
 
 A plan's card has "Plan", its text formatted as an agent's is, and one button, **Approve plan**,
-inert for the first 600 ms as answers are, and off while the rest of a cut plan is on its way. Text
+inert for the first 600 ms as answers are. A plan that the list cut can't be approved until the rest
+has come ("Couldn't load the whole plan.", "Try again"); where even that is cut, it says "The rest is
+too long to show." and can be approved. A plan whose text didn't come says so, and can be approved.
+While a plan is open the empty field reads "Ask for changes…". Text
 written into the field after the plan came goes back to the agent as what to change ("Asks for
 changes to the plan") and never approves; text that was there before is a message ("Goes in once the
 plan is answered"). The receipts are "You approved the plan" and "You asked for changes". While an

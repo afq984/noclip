@@ -769,6 +769,10 @@ hub-new-agent {
 .ask-plan > :first-child {
   margin-top: 0;
 }
+/* The numbers stand inside the card: beside its pinned head they would show through. */
+.ask-plan ol {
+  padding-left: 1.75em;
+}
 .ask-read-body {
   display: flex;
   flex-direction: column;
@@ -1122,7 +1126,7 @@ hub-new-agent {
   margin-top: var(--space-2);
 }
 .plan-changed {
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3) var(--space-2);
   color: var(--attention-text);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);

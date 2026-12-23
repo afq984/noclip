@@ -495,9 +495,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.detail = result;
       return true;
     }
-    this.askError = at
-      ? "Couldn’t load the whole question."
-      : "Couldn’t load the full prompt. Check Screen.";
+    this.askError = !at
+      ? "Couldn’t load the full prompt. Check Screen."
+      : this.model.boxAnswers.current(model.agent)?.kind === "plan"
+        ? "Couldn’t load the whole plan."
+        : "Couldn’t load the whole question.";
     return false;
   }
   private async showAll(ask: Ask) {
@@ -1064,7 +1066,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
         ${icon(this.collapsed ? "chev-up" : "chev-down")}
       </button>
       <div class="ask-body" id=${`ask-body-${q.id}`} ?hidden=${this.collapsed}>
-        ${readOnlyBody(plan, parts, whole ? uncut : q)}
+        ${readOnlyBody(plan, parts, whole ? uncut : q, !!this.detail?.truncated)}
         ${
           this.askError
             ? html`<p class="ask-note ask-note--muted" role="status">
@@ -1110,11 +1112,11 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private planActions(a: Agent, q: BoxQuestion) {
     const m = this.model;
     const sent = m.boxAnswers.pending(a);
-    // Not while the rest of a cut plan is on its way: it would be approved unread.
+    // A plan that the list cut is never approved before the rest of it has come.
     const disabled =
       !!sent ||
       !m.online ||
-      this.loading ||
+      (!!q.clipped && !this.detail) ||
       this.inertUntil > Date.now() ||
       !!boxHold(m, a) ||
       m.agentStops.underWay(a);
