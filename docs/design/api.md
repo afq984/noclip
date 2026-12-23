@@ -578,6 +578,8 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   Pass the opaque `next` cursor unchanged as `before` to get the following page. An empty `next` marks the last page.
   Rows are ordered by `last_seen_at DESC, machine, conv_key`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
+- **`cwd`:** of this computer's and host agents' rows, the home is written `~`, as for agents; other machines' are as
+  sighted. `q` finds a folder both ways.
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
