@@ -344,6 +344,8 @@ export class BoxAnswers {
       this.returns.add(
         setTimeout(() => {
           this.done.delete(x.question.id);
+          // What's in the field by now was written for the next question.
+          this.before.delete(x.question.id);
           this.tick.set(this.tick.get() + 1);
         }, relisted),
       );

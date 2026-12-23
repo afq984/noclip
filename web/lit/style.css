@@ -773,6 +773,13 @@ hub-new-agent {
 .ask-plan ol {
   padding-left: 1.75em;
 }
+.ask-plan ol.digits-2 {
+  padding-left: 2.25em;
+}
+.ask-plan ol.digits-3,
+.ask-plan ol.digits-4 {
+  padding-left: 3em;
+}
 .ask-read-body {
   display: flex;
   flex-direction: column;

@@ -626,8 +626,13 @@ test("a question answered elsewhere comes back if the hub goes on listing it", a
     });
   });
   await expect(card(page)).toContainText("Which theme?");
+  await field(page).fill("The dark one");
+  await expect(page.getByText("Answers the question")).toBeVisible();
   await page.clock.fastForward(5_000);
   await expect(card(page)).toContainText("Which generator?");
+  // What was typed for the other question doesn't answer this one.
+  await expect(field(page)).toHaveValue("The dark one");
+  await expect(page.getByText("Answers the question")).toHaveCount(0);
   await expect(receipt(page)).toHaveCount(0);
 });
 
