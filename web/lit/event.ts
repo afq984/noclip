@@ -119,10 +119,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   private onCard(callId: string) {
     const a = this.model.agent;
     if (!a) return false;
-    // A box's card doesn't say which call asked: the turn that has no result yet is that one.
-    return a.box
-      ? a.status === "working" || a.status === "blocked"
-      : a.ask?.callId === callId;
+    if (!a.box) return a.ask?.callId === callId;
+    if (a.status !== "working" && a.status !== "blocked") return false;
+    // A box's card doesn't say which call asked: one with no result, unless the user has written
+    // since, which began a later turn.
+    const events = this.model.page?.events ?? [];
+    const at = events.findIndex(
+      (e) => e.kind === "call" && e.callId === callId,
+    );
+    return !events
+      .slice(at + 1)
+      .some((e) => e.kind === "user" && e.source === "prompt");
   }
   /** A plan is something to read, not a tool's output: no tool name, and never red. */
   private plan(e: Extract<TranscriptEvent, { kind: "call" }>) {
