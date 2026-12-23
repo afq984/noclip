@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -87,6 +88,7 @@ type liveLoop struct {
 	last   map[string]string // each run's input and start-up
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
+	stuck  sync.Map          // messages whose failure is logged, by number
 	beside sync.WaitGroup
 }
 
@@ -179,8 +181,15 @@ func (x *liveLoop) deliver(ctx context.Context) error {
 	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
 	for _, w := range heads {
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			if w, err := x.dispatchPrompt(ctx, w, claude.Eligible); err == nil && w.Outcome != "" && ctx.Err() == nil {
+			sent, err := x.dispatchPrompt(ctx, w, claude.Eligible)
+			switch {
+			case ctx.Err() != nil:
+			case err == nil && sent.Outcome != "":
 				x.m.Wake(x.local.id) // for the next one
+			case err != nil:
+				if _, logged := x.stuck.LoadOrStore(w.HubID, true); !logged {
+					log.Printf("box %s: message %d to %s not sent: %v", w.Box, w.HubID, w.Job, err)
+				}
 			}
 		})
 	}

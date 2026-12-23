@@ -468,7 +468,8 @@ func (r records) settleInput(ctx context.Context, w input, outcome client.Outcom
 }
 
 // maxCuts is how often in a row an agent's writes may be cut off before a
-// message is given up. It may be what ends the hub each time.
+// message is given up. It may be what ends the hub each time. A cut write leaves
+// only a gap in the input IDs, so what deletes old rows must keep the latest.
 const maxCuts = 3
 
 // takeBack settles a prompt of which the box says that nothing was written, and
