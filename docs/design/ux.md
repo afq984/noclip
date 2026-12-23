@@ -315,7 +315,7 @@ composer's place has, above the field, "Goes on as a host agent: it can do anyth
 asking. Commands from the terminal don't come along.", and at the field "Continue here to send" with
 **Continue here** where Resume stands. What's typed stays and is never sent by itself. After the tap
 ("Continuing…") the same page becomes the agent's, with the draft; where another tap or device was
-first, it opens that agent the same way. A refusal is said at the field: still open elsewhere
+first, it opens that agent the same way. A refusal stands above the field, in place of the grey line, as one of Resume's does: still open elsewhere
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
 agents off: "To continue it here, turn on host agents in hub.toml."
 
