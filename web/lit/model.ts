@@ -864,6 +864,15 @@ export class HubStore extends HubState {
         for (const a of upsert)
           if (!this.agents.some((b) => identity(a) === identity(b)))
             this.agents = [...this.agents, a];
+        if (m.lines) {
+          const lines = new Map(m.lines.map((l) => [identity(l), l.line2]));
+          this.agents = this.agents.map((a) => {
+            const line2 = lines.get(identity(a));
+            if (line2 === undefined) return a;
+            const { line2: _, ...rest } = a;
+            return line2 ? { ...rest, line2 } : rest;
+          });
+        }
         // One that finishes while it's on screen is seen.
         this.seeResults();
         this.reconcileInputStatus();

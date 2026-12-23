@@ -265,11 +265,11 @@ func insertRequest(ctx context.Context, c *sql.Conn, w *input) error {
 }
 
 // Only the dispatcher can promote an existing hold. Its copy may be stale.
-func (r records) promote(ctx context.Context, w input, eligible eligibility) (input, bool, error) {
+func (r records) promote(ctx context.Context, w input, g *gate) (input, bool, error) {
 	if w.HubID == 0 || w.State != "held" || w.Kind != "message" {
 		return input{}, false, errStale
 	}
-	return r.allocateInput(ctx, w, false, eligible, nil)
+	return r.allocateInput(ctx, w, false, g, nil)
 }
 
 func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bool, error) {
@@ -277,9 +277,9 @@ func (r records) recordInput(ctx context.Context, w input, hold bool) (input, bo
 }
 
 // Only send=true authorises one Write.
-func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible eligibility, stop *stopPlan) (input, bool, error) {
+func (r records) allocateInput(ctx context.Context, w input, hold bool, g *gate, stop *stopPlan) (input, bool, error) {
 	send := false
-	err := r.db.Tx(ctx, func(c *sql.Conn) error { return allocate(ctx, c, &w, &send, hold, eligible, stop) })
+	err := r.db.Tx(ctx, func(c *sql.Conn) error { return allocate(ctx, c, &w, &send, hold, g, stop) })
 	if err != nil && (send || stop != nil && stop.fresh) {
 		return input{}, false, errors.Join(errInputCommit, err)
 	}
@@ -290,7 +290,7 @@ func (r records) allocateInput(ctx context.Context, w input, hold bool, eligible
 }
 
 // allocate is allocateInput within a transaction. Its commit authorises the Write.
-func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool, eligible eligibility, stop *stopPlan) error {
+func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool, g *gate, stop *stopPlan) error {
 	k, q := w.child, w.request
 	closing := q.Kind == "stop" || q.Kind == "drain"
 	saved, err := loadInput(ctx, c, k, q)
@@ -358,10 +358,10 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		return errStale
 	}
 	if cli && !hold && q.Kind == "message" {
-		if w.HubID == 0 || eligible == nil {
+		if w.HubID == 0 || g == nil {
 			return errStale
 		}
-		if ok, err := mayDispatch(ctx, c, *w, turn, eligible); err != nil || !ok {
+		if ok, err := g.mayDispatch(ctx, c, *w, turn); err != nil || !ok {
 			return err
 		}
 	} else if !hold && !closing && turn != q.Turn &&

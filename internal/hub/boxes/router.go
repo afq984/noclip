@@ -688,7 +688,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
-		readers: make(map[int]chan struct{}), pool: m.output, waiting: make(chan struct{}, 1),
+		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1),
 	}
 	m.routers[id] = r
 	return r, nil
@@ -768,6 +768,7 @@ type router struct {
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot
 	readers    map[int]chan struct{}
+	gates      map[int]*gate // kept until the router goes
 	pool       chan struct{}
 	waiting    chan struct{}
 	workers    sync.WaitGroup

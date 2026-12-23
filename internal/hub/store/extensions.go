@@ -1,0 +1,39 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+)
+
+// Numbered additions to the hub's own tables. Each has a marker in meta and
+// leaves user_version alone, so the last good hub can still open the store.
+var extensions = []struct{ marker, file string }{
+	{"notify_questions", "migrations/ext_0001_notify_questions.sql"},
+	{"notify_turns", "migrations/ext_0002_notify_turns.sql"},
+}
+
+func (s *Store) migrateExtensions() error {
+	ctx := context.Background()
+	return s.Tx(ctx, func(c *sql.Conn) error {
+		for _, x := range extensions {
+			var done int
+			if err := c.QueryRowContext(ctx, "SELECT count(*) FROM meta WHERE k=?", x.marker).Scan(&done); err != nil {
+				return err
+			}
+			if done > 0 {
+				continue
+			}
+			b, err := schema.ReadFile(x.file)
+			if err != nil {
+				return err
+			}
+			if _, err := c.ExecContext(ctx, string(b)); err != nil {
+				return err
+			}
+			if _, err := c.ExecContext(ctx, "INSERT INTO meta(k,v) VALUES(?,'1')", x.marker); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

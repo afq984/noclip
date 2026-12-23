@@ -962,6 +962,8 @@ export type HubMessage =
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
       approvalDefaults?: ApprovalDefault[];
+      /** New lines of box agents that didn't otherwise change. */
+      lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];
     }
   | { t: "sends.more"; since: number }
   | SendState

@@ -1088,9 +1088,11 @@ machine, is cut to 120 chars.
 | question | docs-site has a question | Which static site generator should I use? · sandbox-2 |
 | auth | api-refactor needs sign-in | Open the screen to continue · devbox |
 | blocked, no kind | api-refactor needs you | ‹dialog title or last screen line› · devbox |
-| error | fuzz stopped with an error | ‹status msg› · sandbox-2 |
+| turn failed, the agent still takes messages | fuzz hit an error | ‹status msg› · sandbox-2 |
+| process ended in the middle of a turn | fuzz stopped with an error | ‹status msg› · sandbox-2 |
 | finished | migrate-db finished (4m) | ‹first line of last reply› · devbox |
 | summary | 3 agents need you | api-refactor, docs-site, fuzz |
+| summary, not only questions | 3 agents have news | api-refactor, docs-site, fuzz |
 
 With **Show message text** off the body is only machine and kind ("devbox · Claude Code") and the
 push carries no dialog copy.

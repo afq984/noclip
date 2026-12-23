@@ -11,6 +11,7 @@ import {
   backgroundLine,
   boxOffer,
   listOrder,
+  rowSays,
   showsStopped,
   shownStatus,
   stopWarning,
@@ -1652,6 +1653,19 @@ test("a page that grows is stored at most every 2 s, and at once when it matters
   assert.deepEqual(since(), ["turn"]);
   model.agents = [agent];
 
+  // A new line alone comes without the agent.
+  const line2 = { text: "Edit docs/start.md", src: "step" as const };
+  receive({
+    t: "agents.delta",
+    epoch: "e",
+    v: 3,
+    upsert: [],
+    remove: [],
+    lines: [{ m: agent.m, term: agent.term, line2 }],
+  });
+  assert.deepEqual(model.agents, [{ ...agent, line2 }]);
+  since();
+
   write("left");
   model.route = "/";
   model.openRoute();
@@ -2444,4 +2458,37 @@ test("emptied background work is held a second, and takes only itself away", asy
   t.mock.timers.tick(1_000);
   assert.equal(model.agents[0]!.background, undefined);
   assert.equal(model.agents[0]!.line2?.text, "since");
+});
+
+test("a row says a question first, then background work, then what the agent does", () => {
+  const doing: Agent = {
+    m: "box:host",
+    term: "a",
+    box: { box: "host", agent: "a" },
+    kind: "claude",
+    harnessName: "Claude Code",
+    name: "claude",
+    status: "working",
+    completionSeq: 1,
+    queued: 0,
+    stale: false,
+    line2: { src: "step", text: "Edit docs/start.md" },
+  };
+  const says = (more: Partial<Agent>) =>
+    rowSays({ ...doing, ...more }, undefined);
+  assert.equal(says({}), "Edit docs/start.md");
+  assert.equal(says({ background: { agents: 2 } }), "2 subagents");
+  // Beside an open turn, a command is no news.
+  assert.equal(says({ background: { commands: 1 } }), "Edit docs/start.md");
+  assert.equal(
+    says({ status: "idle", background: { commands: 1 } }),
+    "1 command running",
+  );
+  const questions = [
+    { id: "q", since: 0, parts: [{ question: "Which one?" }] },
+  ];
+  assert.equal(
+    says({ status: "blocked", questions, background: { agents: 2 } }),
+    "Which one?",
+  );
 });

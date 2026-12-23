@@ -186,7 +186,7 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 	if calls.Load() != 0 || len(n.bursts) != 0 {
 		t.Fatal("managed agents notified", calls.Load(), n.bursts)
 	}
-	if badge, _ := attentionSummary(st.All()); badge != 0 {
+	if badge := n.attentionBadge(st.All()); badge != 0 {
 		t.Fatalf("managed agents added %d to the badge", badge)
 	}
 	var count int
@@ -230,7 +230,7 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if badge, _ := attentionSummary(st.All()); badge != 1 {
+	if badge := n.attentionBadge(st.All()); badge != 1 {
 		t.Fatalf("worker with an away manager should count toward the badge: %d", badge)
 	}
 	if err := db.DB.QueryRow("SELECT pushed FROM notifications WHERE terminal='worker0' AND kind='needs_you'").Scan(&count); err != nil || count != 1 || calls.Load() != 3 {
@@ -240,38 +240,3 @@ func TestManagedAgentsExcludedFromPushesSummariesAndBadge(t *testing.T) {
 
 // A boxed agent is pushed about in no way, though it reads as blocked for ever or
 // as long finished. A terminal agent beside it still is.
-func TestBoxAgentsAreNotPushed(t *testing.T) {
-	ctx := context.Background()
-	db := hubtest.Store(t)
-	auth := hubtest.Auth(t, db)
-	device, _ := hubtest.Pair(t, auth, "Phone")
-	st := state.New(db)
-	var calls atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(201) }))
-	defer server.Close()
-	n := New(db, st, &webpush.Sender{Key: auth.Secrets.VAPID, Subject: "mailto:op@example.com", Client: server.Client()})
-	n.NeedsDelay, n.ReminderDelay, n.FinishedDelay = 0, 0, 0
-	pub, _ := ecdh.P256().GenerateKey(rand.Reader)
-	key := make([]byte, 16)
-	rand.Read(key)
-	if err := n.Subscribe(ctx, device.ID, server.URL+"/push", base64.RawURLEncoding.EncodeToString(pub.PublicKey().Bytes()), base64.RawURLEncoding.EncodeToString(key), ""); err != nil {
-		t.Fatal(err)
-	}
-	st.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running"})
-	boxed := func(term, status string) hub.Agent {
-		return hub.Agent{M: "box:b-1", Term: term, Box: &hub.BoxRef{Box: "b-1", Agent: term}, Status: status,
-			TurnStartedAt: 1, SettledAt: 100000}
-	}
-	st.BoxAgents("b-1", []hub.Agent{boxed("a-1", "blocked"), boxed("a-2", "idle")})
-	st.Machine(hub.Machine{M: "local", State: "up"})
-	if err := st.Snapshot(ctx, "local", []hub.Agent{{Term: "t", Status: "blocked", StateSeq: 1}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := n.Tick(ctx, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	var boxes, others int
-	if err := db.DB.QueryRow("SELECT count(*) FILTER (WHERE machine LIKE 'box:%'), count(*) FILTER (WHERE machine='local') FROM notifications").Scan(&boxes, &others); err != nil || boxes != 0 || others == 0 {
-		t.Fatal("boxed", boxes, "terminal", others, err)
-	}
-}

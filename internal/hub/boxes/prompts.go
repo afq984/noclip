@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -131,18 +132,41 @@ func (r *router) holdPrompt(ctx context.Context, k child, q request, blocks []pr
 // result leaves the head on hold until a later observation or settlement.
 type eligibility func(claude.Queue) (bool, error)
 
+// gate decides on a run's holds, one at a time. It keeps which of the written
+// messages may still wait in the CLI: those from hub ID next on, and open. The
+// others were released, which is for good, so they are read once, not again for
+// each hold. The zero one has read none.
+type gate struct {
+	eligible eligibility
+	next     uint64
+	open     []uint64
+}
+
+// gateOf is a process's gate, which its writer's slot guards.
+func (r *router) gateOf(process int, eligible eligibility) *gate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g := r.gates[process]
+	if g == nil {
+		g = &gate{}
+		r.gates[process] = g
+	}
+	g.eligible = eligible
+	return g
+}
+
 func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibility) (input, error) {
 	if w.HubID == 0 || w.LineID == "" || eligible == nil {
 		return input{}, errStale
 	}
 	return r.issueInput(ctx, w, nil, func(ctx context.Context, db records) (input, bool, error) {
-		return db.promote(ctx, w, eligible)
+		return db.promote(ctx, w, r.gateOf(w.Process, eligible))
 	})
 }
 
 // Read the head and its history on the allocating connection. A missing
 // or foreign input must fail the scan, never silently return queue space.
-func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligible eligibility) (bool, error) {
+func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string) (bool, error) {
 	var head uint64
 	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held
 		WHERE box=?1 AND job=?2 AND state='held' AND NOT EXISTS
@@ -158,28 +182,26 @@ func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligibl
 		w.Box, w.Instance, w.Process).Scan(&q.Stdout, &q.Stderr, &q.Version, &q.State, &q.Session); err != nil {
 		return false, err
 	}
-	rows, err := c.QueryContext(ctx, `WITH results AS (
-		SELECT turn,max(end_offset) AS last FROM box_events WHERE box=?1 AND instance=?2 AND process=?3
-		AND stream='stdout' AND decision='applied' AND kind='result' GROUP BY turn)
-		SELECT r.line_id,r.line_bytes,coalesce(i.outcome,''),coalesce(e.kind,''),coalesce(e.turn,''),coalesce(e.version,0),e.payload,
-			coalesce(results.last>e.end_offset,0)
-		FROM box_requests r INDEXED BY box_request_job
-		LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
-			AND i.instance=?2 AND i.process=?3
-		LEFT JOIN box_events e ON e.box=r.box AND e.instance=?2 AND e.process=?3 AND e.matched_hub_id=r.hub_id
-			AND e.stream='stdout' AND e.decision='applied' AND e.correlation=r.line_id AND e.kind IN ('receipt','listed')
-		LEFT JOIN results ON e.kind='listed' AND e.turn=results.turn
-		WHERE r.box=?1 AND r.job=?4 AND r.kind='message' AND r.state='dispatched'
-		ORDER BY r.hub_id,e.end_offset,e.ordinal`, w.Box, w.Instance, w.Process, w.Job)
+	open, err := json.Marshal(g.open)
+	if err != nil {
+		return false, err
+	}
+	written := writtenAll
+	if g.next != 0 {
+		written = writtenSince
+	}
+	rows, err := c.QueryContext(ctx, written, w.Box, w.Instance, w.Process, w.Job, g.next, string(open))
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
+	var ids []uint64 // of q.Written
 	for rows.Next() {
+		var id uint64
 		var p claude.WrittenPrompt
 		var e claude.PromptEvent
 		var outcome string
-		if err := rows.Scan(&p.LineID, &p.LineBytes, &outcome, &e.Kind, &e.Turn, &e.Version, &e.Payload, &e.Result); err != nil {
+		if err := rows.Scan(&id, &p.LineID, &p.LineBytes, &outcome, &e.Kind, &e.Turn, &e.Version, &e.Payload, &e.Result); err != nil {
 			return false, err
 		}
 		if outcome != "written" {
@@ -187,7 +209,7 @@ func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligibl
 		}
 		n := len(q.Written)
 		if n == 0 || q.Written[n-1].LineID != p.LineID {
-			q.Written = append(q.Written, p)
+			q.Written, ids = append(q.Written, p), append(ids, id)
 		}
 		if e.Kind != "" {
 			last := &q.Written[len(q.Written)-1]
@@ -197,5 +219,34 @@ func mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string, eligibl
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	return eligible(q)
+	ok, err := g.eligible(q)
+	if err != nil {
+		return false, err
+	}
+	// Holds go in the order of their IDs, so no other message before w will.
+	g.next, g.open = w.HubID, nil
+	for i, p := range q.Written {
+		if !p.Released() {
+			g.open = append(g.open, ids[i])
+		}
+	}
+	return ok, nil
 }
+
+// What a run was written, with what Claude Code said of each: all of it, or what
+// a gate hasn't seen released.
+const (
+	writtenAll   = `SELECT ` + writtenRow + ` FROM box_requests r INDEXED BY box_request_job ` + writtenRest
+	writtenSince = `SELECT ` + writtenRow + ` FROM (SELECT value AS hub_id FROM json_each(?6)
+		UNION SELECT hub_id FROM box_requests WHERE box=?1 AND hub_id>=?5) n
+		CROSS JOIN box_requests r ON r.hub_id=n.hub_id ` + writtenRest
+	writtenRow = `r.hub_id,r.line_id,r.line_bytes,coalesce(i.outcome,''),coalesce(e.kind,''),coalesce(e.turn,''),coalesce(e.version,0),e.payload,
+		e.kind='listed' AND EXISTS (SELECT 1 FROM box_events x INDEXED BY box_event_turn WHERE x.box=?1 AND x.instance=?2 AND x.process=?3
+			AND x.kind='result' AND x.turn=e.turn AND x.decision='applied' AND x.stream='stdout' AND x.end_offset>e.end_offset) IS TRUE`
+	writtenRest = `LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
+			AND i.instance=?2 AND i.process=?3
+		LEFT JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.instance=?2 AND e.process=?3 AND e.matched_hub_id=r.hub_id
+			AND e.stream='stdout' AND e.decision='applied' AND e.correlation=r.line_id AND e.kind IN ('receipt','listed')
+		WHERE r.box=?1 AND r.job=?4 AND r.kind='message' AND r.state='dispatched'
+		ORDER BY r.hub_id,e.end_offset,e.ordinal`
+)

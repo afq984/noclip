@@ -4,6 +4,7 @@ go_library(
     name = "store",
     srcs = [
         "boxes.go",
+        "extensions.go",
         "store.go",
     ],
     embedsrcs = [
@@ -19,6 +20,8 @@ go_library(
         "migrations/0010_approval_default_values.sql",
         "migrations/0011_file_links.sql",
         "migrations/0012_managed_managers.sql",
+        "migrations/ext_0001_notify_questions.sql",
+        "migrations/ext_0002_notify_turns.sql",
         "schema.sql",
         "boxes.sql",
     ],

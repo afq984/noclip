@@ -135,10 +135,11 @@ test("box frames stay within their budgets with real IDs and hostile text", asyn
     active: true }) <= 160);
   const worst = realAgent(box.box, { cwd: "d".repeat(boxLimits.folder), turn: real("t-"), outcome: "unknown",
     name: "n".repeat(boxLimits.name), startedBy: real("a-"),
+    line2: { src: "reply", text: "x".repeat(200) }, background: { agents: 999, commands: 999 },
     driver: { state: "unconfirmed", run: real("j-"), reason: "start_unconfirmed", resume: true,
       loss: { id: "f".repeat(64), stdout: { from: "9".repeat(19), to: "9".repeat(19), damaged: false },
         stderr: { from: "9".repeat(19), to: null, damaged: false } } } });
-  assert.ok(encodedBytes(worst) <= 1280, String(encodedBytes(worst)));
+  assert.ok(encodedBytes(worst) <= 1536, String(encodedBytes(worst)));
   assert.ok(encodedBytes(delta({ upsert: [{ ...worst, questions: asked.shown, moreQuestions: asked.more }] })) <= 4608);
 
   const { result } = await setup("running");

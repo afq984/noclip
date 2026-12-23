@@ -942,6 +942,12 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
   output goes into them. A loss amount rests on the box's report and is for display only. The exception is
   `driver.error`, on a `failed` driver: the harness's last lines on stderr as plain text, at most 512 B and never cut
   within a character, shown as text and deciding nothing. It's left out if nothing was printed.
+- **`line2` is from the box's output,** as `driver.error` is: it is for display only, cleaned, and decides nothing.
+  While the agent works or is blocked it is the tool it last began to use in this run ("Edit docs/start.md", with the path under the agent's
+  folder, or the command; `src: "step"`), else the first line of what it last wrote (`src: "reply"`), at most 120
+  characters and 200 encoded bytes. Claude agents only. A new line alone doesn't send the agent: every 5 s one
+  `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved, so after a hub restart an
+  agent has none until it writes again.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
@@ -1397,7 +1403,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1,280 B with the longest folder and name, a starter and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,536 B with the longest folder, name and `line2`, a starter and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 
@@ -1586,11 +1592,12 @@ the 16-byte tag and the delimiter.
 ```
 
 **Fields.**
-- **`type`:** `needs_you | reminder | finished | unreachable | summary`.
+- **`type`:** `needs_you | reminder | finished | error | unreachable | summary`.
 - **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
 - **`badge`:** the *Needs you* count.
-- **`resolved`:** up to 20 tags of agents that no longer need you; the SW closes their
-  notifications.
+- **`resolved`:** up to 20 tags of agents whose latest push asked for you (`needs_you`, `reminder`,
+  `chat_question`) and who no longer need you, the newest first; the SW closes their notifications.
+  A `finished` or `error` notification stays until it is opened or dismissed.
 
 **`ask`.**
 - **Budget:** at most 2,048 bytes, filled in priority order:
@@ -1616,6 +1623,36 @@ open.
 | `unreachable` | `u<down_since>` | a machine has been `down` for 5 min |
 | errors | — | nothing on herdr 0.9.5, which has no `error` status |
 
+**Box and host agents** are pushed from the hub's records. One that another agent started
+(`startedBy`) gets no push, though the badge counts it as the app's *Needs you* does, and one the hub doesn't see now waits. `needs_you`:
+status `blocked` for 20 s; the episode is the question that began the blocked period, which lasts while
+a question seen in it is still open, and is kept in `notify_questions` so that a restart of the hub
+neither repeats it nor loses one that was never pushed. The body is the box and the harness, or with
+message text shown the question's first 120 characters; the tap opens the conversation.
+
+`finished`: the completion count went up, no turn is open, no subagent runs and 20 s have passed;
+a command still running is named in the body. Turns under 1 min send none; one that no look saw open
+counts from the look before. A turn that took in a message of the user's is pushed 20 s after it
+ends, also while turns that others started follow it; another message of the user's holds it until
+that turn ends. One that only an agent's message or a background task started waits while any agent
+this one started, directly or further down, works, and one push covers all that waited; an agent
+that waits for an answer doesn't hold it. An Interrupt or Stop sends none, also for what was still
+waiting, and nor does a box that stops while a push is held back.
+`error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
+kept running. The first reads "‹name› hit an error", as the agent still takes messages; one whose
+process has ended reads "‹name› stopped with an error". It doesn't wait for turns that others start.
+After one, an error result is silent until a turn succeeds or the user writes. `notify_turns` keeps
+what was dealt with: an agent met for the first time is taken as it stands, and a turn that ended
+while the hub was off sends one push. Turns of an earlier run aren't read.
+
+A box or the host that stops without a Stop, with agents in the middle of a turn, is one `error` push,
+"Host stopped" or "Box web stopped", "3 agents were working", and none per agent: 20 s after its run
+ended as `exited` or `replacement`, unless the user has stopped the box or started or resumed an agent
+there since. A hub restart alone sends nothing; a reboot sends one once the hub has found the box gone,
+however long the computer was off. The push is given up an hour after that finding, so that an old
+record is never pushed: at an upgrade, or once its row in `notifications` is deleted. A turn that began
+and was cut while the hub was off isn't counted.
+
 **At fire time:**
 1. **Transaction 1** does `INSERT OR IGNORE` with `result='pending'`. If nothing was inserted, the
    episode was already decided (even before a restart), so stop.
@@ -1632,7 +1669,7 @@ open.
 **Summary.**
 - **Bursts:** per device, when a third push would go within 10 s of the first, it and any later ones
   in that window become one `summary`, sent when the window closes. It reads "3 agents need you",
-  the body lists the names, and `resolved` lists the tags it covers.
+  or "3 agents have news" if one of them isn't a question, the body lists the names, and `resolved` lists the tags it covers.
 - **Snooze:** a snooze that ends with `snoozed_n > 0` sends one summary and resets the counters.
 
 ## 5. Hub ↔ coordinator protocol 3

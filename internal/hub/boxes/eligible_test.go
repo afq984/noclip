@@ -42,9 +42,11 @@ func TestEligibleRows(t *testing.T) {
 		check(t, f.settleInput(ctx, w, client.Written))
 		return w
 	}
+	var read int
+	g := &gate{eligible: func(q claude.Queue) (bool, error) { read = len(q.Written); return claude.Eligible(q) }} // one for all, as a router has it
 	goes := func(h input, want bool) input {
 		t.Helper()
-		got, send, err := f.promote(ctx, h, claude.Eligible)
+		got, send, err := f.promote(ctx, h, g)
 		if err != nil || send != want || send && got.State != "dispatched" {
 			t.Fatalf("head %s: %+v, %t %v, want %t", h.Key, got, send, err, want)
 		}
@@ -83,7 +85,7 @@ func TestEligibleRows(t *testing.T) {
 	f.reopen(t)
 	after := f.hold(t, k, "after", claude.LineID(b.ID, "device", "after"))
 	calls := 0
-	got, send, err := f.promote(ctx, after, func(q claude.Queue) (bool, error) { calls++; return claude.Eligible(q) })
+	got, send, err := f.promote(ctx, after, &gate{eligible: func(q claude.Queue) (bool, error) { calls++; return claude.Eligible(q) }})
 	if send || calls != 0 || err == nil { // 7b bars the snapshot while an input is pending
 		t.Fatalf("while pending: %+v %t %v, %d calls", got, send, err, calls)
 	}
@@ -92,5 +94,8 @@ func TestEligibleRows(t *testing.T) {
 	f.reopen(t)
 	if got := goes(after, true); f.point(t, k).Stdout != at {
 		t.Fatalf("stdout moved: %+v", got)
+	}
+	if read != 3 { // a was released long ago
+		t.Errorf("read %d written messages again, want 3", read)
 	}
 }

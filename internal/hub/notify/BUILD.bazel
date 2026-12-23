@@ -3,13 +3,18 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "notify",
     srcs = [
+        "box.go",
         "chat.go",
         "notify.go",
+        "stopped.go",
+        "turns.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/notify",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/box/launch",
         "//internal/hub",
+        "//internal/hub/boxes",
         "//internal/hub/secrets",
         "//internal/hub/state",
         "//internal/hub/store",
@@ -19,12 +24,17 @@ go_library(
 
 go_test(
     name = "notify_test",
-    srcs = ["notify_test.go"],
+    srcs = [
+        "box_test.go",
+        "notify_test.go",
+    ],
     embed = [":notify"],
     deps = [
         "//internal/hub",
+        "//internal/hub/boxes",
         "//internal/hub/hubtest",
         "//internal/hub/state",
+        "//internal/hub/store",
         "//internal/hub/webpush",
     ],
 )

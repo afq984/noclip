@@ -44,6 +44,30 @@ export function backgroundLine(a: Agent) {
   if (commands && a.status === "idle")
     return `${counted(commands, "command")} running`;
 }
+/**
+ * What a row's second line says of the agent itself: what it asks first, then its work in the
+ * background, then what it's doing or last wrote (`line2`).
+ */
+export function rowSays(a: Agent, driven: { line?: string } | undefined) {
+  return (
+    a.ask?.title ??
+    // The first words of a box agent's first question, as plain text.
+    (a.status === "blocked"
+      ? a.questions?.[0]?.parts[0]?.question
+      : undefined) ??
+    backgroundLine(a) ??
+    (driven
+      ? (driven.line ?? a.line2?.text)
+      : (a.line2?.text ??
+        (a.status === "unknown"
+          ? "Status unknown"
+          : // Said of a terminal agent that has had output before: a start
+            // isn't trouble. A box's agent with no line says nothing.
+            a.completionSeq && !a.box
+            ? "No recent output"
+            : "")))
+  );
+}
 /** The counts the conversation's header puts after the state's word. */
 export function backgroundCounts(a: Agent) {
   const { agents, commands } = a.background ?? {};

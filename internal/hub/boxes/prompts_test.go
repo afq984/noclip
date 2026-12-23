@@ -19,7 +19,7 @@ func allowPrompt(claude.Queue) (bool, error) { return true, nil }
 
 // Record tests supply a permissive adapter to exercise the hub's own guards.
 func (r records) dispatchHeld(ctx context.Context, w input) (input, bool, error) {
-	return r.promote(ctx, w, allowPrompt)
+	return r.promote(ctx, w, &gate{eligible: allowPrompt})
 }
 
 func TestPromptSlotGuard(t *testing.T) {

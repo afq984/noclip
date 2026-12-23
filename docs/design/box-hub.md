@@ -142,7 +142,9 @@ anything new, however old it is.
 ## Migration rule
 
 The last good hub must be able to open the live store after rollback. Additive extensions
-get their own markers. The box tables use `meta['box_schema']`, initially `1`, and leave
+get their own markers. An addition to the hub's own tables is a numbered file of its own,
+`migrations/ext_NNNN_….sql`, listed with its marker in `store/extensions.go`; it adds tables, never
+changes one the last good hub reads, and leaves `user_version` alone. The box tables use `meta['box_schema']`, initially `1`, and leave
 the base schema and `user_version` at 12. Advance the base version only when the last
 good binary can read the new version. Restoring an older database could lose evidence
 of requests already sent and events already acknowledged.

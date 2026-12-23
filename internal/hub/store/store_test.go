@@ -69,7 +69,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -101,6 +101,55 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(dir, "hub.db.pre-0")); !os.IsNotExist(e) {
 		t.Fatal("old migration backup retained")
+	}
+}
+
+// What was pushed for a box's agent stays while a hub that doesn't know the table
+// writes to the store, so the next one sends nothing again.
+func TestExtensionRowsSurviveTheLastGoodHub(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	write := func(open func(string) (*Store, error), query string) {
+		t.Helper()
+		s, err := open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.DB.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(Open, `INSERT INTO notify_questions VALUES('box:host','a-1','q-1','q-1',1);
+		INSERT INTO notifications(machine,terminal,episode,kind,decided_at,result) VALUES('box:host','a-1','q-1','needs_you',1,'sent')`)
+	write(openBase, `INSERT INTO meta(k,v) VALUES('written by','the last good hub');
+		INSERT INTO notifications(machine,terminal,episode,kind,decided_at,result) VALUES('local','t','b1','needs_you',1,'sent')`)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got string
+	if err := s.DB.QueryRow(`SELECT (SELECT group_concat(machine||' '||agent||' '||episode) FROM notify_questions) || '; ' ||
+		(SELECT count(*) FROM notifications)`).Scan(&got); err != nil || got != "box:host a-1 q-1; 2" {
+		t.Fatal(got, err)
+	}
+}
+
+// An extension reaches a store the last good hub made, and that hub, which knows
+// only the base, opens it again afterwards.
+func TestExtensionsKeepTheBaseVersion(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	for i, open := range []func(string) (*Store, error){openBase, Open, openBase, Open} {
+		s, err := open(dir)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		var version, tables int
+		err = s.DB.QueryRow("SELECT user_version, (SELECT count(*) FROM sqlite_schema WHERE name='notify_questions') FROM pragma_user_version").Scan(&version, &tables)
+		s.Close()
+		if err != nil || version != 12 || tables != min(i, 1) {
+			t.Fatalf("open %d: version %d, %d tables, %v", i, version, tables, err)
+		}
 	}
 }
 

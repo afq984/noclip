@@ -12,6 +12,7 @@ go_library(
         "changed.go",
         "claude.go",
         "controls.go",
+        "cuts.go",
         "helper.go",
         "host.go",
         "hostfolder.go",
@@ -44,6 +45,7 @@ go_library(
         "sends.go",
         "starts.go",
         "supervisor.go",
+        "turns.go",
         "views.go",
         "writer.go",
     ],
@@ -68,6 +70,7 @@ go_test(
     name = "boxes_test",
     timeout = "long",  # On a busy machine a shard comes close to five minutes.
     srcs = [
+        "activity_test.go",
         "admission_crash_test.go",
         "admission_test.go",
         "agentresume_test.go",
@@ -81,12 +84,14 @@ go_test(
         "claude_test.go",
         "controls_test.go",
         "creation_test.go",
+        "cuts_test.go",
         "delivery_test.go",
         "eligible_test.go",
         "exited_test.go",
         "faulted_test.go",
         "flood_left_test.go",
         "helper_test.go",
+        "history_cost_test.go",
         "host_test.go",
         "hostfolder_test.go",
         "initialize_cut_test.go",
@@ -133,7 +138,9 @@ go_test(
         "supervisor_box_test.go",
         "supervisor_test.go",
         "transcript_test.go",
+        "turns_test.go",
         "unsaved_test.go",
+        "views_real_test.go",
         "views_test.go",
         "writer_test.go",
     ],
@@ -145,7 +152,8 @@ go_test(
         "@claude_code_linux_amd64//:claude",  # keep
     ],
     embed = [":boxes"],
-    # TestRealClaudeInBox runs the pinned CLI in bubblewrap, against a local stub.
+    # TestRealClaudeInBox and TestViewsRealClaude run the pinned CLI in bubblewrap, against a
+    # local stub.
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
