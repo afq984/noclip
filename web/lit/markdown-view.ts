@@ -93,7 +93,12 @@ export function markdownBlocks(
         return html`<hr />`;
       case "list":
         return b.ordered
-          ? html`<ol start=${b.start === 1 ? nothing : b.start}>
+          ? // The class says how many digits the longest number has, for a list that must
+            // keep its numbers inside (the plan's card).
+            html`<ol
+              class=${`digits-${String(b.start + b.items.length - 1).length}`}
+              start=${b.start === 1 ? nothing : b.start}
+            >
               ${b.items.map((s) => html`<li>${spans(s, opts)}</li>`)}
             </ol>`
           : html`<ul>
