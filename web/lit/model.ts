@@ -601,9 +601,8 @@ export class HubStore extends HubState {
           : this.agent?.status === "working" ||
               this.agent?.status === "blocked" ||
               // A starting box agent takes a message, which waits until it's ready.
-              (!this.agent?.outcome &&
-                (this.agent?.driver?.state === "starting" ||
-                  this.agent?.driver?.state === "initializing"))
+              this.agent?.driver?.state === "starting" ||
+              this.agent?.driver?.state === "initializing"
             ? "Queue"
             : "Send";
   }
