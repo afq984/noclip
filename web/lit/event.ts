@@ -472,7 +472,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${lineCount(e.lines)}</small
-          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question}: ${a.answer}</p>`)}
+          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
           ? html`<details ?open=${this.opened}>

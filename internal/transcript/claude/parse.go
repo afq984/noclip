@@ -446,6 +446,15 @@ func result(raw, b *t.Value) t.Event {
 	for _, p := range raw.Get("answers").Pairs() {
 		r.Answers = append(r.Answers, t.QA{Question: p.Key, Answer: p.Value.String()})
 	}
+	// A reply typed to a whole card is filed apart. It answers the card's one
+	// question, and of several none in particular.
+	if asked, reply := raw.Get("questions").List(), raw.Get("response").String(); len(asked) > 0 && reply != "" {
+		qa := t.QA{Answer: reply}
+		if len(asked) == 1 {
+			qa.Question = asked[0].Get("question").String()
+		}
+		r.Answers = append(r.Answers, qa)
+	}
 	if patch := raw.Get("structuredPatch").List(); len(patch) > 0 {
 		f := t.FileDiff{Path: t.Pick(raw, "filePath", "file_path", "path"), Op: "modify"}
 		for _, h := range patch {

@@ -136,6 +136,21 @@ test.describe("on a phone", () => {
     await expect(rows(page).locator(".chosen")).toHaveCount(0);
   });
 
+  test("a reply to no one question has no colon before it", async ({
+    page,
+  }) => {
+    // What's written under a tool's result, for one that isn't drawn as a question.
+    await append(page, [
+      call(1, "q6", { name: "Ask", tool: "other", questions: undefined }),
+      result(2, "q6", { answers: [{ question: "", answer: "Neither." }] }),
+    ]);
+    const step = page.locator("hub-transcript").getByTestId("tool-toggle");
+    await step.click();
+    await expect(
+      page.locator(".tool-result p", { hasText: "Neither." }),
+    ).toHaveText("Neither.");
+  });
+
   test("an unanswered one says so, and turning to planning is said in words", async ({
     page,
   }) => {

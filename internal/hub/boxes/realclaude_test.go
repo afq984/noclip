@@ -424,7 +424,7 @@ func TestRealClaudeResumeUnsaved(t *testing.T) {
 }
 
 // The pinned Claude Code takes the user's answers to its question, and hands them
-// to the model as they were given.
+// to the model as they were given. The agent's page then shows them.
 func TestRealClaudeAnswer(t *testing.T) {
 	if os.Getenv(insideReal) == "" {
 		isolateClaude(t)
@@ -432,11 +432,13 @@ func TestRealClaudeAnswer(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		Send
-		want []string
+		want  []string
+		shown []transcript.QA
 	}{
 		"picks": {Send{Answers: []agentwire.Answer{{Q: 0, Picks: []int{1}}, {Q: 1, Picks: []int{0, 1}, Text: "and <L>"}}},
-			[]string{`color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`}},
-		"words": {Send{Text: "Neither.\nAsk me later."}, []string{`Neither.`, `Ask me later.`}},
+			[]string{`color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`},
+			[]transcript.QA{{Question: "Which \ufffd color?", Answer: "Blue & green"}, {Question: "Which sizes?", Answer: "S, M, and <L>"}}},
+		"words": {Send{Text: "Neither.\nAsk me later."}, []string{`Neither.`, `Ask me later.`}, []transcript.QA{{Answer: "Neither.\nAsk me later."}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got atomic.Value
@@ -491,6 +493,23 @@ func TestRealClaudeAnswer(t *testing.T) {
 				if b := asJSON(want); !strings.Contains(said, want) && !strings.Contains(said, string(b[1:len(b)-1])) {
 					t.Errorf("the model wasn't told %q", want)
 				}
+			}
+			page, err := f.m.Converse(id, started.Agent)
+			check(t, err)
+			defer page.Close()
+			var shown []transcript.QA
+			until(t, "the answer on the page", func() bool {
+				for _, e := range page.Next().Entries {
+					for _, event := range e.Events {
+						if event.Result != nil && len(event.Result.Answers) > 0 {
+							shown = event.Result.Answers
+						}
+					}
+				}
+				return shown != nil
+			})
+			if !slices.Equal(shown, c.shown) {
+				t.Errorf("the page shows %+v", shown)
 			}
 			all := f.appSays(t, "device")
 			for _, s := range all {

@@ -101,6 +101,32 @@ func TestUserOrigins(tst *testing.T) {
 	}
 }
 
+// What the user answered to a card. The rows are as 2.1.332 and 2.1.355 write them.
+func TestAnswers(tst *testing.T) {
+	const color = `{"question":"Which color?","header":"Color","multiSelect":false,"options":[{"label":"Red"},{"label":"Blue"}]}`
+	const parts = `{"question":"Which parts?","header":"Parts","multiSelect":true,"options":[{"label":"Head"},{"label":"Body, whole"}]}`
+	for name, c := range map[string]struct {
+		result string
+		want   [][2]string // question and answer
+	}{
+		"one picked":                  {`{"questions":[` + color + `],"answers":{"Which color?":"Blue"}}`, [][2]string{{"Which color?", "Blue"}}},
+		"several picked":              {`{"questions":[` + parts + `],"answers":{"Which parts?":"Head, Body, whole"}}`, [][2]string{{"Which parts?", "Head, Body, whole"}}},
+		"own words":                   {`{"questions":[` + color + `],"answers":{"Which color?":"Green,\nlike \"this\""},"annotations":{}}`, [][2]string{{"Which color?", "Green,\nlike \"this\""}}},
+		"two questions":               {`{"questions":[` + color + `,` + parts + `],"answers":{"Which color?":"Red","Which parts?":"Head"}}`, [][2]string{{"Which color?", "Red"}, {"Which parts?", "Head"}}},
+		"a reply to the card":         {`{"questions":[` + color + `],"answers":{},"response":"Neither.\nAsk me later."}`, [][2]string{{"Which color?", "Neither.\nAsk me later."}}},
+		"a reply to two questions":    {`{"questions":[` + color + `,` + parts + `],"answers":{},"response":"Neither."}`, [][2]string{{"", "Neither."}}},
+		"turned down":                 {`"Error: not now"`, nil},
+		"another tool's \"response\"": {`{"response":"200 OK"}`, nil},
+	} {
+		for _, key := range []string{"toolUseResult", "tool_use_result"} { // in the file, and as it's printed
+			r := parse(tst, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"x"}]},"`+key+`":`+c.result+`}`, false)[0].Result
+			if !slices.EqualFunc(r.Answers, c.want, func(got t.QA, want [2]string) bool { return got == t.QA{Question: want[0], Answer: want[1]} }) {
+				tst.Errorf("%s, %s: %+v", name, key, r.Answers)
+			}
+		}
+	}
+}
+
 // A plan is shown whole, with what became of it. The rows are as 2.1.332 writes
 // them, and tool_use_result is what it prints.
 func TestPlan(tst *testing.T) {
