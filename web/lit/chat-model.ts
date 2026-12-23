@@ -10,6 +10,7 @@ import type {
 import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { transcriptRange, type HubStore } from "./model.ts";
+import { notSent } from "./storage.ts";
 
 export function chatDeliveryHint(
   m: HubStore,
@@ -788,7 +789,8 @@ export class ChatModel {
       body,
       attachments: attach.flatMap((x) => (x.blob ? [x.blob] : [])),
     };
-    if (await this.submit(request, local, a.chat?.since))
+    const inField = this.host.draft === body;
+    if (await this.submit(request, local, a.chat?.since, inField))
       this.finishDraft(agent, body, attach);
   }
   async retryMessage(message: ChatMessage) {
@@ -812,11 +814,12 @@ export class ChatModel {
     request: Omit<ChatSend, "id">,
     local: ChatMessage,
     since?: number,
+    inField = false,
   ) {
     const cid = request.cid;
     this.host.retireAnswers(request);
     if (!this.host.online || !this.host.authenticated) {
-      await this.persistHeld([
+      const saved = await this.persistHeld([
         ...this.held.get().filter((entry) => entry.request.cid !== cid),
         {
           request,
@@ -824,6 +827,13 @@ export class ChatModel {
           ...(since !== undefined ? { since } : {}),
         },
       ]);
+      // Neither saved nor able to go: it isn't held, so its field keeps it.
+      const offline = !this.host.online || !this.host.authenticated;
+      if (saved === false && inField && offline) {
+        void this.discardHeld(cid);
+        this.host.error = notSent;
+        return false;
+      }
       return true;
     }
     local.delivery = { state: "sending", cancellable: false };

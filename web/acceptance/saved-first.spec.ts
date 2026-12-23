@@ -285,3 +285,81 @@ test("a Start whose write is given up on keeps its message until the hub answers
     "Look around",
   );
 });
+
+/** From now on a write is aborted, as where there's no room. */
+const fillStore = (page: Page) =>
+  page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      const request = put.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+  });
+async function goOffline(page: Page) {
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            document.querySelector("hub-app") as unknown as {
+              hub: { online: boolean };
+            }
+          ).hub.online,
+      ),
+    )
+    .toBe(false);
+}
+const messageFields = [
+  [
+    "a box agent",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  ],
+  ["a terminal agent", "/a/local/live?mock=1"],
+  ["a chat", "/a/local/builder?mock=1&scenario=chat"],
+] as const;
+for (const [whose, url] of messageFields)
+  for (const [how, spoil] of [
+    ["refuses", breakWrites],
+    ["has no room for", fillStore],
+  ] as const)
+    test(`offline, a message to ${whose} that the store ${how} stays in its field`, async ({
+      page,
+    }) => {
+      await page.goto(url);
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      const field = page.getByTestId("composer-input");
+      await field.fill("Precious words");
+      await goOffline(page);
+      await spoil(page);
+      await page.getByTestId("composer-send").click();
+      await expect(
+        page.getByText("Not sent: it couldn't be saved on this device."),
+      ).toBeVisible();
+      await expect(field).toHaveValue("Precious words");
+      const queued = page
+        .getByTestId("pending-message")
+        .or(page.getByTestId("chat-pending"));
+      await expect(queued).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      await expect(field).toHaveValue("Precious words");
+      await expect(queued).toHaveCount(0);
+    });
+
+test("online, a message the store refuses is sent, and its field cleared", async ({
+  page,
+}) => {
+  await page.goto("/a/local/live?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  await field.fill("Precious words");
+  await breakWrites(page);
+  await page.getByTestId("composer-send").click();
+  await expect(field).toHaveValue("");
+  await expect
+    .poll(() => page.evaluate(() => window.__mockHub!.inspect().sends.length))
+    .toBe(1);
+  await expect(page.getByText(warning)).toBeVisible();
+});

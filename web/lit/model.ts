@@ -44,7 +44,7 @@ import type {
   TranscriptEvent,
   Transport,
 } from "../shared/protocol.ts";
-import { LocalData } from "./storage.ts";
+import { LocalData, notSent } from "./storage.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -1687,6 +1687,8 @@ export class HubStore extends HubState {
     resendOf?: string,
     origin: InputOrigin = "keys",
     chose?: string[],
+    /** What's sent stands in a field, which keeps it if this answers nothing. */
+    inField = false,
   ) {
     if (!a) return;
     const rid = uuid4();
@@ -1742,7 +1744,20 @@ export class HubStore extends HubState {
     };
     this.retireAnswers(request);
     this.pending = [...this.pending, p];
-    await this.persistPending();
+    const saved = await this.persistPending();
+    // Neither saved nor able to go: queued, it would be sent later with its text still in the
+    // field.
+    const stays =
+      saved === false &&
+      inField &&
+      (!this.online || !this.authenticated || this.push.pending) &&
+      this.pending.some((x) => x.request.rid === rid && x.state === "held");
+    if (stays) {
+      this.pending = this.pending.filter((x) => x.request.rid !== rid);
+      void this.persistPending();
+      this.error = notSent;
+      return;
+    }
 
     void this.flush();
     return p;
@@ -1750,6 +1765,7 @@ export class HubStore extends HubState {
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
     this.sendNoteState.set(undefined);
+    if (this.error === notSent) this.error = "";
     if (a && this.chat.route) {
       if (new TextEncoder().encode(text).length > 16384) {
         this.error = "Too long to send from here, max 16 KB";
@@ -1765,7 +1781,8 @@ export class HubStore extends HubState {
     // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
     if (isBoxTarget(a.m)) {
       const draftKey = this.draftKey;
-      if (!(await this.boxSends.press(this, a, text))) return;
+      const inField = !preserveDraft && this.drafts[draftKey] === text;
+      if (!(await this.boxSends.press(this, a, text, inField))) return;
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;
     }
@@ -1804,8 +1821,18 @@ export class HubStore extends HubState {
         payload: { text },
       };
     const draftKey = this.draftKey;
+    const inField = !preserveDraft && this.drafts[draftKey] === text;
     // Capture the aim before the asynchronous durable write.
-    const pending = await this.enqueue(input, text, a, resendOf);
+    const pending = await this.enqueue(
+      input,
+      text,
+      a,
+      resendOf,
+      undefined,
+      undefined,
+      inField,
+    );
+    if (!pending) return;
     // A send already rejected while it was being written keeps its draft.
     const rejected = !!pending && this.rejected.has(pending.request.rid);
     if (!preserveDraft && !rejected) await this.clearSent(draftKey, text);

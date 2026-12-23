@@ -2519,3 +2519,48 @@ test("a start still being saved when the phone turns out to be a new device isn'
   assert.ok(!model.agentStart.waiting && !model.agentStart.saving);
   assert.equal(model.drafts["/new"], "go");
 });
+
+test("offline, a message that couldn't be saved stays in its field and isn't queued", async () => {
+  const agents = {
+    box: { m: "box:host", box: { box: "host", agent: "one" } },
+    terminal: { m: "local" },
+    chat: { m: "local" },
+  };
+  for (const [whose, at] of Object.entries(agents))
+    for (const saves of [false, true]) {
+      const model = new HubStore();
+      model.storage.set = async () => saves;
+      model.route = `/a/${at.m}/one`;
+      const a = {
+        ...at,
+        term: "one",
+        name: "one",
+        status: "idle",
+        conv: { key: "claude/one", liveness: "live" },
+      } as Agent;
+      model.agents = [a];
+      const queued = () =>
+        whose === "box"
+          ? model.boxSends.of(a).length
+          : whose === "chat"
+            ? model.chat.hasHeld
+              ? 1
+              : 0
+            : model.sends.length;
+      model.setDraft("Precious words");
+      if (whose === "chat") await model.chat.send(a, model.draft, []);
+      else await model.compose();
+      const said = `${whose}, saved: ${saves}`;
+      assert.equal(model.draft, saves ? "" : "Precious words", said);
+      assert.equal(queued(), saves ? 1 : 0, said);
+      assert.equal(/^Not sent/.test(model.error), !saves, said);
+      // Words that aren't in the field have nowhere else to be.
+      model.setDraft("Something else");
+      if (whose !== "chat") {
+        await model.compose("Sent again");
+        assert.equal(queued(), saves ? 2 : 1, said);
+        assert.equal(model.draft, "Something else", said);
+      }
+      model.dispose();
+    }
+});

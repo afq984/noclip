@@ -31,6 +31,8 @@ const unsaved = "Couldn't save on this device; keep this tab open.";
 /** The limit that Create, Start and Resume give their write: a button that does nothing is
  * worse than a press a reload can lose. Writes that keep typed text have none. */
 export const pressLimit = 1000;
+/** Said of a message that nothing saved and nothing sent: its field keeps it. */
+export const notSent = "Not sent: it couldn't be saved on this device.";
 
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
@@ -281,7 +283,11 @@ export class LocalData {
             this.warning = "Device storage is full; keep this tab open.";
             resolve(false);
           };
-          tx.onabort = () => resolve(false);
+          // A store with no room aborts.
+          tx.onabort = () => {
+            this.warning ||= unsaved;
+            resolve(false);
+          };
         }),
     );
     return new Promise((resolve) => {
