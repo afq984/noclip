@@ -423,7 +423,7 @@ func TestOutputReceipts(t *testing.T) {
 	// Verify the persisted association as the next dispatch sees it.
 	next := p.hold(t, k, "next", "d2ae018c-2008-5e33-846d-34e9d6734ae2")
 	var rows claude.Queue
-	_, send, err := p.promote(ctx, next, func(q claude.Queue) (bool, error) { rows = q; return true, nil })
+	_, send, err := p.promote(ctx, next, &gate{eligible: func(q claude.Queue) (bool, error) { rows = q; return true, nil }})
 	check(t, err)
 	if !send || len(rows.Written) != 1 || rows.Written[0].LineID != secondLine || rows.Turn != "" || !reflect.DeepEqual(rows.State, d.State) {
 		t.Fatalf("bad snapshot %+v", rows)

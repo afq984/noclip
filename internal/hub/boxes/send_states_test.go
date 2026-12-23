@@ -182,13 +182,14 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 func TestQueriesStayBounded(t *testing.T) {
 	p := newOutputPeer(t)
 	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters,
-		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id"} {
+		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id",
+		"written since": writtenSince} {
 		plan := queryPlan(t, p.db.DB, query)
 		if len(plan) < 6 {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
-			if !regexp.MustCompile(`hub_id=\?|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|d|b|f|boxes|devices|box_instances|box_processes) |INDEX box_pending_input `).MatchString(step) {
+			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN n$|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|d|b|f|boxes|devices|box_instances|box_processes) |INDEX box_pending_input `).MatchString(step) {
 				t.Errorf("%s: %s", name, step)
 			}
 		}
