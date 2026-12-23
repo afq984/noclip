@@ -386,7 +386,7 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 		if j, ok := at[conversation(s.Key)]; ok {
 			out[j].Open, out[j].file = true, s
 			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
-			if !hosted[s.Key] {
+			if !hosted[s.Key] && !out[j].Live {
 				out[j].Continue = x.continuing(s.Kind)
 			}
 		} else if !hosted[s.Key] {

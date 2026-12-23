@@ -90,6 +90,7 @@ func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d",
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
+	var operation string
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
 	var r run
@@ -116,11 +117,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
 				JOIN box_starts o USING(box,instance,process)
 				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
-			ELSE 0 END
+			ELSE 0 END,coalesce(s.operation,'')
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &r.unread, &told); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &r.unread, &told, &operation); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -137,6 +138,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	a.Driver.State, a.Driver.Reason = r.driver()
 	if a.Driver.State == "failed" {
 		a.Driver.Error = lastLines(claude.Stderr(saved))
+	}
+	// One that failed to take a session over doesn't have it: its key would
+	// stand for the agent that has it now (HostConversations).
+	if operation == "attach" && r.disposition == "ended" && r.startup != "ready" {
+		session = ""
 	}
 	if told {
 		a.Session = session

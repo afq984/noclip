@@ -1013,3 +1013,20 @@ func TestRealClaudeJoined(t *testing.T) {
 		t.Errorf("shown later %q, want %q", shown, want)
 	}
 }
+
+// The turn that tells of lost work is nobody's news. One that ends the wait for
+// an agent's subagents is, though it is empty too.
+func TestNoticesOfEmptyTurns(t *testing.T) {
+	f := newPlayers(t)
+	const empty = `{"type":"result","subtype":"success","is_error":false,"num_turns":0,"origin":{"kind":"task-notification"},"result":"","session_id":"SID"}`
+	f.play(t, "waits", opens, subagent, says("started one"), goesOn, noneLeft, empty)
+	waits := f.start(t, "waits", "@waits")
+	f.heard(t, f.boss, "ended its turn without a message: "+waits.Agent)
+	f.play(t, "after", opens, says("done"), goesOn, empty, goesOn, says("again"))
+	after := f.start(t, "after", "@after")
+	f.heard(t, f.boss, "> again")
+	f.turns(t, after, 2)
+	if got := f.notices(t, after); got != "ended ended" {
+		t.Error(got)
+	}
+}

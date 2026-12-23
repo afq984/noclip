@@ -268,17 +268,15 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
-		// The trigger counted it as a finished turn. One with no work in it
-		// isn't, and nobody is told of it.
-		empty := decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(`"empty":true`))
-		if empty {
+		// The trigger counted it as a finished turn. One with no work in it isn't.
+		if decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(`"empty":true`)) {
 			if err := changeOne(ctx, c, `UPDATE box_drivers SET completions=completions-1 WHERE box=?1 AND agent=
 				(SELECT agent FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3)`,
 				k.Box, k.Instance, k.Process); err != nil {
 				return err
 			}
 		}
-		if decision == "applied" && e.Kind == "result" && !empty && batch != nil && batch.started {
+		if decision == "applied" && e.Kind == "result" && batch != nil && batch.started {
 			if err := tell(ctx, c, k.startKey, func() error { return batch.turnEnded(ctx, c, k, e) }); err != nil {
 				return err
 			}

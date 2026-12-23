@@ -287,6 +287,9 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 	if why, ok := errors.AsType[BoxesOff](err); ok {
 		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
 	}
+	if state, ok := errors.AsType[boxes.AgentState](err); ok { // another agent may have moved to the session
+		return boxError("agent_state", "agent_state", map[string]string{"reason": string(state)})
+	}
 	if taken, ok := errors.AsType[boxes.Taken](err); ok {
 		return boxError("session_taken", "session_taken", map[string]string{"box": taken.Box, "agent": taken.Agent})
 	}

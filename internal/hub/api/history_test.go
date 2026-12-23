@@ -91,12 +91,6 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	if !linked[2].Live || linked[2].Term == "" {
 		t.Fatalf("%+v", linked[2])
 	}
-	f.fake.Up = false
-	var rows []historyRow
-	rows, _ = ask(map[string]any{})
-	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
-		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
-		"elsewhere 00000008 Away open=false", "local 00000009 Gone open=false")
 	// Only a Claude Code conversation of this computer's that no agent has can
 	// go on, and on the host while it is on.
 	goesOn := func(rows []historyRow) (out []string) {
@@ -107,6 +101,16 @@ func TestHistoryOfThisComputer(t *testing.T) {
 		}
 		return out
 	}
+	// Not one that a terminal runs now.
+	if got := fmt.Sprint(goesOn(linked)); got != "[00000004 host_off 00000001 host_off]" {
+		t.Fatal(got)
+	}
+	f.fake.Up = false
+	var rows []historyRow
+	rows, _ = ask(map[string]any{})
+	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
+		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
+		"elsewhere 00000008 Away open=false", "local 00000009 Gone open=false")
 	if got := fmt.Sprint(goesOn(rows)); got != "[00000004 host_off 00000002 host_off 00000001 host_off]" {
 		t.Fatal(got)
 	}

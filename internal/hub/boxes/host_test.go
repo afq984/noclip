@@ -231,6 +231,22 @@ func TestStartAgentTakesOver(t *testing.T) {
 	check(t, os.Remove(registry))
 
 	q.AcceptIncompleteScan = true // the test's own user may run a real one
+	// The first try fails before it is ready: it stays listed, without the
+	// conversation, which the next one has.
+	program, err := os.ReadFile(cli)
+	check(t, err)
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+	failed, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	until(t, "the failed try", func() bool {
+		a, err := readAgent(t.Context(), f.db, launch.HostID, failed.Agent)
+		return err == nil && a.Driver.State == "failed"
+	})
+	if a, err := readAgent(t.Context(), f.db, launch.HostID, failed.Agent); err != nil || a.Conv != nil || a.Session != "" {
+		t.Fatal(a.Conv, a.Session, err)
+	}
+	check(t, os.WriteFile(cli, program, 0700))
+	q.Key = "again"
 	first, err := f.m.StartAgent(t.Context(), f.s, q)
 	check(t, err)
 	var out []byte
@@ -247,7 +263,7 @@ func TestStartAgentTakesOver(t *testing.T) {
 	}
 	a, err := readAgent(t.Context(), f.db, launch.HostID, first.Agent)
 	check(t, err)
-	if a.Session != session || a.Name != "Fix the heron" || a.Cwd != work {
+	if a.Conv == nil || a.Session != session || a.Name != "Fix the heron" || a.Cwd != work {
 		t.Fatal(a.Session, a.Name, a.Cwd)
 	}
 	asked := found

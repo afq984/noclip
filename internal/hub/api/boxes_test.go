@@ -211,6 +211,7 @@ func TestAgentStartTakesOver(t *testing.T) {
 		{boxes.Taken{Box: "host", Agent: "a-7"}, `{"code":"session_taken","detail":{"agent":"a-7","box":"host"},"t":"err"}`},
 		{boxes.Refusal("session_held"), `{"code":"session_held","t":"err"}`},
 		{boxes.Refusal("scan_incomplete"), `{"code":"scan_incomplete","t":"err"}`},
+		{boxes.AgentState("session_move"), `{"code":"agent_state","detail":{"reason":"session_move"},"t":"err"}`},
 		{boxes.ErrNoConversation, `{"code":"not_found","t":"err"}`},
 	} {
 		answer = c.err

@@ -153,18 +153,22 @@ const noticeDue = `SELECT coalesce(max(due),0),coalesce(max(asked),0) FROM (
 	FROM box_events e LEFT JOIN box_requests r ON r.box=e.box AND r.hub_id=e.matched_hub_id
 	WHERE e.box=?1 AND e.instance=?2 AND e.process=?3 AND e.stream='stdout' AND e.decision='applied' AND e.turn IS NOT NULL
 	AND (e.kind IN ('turn','listed') OR e.kind='receipt' AND json_extract(CAST(e.payload AS TEXT),'$.state')='started')
-	AND e.end_offset>coalesce((SELECT end_offset FROM box_events
+	AND e.end_offset>` + lastBound + `
+	GROUP BY e.turn)`
+
+// lastBound is where the turns that haven't been told of begin, before the
+// result at ?4.
+const lastBound = `coalesce((SELECT end_offset FROM box_events
 		WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stdout' AND kind='result' AND decision='applied' AND end_offset<?4
 		AND (coalesce(json_extract(CAST(payload AS TEXT),'$.agents'),0)=0 OR json_extract(CAST(payload AS TEXT),'$.terminal') GLOB 'aborted*')
-		ORDER BY end_offset DESC LIMIT 1),0)
-	GROUP BY e.turn)`
+		ORDER BY end_offset DESC LIMIT 1),0)`
 
 // turnEnded tells of a turn that ended with the event e. While subagents work,
 // Claude Code goes on by itself when they end, and that turn's end tells of both.
 // An interrupted agent may not go on, so its starter hears at once.
 func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e event) error {
 	var p struct {
-		Error            bool
+		Error, Empty     bool
 		Terminal         string
 		Agents, Commands int
 	}
@@ -176,6 +180,17 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 		return nil
 	}
 	var due, asked, stop bool
+	// A turn without work has nothing to tell of by itself, only of an earlier
+	// one that waited for it.
+	if p.Empty {
+		var waiting bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3
+			AND stream='stdout' AND kind='result' AND decision='applied' AND end_offset<?4
+			AND json_extract(CAST(payload AS TEXT),'$.empty') IS NULL AND end_offset>`+lastBound+`)`,
+			k.Box, k.Instance, k.Process, e.End).Scan(&waiting); err != nil || !waiting {
+			return err
+		}
+	}
 	if err := c.QueryRowContext(ctx, noticeDue, k.Box, k.Instance, k.Process, e.End).Scan(&due, &asked); err != nil {
 		return err
 	}
