@@ -74,12 +74,15 @@ const drivers: Record<NonNullable<Driver["reason"]>, string> = {
   session_moved: suspended,
   output_unusable: suspended,
   exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
+  output_lost: "Part of this agent's output couldn't be read.",
 };
 /** What a question's card says while a box's questions can't be answered from the app. */
 export const answerNote = "This can’t be answered here yet. Interrupt, then write your answer.";
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
   if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
+  if (driver.state === "stopped" && driver.reason === "session_moved")
+    return "This agent moved to another conversation, which noclip doesn't follow. Resume goes on with the one before.";
   if (driver.reason) return drivers[driver.reason];
   return driver.state === "stopping" ? "If it doesn't exit, stop its box." : "";
 }

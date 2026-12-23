@@ -322,7 +322,9 @@ export interface Driver {
   run: string;
   /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
   reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
-    | "output_unusable" | "exit_unknown";
+    | "output_unusable" | "exit_unknown"
+    /** Stopped, with part of its output never read. `session_moved` wins over it. */
+    | "output_lost";
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /**

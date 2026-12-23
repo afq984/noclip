@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"log"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -71,7 +73,17 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 	} else if watch.EOF && !watch.Gap && watch.End >= saved {
 		span.End = &watch.End
 	}
+	// The fault's own line was logged when it was found (observations.go).
+	log.Printf("box %s: process %d: gave up %s from byte %d, %s", k.Box, k.Process, stream, span.Start, amount(span, watch))
 	return true, saveRange(ctx, c, k, "loss", span)
+}
+
+// amount is how much of a stream a loss covers, as far as the box knows.
+func amount(loss streamRange, watch wire.Stream) string {
+	if loss.End != nil {
+		return fmt.Sprintf("%d bytes", *loss.End-loss.Start)
+	}
+	return fmt.Sprintf("at least %d bytes", max(watch.End-loss.Start, 0))
 }
 
 // With complete output, end the driver in the same commit that records

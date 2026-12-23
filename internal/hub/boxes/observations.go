@@ -1,10 +1,14 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log"
 	"math"
 	"reflect"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // Version zero means no state. A version without bytes or bytes without
@@ -62,6 +66,24 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		WHERE box=? AND instance=? AND process=? AND job=? AND start_id=?
 		ON CONFLICT DO UPDATE SET code=code WHERE kind='fault'`,
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
+}
+
+// logFault logs a stream's first fault, with the line it is on: the reason a
+// process gives for failing may be nowhere else, and isn't kept.
+func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in claude.Input) {
+	var known bool
+	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
+		WHERE box=? AND instance=? AND process=? AND stream=? AND kind='fault')`,
+		k.Box, k.Instance, k.Process, fault.Stream).Scan(&known); err != nil || known {
+		return
+	}
+	var line []byte
+	if at := fault.Start - in.Checkpoint.Stdout; fault.Stream == "stdout" && at >= 0 && at < int64(len(in.Stdout)) {
+		line = in.Stdout[at:]
+		line = line[:min(len(line), 500)]
+		line, _, _ = bytes.Cut(line, []byte("\n"))
+	}
+	log.Printf("box %s: process %d: %s can't be followed (%s), at %q", k.Box, k.Process, fault.Stream, fault.Code, line)
 }
 
 func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults ...streamRange) error {
@@ -138,6 +160,9 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 			}
 		}
 		for _, fault := range faults {
+			if batch != nil {
+				logFault(ctx, c, k, fault, batch.in)
+			}
 			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
 				return err
 			}

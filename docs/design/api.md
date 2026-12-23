@@ -1077,7 +1077,13 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
   `why: "missing"` for the link.
-- **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
+- **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its
+  outputs have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss; the hub's log has the kind of fault, the line it is on, cut to
+  500 bytes, and the amount. A message whose receipt was in it reads `unconfirmed`, never as not sent. `driver.reason`:
+  - `output_lost`: proposed sentence, "Part of this agent's output couldn't be read."
+  - `session_moved`, after a `/clear` or a change of session: proposed sentence, "This agent moved to another
+    conversation, which noclip doesn't follow. Resume goes on with the one before."
+- **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
   (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
 

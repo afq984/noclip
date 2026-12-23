@@ -77,11 +77,13 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
-			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),'')
+			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
+		EXISTS (SELECT 1 FROM box_stream_ranges l JOIN box_stream_ranges f USING(box,instance,process,stream)
+			WHERE l.box=p.box AND l.instance=p.instance AND l.process=p.process AND l.kind='loss' AND f.kind='fault')
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &r.unread); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -109,7 +111,7 @@ var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 // run is what the records hold of an agent's latest attempt.
 type run struct {
 	disposition, outcome, startup, input, fault string
-	exited, exitUnknown, moved                  bool
+	exited, exitUnknown, moved, unread          bool // unread: output given up after a fault
 }
 
 // driver is the attempt's state and reason, in api.md §2.9's words.
@@ -122,6 +124,13 @@ func (r run) driver() (state, reason string) {
 	case "ended":
 		switch {
 		case r.startup == "ready" || r.startup == "" && r.outcome == "started":
+			// Resume goes on with the session it had, not one it moved to.
+			switch {
+			case r.moved || r.fault == "reset" || r.fault == "session_change":
+				return "stopped", "session_moved"
+			case r.unread:
+				return "stopped", "output_lost"
+			}
 			return "stopped", ""
 		case r.startup == "": // there was never a process
 			return "failed", "start_failed"

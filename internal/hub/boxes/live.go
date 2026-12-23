@@ -210,11 +210,12 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 				x.m.Wake(x.local.id)
 			}
 		})
+	// With both ended nothing more can come. Else it is waited for a while.
 	case exited && (got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
 		call, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		// Output still open is someone else's by now: the loss is recorded.
-		err := x.release(call, a.child, pass, !got.Stdout.EOF || !got.Stderr.EOF)
+		// What can't be read, or is still open, is given up and recorded as a loss.
+		err := x.release(call, a.child, pass, true)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
@@ -299,10 +300,12 @@ type leftOpen struct {
 // mostPiped is the most a pipe holds, unless root has raised the limit.
 const mostPiped = 1 << 20
 
-// readToItsEnd is whether all an ended process wrote is read, though its output
-// is still open. Only something it left behind holds that, such as a command in
-// a group of its own, which may stay for ever. It has stopGrace to close it.
-// Then what has come is read, and what comes later isn't the agent's.
+// readToItsEnd is whether an ended process's open output has been waited for
+// long enough, and all that will be read of it is. That is stopGrace: for
+// something it left behind to close it, such as a command in a group of its own,
+// which may stay for ever. Then what has come is read, and what comes later
+// isn't the agent's. A stream that can't be read, as after a fault, is read no
+// further.
 func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) bool {
 	was, ok := x.left[a.Run]
 	if !ok {
@@ -312,19 +315,19 @@ func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) 
 	if !was.marked {
 		// What the process wrote last is in the box by now, unless the box stopped
 		// reading, and then no more than a pipe's worth was still to come.
-		upTo := func(then int64, now wire.Stream) (int64, bool) {
+		upTo := func(then int64, now wire.Stream, read streamProgress) (int64, bool) {
 			if now.End-then >= mostPiped {
 				return then + mostPiped, true
 			}
-			return now.End, !now.Full
+			return now.End, !now.Full || read.Stalled
 		}
-		out, readOut := upTo(was.out, p.Stdout)
-		diag, readDiag := upTo(was.err, p.Stderr)
+		out, readOut := upTo(was.out, p.Stdout, got.Stdout)
+		diag, readDiag := upTo(was.err, p.Stderr, got.Stderr)
 		if time.Since(was.since) < stopGrace || !readOut || !readDiag {
 			return false
 		}
 		was = leftOpen{was.since, out, diag, true}
 		x.left[a.Run] = was
 	}
-	return got.Stdout.End >= was.out && got.Stderr.End >= was.err && !p.Stdout.Gap && !p.Stderr.Gap
+	return (got.Stdout.Stalled || got.Stdout.End >= was.out) && (got.Stderr.Stalled || got.Stderr.End >= was.err)
 }
