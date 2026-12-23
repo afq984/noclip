@@ -680,9 +680,10 @@ func TestRealClaudeElsewhere(t *testing.T) {
 		check(t, cmd.Start())
 		end = func() { cmd.Process.Signal(syscall.SIGTERM); cmd.Wait() }
 		t.Cleanup(end)
-		begun := time.Now()
-		f.elsewhere(t, agent, fmt.Sprintf("open terminal=true pid=%d dated=true", cmd.Process.Pid)+more)
-		t.Logf("noticed %s after its start", time.Since(begun).Round(time.Millisecond))
+		if begun := time.Now(); more != "ended" {
+			f.elsewhere(t, agent, fmt.Sprintf("open terminal=true pid=%d dated=true", cmd.Process.Pid)+more)
+			t.Logf("noticed %s after its start", time.Since(begun).Round(time.Millisecond))
+		}
 		return keys, end
 	}
 
@@ -724,15 +725,16 @@ func TestRealClaudeElsewhere(t *testing.T) {
 		t.Fatal(got)
 	}
 	run := started.Run
-	again := func() {
+	again := func(meanwhile func()) {
 		t.Helper()
 		check(t, f.m.StopAgent(t.Context(), AgentStop{"dev_phone", "stop" + run, launch.HostID, agent, run}))
 		until(t, "an ended run", func() bool { return read().Driver.Resume })
+		meanwhile()
 		run, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "after" + run, Box: launch.HostID, Agent: agent, Run: run})
 		check(t, err)
 		until(t, "a live agent", func() bool { a := read(); return a.Driver.State == "live" && a.Driver.Run == run })
 	}
-	again()
+	again(func() {})
 	say("five marten")
 	if got := knew("one heron", "two otter", "three badger", "five marten"); len(got) != 4 {
 		t.Fatal("after the Resume the agent knew only", got)
@@ -764,7 +766,7 @@ func TestRealClaudeElsewhere(t *testing.T) {
 		t.Fatal("the running agent knew", got)
 	}
 	until(t, "the turn's end", func() bool { return read().Status == "idle" })
-	again()
+	again(func() {})
 	say("nine polecat")
 	if got := knew("six stoat", "seven vole", "eight weasel", "nine polecat"); !slices.Equal(got, []string{"six stoat", "eight weasel", "nine polecat"}) {
 		t.Fatal("after the Resume the agent knew", got)
@@ -772,6 +774,23 @@ func TestRealClaudeElsewhere(t *testing.T) {
 	time.Sleep(1200 * time.Millisecond)
 	if got := f.both(t, agent); got != said {
 		t.Fatalf("the user is told of %q, not %q", got, said)
+	}
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+
+	// The agent has ended, and the user goes on in the terminal. The page, open all
+	// the time, shows that, and the next run knows it.
+	r, err := f.m.Converse(launch.HostID, agent)
+	check(t, err)
+	defer r.Close()
+	again(func() {
+		keys, end = open("ended")
+		types(keys, "ten badger")
+		time.Sleep(500 * time.Millisecond)
+		end()
+	})
+	say("eleven otter")
+	if got := knew("nine polecat", "ten badger", "eleven otter"); len(got) != 3 {
+		t.Fatal("after the Resume the agent knew only", got)
 	}
 }
 

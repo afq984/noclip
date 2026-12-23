@@ -276,12 +276,17 @@ func (e *elsewhere) judge(a *liveAgent, saved *saidRow, was *hub.BoxElsewhere, s
 // file finds the session's file, and says how big it is. There is none before the
 // first message.
 func (e *elsewhere) file(o *others, session string) (size int64, ok bool) {
-	if e.path == "" {
-		e.path, _ = rows.Find(o.home, session)
+	return sizeOf(o.home, session, &e.path)
+}
+
+// sizeOf is how big a session's file in the user's home is. path keeps where it is.
+func sizeOf(home, session string, path *string) (size int64, ok bool) {
+	if *path == "" {
+		*path, _ = rows.Find(home, session)
 	}
-	file, err := os.Stat(e.path)
+	file, err := os.Stat(*path)
 	if err != nil {
-		e.path = "" // it may be elsewhere now
+		*path = "" // it may be elsewhere now
 		return 0, false
 	}
 	return file.Size(), true

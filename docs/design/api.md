@@ -1402,7 +1402,9 @@ the agent no message meanwhile. It never ends the other program, nor the agent.
   terminal, and `since` is when the hub noticed, about 1 s after it came; left out if it was there when the hub
   opened the host's box, as after a hub restart. Nothing is lost by opening the session, only once both sides write. A
   turn that runs already, and work in the background, go on: the hub can't hold those back. An open conversation shows
-  what is said there too: the hub reads the file again when it has grown.
+  what is said there too: the hub reads the file again when it has grown. It does so also for an agent that has ended,
+  whose `elsewhere` tells nothing of a terminal: it looks every 2 s while the conversation is open, as it is opened, and
+  at a Resume.
   `both: true` says that the agent works now, or went on since the program came. What is said there won't reach it, so
   the app can warn beforehand.
 - **Once the program is gone** and nothing was said there, `elsewhere` goes, and the messages are written, oldest first.
