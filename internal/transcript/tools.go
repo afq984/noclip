@@ -150,7 +150,7 @@ func Tool(id, name string, v *Value) *ToolCall {
 		}
 	case "proposal":
 		text := v.Get("plan").String()
-		if c.Title = strings.TrimLeft(FirstLine(text), "# "); text != "" {
+		if c.Title = PlanTitle(text); text != "" {
 			c.Proposal = NewProposal(text)
 		}
 	case "other":

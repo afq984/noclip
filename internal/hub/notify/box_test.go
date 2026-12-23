@@ -247,7 +247,7 @@ func TestBoxPayload(t *testing.T) {
 		}
 	}
 	a.Questions[0].Kind = "plan"
-	for text, body := range map[string]string{"Do it.": "Do it. · web", "": "web · Claude Code"} {
+	for text, body := range map[string]string{"\n## Do it.\n\n- One": "Do it. · web", "": "web · Claude Code"} {
 		a.Questions[0].Parts[0].Question = text
 		if p := r.n.payload(a, "needs_you", true, 1, nil, time.Now()); p["title"] != "site has a plan" || p["body"] != body {
 			t.Fatal(p)
