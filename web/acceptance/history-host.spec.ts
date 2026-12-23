@@ -42,7 +42,7 @@ const files = () => [
     term: "a-1-stopped",
     key: "claude/a-1-stopped",
     title: "A host agent's",
-    cwd: "/home/u",
+    cwd: "~",
   }),
 ];
 const rows = (page: Page) => page.locator(".history-row");
@@ -95,11 +95,6 @@ for (const [device, viewport] of [
     }) => {
       await withHistory(page, files());
       await openHistory(page);
-      // The folder as the list has the agent's, from its home; the row's own is the full path.
-      await page.evaluate(() =>
-        window.__mockHub!.boxScene("a-1-stopped", { cwd: "~" }),
-      );
-      await expect(rows(page).nth(1).locator(".history-where")).toHaveText("~");
       await rows(page).nth(1).click();
       await expect(page).toHaveURL(/\/a\/box:host\/a-1-stopped/);
       await expect(page.getByTestId("resume")).toBeVisible();

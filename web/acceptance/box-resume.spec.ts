@@ -145,7 +145,7 @@ test("a scan that ran in part can be accepted", async ({ page }) => {
   await fail(page, "scan_incomplete");
   await resume(page).click();
   await expect(hint(page)).toHaveText(
-    "noclip couldn’t check every process for this session.",
+    "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.",
   );
   await expect(resume(page)).toHaveText("Resume anyway");
   await resume(page).click();

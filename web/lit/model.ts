@@ -47,6 +47,7 @@ import type {
   Transport,
 } from "../shared/protocol.ts";
 import { LocalData, notSent } from "./storage.ts";
+import { Continues } from "./box-continue.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -239,6 +240,7 @@ export class HubStore extends HubState {
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
       this.boxResumes.reset();
+      this.continues.reset();
       this.agentStops.reset();
       void this.storage.set("agentResume", undefined);
     }
@@ -752,6 +754,7 @@ export class HubStore extends HubState {
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
+  readonly continues = new Continues();
   readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
@@ -827,6 +830,7 @@ export class HubStore extends HubState {
         this.boxAnswers.welcome(this);
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
+        this.continues.welcome(this);
         this.agentStops.welcome(this);
         this.openRoute();
         if (
@@ -860,6 +864,7 @@ export class HubStore extends HubState {
         this.boxesListed();
         this.agentStart.listed(this);
         this.agentStops.listed(this);
+        this.continues.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -940,6 +945,7 @@ export class HubStore extends HubState {
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
         this.agentStops.listed(this);
+        this.continues.listed(this);
         void this.flush();
         this.boxSends.pump(this);
         void this.storage
@@ -1556,6 +1562,8 @@ export class HubStore extends HubState {
     }
     if (this.route === "/history")
       this.send({ t: "history.query", id: this.id() });
+    else if (this.route.startsWith("/c/") && m && this.key && this.online)
+      void this.continues.look(this, m, this.key);
     if (this.route === "/settings") {
       this.send({ t: "rules.get", id: this.id() });
       this.send({ t: "devices.list", id: this.id() });
@@ -1656,6 +1664,7 @@ export class HubStore extends HubState {
     this.push.clear();
     this.agentStart.reset();
     this.boxResumes.reset();
+    this.continues.reset();
     this.agentStops.reset();
   }
   setDraft(text: string) {

@@ -142,6 +142,8 @@ export class BoxAnswers {
    * something else, so it's never sent as the answer. Forgotten with the app, which then takes
    * whatever is in the field as written before. */
   private before = new Map<string, boolean>();
+  /** The question each agent's field was last looked at with. */
+  private seen = new Map<string, string>();
   /** Questions that an answer of ours has settled, though the list may name them a moment more. */
   private done = new Set<string>();
   private returns = new Set<ReturnType<typeof setTimeout>>();
@@ -182,14 +184,18 @@ export class BoxAnswers {
    * What Send does while this agent waits: `answer` replies to the whole card (to a plan: says
    * what to change), `message` sends a message, which waits behind the question, and `wait` the
    * same for what can't be answered here. Undefined with no question open. Asked at every draw, so that a question is seen with
-   * the field as it was when it came.
+   * the field as it was when it came. Text answers only a question that was on the card while it
+   * was typed: what's in the field when another takes the card is a message.
    */
   mode(a: Agent, draft: string): "answer" | "message" | "wait" | undefined {
     const q = this.current(a);
     if (!q) return;
     if (!q.kind) return "wait";
+    const at = `${a.box!.box}/${a.box!.agent}`;
+    const came = this.seen.get(at) !== q.id;
+    this.seen.set(at, q.id);
     if (!draft) this.before.set(q.id, false);
-    else if (!this.before.has(q.id)) this.before.set(q.id, true);
+    else if (came || !this.before.has(q.id)) this.before.set(q.id, true);
     const pending = this.pending(a);
     return pending?.question.id === q.id || this.before.get(q.id)
       ? "message"
@@ -394,6 +400,7 @@ export class BoxAnswers {
     this.posting.clear();
     this.overdue.clear();
     this.before.clear();
+    this.seen.clear();
     this.done.clear();
     this.list.set([]);
   }
