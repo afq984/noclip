@@ -69,9 +69,11 @@ export class BoxSends {
       ? this.all.filter((m) => m.box === at.box && m.agent === at.agent)
       : [];
   }
+  /** Whether its line says "Sending…". One the hub has put off stays held
+   * through its retries, or the line would flicker at each. */
   sendingNow(m: BoxMessage) {
     this.tick.get();
-    return this.posting.has(m.rid);
+    return !m.notNow && this.posting.has(m.rid);
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();

@@ -69,6 +69,7 @@ test("a message is saved before it's posted, and a later run posts it again unde
   await first.model.compose("Check the links.");
   await settle();
   const [asked] = first.posted();
+  assert.ok(first.model.boxSends.sendingNow(first.model.boxSends.all[0]!));
   assert.equal(asked!.box, "b-scenario");
   assert.equal(asked!.agent, "a-scenario");
   assert.deepEqual(asked!.aim, { run: "j-scenario" });
@@ -301,4 +302,18 @@ test("after not now it waits 5 s, and a change of the agent gets one try", async
   );
   const held = posted()[2]!.heldMs;
   assert.ok(held >= 14_000 && held < 15_000, `${held}`);
+});
+
+test("a message the hub put off doesn't read as sending while it's tried again", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("starting");
+  const { model, posted } = await run(t, hub);
+  await model.compose("When you're up.");
+  await settle();
+  hub.holdSendRequests(true);
+  mock.timers.tick(5000);
+  await settle();
+  assert.equal(posted().length, 2);
+  assert.equal(model.boxSends.sendingNow(model.boxSends.all[0]!), false);
 });
