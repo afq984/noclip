@@ -240,6 +240,20 @@ func TestEntriesKeepIDs(t *testing.T) {
 	}
 }
 
+// What the hub tells the app about a message names the event that shows it, live
+// and from the file.
+func TestPromptUID(t *testing.T) {
+	f := newFeed()
+	prompt := userRow(uuid(1), "", piece{text: "hi"})
+	f.send(prompt)
+	for _, from := range []string{"live", "the file"} {
+		if u, _ := f.Since(0); len(u.Entries) != 1 || u.Entries[0].Events[0].UID != UID(uuid(1))+":0" {
+			t.Errorf("%s: %+v", from, u.Entries)
+		}
+		f.refresh(t, prompt)
+	}
+}
+
 // When no room is left between two entries, all are numbered anew.
 func TestEntriesNumberAnew(t *testing.T) {
 	for _, tail := range []bool{false, true} {

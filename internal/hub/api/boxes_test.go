@@ -53,7 +53,7 @@ func TestBoxRequestsAreNotServedYet(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	c, _ := connectWelcome(t, f)
-	for i, q := range []string{"box.delete", "box.send", "agent.resume", "agent.discard"} {
+	for i, q := range []string{"box.delete", "agent.discard"} {
 		id := fmt.Sprint(i)
 		send(t, c, map[string]any{"t": q, "id": id})
 		if r := read(t, c); get[string](r, "re") != id || get[string](r, "code") != "not_supported" {
@@ -366,6 +366,64 @@ func TestStopAgentAnswers(t *testing.T) {
 		{boxes.ErrKeyReused, `{"code":"rid_conflict","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
+	} {
+		answer = c.err
+		if got := ask(nil); got != c.want {
+			t.Fatal(c.err, got)
+		}
+	}
+}
+
+func TestResumeAgentAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var asked []boxes.AgentResume
+	var answer error
+	f.s.Boxes = &Boxes{Resume: func(_ context.Context, q boxes.AgentResume) (string, error) {
+		asked = append(asked, q)
+		return "j-2", answer
+	}}
+	c, _ := connectWelcome(t, f)
+	n := 0
+	ask := func(change map[string]any) string {
+		t.Helper()
+		n++
+		q := map[string]any{"t": "agent.resume", "id": fmt.Sprint(n), "key": "k1", "box": map[string]any{"box": "b-1", "agent": "a-1"}, "run": "j-1"}
+		maps.Copy(q, change)
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	for _, bad := range []map[string]any{{"key": ""}, {"run": ""}} {
+		if got := ask(bad); got != `{"code":"bad_request","t":"err"}` {
+			t.Fatal(bad, got)
+		}
+	}
+	if got := ask(map[string]any{"box": map[string]any{"box": "b-9", "agent": "a-1"}}); got != `{"code":"not_found","t":"err"}` || len(asked) != 0 {
+		t.Fatal(got, asked)
+	}
+	if got := ask(map[string]any{"acceptIncompleteScan": true}); got != `{"run":"j-2","t":"ok"}` || asked[0].Device == "" ||
+		asked[0] != (boxes.AgentResume{Device: asked[0].Device, Key: "k1", Box: "b-1", Agent: "a-1", Run: "j-1", AcceptIncompleteScan: true}) {
+		t.Fatal(got, asked)
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{boxes.AgentState("session_move"), `{"code":"agent_state","detail":{"reason":"session_move"},"t":"err"}`},
+		{boxes.Refusal("session_held"), `{"code":"session_held","t":"err"}`},
+		{boxes.Refusal("scan_incomplete"), `{"code":"scan_incomplete","t":"err"}`},
+		{fmt.Errorf("%w: cut", boxes.Refusal("scan_failed")), `{"code":"scan_failed","t":"err"}`},
+		{&boxes.FolderError{Why: "missing", Folder: "~/w"}, `{"code":"bad_request","detail":{"folder":"~/w","reason":"folder","why":"missing"},"t":"err"}`},
+		{BoxesOff("the hub listens on TCP"), `{"code":"box_unavailable","detail":{"reason":"failed"},"t":"err"}`},
+		{boxes.ErrKeyReused, `{"code":"rid_conflict","t":"err"}`},
+		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
 	} {
 		answer = c.err
 		if got := ask(nil); got != c.want {

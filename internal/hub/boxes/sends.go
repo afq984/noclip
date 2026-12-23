@@ -173,13 +173,17 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 	return out, err
 }
 
-// An agent's open messages from the app: those held for its run, and one being
-// written. A send's request key begins "send/".
+// An agent's open messages from the app: those held for its run, one being
+// written, and those of which it hasn't said that it has them, as the app counts
+// them. Of the written ones only the last 100 are looked at. A send's request key
+// begins "send/".
 const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
-	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*') + (SELECT count(*) FROM box_inputs i
-	JOIN box_requests r USING(box,source,request_key)
-	WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND i.outcome='pending' AND r.kind='message'
-	AND i.request_key GLOB 'send/*')`
+	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*') +
+	(SELECT count(*) FROM (SELECT i.outcome,` + sentReceipts + ` AS said
+		FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+		WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND r.kind='message' AND i.request_key GLOB 'send/*'
+		ORDER BY i.input_id DESC LIMIT 100)
+	WHERE outcome='pending' OR outcome='written' AND said=0)`
 
 // sendChanged gives an app's message a new version in the transaction that
 // changed its state, so that the app reads it again. Only a discarded one has a

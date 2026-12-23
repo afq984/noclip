@@ -157,6 +157,34 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 	}
 }
 
+// converse opens a box agent's conversation for the app. It turns nothing on: an
+// agent in the list means that boxes already are.
+func (h *hubBoxes) converse(box, agent string) (api.Conversation, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return nil, errors.New("boxes are off")
+	}
+	r, err := m.Converse(box, agent)
+	if err != nil {
+		return nil, err // and not a nil reader in a Conversation that isn't nil
+	}
+	return r, nil
+}
+
+// send runs the app's box.send. It turns nothing on: whoever has an agent to
+// write to has had boxes.
+func (h *hubBoxes) send(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.SendState{}, boxes.ErrNotOpen
+	}
+	return m.Send(ctx, q, text, perAgent)
+}
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {
@@ -208,6 +236,23 @@ func (h *hubBoxes) stop(serving hubServing) func(context.Context, boxes.AgentSto
 		err = m.StopAgent(ctx, q)
 		h.read(q.Box) // the driver reads stopping at once
 		return err
+	}
+}
+
+// resume runs the app's agent.resume.
+func (h *hubBoxes) resume(serving hubServing) func(context.Context, boxes.AgentResume) (string, error) {
+	return func(ctx context.Context, q boxes.AgentResume) (string, error) {
+		m, setup, err := h.ready(serving, q.Box)
+		if err != nil && q.Box != launch.HostID && h.off != nil {
+			return "", api.BoxesOff(h.off.Error())
+		}
+		if err != nil { // an earlier request with this key may have saved its run
+			return "", fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
+		}
+		setup.RunKey = h.runKey
+		run, err := m.ResumeAgent(ctx, setup, q)
+		h.read(q.Box)
+		return run, err
 	}
 }
 

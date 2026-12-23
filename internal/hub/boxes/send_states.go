@@ -2,7 +2,11 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -11,11 +15,67 @@ import (
 // each read. Whatever changes it gives the message a new version in the same
 // transaction (sendChanged).
 type SendState struct {
-	RID, Kind              string
-	Version, At            int64
-	State, Outcome, Reason string
-	Receipt                []string
+	RID     string `json:"rid"`
+	Kind    string `json:"kind,omitempty"`
+	Version int64  `json:"version"`
+	At      int64  `json:"at"`
+	State   string `json:"state"`
+	Outcome string `json:"outcome,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	// PromptUID is the uid of the event that shows a saved message in the
+	// conversation.
+	PromptUID string   `json:"promptUid,omitempty"`
+	Receipt   []string `json:"receipt,omitempty"`
 }
+
+// Started says that the harness began to work on the message.
+func (s SendState) Started() bool { return slices.Contains(s.Receipt, "started") }
+
+// Send is a box.send as the app posts it. Device is the authenticated one, and
+// Blocks is what it has beside or in place of its text.
+type Send struct {
+	Device, RID, Box, Agent, Kind, Run, Turn, Text string
+	Blocks                                         json.RawMessage
+	HeldMS                                         int64
+}
+
+// Send saves a message, or finds the one saved under its rid, and says what it
+// reads then. text and perAgent are welcome.limits. SendCode explains an error.
+func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendState, error) {
+	s := boxSend{Device: q.Device, RID: q.RID, Box: q.Box, Agent: q.Agent, Kind: q.Kind, Run: q.Run, Turn: q.Turn, Text: q.Text, HeldMS: q.HeldMS}
+	if q.Blocks != nil {
+		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
+	}
+	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent}); err != nil {
+		return SendState{}, err
+	}
+	m.mu.Lock()
+	db := m.store
+	m.mu.Unlock()
+	out, ok, err := ReadSend(ctx, db, q.Device, q.RID)
+	if err == nil && !ok {
+		err = errStale
+	}
+	return out, err
+}
+
+// SendCode is the app's code for an error of Send, and whether the app may post
+// the same message again because nothing was saved. After "internal" that isn't
+// known: the save may have gone in, so the app must not offer to drop it.
+func SendCode(err error) (code string, again bool) {
+	var e sendError
+	switch {
+	case errors.Is(err, ErrNotOpen):
+		return "box_unavailable", true
+	case !errors.As(err, &e):
+		return "internal", false
+	}
+	return string(e), e != "bad_request" && e != "not_supported" && e != "rid_conflict"
+}
+
+// IsSendRID says that a rid is a message's to a box agent. A terminal's is
+// shorter.
+func IsSendRID(rid string) bool { return sendRID.MatchString(rid) }
 
 // The receipts in the order the app gets them, each a bit of sentReceipts.
 var receipts = []string{"acknowledged", "started", "refused", "cancelled", "discarded"}
@@ -35,15 +95,20 @@ const sentReceipts = `(SELECT coalesce(sum(DISTINCT CASE e.kind||' '||CASE WHEN 
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`
 
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + `
+	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,'')
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	WHERE m.device_id=? AND m.box IS NOT NULL AND `
 
 // ReadSend returns what a device's message says now, and false if it saved none
-// under the rid.
+// under the rid. A hub that never served boxes saved none.
 func ReadSend(ctx context.Context, db *store.Store, device, rid string) (SendState, bool, error) {
 	all, err := readSends(ctx, db, sendStates+"m.rid=?", device, rid)
+	if err != nil {
+		if installed, e := hasTables(ctx, db); e == nil && !installed {
+			return SendState{}, false, nil
+		}
+	}
 	if err != nil || len(all) == 0 {
 		return SendState{}, false, err
 	}
@@ -64,14 +129,17 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 	defer rows.Close()
 	for rows.Next() {
 		var s SendState
-		var state, outcome string
+		var state, outcome, line string
 		var said int
 		var going bool
-		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going); err != nil {
+		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going, &line); err != nil {
 			return nil, err
 		}
 		if s.Kind == "message" {
 			s.Kind = "text"
+			if line != "" {
+				s.PromptUID = claude.UID(line) + ":0"
+			}
 		}
 		for i, name := range receipts {
 			if said&(1<<i) != 0 {

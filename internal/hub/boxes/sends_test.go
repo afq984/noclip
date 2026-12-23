@@ -427,6 +427,10 @@ func TestBoxSendLimit(t *testing.T) {
 	}
 	full("seven held and one being written")
 	check(t, f.settleInput(ctx, w, client.Written))
+	full("seven held and one that the agent may not have")
+	p := f.point(t, k)
+	check(t, f.observe(ctx, k, p, prefix{[]byte("x"), []event{{End: p.Stdout + 1, Kind: "receipt", Correlation: w.LineID, Version: 1,
+		Payload: []byte(`{"state":"queued"}`)}}}, prefix{}, p.decoder))
 	f.admitted(t, send(8))
 	full("eight held again")
 	old, err := loadInput(ctx, f.db.DB, k, request{Source: "device", Key: "send/" + testRID(1), Kind: "message"})

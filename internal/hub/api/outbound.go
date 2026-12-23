@@ -42,7 +42,10 @@ type outbound struct {
 func newOutbound(c *websocket.Conn) *outbound {
 	return &outbound{wake: make(chan struct{}, 1), conn: c, rev: map[string]int64{}, base: map[string]viewBase{}}
 }
-func (o *outbound) push(v any, priority int) bool {
+func (o *outbound) push(v any, priority int) bool { return o.pushTracked(v, priority, nil) }
+
+// pushTracked also reports on done, if it has room, how the write ended.
+func (o *outbound) pushTracked(v any, priority int, done chan error) bool {
 	b, e := json.Marshal(v)
 	if e != nil {
 		return false
@@ -64,6 +67,8 @@ func (o *outbound) push(v any, priority int) bool {
 		limit = 20 << 10
 	case "send.state":
 		limit = 300
+	case "box.send.state":
+		limit = 400
 	}
 	if len(b) > limit {
 		if typ == "send.state" {
@@ -89,7 +94,7 @@ func (o *outbound) push(v any, priority int) bool {
 			return false
 		}
 	}
-	return o.add(item{priority: priority, data: b, size: len(b)})
+	return o.add(item{priority: priority, data: b, size: len(b), done: done})
 }
 func (o *outbound) queued() int {
 	o.mu.Lock()

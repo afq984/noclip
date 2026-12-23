@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // What the app is told follows the records, and each change has a new version.
@@ -31,6 +32,13 @@ func TestSendStates(t *testing.T) {
 			t.Fatalf("message %d reads %q at version %d, after %d", n, got, s.Version, version)
 		}
 		version = s.Version
+		// The line's name is there from the start, unless nothing was to be sent.
+		var line string
+		check(t, f.db.DB.QueryRow(`SELECT coalesce(r.line_id,'') FROM box_sends m LEFT JOIN box_requests r USING(box,hub_id)
+			WHERE m.device_id='device' AND m.rid=?`, testRID(n)).Scan(&line))
+		if uid := claude.UID(line) + ":0"; line == "" && s.PromptUID != "" || line != "" && s.PromptUID != uid {
+			t.Fatalf("message %d of line %q has the uid %q", n, line, s.PromptUID)
+		}
 	}
 	send := func() input {
 		t.Helper()

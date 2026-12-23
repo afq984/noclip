@@ -4,6 +4,7 @@ go_library(
     name = "boxes",
     srcs = [
         "admission.go",
+        "agentresume.go",
         "agents.go",
         "agentstart.go",
         "agentstop.go",
@@ -35,6 +36,7 @@ go_library(
         "sends.go",
         "starts.go",
         "supervisor.go",
+        "views.go",
         "writer.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes",
@@ -48,6 +50,7 @@ go_library(
         "//internal/hub/boxes/claude",
         "//internal/hub/store",
         "//internal/msgwire",
+        "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],
 )
@@ -57,6 +60,7 @@ go_test(
     srcs = [
         "admission_crash_test.go",
         "admission_test.go",
+        "agentresume_test.go",
         "agents_test.go",
         "agentstart_cut_test.go",
         "agentstart_test.go",
@@ -109,6 +113,7 @@ go_test(
         "supervisor_box_test.go",
         "supervisor_test.go",
         "transcript_test.go",
+        "views_test.go",
         "writer_test.go",
     ],
     data = [
@@ -133,6 +138,7 @@ go_test(
         "//internal/hub/store",
         "//internal/msgwire",
         "//internal/testherdr",
+        "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],
 )

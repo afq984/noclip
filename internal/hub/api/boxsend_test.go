@@ -1,0 +1,303 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/coder/websocket"
+)
+
+func boxRID(n int) string { return fmt.Sprintf("b%064x", n) }
+
+// answer sends one request and returns what answers it.
+func answer(t *testing.T, c *websocket.Conn, q map[string]any) string {
+	t.Helper()
+	send(t, c, q)
+	r := read(t, c)
+	for get[string](r, "re") != q["id"] {
+		r = read(t, c)
+	}
+	delete(r, "re")
+	delete(r, "msg")
+	out, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func boxMessage(id string, n int, change map[string]any) map[string]any {
+	q := map[string]any{"t": "box.send", "id": id, "rid": boxRID(n), "box": "b-1", "agent": "a-1", "kind": "text",
+		"aim": map[string]any{"run": "j-1"}, "clientAt": 1, "heldMs": 7, "payload": map[string]any{"text": "hi"}}
+	maps.Copy(q, change)
+	return q
+}
+
+// box.send reaches the hub as it was posted, and a passing refusal says that the
+// same message can be posted again.
+func TestBoxSendAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var asked []boxes.Send
+	var fails error
+	f.s.Boxes = &Boxes{Send: func(_ context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error) {
+		if text != 16<<10 || perAgent != 8 {
+			t.Error("limits", text, perAgent)
+		}
+		asked = append(asked, q)
+		return boxes.SendState{RID: q.RID, Kind: "text", Version: 3, At: 4, State: "queued", PromptUID: "u:0"}, fails
+	}}
+	c, _ := connectWelcome(t, f)
+	n := 0
+	fresh := func() { // the rate counts from here
+		f.s.rateMu.Lock()
+		defer f.s.rateMu.Unlock()
+		clear(f.s.rates)
+	}
+	ask := func(change map[string]any) string {
+		t.Helper()
+		n++
+		return answer(t, c, boxMessage(fmt.Sprint(n), 1, change))
+	}
+	if got := ask(nil); got != `{"at":4,"kind":"text","promptUid":"u:0","rid":"`+boxRID(1)+`","state":"queued","t":"box.send.state","version":3}` {
+		t.Fatal(got)
+	}
+	want := boxes.Send{Device: f.device.ID, RID: boxRID(1), Box: "b-1", Agent: "a-1", Kind: "text", Run: "j-1", Text: "hi", HeldMS: 7}
+	if raw(asked[0]) == nil || string(raw(asked[0])) != string(raw(want)) {
+		t.Fatalf("asked %+v", asked[0])
+	}
+	// A terminal's address, whatever it names, comes before any lookup.
+	for _, bad := range []map[string]any{{"m": "box:b-1"}, {"m": "local"}, {"m": nil}, {"term": "a-1"}, {"heldMs": "7"}, {"heldMs": 1.5}} {
+		if got := ask(bad); got != `{"code":"bad_request","t":"err"}` || len(asked) != 1 {
+			t.Fatal(bad, got, len(asked))
+		}
+	}
+	fresh()
+	for _, e := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("sql: database is locked"), `{"code":"internal","t":"err"}`},
+		{boxes.ErrNotOpen, `{"code":"box_unavailable","retry":true,"t":"err"}`},
+	} {
+		fails = e.err
+		if got := ask(nil); got != e.want {
+			t.Fatal(e.err, got)
+		}
+	}
+	if got := ask(map[string]any{"box": "b-9"}); got != `{"code":"not_found","t":"err"}` {
+		t.Fatal("a box that isn't there:", got)
+	}
+	fails = nil
+	fresh()
+	for range 10 {
+		ask(nil)
+	}
+	if got := ask(nil); got != `{"code":"rate_limited","retry":true,"t":"err"}` {
+		t.Fatal("an eleventh within a second:", got)
+	}
+}
+
+// Boxes that are turned off lose no message: the app keeps it and posts it
+// again, under the same rid, once they are on.
+func TestBoxSendWhileOff(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped", Harnesses: []string{"claude"}})
+	saved := map[string]bool{}
+	on := &Boxes{Send: func(_ context.Context, q boxes.Send, _, _ int) (boxes.SendState, error) {
+		saved[q.RID] = true
+		return boxes.SendState{RID: q.RID, Kind: "text", Version: 1, At: 1, State: "queued"}, nil
+	}}
+	off := *on
+	off.Off = "boxes can reach /usr/bin/true"
+	f.s.Boxes = &off
+	c, _ := connectWelcome(t, f)
+	if got := answer(t, c, boxMessage("1", 1, nil)); got != `{"code":"box_unavailable","retry":true,"t":"err"}` || len(saved) != 0 {
+		t.Fatal(got, saved)
+	}
+	if got := answer(t, c, map[string]any{"t": "send.query", "id": "2", "rids": []string{boxRID(1)}}); !strings.Contains(got, `"state":"none","t":"box.send.state","version":0`) {
+		t.Fatal(got)
+	}
+	f = restarted(t, f)
+	f.s.Boxes = on
+	c, _ = connectWelcome(t, f)
+	if got := answer(t, c, boxMessage("1", 1, nil)); !strings.Contains(got, `"state":"queued"`) || !saved[boxRID(1)] {
+		t.Fatal(got, saved)
+	}
+}
+
+// boxMessages writes the records of messages to one agent, as the hub would.
+type boxMessages struct {
+	t *testing.T
+	f *apiFixture
+}
+
+func newBoxMessages(t *testing.T, f *apiFixture) boxMessages {
+	t.Helper()
+	if err := f.s.Store.InstallBoxes(); err != nil {
+		t.Fatal(err)
+	}
+	m := boxMessages{t, f}
+	m.exec("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON")
+	m.exec("INSERT INTO box_drivers(box,agent,job,harness,name,disposition) VALUES('b-1','a-1','j-1','claude','','live')")
+	return m
+}
+
+func (m boxMessages) exec(query string, args ...any) {
+	m.t.Helper()
+	if _, err := m.f.s.Store.DB.Exec(query, args...); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// written is message n, taken by the agent's process.
+func (m boxMessages) written(n int, version int64, at time.Time) {
+	m.t.Helper()
+	m.exec(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha,line_id,line_version,line_bytes)
+		VALUES('b-1',?,?,'send/'||?,'j-1','message','dispatched',zeroblob(32),'line-'||?,'v',1)`, n, m.f.device.ID, boxRID(n), n)
+	m.exec("INSERT INTO box_inputs VALUES('b-1','i',1,?,?,'send/'||?,'written')", n, m.f.device.ID, boxRID(n))
+	m.exec(`INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,accepted_at,at,version)
+		VALUES(?,?,zeroblob(32),'b-1','a-1','message',?,1,?,?)`, m.f.device.ID, boxRID(n), n, at.UnixMilli(), version)
+}
+
+// says is what the agent said of message n, and its new version.
+func (m boxMessages) says(n int, state string, version int64, at time.Time) {
+	m.t.Helper()
+	m.exec(`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision,matched_hub_id)
+		VALUES('b-1','i',1,'stdout',?,0,'receipt',1,?,'applied',?)`, version, []byte(`{"state":"`+state+`"}`), n)
+	m.exec("UPDATE box_sends SET version=?,at=? WHERE hub_id=?", version, at.UnixMilli(), n)
+}
+
+type pushed struct {
+	RID, State, Outcome, Re string
+	Version                 int64
+	Receipt                 []string
+}
+
+func nextState(t *testing.T, c *websocket.Conn) pushed {
+	t.Helper()
+	var p pushed
+	if err := json.Unmarshal(raw(until(t, c, "box.send.state")), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A message that was delivered can still fail. The app is told of each change,
+// under a higher version, though the first one was already the end.
+func TestBoxSendPushes(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	long := time.Now().Add(-time.Hour)
+	m.written(1, 1, long)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r", "boxSends": map[string]any{"since": 0}})
+	expect := func(want string) {
+		t.Helper()
+		p := nextState(t, c)
+		if got := strings.TrimSpace(fmt.Sprint(p.RID[64:], " ", p.Version, " ", p.State, " ", p.Outcome)); got != want || p.Re != "" {
+			t.Fatalf("pushed %q, want %q", got, want)
+		}
+	}
+	expect("1 1 sending")
+	m.says(1, "queued", 2, time.Now())
+	expect("1 2 done delivered")
+	m.says(1, "refused", 3, time.Now())
+	expect("1 3 done failed")
+
+	// A later resume doesn't send them again. A new connection gets what it asks
+	// for, and nothing if it doesn't ask.
+	send(t, c, map[string]any{"t": "resume", "id": "r2", "boxSends": map[string]any{"since": 0}})
+	m.written(2, 4, long)
+	expect("2 4 sending")
+	quiet, _ := connectWelcome(t, f)
+	send(t, quiet, map[string]any{"t": "resume", "id": "r"})
+	c, _ = connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r", "boxSends": map[string]any{"since": 3}})
+	expect("2 4 sending")
+	send(t, quiet, map[string]any{"t": "ping"})
+	for {
+		r := read(t, quiet)
+		if get[string](r, "t") == "box.send.state" {
+			t.Fatal("told without having asked:", r)
+		}
+		if get[string](r, "t") == "pong" {
+			break
+		}
+	}
+	for i, since := range []any{-1, 1.5, float64(1 << 53), "3", nil} {
+		id := fmt.Sprint("bad", i)
+		if got := answer(t, c, map[string]any{"t": "resume", "id": id, "boxSends": map[string]any{"since": since}}); got != `{"code":"bad_request","t":"err"}` {
+			t.Fatal(since, got)
+		}
+	}
+}
+
+// That an agent began to work on a message comes a little later than the event
+// that shows it, and nothing overtakes it.
+func TestBoxSendStartedWaits(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r", "boxSends": map[string]any{"since": 0}})
+	begun := time.Now()
+	m.written(1, 1, begun)
+	m.says(1, "started", 2, begun)
+	m.written(2, 3, begun)
+	for i, want := range []int64{2, 3} {
+		if p := nextState(t, c); p.Version != want {
+			t.Fatalf("push %d is %+v", i, p)
+		}
+	}
+	if took := time.Since(begun); took < startedAfter {
+		t.Fatal("told after", took)
+	}
+}
+
+// send.query takes the rids of both kinds. The other two know no box message.
+func TestBoxSendQuery(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	newBoxMessages(t, f).written(1, 5, time.UnixMilli(9))
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "send.query", "id": "q", "rids": []string{boxRID(1), "r-000001", boxRID(2)}})
+	var got []string
+	for len(got) < 3 {
+		if r := read(t, c); get[string](r, "re") == "q" {
+			got = append(got, fmt.Sprint(get[string](r, "t"), " ", get[string](r, "state"), " ", get[int](r, "version")))
+		}
+	}
+	if want := []string{"box.send.state sending 5", "send.state none 0", "box.send.state none 0"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for _, kind := range []string{"send.verify", "send.cancel"} {
+		if got := answer(t, c, map[string]any{"t": kind, "id": kind, "rid": boxRID(1)}); got != `{"code":"not_found","t":"err"}` {
+			t.Fatal(kind, got)
+		}
+	}
+}
+
+// The longest state there is fits the budget (api.md §2.9).
+func TestBoxSendStateSize(t *testing.T) {
+	s := boxes.SendState{RID: boxRID(1), Kind: "interrupt", Version: maxVersion, At: 9999999999999, State: "done", Outcome: "unconfirmed",
+		Reason: "agent_suspended", PromptUID: "0123456789abcdef:0", Receipt: []string{"acknowledged", "started", "refused", "cancelled", "discarded"}}
+	b, err := json.Marshal(struct {
+		boxSendState
+		Re string `json:"re"`
+	}{sendState(s), strings.Repeat("9", 16)})
+	if err != nil || len(b) > 400 {
+		t.Fatal(len(b), err)
+	}
+	t.Log(len(b), "bytes")
+}
