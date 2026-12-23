@@ -12,7 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
-import { resultsSeen } from "./boxes.ts";
+import { firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
@@ -822,6 +822,7 @@ export class HubStore extends HubState {
       case "agents.snapshot":
         this.forgetLulls();
         this.agents = m.agents.map(named);
+        this.seeFirstList();
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
         this.dropAnswers();
@@ -1455,6 +1456,19 @@ export class HubStore extends HubState {
       }, lull),
     );
     return { ...a, background: before.background };
+  }
+  /** What a device's first list holds counts as seen: else all that ever finished reads Done. */
+  private seeFirstList() {
+    if (this.read[firstList]) return;
+    const seen = this.agents
+      .filter((a) => a.box)
+      .map((a) => [resultsSeen(a), a.completionSeq] as const);
+    this.read = {
+      ...this.read,
+      ...Object.fromEntries(seen),
+      [firstList]: 1,
+    };
+    void this.storage.set("read", this.read);
   }
   /** The box's or host agent on screen has shown what it finished. */
   private seeResults() {

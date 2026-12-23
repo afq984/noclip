@@ -153,6 +153,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
         : a.unreadChat && a.line2?.src === "chat"
           ? html`<b>New message:</b> ${a.line2.text}`
           : (a.ask?.title ??
+            // The first words of a box agent's first question, as plain text.
+            (a.status === "blocked"
+              ? a.questions?.[0]?.parts[0]?.question
+              : undefined) ??
             backgroundLine(a) ??
             (driven
               ? (driven.line ?? a.line2?.text)
