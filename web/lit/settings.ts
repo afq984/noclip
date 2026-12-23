@@ -15,7 +15,6 @@ export class HubSettings extends SignalWatcher(LitElement) {
   protected render() {
     const m = this.model;
     return html`<section class="standard-page">
-      <div class="eyebrow">Make yourself at home</div>
       <h1>Settings</h1>
       <h2 class="section-heading">Notifications</h2>
       ${
@@ -53,12 +52,16 @@ export class HubSettings extends SignalWatcher(LitElement) {
         ([key, label]) =>
           html`<label class="setting-row"
             ><span>${label}</span
-            ><input
-              type="checkbox"
-              .checked=${m.rules?.[key] ?? key === "chat"}
-              ?disabled=${!m.online || !m.rules}
-              @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })}
-          /></label>`,
+            ><span class="switch-box"
+              ><input
+                type="checkbox"
+                .checked=${m.rules?.[key] ?? key === "chat"}
+                ?disabled=${!m.online || !m.rules}
+                @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })} /><span
+                class="switch"
+                aria-hidden="true"
+              ></span></span
+          ></label>`,
       )}
       <h2 class="section-heading">Approvals</h2>
       <p class="muted">
@@ -69,22 +72,23 @@ export class HubSettings extends SignalWatcher(LitElement) {
         (approval) =>
           html`<label class="setting-row"
               ><span>Hold ${approval.name} approvals</span
-              ><input
-                type="checkbox"
-                .checked=${approval.hold}
-                ?disabled=${!m.online}
-                @change=${(event: Event) => {
-                  const input = event.target as HTMLInputElement;
-                  const hold = input.checked;
-                  input.checked = approval.hold;
-                  m.send({
-                    t: "approvals.default.set",
-                    id: m.id(),
-                    kind: approval.kind,
-                    hold,
-                  });
-                }}
-            /></label>
+              ><span class="switch-box"
+                ><input
+                  type="checkbox"
+                  .checked=${approval.hold}
+                  ?disabled=${!m.online}
+                  @change=${(event: Event) => {
+                    const input = event.target as HTMLInputElement;
+                    const hold = input.checked;
+                    input.checked = approval.hold;
+                    m.send({
+                      t: "approvals.default.set",
+                      id: m.id(),
+                      kind: approval.kind,
+                      hold,
+                    });
+                  }} /><span class="switch" aria-hidden="true"></span></span
+            ></label>
             ${
               approval.holdShowsDialog
                 ? html`<p class="muted">
@@ -99,11 +103,15 @@ export class HubSettings extends SignalWatcher(LitElement) {
       </div>
       <label class="setting-row"
         ><span>Hide thinking</span
-        ><input
-          type="checkbox"
-          .checked=${m.thinkingHidden}
-          @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)}
-      /></label>
+        ><span class="switch-box"
+          ><input
+            type="checkbox"
+            .checked=${m.thinkingHidden}
+            @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)} /><span
+            class="switch"
+            aria-hidden="true"
+          ></span></span
+      ></label>
       <p class="muted">
         ${
           atDesk()

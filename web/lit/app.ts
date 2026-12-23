@@ -1022,7 +1022,10 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.composerField = field;
     if (this.hub.route === "/settings" && !this.settingsFocused) {
       this.settingsFocused = true;
-      this.querySelector<HTMLButtonElement>(".settings-close")?.focus();
+      // Not scrolled to: Settings isn't drawn yet, and a desk's dialog is still too low for it.
+      this.querySelector<HTMLButtonElement>(".settings-close")?.focus({
+        preventScroll: true,
+      });
     } else if (this.hub.route !== "/settings") this.settingsFocused = false;
   }
   private historyView() {

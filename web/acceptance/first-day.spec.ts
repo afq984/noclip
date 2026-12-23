@@ -427,3 +427,37 @@ for (const url of [
     for (const line of await lines.allTextContents())
       expect(line.replace(/\s+/g, " ").trim()).not.toMatch(/^·|·$|· ·/);
   });
+
+for (const [what, viewport] of [
+  ["a desk", desk],
+  ["a phone", phone],
+] as const)
+  test(`Settings' switches are small, in low rows, on ${what}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/settings?mock=1");
+    // It opens at its top: the title isn't cut.
+    const row = page.locator("label.setting-row", { hasText: "Finished" });
+    await expect(
+      page.getByRole("heading", { name: "Settings" }),
+    ).toBeInViewport({ ratio: 1 });
+    const box = row.getByRole("checkbox");
+    await expect(box).toBeEnabled();
+    const was = await box.isChecked();
+    const track = (await row.locator(".switch").boundingBox())!;
+    expect([track.width, track.height]).toEqual([40, 24]);
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(46);
+    const knob = () =>
+      row
+        .locator(".switch")
+        .evaluate((e) => getComputedStyle(e, "::after").transform);
+    const before = await knob();
+    // The whole row is the switch.
+    await row.getByText("Finished").click();
+    await expect(box).toBeChecked({ checked: !was });
+    await expect.poll(knob).not.toBe(before);
+    await box.press("Space");
+    await expect(box).toBeChecked({ checked: was });
+    await expect(page.getByText("Make yourself at home")).toHaveCount(0);
+  });
