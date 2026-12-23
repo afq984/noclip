@@ -118,8 +118,9 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
   then the box's default (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`,
   since the install is read-only in a box and noclip doesn't update harnesses. Where agents can message each other
   ([agent-messages.md](agent-messages.md)), also `NOCLIP_MSG_SOCKET` and `NOCLIP_MSG_TOKEN`. **Measured:** in the
-  agent's shell, 2.1.355 puts `~/.claude/rm-guard/<32 hex digits>` before this `PATH`. That folder holds an `rm` that
-  guards the home and the system's folders. `noclip-msg` is still found, and `rm` still removes the agent's files.
+  agent's shell, 2.1.355 puts `~/.claude/rm-guard/<32 hex digits>` before this `PATH`, unless the home is under `/tmp`.
+  That folder holds an `rm` that guards the home and the system's folders. `noclip-msg` is still found, and `rm` still
+  removes the agent's files.
 - **Folder, mode and model** come from the start record's saved choices. The mode is `bypassPermissions`, the one
   that doesn't ask.
 - **By operation,** as the records side's Start intent and Resume defines them:
