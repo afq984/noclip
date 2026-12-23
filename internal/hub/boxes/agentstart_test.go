@@ -225,6 +225,26 @@ func TestStartAgentWithMessage(t *testing.T) {
 	if _, err := start(plain); !errors.Is(err, ErrKeyReused) {
 		t.Fatal(err)
 	}
+
+	// A start that fails, here for a folder the box doesn't have, discards the
+	// message in the step that records it.
+	gone := ask
+	gone.Key, gone.Folder, gone.Message.RID = "gone", "/tmp/noclip-no-such-folder", rid("4")
+	failed, err := start(gone)
+	check(t, err)
+	before := saved()
+	message = boxSend{Device: "dev_phone", RID: rid("4"), Box: made.ID, Agent: failed.Agent, Kind: "text",
+		Run: failed.Run, Text: gone.Message.Text}
+	sent, err = f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	check(t, err)
+	check(t, f.db.DB.QueryRow("SELECT state,job,body FROM box_requests WHERE hub_id=? AND source='dev_phone' AND request_key=?",
+		sent.HubID, "send/"+rid("4")).Scan(&state, &job, &body))
+	if sent.Reason != "not_written" || state != "discarded" || job != failed.Run || body != nil {
+		t.Fatal(sent, state, job, string(body))
+	}
+	if got, err := start(gone); err != nil || got != failed || saved() != before {
+		t.Fatal(got, err, before, saved())
+	}
 }
 
 func instanceOf(t *testing.T, f *fleet, box string) (instance string) {

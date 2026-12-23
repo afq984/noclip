@@ -1058,7 +1058,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   `welcome.limits.textBytes` or has a control character other than newline and tab, is `bad_request`. A repeat of the
   `key` gives the same agent only with the same `rid` and `text`: another of either, or a `message` added or left out,
   is `rid_conflict`, so the app never waits for a `rid` the hub doesn't have. A `rid` the device has used for another
-  message is `rid_conflict` too, and saves nothing.
+  message is `rid_conflict` too, and saves nothing. If the start fails, the message is `done`, refused · not_written,
+  saved in the step that records the failure.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
