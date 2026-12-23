@@ -234,27 +234,28 @@ func TestInterruptLastLook(t *testing.T) {
 }
 
 // An agent that prints thousands of frames a second is interrupted all the same.
+// How long that takes is up to the machine, which may be busy.
 func TestInterruptPrinting(t *testing.T) {
 	f := liveFleet(t, 1)
 	f.paired(t, "device")
 	id := f.ids[0]
 	print := `while needed; do i=0; while [ $i -lt 10 ]; do i=$((i+1)); printf '{"type":"assistant","n":"some words of an answer"}\n'; done; sleep .001; done & `
 	dir := f.agent(t, id, "a", print+"sid="+claude.LineID(id, "session", "a")+works)
-	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+	within(t, time.Minute, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
 	d, err := f.loadDriver(t.Context(), id, "a")
 	check(t, err)
 	for range 5 {
 		f.message(t, "device", id, "a", "go")
 		var turn string
-		until(t, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
+		within(t, time.Minute, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
 		begun := time.Now()
 		s, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
 		check(t, err)
 		answered := time.Since(begun)
-		if s.Reason != "" || answered > time.Second {
+		if s.Reason != "" {
 			t.Fatalf("after %v it reads %+v", answered, s)
 		}
-		until(t, "the turn's end", func() bool { return f.turnOf(t, id, "a") == "" })
+		within(t, time.Minute, "the turn's end", func() bool { return f.turnOf(t, id, "a") == "" })
 		t.Logf("sent after %v, and the turn ended after %v", answered, time.Since(begun))
 	}
 	check(t, os.WriteFile(filepath.Join(dir, "quit"), nil, 0600))

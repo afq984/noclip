@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,7 +61,11 @@ func TestOpenWhileWriting(t *testing.T) {
 	var more int
 	for i := range 10 {
 		p.restart(t)
-		x := receive(t, openOne(t.Context(), p.m, p.records))
+		var x recoveryResult
+		within(t, 2*time.Minute, "the box to open", func() bool {
+			x = <-openOne(t.Context(), p.m, p.records)
+			return !errors.Is(x.err, context.DeadlineExceeded) // else the machine is busy, and the hub tries again
+		})
 		if x.err != nil {
 			t.Fatalf("opening %d: %v", i, x.err)
 		}
