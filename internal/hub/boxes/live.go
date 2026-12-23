@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -188,7 +189,11 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	if e, ok := errors.AsType[*notOpen](err); ok && by[e.child] != nil {
 		e.Agent = by[e.child].Agent // for the log
 	}
-	if time.Since(x.others.looked) >= lookEvery {
+	// Once more as an agent has ended, before it's let go.
+	if time.Since(x.others.looked) >= lookEvery || slices.ContainsFunc(all, func(a *liveAgent) bool {
+		p := pass.status[a.child]
+		return p.Exit != nil || p.ExitUnknown
+	}) {
 		x.lookElsewhere(ctx, all)
 	}
 	for _, a := range all {
@@ -222,7 +227,7 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 		x.lookElsewhere(ctx, all)
 	}
 	for _, w := range heads {
-		if x.others.of[w.Job].now != nil {
+		if x.others.of[w.Job].holds() {
 			continue
 		}
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
