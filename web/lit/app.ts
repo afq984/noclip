@@ -550,8 +550,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${
-          // A Resume that failed says so itself.
-          lostOutcome(a) && a.driver?.state !== "failed"
+          lostOutcome(a)
             ? html`<div
                 class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
                 data-testid="outcome-unknown"

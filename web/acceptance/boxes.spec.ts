@@ -1405,9 +1405,9 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
       window.__mockHub!.inspect().sends.map((s) => s.request.m),
     );
 
-  // While a Resume is under way nothing is said of the outcome: the header says "Starting…".
+  // While a Resume is under way the outcome is still unknown, and the card shows.
   await open("box-agent-resuming");
-  await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+  await expect(page.getByTestId("outcome-unknown")).toBeVisible();
   // Its status is unknown, and a box agent has no terminal to type into.
   await expect(page.getByTestId("composer-input")).toHaveAttribute(
     "placeholder",

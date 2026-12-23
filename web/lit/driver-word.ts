@@ -1,14 +1,14 @@
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 
-/** A turn that ended without a result, without the user's doing, and that's still the thing to say.
- * One that the user's own Stop cut off is shown as stopped. A resumed run keeps the outcome until
- * it's live, in case it fails, and says nothing of it meanwhile (api.md §2.9). */
+/** A turn that ended without a result and without the user's doing. One that the user's own Stop
+ * cut off is shown as stopped (api.md §2.9, `userStopped`). */
 export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
-  a.outcome === "unknown" &&
-  !a.driver?.userStopped &&
-  a.driver?.state !== "starting" &&
-  a.driver?.state !== "initializing";
+  a.outcome === "unknown" && !a.driver?.userStopped;
+/** The user stopped it before it was ready: no failure to tell them of. With an outcome,
+ * `userStopped` is about that turn's run instead, and a failure since is one. */
+export const stoppedUnready = (a: Pick<Agent, "outcome" | "driver">) =>
+  a.driver?.state === "failed" && !!a.driver.userStopped && !a.outcome;
 /** What a box or host agent's driver says beyond its status (api.md §2.9): the word, and the
  * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
 export function driverShown(
@@ -17,6 +17,7 @@ export function driverShown(
   const d = a.driver;
   switch (d?.state) {
     case "failed":
+      if (stoppedUnready(a)) return { word: "Stopped" };
       // The harness wrote `error`: it's shown as text, and decides nothing.
       return {
         word: "Couldn't start",

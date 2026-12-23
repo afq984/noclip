@@ -489,7 +489,8 @@ changes, or 30 s have passed. Back closes whatever lies over the screen it leave
 One the user stopped in the middle of work, by this or by stopping its box or the host
 (`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
 conversation ends with "Stopped while it was working.". "Outcome unknown" is for one that ended by
-itself.
+itself. A Resume of it that fails still says so. One stopped before it was ready reads "Stopped"
+too, with "Stopped before it was ready." where a failed start says why.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
@@ -549,8 +550,8 @@ brackets while it can't take work. An agent whose driver ended without a turn re
 only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
 re-sent." The work may have finished before its report was lost, so the card doesn't say it
 stopped. The last thing seen is in the transcript just above, and on the list's second line.
-**Resume** starts the harness on the same session and clears the card, from the start on; it doesn't
-settle that turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+**Resume** starts the harness on the same session and clears the card; it doesn't settle that
+turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 ```
 ┌──────────────────────────────────────┐

@@ -4,6 +4,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent } from "./agent-start.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
+import { stoppedUnready } from "./driver-word.ts";
 
 /** New agent with the failed one's place, and the words this device sent it. */
 function startAgain(model: HubStore, a: Agent) {
@@ -35,13 +36,21 @@ export function boxEnd(model: HubStore) {
   )
     return html`<p class="system-note">${driverNote(d)}</p>`;
   if (d.state !== "failed") return nothing;
+  const unready = stoppedUnready(a);
   // The harness wrote `error`: it's shown as text, and decides nothing.
-  return html`<section class="start-failed" data-testid="start-failed">
-    <p class="start-failed-head">
-      ${a.harnessName ?? "The agent"} didn't
-      start${d.error ? "" : " and gave no reason."}
-    </p>
-    ${d.error ? html`<pre>${d.error}</pre>` : nothing}
+  return html`<section
+    class=${unready ? "start-stopped" : "start-failed"}
+    data-testid="start-failed"
+  >
+    ${
+      unready
+        ? html`<p class="system-note">Stopped before it was ready.</p>`
+        : html`<p class="start-failed-head">
+              ${a.harnessName ?? "The agent"} didn't
+              start${d.error ? "" : " and gave no reason."}
+            </p>
+            ${d.error ? html`<pre>${d.error}</pre>` : nothing}`
+    }
     ${
       // One that was ready once is resumed, not started again.
       !d.resume && canStartAgents(model)

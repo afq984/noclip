@@ -313,14 +313,54 @@ test("one that ended by itself still says its outcome is unknown", async ({
   await expect(page.locator(".stopped-midway")).toHaveCount(0);
 });
 
-for (const [scenario, word] of [
-  ["box-agent-resuming", "Starting"],
-  ["box-agent-resume-failed", "Couldn't start"],
-])
-  test(`${scenario} isn't told over that the outcome is unknown`, async ({
-    page,
-  }) => {
-    await page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
-    await expect(page.locator(".conv-header .meta")).toContainText(word!);
+/** What the hub lists of a run the user stopped, in the states it can be in (api.md §2.9). */
+for (const [name, driver, outcome, word, said] of [
+  [
+    "a Resume of it under way",
+    { state: "starting" },
+    "unknown",
+    "Starting",
+    null,
+  ],
+  [
+    "a Resume of it that failed",
+    { state: "failed", reason: "start_failed", resume: true },
+    "unknown",
+    "Couldn't start",
+    "didn't start",
+  ],
+  [
+    "stopped before it was ready",
+    { state: "failed", reason: "init_failed" },
+    undefined,
+    "Stopped",
+    "Stopped before it was ready.",
+  ],
+] as const)
+  test(`${name} isn't told as an unknown outcome`, async ({ page }) => {
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+    );
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(
+      ([driver, outcome]) =>
+        window.__mockHub!.boxScene("a-scenario", {
+          driver: {
+            ...(driver as { state: "failed" }),
+            run: "j-next",
+            userStopped: true,
+          },
+          status: "unknown",
+          ...(outcome ? { outcome: "unknown" } : {}),
+        }),
+      [driver, outcome ?? ""] as const,
+    );
+    await expect(page.locator(".conv-header .meta")).toContainText(word);
     await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+    // In the card's place, for as long as the outcome is the stopped run's.
+    await expect(page.getByText("Stopped while it was working.")).toHaveCount(
+      outcome ? 1 : 0,
+    );
+    if (said)
+      await expect(page.getByTestId("start-failed")).toContainText(said);
   });
