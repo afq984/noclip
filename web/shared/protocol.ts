@@ -309,7 +309,7 @@ export interface BoxQuestion {
   /** Minted by the hub. */
   id: string;
   /**
-   * `ask` can be answered. A `plan` can't yet, nor what has no `kind`: something else that
+   * `ask` can be answered and a `plan` approved. What has no `kind` can't: something else that
    * waits for the user, or any question of a hub that takes no answers.
    */
   kind?: "ask" | "plan";
@@ -897,11 +897,17 @@ export type BoxSend = {
   /** `run` is the agent's driver.run as the app saw it at the tap. */
   | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[] } }
   | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
-  /** An answer to each part of the question, or one text in place of them all. */
+  /**
+   * An answer to each part of the question, or one text in place of them all. A plan takes
+   * `approve`, or a text that says what to change: that never approves it.
+   */
   | {
       kind: "ask";
       aim: { run: string; question: string };
-      payload: { answers: AskAnswer[]; text?: never } | { text: string; answers?: never };
+      payload:
+        | { answers: AskAnswer[]; text?: never; approve?: never }
+        | { text: string; answers?: never; approve?: never }
+        | { approve: true; answers?: never; text?: never };
     }
 );
 export type HubMessage =

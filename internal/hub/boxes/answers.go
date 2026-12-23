@@ -2,9 +2,10 @@ package boxes
 
 // The user answers a question of an agent's from the app (docs/design/api.md §2.9).
 // An answer goes at once, as an Interrupt does, and is written once. Only the hub's
-// own record of the request says what is answered: a question that the agent asked
-// with AskUserQuestion. The same line would approve a waiting plan, so nothing else
-// gets one. A request for permission is no question here and is refused by itself.
+// own record of the request says what is answered, a question that the agent asked
+// with AskUserQuestion or a plan, and so which line goes: words never approve a plan.
+// Nothing else gets one. A request for permission is no question here and is refused
+// by itself.
 
 import (
 	"context"
@@ -52,22 +53,22 @@ func (r records) replyTo(ctx context.Context, s boxSend, limit int) (a reply, er
 	for _, part := range s.Answers {
 		size += len(part.Text)
 	}
-	var values map[string]string
+	with := claude.Answer{Text: s.Text, Approve: s.Approve}
+	fits := s.Text != "" || s.Approve == (asked.Kind == "plan")
+	if fits && s.Answers != nil {
+		with.Values, fits = agentwire.QuestionAnswers(asked.Questions, s.Answers)
+	}
 	switch {
-	case asked.Kind != "ask":
+	case asked.Kind == "":
 		a.refused = errRefused("not_supported")
-		return a, nil
 	case size > limit:
 		a.refused = errRefused("too_large")
-		return a, nil
-	case s.Text == "":
-		if values, ok = agentwire.QuestionAnswers(asked.Questions, s.Answers); !ok {
-			a.refused = sendError("bad_request")
-			return a, nil
-		}
+	case !fits:
+		a.refused = sendError("bad_request")
+	default:
+		q := s.request()
+		a.line, err = claudeLine(asked.AnswerLine(claude.LineID(s.Box, q.Source, q.Key), a.question, with))
 	}
-	q := s.request()
-	a.line, err = claudeLine(asked.AnswerLine(claude.LineID(s.Box, q.Source, q.Key), a.question, values, s.Text))
 	return a, err
 }
 

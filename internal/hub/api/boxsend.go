@@ -41,10 +41,11 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		Text, Key string
 		Blocks    json.RawMessage
 		Answers   []agentwire.Answer
+		Approve   bool
 	}](req, "payload")
 	q := boxes.Send{Device: x.device, RID: get[string](req, "rid"), Box: get[string](req, "box"), Agent: get[string](req, "agent"),
 		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Question: aim.Question,
-		Text: payload.Text, Answers: payload.Answers, Blocks: payload.Blocks}
+		Text: payload.Text, Answers: payload.Answers, Approve: payload.Approve, Blocks: payload.Blocks}
 	_, m := req["m"]
 	_, term := req["term"]
 	held := json.Unmarshal(req["heldMs"], &q.HeldMS)

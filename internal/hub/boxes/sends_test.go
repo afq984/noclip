@@ -104,6 +104,7 @@ func TestBoxSendDigest(t *testing.T) {
 		"answer":         func(s *boxSend) { s.Kind = "ask" },
 		"question":       func(s *boxSend) { s.Kind, s.Question = "ask", "q" },
 		"picks":          func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{1}}} },
+		"approval":       func(s *boxSend) { s.Kind, s.Approve = "ask", true },
 		"other picks":    func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{2}}} },
 	} {
 		changed := s

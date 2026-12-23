@@ -13,6 +13,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,11 +26,13 @@ import (
 
 // A box.send. Device is the authenticated one. Run is the agent's run as the
 // app saw it at the tap, and Turn the one an Interrupt is aimed at. An answer has
-// the ID of its Question, and Answers or one Text in place of them.
+// the ID of its Question, and Answers or one Text in place of them. A plan is a
+// question that is approved, or answered with a Text.
 type boxSend struct {
 	Device, RID, Box, Agent, Kind, Run, Turn, Question, Text string
 
 	Answers []agentwire.Answer
+	Approve bool
 	Blocks  []promptBlock
 	HeldMS  int64  // since the tap, new on each post
 	sum     string // what an agent's repeat is compared by
@@ -46,10 +49,18 @@ func (s boxSend) valid() bool {
 	return s.Device != "" && sendRID.MatchString(s.RID) && launch.ValidID(s.Box) && len(s.Agent) <= 64 && addressable(s.Agent) &&
 		s.Run != "" && len(s.Run) <= 64 && len(s.Turn) <= 64 && len(s.Question) <= 128 && s.HeldMS >= 0 && clean(s.Text) &&
 		!slices.ContainsFunc(s.Answers, func(a agentwire.Answer) bool { return !clean(a.Text) }) &&
-		(s.Kind == "ask") == (s.Question != "") && (s.Kind == "ask" || s.Answers == nil) &&
+		(s.Kind == "ask") == (s.Question != "") && (s.Kind == "ask" || s.Answers == nil && !s.Approve) &&
 		(s.Kind == "text" && s.Turn == "" && (s.Text != "" || len(s.Blocks) > 0) ||
 			s.Kind == "interrupt" && s.Turn != "" && s.Text == "" && s.Blocks == nil ||
-			s.Kind == "ask" && s.Turn == "" && (s.Text != "") != (len(s.Answers) > 0) && s.Blocks == nil)
+			s.Kind == "ask" && s.Turn == "" && s.Blocks == nil && s.oneAnswer())
+}
+
+// oneAnswer says that an answer is in exactly one form.
+func (s boxSend) oneAnswer() bool {
+	if s.Approve {
+		return s.Text == "" && s.Answers == nil
+	}
+	return (s.Text != "") != (len(s.Answers) > 0)
 }
 
 func clean(text string) bool { return utf8.ValidString(text) && !strings.ContainsFunc(text, control) }
@@ -67,7 +78,7 @@ func (s boxSend) digest() []byte {
 	fields := []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text}
 	if s.Kind == "ask" { // the others keep the digest that is saved with them
 		b, _ := json.Marshal(s.Answers)
-		fields = append(fields, s.Question, string(b))
+		fields = append(fields, s.Question, string(b), strconv.FormatBool(s.Approve))
 	}
 	for _, field := range fields {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))

@@ -329,7 +329,11 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tool != "" {
 		reason = "tool_use"
 		b, _ := json.Marshal(input)
-		event("content_block_start", map[string]any{"index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu_" + tool, "name": tool, "input": map[string]any{}}})
+		id := "toolu_" + tool
+		for strings.Contains(said, `"`+id+`"`) { // used before
+			id += "+"
+		}
+		event("content_block_start", map[string]any{"index": 1, "content_block": map[string]any{"type": "tool_use", "id": id, "name": tool, "input": map[string]any{}}})
 		event("content_block_delta", map[string]any{"index": 1, "delta": map[string]string{"type": "input_json_delta", "partial_json": string(b)}})
 		event("content_block_stop", map[string]any{"index": 1})
 	}
@@ -561,5 +565,85 @@ func TestRealClaudeAnswer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The pinned Claude Code takes the user's words about a plan as what to change, and
+// stays in plan mode. Once the next plan is approved, it acts.
+func TestRealClaudePlanAnswer(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	file := regexp.MustCompile(`/[^"\\ ]*/\.claude/plans/[\w-]+\.md`)
+	plan := func(said, text string) map[string]any {
+		return map[string]any{"file_path": file.FindString(said), "content": text}
+	}
+	model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
+		used := func(tool string) bool { return strings.Contains(said, "toolu_"+tool) }
+		switch {
+		case !used("EnterPlanMode"):
+			return "I'll plan.", "EnterPlanMode", map[string]any{}
+		case !used("Write"):
+			return "I'll write it.", "Write", plan(said, "# The plan")
+		case !used("ExitPlanMode"):
+			return "Look.", "ExitPlanMode", map[string]any{}
+		case strings.Contains(said, "Make it smaller") && !strings.Contains(said, "# A smaller plan"):
+			return "I'll change it.", "Write", plan(said, "# A smaller plan")
+		case !strings.Contains(said, "has approved your plan"):
+			return "Look again.", "ExitPlanMode", map[string]any{}
+		case !used("Bash"):
+			return "I will.", "Bash", map[string]any{"command": "touch " + ran, "description": "act"}
+		}
+		return "done", "", nil
+	}}
+	f, id := realFleet(t, model)
+	f.paired(t, "device")
+	started, _ := realAgent(t, f, id, model)
+	read := func() hub.Agent {
+		a, err := readAgent(t.Context(), f.db, id, started.Agent)
+		check(t, err)
+		return a
+	}
+	send := func(q Send) (rid string) {
+		t.Helper()
+		q.Device, q.RID, q.Box, q.Agent, q.Run = "device", randomRID(), id, started.Agent, started.Run
+		s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+		check(t, err)
+		if s.State == "done" && s.Outcome != "delivered" {
+			t.Fatalf("reads %+v", s)
+		}
+		return q.RID
+	}
+	// shown waits for this plan, and returns the question's ID.
+	shown := func(text string) (question string) {
+		t.Helper()
+		until(t, text, func() bool {
+			a := read()
+			if len(a.Questions) != 1 || a.Questions[0].Kind != "plan" || a.Questions[0].Parts[0].Question != text {
+				return false
+			}
+			question = a.Questions[0].ID
+			return a.Mode == "plan"
+		})
+		return question
+	}
+	send(Send{Kind: "text", Text: "Make a plan"})
+	first := send(Send{Kind: "ask", Question: shown("# The plan"), Text: "Make it smaller"})
+	second := shown("# A smaller plan")
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("words approved the plan")
+	}
+	last := send(Send{Kind: "ask", Question: second, Approve: true})
+	until(t, "the command", func() bool { _, err := os.Stat(ran); return err == nil })
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+	if a := read(); a.Mode != "" {
+		t.Errorf("the agent is in mode %q", a.Mode)
+	}
+	for _, rid := range []string{first, last} {
+		if s := f.appSays(t, "device")[rid]; s.Outcome != "delivered" {
+			t.Errorf("reads %+v", s)
+		}
 	}
 }
