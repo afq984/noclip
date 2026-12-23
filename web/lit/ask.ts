@@ -1014,7 +1014,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
       } else this.submit(ask);
     }
   }
-  /** A plan, or anything else that waits and can't be answered here: the card, to read. */
+  /** A plan, or anything else that waits and can't be answered here: the card, to read. A plan
+   * can be approved on it; what to change is written in the field. */
   private renderReadOnly(a: Agent, q: BoxQuestion) {
     const m = this.model;
     const plan = q.kind === "plan";
@@ -1082,11 +1083,61 @@ export class HubAsk extends SignalWatcher(LitElement) {
               </p>`
             : nothing
         }
-        <p class="ask-note ask-note--muted">
-          ${readOnlyNote(q, takesStop(a, boxHold(m, a)))}
-        </p>
+        ${
+          plan
+            ? this.planNotes(a, q)
+            : html`<p class="ask-note ask-note--muted">
+                ${readOnlyNote(q, takesStop(a, boxHold(m, a)))}
+              </p>`
+        }
       </div>
+      ${plan ? this.planActions(a, q) : nothing}
     </section>`;
+  }
+  /** What is to be said of the last try at this plan. */
+  private planNotes(a: Agent, q: BoxQuestion) {
+    const m = this.model;
+    const sent = m.boxAnswers.pending(a);
+    const last = m.boxAnswers.of(a);
+    const unused =
+      last?.question.id === q.id && openAgain(last)
+        ? outcomeWords(last)?.lead
+        : undefined;
+    return html`${unused ? html`<p class="ask-note ask-note--danger" role="alert">${unused}</p>` : nothing}
+    ${sent && m.boxAnswers.unconfirmed(sent) ? html`<p class="ask-note ask-note--muted" role="status">Not confirmed yet</p>` : nothing}
+    ${!m.online && !sent ? html`<p class="ask-note ask-note--muted" role="status">Offline. You can send this when you reconnect.</p>` : nothing}`;
+  }
+  private planActions(a: Agent, q: BoxQuestion) {
+    const m = this.model;
+    const sent = m.boxAnswers.pending(a);
+    // Not while the rest of a cut plan is on its way: it would be approved unread.
+    const disabled =
+      !!sent ||
+      !m.online ||
+      this.loading ||
+      this.inertUntil > Date.now() ||
+      !!boxHold(m, a) ||
+      m.agentStops.underWay(a);
+    return html`<div
+      class="ask-actions"
+      data-testid="ask-actions"
+      ?hidden=${this.collapsed}
+    >
+      <span class="ask-more" aria-hidden="true">${icon("chev-down")}</span>
+      <span class="spacer"></span>
+      <button
+        type="button"
+        class="btn btn-primary"
+        data-testid="ask-approve"
+        ?disabled=${disabled}
+        @click=${() => {
+          if (Date.now() < this.inertUntil) return;
+          m.boxAnswers.press(m, a, q, { approve: true });
+        }}
+      >
+        ${sent && "approve" in sent.payload ? html`<span class="spinner"></span>Sending…` : "Approve plan"}
+      </button>
+    </div>`;
   }
   /** What became of the last answer, where its card was, until the turn is over or something else
    * is sent. */

@@ -246,9 +246,15 @@ func TestBoxPayload(t *testing.T) {
 			t.Fatalf("show %v: %v", show, p)
 		}
 	}
-	a.Questions[0].Parts[0].Question = "" // a plan without its text
-	if p := r.n.payload(a, "needs_you", true, 1, nil, time.Now()); p["title"] != "site needs you" || p["body"] != "web · Claude Code" {
-		t.Fatal(p)
+	a.Questions[0].Kind = "plan"
+	for text, body := range map[string]string{"\n## Do it.\n\n- One": "Do it. · web", "": "web · Claude Code"} {
+		a.Questions[0].Parts[0].Question = text
+		if p := r.n.payload(a, "needs_you", true, 1, nil, time.Now()); p["title"] != "site has a plan" || p["body"] != body {
+			t.Fatal(p)
+		}
+		if p := r.n.payload(a, "needs_you", false, 1, nil, time.Now()); p["title"] != "site needs you" || p["body"] != "web · Claude Code" {
+			t.Fatal(p)
+		}
 	}
 }
 

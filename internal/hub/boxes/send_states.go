@@ -48,6 +48,7 @@ type Send struct {
 	Device, RID, Box, Agent, Kind, Run, Turn, Question, Text string
 
 	Answers []agentwire.Answer
+	Approve bool
 	Blocks  json.RawMessage
 	HeldMS  int64
 }
@@ -56,7 +57,7 @@ type Send struct {
 // reads then. text and perAgent are welcome.limits. SendCode explains an error.
 func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendState, error) {
 	s := boxSend{Device: q.Device, RID: q.RID, Box: q.Box, Agent: q.Agent, Kind: q.Kind, Run: q.Run, Turn: q.Turn,
-		Question: q.Question, Text: q.Text, Answers: q.Answers, HeldMS: q.HeldMS}
+		Question: q.Question, Text: q.Text, Answers: q.Answers, Approve: q.Approve, HeldMS: q.HeldMS}
 	if q.Blocks != nil {
 		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
 	}

@@ -667,11 +667,23 @@ used goes back into the field, if that's empty. An answer of which nothing was w
 again, with "Your answer didn't reach the agent. Send it again." Still on its way after 30 seconds,
 the card says "Not confirmed yet" (tasks/answer-questions-ux.md).
 
-A plan is only read for now: "Plan", its text, and "Plans can't be approved here yet. Press Stop,
-then write “go ahead” or what to change. It can then start right away." With text in the field, the
-line under it says "Waits until you press Stop", with a Stop beside it. While an agent is in plan
-mode, its header says "Plan mode" after the status. Something else that waits is shown to read only,
-with "Can't be answered here yet. Press Stop, then write your answer."
+A plan's card has "Plan", its text formatted as an agent's is, and one button, **Approve plan**,
+inert for the first 600 ms as answers are, and off while the rest of a cut plan is on its way. Text
+written into the field after the plan came goes back to the agent as what to change ("Asks for
+changes to the plan") and never approves; text that was there before is a message ("Goes in once the
+plan is answered"). The receipts are "You approved the plan" and "You asked for changes". While an
+agent is in plan mode, its header says "Plan mode" after the status; only an approval ends that.
+Something else that waits is shown to read only, with "Can't be answered here yet. Press Stop, then
+write your answer." With text in the field, the line under it then says "Waits until you press
+Stop", with a Stop beside it.
+
+In the conversation a plan is a row of its own, not a tool's: "Plan", its first heading or line, and
+in grey how it ended ("approved", "changes asked" or "not approved"), never red. Opened, it's the
+whole plan, formatted. What the user asked to have changed stands below as their own message. There's
+no row while the card has the plan. If the approved text isn't the one the card showed, the row says
+in amber "The plan changed after you saw it. This is the version the agent got." and opens that one.
+A terminal agent's row is the same, with what its user wrote in the tool's text shown below the plan
+in grey (tasks/answer-questions-ux.md, "Next step").
 
 At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
 harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
@@ -1136,6 +1148,7 @@ machine, is cut to 120 chars.
 |---|---|---|
 | permission | api-refactor needs approval | Bash: rm -rf build/ && make · devbox |
 | question | docs-site has a question | Which static site generator should I use? · sandbox-2 |
+| a box agent's plan | docs-site has a plan | ‹the plan's first heading or line› · sandbox-2 |
 | auth | api-refactor needs sign-in | Open the screen to continue · devbox |
 | blocked, no kind | api-refactor needs you | ‹dialog title or last screen line› · devbox |
 | turn failed, the agent still takes messages | fuzz hit an error | ‹status msg› · sandbox-2 |

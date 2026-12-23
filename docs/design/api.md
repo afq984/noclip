@@ -1212,9 +1212,8 @@ first state on. The app hides its own copy once the conversation shows an event 
   and it hasn't read yet, reads that first if a turn ended in it, and then checks in the transaction that saves the write
   that the named turn is open. Output that never pauses holds an Interrupt up for 0.3 seconds at most. For 10 seconds
   after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
-  only end the next. If a plan waits for approval, the agent also leaves plan mode, for the mode it began in
-  ([adapter](adapter-claude.md), "Interrupt, Drain and Stop now"): else "go ahead" would only bring the next plan. If the
-  harness refuses that, the agent's `mode` stays.
+  only end the next. An agent in plan mode stays in it, and "go ahead" brings its next plan: only an approval, below, ends
+  plan mode.
 - **An answer:** `kind: "ask"`, with a question's `id` as `aim.question`. `payload` is `{answers}`, one `{q, picks, text?}`
   for each part of the question, as for a terminal's: `q` is the part's place, `picks` are the options' places, more than
   one only where `multiple` says so, and `text` is the user's own words. Or it is `{text}`, one reply to the whole
@@ -1228,9 +1227,11 @@ first state on. The app hides its own copy once the conversation shows an event 
     reply names the device that was first. If the box says that nothing of the first was written, the question takes
     another one, also from a device that read `question_answered`. After an answer that reads unknown the agent takes no
     more input, so another one reads refused · agent_gone.
-  - Only what the hub's own record calls a question of the agent's (`kind: "ask"`) gets an answer. A plan's approval is
-    the same line to Claude Code, so an answer aimed at one is refused `not_supported`, and one that names anything else
-    `question_gone`, whatever ID is sent.
+  - A plan is a question of `kind: "plan"`, and takes one of two: `{approve: true}`, or `{text}`, which goes back to the
+    agent as what to change and never approves. The agent then stays in plan mode, and comes with its next plan.
+  - What an answer is aimed at only the hub's own record says. An answer in a form that isn't the question's is
+    `bad_request`: `answers` to a plan, for one, whose approval would be the same line to Claude Code. What waits and has
+    no `kind` is `not_supported`, and an ID that names anything else `question_gone`.
   - An answer is the user writing to the agent: the turn counts as the user's for notifications. An agent that another
     one started asks the user the same way, and the one that started it isn't told of the answer.
 - **What the hub can't rule out:** Claude Code ends whatever turn is open when the Interrupt arrives, so when the named
@@ -1377,8 +1378,8 @@ stay shown, since one that ends can start the agent again. When a task ends, Cla
 words are the harness's, with control characters and direction marks made visible. The harness's word that it took an
 answer or withdrew the question removes one; the turn's result, or the end of the run, removes them all. They never
 appear as `ask`, which has the fields a terminal answer is aimed with. `kind` says what one takes: an `ask` is answered
-with `box.send{kind: "ask"}`, above. A `plan` can't be approved from the app yet, nor can one without a `kind`, something
-else that waits for the user, be answered: the user interrupts, and then writes to the agent.
+with `box.send{kind: "ask"}`, above, and a `plan` approved or sent back with it. One without a `kind`, something else
+that waits for the user, can't be answered: the user interrupts, and then writes to the agent.
 
 `clipped` says that something of a question was left out to fit, if only an option's description or its `preview`, which
 the list never has. `ask.fetch{box, agent, dialog}`, with the question's `id` as `dialog`, gets the whole while it's
@@ -1506,7 +1507,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
   `ok`, after a replacement too. It works while the box is recovering.
 - **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
-- **Approving a plan, and approvals from a box:** `box.send{kind:"ask"}` aimed at the plan's `id`; the hub claims it once.
+- **Approvals from a box:** the hub refuses each request for permission (above).
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.
 
 ## 3. Pairing and auth

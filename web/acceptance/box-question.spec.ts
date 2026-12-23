@@ -219,15 +219,11 @@ test.describe("what can only be read", () => {
     hasTouch: true,
     isMobile: true,
   });
-  const plan =
-    "Plans can’t be approved here yet. Press Stop, then write “go ahead” or what to change. It can then start right away.";
-
-  test("a plan says how to go on, and Stop stays in reach", async ({
+  test("a plan folded for what's written is named by its first line", async ({
     page,
   }) => {
     await open(page, "box-agent-plan");
     await expect(card(page)).toContainText("Add a dark theme");
-    await expect(card(page)).toContainText(plan);
     await expect(card(page).locator("input")).toHaveCount(0);
     await expect(answers(page)).toHaveCount(0);
     await expect(page.locator(".conv-header .meta")).toContainText(
@@ -236,13 +232,8 @@ test.describe("what can only be read", () => {
     await expect(page.locator(".conv-header .meta")).toContainText("Plan mode");
     await expect(hint(page)).toHaveCount(0);
     await expect(page.getByTestId("composer-stop")).toBeVisible();
-    await field(page).fill("Keep it small");
-    // Folded for what's written, the card is named by the plan's first line.
+    await page.getByTestId("ask-toggle").click();
     await expect(card(page).locator(".title")).toHaveText("Add a dark theme");
-    await expect(hint(page)).toHaveText(/Waits until you press Stop/);
-    await expect(page.getByTestId("wait-stop")).toBeVisible();
-    await page.getByTestId("wait-stop").click();
-    await expect(card(page)).toHaveCount(0);
   });
 
   test("a plan without its text says that it waits", async ({ page }) => {
@@ -402,6 +393,206 @@ test("an answered question that's still listed takes nothing more", async ({
   await field(page).fill("Dark");
   await send(page).click();
   await expect(receipt(page)).toHaveText("You typed an answer");
+});
+
+// Approving a plan.
+
+const plan = (page: Page, scenario = "box-agent-plan") =>
+  page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
+const approve = (page: Page) => page.getByTestId("ask-approve");
+
+test("Approve plan lets the agent go on, and ends plan mode", async ({
+  page,
+}) => {
+  await plan(page);
+  await expect(card(page).locator(".ask-plan .md-heading")).toHaveText(
+    "Add a dark theme",
+  );
+  await expect(card(page).locator(".ask-plan li")).toHaveCount(3);
+  // No note: the button and the field say it.
+  await expect(card(page)).not.toContainText(/Press Stop|approved here/);
+  await expect(page.locator(".conv-header .meta")).toContainText("Plan mode");
+  await expect(page.getByTestId("composer-stop")).toBeVisible();
+  await approve(page).click();
+  await expect(receipt(page)).toHaveText("You approved the plan");
+  await expect(card(page)).toHaveCount(0);
+  expect(await posted(page)).toEqual([{ kind: "ask", approve: true }]);
+  await expect(page.locator(".conv-header .meta")).not.toContainText(
+    "Plan mode",
+  );
+});
+
+test("Approve plan takes no tap at first", async ({ page }) => {
+  await page.clock.install();
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "blocked",
+      questions: [
+        {
+          id: "q-new",
+          kind: "plan",
+          since: 0,
+          parts: [{ question: "# A plan" }],
+        },
+      ],
+    });
+  });
+  await expect(approve(page)).toBeDisabled();
+  await page.clock.fastForward(700);
+  await expect(approve(page)).toBeEnabled();
+});
+
+test("text written for a plan says what to change, and never approves", async ({
+  page,
+}) => {
+  await plan(page);
+  await expect(card(page)).toBeVisible();
+  await field(page).fill("Keep the light theme as the default");
+  await expect(hint(page)).toHaveText("Asks for changes to the plan");
+  await send(page).click();
+  await expect(receipt(page)).toHaveText("You asked for changes");
+  expect(await posted(page)).toEqual([
+    { kind: "ask", text: "Keep the light theme as the default" },
+  ]);
+  // It stays in plan mode: only Approve ends it.
+  await expect(page.locator(".conv-header .meta")).toContainText("Plan mode");
+});
+
+test("text that was there before the plan waits as a message", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await field(page).fill("And add a changelog");
+  await page.evaluate(() => {
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "blocked",
+      questions: [
+        {
+          id: "q-late",
+          kind: "plan",
+          since: 0,
+          parts: [{ question: "# A plan" }],
+        },
+      ],
+    });
+  });
+  await expect(card(page)).toBeVisible();
+  await expect(hint(page)).toHaveText("Goes in once the plan is answered");
+});
+
+test("a plan that can't be approved offline says so", async ({ page }) => {
+  await plan(page);
+  await expect(approve(page)).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(approve(page)).toBeDisabled();
+  await expect(card(page)).toContainText(
+    "Offline. You can send this when you reconnect.",
+  );
+});
+
+test("Stop leaves a plan unapproved, in plan mode", async ({ page }) => {
+  await page.clock.install();
+  await plan(page);
+  await expect(card(page)).toBeVisible();
+  // Stop takes no tap that was meant for what stood there before.
+  await page.clock.fastForward(700);
+  await page.getByTestId("composer-stop").click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.locator(".conv-header .meta")).toContainText("Plan mode");
+});
+
+// The plan in the conversation.
+
+const sum = "s1";
+const call = (callId: string, text = "# Add a dark theme\n\n- Read them.") => ({
+  id: `${callId}000:0`,
+  kind: "call" as const,
+  callId,
+  name: "ExitPlanMode",
+  tool: "proposal" as const,
+  title: text.split("\n")[0]!.replace(/^#+\s*/, ""),
+  proposal: { sum, text },
+});
+const result = (callId: string, more: object) => ({
+  id: `${callId}001:0`,
+  kind: "result" as const,
+  callId,
+  status: "ok" as const,
+  lines: 0,
+  text: "",
+  ...more,
+});
+const append = (page: Page, events: object[]) =>
+  page.evaluate((events) => {
+    window.__mockHub!.appendEvents(
+      "box:b-scenario",
+      "claude/a-scenario",
+      events as never,
+    );
+  }, events);
+const rows = (page: Page) => page.getByTestId("plan-row");
+
+test("a plan's rows say how each ended, never in red", async ({ page }) => {
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  await append(page, [
+    call("1"),
+    result("1", { status: "denied", said: { text: "Keep light as default" } }),
+    call("2"),
+    result("2", { status: "denied", text: "[Request interrupted]" }),
+    call("3"),
+    result("3", { approved: { sum, text: "# Add a dark theme" } }),
+  ]);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).locator(".chip")).toHaveText([
+    "changes asked",
+    "not approved",
+    "approved",
+  ]);
+  await expect(page.locator(".chip--danger")).toHaveCount(0);
+  await expect(page.getByText("ExitPlanMode")).toHaveCount(0);
+  // The user's words stand below as their own message.
+  await expect(rows(page).first().locator(".msg-user")).toHaveText(
+    "Keep light as default",
+  );
+  await rows(page).nth(1).getByTestId("tool-toggle").click();
+  await expect(rows(page).nth(1).locator(".prose .md-heading")).toHaveText(
+    "Add a dark theme",
+  );
+  await expect(page.getByText("[Request interrupted]")).toHaveCount(0);
+});
+
+test("there's no row while the card has the plan", async ({ page }) => {
+  await plan(page);
+  await expect(card(page)).toBeVisible();
+  await append(page, [call("1")]);
+  await expect(rows(page)).toHaveCount(0);
+  await approve(page).click();
+  await append(page, [
+    result("1", { approved: { sum, text: "# Add a dark theme" } }),
+  ]);
+  await expect(rows(page).locator(".chip")).toHaveText("approved");
+  await expect(page.locator(".plan-changed")).toHaveCount(0);
+});
+
+test("a plan that changed before it was approved says so", async ({ page }) => {
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  await append(page, [
+    call("1"),
+    result("1", { approved: { sum: "s2", text: "# Another plan" } }),
+  ]);
+  await expect(page.locator(".plan-changed")).toHaveText(
+    "The plan changed after you saw it. This is the version the agent got.",
+  );
+  await rows(page).getByTestId("tool-toggle").click();
+  await expect(rows(page).locator(".prose .md-heading")).toHaveText(
+    "Another plan",
+  );
 });
 
 test("a question answered elsewhere comes back if the hub goes on listing it", async ({

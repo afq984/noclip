@@ -11,7 +11,12 @@ import (
 	"time"
 )
 
-const Version = "claude9"
+const Version = "claude10"
+
+// PlanSaid goes before the user's words about a plan that they send back from the
+// app. Claude Code hands them to the model as the tool's error, which doesn't say
+// whose they are.
+const PlanSaid = "The user read this plan and doesn't approve it yet. To tell you what to change, the user said:\n\n"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
@@ -340,6 +345,9 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	// A row's toolUseResult tells of one call. Beside several results nothing
 	// says which, and copying it to each would grow with their product.
 	raw := row.Get("toolUseResult")
+	if raw == nil { // as Claude Code prints it
+		raw = row.Get("tool_use_result")
+	}
 	results := 0
 	for _, b := range blocks {
 		if b.Get("type").String() == "tool_result" {
@@ -403,15 +411,21 @@ func scalarString(v *t.Value) (string, bool) {
 func result(raw, b *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(b.Get("content")))
 	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	words, back := strings.CutPrefix(text, PlanSaid)
 	switch {
 	case raw.Get("status").String() == "async_launched" || raw.Get("isAsync").Bool() || b.Get("isAsync").Bool():
 		r.Status = "running"
 		r.Text = ""
 		r.Lines = 0
+	case b.Get("is_error").Bool() && back: // before the user's words are taken for the harness's
+		r.Status, r.Said = "denied", &t.Clip{Text: words}
 	case b.Get("is_error").Bool() && refused.MatchString(text):
 		r.Status = "denied"
 	case b.Get("is_error").Bool():
 		r.Status = "error"
+	}
+	if plan := raw.Get("plan").String(); plan != "" && r.Status == "ok" && strings.HasPrefix(text, "User has approved") {
+		r.Approved, r.Text, r.Lines = t.NewProposal(plan), "", 0
 	}
 	for _, x := range b.Get("content").List() {
 		if x.Get("type").String() == "image" {

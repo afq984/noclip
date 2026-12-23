@@ -56,6 +56,9 @@ func FirstLine(s string) string {
 	}
 	return ""
 }
+
+// PlanTitle is a plan's first heading or line.
+func PlanTitle(plan string) string { return strings.TrimLeft(FirstLine(plan), "# ") }
 func Lines(s string) int {
 	if s == "" {
 		return 0

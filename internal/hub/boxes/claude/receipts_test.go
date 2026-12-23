@@ -603,7 +603,7 @@ func TestTwoQuestions(t *testing.T) {
 	first, _ := Decode(Input{Session: session, Stdout: frames(started, ask(a, "toolu_a"), ask(b, "toolu_b"))})
 	var st state
 	json.Unmarshal(first.State, &st)
-	if want := []openQuestion{{a, []byte("toolu_a"), false}, {b, []byte("toolu_b"), false}}; !reflect.DeepEqual(st.Questions, want) {
+	if want := []openQuestion{{a, []byte("toolu_a")}, {b, []byte("toolu_b")}}; !reflect.DeepEqual(st.Questions, want) {
 		t.Errorf("saved: %+v", st.Questions)
 	}
 	rest, _ := Decode(Input{Checkpoint: Checkpoint{Stdout: first.Stdout, Version: first.Version, State: first.State}, Stdout: frames(cancel(b), cancel(a))})

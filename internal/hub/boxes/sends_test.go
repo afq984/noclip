@@ -104,6 +104,7 @@ func TestBoxSendDigest(t *testing.T) {
 		"answer":         func(s *boxSend) { s.Kind = "ask" },
 		"question":       func(s *boxSend) { s.Kind, s.Question = "ask", "q" },
 		"picks":          func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{1}}} },
+		"approval":       func(s *boxSend) { s.Kind, s.Approve = "ask", true },
 		"other picks":    func(s *boxSend) { s.Kind, s.Answers = "ask", []agentwire.Answer{{Picks: []int{2}}} },
 	} {
 		changed := s
@@ -117,6 +118,11 @@ func TestBoxSendDigest(t *testing.T) {
 	later.HeldMS, later.Device, later.RID = 5, "e", "other"
 	if string(later.digest()) != string(s.digest()) {
 		t.Error("the age, device or rid changed the digest")
+	}
+	// An answer that a hub saved before plans could be approved is the same message.
+	s.Kind, s.Question, s.Answers, s.Text = "ask", "q-c-1", []agentwire.Answer{{Picks: []int{1}, Text: "x"}}, ""
+	if got := fmt.Sprintf("%x", s.digest()); got != "d4ba4aa98df547aa6013436f3963a9f35c7a753095f0a543a462625ff9cf1586" {
+		t.Error("an answer has another digest:", got)
 	}
 }
 

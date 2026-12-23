@@ -764,8 +764,10 @@ hub-new-agent {
   overflow-wrap: anywhere;
 }
 .ask-plan {
-  white-space: pre-wrap;
   unicode-bidi: plaintext;
+}
+.ask-plan > :first-child {
+  margin-top: 0;
 }
 .ask-read-body {
   display: flex;
@@ -1107,6 +1109,23 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A plan in the conversation is something to read: its words, not a tool's name and output. */
+.plan-row .step .tool {
+  color: var(--text);
+  font-weight: 600;
+}
+.plan-row .step .target {
+  font-family: var(--font-sans);
+}
+.plan-row .msg-user {
+  margin-top: var(--space-2);
+}
+.plan-changed {
+  padding: 0 var(--space-3);
+  color: var(--attention-text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 .step--summary .target {
   font-family: var(--font-sans);

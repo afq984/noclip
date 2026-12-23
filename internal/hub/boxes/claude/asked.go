@@ -5,19 +5,20 @@ import (
 	"encoding/json"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
 
-// askUser is the tool with which an agent asks the user something. Only its
-// requests take an answer. The same line sent to a waiting plan approves the plan
-// (measured with 2.1.332), so any other tool, a later one too, takes none.
+// askUser is the tool with which an agent asks the user something.
 const askUser = "AskUserQuestion"
 
-// Asked is what a saved question asks.
+// Asked is what a saved question asks. Only the two tools known here take an
+// answer: the line for one could be a permission for another, as the one for a
+// question approves a plan too (measured with 2.1.332).
 type Asked struct {
-	Kind      string               // "ask" can be answered, a "plan" can't, nor what has none
+	Kind      string               // "ask", "plan", or none for what can't be answered
 	Questions []agentwire.Question // of an "ask", in the harness's exact words
 	Plan      string               // of a "plan", if the request has its text
-	raw       json.RawMessage
+	raw       json.RawMessage      // an ask's questions, or a plan's whole input
 }
 
 // ReadAsked reads a question observation's payload.
@@ -31,24 +32,41 @@ func ReadAsked(payload []byte) (a Asked) {
 			a.Kind = "ask"
 		}
 	case exitPlan:
-		a.Kind, a.Plan = "plan", input.str("plan")
+		if a.Kind, a.Plan, a.raw = "plan", input.str("plan"), p["input"]; input == nil {
+			a.raw = json.RawMessage("{}")
+		}
 	}
 	return a
 }
 
-// AnswerLine answers a request that asked: with a value for each question's text,
-// or with one text in place of them all. The questions go back as they came. The
-// line carries no permission rules. id is the records' own.
-func (a Asked) AnswerLine(id, request string, answers map[string]string, text string) (Line, error) {
-	if a.Kind != "ask" || !validUUID(request) || (len(answers) > 0) == (text != "") {
+// Answer is the user's: to an "ask" a value for each question's text, or one Text in
+// place of them all. A "plan" is approved, or goes back with a Text that says what
+// to change.
+type Answer struct {
+	Values  map[string]string
+	Text    string
+	Approve bool
+}
+
+// AnswerLine answers a request that asked. What came with it goes back as it came.
+// The line carries no permission rules. id is the records' own.
+func (a Asked) AnswerLine(id, request string, with Answer) (Line, error) {
+	response := object{"behavior": "allow"}
+	switch values := len(with.Values) > 0; {
+	case !validUUID(request):
+		return Line{}, errLine
+	case a.Kind == "ask" && values && with.Text == "" && !with.Approve:
+		response["updatedInput"] = object{"questions": a.raw, "answers": a.byQuestion(with.Values)}
+	case a.Kind == "ask" && !values && with.Text != "" && !with.Approve:
+		response["updatedInput"] = object{"questions": a.raw, "answers": object{}, "response": with.Text}
+	case a.Kind == "plan" && !values && with.Text == "" && with.Approve:
+		response["updatedInput"] = a.raw
+	case a.Kind == "plan" && !values && with.Text != "" && !with.Approve:
+		response = object{"behavior": "deny", "message": rows.PlanSaid + with.Text}
+	default:
 		return Line{}, errLine
 	}
-	input := object{"questions": a.raw, "answers": a.byQuestion(answers)}
-	if text != "" {
-		input["answers"], input["response"] = object{}, text
-	}
-	return line(id, object{"type": "control_response", "response": object{"subtype": "success", "request_id": request,
-		"response": object{"behavior": "allow", "updatedInput": input}}})
+	return line(id, object{"type": "control_response", "response": object{"subtype": "success", "request_id": request, "response": response}})
 }
 
 // byQuestion puts the values under the questions' texts as they came. In half of a

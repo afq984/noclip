@@ -1,8 +1,9 @@
 import { html, nothing } from "lit";
 import { answerNote } from "../shared/box-status.ts";
+import { markdown } from "./markdown-view.ts";
 import type { AskQuestion, BoxQuestion } from "../shared/protocol.ts";
 
-/** What a waiting plan, or something else that can't be answered here, shows on its card
+/** What a waiting plan, or something that can't be answered here, shows on its card
  * (ask.ts). `parts` are the whole ones once `ask.fetch` has brought them. The words are the
  * harness's: shown as text. */
 export function readOnlyBody(
@@ -11,15 +12,14 @@ export function readOnlyBody(
   q: BoxQuestion,
 ) {
   if (plan)
-    // The text is set as a property: it keeps its lines, and the template's own would show too.
-    return html`<div
-        class="ask-plan"
-        tabindex="0"
-        .textContent=${
-          parts[0]?.question ||
-          "The agent has a plan and waits for your approval."
+    // Formatted as an agent's text is: it's something to read.
+    return html`<div class="ask-plan prose" tabindex="0">
+        ${
+          parts[0]?.question
+            ? markdown(parts[0].question)
+            : html`<p>The agent has a plan and waits for your approval.</p>`
         }
-      ></div>
+      </div>
       ${q.clipped ? html`<p class="box-question-more">Shortened to fit.</p>` : nothing}`;
   return html`<div class="ask-read-body" tabindex="0">
     ${parts.map(
@@ -45,14 +45,10 @@ export function readOnlyBody(
   </div>`;
 }
 
-/** `stoppable`: the agent takes an Interrupt, so there is a Stop to tell the user to press. */
+/** Under what can't be answered here. `stoppable`: the agent takes an Interrupt, so there is a
+ * Stop to tell the user to press. */
 export function readOnlyNote(q: BoxQuestion, stoppable: boolean) {
-  if (!stoppable)
-    return q.kind === "plan"
-      ? "Plans can’t be approved here yet."
-      : "Can’t be answered here yet.";
-  if (q.kind === "plan")
-    return "Plans can’t be approved here yet. Press Stop, then write “go ahead” or what to change. It can then start right away.";
+  if (!stoppable) return "Can’t be answered here yet.";
   // The hub's own words name no question to answer.
   return q.parts[0]?.question ===
     "The agent is waiting for something that can't be answered here yet."

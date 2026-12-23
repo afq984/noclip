@@ -8,7 +8,8 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 )
 
-// Only an AskUserQuestion with questions takes an answer.
+// Only an AskUserQuestion with questions and a plan take an answer, and only the
+// one that is theirs. No words approve a plan.
 func TestReadAsked(t *testing.T) {
 	const input = `{"plan":"Do\u0007 it.","questions":[{"question":"Which?","options":[{"label":"One","preview":"1"}]}]}`
 	for payload, want := range map[string]string{
@@ -29,9 +30,19 @@ func TestReadAsked(t *testing.T) {
 		if a.Kind != want || (len(a.Questions) > 0) != (want == "ask") {
 			t.Errorf("%s is %+v", payload, a)
 		}
-		_, err := a.AnswerLine(session, session, nil, "yes")
-		if (err == nil) != (want == "ask") {
-			t.Errorf("%s: answered, %v", payload, err)
+		for name, c := range map[string]struct {
+			with Answer
+			by   string // the kinds that take it
+		}{"values": {Answer{Values: map[string]string{"Which?": "One"}}, "ask"}, "text": {Answer{Text: "yes"}, "ask plan"}, "approval": {Answer{Approve: true}, "plan"},
+			"none": {}, "text and approval": {with: Answer{Text: "yes", Approve: true}}, "values and approval": {with: Answer{Values: map[string]string{"Which?": "One"}, Approve: true}},
+			"values and text": {with: Answer{Values: map[string]string{"Which?": "One"}, Text: "yes"}}} {
+			l, err := a.AnswerLine(session, session, c.with)
+			if (err == nil) != (want != "" && strings.Contains(c.by, want)) {
+				t.Errorf("%s: %s is taken: %v", payload, name, err)
+			}
+			if want == "plan" && !c.with.Approve && strings.Contains(string(l.Bytes), "allow") {
+				t.Errorf("%s: %s approves it: %s", payload, name, l.Bytes)
+			}
 		}
 		if want == "plan" && a.Plan != "" && a.Plan != "Do\a it." {
 			t.Errorf("the plan is %q", a.Plan)
@@ -51,17 +62,17 @@ func TestAnswerLine(t *testing.T) {
 		return `{"response":{"request_id":"` + request + `","response":{"behavior":"allow","updatedInput":{"answers":` + answers +
 			`,"questions":` + questions + `}},"subtype":"success"},"type":"control_response"}` + "\n"
 	}
-	l, err := a.AnswerLine(id, request, map[string]string{"Which <one>?": "A & \"B\"\n"}, "")
+	l, err := a.AnswerLine(id, request, Answer{Values: map[string]string{"Which <one>?": "A & \"B\"\n"}})
 	if want := line(`{"Which <one>?":"A & \"B\"\n"}`); err != nil || string(l.Bytes) != want || l.ID != id {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
 	// Half a character in a question stays as it came, and names it in the answers.
 	cut := ReadAsked([]byte(`{"tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which \ud83c one?"},{"question":"And?"},{"question":null}]}}`))
-	l, err = cut.AnswerLine(id, request, map[string]string{cut.Questions[0].Question: "A", "And?": "B", "": "C"}, "")
+	l, err = cut.AnswerLine(id, request, Answer{Values: map[string]string{cut.Questions[0].Question: "A", "And?": "B", "": "C"}})
 	if want := `"answers":{"Which \ud83c one?":"A","And?":"B","":"C"},"questions":[{"question":"Which \ud83c one?"},`; err != nil || !strings.Contains(string(l.Bytes), want) {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
-	l, err = a.AnswerLine(id, request, nil, "Neither")
+	l, err = a.AnswerLine(id, request, Answer{Text: "Neither"})
 	var got struct {
 		Response struct {
 			Response struct {
@@ -78,13 +89,20 @@ func TestAnswerLine(t *testing.T) {
 	if in := got.Response.Response.UpdatedInput; err != nil || in.Response != "Neither" || in.Answers == nil || len(in.Answers) != 0 {
 		t.Errorf("%v: %s", err, l.Bytes)
 	}
-	for name, bad := range map[string]func() (Line, error){
-		"no answer":  func() (Line, error) { return a.AnswerLine(id, request, nil, "") },
-		"both":       func() (Line, error) { return a.AnswerLine(id, request, map[string]string{"Which <one>?": "A"}, "x") },
-		"no request": func() (Line, error) { return a.AnswerLine(id, "", nil, "x") },
-	} {
-		if _, err := bad(); err == nil {
-			t.Errorf("%s: accepted", name)
+	if _, err := a.AnswerLine(id, "", Answer{Text: "x"}); err == nil {
+		t.Error("answered no request")
+	}
+
+	// A plan's input goes back as it came too, and the user's words say whose they are.
+	for input, want := range map[string]string{`{"plan":"Do <it>","planFilePath":"/p"}`: `{"plan":"Do <it>","planFilePath":"/p"}`, `{}`: `{}`, `null`: `{}`, `7`: `{}`} {
+		l, err := ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":`+input+`}`)).AnswerLine(id, request, Answer{Approve: true})
+		if want := `{"response":{"request_id":"` + request + `","response":{"behavior":"allow","updatedInput":` + want + `},"subtype":"success"},"type":"control_response"}` + "\n"; err != nil || string(l.Bytes) != want {
+			t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 		}
+	}
+	l, err = ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":{}}`)).AnswerLine(id, request, Answer{Text: "Smaller.\nAnd \"sooner\"."})
+	if want := `{"response":{"request_id":"` + request + `","response":{"behavior":"deny","message":"The user read this plan and doesn't approve it yet. ` +
+		`To tell you what to change, the user said:\n\nSmaller.\nAnd \"sooner\"."},"subtype":"success"},"type":"control_response"}` + "\n"; err != nil || string(l.Bytes) != want {
+		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
 }

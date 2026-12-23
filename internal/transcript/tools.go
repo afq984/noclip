@@ -8,7 +8,7 @@ import (
 
 var toolNames = func() map[string]string {
 	m := map[string]string{}
-	groups := map[string]string{"edit": "edit multiedit write notebookedit apply_patch str_replace_editor patch edit_file write_file fs_write str_replace", "exec": "bash shell execute exec run bashoutput exec_command execute_bash bash_background monitor", "read": "read read_file view", "search": "grep glob websearch web_search search list ls google_search source_check", "fetch": "webfetch web_fetch fetch fetch_content", "delete": "delete remove rm", "move": "move rename", "task": "task agent subagent subagent_run subagent_continue subagent_result", "plan": "todo todowrite update_plan"}
+	groups := map[string]string{"edit": "edit multiedit write notebookedit apply_patch str_replace_editor patch edit_file write_file fs_write str_replace", "exec": "bash shell execute exec run bashoutput exec_command execute_bash bash_background monitor", "read": "read read_file view", "search": "grep glob websearch web_search search list ls google_search source_check", "fetch": "webfetch web_fetch fetch fetch_content", "delete": "delete remove rm", "move": "move rename", "task": "task agent subagent subagent_run subagent_continue subagent_result", "plan": "todo todowrite update_plan", "proposal": "exitplanmode"}
 	for kind, names := range groups {
 		for _, n := range strings.Fields(names) {
 			m[n] = kind
@@ -147,6 +147,11 @@ func Tool(id, name string, v *Value) *ToolCall {
 				status = "pending"
 			}
 			c.Plan = append(c.Plan, PlanItem{title, status})
+		}
+	case "proposal":
+		text := v.Get("plan").String()
+		if c.Title = PlanTitle(text); text != "" {
+			c.Proposal = NewProposal(text)
 		}
 	case "other":
 		c.Quiet = strings.HasPrefix(lower, "mem_") || lower == "gentle_odd_phase" || lower == "job_list"

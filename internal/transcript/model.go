@@ -2,8 +2,11 @@
 package transcript
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -100,6 +103,7 @@ type ToolCall struct {
 	Agent      *AgentRef    `json:"agent,omitempty"`
 	Questions  []Question   `json:"questions,omitempty"`
 	Plan       []PlanItem   `json:"plan,omitempty"`
+	Proposal   *Proposal    `json:"proposal,omitempty"`
 	Quiet      bool         `json:"quiet,omitempty"`
 }
 type AgentRef struct {
@@ -121,6 +125,21 @@ type PlanItem struct {
 	Title  string `json:"title"`
 	Status string `json:"status"`
 }
+
+// Proposal is a plan that the user is asked to approve. Sum is the same for the same
+// text, whatever is cut from it: the harness reads the plan again as it's approved,
+// and what the user approved can be another one than they saw.
+type Proposal struct {
+	Clip
+	Sum string `json:"sum"`
+}
+
+// NewProposal takes a plan's whole text.
+func NewProposal(text string) *Proposal {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+	return &Proposal{Clip{Text: text}, hex.EncodeToString(sum[:8])}
+}
+
 type ToolResult struct {
 	Channel *ChannelResult `json:"channel,omitempty"`
 	CallID  string         `json:"callId"`
@@ -133,6 +152,11 @@ type ToolResult struct {
 	Images  []Image `json:"images,omitempty"`
 	Answers []QA    `json:"answers,omitempty"`
 	AgentID string  `json:"agentId,omitempty"`
+	// Approved is the plan that the user approved, in place of the text, and Said what
+	// they said as they turned a call down. A tool can print the same words: they are
+	// the user's only in the result of a Proposal.
+	Approved *Proposal `json:"approved,omitempty"`
+	Said     *Clip     `json:"said,omitempty"`
 }
 type QA struct {
 	Question string `json:"question"`

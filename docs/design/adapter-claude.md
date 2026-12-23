@@ -37,10 +37,9 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 | Deferred | What the first slice does when it occurs |
 |---|---|
 | A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
-| Approving a plan | A plan is shown and can't be approved: the agent shows Needs you with Interrupt and Stop now. An answer to it is refused and gets no input ID and no write. Interrupt turns it down (**measured**), and the matching `withdrawn` closes only that question's display, across restarts |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
 | Attach | Unavailable until the session picker. Part 1 still builds and tests its command, since the records keep its provenance |
-| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. Plan mode, which the model enters by itself, is shown from the CLI's reports, and an Interrupt on a waiting plan sets the mode back; a plan question it raises is a question like any other |
+| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. Plan mode, which the model enters by itself, is shown from the CLI's reports. It ends when the user approves a plan, and noclip never sets a mode |
 
 ### After a refused session move
 
@@ -309,24 +308,29 @@ the user's own words. In place of `answers`, `response` holds one text as the re
 - The model gets the values as they are. Own words needn't match an option, and 16 KiB of them arrive whole.
 - Claude Code prints an answer that it took, the same line on its standard output, and the turn goes on. For a second
   one, or one that comes after the question was withdrawn, it prints nothing and does nothing.
-- **The same line approves a plan that waits** (2.1.332), and the agent leaves plan mode. So the hub writes an answer
-  only where its own record of the request says `AskUserQuestion`, exactly. Any other tool, also one that Claude Code
-  adds later, gets none. A request for permission is no question, so no answer can name one.
+- **The same line approves a plan that waits** (2.1.332), and the agent leaves plan mode. So the hub chooses the line by
+  its own record of the request, which says `AskUserQuestion` or `ExitPlanMode`, exactly. Any other tool, also one that
+  Claude Code adds later, gets none. A request for permission is no question, so no answer can name one.
+
+**A plan** is approved with `behavior: "allow"` and its input as it came, or goes back with `behavior: "deny"` and a
+`message`, the user's words after a sentence of noclip's that says whose they are. **Measured** with 2.1.332 and 2.1.355:
+
+- Approved, Claude Code goes back by itself to the mode it had before (tried from the one that doesn't ask), and tells
+  the model to begin, all in the same turn. No permission rules are needed.
+- Sent back, the model gets the `message` as the tool's error, and the agent stays in plan mode: the next plan is a new
+  question. A message that waits in the CLI goes on waiting.
+- Both are printed as an answer is, and only the first counts. An Interrupt right after an approval ends the turn before
+  the model hears of it, with the mode already back.
+- **What noclip can't rule out:** Claude Code reads the plan file again as the plan is approved. If something in the box
+  changed it since the agent asked, the model is told that this text was approved, and not the one the user read. The
+  conversation has both texts, and says so (`Proposal` in [transcript-events.md](transcript-events.md)).
 
 ### Interrupt, Drain and Stop now
 
 - **Interrupt** is an ordinary input. It takes the write slot ahead of held prompts and keeps the user's intended turn.
   **Measured:** its receipt comes within milliseconds; when idle it is harmless.
-- **An Interrupt on a waiting plan also takes the agent out of plan mode,** while noclip can't approve a plan. **Measured**
-  (2.1.332 and 2.1.355): after an Interrupt alone the agent stays in plan mode, and "go ahead" only brings the next
-  plan. So `set_permission_mode` goes in one write with the Interrupt, back to the mode in the process's first `init`,
-  and only if the process went from that mode to plan mode. An agent that began in plan mode stays in it. noclip starts
-  agents in the mode that asks least, so the mode is never a wider one. **Measured:** the plan is turned down first, a
-  message that waits in the CLI then starts in the other mode, and the mode alone doesn't approve a waiting plan.
-  - A refusal (`bypass_disabled`, for one) is kept as a `control_error` that matches no request, and the agent's record
-    goes on to say plan mode.
-  - An Interrupt with no plan waiting leaves the mode as it is: the agent goes on planning with the next message, and an
-    Interrupt on that plan takes it out.
+- **An Interrupt turns a waiting plan down and leaves the agent in plan mode** (**measured** with 2.1.332 and 2.1.355):
+  "go ahead" then brings the next plan. Only the user's approval ends plan mode.
 - **Drain** saves a local Stop and closes the input. **Measured:** the CLI finishes its turn and any prompts it already
   queued, then exits; a waiting question is withdrawn and queued work still runs.
 - **Stop now** follows the records side's Stop step:
@@ -359,11 +363,10 @@ the user's own words. In place of `answers`, `response` holds one text as the re
 
 **The state,** version 1, at most 64 KiB encoded, in `box_processes.adapter_version` and `adapter_state`: the job's
 session; whether a turn has opened; the open turn's key, opening position and whether it has had its `init`; the
-latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the first `init`'s mode (at most
-64 bytes, else none), and whether the process went from it to plan mode and is there; the open questions (at most 64,
-one per request ID, all of the open turn, which isn't saved with them), each its request ID, whether it's a plan, and
-its tool use ID's bytes, which JSON writes in base64 so that they can't grow under escaping and must be valid UTF-8
-when read back; counts of unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
+latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the open questions (at most 64, one
+per request ID, all of the open turn, which isn't saved with them), each its request ID and its tool use ID's bytes,
+which JSON writes in base64 so that they can't grow under escaping and must be valid UTF-8 when read back; counts of
+unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
 unknown version is never read as empty: it suspends the child.
 
 ### For the records side
@@ -556,8 +559,7 @@ About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
 ## Second slice
 
 Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
-claim races; approving a plan, whose text the `ExitPlanMode` request carries once the agent has written its plan file
-(**measured**), with only the user's request as consent; a login refresh across harnesses, with stable per-file keys before reading; the session picker and Attach; mode and
+claim races; a login refresh across harnesses, with stable per-file keys before reading; the session picker and Attach; mode and
 model changes during a session.
 
 ## Open points

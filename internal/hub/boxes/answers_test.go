@@ -200,45 +200,48 @@ func TestAnswerUnconfirmed(t *testing.T) {
 	p.refused(t, p.send(q.Question), "done refused question_gone")
 }
 
-// The line that answers a question approves a plan that waits, and the command
-// that waits for permission. It's never written to either, nor for a question that
-// is over, whatever ID an app sends.
+// Claude Code takes the line that answers a question as the approval of a plan too.
+// It's never written to a plan, nor to what waits for permission, nor for a question
+// that is over, whatever ID an app sends.
 func TestAnswerOnlyQuestions(t *testing.T) {
 	p := newAnswerPeer(t)
 	old := p.asks(t, 1, "AskUserQuestion", twoQuestions)
 	p.says(t, "withdrawn", 1, `{}`)
 	question := p.asks(t, 2, "AskUserQuestion", twoQuestions)
-	plan := p.asks(t, 3, "ExitPlanMode", `{"plan":"Do it.","questions":`+twoQuestions[13:len(twoQuestions)-1]+`}`)
+	plan := p.asks(t, 3, "ExitPlanMode", `{"plan":"Do it.",`+twoQuestions[1:])
 	other := p.asks(t, 4, "mcp__server__AskUserQuestion", twoQuestions)
 	broken := p.asks(t, 5, "AskUserQuestion", `{"questions":"none"}`)
 	permission := p.says(t, "permission", 6, `{"tool_name":"AskUserQuestion","input":`+twoQuestions+`}`)
 	unsettled := p.asks(t, 7, "AskUserQuestion", twoQuestions)
 	p.exec(t, "UPDATE box_events SET decision='recorded' WHERE question=?", requestID(7))
-	for _, text := range []string{"", "yes"} {
-		for id, want := range map[string]string{plan: "not_supported", other: "not_supported", broken: "not_supported",
+	for _, form := range []Send{{Answers: picked}, {Text: "yes"}, {Approve: true}} {
+		for id, want := range map[string]string{other: "not_supported", broken: "not_supported",
 			old: "question_gone", permission: "question_gone", unsettled: "question_gone",
 			questionID(p.k.Job, 0): "question_gone", questionID(p.k.Job, 1<<40): "question_gone",
 			strings.Replace(plan, "-", "-0", 2): "question_gone", plan + " ": "question_gone", questionID("another", 9): "question_gone",
 			requestID(3): "question_gone", requestID(6): "question_gone", "q-": "question_gone", "x": "question_gone"} {
 			q := p.send(id)
-			if q.Text = text; text != "" {
-				q.Answers = nil
-			}
+			q.Answers, q.Text, q.Approve = form.Answers, form.Text, form.Approve
 			p.refused(t, q, "done refused "+want)
 		}
 	}
 	// What doesn't fit the question saves nothing.
 	for name, change := range map[string]func(*Send){
-		"no such option": func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Picks: []int{2}}, picked[1]} },
-		"one left out":   func(q *Send) { q.Answers = picked[:1] },
-		"two for one":    func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Picks: []int{0, 1}}, picked[1]} },
-		"both forms":     func(q *Send) { q.Text = "x" },
-		"neither":        func(q *Send) { q.Answers = nil },
-		"control":        func(q *Send) { q.Answers = nil; q.Text = "\x1b" },
-		"control in one": func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Text: "\x1b"}, picked[1]} },
-		"a turn":         func(q *Send) { q.Turn = "t" },
-		"a prompt":       func(q *Send) { q.Kind = "text" },
-		"no question":    func(q *Send) { q.Question = "" },
+		"no such option":              func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Picks: []int{2}}, picked[1]} },
+		"one left out":                func(q *Send) { q.Answers = picked[:1] },
+		"two for one":                 func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Picks: []int{0, 1}}, picked[1]} },
+		"both forms":                  func(q *Send) { q.Text = "x" },
+		"neither":                     func(q *Send) { q.Answers = nil },
+		"control":                     func(q *Send) { q.Answers = nil; q.Text = "\x1b" },
+		"control in one":              func(q *Send) { q.Answers = []agentwire.Answer{{Q: 0, Text: "\x1b"}, picked[1]} },
+		"a turn":                      func(q *Send) { q.Turn = "t" },
+		"a prompt":                    func(q *Send) { q.Kind = "text" },
+		"no question":                 func(q *Send) { q.Question = "" },
+		"an approval":                 func(q *Send) { q.Answers, q.Approve = nil, true },
+		"approval too":                func(q *Send) { q.Approve = true },
+		"a plan":                      func(q *Send) { q.Question = plan },
+		"a plan, twice":               func(q *Send) { q.Question, q.Answers, q.Approve, q.Text = plan, nil, true, "yes" },
+		"an approval of an Interrupt": func(q *Send) { q.Kind, q.Question, q.Answers, q.Approve, q.Turn = "interrupt", "", nil, true, "t" },
 	} {
 		q := p.send(question)
 		change(&q)
@@ -258,6 +261,28 @@ func TestAnswerOnlyQuestions(t *testing.T) {
 	}
 	// After all that the question still takes its answer.
 	p.goes(t, p.send(question), "written")
+}
+
+// A plan is approved in so many words, or goes back with the user's, which never
+// approve it.
+func TestAnswerPlan(t *testing.T) {
+	p := newAnswerPeer(t)
+	for n, c := range []struct{ text, want string }{
+		{"Yes, go ahead.", `"behavior":"deny","message":"The user read this plan and doesn't approve it yet. To tell you what to change, the user said:\n\nYes, go ahead."`},
+		{"", `"behavior":"allow","updatedInput":{"plan":"Do it.","planFilePath":"/p"}`},
+	} {
+		plan := p.asks(t, n+1, "ExitPlanMode", `{"plan":"Do it.","planFilePath":"/p"}`)
+		q := p.send(plan)
+		q.Answers, q.Text, q.Approve = nil, c.text, c.text == ""
+		if line := p.goes(t, q, "written"); !bytes.Contains(line, []byte(c.want)) || !bytes.Contains(line, []byte(requestID(n+1))) {
+			t.Fatalf("wrote %s", line)
+		}
+		again := q
+		again.RID = testRID(90 + n)
+		p.refused(t, again, "done refused question_answered My phone")
+		p.says(t, "answer", n+1, `{}`)
+		p.later(t, q, "done delivered")
+	}
 }
 
 // Two devices answer at once, and each says it again: one line goes, and the

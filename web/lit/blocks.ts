@@ -112,7 +112,7 @@ export function blocks(
       const parts = kinds.flatMap(([tool, singular, plural]) => {
         const count = calls.filter((e) =>
           tool === "other"
-            ? ["plan", "question", "other"].includes(e.tool)
+            ? ["plan", "proposal", "question", "other"].includes(e.tool)
             : e.tool === tool,
         ).length;
         return count ? [`${count} ${count === 1 ? singular : plural}`] : [];
@@ -122,6 +122,8 @@ export function blocks(
         parts.push(`${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}`);
       const steps =
         calls.length + chunk.filter((e) => e.kind === "thinking").length;
+      // A plan's row stands by itself, and takes no room while the card has the plan.
+      if (first.kind === "call" && first.tool === "proposal") return render();
       return steps >= 3
         ? html`<details
             class="steps folded-steps"

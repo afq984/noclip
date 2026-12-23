@@ -139,6 +139,7 @@ func TestBoxSendAtOnce(t *testing.T) {
 		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"answers": answers}}, boxes.Send{Kind: "ask", Question: "q-1",
 			Answers: []agentwire.Answer{{Q: 0, Picks: []int{1, 2}}, {Q: 1, Picks: []int{}, Text: "own"}}}},
 		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"text": "own"}}, boxes.Send{Kind: "ask", Question: "q-1", Text: "own"}},
+		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"approve": true}}, boxes.Send{Kind: "ask", Question: "q-1", Approve: true}},
 	} {
 		n, id := 2*i+2, fmt.Sprint(2*i+2)
 		send(t, c, boxMessage(id, n, c2.send))
@@ -155,7 +156,7 @@ func TestBoxSendAtOnce(t *testing.T) {
 		}
 	}
 	// What isn't an answer isn't one of nothing.
-	if got := answer(t, c, boxMessage("9", 9, map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"key": "Escape"}})); got != `{"code":"bad_request","t":"err"}` {
+	if got := answer(t, c, boxMessage("10", 10, map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"key": "Escape"}})); got != `{"code":"bad_request","t":"err"}` {
 		t.Fatal(got)
 	}
 }
