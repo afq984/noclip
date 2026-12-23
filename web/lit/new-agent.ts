@@ -8,6 +8,7 @@ import {
   samePlace,
   shownFolder,
   takesAgents,
+  takingBoxes,
   tooLong,
   type Place,
   newAgent,
@@ -166,9 +167,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     );
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
-    const targets = m.boxes
-      .filter((b) => takesAgents(m, b) && picks(m, b).length > 0)
-      .map((b) => b.box);
+    const targets = takingBoxes(m).map((b) => b.box);
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
       <header class="pane-header">
         <button
@@ -328,11 +327,29 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     </section>`;
   }
 }
-/** Nothing has run yet: the empty screens say how to begin, and nothing else. */
+/** Nothing has run yet, and an agent can be started now or soon: the empty screens say how to
+ * begin, and nothing else. With every box stopped or in trouble, their headings in the list say
+ * what to press. */
 export const firstAgent = (model: HubStore) =>
-  model.ready && !model.agents.length && canStartAgents(model);
-export const firstAgentButton = (navigate: (path: string) => void) =>
-  html`<button class="btn btn-primary" @click=${() => navigate(newAgent)}>
+  model.ready &&
+  !model.agents.length &&
+  canStartAgents(model) &&
+  model.boxes.some(
+    (b) =>
+      picks(model, b).length > 0 &&
+      (takesAgents(model, b) ||
+        (!b.reason && (b.phase === "starting" || b.router === "recovering"))),
+  );
+/** Off while Start would be, whatever is typed: offline, or no box takes an agent yet. */
+export const firstAgentButton = (
+  model: HubStore,
+  navigate: (path: string) => void,
+) =>
+  html`<button
+    class="btn btn-primary"
+    ?disabled=${!model.online || !takingBoxes(model).length}
+    @click=${() => navigate(newAgent)}
+  >
     New agent<kbd class="hint-fine">Alt A</kbd>
   </button>`;
 /** Whether there's anywhere to start an agent. */

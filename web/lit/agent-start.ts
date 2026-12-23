@@ -140,6 +140,12 @@ export function picks(model: HubStore, box: Box | undefined) {
     );
 }
 
+/** The boxes a start can go to now, given a connection. */
+export const takingBoxes = (model: HubStore) =>
+  model.boxes.filter(
+    (b) => takesAgents(model, b) && picks(model, b).length > 0,
+  );
+
 /** Start (app-start-agent-ux.md). One start at a time, and one key for it until the hub
  * answers: asked again with that key, the hub makes no second agent. */
 export class AgentStart {
@@ -266,12 +272,10 @@ export class AgentStart {
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
-    const box = model.boxes.find((b) => b.box === place?.box);
     return (
       model.online &&
       !this.waiting &&
-      takesAgents(model, box) &&
-      !!this.pick(model) &&
+      takingBoxes(model).some((b) => b.box === place?.box) &&
       !!boxText(text).trim() &&
       !tooLong(boxText(text).trim())
     );

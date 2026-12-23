@@ -751,10 +751,13 @@ export class HubApp extends SignalWatcher(LitElement) {
     >`;
   }
   private emptyConversation() {
+    // Its words wait for the list, or they'd change under the reader's eyes.
+    if (!this.hub.ready && !this.hub.agents.length)
+      return html`<section class="conv-pane desktop-empty"></section>`;
     if (firstAgent(this.hub))
       return html`<section class="conv-pane desktop-empty">
         <div class="empty">
-          ${firstAgentButton((path) => this.navigate(path))}
+          ${firstAgentButton(this.hub, (path) => this.navigate(path))}
         </div>
       </section>`;
     const needs = this.hub.agents

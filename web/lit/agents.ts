@@ -419,7 +419,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
             ? html`<div class="skeleton">Connecting to your workspace…</div>`
             : firstAgent(m)
               ? html`<div class="empty empty-first">
-                  ${firstAgentButton((path) => this.navigate(path))}
+                  ${firstAgentButton(m, (path) => this.navigate(path))}
                 </div>`
               : !m.agents.length
                 ? html`<p class="empty">
