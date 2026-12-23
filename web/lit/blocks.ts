@@ -5,7 +5,7 @@ import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { guard } from "lit/directives/guard.js";
-import { groupEvents, placeKey } from "./grouping.ts";
+import { groupEvents, ownRow, placeKey } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
 
@@ -112,7 +112,7 @@ export function blocks(
       const parts = kinds.flatMap(([tool, singular, plural]) => {
         const count = calls.filter((e) =>
           tool === "other"
-            ? ["plan", "proposal", "question", "other"].includes(e.tool)
+            ? ["plan", "other"].includes(e.tool)
             : e.tool === tool,
         ).length;
         return count ? [`${count} ${count === 1 ? singular : plural}`] : [];
@@ -122,8 +122,8 @@ export function blocks(
         parts.push(`${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}`);
       const steps =
         calls.length + chunk.filter((e) => e.kind === "thinking").length;
-      // A plan's row stands by itself, and takes no room while the card has the plan.
-      if (first.kind === "call" && first.tool === "proposal") return render();
+      // These rows stand by themselves, and take no room while the card has what they're of.
+      if (ownRow(first)) return render();
       return steps >= 3
         ? html`<details
             class="steps folded-steps"

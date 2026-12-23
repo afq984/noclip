@@ -112,10 +112,22 @@ test("what's in the list of agents is left out, but for a search", async ({
 }) => {
   await withHistory(page, [
     ...files(),
-    row({ key: "claude/running", title: "At work now", live: true }),
+    row({
+      m: "box:host",
+      term: "a-6-working",
+      key: "claude/a-6-working",
+      title: "At work now",
+      live: true,
+    }),
+    // Running, and of no listed agent: nothing else shows it.
+    row({ key: "claude/unlisted", term: "t-x", title: "Unlisted", live: true }),
   ]);
-  await openHistory(page);
-  await expect(rows(page)).toContainText("From a terminal");
+  await page.goto("/history?mock=1&scenario=box-host-mixed");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator(".history-rows")).not.toContainText("At work now");
+  await expect(rows(page).filter({ hasText: "Unlisted" })).toContainText(
+    "Running",
+  );
   const search = page.getByRole("searchbox");
   await search.fill("work");
   await expect(rows(page)).toHaveText(/At work now.*· Running/s);
@@ -124,7 +136,7 @@ test("what's in the list of agents is left out, but for a search", async ({
   await expect(rows(page)).toHaveText(/A host agent's/);
   await expect(rows(page)).not.toContainText("Running");
   await search.fill("");
-  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toHaveCount(2);
 });
 
 test("History with nothing but listed agents says where they are", async ({
