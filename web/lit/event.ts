@@ -34,6 +34,16 @@ export function diffView(diff: Diff | undefined, named = false) {
   </div>`;
 }
 
+/** Whom to show a message that isn't the user's as from. The name is an agent's choice:
+ * it's cut, and goes in a `bdi` so that it can't reorder its line. */
+export function sender(from: { agent?: string; name?: string }) {
+  if (!from.agent) return "mixed senders";
+  const name = [...(from.name ?? "")];
+  return name.length > 32
+    ? `${name.slice(0, 32).join("")}…`
+    : name.join("") || "agent";
+}
+
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor event!: TranscriptEvent;
@@ -69,13 +79,34 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
   }
+  /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
+   * Some of a mixed one may be the user's, so that is open from the start. */
+  private fromAgent(e: Extract<TranscriptEvent, { kind: "user" }>) {
+    return html`<div class="steps">
+      <details data-testid="agent-message" ?open=${!e.from!.agent}>
+        <summary class="step step--msg">
+          <span class="chev" aria-hidden="true">›</span>
+          <span class="tool">Message</span
+          ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
+          <span class="target">${e.text.split("\n", 1)[0]}</span>
+        </summary>
+        <div class="step-content">
+          ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
+          ${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
+        </div>
+      </details>
+    </div>`;
+  }
   protected render() {
     const e = this.event;
     let body;
     switch (e.kind) {
       case "user":
-        // The user's own words. A message from another agent mustn't stand here: once events
-        // say who sent one, it's drawn as that agent's.
+        // The bubble is for the user's own words only (api.md §2.9, "Conversations").
+        if (e.from) {
+          body = this.fromAgent(e);
+          break;
+        }
         body = html`<div class="msg-user">
             <span class="message-text">${e.text}</span
             >${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}

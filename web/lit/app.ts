@@ -43,6 +43,7 @@ import "./pairing.ts";
 import { HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
+import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
@@ -1058,7 +1059,9 @@ export class HubApp extends SignalWatcher(LitElement) {
                         )?.jumpTo(e.id);
                       }}
                     >
-                      <span>${"text" in e ? e.text : "Prompt"}</span>
+                      <span
+                        >${e.kind === "user" && e.from ? html`← <bdi>${sender(e.from)}</bdi>: ` : nothing}${"text" in e ? e.text : "Prompt"}</span
+                      >
                       ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
                     </button>`;
                   })}

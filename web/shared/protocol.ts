@@ -78,6 +78,9 @@ type EventBody =
   | ({
       kind: "user";
       source: "prompt" | "command" | "system";
+      /** There when not all of it is the user's: an agent wrote it all (`agent`, and `name`
+       * which it chose), or some of it or the hub can't tell (empty). */
+      from?: { agent?: string; name?: string };
       images?: ImageStub[];
     } & Clip)
   | ({ kind: "text" } & Clip)

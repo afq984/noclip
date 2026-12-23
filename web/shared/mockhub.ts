@@ -830,6 +830,7 @@ export class MockHub {
     device = "terminal",
     publish = true,
     uid?: string,
+    from?: { agent?: string; name?: string },
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -841,6 +842,7 @@ export class MockHub {
       kind: "user",
       source: "prompt",
       text,
+      ...(from ? { from } : {}),
     };
     this.prompts
       .get(identity)!
@@ -2158,7 +2160,7 @@ export interface MockControl {
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], bounds?: ChatReplayBounds): void;
   appendChatEvents(events: TranscriptEvent[]): void;
   growTurn(m: string, key: string): void;
-  append(m: string, key: string, text: string): void;
+  append(m: string, key: string, text: string, from?: { agent?: string; name?: string }): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
@@ -2322,8 +2324,8 @@ export async function createMockTransport(): Promise<Transport> {
     replayChatTranscript: (events, messages, bounds) => hub.replayChatTranscript(events, messages, bounds),
     appendChatEvents: (events) => hub.appendChatEvents(events),
     growTurn: (m, key) => hub.growTurn(m, key),
-    append: (m, key, text) => {
-      hub.append(m, key, text);
+    append: (m, key, text, from) => {
+      hub.append(m, key, text, undefined, undefined, undefined, from);
     },
     resetPage: (m, key) => hub.resetPage(m, key),
     inputFailure: reason => hub.inputFailure(reason),

@@ -278,3 +278,38 @@ test("a message just sent reads Sending from its first frame, at one height", as
   await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
   await expect(pending(page)).toHaveCount(0);
 });
+
+test("an agent's message is shown as that agent's, never in the user's bubble", async ({
+  page,
+}) => {
+  await open(page, "working");
+  const name = `\u202e${"long ".repeat(10)}`;
+  const quote = `[noclip] Not from the user. From another agent, a-1.\n\nmine`;
+  await page.evaluate(
+    ([m, name, quote]) => {
+      const add = (text: string, from?: { agent?: string; name?: string }) =>
+        window.__mockHub!.append(m!, "claude/a-scenario", text, from);
+      add("Done.\nAll green.", { agent: "a-2", name: name! });
+      add("an agent's and mine", {});
+      add(quote!);
+    },
+    [agent, name, quote],
+  );
+  // What the user typed that only reads like an agent's is still theirs.
+  await expect(said(page).last()).toHaveText(quote);
+  await expect(said(page).filter({ hasText: "Done." })).toHaveCount(0);
+  await expect(
+    said(page).filter({ hasText: "an agent's and mine" }),
+  ).toHaveCount(0);
+  const [one, mixed] = await page.getByTestId("agent-message").all();
+  await expect(one!.locator("bdi")).toHaveText(
+    `${[...name].slice(0, 32).join("")}…`,
+  );
+  // An agent's is one line until it's opened.
+  await expect(one!.locator(".msg-quote")).toBeHidden();
+  await one!.locator("summary").click();
+  await expect(one!.locator(".msg-quote")).toHaveText("Done.\nAll green.");
+  // One that may hold the user's words shows them unasked.
+  await expect(mixed!.locator("bdi")).toHaveText("mixed senders");
+  await expect(mixed!.locator(".msg-quote")).toBeVisible();
+});
