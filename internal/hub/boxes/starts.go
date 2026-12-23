@@ -84,6 +84,7 @@ type start struct {
 	Resolved                         startChoices
 	StockVersion                     int64
 	First                            StartMessage // saved with a new start, as a held message
+	asked                            *asked       // an agent's start: its run is checked again as the start is saved
 	Revision                         int64
 	Outcome                          string // empty only for an unsaved proposal
 	Process                          int
@@ -203,12 +204,21 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 	}
 	if s.Message != "" {
 		var err error
-		if line, err = first.line(); err != nil {
+		said := first
+		if s.asked != nil {
+			first.sum, said.Text = s.asked.sum, s.asked.heading+quote(first.Text)
+		}
+		if line, err = said.line(); err != nil {
 			return err
 		}
 	}
 	var committing bool
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
+		if s.asked != nil {
+			if err := callerRuns(ctx, c, s.asked.AgentRequest); err != nil {
+				return err
+			}
+		}
 		if err := changeOne(ctx, c, `UPDATE box_instances SET last_start_id=?3 WHERE `+runningInstance+`
 			AND last_start_id=?3-1 AND revision=?4`, s.Box, s.Instance, s.ID, s.Revision); err != nil {
 			return err
@@ -248,8 +258,10 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 // saveFirst saves a new start's message as admission saves a held one. A rid
 // the device has used is another message's, and nothing is saved.
 func saveFirst(ctx context.Context, c *sql.Conn, s boxSend, k child, line inputLine) error {
-	if err := paired(ctx, c, s.Device); err != nil {
-		return err
+	if !fromAgent(s.Device) {
+		if err := paired(ctx, c, s.Device); err != nil {
+			return err
+		}
 	}
 	_, used, err := savedSend(ctx, c, s)
 	if used || errors.Is(err, sendError("rid_conflict")) {

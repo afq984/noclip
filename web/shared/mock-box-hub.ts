@@ -513,7 +513,8 @@ export class MockBoxes {
       } else this.end(a);
       return ok();
     }
-    if (!a.driver?.resume || q.run !== undefined && q.run !== a.driver.run) return refused();
+    if (q.run !== undefined && q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });
+    if (!a.driver?.resume) return refused();
     // A driver that may be on another session blocks every Resume in its box.
     if (this.host.agents().some((other) => other.box?.box === id && other.driver?.state !== "stopped"
       && (this.moved.has(other.term) || other.driver?.reason === "session_moved"))) return fail("agent_state", { reason: "session_move" });

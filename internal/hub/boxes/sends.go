@@ -25,7 +25,8 @@ import (
 type boxSend struct {
 	Device, RID, Box, Agent, Kind, Run, Turn, Text string
 	Blocks                                         []promptBlock
-	HeldMS                                         int64 // since the tap, new on each post
+	HeldMS                                         int64  // since the tap, new on each post
+	sum                                            string // what an agent's repeat is compared by
 }
 
 // sendError is an error code for the app. Nothing is saved with it.
@@ -49,6 +50,9 @@ func control(c rune) bool { return c == 127 || c < 32 && c != '\n' && c != '\t' 
 // A retry is the same message if this is the same. HeldMS stays out. Each
 // field is framed by its length.
 func (s boxSend) digest() []byte {
+	if s.sum != "" {
+		return []byte(s.sum)
+	}
 	h := sha256.New()
 	for _, field := range []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text} {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
@@ -173,15 +177,18 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 	return out, err
 }
 
-// An agent's open messages from the app: those held for its run, one being
-// written, and those of which it hasn't said that it has them, as the app counts
-// them. Of the written ones only the last 100 are looked at. A send's request key
-// begins "send/".
+// An agent's open messages from one kind of sender: those held for its run, one
+// being written, and those of which it hasn't said that it has them, as the app
+// counts them. Of the written ones only the last 100 are looked at. A send's
+// request key begins "send/". The kind is the source up to its colon: "" for the
+// user's devices, which have none.
 const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
-	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*') +
+	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*'
+	AND substr(source,1,instr(source,':'))=?5) +
 	(SELECT count(*) FROM (SELECT i.outcome,` + sentReceipts + ` AS said
 		FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 		WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND r.kind='message' AND i.request_key GLOB 'send/*'
+		AND substr(i.source,1,instr(i.source,':'))=?5
 		ORDER BY i.input_id DESC LIMIT 100)
 	WHERE outcome='pending' OR outcome='written' AND said=0)`
 
@@ -267,23 +274,27 @@ func (r records) dropHolds(ctx context.Context, box string) error {
 
 // send admits a box.send, and wakes the live loop, which sends it.
 func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
-	m.mu.Lock()
-	db, r := m.store, m.routers[s.Box]
-	m.mu.Unlock()
-	if db == nil {
+	db, ctx, open, done := m.taking(ctx, s.Box)
+	defer done()
+	if db.db == nil {
 		return sendRecord{}, errStale
 	}
-	// A box takes work once its router has recovered. Registering the call
-	// makes shutdown wait for it.
-	open := false
-	if r != nil {
+	defer m.Wake(s.Box)
+	return db.admit(ctx, s, open, limits)
+}
+
+// taking says whether a box takes work, which it does once its router has
+// recovered. Registering the call makes shutdown wait for it.
+func (m *Manager) taking(ctx context.Context, box string) (records, context.Context, bool, func()) {
+	m.mu.Lock()
+	db, r := m.store, m.routers[box]
+	m.mu.Unlock()
+	if db != nil && r != nil {
 		if call, done, err := r.begin(ctx, true); err == nil {
-			defer done()
-			ctx, open = call, true
+			return records{db}, call, true, done
 		}
 	}
-	defer m.Wake(s.Box)
-	return records{db}.admit(ctx, s, open, limits)
+	return records{db}, ctx, false, func() {}
 }
 
 // admit saves a message in one transaction, as refused for good or as a hold
@@ -317,7 +328,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		}
 		if reason == "" {
 			var n int
-			if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process).Scan(&n); err != nil {
+			if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process, "").Scan(&n); err != nil {
 				return err
 			}
 			if n >= limits.PerAgent {

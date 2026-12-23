@@ -113,6 +113,10 @@ func TestResumeAgent(t *testing.T) {
 		t.Fatal(len(all), "runs,", len(tokens), "tokens")
 	}
 
+	// An old run can't be resumed, though the agent may be.
+	if _, err := resume(ask(made[0], "old")); !errors.Is(err, AgentState("run_changed")) {
+		t.Fatal(err)
+	}
 	// A repeat is the same run, and its key asks nothing else.
 	if again, err := resume(ask(made[1], "go"+made[1].Agent)); err != nil || again != runs[1] {
 		t.Fatal(again, err)

@@ -18,8 +18,8 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-// Conversation is boxes.Reader. One goroutine uses it, and none of its methods
-// waits.
+// Conversation is boxes.Reader. One goroutine uses it. None of its methods
+// waits for a box; those that give entries read the hub's records.
 type Conversation interface {
 	News() <-chan struct{}
 	Next() conv.Update

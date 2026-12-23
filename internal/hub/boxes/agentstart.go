@@ -26,6 +26,8 @@ type AgentStart struct {
 	Folder, Mode, Model       string
 	Message                   StartMessage // zero for none
 	Name                      string       // a label only; addresses and records use the ID
+
+	asked *asked // for a start that an agent asked for
 }
 
 // StartMessage is a new agent's first message, with the rid a box.send of it
@@ -126,7 +128,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
-	in.first = q.Message
+	in.first, in.asked = q.Message, q.asked
 	return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
 }
 
@@ -160,6 +162,8 @@ func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, 
 		switch got, lookup = (records{m.store}).savedStart(context.WithoutCancel(ctx), id, intent); {
 		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrKeyReused): // the message's rid
 			return none, ErrKeyReused
+		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrCallerGone):
+			return none, ErrCallerGone
 		case errors.Is(lookup, sql.ErrNoRows):
 			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
 		case lookup != nil:

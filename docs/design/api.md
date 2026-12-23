@@ -1021,7 +1021,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
 | `agent.start{key,box,harness,folder?,mode?,model?,name?,message?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1036,7 +1036,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   (`internal/hub/boxes/agentstop.go`), so a Stop also ends one that hangs, and cuts off a turn that takes longer. A
   hub restart or a box opened again counts the time anew. A process outside the group goes on until its box or the host's unit
   stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
-  host run on the user's machine. One that holds the agent's output also keeps it from ever reading `stopped`. Interrupt instead ends one turn and leaves the session running.
+  host run on the user's machine. One that holds the agent's output, as after an agent that ended by itself,
+  doesn't keep it from `stopped`: 10 s after the process is gone, what has come is read and the box closes its end
+  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
@@ -1054,7 +1056,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   start has been sent, and in a box that doesn't answer only after 10 s, though the agent is saved at once: the app
   mustn't call a start failed before that.
   Refused whatever the box's state:
-  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
   - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
@@ -1265,7 +1267,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
-| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
+| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
@@ -1307,6 +1309,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
   `stops: true` there are earlier ones that it can't show yet.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
+  - **A text over 1 MiB** in the session file is kept only so far, for the hub's memory, and so is all of a diff. Its
+    last line says that the rest is only in Claude Code's own file, and `conv.fetch` ends there. A message still shown
+    from the live output may be longer, and gets this end when the file's row takes its place.
 - **`liveness`** has state `none` while there is nothing yet, else `live`, and reason `limited` while the agent prints
   too much to show live: until its turn ends, only what the file has is shown. Whether the agent still runs is in the
   list only, as its `conv.liveness`.
@@ -1319,6 +1324,15 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
+- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string }` on a `user` event. What one
+  agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
+  it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
+  agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
+  of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
+  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `text` is then what the agent wrote,
+  without noclip's line and marks. Claude Code can join waiting prompts into one row, filed under the last one's `uid`:
+  that has an empty `from`, whoever's came last, and keeps every line. So has a notice of noclip's own, and a row the hub
+  can't tell about. Without `from` the message is the user's.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

@@ -527,7 +527,10 @@ inputs**. A settled unknown write remains unknown.
 
 - With both EOF confirmations and no loss, end the driver and mark forget pending
   together. Trailing output can still settle a turn after the exit was observed.
-- With damaged or abandoned output, require explicit user discard. Record loss per
+- Output still open 10 s after the process is gone is held by something it left
+  behind, and needs no user: read what has come by then, and release it as
+  discarded. What that command writes later isn't the agent's; it gets a broken pipe.
+- With other damaged or abandoned output, require explicit user discard. Record loss per
   stream from the first affected byte through the abandoned tail, including any
   unknown extent, before issuing `Forget`. Persist forget pending in that transaction.
   End the driver only after forget completes. An unknown exit keeps its reservation
