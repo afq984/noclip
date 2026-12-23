@@ -488,3 +488,12 @@ func TestInterrupted(tst *testing.T) {
 		}
 	}
 }
+
+// Claude Code's own records that say nothing to the reader aren't shown.
+func TestOwnRecordsAreLeftOut(tst *testing.T) {
+	for _, kind := range strings.Fields("api-request-route data-flow-records data-flow-incomplete derived-from artifact-autoreact-ledger call-started") {
+		if events := parseWithin(tst, `{"type":"`+kind+`","sessionId":"s"}`); len(events) != 0 {
+			tst.Error(kind, events)
+		}
+	}
+}

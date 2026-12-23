@@ -181,7 +181,7 @@ func commandOutput(s string) []t.Event {
 
 var dropped = func() map[string]bool {
 	m := map[string]bool{}
-	for _, s := range strings.Fields("api-request api-request-blob api-request-shape bridge-session tools-used mode permission-mode atis-latch ai-title custom-title agent-name last-prompt cost-state file-history-snapshot file-history-delta fork-context-ref session-owner started result launched summary continued-in queue-operation") {
+	for _, s := range strings.Fields("api-request api-request-blob api-request-shape bridge-session tools-used mode permission-mode atis-latch ai-title custom-title agent-name last-prompt cost-state file-history-snapshot file-history-delta fork-context-ref session-owner started result launched summary continued-in queue-operation api-request-route data-flow-records data-flow-incomplete derived-from artifact-autoreact-ledger call-started") {
 		m[s] = true
 	}
 	return m
