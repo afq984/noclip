@@ -11,7 +11,7 @@ export type BoxReply =
   | Omit<Extract<HubMessage, { t: "err" }>, "re">;
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
-  | "stop_unconfirmed" | "session_held" | "scan_incomplete"
+  | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending";
@@ -173,6 +173,8 @@ export class MockBoxes {
     if (failure) this.failure = undefined;
     return failure;
   }
+  /** The key of every agent.stop asked, in order. */
+  readonly stopKeys: string[] = [];
   /** Why boxes are off, when they are. */
   off?: string;
   load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed" | "host-mixed") {
@@ -539,6 +541,10 @@ export class MockBoxes {
     const state = a.driver?.state ?? "live";
     const refused = () => fail("agent_state", { reason: state });
     if (q.t === "agent.stop") {
+      this.stopKeys.push(q.key);
+      // Unanswered and undone, so that it's asked again.
+      if (this.take("stop_lost")) return fail("outcome_unknown");
+      if (this.take("box_unavailable")) return fail("box_unavailable", { reason: boxStatus(box).status });
       if (q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });
       // With no process yet there is no input to close: stopping the box is the way.
       if (state !== "live" && state !== "initializing") return refused();

@@ -26,7 +26,8 @@ export const takesStop = (a: Agent, held: string) =>
  * The one line under the composer's field, and its button if it has one. Several can be true at
  * once; the first of these is shown:
  *
- * 1. The hub refused what was just sent: its sentence, as an alert.
+ * 1. The hub refused what was just sent: its sentence, as an alert. "Stop agent" under way, or
+ *    why it was refused, comes next.
  * 2. Stop: "Stopping…", or why it failed (`stop`). Where Stop stands (`turn`, from turnToStop) and
  *    has nothing to say, there is no line at all: it never meets 3 or 4.
  * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
@@ -54,6 +55,13 @@ export function composerLine(
   },
 ) {
   if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
+  // Ending the whole agent goes before anything of its turns.
+  const ending = model.agentStops.of(a);
+  const state = a.driver?.state;
+  if (ending?.trouble && state !== "stopping" && state !== "stopped")
+    return { show: "refused", text: ending.trouble.text } as const;
+  if (model.agentStops.underWay(a))
+    return { show: "hint", text: "Stopping…", whole: true } as const;
   if (stop) return { show: "hint", text: stop, whole: true } as const;
   // How Send will go is no news while the button is Stop.
   if (turn) return;

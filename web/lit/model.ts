@@ -14,6 +14,7 @@ import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
 import { firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
+import { AgentStops } from "./agent-stop.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { BoxSends } from "./box-send.ts";
@@ -237,6 +238,7 @@ export class HubStore extends HubState {
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
       this.boxResumes.reset();
+      this.agentStops.reset();
       void this.storage.set("agentResume", undefined);
     }
     this.boxSends.asDevice(this, device);
@@ -728,6 +730,7 @@ export class HubStore extends HubState {
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
+  readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxStops = new BoxStops();
   private boxesListed() {
@@ -745,7 +748,8 @@ export class HubStore extends HubState {
       const wait =
         message.t.startsWith("box.") ||
         message.t === "agent.start" ||
-        message.t === "agent.resume"
+        message.t === "agent.resume" ||
+        message.t === "agent.stop"
           ? 35_000
           : 10_000;
       const timeout = setTimeout(() => {
@@ -799,6 +803,7 @@ export class HubStore extends HubState {
         );
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
+        this.agentStops.welcome(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -1622,6 +1627,7 @@ export class HubStore extends HubState {
     this.push.clear();
     this.agentStart.reset();
     this.boxResumes.reset();
+    this.agentStops.reset();
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);

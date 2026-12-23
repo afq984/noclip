@@ -477,6 +477,15 @@ out of touch, "Ends every host agent. Unfinished work may be lost; files stay.",
 starts again with the next agent or Resume." (closed: "It stays closed; the hub's log says why."),
 and **Stop host**.
 
+**Stop agent.** It ends one agent, a box's or the host's, and is only in the conversation: last in
+the ⋯ sheet, below a line, in reach however many prompts are listed. The list has no such action.
+The question is "Stop ‹name›?", then "Ends the agent and its unfinished work. The conversation stays,
+and you can resume it.", with "To end only the current turn, close this and press Stop." where a turn
+is open. An idle agent's reads "Ends the agent. The conversation stays, and you can resume it.", and
+one that was never ready can't be resumed, so isn't told it can. Until it has ended, header and list
+say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
+that nothing was stopped and why.
+
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
 can start ticked (a tick copies that login into the box); with only one, it just names it. Above

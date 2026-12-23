@@ -1,0 +1,245 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// "Stop agent…": the end of one box or host agent, which isn't the Stop of its turn.
+
+const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const run = "j-scenario";
+
+const composer = (page: Page) => page.locator("#composer-hint");
+const stopKeys = (page: Page) =>
+  page.evaluate(() => window.__mockHub!.inspect().stopKeys);
+async function open(page: Page, path = idle) {
+  await page.goto(path);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+/** The ⋯ sheet's "Stop agent…", then the confirmation. */
+async function ask(page: Page) {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Stop agent…" }).click();
+  return page.getByRole("dialog", { name: "Stop agent" });
+}
+/** A sheet takes no press at first. */
+async function confirm(page: Page) {
+  const dialog = await ask(page);
+  await expect(async () => {
+    await dialog
+      .getByRole("button", { name: "Stop agent" })
+      .click({ timeout: 100 });
+    await expect(dialog).toHaveCount(0, { timeout: 100 });
+  }).toPass();
+}
+
+test("says what ends and what stays, then ends the agent, with Resume", async ({
+  page,
+}) => {
+  await open(page);
+  const dialog = await ask(page);
+  await expect(dialog).toContainText(
+    "Ends the agent. The conversation stays, and you can resume it.",
+  );
+  // It's idle: nothing is unfinished, and there's no turn to tell it from.
+  await expect(dialog).not.toContainText("current turn");
+  // A double tap on what opened it stops nothing.
+  await dialog.getByRole("button", { name: "Stop agent" }).click();
+  await expect(dialog).toBeVisible();
+  expect(await stopKeys(page)).toEqual([]);
+  await expect(async () => {
+    await dialog
+      .getByRole("button", { name: "Stop agent" })
+      .click({ timeout: 100 });
+    await expect(dialog).toHaveCount(0, { timeout: 100 });
+  }).toPass();
+  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
+  expect(await stopKeys(page)).toHaveLength(1);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop agent…" })).toHaveCount(
+    0,
+  );
+});
+
+test("with a turn open, says which button ends the turn alone", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  const dialog = await ask(page);
+  await expect(dialog).toContainText(
+    "Ends the agent and its unfinished work. The conversation stays, and you can resume it.",
+  );
+  await expect(dialog).toContainText(
+    "To end only the current turn, close this and press Stop.",
+  );
+});
+
+test("promises no Resume to an agent that hasn't started yet", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-initializing",
+  );
+  const dialog = await ask(page);
+  await expect(dialog).toContainText("Ends the agent. The conversation stays.");
+  await expect(dialog).not.toContainText("resume");
+});
+
+for (const [what, path] of [
+  ["an ended agent", "/a/box:host/a-1-stopped?mock=1&scenario=box-host-mixed"],
+  ["a terminal agent", "/a/local/claude?mock=1"],
+  [
+    "one that's stopping",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-stopping",
+  ],
+] as const)
+  test(`isn't offered for ${what}`, async ({ page }) => {
+    await page.goto(path);
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop agent…" })).toHaveCount(
+      0,
+    );
+  });
+
+test("shows Stopping… until the hub answers, and nothing is left of it after a reload", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await confirm(page);
+  await expect(composer(page)).toHaveText("Stopping…");
+  // Not offered twice.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop agent…" })).toHaveCount(
+    0,
+  );
+  await open(page);
+  await expect(page.getByText("Stopping…")).toHaveCount(0);
+  await expect(page.locator(".conv-header .meta")).toContainText("Idle");
+  await page.waitForTimeout(2500);
+  expect(await stopKeys(page)).toEqual([]);
+});
+
+test("while it's stopping, the turn's Stop goes too and nothing is sent", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  const stopTurn = page
+    .locator(".composer")
+    .getByRole("button", { name: "Stop", exact: true });
+  await expect(stopTurn).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await confirm(page);
+  await expect(composer(page)).toHaveText("Stopping…");
+  await expect(stopTurn).toHaveCount(0);
+  // The header and the list say what's ending, not that it's working.
+  await expect(page.locator(".conv-header .meta")).toContainText("Stopping…");
+  await expect(page.locator(".conv-header .meta")).not.toContainText("Working");
+  await expect(
+    page.locator('[data-testid="agent-row"][aria-current="page"]'),
+  ).toContainText("Stopping…");
+  await expect(page.locator(".working-row")).toHaveCount(0);
+  await page.getByTestId("composer-input").fill("and another thing");
+  await expect(page.getByTestId("composer-send")).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+  await expect(page.getByTestId("resume")).toBeVisible();
+  // What was typed stays, and Resume's line is the usual one.
+  await expect(composer(page)).toHaveText("Resume the agent to send");
+  await expect(page.getByTestId("composer-input")).toHaveValue(
+    "and another thing",
+  );
+});
+
+test("is at the end of the ⋯ sheet, in reach over a long list of prompts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await open(page);
+  await page.evaluate(() => {
+    for (let i = 0; i < 40; i++)
+      window.__mockHub!.append("box:host", "claude/a-2-idle", `Prompt ${i}`);
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.locator(".prompt-row")).toHaveCount(40);
+  const stop = page.getByRole("button", { name: "Stop agent…" });
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  const sheet = page.getByRole("dialog");
+  await sheet.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  // Its words stand where the heading above the prompts does.
+  const words = await stop.evaluate((e) => {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect().left;
+  });
+  const heading = (await sheet.getByRole("heading").boundingBox())!;
+  expect(Math.abs(words - heading.x)).toBeLessThanOrEqual(1);
+});
+
+test("asks a lost answer again with the same key", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__mockHub!.failNextBox("stop_lost"));
+  await confirm(page);
+  await expect(composer(page)).toHaveText("Stopping…");
+  await expect(page.getByTestId("resume")).toBeVisible();
+  const keys = await stopKeys(page);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+for (const [what, change, said] of [
+  [
+    "a run that has been replaced",
+    { driver: { state: "live", run: "j-later" } },
+    "Nothing was stopped: the agent has been resumed since.",
+  ],
+  [
+    "an agent that's still starting",
+    { driver: { state: "starting", run } },
+    "Couldn’t stop it: it’s still starting. Try again in a moment, or stop the host.",
+  ],
+  [
+    "an agent the hub can't tell about",
+    { driver: { state: "unconfirmed", run, reason: "exit_unknown" } },
+    "noclip can’t tell what became of this agent, so it can’t stop it alone. Stopping the host ends it.",
+  ],
+] as const)
+  test(`says a refusal in plain words: ${what}`, async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+    await confirm(page);
+    await page.evaluate((change) => {
+      window.__mockHub!.boxScene("a-2-idle", change);
+      window.__mockHub!.holdBoxRequests(false);
+    }, change);
+    await expect(page.getByRole("alert")).toHaveText(said);
+  });
+
+test("says a refusal in plain words: a host that isn't ready", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => window.__mockHub!.failNextBox("box_unavailable"));
+  await confirm(page);
+  await expect(page.getByRole("alert")).toHaveText(
+    "Couldn’t stop it: the host isn’t ready.",
+  );
+  // It can be asked again, and takes.
+  await confirm(page);
+  await expect(page.getByTestId("resume")).toBeVisible();
+});
+
+test("offline, it can't be pressed", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop agent…" }),
+  ).toBeDisabled();
+});

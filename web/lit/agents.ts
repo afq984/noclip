@@ -13,6 +13,7 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { newAgent, picks } from "./agent-start.ts";
+import { asStopping } from "./agent-stop.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   rowSays,
@@ -127,7 +128,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
     clearTimeout(this.listTimer);
     this.listTimer = setTimeout(() => this.requestUpdate(), 1050);
   };
-  private row(a: Agent, needs = false) {
+  private row(listed: Agent, needs = false) {
+    const a = asStopping(this.model, listed);
     const m = this.model;
     const key = a.conv && conversationID(a.m, a.conv.key);
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
@@ -173,9 +175,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? "Needs approval"
           : statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
+    // Nothing is timed of one that's ending.
     const age = stale
       ? asOf(a)
-      : a.since === undefined
+      : a.since === undefined || a.driver?.state === "stopping"
         ? ""
         : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     // What line 2 says after the state's word. An empty part takes its separator with it.

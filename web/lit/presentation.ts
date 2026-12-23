@@ -21,6 +21,8 @@ export const statusMarks: Record<Status, string> = {
 };
 /** The one status word the header, list and live region use. */
 export function statusWord(a: Agent) {
+  // Whatever it was at: it's the agent that ends, not a turn.
+  if (a.driver?.state === "stopping") return "Stopping…";
   // A box's or host agent is blocked on its `questions`; it never carries an `ask`.
   return a.ask?.kind === "question" ||
     (a.status === "blocked" && a.questions?.length)
@@ -41,12 +43,14 @@ export function status(a: Agent, now = Date.now()) {
   // A box agent out of contact keeps its last-known state, dated, not timed.
   const since = a.turnStartedAt ?? a.since;
   const age =
-    a.box && a.stale
-      ? asOf(a) && ` · ${asOf(a)}`
-      : a.status === "working" && since !== undefined
-        ? html` ·
-            <hub-age .since=${since} .now=${now} precise></hub-age>`
-        : nothing;
+    a.driver?.state === "stopping"
+      ? nothing
+      : a.box && a.stale
+        ? asOf(a) && ` · ${asOf(a)}`
+        : a.status === "working" && since !== undefined
+          ? html` ·
+              <hub-age .since=${since} .now=${now} precise></hub-age>`
+          : nothing;
   return html`<span class=${`status ${a.status}`}
     ><span aria-hidden="true" class=${`mark mark--${mark}`}></span
     >${statusWord(a)}${age}</span

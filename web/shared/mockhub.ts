@@ -690,6 +690,7 @@ export class MockHub {
     return clone({
       conversationReads: this.conversationReads,
       historyRequests: this.historyRequests,
+      stopKeys: this.boxes.stopKeys,
       agents: this.agents,
       chatRequests: this.chatRequests,
       sends: [...this.sends.values()].map((x) => ({
@@ -1029,7 +1030,7 @@ export class MockHub {
       this.accept(c, send);
       return;
     }
-    if (this.heldBoxes && q.t.startsWith("box.")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }
