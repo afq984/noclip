@@ -340,9 +340,11 @@ for (const [whose, url] of messageFields)
         ),
       ).toBeVisible();
       await expect(field).toHaveValue("Precious words");
+      // The chat has messages of its own waiting: only one with these words would be this one.
       const queued = page
         .getByTestId("pending-message")
-        .or(page.getByTestId("chat-pending"));
+        .or(page.getByTestId("chat-pending"))
+        .filter({ hasText: "Precious words" });
       await expect(queued).toHaveCount(0);
       await page.reload();
       await expect(page.getByTestId("app-ready")).toBeVisible();
