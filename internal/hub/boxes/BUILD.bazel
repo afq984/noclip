@@ -134,6 +134,7 @@ go_test(
         "supervisor_test.go",
         "transcript_test.go",
         "unsaved_test.go",
+        "views_real_test.go",
         "views_test.go",
         "writer_test.go",
     ],
@@ -145,7 +146,8 @@ go_test(
         "@claude_code_linux_amd64//:claude",  # keep
     ],
     embed = [":boxes"],
-    # TestRealClaudeInBox runs the pinned CLI in bubblewrap, against a local stub.
+    # TestRealClaudeInBox and TestViewsRealClaude run the pinned CLI in bubblewrap, against a
+    # local stub.
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
