@@ -152,6 +152,17 @@ export function inputRecoveryText(state: SendState): string {
   return reason.charAt(0).toUpperCase() + reason.slice(1);
 }
 
+/** Why a box agent's conversation isn't open. Apart from readRecoveryText, whose codes
+ * sends use too. */
+export function boxReadText(code: string): string {
+  const reasons: Record<string, string> = {
+    box_unavailable: "The box can’t be read right now.",
+    box_failed: "The conversation couldn’t be read from the box.",
+    queue_full: "Too many conversations are being read. Trying again.",
+  };
+  return reasons[code] ?? readRecoveryText(code);
+}
+
 /** Read failures have different recovery copy from sending/input failures. */
 export function readRecoveryText(code: string): string {
   const reasons: Record<string, string> = {
@@ -161,10 +172,6 @@ export function readRecoveryText(code: string): string {
     coordinator:
       "The conversation could not be loaded from this machine. Try again.",
     not_found: "This part of the conversation could not be found.",
-    box_unavailable: "The box can’t be read right now.",
-    box_failed: "The conversation couldn’t be read from the box.",
-    queue_full:
-      "Too many conversations are being read. Open this one again in a moment.",
     rate_limited: "Too many requests. Wait a moment and try again.",
   };
   return reasons[code] ?? `Something went wrong (${code}).`;

@@ -1,7 +1,11 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
 import { isBoxTarget } from "../shared/box-address.ts";
-import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
+import {
+  boxReadText,
+  inputRecoveryText,
+  readRecoveryText,
+} from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
@@ -186,6 +190,10 @@ export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   const latest = page.events.at(-1);
   return !!latest && compareEventIDs(pending.echo, latest.id) <= 0;
 }
+
+/** The refusals of a box's conv.open that can pass by themselves (api.md, "Conversations").
+ * After box_unavailable or box_failed the hub sends the page once it can. */
+const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
 
 /** One protocol/state path for every view; the controller owns all subscriptions. */
 export class HubStore extends HubState {
@@ -378,8 +386,17 @@ export class HubStore extends HubState {
   private cleanup: (() => void)[] = [];
   /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
   private opened:
-    | { m: string; key: string; id: string; lost?: boolean; answered?: true }
+    | {
+        m: string;
+        key: string;
+        id: string;
+        lost?: boolean;
+        answered?: true;
+        /** How often it was asked again after a refusal. */
+        tries?: number;
+      }
     | undefined;
+  private reopen: ReturnType<typeof setTimeout> | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
@@ -395,8 +412,25 @@ export class HubStore extends HubState {
       this.machine &&
       this.key &&
       r.id === conversationID(this.machine, this.key)
-      ? readRecoveryText(r.code)
+      ? boxReadText(r.code)
       : undefined;
+  }
+  /** Asks once more for a box conversation the hub refused for now, after a pause that
+   * doubles, for as long as it is the one on screen. */
+  private askAgain(opened: NonNullable<HubStore["opened"]>) {
+    const tries = opened.tries ?? 0;
+    opened.tries = tries + 1;
+    clearTimeout(this.reopen);
+    this.reopen = setTimeout(
+      () => {
+        if (this.opened !== opened || !this.online) return;
+        opened.id = this.id();
+        this.opening.add(opened.id);
+        const { m, key, id } = opened;
+        this.send({ t: "conv.open", id, m, key });
+      },
+      Math.min(30_000, 1000 * 2 ** tries),
+    );
   }
   /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
   private signedIn: object | undefined;
@@ -561,6 +595,7 @@ export class HubStore extends HubState {
     }
   }
   dispose() {
+    clearTimeout(this.reopen);
     this.savePages();
     this.boxCreate.stop();
     this.stopScreen();
@@ -1017,6 +1052,7 @@ export class HubStore extends HubState {
                 id: conversationID(this.opened.m, this.opened.key),
                 code: m.code,
               });
+            if (box && passingRefusals.has(m.code)) this.askAgain(this.opened);
           }
           if (this.opening.delete(m.re) && m.code === "machine_unreachable")
             break;

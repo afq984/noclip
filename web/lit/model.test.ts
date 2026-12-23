@@ -1853,3 +1853,49 @@ test("a box conversation that can't be opened says why on its page, not in the b
   });
   assert.equal(model.refusal, undefined);
 });
+
+test("a box conversation refused for now is asked for again while it is on screen", async (t) => {
+  const { model } = await setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: string[] = [];
+  const send = model["send"].bind(model);
+  model["send"] = (message) => {
+    if (message.t === "conv.open") sent.push(message.id);
+    else send(message);
+  };
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:b-1",
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const refuse = (code: string) =>
+    receive({ t: "err", re: sent.at(-1), code, msg: code });
+  refuse("queue_full");
+  t.mock.timers.tick(999);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 2);
+  refuse("not_found"); // the pause doubles
+  t.mock.timers.tick(1999);
+  assert.equal(sent.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 3);
+  for (const final of ["box_unavailable", "box_failed", "not_supported"]) {
+    refuse(final);
+    t.mock.timers.tick(60_000);
+    assert.equal(sent.length, 3, final);
+  }
+  refuse("queue_full");
+  model.route = "/";
+  model.openRoute();
+  t.mock.timers.tick(60_000);
+  assert.equal(sent.length, 3, "after leaving");
+});

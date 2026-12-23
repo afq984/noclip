@@ -1090,6 +1090,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
+      ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
       ${
         pending.length
