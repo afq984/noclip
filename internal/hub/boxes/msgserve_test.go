@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -323,5 +325,75 @@ func TestMessagesClosedBox(t *testing.T) {
 	f.opened(t, launch.HostID)
 	if a := f.request(t, launch.HostID, f.resume(t, boss), msgwire.Request{Op: "list"}); !a.OK {
 		t.Fatal(a)
+	}
+}
+
+// The box changes what stands at the socket's name as fast as it can while the
+// hub removes, binds and listens. Nothing outside its folder changes.
+func TestListenMessagesRace(t *testing.T) {
+	state := t.TempDir()
+	folder, other, outside := filepath.Join(state, "boxes/b-1"), filepath.Join(state, "boxes/b-2"), filepath.Join(state, "outside")
+	check(t, errors.Join(os.MkdirAll(folder, 0700), os.MkdirAll(other, 0700), os.WriteFile(outside, []byte("mine"), 0640)))
+	place := filepath.Join(folder, "msg.sock")
+	around := func() string {
+		var all strings.Builder
+		check(t, filepath.WalkDir(state, func(p string, d os.DirEntry, err error) error {
+			if p == folder {
+				return filepath.SkipDir
+			}
+			if err != nil {
+				return err
+			}
+			i, err := d.Info()
+			if err == nil {
+				fmt.Fprintln(&all, p, i.Mode(), i.Size())
+			}
+			return err
+		}))
+		text, err := os.ReadFile(outside)
+		check(t, err)
+		return all.String() + string(text)
+	}
+	was := around()
+	for what, put := range map[string]func(p string) error{
+		"link to a file":               func(p string) error { return os.Symlink(outside, p) },
+		"link to nowhere":              func(p string) error { return os.Symlink(outside+"-new", p) },
+		"link to another box's":        func(p string) error { return os.Symlink(other+"/msg.sock", p) },
+		"link to another box's folder": func(p string) error { return os.Symlink(other, p) },
+		"hard link":                    func(p string) error { return os.Link(outside, p) },
+		"folder":                       func(p string) error { return os.Mkdir(p, 0700) },
+		"file":                         func(p string) error { return os.WriteFile(p, []byte("x"), 0600) },
+	} {
+		var stop atomic.Bool
+		var box sync.WaitGroup
+		for i := range 3 {
+			box.Go(func() {
+				mine := filepath.Join(folder, fmt.Sprint("p", i))
+				for !stop.Load() {
+					os.Remove(mine)
+					if put(mine) == nil {
+						os.Rename(mine, place)
+					}
+					os.Remove(place)
+				}
+			})
+		}
+		listened, refused := 0, 0
+		for range 2000 {
+			if l, err := ListenMessages(state, "b-1"); err != nil {
+				refused++
+			} else {
+				listened++
+				l.Close()
+			}
+		}
+		stop.Store(true)
+		box.Wait()
+		if now := around(); now != was {
+			t.Fatalf("%s: outside is now\n%s\nand was\n%s", what, now, was)
+		}
+		if listened == 0 || refused == 0 {
+			t.Errorf("%s: no race, %d listened and %d refused", what, listened, refused)
+		}
 	}
 }

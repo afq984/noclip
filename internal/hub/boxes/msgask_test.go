@@ -281,11 +281,21 @@ func TestMessageBound(t *testing.T) {
 		t.Fatal(got, before)
 	}
 	want(ask(helper, send(inner)), "") // another pair
-	_, err = f.m.send(t.Context(), boxSend{Device: "dev_phone", RID: fmt.Sprintf("b%064d", 1), Box: launch.HostID, Agent: boss.Agent,
-		Kind: "text", Run: boss.Run, Text: "go on"}, sendLimits{16 << 10, 8})
-	check(t, err)
+	post := func() {
+		t.Helper()
+		_, err := f.m.send(t.Context(), boxSend{Device: "dev_phone", RID: fmt.Sprintf("b%064d", 1), Box: launch.HostID, Agent: boss.Agent,
+			Kind: "text", Run: boss.Run, Text: "go on"}, sendLimits{16 << 10, 8})
+		check(t, err)
+	}
+	post()
 	want(ask(boss, send(helper.Agent)), "")
 	want(ask(boss, start), "")
+	for i := range hourly {
+		f.m.bound.take(pair, fmt.Sprint("again", i))
+	}
+	want(ask(boss, send(helper.Agent)), "limit")
+	post() // the same message once more
+	want(ask(boss, send(helper.Agent)), "limit")
 }
 
 func TestLoopBound(t *testing.T) {
