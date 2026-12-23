@@ -63,6 +63,7 @@ export class HubBoxSheet extends SheetElement {
           data-once
           ?disabled=${!m.online || pending === "stop" || pending === offer.press}
           @click=${async () => {
+            if (offer.press === "stop") m.catchUps.cancelBox(box.box);
             const sent = m.boxAsks.send(m, box, offer.press);
             if (offer.press === "stop") {
               // What opened the sheet goes while the box is stopping: focus the heading.

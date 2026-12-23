@@ -169,6 +169,7 @@ export class AgentStops {
     const current = () => this.list.get().get(id) === stop;
     const end = (trouble?: AgentStop["trouble"]) => {
       if (!current()) return;
+      if (trouble) model.catchUps.cancel(stop);
       const ended: AgentStop = {
         ...stop,
         waiting: false,
@@ -206,6 +207,8 @@ export class AgentStops {
       }, 2000);
       return;
     }
+    // Refused: whatever ends the agent after this isn't the Stop that was to be followed.
+    if (reply.t === "err") model.catchUps.cancel(stop);
     const text = reply.t === "err" ? refusal(model, stop, reply) : undefined;
     // Saved, or overtaken: the list will show it.
     if (reply.t !== "err" || !text) {

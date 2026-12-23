@@ -21,13 +21,16 @@ export class HubAgentStopSheet extends SheetElement {
   @property({ type: Boolean }) accessor resume = false;
   private run = "";
   /** The agent while it has the run it had when the sheet opened: the button never comes to mean
-   * another one. */
+   * another one. "Stop and resume" goes once there's nothing of a terminal's to catch up on. */
   private shown() {
     const a = this.model.agents.find(
       (a) => a.box?.box === this.box && a.box.agent === this.agent,
     );
     this.run ||= a?.driver?.run ?? "";
-    return a && a.driver?.run === this.run && stoppableAgent(this.model, a)
+    return a &&
+      a.driver?.run === this.run &&
+      stoppableAgent(this.model, a) &&
+      (!this.resume || a.elsewhere?.state === "written")
       ? a
       : undefined;
   }
@@ -74,7 +77,7 @@ export class HubAgentStopSheet extends SheetElement {
           @click=${() => {
             if (this.resume) m.catchUps.press(m, a);
             else {
-              m.catchUps.cancel(a);
+              m.catchUps.cancel(a.box!);
               void m.agentStops.press(m, a);
             }
             this.close();

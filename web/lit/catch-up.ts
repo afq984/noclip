@@ -1,5 +1,6 @@
 import { Signal } from "signal-polyfill";
 import type { Agent } from "../shared/protocol.ts";
+import { boxOf } from "./boxes.ts";
 import type { HubStore } from "./model.ts";
 
 // Another program has a host agent's session, or had it (api.md §2.9, "Another program in the
@@ -54,9 +55,14 @@ export class CatchUps {
     this.put(idOf(a), { run: a.driver.run, pressed: Date.now() });
     void model.agentStops.press(model, a);
   }
-  /** Another Stop was pressed for it: nothing is to start it again. */
-  cancel(a: Agent) {
-    this.put(idOf(a), undefined);
+  /** Our Stop was refused, or another was pressed: nothing is to start it again. */
+  cancel(at: { box: string; agent: string }) {
+    this.put(`${at.box}/${at.agent}`, undefined);
+  }
+  /** A box or host was told to stop: none of its agents is to be started again. */
+  cancelBox(box: string) {
+    for (const id of this.list.get().keys())
+      if (id.startsWith(`${box}/`)) this.put(id, undefined);
   }
   reset() {
     this.list.set(new Map());
@@ -68,13 +74,15 @@ export class CatchUps {
       if (
         !a?.driver ||
         a.driver.run !== c.run ||
-        model.agentStops.of(a)?.trouble ||
         Date.now() - c.pressed > patience
       )
         this.put(id, undefined);
       else if (!c.resumed && a.driver.state === "stopped") {
-        this.put(id, a.driver.resume ? { ...c, resumed: true } : undefined);
-        if (a.driver.resume) void model.boxResumes.press(model, a);
+        // Not where the whole box or host is stopping, from here or elsewhere: a Resume
+        // would start it again.
+        const resume = a.driver.resume && boxOf(model, a)?.phase === "running";
+        this.put(id, resume ? { ...c, resumed: true } : undefined);
+        if (resume) void model.boxResumes.press(model, a);
       }
     }
   }

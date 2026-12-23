@@ -120,6 +120,15 @@ test("a working agent is asked about first", async ({ page }) => {
   await expect(strip(page)).toHaveCount(0);
 });
 
+test("the sheet goes once there's nothing to catch up on", async ({ page }) => {
+  await open(page, { elsewhere: written, status: "working" });
+  await stopAndResume(page).click();
+  const sheet = page.getByRole("dialog", { name: "Stop and resume" });
+  await expect(sheet).toBeVisible();
+  await scene(page, { elsewhere: terminal });
+  await expect(sheet).toHaveCount(0);
+});
+
 test("messages that wait are said to stay here, and do", async ({ page }) => {
   await open(page, { elsewhere: terminal });
   await say(page, "first");
