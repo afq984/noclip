@@ -422,15 +422,17 @@ resumes. A box agent's group row shrinks to one line only while *Needs you* also
 questions and approvals it holds an agent whose last turn's outcome is unknown. Line 2 of each
 attention row starts with the box. Then come the box groups in the hub's order, then the machine
 groups. Order inside a box group is stable. A managed agent stays in its box, after the agents the
-user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box
-heading says why the box can't take work; a running box says nothing.
-A heading is orange only when the box waits for the user: "Not installed", "Failed", "Needs a
-restart", "Not confirmed", "Still running" and "Closed". The others are as quiet as "unreachable".
-The box's name gives way to the heading's word, which is never cut.
-Under the heading there is a sentence only for what the word and the button don't say: a check
-that failed, a setup that failed, an unconfirmed Start or Stop. "No agents." is said of a running
-box the hub is in touch with. A phase the app doesn't know reads "Unknown", and a reason it doesn't
-know adds nothing.
+user watches directly, with "Managed by ‹manager›" on line 2, and never enters *Needs you*. A box's
+stopped agents go into one line after the others, "Stopped · 7", closed until tapped, newest first.
+One that couldn't start or whose outcome is unknown stays out of it. So does the open one while the
+line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
+A box heading says why the box can't take work; a running box says nothing. A heading is orange only
+when the box waits for the user: "Not installed", "Failed", "Needs a restart", "Not confirmed",
+"Still running" and "Closed". The others are as quiet as "unreachable". The box's name gives way to
+the heading's word, which is never cut. Under the heading there is a sentence only for what the word
+and the button don't say: a check that failed, a setup that failed, an unconfirmed Start or Stop.
+"No agents." is said of a running box the hub is in touch with. A phase the app doesn't know reads
+"Unknown", and a reason it doesn't know adds nothing.
 
 **Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
 no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above

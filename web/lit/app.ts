@@ -47,7 +47,15 @@ import { awayLine } from "./transcript.ts";
 import { sender } from "./event.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
-import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
+import {
+  boxHold,
+  boxName,
+  boxNote,
+  boxOf,
+  inStoppedFold,
+  listOrder,
+  showsStopped,
+} from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
@@ -208,7 +216,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       for (let offset = 1; offset <= agents.length; offset++) {
         const candidate =
           agents[(start + step * offset + agents.length) % agents.length];
-        if (candidate && !isQuiet(candidate)) {
+        // A row in a closed fold isn't walked to.
+        const unseen =
+          candidate?.box &&
+          inStoppedFold(this.hub, candidate) &&
+          !showsStopped(this.hub, candidate.box.box);
+        if (candidate && !isQuiet(candidate) && !unseen) {
           a = candidate;
           break;
         }

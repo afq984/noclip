@@ -16,16 +16,34 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
-/** Agents as the list shows them: box by box, each box's rows by `term`, then the terminals'.
- * A box agent's `term` is its ID, which begins with its creation time (hub-13b2-plan.md), so a
- * new agent goes last and no row moves, whatever order the hub sent them in. */
+/** Whether a box's "Stopped · 7" fold is open. It's closed until asked. */
+export const showsStopped = (model: HubStore, box: string) =>
+  !!model.folded[`stopped:${box}`];
+/**
+ * Whether an agent's row goes in that fold: it has stopped, and there's nothing more to say of
+ * it. One that couldn't start, or lost a turn's outcome, stays out. So does the one that's open,
+ * while the fold is closed: a tap inside an open fold moves no row.
+ */
+export function inStoppedFold(model: HubStore, a: Agent) {
+  if (!a.box || a.driver?.state !== "stopped" || a.outcome === "unknown")
+    return false;
+  const open = model.agent?.m === a.m && model.agent.term === a.term;
+  return !open || showsStopped(model, a.box.box);
+}
+/** Agents as the list shows them: box by box, then the terminals'. A box's rows go by `term`,
+ * and after them its stopped ones, newest first. A box agent's `term` is its ID, which begins
+ * with its creation time (hub-13b2-plan.md), so a new agent goes last and no row moves as work
+ * begins or ends, whatever order the hub sent them in. */
 export function listOrder(model: HubStore) {
   const boxes = model.boxes.map((box) => box.box);
   const place = (a: Agent) => (a.box ? boxes.indexOf(a.box.box) : boxes.length);
   const id = (a: Agent) => (a.box ? a.term : "");
+  const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
   return [...model.agents].sort(
     (a, b) =>
-      place(a) - place(b) || (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0),
+      place(a) - place(b) ||
+      fold(a) - fold(b) ||
+      (fold(a) ? -1 : 1) * (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0),
   );
 }
 // The heading's word for each of the contract's statuses (api.md §2.9).

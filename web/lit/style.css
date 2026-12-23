@@ -463,6 +463,15 @@ kbd {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
 }
+/* The line a box's stopped agents fold into: it lines up with the rows' names, and is as quiet
+   as they are not. */
+.box-group .stopped-fold {
+  width: 100%;
+  margin-top: 0;
+  padding-left: calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));
+  color: var(--text-muted);
+  font-weight: var(--weight-normal);
+}
 .box-head {
   display: flex;
   align-items: center;
