@@ -278,11 +278,14 @@ type BoxBackground struct {
 	Commands int `json:"commands,omitempty"`
 }
 
-// BoxElsewhere is another program in the session of a running host agent, which
-// gets no message meanwhile (api.md §2.9). It's for the app only: no agent is
-// told of it.
+// BoxElsewhere is another program in the session of a host agent, which gets no
+// message while that is open or written (api.md §2.9). It's for the app only: no
+// agent is told of it. When it's gone, the agent doesn't know what was said there:
+// written, until a Resume, or both, for good, as the agent went on meanwhile.
 type BoxElsewhere struct {
-	State    string `json:"state"`              // "open", or "written": gone, but the agent doesn't know what was said there
+	State    string `json:"state"`              // "open", "written" or "both"
+	Both     bool   `json:"both,omitempty"`     // while open: what is said there won't reach the agent
+	Said     string `json:"said,omitempty"`     // with both: names what was said
 	Terminal bool   `json:"terminal,omitempty"` // by its own word
 	Since    int64  `json:"since,omitempty"`    // when the hub saw it come, or go
 	PID      int    `json:"pid,omitempty"`      // while open

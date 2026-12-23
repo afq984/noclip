@@ -1,9 +1,10 @@
 package boxes
 
 // What noclip tells an agent about one that it started: that a turn ended, that
-// it stopped, or that it never ran. Each is a message held for the starter's run,
+// it stopped, or that it never ran. And about one that it wrote to: that a message
+// was dropped. Each is a message held for the run of the agent that is told,
 // saved in the transaction that saves what it tells of. So none is sent twice.
-// One is lost if the starter doesn't run, or if it can't be saved. Ends of turns
+// One is lost if that agent doesn't run, or if it can't be saved. Ends of turns
 // past the bound are only counted.
 
 import (
@@ -30,13 +31,17 @@ const noticeKey = "notice/"
 // tells of it already.
 const cutOff, cutOffWhat = "cut_off", "has stopped in the middle of its work"
 
-const noticeStart = noclipTag + "Not from the user. An agent you started "
+// How a notice begins: about an agent, or about a message to one.
+const (
+	noticeStart      = noclipTag + "Not from the user. An agent you started "
+	undeliveredStart = noclipTag + "Not from the user. Your message to "
+)
 
 type notice struct {
-	box, starter, agent, name string
-	event, at                 string
-	what                      string // in noclip's words
-	saidIs, said              string // what the agent or its program said, and what that is
+	box, to, agent, name string // to is told about agent
+	event, at            string
+	what                 string // in noclip's words
+	saidIs, said         string // what the agent or its program said, and what that is
 
 	bound *loopBound // limits it, if nobody asked for the turn that it tells of
 	left  int        // earlier turns whose ends that bound left out
@@ -64,14 +69,65 @@ func tell(ctx context.Context, c *sql.Conn, k startKey, save func() error) error
 func aboutRun(ctx context.Context, c *sql.Conn, box, job string) (n notice, ok bool, err error) {
 	n = notice{box: box, at: job}
 	err = c.QueryRowContext(ctx, `SELECT s.agent,s.starter,d.name FROM box_starts s JOIN box_drivers d USING(box,agent)
-		WHERE s.box=? AND s.job=? AND s.starter<>'owner'`, box, job).Scan(&n.agent, &n.starter, &n.name)
+		WHERE s.box=? AND s.job=? AND s.starter<>'owner'`, box, job).Scan(&n.agent, &n.to, &n.name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, false, nil
 	}
 	return n, err == nil, err
 }
 
+// Why a message wasn't delivered.
+const (
+	takesNoMore = "that agent takes no more messages"
+	notWritten  = "noclip couldn't write it to that agent"
+)
+
+// undeliveredText is how much of a message its sender is reminded of.
+const undeliveredText = 512
+
+// undelivered tells the agent that sent a message that it's about to be discarded,
+// in the transaction that does it. A starter whose agent didn't start hears that
+// instead.
+func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why string) error {
+	var k startKey
+	k.Box = box
+	n := notice{box: box, event: "undelivered", at: fmt.Sprint(hubID)}
+	var body []byte
+	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,s.agent,d.name
+		FROM box_requests r JOIN box_starts s USING(box,job) JOIN box_drivers d ON d.box=s.box AND d.agent=s.agent
+		LEFT JOIN box_processes p ON p.box=s.box AND p.instance=s.instance AND p.process=s.process
+		WHERE r.box=?1 AND r.hub_id=?2 AND r.kind='message' AND substr(r.source,1,length(?3))=?3
+		AND NOT (s.operation<>'resume' AND s.starter=substr(r.source,length(?3)+1) AND coalesce(p.startup,'')<>'ready')`,
+		box, hubID, agentSource).Scan(&k.Job, &n.to, &body, &n.agent, &n.name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return tell(ctx, c, k, func() error {
+		var line struct {
+			Message struct{ Content []struct{ Text string } }
+		}
+		if err := json.Unmarshal(body, &line); err != nil {
+			return err
+		}
+		if len(line.Message.Content) != 1 {
+			return errStale
+		}
+		said, ok := underHeading(line.Message.Content[0].Text, n.to)
+		if !ok {
+			return errStale
+		}
+		n.what, n.said = why, transcript.Head(said, undeliveredText)
+		return n.save(ctx, c)
+	})
+}
+
 func (n notice) text() string {
+	if n.event == "undelivered" {
+		return undeliveredStart + named(n.agent, n.name) + ", wasn't delivered: " + n.what +
+			". It begins with every line that starts with >:\n\n" + quote(n.said)
+	}
 	line := noticeStart + n.what + ": " + named(n.agent, n.name) + "."
 	if n.left > 0 {
 		line += fmt.Sprintf(" %d more of its turns ended since the last notice: noclip tells of %d an hour that nobody asked for.", n.left, hourly)
@@ -87,7 +143,7 @@ func (n notice) text() string {
 	return line + " " + n.saidIs + " is every line that starts with >:\n\n" + quote(said)
 }
 
-// save holds the notice for the run that the starter has now, unless that was done
+// save holds the notice for the run that its reader has now, unless that was done
 // already. Without a run it is dropped. A run that takes no more input drops it with
 // its other messages.
 func (n notice) save(ctx context.Context, c *sql.Conn) error {
@@ -97,7 +153,7 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 	err := c.QueryRowContext(ctx, `SELECT d.job,EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4)
 		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_instances i USING(box,instance)
 		WHERE d.box=?1 AND d.agent=?2 AND d.disposition IN ('starting','live') AND s.harness='claude' AND i.retired_at IS NULL`,
-		n.box, n.starter, w.Source, w.Key).Scan(&w.Job, &told)
+		n.box, n.to, w.Source, w.Key).Scan(&w.Job, &told)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && told {
 		return nil
 	} else if err != nil {
@@ -105,7 +161,7 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 	}
 	if n.bound != nil {
 		about := n.box + "/" + n.agent
-		ok, first := n.bound.take("turns "+about, n.at, about, n.box+"/"+n.starter)
+		ok, first := n.bound.take("turns "+about, n.at, about, n.box+"/"+n.to)
 		if first {
 			log.Printf("box %s: agent %s reached the bound of %d an hour: ends of turns that nobody asked for", n.box, n.agent, hourly)
 		}

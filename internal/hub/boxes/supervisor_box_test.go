@@ -40,6 +40,7 @@ type fleet struct {
 	count int
 	last  map[string]hub.Box // what the app was told
 	heard []string           // and of agents
+	went  map[string]string  // and of other programs in their sessions
 }
 
 func newFleet(t *testing.T, n int) *fleet {
@@ -49,6 +50,7 @@ func newFleet(t *testing.T, n int) *fleet {
 	f := &fleet{fixture: u.fixture, m: u.m, s: u.s, ids: []string{u.id}, units: map[string]*exec.Cmd{}, last: map[string]hub.Box{},
 		program: testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
 	f.m.OnChange(f.tell)
+	f.m.OnAgents(AgentEvents{Elsewhere: f.tellElsewhere})
 	f.s.Unit = func(_ context.Context, id, op string) (string, error) { return f.unit(id, op) }
 	f.s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
 	f.s.Publish = func(id string, want launch.Settings, _ bool) error { return f.s.Republish(id, want, nil) }
@@ -138,6 +140,7 @@ func (f *fleet) hub(t *testing.T) {
 	f.m = lockRoot(t, f.s.RuntimeDir)
 	check(t, f.m.Attach(f.db))
 	f.m.OnChange(f.tell)
+	f.m.OnAgents(AgentEvents{Elsewhere: f.tellElsewhere})
 	check(t, f.m.Supervise(t.Context(), f.s))
 }
 
