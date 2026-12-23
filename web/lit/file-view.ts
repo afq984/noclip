@@ -20,7 +20,7 @@ import {
   parseMarkdown,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
-import { time } from "./presentation.ts";
+import { lineCount, time } from "./presentation.ts";
 
 export interface FileSelection {
   link: FileLink;
@@ -359,7 +359,7 @@ export class HubFileView extends LitElement {
     return html`${
         missingLine
           ? this.note(
-              `Line ${missingLine} is past the end of the file (${lines.length} lines). It may have changed since the link was sent.`,
+              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since the link was sent.`,
             )
           : link.heading
             ? this.note(

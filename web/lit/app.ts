@@ -1361,6 +1361,16 @@ export class HubApp extends SignalWatcher(LitElement) {
                         }`
                     : nothing
                 }
+                <button
+                  type="button"
+                  class="switch-row"
+                  role="switch"
+                  aria-checked=${m.recordsShown}
+                  @click=${() => m.setRecords(!m.recordsShown)}
+                >
+                  <span class="label">Show unsupported records</span
+                  ><span class="switch" aria-hidden="true"></span>
+                </button>
                 ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
                 ${
                   // Last, and apart: it ends the agent, so it isn't what the finger finds first.

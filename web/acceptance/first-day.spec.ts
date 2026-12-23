@@ -474,3 +474,69 @@ for (const [what, viewport] of [
     await expect(box).toBeChecked({ checked: was });
     await expect(page.getByText("Make yourself at home")).toHaveCount(0);
   });
+
+test("a conversation says its records in the reader's words", async ({
+  page,
+}) => {
+  const notice = (i: number, code: string, target?: string) => ({
+    id: `${i}:0`,
+    kind: "notice",
+    code,
+    target,
+    text: `the ${code} text`,
+  });
+  await page.route("**/fixtures/claude.json", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        events: [
+          notice(0, "command-output"),
+          notice(1, "summary"),
+          notice(2, "background"),
+          notice(3, "task-notification"),
+          notice(4, "hook-prompt"),
+          notice(5, "non-human-origin", "some-origin"),
+          {
+            id: "6:0",
+            kind: "call",
+            callId: "c1",
+            tool: "exec",
+            name: "Bash",
+            title: "echo ok",
+            command: { text: "echo ok" },
+          },
+          {
+            id: "7:0",
+            kind: "result",
+            callId: "c1",
+            status: "ok",
+            lines: 1,
+            text: "ok",
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/a/local/claude?mock=1");
+  const rows = page.locator("summary.step");
+  await expect(rows.filter({ hasText: "Bash" })).toContainText("1 line");
+  await expect(page.getByText("1 lines")).toHaveCount(0);
+  for (const heading of [
+    "Command output",
+    "Summary of the conversation so far",
+    "Background task",
+    "Added by a hook",
+    "Automatic message",
+  ])
+    await expect(rows.filter({ hasText: heading }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Background task" })).toHaveCount(2);
+  await expect(page.getByText("System", { exact: true })).toHaveCount(0);
+  // Folded; the raw origin is inside, not in the heading.
+  await expect(page.getByText("the command-output text")).toBeHidden();
+  const origin = rows.filter({ hasText: "Automatic message" });
+  await expect(origin).not.toContainText("some-origin");
+  await origin.click();
+  await expect(page.getByText("some-origin")).toBeVisible();
+});

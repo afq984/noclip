@@ -2,7 +2,9 @@ import { test, expect } from "../shared/browser-test.ts";
 import claude from "../shared/fixtures/claude.json" with { type: "json" };
 import hostile from "../shared/fixtures/hostile.json" with { type: "json" };
 
-test("a task notification is a collapsed System step", async ({ page }) => {
+test("a task notification is a collapsed Background task step", async ({
+  page,
+}) => {
   const notice = {
     id: "9000:0",
     kind: "notice",
@@ -29,15 +31,15 @@ test("a task notification is a collapsed System step", async ({ page }) => {
   );
   if (await folded.count()) await folded.locator(":scope > summary").click();
   const step = event.locator("summary");
-  await expect(step.locator(".tool")).toHaveText("System");
-  await expect(step.locator(".target")).toHaveText("task notification");
+  await expect(step.locator(".tool")).toHaveText("Background task");
   await expect(event.getByText(notice.text)).toBeHidden();
   await step.click();
   await expect(event.getByText(notice.text)).toBeVisible();
   await expect(event.locator(".msg-user")).toHaveCount(0);
+  // The raw origin is inside the fold.
   await expect(
-    page.locator('[data-event-id="9001:0"] summary .target'),
-  ).toHaveText("scheduled");
+    page.locator('[data-event-id="9001:0"] summary .tool'),
+  ).toHaveText("Automatic message");
   await page.getByRole("button", { name: "More", exact: true }).click();
   const prompts = page.locator(".prompt-row");
   await expect(prompts.first()).toBeVisible();

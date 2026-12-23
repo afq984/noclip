@@ -2170,7 +2170,7 @@ test("a checked chat file link opens the current file at its line", async ({
   }, path);
   await link.click();
   await expect(view.getByRole("status")).toHaveText(
-    "Line 42 is past the end of the file (1 lines). It may have changed since the link was sent.",
+    "Line 42 is past the end of the file (1 line). It may have changed since the link was sent.",
   );
 });
 

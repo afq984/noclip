@@ -56,6 +56,7 @@ export function status(a: Agent, now = Date.now()) {
     >${statusWord(a)}${age}</span
   >`;
 }
+export const lineCount = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`;
 export function time(time: number) {
   return new Date(time).toLocaleTimeString([], {
     hour: "2-digit",

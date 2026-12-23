@@ -229,6 +229,19 @@ test("each event kind has a display surface, including non-speech records", asyn
   page,
 }) => {
   await open(page);
+  // Unsupported records are left out until ⋯ asks for them.
+  const unsupported = page
+    .getByTestId("event")
+    .filter({ hasText: "Unsupported record" });
+  await expect(unsupported).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const show = page.getByRole("switch", { name: "Show unsupported records" });
+  // A sheet takes no press at first.
+  await expect(async () => {
+    await show.click();
+    await expect(show).toBeChecked({ timeout: 100 });
+  }).toPass();
+  await page.getByRole("button", { name: "Close dialog" }).click();
   for (const kind of new Set(claude.events.map((e) => e.kind)))
     await expect(
       page.locator(`[data-testid="event"][data-kind="${kind}"]`).first(),

@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import type { Ask, AskDetail, FileDiff } from "../shared/protocol.ts";
+import { lineCount } from "./presentation.ts";
 
 function urlHost(url: string) {
   try {
@@ -203,7 +204,7 @@ export function exactSubject(
           <span class="path">${i.path}</span
           ><span class="chip"
             >${i.exists ? "Replaces the file" : "New file"} ·
-            ${ask.lines ?? count} lines</span
+            ${lineCount(ask.lines ?? count)}</span
           >
         </div>
         ${(text ? text.replace(/\n$/, "").split("\n") : []).map(

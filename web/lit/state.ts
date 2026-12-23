@@ -243,4 +243,11 @@ export class HubState {
   set thinkingHidden(value: boolean) {
     this._thinkingHidden.set(value);
   }
+  private _recordsShown = new Signal.State<boolean>(false);
+  get recordsShown() {
+    return this._recordsShown.get();
+  }
+  set recordsShown(value: boolean) {
+    this._recordsShown.set(value);
+  }
 }
