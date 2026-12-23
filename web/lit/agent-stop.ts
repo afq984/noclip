@@ -45,6 +45,16 @@ export const unfinishedWork = (a: Agent) =>
     !!a.background?.agents ||
     !!a.background?.commands);
 
+/** Whether a message to the agent still waits, which a Stop drops. */
+export const messagesWait = (model: HubStore, a: Agent) =>
+  !!a.queued ||
+  model.boxSends
+    .of(a)
+    .some((m) => !m.rejected && !m.elsewhere && m.state?.state !== "done");
+/** What a Stop says of them. */
+export const waitingNote =
+  "Messages still waiting won’t be sent. Yours stay here to send again.";
+
 /** The agent as it's shown: stopping from the press on, so that it isn't read as the Stop of a
  * turn. */
 export const asStopping = (model: HubStore, a: Agent): Agent =>

@@ -3,6 +3,7 @@ import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
 import { boxHold } from "./boxes.ts";
+import { heldFor } from "./catch-up.ts";
 import type { HubStore } from "./model.ts";
 import { time } from "./presentation.ts";
 
@@ -47,6 +48,8 @@ function progress(model: HubStore, m: BoxMessage) {
       ? "Sending…"
       : "◷ Held on this device";
   if (s.state === "queued") {
+    const held = model.agent && heldFor(model.agent);
+    if (held) return held;
     const state = model.agent?.driver?.state;
     return state === "starting" || state === "initializing"
       ? "◷ Goes in when the agent is ready"

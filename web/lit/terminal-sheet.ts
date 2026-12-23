@@ -2,7 +2,12 @@ import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { Agent } from "../shared/protocol.ts";
 import { shownFolder } from "./agent-start.ts";
-import { stoppableAgent, unfinishedWork } from "./agent-stop.ts";
+import {
+  messagesWait,
+  stoppableAgent,
+  unfinishedWork,
+  waitingNote,
+} from "./agent-stop.ts";
 import { boxOf } from "./boxes.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
@@ -114,13 +119,17 @@ export class HubTerminalSheet extends SheetElement {
         first${unfinishedWork(a) ? "; its unfinished work ends" : ""}. With both
         open, messages get lost.
       </p>
+      ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
       ${trouble ? html`<p role="alert">${trouble.text}</p>` : nothing}
       ${m.online ? nothing : html`<p>Needs a live connection</p>`}
       <button
         class="btn box-sheet-act"
         data-once
         ?disabled=${!m.online || !stoppableAgent(m, a)}
-        @click=${() => void m.agentStops.press(m, a)}
+        @click=${() => {
+          m.catchUps.cancel(a);
+          void m.agentStops.press(m, a);
+        }}
       >
         Stop agent
       </button>`;

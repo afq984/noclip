@@ -1,6 +1,11 @@
 import { html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { stoppableAgent, unfinishedWork } from "./agent-stop.ts";
+import {
+  messagesWait,
+  stoppableAgent,
+  unfinishedWork,
+  waitingNote,
+} from "./agent-stop.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -12,6 +17,8 @@ export class HubAgentStopSheet extends SheetElement {
   /** The agent's box and ID. */
   @property() accessor box = "";
   @property() accessor agent = "";
+  /** "Stop and resume": it starts again once it has ended. */
+  @property({ type: Boolean }) accessor resume = false;
   private run = "";
   /** The agent while it has the run it had when the sheet opened: the button never comes to mean
    * another one. */
@@ -43,23 +50,28 @@ export class HubAgentStopSheet extends SheetElement {
           conversation stays${ready ? ", and you can resume it" : ""}.
         </p>
         ${
-          working && a.turn && !a.driver!.reason
+          working && !this.resume && a.turn && !a.driver!.reason
             ? html`<p class="muted">
                 To end only the current turn, close this and press Stop.
               </p>`
             : nothing
         }
+        ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
         ${m.online ? nothing : html`<p>Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"
           data-once
           ?disabled=${!m.online}
           @click=${() => {
-            void m.agentStops.press(m, a);
+            if (this.resume) m.catchUps.press(m, a);
+            else {
+              m.catchUps.cancel(a);
+              void m.agentStops.press(m, a);
+            }
             this.close();
           }}
         >
-          Stop agent
+          ${this.resume ? "Stop and resume" : "Stop agent"}
         </button>`,
     );
   }

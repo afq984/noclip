@@ -27,8 +27,15 @@ import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
+import { heldHint } from "./catch-up.ts";
+import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
-import { asStopping, stoppableAgent } from "./agent-stop.ts";
+import {
+  asStopping,
+  stoppableAgent,
+  messagesWait,
+  unfinishedWork,
+} from "./agent-stop.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
@@ -92,7 +99,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
   /** The box and agent "Stop agent…" was pressed for. */
-  @state() accessor agentStop: { box: string; agent: string } | undefined;
+  @state() accessor agentStop:
+    { box: string; agent: string; resume?: true } | undefined;
   /** The box and agent "Continue in a terminal…" was pressed for. */
   @state() accessor terminalFor: { box: string; agent: string } | undefined;
   @state() accessor newBox = false;
@@ -500,46 +508,52 @@ export class HubApp extends SignalWatcher(LitElement) {
     // What Send does while a box agent's question is open.
     const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
+    // Another program in the session holds messages back, not answers.
+    const behind = mode === "answer" ? undefined : a.elsewhere?.state;
     const hint = held
       ? held
       : !m.key
         ? a.transcript === false
           ? ""
           : "Can't send yet: waiting for the agent's session"
-        : mode === "answer"
+        : behind
           ? !m.draft
             ? ""
-            : m.online
-              ? planOpen
-                ? "Asks for changes to the plan"
-                : "Answers the question, instead of the options"
-              : "Offline. You can send this when you reconnect."
-          : m.sendLabel === "Hold"
-            ? "offline; sends when you reconnect"
-            : mode
-              ? !m.draft
-                ? ""
-                : mode === "wait"
-                  ? "Waits until you press Stop"
-                  : planOpen
-                    ? "Goes in once the plan is answered"
-                    : "Goes in once the question is answered"
-              : m.sendLabel === "Type"
-                ? "types straight into the terminal"
-                : m.sendLabel === "Queue"
-                  ? a.box
-                    ? // A box agent takes a message at the earliest point its harness
-                      // allows without interrupting; noclip holds it until then.
-                      a.ask
-                      ? "goes in once the question is answered"
-                      : a.driver?.state === "starting" ||
-                          a.driver?.state === "initializing"
-                        ? "goes in when the agent is ready"
-                        : "goes in at a safe point, without interrupting"
-                    : a.ask
-                      ? "sends after you answer the prompt"
-                      : "sends when the turn ends"
-                  : "";
+            : heldHint(a)
+          : mode === "answer"
+            ? !m.draft
+              ? ""
+              : m.online
+                ? planOpen
+                  ? "Asks for changes to the plan"
+                  : "Answers the question, instead of the options"
+                : "Offline. You can send this when you reconnect."
+            : m.sendLabel === "Hold"
+              ? "offline; sends when you reconnect"
+              : mode
+                ? !m.draft
+                  ? ""
+                  : mode === "wait"
+                    ? "Waits until you press Stop"
+                    : planOpen
+                      ? "Goes in once the plan is answered"
+                      : "Goes in once the question is answered"
+                : m.sendLabel === "Type"
+                  ? "types straight into the terminal"
+                  : m.sendLabel === "Queue"
+                    ? a.box
+                      ? // A box agent takes a message at the earliest point its harness
+                        // allows without interrupting; noclip holds it until then.
+                        a.ask
+                        ? "goes in once the question is answered"
+                        : a.driver?.state === "starting" ||
+                            a.driver?.state === "initializing"
+                          ? "goes in when the agent is ready"
+                          : "goes in at a safe point, without interrupting"
+                      : a.ask
+                        ? "sends after you answer the prompt"
+                        : "sends when the turn ends"
+                    : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
     // Stop stays in reach under what waits for it.
@@ -568,9 +582,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
         m.chat.chips.some((x) => x.state !== "ready")
-      : !!held || !m.key || !m.draft.trim() || (mode === "answer" && !m.online);
+      : !!held ||
+        !m.key ||
+        !m.draft.trim() ||
+        (mode === "answer" && !m.online) ||
+        // It would only be dropped at the Stop: the draft stays.
+        behind === "written";
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
+        ${elsewhereStrip(
+          m,
+          a,
+          stoppableAgent(m, a) ? () => this.stopAndResume(a) : undefined,
+        )}
         <hub-ask
           ?hidden=${this.dock === "keys"}
           @open-keys=${() => {
@@ -1564,6 +1588,13 @@ export class HubApp extends SignalWatcher(LitElement) {
       </section>
     </div>`;
   }
+  /** One tap, unless the Stop would end work or drop messages: then its sheet comes first. */
+  private stopAndResume(a: Agent) {
+    const m = this.hub;
+    if (unfinishedWork(a) || messagesWait(m, a))
+      this.agentStop = { ...a.box!, resume: true };
+    else m.catchUps.press(m, a);
+  }
   /** What leaves this app's hands, apart from the rest of ⋯. The Stop comes last: it ends the
    * agent, so it isn't what the finger finds first. */
   private sheetEnd() {
@@ -1752,7 +1783,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
+      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer

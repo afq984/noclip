@@ -48,6 +48,7 @@ import type {
 } from "../shared/protocol.ts";
 import { LocalData, notSent } from "./storage.ts";
 import { Continues } from "./box-continue.ts";
+import { CatchUps } from "./catch-up.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -241,6 +242,7 @@ export class HubStore extends HubState {
       this.agentStart.elsewhere(this);
       this.boxResumes.reset();
       this.continues.reset();
+      this.catchUps.reset();
       this.agentStops.reset();
       void this.storage.set("agentResume", undefined);
     }
@@ -755,6 +757,7 @@ export class HubStore extends HubState {
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
   readonly continues = new Continues();
+  readonly catchUps = new CatchUps();
   readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
@@ -864,6 +867,7 @@ export class HubStore extends HubState {
         this.boxesListed();
         this.agentStart.listed(this);
         this.agentStops.listed(this);
+        this.catchUps.listed(this);
         this.continues.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
@@ -945,6 +949,7 @@ export class HubStore extends HubState {
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
         this.agentStops.listed(this);
+        this.catchUps.listed(this);
         this.continues.listed(this);
         void this.flush();
         this.boxSends.pump(this);
@@ -1665,6 +1670,7 @@ export class HubStore extends HubState {
     this.agentStart.reset();
     this.boxResumes.reset();
     this.continues.reset();
+    this.catchUps.reset();
     this.agentStops.reset();
   }
   setDraft(text: string) {

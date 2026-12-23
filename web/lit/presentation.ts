@@ -1,5 +1,6 @@
 import "./age.ts";
 import { driverShown, lostOutcome } from "./driver-word.ts";
+import { mustCatchUp } from "./catch-up.ts";
 import { html, nothing } from "lit";
 import type { Agent, Status } from "../shared/protocol.ts";
 export const statusWords: Record<Status, string> = {
@@ -23,6 +24,7 @@ export const statusMarks: Record<Status, string> = {
 export function statusWord(a: Agent) {
   // Whatever it was at: it's the agent that ends, not a turn.
   if (a.driver?.state === "stopping") return "Stopping…";
+  if (mustCatchUp(a)) return "Has to catch up";
   // A box's or host agent is blocked on its `questions`; it never carries an `ask`.
   const asked = a.status === "blocked" ? a.questions?.[0] : undefined;
   if (asked?.kind === "plan") return "Has a plan";
@@ -40,7 +42,8 @@ export const asOf = (a: Agent) =>
 export const bySince = (a: Agent, b: Agent) =>
   (a.since ?? Number.MAX_SAFE_INTEGER) - (b.since ?? Number.MAX_SAFE_INTEGER);
 export function status(a: Agent, now = Date.now()) {
-  const mark = lostOutcome(a) ? "unknown" : a.status;
+  const catchUp = mustCatchUp(a);
+  const mark = catchUp ? "blocked" : lostOutcome(a) ? "unknown" : a.status;
   // A box agent out of contact keeps its last-known state, dated, not timed.
   const since = a.turnStartedAt ?? a.since;
   const age =
@@ -48,11 +51,11 @@ export function status(a: Agent, now = Date.now()) {
       ? nothing
       : a.box && a.stale
         ? asOf(a) && ` · ${asOf(a)}`
-        : a.status === "working" && since !== undefined
+        : !catchUp && a.status === "working" && since !== undefined
           ? html` ·
               <hub-age .since=${since} .now=${now} precise></hub-age>`
           : nothing;
-  return html`<span class=${`status ${a.status}`}
+  return html`<span class=${`status ${catchUp ? "blocked" : a.status}`}
     ><span aria-hidden="true" class=${`mark mark--${mark}`}></span
     >${statusWord(a)}${age}</span
   >`;

@@ -1,4 +1,5 @@
 import { LitElement, html, nothing } from "lit";
+import { mustCatchUp } from "./catch-up.ts";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
@@ -41,6 +42,7 @@ export function turnWaitsForBox(model: HubStore, a: Agent) {
 }
 /** Whether an agent waits in Needs you. */
 export function needsYou(model: HubStore, a: Agent) {
+  if (mustCatchUp(a)) return !isQuiet(a);
   if (!agentHasNeed(a)) return false;
   return (
     a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
@@ -136,9 +138,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const stale = a.stale || !m.online;
     const box = boxOf(m, a);
     const unknown = lostOutcome(a);
+    const catchUp = mustCatchUp(a);
     // A box agent's group row is one line only while Needs you shows it.
     const compact =
-      (a.status === "blocked" || !!a.chatQuestion || unknown) &&
+      (a.status === "blocked" || !!a.chatQuestion || unknown || catchUp) &&
       !needs &&
       (!a.box ||
         this.displayedNeeds.some((b) => b.m === a.m && b.term === a.term));
@@ -208,7 +211,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       }}
     >
       <span
-        class=${`mark mark--${unknown ? "unknown" : state}`}
+        class=${`mark mark--${catchUp ? "blocked" : unknown ? "unknown" : state}`}
         aria-hidden="true"
       ></span>
       <span class="row-name"
@@ -218,7 +221,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ></span
       >
       <span
-        class=${`row-state ${a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
+        class=${`row-state ${catchUp || a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
         ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
       ${compact ? nothing : this.line2(a, word, rest)}

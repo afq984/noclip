@@ -363,6 +363,7 @@ export class MockBoxes {
     delete a.turn;
     delete a.questions;
     delete a.moreQuestions;
+    delete a.elsewhere;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
       ...(byUser ? { userStopped: true } : {}) };

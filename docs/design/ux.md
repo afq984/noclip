@@ -327,6 +327,13 @@ command. Offline, the command of an ended agent stays, under "noclip isn't conne
 be running again. With both open, messages get lost.": with noclip down, the terminal is the way on. A
 folder name with control characters gets no command.
 
+**Another program in the session** (tasks/switch-ux.md, section 3). A strip above the field and any
+question card says where the session is open (grey), or that it went on in a terminal (amber), with
+**Stop and resume**: one tap, unless the agent works or messages wait, when the Stop sheet comes first.
+Nothing is sent after it went on until the agent has resumed; while it's only open, a message is sent and
+waits. Answers go through. In the list an agent with its session open says so on its second line; one
+that has to catch up is in Needs you. Every Stop sheet says that waiting messages won't be sent.
+
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.
 

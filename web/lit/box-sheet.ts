@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { messagesWait, waitingNote } from "./agent-stop.ts";
 import { customElement, property } from "lit/decorators.js";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
@@ -47,6 +48,12 @@ export class HubBoxSheet extends SheetElement {
                   m.agents.filter((a) => a.box?.box === box.box),
                 )}
               </p>`
+            : nothing
+        }
+        ${
+          offer.press === "stop" &&
+          m.agents.some((a) => a.box?.box === box.box && messagesWait(m, a))
+            ? html`<p>${waitingNote}</p>`
             : nothing
         }
         ${why ? html`<p>${why}</p>` : nothing}
