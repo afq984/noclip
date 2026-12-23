@@ -130,6 +130,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
   }
   /** Where the rows on screen were, while the list is scrolled down. */
   private held: [string, number][] = [];
+  /** What the rows were last drawn from. They are held only when it's another: never on the
+   * user's own tap that opens or folds a part of the list. */
+  private drawn: [Agent[], string] = [[], ""];
   /** The open agent, and the one still to be brought into view. */
   private opened = "";
   private toShow = "";
@@ -148,7 +151,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
     }
   }
   protected updated() {
-    this.hold();
+    const drawn: [Agent[], string] = [
+      this.model.agents,
+      this.displayedNeeds.map(agentKey).join(),
+    ];
+    if (drawn[0] !== this.drawn[0] || drawn[1] !== this.drawn[1]) this.hold();
+    this.drawn = drawn;
     this.show();
   }
   /** What comes in above, a new agent or one resumed, pushes nothing off its place: the list is

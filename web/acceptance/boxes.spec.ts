@@ -143,7 +143,8 @@ for (const size of sizes)
         page.getByTestId("box-group").first().locator("h2 button"),
       ).toBeFocused();
       if (!phone) {
-        await open(page, "web-claude");
+        // The group's first row: the one above it is the box before.
+        await open(page, "web-docs");
         await page.keyboard.press("Alt+ArrowUp");
         await expect(page.locator(".conv-header .where")).toContainText(
           "Box api",

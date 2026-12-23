@@ -34,7 +34,7 @@ async function open(page: Page, path = "/") {
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await expect(rows(page).first()).toBeAttached();
 }
-const atWork = ["a-2-idle", "a-3-failed", "a-5-unknown", "a-6-working"];
+const atWork = ["a-6-working", "a-5-unknown", "a-3-failed", "a-2-idle"];
 
 test.describe("at a desk", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
@@ -59,7 +59,7 @@ test.describe("at a desk", () => {
     expect(await names(page)).toEqual(all);
     await fold(page, 2).click();
     // Closed again, the open agent stays in sight, where it was started.
-    expect(await names(page)).toEqual(["a-1-stopped", ...atWork]);
+    expect(await names(page)).toEqual([...atWork, "a-1-stopped"]);
     await expect(fold(page, 1)).toBeVisible();
   });
 
@@ -80,16 +80,17 @@ test.describe("at a desk", () => {
     // Once another is open, it joins the others.
     await rows(page).filter({ hasText: "a-6-working" }).click();
     await expect(fold(page, 3)).toBeVisible();
-    expect(await names(page)).toEqual(atWork.slice(1));
+    expect(await names(page)).toEqual(atWork.slice(0, -1));
   });
 
   test("Alt+arrows don't walk into a closed fold", async ({ page }) => {
-    await open(page, "/a/box:host/a-6-working");
+    // The group's last row.
+    await open(page, "/a/box:host/a-2-idle");
     await page.keyboard.press("Alt+ArrowDown");
     // Past the end: the terminals, not the folded agents.
     await expect(page).not.toHaveURL(/stopped|box:host/);
     await page.keyboard.press("Alt+ArrowUp");
-    await expect(page).toHaveURL(/a-6-working/);
+    await expect(page).toHaveURL(/a-2-idle/);
   });
 });
 

@@ -82,6 +82,46 @@ test.describe("on a phone", () => {
   });
 });
 
+test.describe("with a group below, on a phone", () => {
+  test.use({ viewport: { width: 390, height: 600 } });
+
+  test("opening and folding the stopped ones moves their heading nowhere", async ({
+    page,
+  }) => {
+    await open(page);
+    await add(page, 1, 2, 3, 4);
+    await page.evaluate(() => {
+      const hub = window.__mockHub!;
+      const like = hub.inspect().agents.find((a) => a.term === "a-2-idle")!;
+      hub.upsert(
+        Array.from({ length: 12 }, (_, i) => ({
+          ...like,
+          term: `b-${i}`,
+          name: `other ${i}`,
+          box: { box: "b2", agent: `b-${i}` },
+          m: "box:b2",
+        })),
+        [{ box: "b2", label: "two", harnesses: ["claude"], phase: "running" }],
+      );
+    });
+    const stopped = list(page).locator(".stopped-fold").first();
+    await stopped.evaluate((el) => {
+      el.scrollIntoView({ block: "start" });
+    });
+    const scroll = list(page).locator(".list-scroll");
+    expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await page.waitForTimeout(1200);
+    const at = async () => (await stopped.boundingBox())!.y;
+    const before = await at();
+    for (const open of ["true", "false"]) {
+      await stopped.click();
+      await expect(stopped).toHaveAttribute("aria-expanded", open);
+      expect(await at()).toBeCloseTo(before, 0);
+      await page.waitForTimeout(700);
+    }
+  });
+});
+
 test.describe("at a desk", () => {
   test.use({ viewport: { width: 1280, height: 600 } });
 
