@@ -417,6 +417,7 @@ export class HubStore extends HubState {
   private visibility = () => {
     // A hidden app may be closed without another word.
     if (document.visibilityState === "hidden") this.savePages();
+    else this.agentStart.watch(this);
     this.syncScreen();
   };
   /** Pages with text the device's copy hasn't got yet. */
@@ -608,7 +609,7 @@ export class HubStore extends HubState {
     await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
-    this.agentStart.restore(starting, choice);
+    this.agentStart.restore(this, starting, choice);
     this.boxSends.restore(boxSends);
     if (cached) {
       this.agents = cached.agents;

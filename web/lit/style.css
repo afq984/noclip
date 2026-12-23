@@ -512,6 +512,8 @@ hub-new-agent {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  /* The screen holds the rows itself. */
+  overflow-anchor: none;
   padding: 0 var(--space-3);
 }
 .places-list {
@@ -609,6 +611,13 @@ hub-new-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Above the rows, which rest on the dock: a notice that comes or goes moves none of them. */
+.places-notes {
+  position: sticky;
+  top: 0;
+  background: var(--bg-content);
+}
+.start-stalled p,
 .start-refused p {
   margin: 0 0 var(--space-2);
   overflow-wrap: anywhere;

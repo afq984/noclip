@@ -7,8 +7,13 @@ import type { Refusal } from "./start-refused.ts";
 
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
-/** The last choices made on this device. */
-export type Choice = { place?: Place; harness?: string; model?: string };
+/** The last choices made on this device, and the last place typed, which stays listed. */
+export type Choice = {
+  place?: Place;
+  typed?: Place;
+  harness?: string;
+  model?: string;
+};
 /** A start as it's saved before it's sent, until the hub answers it. */
 export type Starting = {
   key: string;
@@ -18,10 +23,18 @@ export type Starting = {
   model?: string;
   name?: string;
   message: { rid: string; text: string };
+  /** When Start was pressed. */
+  pressed?: number;
+  /** Found too old to be sent unasked. */
+  over?: boolean;
   /** Saved by the device this phone was before it paired again. It isn't sent again: the hub
    * keeps the key per device, and would start a second agent. */
   unsure?: boolean;
 };
+
+/** For now, until the council has confirmed it: a start without an answer is sent again by
+ * itself for this long after the press, reloads included, and after that only when asked. */
+const persist = 120_000;
 
 /** The route of the screen an agent is started from, and the key of its draft. */
 export const newAgent = "/new";
@@ -85,19 +98,16 @@ export const shownFolder = (folder: string) =>
 /** A folder as the app sends it, from how it's listed: relative to home without the `~`. */
 export const homeRelative = (folder: string) =>
   folder === "~" ? "" : folder.startsWith("~/") ? folder.slice(2) : folder;
-const same = (a: Place, b: Place) => a.box === b.box && a.folder === b.folder;
+export const samePlace = (a: Place, b: Place) =>
+  a.box === b.box && a.folder === b.folder;
 
 /** The places offered: the folders of agents the user started, newest first, then the home of
- * each box that has none among them. One `chosen` some other way is put first; choosing one that
- * is listed moves nothing. */
-export function places(
-  model: HubStore,
-  ...chosen: (Place | undefined)[]
-): Place[] {
+ * each box that has none among them. */
+export function recentPlaces(model: HubStore): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
   const add = (place: Place) => {
-    if (boxes.has(place.box) && !recent.some((p) => same(p, place)))
+    if (boxes.has(place.box) && !recent.some((p) => samePlace(p, place)))
       recent.push(place);
   };
   // An agent's ID begins with the time it was made.
@@ -106,14 +116,7 @@ export function places(
       add({ box: a.box.box, folder: homeRelative(a.cwd) });
   for (const box of boxes)
     if (!recent.some((p) => p.box === box)) add({ box, folder: "" });
-  const others = chosen.filter(
-    (place): place is Place =>
-      !!place && boxes.has(place.box) && !recent.some((p) => same(p, place)),
-  );
-  return [
-    ...others.filter((p, i) => others.findIndex((q) => same(p, q)) === i),
-    ...recent,
-  ];
+  return recent;
 }
 
 /** Whether a box takes an agent now. */
@@ -148,6 +151,11 @@ export class AgentStart {
   >(undefined);
   private sent = 0;
   private arrived = false;
+  /** Set once it's too late to send the start unasked. */
+  private late = new Signal.State(false);
+  /** While the start the user asked for again is out. */
+  private trying = new Signal.State(false);
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
   /** Once, after a start became its agent's conversation. */
   takeArrival() {
@@ -166,6 +174,51 @@ export class AgentStart {
   /** What's being started. It stays in the field until the screen is the conversation. */
   get text() {
     return this.asking?.message.text ?? this.made.get()?.text;
+  }
+  /** Looks at the time: once the start is found too old to send unasked, that's saved, so that
+   * no clock set back undoes it. */
+  private check(model: HubStore) {
+    const record = this.asking;
+    if (!record) return;
+    const age = Date.now() - (record.pressed ?? 0);
+    // Far below zero the clock was set back, and the age says nothing.
+    if (!record.over && age < persist && age > -10_000) return;
+    this.late.set(true);
+    if (record.over) return;
+    this.record.set({ ...record, over: true });
+    void model.storage.set("agentStart", this.record.get());
+  }
+  /** Checks now and when the two minutes are up. Called again when the app is shown: a phone
+   * that slept has a timer that's behind. */
+  watch(model: HubStore) {
+    clearTimeout(this.timer);
+    this.late.set(false);
+    this.check(model);
+    const record = this.asking;
+    if (!record || this.late.get()) return;
+    const left = (record.pressed ?? 0) + persist - Date.now();
+    this.timer = setTimeout(() => this.watch(model), left);
+  }
+  /** The start has had no answer, and now the user says whether it's asked again. Also with
+   * boxes off, where the hub looks no key up. */
+  stalled(model: HubStore) {
+    return (
+      !!this.asking &&
+      !this.trying.get() &&
+      (this.late.get() || !!model.boxSupport?.off)
+    );
+  }
+  /** "Try again": the same key, so there's no second agent. */
+  async retry(model: HubStore) {
+    this.trying.set(true);
+    await this.send(model, true);
+    this.trying.set(false);
+  }
+  /** "Give up": the text stays a draft. The agent may have started all the same. */
+  giveUp(model: HubStore) {
+    this.stop();
+    this.record.set(undefined);
+    void model.storage.set("agentStart", undefined);
   }
   /** A start that may not have happened, its text back in the field. */
   get unsure() {
@@ -238,30 +291,39 @@ export class AgentStart {
       // Left out if the message has nothing to make one of: the list shows the folder's.
       ...(name ? { name } : {}),
       message: { rid: boxRid(), text },
+      pressed: Date.now(),
     };
     this.refused.set(undefined);
     this.record.set(record);
+    this.watch(model);
     this.choose(model, { place, harness: pick.harness, model: pick.model });
     // Saved before it's sent: however the answer is lost, the same key is asked again.
     await model.storage.set("agentStart", record);
     await this.send(model);
   }
   /** What an earlier run saved. A start goes at the next welcome. */
-  restore(saved: Starting | undefined, choice: Choice | undefined) {
+  restore(
+    model: HubStore,
+    saved: Starting | undefined,
+    choice: Choice | undefined,
+  ) {
     this.record.set(saved);
+    this.watch(model);
     this.chosen.set(choice ?? {});
   }
   /** Sends the start that has no answer, if the hub can take it now. */
-  async send(model: HubStore) {
+  async send(model: HubStore, asked = false) {
+    this.check(model);
     const record = this.asking;
+    if (!record || (!asked && this.late.get())) return;
     // With boxes off the hub looks no key up, so it's kept for later (api.md §2.9).
-    if (!record || !model.online || !model.boxSupport || model.boxSupport.off)
-      return;
+    if (!model.online || !model.boxSupport || model.boxSupport.off) return;
     const mine = ++this.sent;
+    const { pressed, over, unsure, ...request } = record;
     const reply = await model.askRequest({
       t: "agent.start",
       id: model.id(),
-      ...record,
+      ...request,
     });
     if (mine !== this.sent) return;
     if (!reply || (reply.t === "err" && reply.code === "outcome_unknown")) {
@@ -290,7 +352,10 @@ export class AgentStart {
     } else {
       this.record.set(undefined);
       // Nothing was saved, so the text and the choices stay.
-      if (reply.t === "err") this.refused.set(reply);
+      if (reply.t === "err") {
+        const asked = { box: record.box, folder: record.folder ?? "" };
+        this.refused.set({ ...reply, asked });
+      }
     }
     void model.storage.set("agentStart", undefined);
     this.listed(model);
@@ -327,6 +392,7 @@ export class AgentStart {
   /** The app is going: the saved start is the next run's to send. */
   stop() {
     this.sent++;
+    clearTimeout(this.timer);
   }
   /** The pairing ended: nothing of it is asked again. */
   reset() {

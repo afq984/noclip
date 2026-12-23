@@ -15,6 +15,7 @@ import {
   mergeEvents,
   transcriptRange,
 } from "./model.ts";
+import { plainFolder } from "./start-refused.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
 
 const read = (name: string): unknown =>
@@ -1943,6 +1944,108 @@ test("a start without an answer keeps its key and rid, and a later run sends the
   );
 });
 
+/** A start pressed `ago` milliseconds back that has had no answer, with its text as the draft. */
+const unanswered = (ago: number) =>
+  new Map<string, unknown>([
+    [
+      "agentStart",
+      {
+        key: "k1",
+        box: "host",
+        harness: "claude",
+        message: { rid: "b" + "0".repeat(64), text: "go" },
+        pressed: Date.now() - ago,
+      },
+    ],
+    ["drafts", { "/new": "go" }],
+  ]);
+
+test("after two minutes a start is asked again only by the user, or given up", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub, unanswered(121_000));
+  await settle();
+  assert.deepEqual(first.sent(), []);
+  assert.ok(first.model.agentStart.stalled(first.model));
+  first.model.agentStart.giveUp(first.model);
+  assert.equal(first.model.agentStart.waiting, false);
+  assert.equal(first.storage.get("agentStart"), undefined);
+  assert.equal(first.model.drafts["/new"], "go");
+
+  const second = await starter(t, hub, unanswered(121_000));
+  await second.model.agentStart.retry(second.model);
+  await settle();
+  const [asked] = second.sent() as unknown as Record<string, unknown>[];
+  assert.equal(asked!.key, "k1");
+  // What the app keeps for itself stays with it.
+  assert.equal("pressed" in asked!, false);
+  assert.equal(second.model.agentStart.waiting, false);
+});
+
+test("once found too old, a start stays so however the clock is set", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub, unanswered(121_000));
+  await settle();
+  const saved = first.storage.get("agentStart") as { over?: boolean };
+  assert.equal(saved.over, true);
+  first.model.dispose();
+  // The clock went back an hour.
+  t.mock.method(Date, "now", () => 0);
+  const second = await starter(t, hub, first.storage);
+  await settle();
+  assert.deepEqual(second.sent(), []);
+  assert.ok(second.model.agentStart.stalled(second.model));
+});
+
+test("a clock set back before the two minutes were over ends them too", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, sent } = await starter(t, hub, unanswered(-3_600_000));
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.stalled(model));
+});
+
+test("with boxes off a start says it has no answer, rather than that it's starting", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  hub.boxes.off = "Boxes are off.";
+  const { model, sent } = await starter(t, hub, unanswered(0));
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.stalled(model));
+});
+
+test("a refused folder the hub says no more about is still named", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model } = await creator(t, hub);
+  const words = (
+    box: string,
+    folder: string,
+    detail?: Record<string, string>,
+  ) =>
+    plainFolder(model, {
+      t: "err",
+      code: "bad_request",
+      msg: "bad_request",
+      asked: { box, folder },
+      ...(detail ? { detail } : {}),
+    });
+  assert.equal(
+    words("host", "d/x", { reason: "folder" }),
+    "Can't start in this folder: ~/d/x",
+  );
+  assert.match(
+    words("host", "d/../x"),
+    /^Can't use this path: ~\/d\/\.\.\/x\./,
+  );
+  assert.match(words("host", "a//b"), /^Can't use this path/);
+  // Not the folder's doing.
+  assert.equal(words("host", "d/x"), "");
+});
+
 test("a phone paired again doesn't send the start its old device saved", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");
@@ -1952,6 +2055,7 @@ test("a phone paired again doesn't send the start its old device saved", async (
     harness: "claude",
     name: "go",
     message: { rid: "b" + "0".repeat(64), text: "go" },
+    pressed: Date.now(),
   };
   const { model, sent, storage } = await starter(
     t,

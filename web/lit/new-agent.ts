@@ -4,7 +4,8 @@ import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import {
   picks,
-  places,
+  recentPlaces,
+  samePlace,
   shownFolder,
   takesAgents,
   tooLong,
@@ -22,12 +23,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor back!: () => void;
   @state() private accessor folder = false;
-  /** A place typed on this screen stays listed after another is picked. */
-  @state() private accessor typed: Place | undefined;
+  /** Said until the next Start: the one given up may have happened. */
+  @state() private accessor gaveUp = false;
+  /** This visit's rows, kept once the hub has said what there is. */
+  private rows: Place[] = [];
+  private held = false;
   protected createRenderRoot() {
     return this;
   }
   private ticked = "";
+  private refused: unknown;
+  /** How much of the list lay from the top of the screenful to its end, before a render. */
+  private rest: number | undefined;
   private resized = new ResizeObserver(() => this.reveal());
   protected firstUpdated() {
     this.querySelector("textarea")?.focus();
@@ -40,7 +47,22 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       block: "nearest",
     });
   }
+  protected willUpdate() {
+    const list = this.querySelector(".places");
+    this.rest = list ? list.scrollHeight - list.scrollTop : undefined;
+  }
   protected updated() {
+    // Rows rest on the dock and notices stand above them, so this keeps every row where it was,
+    // in browsers that don't anchor the scroll themselves too.
+    const list = this.querySelector(".places")!;
+    if (this.rest !== undefined) list.scrollTop = list.scrollHeight - this.rest;
+    // Whoever pressed Start sees why nothing happened, also with a phone's keyboard up.
+    const refused = this.model.agentStart.refusal;
+    if (refused && refused !== this.refused)
+      this.querySelector('.places-notes [role="alert"]')?.scrollIntoView({
+        block: "nearest",
+      });
+    this.refused = refused;
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
     if (ticked !== this.ticked) this.reveal();
     this.ticked = ticked;
@@ -59,8 +81,24 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           ?.focus(),
       );
   }
+  /** A place that turns up meanwhile waits for the next visit, so that no row moves under the
+   * finger. What the user typed or ticked goes on top, where it moves nothing below. */
+  private listed() {
+    const m = this.model;
+    const { place, typed } = m.agentStart.choice;
+    if (!this.held) {
+      this.rows = recentPlaces(m);
+      this.held = m.ready && this.rows.length > 0;
+    }
+    for (const own of [place, typed])
+      if (own && !this.rows.some((p) => samePlace(p, own)))
+        this.rows = [own, ...this.rows];
+    return this.rows.filter((p) => m.boxes.some((b) => b.box === p.box));
+  }
   private submit() {
-    void this.model.agentStart.press(this.model, this.model.draft);
+    const { agentStart, draft } = this.model;
+    if (agentStart.ready(this.model, draft)) this.gaveUp = false;
+    void agentStart.press(this.model, draft);
   }
   private placeRow(place: Place) {
     const m = this.model;
@@ -89,6 +127,32 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;
   }
+  private noAnswer() {
+    const m = this.model;
+    return html`<div class="box-notice start-stalled" role="alert">
+      <p>No answer. The agent may have started; look in the list.</p>
+      <button
+        type="button"
+        class="btn"
+        data-once
+        ?disabled=${!m.online || !!m.boxSupport?.off}
+        @click=${() => void m.agentStart.retry(m)}
+      >
+        Try again
+      </button>
+      <button
+        type="button"
+        class="text-button"
+        data-once
+        @click=${() => {
+          m.agentStart.giveUp(m);
+          this.gaveUp = true;
+        }}
+      >
+        Give up
+      </button>
+    </div>`;
+  }
   protected render() {
     const m = this.model;
     const start = m.agentStart;
@@ -100,6 +164,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       box ?? m.boxes.find((b) => picks(m, b).length > 0),
     );
     const text = start.text ?? m.draft;
+    const stalled = start.stalled(m);
     const targets = m.boxes
       .filter((b) => takesAgents(m, b) && picks(m, b).length > 0)
       .map((b) => b.box);
@@ -122,8 +187,35 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         }
       >
         <div class="places-list" role="group" aria-labelledby="where">
+          <div class="places-notes">
+            ${
+              start.refusal
+                ? startRefused(m, start.refusal, (place) =>
+                    start.choose(m, { place, typed: place }),
+                  )
+                : nothing
+            }
+            ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
+            ${
+              start.unsure
+                ? html`<p class="box-notice" role="status">
+                    May not have started: this device was paired again. Check
+                    the list before starting it again.
+                  </p>`
+                : nothing
+            }
+            ${stalled ? this.noAnswer() : nothing}
+            ${
+              this.gaveUp
+                ? html`<p class="box-notice" role="alert">
+                    The agent may have started; look in the list.
+                  </p>`
+                : nothing
+            }
+            ${m.online ? nothing : html`<p class="box-notice">Needs a live connection</p>`}
+          </div>
           <h2 class="places-h" id="where">Where</h2>
-          ${places(m, this.typed, start.choice.place).map((p) => this.placeRow(p))}
+          ${this.listed().map((p) => this.placeRow(p))}
           <button
             type="button"
             class="place place--more"
@@ -150,24 +242,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
             <span ?data-unsaid=${!!place}>Choose where it should run.</span>
           </p>
-          ${
-            start.refusal
-              ? startRefused(m, start.refusal, (place) => {
-                  this.typed = place;
-                  start.choose(m, { place });
-                })
-              : nothing
-          }
-          ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
-          ${
-            start.unsure
-              ? html`<p class="box-notice" role="status">
-                  May not have started: this device was paired again. Check the
-                  list before starting it again.
-                </p>`
-              : nothing
-          }
-          ${m.online ? nothing : html`<p class="box-notice">Needs a live connection</p>`}
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {
@@ -210,8 +284,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             >
               ${options.map(
                 (o) =>
+                  // `live`: the user's own tap moves the choice too, and lit must see it.
                   html`<option
-                    ?selected=${o.harness === pick?.harness && o.model === pick.model}
+                    .selected=${live(o.harness === pick?.harness && o.model === pick.model)}
                   >
                     ${o.label}
                   </option>`,
@@ -224,7 +299,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               title="Start (Ctrl+Enter)"
               ?disabled=${!start.ready(m, text)}
             >
-              ${start.waiting && m.online ? html`<span class="spinner"></span>Starting…` : "Start"}
+              ${start.waiting && !stalled && m.online ? html`<span class="spinner"></span>Starting…` : "Start"}
             </button>
           </form>
         </div>
@@ -235,15 +310,17 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               .model=${m}
               .targets=${targets}
               .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
+              .ticked=${place && targets.includes(place.box) ? place.folder : ""}
               @close=${async () => {
                 this.folder = false;
                 await this.updateComplete;
                 this.querySelector("textarea")?.focus();
               }}
-              @place=${(event: CustomEvent<Place>) => {
-                this.typed = event.detail;
-                start.choose(m, { place: event.detail });
-              }}
+              @place=${(event: CustomEvent<Place>) =>
+                start.choose(m, {
+                  place: event.detail,
+                  typed: event.detail,
+                })}
             ></hub-folder-sheet>`
           : nothing
       }

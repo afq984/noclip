@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { homeRelative, type Place } from "./agent-start.ts";
+import { homeRelative, shownFolder, type Place } from "./agent-start.ts";
 import { boxName } from "./boxes.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
@@ -17,7 +17,12 @@ export class HubFolderSheet extends SheetElement {
   /** The host and boxes that take an agent now. */
   @property({ attribute: false }) accessor targets: string[] = [];
   @property() accessor box = "";
+  /** The ticked folder, to correct rather than type again. */
+  @property() accessor ticked = "";
   @state() private accessor typed = "";
+  protected willUpdate() {
+    if (!this.hasUpdated) this.typed = this.ticked && shownFolder(this.ticked);
+  }
   protected firstUpdated() {
     this.querySelector("input")?.focus();
   }
@@ -60,6 +65,7 @@ export class HubFolderSheet extends SheetElement {
             autocapitalize="off"
             spellcheck="false"
             placeholder="~/d/project"
+            .value=${this.typed}
             @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
           />
           <button class="btn box-sheet-act folder-use" type="submit">
