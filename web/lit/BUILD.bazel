@@ -3,7 +3,10 @@ load("//tools/web:defs.bzl", "web_test")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["testdata/file-links.json"])
+exports_files([
+    "testdata/file-links.json",
+    "testdata/terminal-lines.json",
+])
 
 js_library(
     name = "sources",

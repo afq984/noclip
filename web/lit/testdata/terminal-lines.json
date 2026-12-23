@@ -1,0 +1,22 @@
+[
+  { "cwd": "~/s", "command": "cd ~/s && claude --resume SESSION" },
+  { "cwd": "~", "command": "cd ~ && claude --resume SESSION" },
+  {
+    "cwd": "~/My notes",
+    "command": "cd ~/'My notes' && claude --resume SESSION"
+  },
+  {
+    "cwd": "~/a/it's $HOME; `x`",
+    "command": "cd ~/'a/it'\\''s $HOME; `x`' && claude --resume SESSION"
+  },
+  { "cwd": "/srv/a b", "command": "cd '/srv/a b' && claude --resume SESSION" },
+  {
+    "cwd": "~/back\\slash",
+    "command": "cd ~/'back'\\\\'slash' && claude --resume SESSION"
+  },
+  {
+    "cwd": "~/données/été",
+    "command": "cd ~/données/été && claude --resume SESSION"
+  },
+  { "cwd": "~/a$(id)", "command": "cd ~/'a$(id)' && claude --resume SESSION" }
+]

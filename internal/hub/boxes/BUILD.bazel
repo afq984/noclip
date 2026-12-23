@@ -86,6 +86,7 @@ go_test(
         "agentstop_test.go",
         "answers_test.go",
         "bad_output_test.go",
+        "bothways_test.go",
         "changed_test.go",
         "claude_test.go",
         "controls_test.go",
@@ -158,6 +159,7 @@ go_test(
         "//cmd/noclip-msg",  # keep
         "//internal/hub/boxes/claude:testdata/background-agent.jsonl",  # keep
         "//internal/transcript:testdata",
+        "//web/lit:testdata/terminal-lines.json",  # keep
         "@claude_code_linux_amd64//:claude",  # keep
     ],
     embed = [":boxes"],
@@ -177,6 +179,7 @@ go_test(
         "//internal/box/wire",
         "//internal/hub",
         "//internal/hub/boxes/claude",
+        "//internal/hub/history",
         "//internal/hub/store",
         "//internal/msgwire",
         "//internal/testherdr",
