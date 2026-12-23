@@ -1755,7 +1755,7 @@ export class HubStore extends HubState {
     if (stays) {
       this.pending = this.pending.filter((x) => x.request.rid !== rid);
       void this.persistPending();
-      this.error = notSent;
+      this.error = notSent(this.online);
       return;
     }
 
@@ -1765,7 +1765,8 @@ export class HubStore extends HubState {
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
     this.sendNoteState.set(undefined);
-    if (this.error === notSent) this.error = "";
+    if (this.error === notSent(true) || this.error === notSent(false))
+      this.error = "";
     if (a && this.chat.route) {
       if (new TextEncoder().encode(text).length > 16384) {
         this.error = "Too long to send from here, max 16 KB";

@@ -2564,3 +2564,35 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
       model.dispose();
     }
 });
+
+test("connected, a message that couldn't be saved behind one unanswered isn't told to reconnect", async (t) => {
+  const hub = new MockHub(fixtures);
+  const { model } = await creator(t, hub);
+  model.route = "/a/box:host/one";
+  const a = {
+    m: "box:host",
+    box: { box: "host", agent: "one" },
+    term: "one",
+    name: "one",
+    status: "idle",
+    conv: { key: "claude/one", liveness: "live" },
+  } as Agent;
+  model.agents = [a];
+  let asked = 0;
+  // The first is never answered.
+  Object.assign(model, {
+    askRequest: () => (asked++, new Promise(() => {})),
+  });
+  Object.assign(model.storage, { set: async () => false });
+  model.setDraft("first");
+  await model.compose();
+  assert.equal(model.draft, "");
+  model.setDraft("second");
+  await model.compose();
+  assert.equal(model.draft, "second");
+  assert.equal(
+    model.error,
+    "Not sent: this device couldn't save it. Send it again in a moment.",
+  );
+  assert.equal(asked, 1);
+});

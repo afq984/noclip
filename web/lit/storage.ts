@@ -31,9 +31,14 @@ const unsaved = "Couldn't save on this device; keep this tab open.";
 /** The limit that Create, Start and Resume give their write: a button that does nothing is
  * worse than a press a reload can lose. Writes that keep typed text have none. */
 export const pressLimit = 1000;
-/** Said of a message that nothing saved and nothing sent: its field keeps it. */
-export const notSent =
+/** Said of a message that nothing saved and nothing sent: its field keeps it. With no
+ * connection, the field's note would have it go on reconnecting, so this says to send it. */
+export const notSentOffline =
   "Not sent: this device couldn't save it. Send it again when you reconnect.";
+export const notSentOnline =
+  "Not sent: this device couldn't save it. Send it again in a moment.";
+export const notSent = (online: boolean) =>
+  online ? notSentOnline : notSentOffline;
 
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;

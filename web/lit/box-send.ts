@@ -225,7 +225,7 @@ export class BoxSends {
     if (saved === false && inField && m && !m.posted) {
       this.drop(rid);
       void this.save(model);
-      model.error = notSent;
+      model.error = notSent(model.online);
       return false;
     }
     return true;

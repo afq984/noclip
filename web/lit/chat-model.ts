@@ -831,7 +831,7 @@ export class ChatModel {
       const offline = !this.host.online || !this.host.authenticated;
       if (saved === false && inField && offline) {
         void this.discardHeld(cid);
-        this.host.error = notSent;
+        this.host.error = notSent(this.host.online);
         return false;
       }
       return true;
