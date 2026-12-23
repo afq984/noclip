@@ -36,6 +36,10 @@ const (
 	boxRest = 4
 )
 
+// boxFrames is the most frames that one update is sent in, about 1 MiB. The
+// connection closes above 4 MiB queued, terminals and list included.
+const boxFrames = 16
+
 // boxConversation is one that this connection has, or had, open. Its goroutine
 // is the only sender of its pages, updates and texts.
 type boxConversation struct {
@@ -132,9 +136,8 @@ type boxView struct {
 	ref   hub.BoxRef
 	pages conv.Pages
 	r     Conversation
-	// paged says that the app has a page; refused that it was told why not yet.
-	paged, refused bool
-	state          conv.State // the last update's
+	paged bool       // the app has a page
+	state conv.State // the last update's
 }
 
 func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-chan struct{}, v *boxView) {
@@ -173,7 +176,7 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 		return
 	}
 	v.r = r
-	defer r.Close()
+	defer func() { v.r.Close() }()
 	var (
 		news    bool
 		written chan error       // set while an update is on its way to the socket
@@ -183,7 +186,7 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 		select {
 		case <-c.ctx.Done():
 			return
-		case <-r.News():
+		case <-v.r.News():
 			news = true
 		case a := <-c.asks:
 			v.answer(a)
@@ -198,7 +201,18 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 		if news && pause == nil && written == nil && c.ctx.Err() == nil {
 			news = false
 			start := time.Now()
-			written = v.update()
+			var whole bool
+			if written, whole = v.update(); !whole {
+				// Too much to queue. A new reader starts with one page of the
+				// end, which is also what a slow phone needs.
+				v.r.Close()
+				r, err := x.s.Boxes.Converse(v.ref.Box, v.ref.Agent)
+				if err != nil {
+					log.Printf("box %s: agent %s: conversation: %v", v.ref.Box, v.ref.Agent, err)
+					return
+				}
+				v.r = r
+			}
 			pause = time.After(max(boxPace, boxRest*time.Since(start)))
 		}
 	}
@@ -211,48 +225,48 @@ func (x *connection) fail(id, code string) {
 }
 
 // update sends what is new. It returns a channel that says when the last of it
-// was written, or nil if there was nothing to send.
-func (v *boxView) update() chan error {
+// was written, or nil if there was nothing to send. It isn't ok, and sends
+// nothing, if that would be more than boxFrames.
+func (v *boxView) update() (written chan error, ok bool) {
 	u := v.r.Next()
 	switch u.State {
 	case conv.Reading:
-		return nil
+		return nil, true
 	case conv.Away, conv.Unread:
-		if !v.paged && !v.refused {
+		if !v.paged && v.id != "" {
 			v.refuse(u.State)
 		}
-		return nil
+		return nil, true
 	}
 	v.state = u.State
 	reason := "replaced"
 	if !v.paged { // every conv.open replaces the app's page
 		u.Whole, reason = true, "opened"
 	}
-	replies := v.pages.Take(u, v.liveness(u.State), reason, v.envelope("conv.events"))
-	var written chan error
+	replies := v.pages.Take(u, liveness(u.State), reason, v.envelope("conv.events"))
+	if len(replies) > boxFrames {
+		return nil, false
+	}
 	for i, reply := range replies {
-		p := boxPage{T: "conv.events", M: v.m, Key: v.pages.Key, Reply: reply}
+		// Re is set unless conv.open has had its answer.
+		p := boxPage{T: "conv.events", Re: v.id, M: v.m, Key: v.pages.Key, Reply: reply}
 		if reply.Reset != nil {
 			p.T = "conv.page"
 		}
-		if !v.paged && !v.refused { // else conv.open has had its answer
-			p.Re = v.id
-		}
-		v.paged = true
+		v.id, v.paged = "", true
 		if i == len(replies)-1 {
 			written = make(chan error, 1)
 		}
 		if !v.x.out.pushTracked(p, 2, written) {
-			return nil // the connection is closing
+			return nil, true // the connection is closing
 		}
 	}
-	return written
+	return written, true
 }
 
 // refuse answers conv.open where there is nothing to show yet. The conversation
 // stays open, and its page follows.
 func (v *boxView) refuse(state conv.State) {
-	v.refused = true
 	reply := boxError("box_failed", "box_failed", map[string]string{"box": v.ref.Box, "reason": "unread"})
 	if state == conv.Away {
 		b, _ := v.x.s.State.ListedBox(v.ref.Box)
@@ -263,14 +277,13 @@ func (v *boxView) refuse(state conv.State) {
 		reply = boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
 	}
 	v.x.reply(v.id, reply, 2)
+	v.id = ""
 }
 
-// liveness is the agent's as the list has it, and what the state adds.
-func (v *boxView) liveness(state conv.State) conv.Liveness {
-	var out conv.Liveness
-	if a, ok, _ := v.x.s.State.Get(v.m, v.ref.Agent); ok && a.Conv != nil {
-		out.State = a.Conv.Liveness
-	}
+// liveness is what the reader's state says of the page. The agent's own state
+// is in the list only: a page could tell it late.
+func liveness(state conv.State) conv.Liveness {
+	out := conv.Liveness{State: "live"}
 	switch state {
 	case conv.Empty:
 		out.State = "none"
@@ -294,7 +307,7 @@ func (v *boxView) answer(a boxAsk) {
 		if !ok {
 			break
 		}
-		reply, err := v.pages.Earlier(get[string](a.req, "before"), entries, fromStart, v.liveness(v.state),
+		reply, err := v.pages.Earlier(get[string](a.req, "before"), entries, fromStart, liveness(v.state),
 			convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"))
 		if err != nil {
 			break

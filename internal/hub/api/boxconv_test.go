@@ -411,3 +411,101 @@ func TestBoxConversationSlowPhone(t *testing.T) {
 	page.done <- nil
 	eventually(t, func() bool { return queued() == 1 && len(r.read()) == 2 })
 }
+
+// A client opens a conversation only of an agent that says it has one to read
+// (api.md §2.9), so what the records give the list has to say so.
+func TestBoxConversationFromTheList(t *testing.T) {
+	r := newReader(whole(said(10, "hi")))
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Converse: func(string, string) (Conversation, error) { return r, nil }}
+	check(t, f.s.Store.InstallBoxes())
+	for _, q := range []string{
+		`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+			create_device,create_key,create_label,create_harnesses)
+			VALUES('b-1','one',1,'creating','/h','/c','/d','/r','/s','phone','k','one','["claude"]')`,
+		`INSERT INTO box_settings VALUES('b-1',1,'program','["claude"]','[]','/s','[]')`,
+		`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='b-1'`,
+		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-1','i',1,1,1)`,
+		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
+			VALUES('b-1','i',1,'j-1','agent','device','k','a-1','claude',1,'s-1','create','/h','m','m','owner',1,'default',0)`,
+		`INSERT INTO box_drivers(box,agent,job,harness,disposition) VALUES('b-1','a-1','j-1','claude','starting')`,
+	} {
+		_, err := f.s.Store.DB.Exec(q)
+		check(t, err)
+	}
+	agents, bad, err := boxes.Agents(t.Context(), f.s.Store, "b-1", f.s.State.Get)
+	check(t, errors.Join(bad, err))
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running"})
+	f.s.State.BoxAgents("b-1", agents)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	opened := false
+	for _, a := range get[[]hub.Agent](read(t, c), "agents") {
+		if a.Box == nil || !a.Transcript || a.Conv == nil {
+			continue
+		}
+		opened = true
+		send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": a.M, "key": a.Conv.Key})
+	}
+	if !opened {
+		t.Fatal("no box agent to open")
+	}
+	for {
+		if p := nextFrame(t, c); p.Re == "1" {
+			if p.T != "conv.page" || p.texts() != "hi" {
+				t.Fatalf("%+v", p)
+			}
+			return
+		}
+	}
+}
+
+// An update too large to queue closes nothing: one page takes its place.
+func TestBoxConversationLargeUpdate(t *testing.T) {
+	large := conv.Update{Gen: testGen}
+	for i := range 300 {
+		large.Entries = append(large.Entries, said(int64(20+i), strings.Repeat("x", 16<<10)))
+	}
+	first, second := newReader(whole(said(10, "start"))), newReader(whole(said(400, "the end")))
+	readers := []*reader{first, second}
+	f := boxAPI(t, 1, func(string) (Conversation, error) {
+		r := readers[0]
+		readers = readers[1:]
+		return r, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	x := &connection{s: f.s, ctx: ctx, out: newOutbound(nil), watches: map[string]context.CancelFunc{}}
+	x.conversation("conv.open", "1", boxM, map[string]json.RawMessage{"key": json.RawMessage(`"` + boxKeyOf + `a-0"`)})
+	queued := func() int { x.out.mu.Lock(); defer x.out.mu.Unlock(); return len(x.out.items) }
+	written := func() pageFrame {
+		t.Helper()
+		// Longer than eventually: making 5 MiB of frames is slow here, and the
+		// conversation then rests in proportion.
+		began := time.Now()
+		for queued() == 0 {
+			if time.Since(began) > 30*time.Second {
+				t.Fatal("never happened")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Log("after", time.Since(began))
+		if n := queued(); n != 1 {
+			t.Fatal(n, "frames queued")
+		}
+		item, _ := x.out.pop()
+		var p pageFrame
+		check(t, json.Unmarshal(item.data, &p))
+		item.done <- nil
+		return p
+	}
+	written()
+	first.tell(large)
+	if p := written(); p.T != "conv.page" || p.Reset == nil || p.Reset.Reason != "replaced" || p.texts() != "the end" {
+		t.Fatalf("%+v", p)
+	}
+	if !first.isClosed() {
+		t.Error("the first reader is still open")
+	}
+}

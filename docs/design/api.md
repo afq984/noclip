@@ -1090,6 +1090,9 @@ the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
 presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
 
+`transcript` is true for a box agent whose conversation the hub reads itself, for now a Claude Code one. A client
+opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
+
 - The hub dispatches on `box.send`, and on the `box:` prefix, before it looks up or validates anything as a terminal.
   A box request that fails is refused; it is never retried as a terminal's.
 - `box.send` with an `m` or `term` is `bad_request`.
@@ -1253,8 +1256,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
   `stops: true` there are earlier ones that it can't show yet.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
-- **`liveness`** has state `none` while there is nothing yet, and reason `limited` while the agent prints too much to
-  show live: until its turn ends, only what the file has is shown.
+- **`liveness`** has state `none` while there is nothing yet, else `live`, and reason `limited` while the agent prints
+  too much to show live: until its turn ends, only what the file has is shown. Whether the agent still runs is in the
+  list only, as its `conv.liveness`.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with

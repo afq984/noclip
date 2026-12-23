@@ -63,7 +63,7 @@ func TestAgents(t *testing.T) {
 			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
 				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
-				Kind: "claude", HarnessName: "Claude Code", Status: "unknown", Cwd: "/work", Outcome: c.outcome,
+				Kind: "claude", HarnessName: "Claude Code", Status: "unknown", Transcript: true, Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
 			if !reflect.DeepEqual(got, []hub.Agent{want}) {
