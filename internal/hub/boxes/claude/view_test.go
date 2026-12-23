@@ -374,6 +374,49 @@ func TestViewRefresh(t *testing.T) {
 	wantShown(t, "a new file", f.View, "file user:a", "file user:long", "file user:b")
 }
 
+// Prompts that start together show once from the echo on that repeats them, and
+// the row changes nothing then. What the echo doesn't repeat stays.
+func TestViewJoinedEcho(t *testing.T) {
+	alone := func(id int, s string) string { return userRow(uuid(id), "", piece{text: s}) }
+	all := func(extra string, texts ...string) string {
+		var blocks []piece
+		for i, s := range texts {
+			if i < len(texts)-1 {
+				s += "\n"
+			}
+			blocks = append(blocks, piece{text: s})
+		}
+		return userRow(uuid(3), extra, blocks...)
+	}
+	for _, test := range []struct {
+		name string
+		live []string
+		want []string
+	}{
+		{"three", []string{alone(1, "a"), alone(2, "b"), all("", "a", "b", "c")}, []string{"live user:a\n\nb\n\nc"}},
+		{"the same text", []string{alone(1, "a"), alone(2, "a"), all("", "a", "a", "a")}, []string{"live user:a\n\na\n\na"}},
+		{"one more before them", []string{alone(4, "x"), alone(1, "a"), all("", "a", "c")}, []string{"live user:x", "live user:a\n\nc"}},
+		{"the first echo was missed", []string{alone(2, "b"), all("", "a", "b", "c")}, []string{"live user:b", "live user:a\n\nb\n\nc"}},
+		{"another text", []string{alone(1, "a"), alone(2, "x"), all("", "a", "b", "c")}, []string{"live user:a", "live user:x", "live user:a\n\nb\n\nc"}},
+		{"another order", []string{alone(2, "b"), alone(1, "a"), all("", "a", "b", "c")}, []string{"live user:b", "live user:a", "live user:a\n\nb\n\nc"}},
+	} {
+		f := newFeed()
+		f.readers = follow(t, f.View)
+		f.send(test.live...)
+		wantShown(t, test.name, f.View, test.want...)
+	}
+
+	f := newFeed()
+	f.send(alone(1, "a"), alone(2, "b"), all("", "a", "b", "c"))
+	before, count := f.Since(0)
+	f.refresh(t, all(`,"mergedSendUuids":`+quoted([]string{uuid(1), uuid(2)}), "a", "b", "c"))
+	wantShown(t, "the row", f.View, "file user:a\n\nb\n\nc")
+	after, _ := f.Since(count)
+	if after.Whole || len(after.Entries) != 1 || after.Entries[0].ID != before.Entries[0].ID || after.Entries[0].Events[0].UID != before.Entries[0].Events[0].UID {
+		t.Errorf("the row came as %+v after %+v", after, before)
+	}
+}
+
 // 1,800 prompts, one with an image, start together. Every echo but the last
 // comes alone, then one repeats them all, and one row replaces the lot. A
 // crafted row with many equal blocks can't hold the view for long.

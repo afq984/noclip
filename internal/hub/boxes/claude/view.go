@@ -13,8 +13,8 @@ import (
 
 // View is one session's conversation: the window of its file, and the live
 // messages that have no row there yet. A prompt's live message goes only when
-// a row holds the same content. Its ID alone is never enough, so in doubt it
-// shows twice. A View doesn't say who sent a prompt, whether it was delivered
+// a row holds the same content, or a live message that repeats it. Its ID alone
+// is never enough, so in doubt it shows twice. A View doesn't say who sent a prompt, whether it was delivered
 // or how a turn ended: the observations do.
 type View struct {
 	reading sync.Mutex // held through a Refresh, and taken before mu
@@ -40,7 +40,7 @@ type writing struct {
 
 type liveMessage struct {
 	Row
-	gone  bool  // a row holds it, or its child gave it up
+	gone  bool  // a row or a later message holds it, or its child gave it up
 	place int64 // the offset of a row that names it, even above the window, or math.MaxInt64
 	heir  int64 // the offset of the row that holds this very message, or -1
 	size  int   // about how many bytes it takes, without text
@@ -94,7 +94,30 @@ func (v *View) Live(child any, l Live) bool {
 		return false
 	}
 	r.Events = rows.Parse(f, transcript.Context{Off: r.Off})
-	return len(r.Events) > 0 && v.add(r, l.Frame)
+	if len(r.Events) == 0 {
+		return false
+	}
+	v.join(r)
+	return v.add(r, l.Frame)
+}
+
+// join lets r stand for the waiting prompts that it repeats before its own. When
+// Claude Code starts several together, it prints each alone, and the last with
+// all the others, as their row will be. noclip's prompts have one block each.
+func (v *View) join(r Row) {
+	n := len(r.blocks) - 1
+	if n < 1 || n > len(v.live) {
+		return
+	}
+	others := v.live[len(v.live)-n:]
+	for i, m := range others {
+		if m.id == r.id || !slices.Equal(m.blocks, r.blocks[i:i+1]) {
+			return
+		}
+	}
+	for _, m := range others {
+		m.gone = true
+	}
 }
 
 // stream takes a piece of the agent's message. The CLI writes no row before
