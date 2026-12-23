@@ -168,7 +168,7 @@ type Hunk struct {
 ```
 
 Notice codes are `command-output`, `summary`, `background`, `task-notification`,
-`non-human-origin`, `row-too-large` and `row-overflow`. The client renders an origin notice
+`non-human-origin`, `row-too-large`, `row-overflow` and `interrupted`. The client renders an origin notice
 as a collapsed **System** step. Its target is `task notification` for `task-notification` and
 the origin kind for `non-human-origin`. The step body holds the notice text.
 
@@ -231,6 +231,7 @@ Checked in table order; the first match wins. "Collie" marks behaviour that coll
 | 7 | `system`, `subtype:"compact_boundary"` | `boundary{compaction}`. Collie counted 281 and dropped them (`claude.ts:870-876`); ux.md §7.1 draws the divider. |
 | 7a | `user` with an explicit `origin` whose `kind` differs from `"human"` | `notice{task-notification}` for `origin.kind:"task-notification"`, with `<result>` or `<summary>` when present. Other origins give `notice{non-human-origin, target: origin.kind}`. Both read the body from string content or joined text blocks. |
 | 8 | `user` with `isCompactSummary:true` | `notice{summary}`, a 280-char preview (`claude.ts:1013-1018`) |
+| 8a | `user` whose one text block is `[Request interrupted by user]` or `… for tool use]`, with `rowSource:"harness"`, an `interruptedMessageId`, or, on stream-json output, no `isReplay` | `notice{interrupted}`, text "Interrupted". The words alone are a prompt. An `assistant` row from model `<synthetic>` that only says `No response requested.` and is no API error: none. |
 | 9 | `user` with string content | Classify (`claude.ts:146-173`): (a) `<system-reminder>` or `<local-command-caveat>`: none. (b) `<command-name>`: `user{command, "/name args"}`. (c) `<local-command-stdout>`: `notice{command-output}`, none if empty. (d) `<task-notification>`: `task{callId: <tool-use-id>, agentId: <task-id> if it matches `^a[0-9a-f]{6,32}$` (`claude.ts:83-89`), status, text: <result> or else <summary>}` when either id is present (`claude.ts:805-825`); else `notice{background, <summary>}`. (e) Otherwise unwrap pastes (`claude.ts:102-127`) and emit `user{isMeta ? "system" : "prompt"}`. |
 | 10 | `user` with list content | Per block, in order. `text` blocks: one `user` (consecutive ones joined with `\n`, pastes unwrapped, `claude.ts:929-933`). `image`: an `Image` on that `user`, or a new `user` with empty text. `tool_result`: one `result` each (§2.2). |
 | 11 | `assistant` | Per block. `text` gives `text`. `thinking` gives `thinking` with `Ms` from the row's `thinkingDurationMs`, `Hidden` when the text is blank (`types.ts:41-46`). `tool_use` gives `call` (§2.4). |
