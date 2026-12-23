@@ -1596,6 +1596,13 @@ open.
 | `unreachable` | `u<down_since>` | a machine has been `down` for 5 min |
 | errors | — | nothing on herdr 0.9.5, which has no `error` status |
 
+**Box and host agents** are pushed from the hub's records. One that another agent started
+(`startedBy`) gets no push and isn't in the badge, and one the hub doesn't see now waits. `needs_you`:
+status `blocked` for 20 s; the episode is the question that began the blocked period, which lasts while
+a question seen in it is still open, and is kept in `notify_questions` so that a restart of the hub
+neither repeats it nor loses one that was never pushed. The body is the box and the harness, or with
+message text shown the question's first 120 characters; the tap opens the conversation.
+
 **At fire time:**
 1. **Transaction 1** does `INSERT OR IGNORE` with `result='pending'`. If nothing was inserted, the
    episode was already decided (even before a restart), so stop.

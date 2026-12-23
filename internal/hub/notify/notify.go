@@ -16,7 +16,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -193,7 +192,7 @@ func attentionSummary(agents []hub.Agent) (int, []string) {
 	badge := 0
 	resolved := []string{}
 	for _, a := range agents {
-		if (a.Status == "blocked" || a.ChatQuestion != nil) && !a.Quiet() {
+		if (a.Status == "blocked" || a.ChatQuestion != nil) && !a.Quiet() && a.StartedBy == "" {
 			badge++
 		} else if len(resolved) < 20 {
 			resolved = append(resolved, "agent:"+a.M+":"+a.Term)
@@ -208,13 +207,18 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	if err := n.State.CleanupManaged(ctx, now); err != nil {
 		return err
 	}
-	// Pushes for boxed agents aren't designed: their times and blocked periods aren't what a terminal's are.
-	agents := slices.DeleteFunc(n.State.All(), func(a hub.Agent) bool { return a.Box != nil })
+	agents := n.State.All()
 	badge, resolved := attentionSummary(agents)
 	if e := n.summaries(ctx, now, badge); e != nil {
 		return e
 	}
 	for _, a := range agents {
+		if a.Box != nil {
+			if err := n.boxAgent(ctx, now, a, badge, resolved); err != nil {
+				return err
+			}
+			continue
+		}
 		if a.Stale {
 			continue
 		}
@@ -235,14 +239,8 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 			if a.Ask != nil && a.Ask.HookOnly {
 				ep = "a" + a.Ask.ID
 			}
-			if e := n.decide(ctx, now, a, ep, "needs_you", badge, resolved); e != nil {
+			if e := n.needsYou(ctx, now, a, ep, badge, resolved); e != nil {
 				return e
-			}
-			var at int64
-			if e := n.Store.DB.QueryRowContext(ctx, "SELECT decided_at FROM notifications WHERE machine=? AND terminal=? AND episode=? AND kind='needs_you'", a.M, a.Term, ep).Scan(&at); e == nil && now.Sub(time.UnixMilli(at)) >= n.ReminderDelay {
-				if e = n.decide(ctx, now, a, ep, "reminder", badge, resolved); e != nil {
-					return e
-				}
 			}
 		}
 		if (a.Status == "idle" || a.Status == "done") && a.TurnStartedAt > 0 && a.SettledAt-a.TurnStartedAt >= 60000 && now.Sub(time.UnixMilli(a.SettledAt)) >= n.FinishedDelay && !n.hasChatReply(ctx, a) {
@@ -263,6 +261,18 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 		}
 	}
 	return n.summaries(ctx, now, badge)
+}
+
+// needsYou pushes a blocked period once, and reminds of it once.
+func (n *Manager) needsYou(ctx context.Context, now time.Time, a hub.Agent, episode string, badge int, resolved []string) error {
+	if err := n.decide(ctx, now, a, episode, "needs_you", badge, resolved); err != nil {
+		return err
+	}
+	var at int64
+	if e := n.Store.DB.QueryRowContext(ctx, "SELECT decided_at FROM notifications WHERE machine=? AND terminal=? AND episode=? AND kind='needs_you'", a.M, a.Term, episode).Scan(&at); e == nil && now.Sub(time.UnixMilli(at)) >= n.ReminderDelay {
+		return n.decide(ctx, now, a, episode, "reminder", badge, resolved)
+	}
+	return nil
 }
 func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episode, kind string, badge int, resolved []string, chat ...chatPush) error {
 	visible := kind != "reminder" && n.visible(a, now)
@@ -499,6 +509,9 @@ func (n *Manager) payload(a hub.Agent, kind string, show bool, badge int, resolv
 		if a.Ask.Kind == "permission" {
 			out["title"] = a.Name + " needs approval"
 		}
+	}
+	if a.Box != nil {
+		n.boxPayload(out, a, show)
 	}
 	return out
 }

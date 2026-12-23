@@ -68,6 +68,10 @@ func open(dir string, installBoxes bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = s.migrateExtensions(); err != nil {
+		s.Close()
+		return nil, err
+	}
 	if err = s.migrateBoxes(installBoxes); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("box schema: %w", err)
