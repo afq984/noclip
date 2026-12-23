@@ -6,8 +6,7 @@ import type { HubStore } from "./model.ts";
 
 /** A Stop with no answer is asked again unasked for this long, as a Resume is. */
 const persist = 120_000;
-/** How long the list may take to show what an answer meant, and a refusal of a run that's over stays
- * said. */
+/** How long the list may take to show what an answer meant, and a refusal stays said. */
 const listed = 30_000;
 
 /** A press of "Stop agent", and what has become of it. Never saved: after a reload nothing is
@@ -21,6 +20,9 @@ export type AgentStop = {
   pressed: number;
   waiting: boolean;
   trouble?: { code: string; text: string } | undefined;
+  /** How the agent and its box stood when it was refused: once they stand otherwise, the refusal
+   * is no news. Absent for one that says the run has changed. */
+  stood?: string | undefined;
 };
 
 /** Whether the agent's process takes a Stop (api.md §2.9): one that's ready, or on the way. */
@@ -45,6 +47,19 @@ const listedAgent = (model: HubStore, stop: AgentStop) =>
   model.agents.find(
     (a) => a.box?.box === stop.box && a.box.agent === stop.agent,
   );
+
+const standing = (model: HubStore, stop: AgentStop) => {
+  const driver = listedAgent(model, stop)?.driver;
+  const box = model.boxes.find((b) => b.box === stop.box);
+  return JSON.stringify([
+    driver?.run,
+    driver?.state,
+    driver?.reason,
+    box?.phase,
+    box?.router,
+    box?.reason,
+  ]);
+};
 
 /** What the user is told of a refusal, or nothing where the list will say what happened. */
 function refusal(
@@ -93,6 +108,17 @@ export class AgentStops {
   reset() {
     this.list.set(new Map());
   }
+  /** What was refused has been said: the user goes on, to another draft or another screen. The
+   * key stays, for another try on the same run. */
+  quiet(only?: (stop: AgentStop) => boolean) {
+    for (const [id, stop] of this.list.get())
+      if (stop.trouble && (!only || only(stop)))
+        this.put(id, { ...stop, trouble: undefined, stood: undefined });
+  }
+  /** The list of agents and boxes has changed. */
+  listed(model: HubStore) {
+    this.quiet((stop) => !!stop.stood && stop.stood !== standing(model, stop));
+  }
   private put(id: string, stop: AgentStop | undefined) {
     const next = new Map(this.list.get());
     if (stop) next.set(id, stop);
@@ -124,12 +150,19 @@ export class AgentStops {
     const current = () => this.list.get().get(id) === stop;
     const end = (trouble?: AgentStop["trouble"]) => {
       if (!current()) return;
-      const ended = { ...stop, waiting: false, trouble };
+      const ended: AgentStop = {
+        ...stop,
+        waiting: false,
+        trouble,
+        // The list brings the run that replaced it, which is no reason to stop saying so.
+        stood: trouble?.text.startsWith("Nothing was stopped")
+          ? undefined
+          : standing(model, stop),
+      };
       this.put(id, trouble ? ended : undefined);
-      // Said of a run that's over, it goes by itself.
-      if (trouble?.code === "agent_state")
+      if (trouble)
         setTimeout(() => {
-          if (this.list.get().get(id) === ended) this.put(id, undefined);
+          if (this.list.get().get(id) === ended) this.quiet((x) => x === ended);
         }, listed);
     };
     if (!current()) return;

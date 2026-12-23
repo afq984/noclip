@@ -484,7 +484,8 @@ and you can resume it.", with "To end only the current turn, close this and pres
 is open. An idle agent's reads "Ends the agent. The conversation stays, and you can resume it.", and
 one that was never ready can't be resumed, so isn't told it can. Until it has ended, header and list
 say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
-that nothing was stopped and why.
+that nothing was stopped and why, until the user types, sends or leaves, the agent or its box
+changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub

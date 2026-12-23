@@ -340,6 +340,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.hub.terminalInput = false;
       this.composerFocused = false;
       this.feedbackPlaceholder = false;
+      // What lies over a screen goes with it, by the browser's Back too.
+      this.promptsOpen = false;
+      this.healthOpen = false;
+      this.boxSheet = "";
+      this.agentStop = undefined;
+      this.newBox = false;
+      this.media = undefined;
+      this.file = undefined;
       this.holdBusy = false;
       this.holdFailed = "";
       this.managerPending = undefined;

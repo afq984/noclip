@@ -243,3 +243,55 @@ test("offline, it can't be pressed", async ({ page }) => {
     page.getByRole("button", { name: "Stop agent…" }),
   ).toBeDisabled();
 });
+
+/** To the conversation by its row, so that Back has somewhere to go. */
+async function enter(page: Page) {
+  await page.goto("/?mock=1&scenario=box-host-mixed");
+  await page
+    .locator('[data-testid="agent-row"][data-agent="box:host/a-2-idle"]')
+    .click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+
+test("Back closes what lies over the conversation", async ({ page }) => {
+  await enter(page);
+  for (const what of ["confirm", "menu"]) {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    if (what === "confirm")
+      await page.getByRole("button", { name: "Stop agent…" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.goForward();
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  expect(
+    await page.evaluate(() => window.__mockHub!.inspect().stopKeys),
+  ).toEqual([]);
+});
+
+for (const how of ["types", "leaves", "waits", "sees the agent change"])
+  test(`a refusal goes once the user ${how}`, async ({ page }) => {
+    await page.clock.install();
+    await enter(page);
+    await page.evaluate(() => window.__mockHub!.failNextBox("box_unavailable"));
+    await confirm(page);
+    const said = page.getByText("Couldn’t stop it: the host isn’t ready.");
+    await expect(said).toBeVisible();
+    if (how === "types")
+      await page.getByTestId("composer-input").fill("never mind");
+    if (how === "leaves") {
+      await page.goBack();
+      await page.goForward();
+      await expect(page.getByTestId("composer-input")).toBeVisible();
+    }
+    if (how === "waits") await page.clock.runFor(31_000);
+    if (how === "sees the agent change")
+      await page.evaluate(() =>
+        window.__mockHub!.boxScene("a-2-idle", {
+          driver: { state: "failed", run: "j-scenario", reason: "init_failed" },
+        }),
+      );
+    await expect(said).toHaveCount(0);
+  });

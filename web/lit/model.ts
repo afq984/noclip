@@ -482,6 +482,7 @@ export class HubStore extends HubState {
   private flushing = false;
   private pop = () => {
     this.entryVersion++;
+    this.agentStops.quiet();
     this.contextKey = undefined;
     this.returnOrigin = this.listOrigin;
     this.listOrigin = originOf(history.state);
@@ -835,6 +836,7 @@ export class HubStore extends HubState {
         this.boxes = m.boxes ?? [];
         this.boxesListed();
         this.agentStart.listed(this);
+        this.agentStops.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -914,6 +916,7 @@ export class HubStore extends HubState {
 
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
+        this.agentStops.listed(this);
         void this.flush();
         this.boxSends.pump(this);
         void this.storage
@@ -1373,6 +1376,7 @@ export class HubStore extends HubState {
   /** `replace` is for a screen that has become another: Back doesn't return to it. */
   navigate(path: string, replace = false) {
     this.entryVersion++;
+    this.agentStops.quiet();
     this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
     const params = new URLSearchParams(
@@ -1631,6 +1635,7 @@ export class HubStore extends HubState {
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
+    this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
@@ -1771,6 +1776,7 @@ export class HubStore extends HubState {
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
     this.sendNoteState.set(undefined);
+    this.agentStops.quiet();
     if (this.error === notSent(true) || this.error === notSent(false))
       this.error = "";
     if (a && this.chat.route) {
