@@ -227,8 +227,9 @@ func (r *Reader) Entry(id int64) (conv.Entry, bool) {
 		return conv.Entry{}, false
 	}
 	entry, ok := r.view.Entry(r.gen, id)
-	r.mark([]conv.Entry{entry})
-	return entry, ok
+	entries := []conv.Entry{entry}
+	r.mark(entries)
+	return entries[0], ok
 }
 
 // Close may be called from anywhere, and twice.

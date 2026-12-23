@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 func quoted(v any) string { b, _ := json.Marshal(v); return string(b) }
@@ -414,6 +416,27 @@ func TestViewJoinedEcho(t *testing.T) {
 	after, _ := f.Since(count)
 	if after.Whole || len(after.Entries) != 1 || after.Entries[0].ID != before.Entries[0].ID || after.Entries[0].Events[0].UID != before.Entries[0].Events[0].UID {
 		t.Errorf("the row came as %+v after %+v", after, before)
+	}
+
+	// Each prompt has the uid of its own echo, from the joined echo on.
+	own := []string{UID(uuid(1)) + ":0", UID(uuid(2)) + ":0", UID(uuid(3)) + ":0"}
+	uids := func(e conv.Entry) (out []string) {
+		for _, part := range e.Events[0].User.Parts {
+			out = append(out, part.UID)
+		}
+		return out
+	}
+	if a, b := uids(before.Entries[0]), uids(after.Entries[0]); !slices.Equal(a, own) || !slices.Equal(b, own) {
+		t.Errorf("the prompts have the uids %q and then %q, want %q", a, b, own)
+	}
+	// Also if the row gets a new entry, as the file has another order.
+	f = newFeed()
+	f.send(alone(1, "a"), alone(2, "b"), all("", "a", "b", "c"), alone(4, "d"))
+	before, _ = f.Since(0)
+	f.refresh(t, alone(4, "d")+all(`,"mergedSendUuids":`+quoted([]string{uuid(1), uuid(2)}), "a", "b", "c"))
+	after, _ = f.Since(0)
+	if a, b := uids(before.Entries[0]), uids(after.Entries[1]); !slices.Equal(a, own) || !slices.Equal(b, own) || before.Entries[0].ID == after.Entries[1].ID {
+		t.Errorf("in another order they have the uids %q and then %q, want %q", a, b, own)
 	}
 }
 

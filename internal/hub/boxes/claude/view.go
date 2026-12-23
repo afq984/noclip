@@ -109,14 +109,18 @@ func (v *View) join(r Row) {
 	if n < 1 || n > len(v.live) {
 		return
 	}
-	others := v.live[len(v.live)-n:]
+	others, sends := v.live[len(v.live)-n:], []string{}
 	for i, m := range others {
 		if m.id == r.id || !slices.Equal(m.blocks, r.blocks[i:i+1]) {
 			return
 		}
+		sends = append(sends, m.id)
 	}
 	for _, m := range others {
 		m.gone = true
+	}
+	if u := r.Events[0].User; u != nil {
+		u.Sends = append(sends, u.Sends...)
 	}
 }
 

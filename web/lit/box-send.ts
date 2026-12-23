@@ -45,8 +45,8 @@ export type SavedBoxSends = {
 const late = 30_000;
 
 /** How long after `started` the app's copy still waits, while connected, for the conversation
- * to show the message. It may never: the conversation may not be open or readable, and a row joined from
- * several messages has only one's `uid`. */
+ * to show the message. It may never: the conversation may not be open or readable, and of messages in
+ * one row that the hub can't tell apart only the last one's `uid` is there. */
 const awaited = 10_000;
 
 const started = (s: BoxSendState | undefined) =>

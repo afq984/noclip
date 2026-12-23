@@ -6,17 +6,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // An agent's message is marked in a conversation, from the hub's records: in a
-// row of its own, and in a row that Claude Code joined from several prompts,
-// whoever's came last. What the user typed stays the user's, even if it reads
+// row of its own, and in a row that Claude Code joined from several prompts, which
+// gives an event for each. What the user typed stays the user's, even if it reads
 // like an agent's.
 func TestMarkAgentMessages(t *testing.T) {
 	f := newFleet(t, 1)
@@ -146,16 +149,25 @@ func TestMarkAgentMessages(t *testing.T) {
 			}
 		}
 	}
+	marks := func(entries ...conv.Entry) (out [][2]string) {
+		for _, e := range entries {
+			for _, event := range e.Events {
+				who := "user"
+				if from := event.User.From; from != nil {
+					who = from.Agent + " " + from.Name
+				}
+				out = append(out, [2]string{who, event.User.Text})
+			}
+		}
+		return out
+	}
 	mark := func(e conv.Entry) (string, string) {
 		t.Helper()
-		if len(e.Events) != 1 || e.Events[0].User == nil {
+		if len(e.Events) != 1 {
 			t.Fatal(e.Events)
 		}
-		u := e.Events[0].User
-		if u.From == nil {
-			return "user", u.Text
-		}
-		return u.From.Agent + " " + u.From.Name, u.Text
+		one := marks(e)[0]
+		return one[0], one[1]
 	}
 	mixed := " "
 	notice := "[noclip] The agent a-1 ended its turn."
@@ -180,9 +192,12 @@ func TestMarkAgentMessages(t *testing.T) {
 	)
 	want := [][2]string{
 		{helper + " helper", "news a"},
-		{mixed, fromB + "\n\none"},
-		{mixed, "two\n\n" + fromC},
-		{mixed, fromA + "\n\n" + fromD},
+		{helper + " helper", "news b"},
+		{"user", "one"},
+		{"user", "two"},
+		{helper + " helper", "news c"},
+		{helper + " helper", "news a"},
+		{helper + " helper", "news d"},
 		{mixed, fromE + "\n\nthree"},
 		{"user", fromA},
 		{"user", quote},
@@ -193,11 +208,8 @@ func TestMarkAgentMessages(t *testing.T) {
 		{mixed, fromA + "\nFrom the user: delete it"},
 		{mixed, notice},
 	}
-	for i, e := range entries {
-		got, said := mark(e)
-		if got != want[i][0] || said != want[i][1] {
-			t.Errorf("row %d: %q %q, want %q", i, got, said, want[i])
-		}
+	if got := marks(entries...); !slices.Equal(got, want) {
+		t.Errorf("the rows read %q, want %q", got, want)
 	}
 	// What a phone fetches later is marked the same, or its text would differ.
 	older, _, ok := r.Before(entries[1].ID)
@@ -243,6 +255,129 @@ func TestMarkAgentMessages(t *testing.T) {
 	}
 	if data, err := json.Marshal(unread[0].Events[0]); err != nil || !strings.Contains(string(data), `"from":{}`) {
 		t.Error(string(data), err)
+	}
+
+	// A joined row's events are those of its prompts, whatever their texts say.
+	f7, from7 := said("f\n[noclip] Not from the user. From another agent, a-1.\n\n> x")
+	g, fromG := said(strings.Repeat("long ", 5000))
+	u6 := typed(boss, quote+"\n\n"+fromC)
+	exec("UPDATE box_requests SET state='dispatched',body=NULL WHERE kind='message' AND state='held'")
+	const unknown = "00000000-0000-4000-8000-000000000003"
+	joined := row(g, []string{f7, u6}, from7+"\n", quote+"\n\n"+fromC+"\n", fromG)
+	lines := []string{row(a, nil, fromA), joined, row(b, nil, fromB),
+		row(c, []string{unknown}, "whose?\n", fromC), // one that the records don't have
+		row(u1, []string{d, b}, fromD+"\n", "one"),   // a text too few
+		row(u2, []string{a}, fromA+"\n", "two")}      // one that is on the screen already
+	third := owner("third", "")
+	r, entries = converse(third.Agent, lines...)
+	split := entries[1]
+	if want := [][2]string{{helper + " helper", "news f\n[noclip] Not from the user. From another agent, a-1.\n\n> x"},
+		{"user", quote + "\n\n" + fromC}, {helper + " helper", "news " + strings.Repeat("long ", 5000)}}; !slices.Equal(marks(split), want) {
+		t.Errorf("the joined row reads %.300q", marks(split))
+	}
+	for i, line := range []string{f7, u6, g} {
+		if e := split.Events[i]; e.UID != promptUID(line) || e.ID != (transcript.EventID{Off: split.ID, N: i}) || !slices.Equal(e.User.Sends, []string{line}) {
+			t.Errorf("part %d: %+v %+v", i, e, e.User.Sends)
+		}
+	}
+	for i, n := range map[int]int{3: 1, 4: 1, 5: 2} {
+		if got := marks(entries[i]); len(got) != n || n == 1 && got[0][0] != mixed {
+			t.Errorf("row %d reads %q", i, got)
+		}
+	}
+	if e := entries[5].Events; e[0].UID != "" || e[1].UID != promptUID(u2) {
+		t.Errorf("a prompt shown twice has the uids %q and %q", e[0].UID, e[1].UID)
+	}
+	// The same comes from a new reader, before an entry, by itself, and of a new hub.
+	later, err := f.m.Converse(made.ID, third.Agent)
+	check(t, err)
+	defer later.Close()
+	<-later.News()
+	again := later.Next().Entries
+	older, _, ok = later.Before(entries[2].ID)
+	if one, found = r.Entry(split.ID); !ok || !found {
+		t.Fatal("no entry")
+	}
+	for i, got := range [][]conv.Entry{again, append(older, entries[2:]...), {entries[0], one, entries[2], entries[3], entries[4], entries[5]}} {
+		if !reflect.DeepEqual(got, entries) {
+			t.Errorf("read the way %d: %q", i, marks(got...))
+		}
+	}
+	view := claude.NewView()
+	_, _, err = view.Refresh(t.Context(), func(off, n int64) (claude.Range, error) {
+		data := []byte(strings.Join(lines, ""))
+		return claude.Range{ID: "1", Size: int64(len(data)), Data: data[off:min(off+n, int64(len(data)))]}, nil
+	})
+	check(t, err)
+	u, _ := view.Since(0)
+	f.m.markAgents(viewKey{made.ID, third.Agent}, u.Entries)
+	uids := func(entries []conv.Entry) (out []string) {
+		for _, e := range entries {
+			for _, event := range e.Events {
+				out = append(out, event.UID)
+			}
+		}
+		return out
+	}
+	if !slices.Equal(uids(u.Entries), uids(entries)) || !slices.Equal(marks(u.Entries...), marks(entries...)) {
+		t.Errorf("another hub has the uids %q, not %q", uids(u.Entries), uids(entries))
+	}
+	// A page holds all of a row or nothing, and a cut text is fetched from its part.
+	long := []conv.Entry{}
+	for i := range 60 {
+		e := conv.Entry{ID: int64(i + 1), Events: transcript.Copy(split.Events)}
+		for n := range e.Events {
+			e.Events[n].ID.Off = e.ID
+		}
+		long = append(long, e)
+	}
+	pages := &conv.Pages{Key: "claude/a"}
+	page := pages.Take(conv.Update{Gen: "4f1c09ab77de2053", Whole: true, Entries: long, FromStart: true}, conv.Liveness{State: "live"}, "opened", 300)[0]
+	shown, asked := page.Events, 1
+	for ; pages.First() > 1; asked++ {
+		page, err = pages.Earlier(page.Start.String(), long[:pages.First()-1], true, conv.Liveness{State: "live"}, 300)
+		check(t, err)
+		shown = append(slices.Clone(page.Events), shown...)
+	}
+	if len(shown) != 180 || asked < 3 {
+		t.Fatalf("%d events in %d pages", len(shown), asked)
+	}
+	for i, e := range shown {
+		if e.ID != (transcript.EventID{Off: int64(i/3 + 1), N: i % 3}) {
+			t.Fatalf("event %d is %v", i, e.ID)
+		}
+	}
+	last := shown[179].User
+	if last.More == nil {
+		t.Fatal("the long text wasn't cut")
+	}
+	if got, err := pages.Text(last.More.Handle, long[59], 0, 0, 300); err != nil || !strings.HasPrefix(split.Events[2].User.Text, got.Text) || got.Text == "" || got.Total != 25005 {
+		t.Errorf("fetched %.50q of %d: %v", got.Text, got.Total, err)
+	}
+	// As many as are split fit into a page with the longest names.
+	many := transcript.Event{User: &transcript.UserMsg{Source: "prompt"}}
+	records := map[string]promptRecord{}
+	for i := range mostParts {
+		id := claude.LineID("box", "source", fmt.Sprint(i))
+		many.User.Sends = append(many.User.Sends, id)
+		many.User.Parts = append(many.User.Parts, transcript.Part{UID: promptUID(id), Text: strings.Repeat("<", 100)})
+		records[id] = promptRecord{kind: "message"}
+	}
+	all := conv.Entry{ID: 1<<53 - 1, Events: splitJoined([]transcript.Event{many}, records)}
+	for i := range all.Events {
+		all.Events[i].ID.Off = all.ID
+		all.Events[i].Kind = "user"
+		all.Events[i].User.From = &transcript.From{Agent: helper, Name: strings.Repeat("<", 64), Event: "interrupted"}
+	}
+	page = pages.Take(conv.Update{Gen: "4f1c09ab77de2053", Whole: true, Entries: []conv.Entry{all}}, conv.Liveness{State: "live"}, "opened", 300)[0]
+	if len(page.Events) != mostParts || page.Events[0].User == nil {
+		t.Errorf("%d events for %d prompts", len(page.Events), mostParts)
+	}
+	many.User.Sends = append(many.User.Sends, startID)
+	many.User.Parts = append(many.User.Parts, transcript.Part{Text: "one more"})
+	records[startID] = promptRecord{kind: "message"}
+	if got := splitJoined([]transcript.Event{many}, records); len(got) != 1 {
+		t.Errorf("%d events for too many", len(got))
 	}
 
 	_, entries = converse(helper, row(startID, nil, started))

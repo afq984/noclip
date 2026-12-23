@@ -44,6 +44,11 @@ func (r *reader) ask(t *testing.T, what string, v *View) conv.Update {
 				t.Fatalf("%s: event %d of entry %d has ID %v", what, i, e.ID, x.ID)
 			}
 			r.have[x.ID] = x
+			if x.User != nil && len(x.User.Parts) == len(x.User.Sends) { // the app gets an event for each
+				for n, part := range x.User.Parts {
+					r.have[transcript.EventID{Off: e.ID, N: 1 + n}] = transcript.Event{UID: part.UID, Kind: transcript.Kind(part.Text)}
+				}
+			}
 		}
 	}
 	if again, same := v.Since(count); again.Whole || len(again.Entries) > 0 || same != count {
@@ -109,6 +114,19 @@ func (r *readers) look(what string) {
 		want := transcript.Copy(items[i].Events)
 		for n := range want {
 			want[n].ID, want[n].UID = e.Events[n].ID, e.Events[n].UID
+			if got := e.Events[n].User; got != nil && len(got.Parts) > 1 && len(got.Parts) == len(got.Sends) {
+				parts := slices.Clone(got.Parts)
+				for i, part := range parts {
+					if last := i == len(parts)-1; last && part.UID != uid || !last && part.UID != "" && uids[part.UID] {
+						r.t.Fatalf("%s: part %d of entry %d has uid %q", what, i, e.ID, part.UID)
+					}
+					uids[part.UID] = true
+					if parts[i].UID = ""; want[n].User.Parts[i] != parts[i] {
+						r.t.Fatalf("%s: part %d of entry %d is %+v", what, i, e.ID, part)
+					}
+				}
+				want[n].User.Parts = got.Parts
+			}
 		}
 		if e.Writing != (items[i].Off < 0 && r.v.live[-1-items[i].Off].frame != nil) {
 			r.t.Fatalf("%s: entry %d is being written: %t", what, i, e.Writing)

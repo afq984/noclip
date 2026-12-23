@@ -1169,9 +1169,10 @@ first state on. The app hides its own copy once the conversation shows an event 
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
   copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none` and
-  an Interrupt have none. No event may ever carry it: when the harness files several waiting messages as one row, the row
-  has the last one's. So the app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms
-  after it learned it, behind the conversation's own updates, which usually show the message by then.
+  an Interrupt have none. A message that the harness joined with others has its own event too. But the hub can't always
+  tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the app also drops
+  its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind the conversation's
+  own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
@@ -1375,13 +1376,22 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
   of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
   exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `text` is then what the agent wrote,
-  without noclip's line and marks. Claude Code can join waiting prompts into one row, filed under the last one's `uid`:
-  that has an empty `from`, whoever's came last, and keeps every line. So has a row the hub can't tell about. Without
-  `from` the message is the user's.
+  without noclip's line and marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
   - **With `event` the row is noclip's notice** about `agent`, which this one started: `ended`, `interrupted`, `error`,
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what
     a failed start printed. It is empty when there's nothing of that. See agent-messages.md, "The notice".
+- **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
+  each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first
+  number and then 0, 1, 2 and so on. Each has the `uid` that it would have in a row of its own, so the one that
+  `promptUid` names, live and from the file. If another event has that `uid` already, it has none: no `uid` is there
+  twice.
+  - The hub does this if its records know every prompt of the row, the row has exactly one text for each, and there are at
+    most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and an empty `from` if any of it
+    may not be the user's. A row with Claude Code's tags for a paste in it stays whole too. Nothing else that the texts
+    say changes where it is split or whom a part is from.
+  - A hub from before this rule gave one event for such a row. A new hub's page has another `gen`, so it replaces the old
+    one, and the two never stand side by side.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

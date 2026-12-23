@@ -382,6 +382,40 @@ test("a live page replaces stale peer facts for its own references", async (t) =
   assert.equal(model.page?.peerChat?.retained?.state, "queued");
 });
 
+test("a new hub's page replaces the event of a joined row by one for each message", async (t) => {
+  const { model, transport } = await setup(t);
+  const page = model.page!;
+  const user = (
+    id: TranscriptEvent["id"],
+    uid: string,
+    text: string,
+  ): TranscriptEvent => ({
+    id,
+    uid,
+    kind: "user",
+    source: "prompt",
+    text,
+  });
+  const old = {
+    ...page,
+    stream: { ...page.stream, gen: "aaaaaaaaaaaaaaaa" },
+    events: [{ ...user("1048576:0", "b:0", "one\n\ntwo"), from: {} }],
+  } as Page;
+  model.pages = new Map(model.pages).set(model.draftKey, old);
+  const split = [
+    user("1048576:0", "a:0", "one"),
+    user("1048576:1", "b:0", "two"),
+  ];
+  transport.emit({
+    ...page,
+    t: "conv.page",
+    stream: { ...page.stream, gen: "bbbbbbbbbbbbbbbb" },
+    events: split,
+  });
+  await settle();
+  assert.deepEqual(model.page!.events, split);
+});
+
 test("positions merge numerically without duplicates; only actual prompts form an aim", () => {
   const a: TranscriptEvent = {
     id: "90:0",

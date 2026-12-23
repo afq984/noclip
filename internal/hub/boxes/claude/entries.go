@@ -27,6 +27,7 @@ type numbered struct {
 	used    int64 // the highest ID ever given out from this one to the next entry
 	changed int64 // the count of the View when it last changed
 	uid     string
+	joined  []string // the uids of the prompts that it holds before its own
 	writing bool
 }
 
@@ -92,12 +93,31 @@ func (v *View) Entry(gen string, id int64) (conv.Entry, bool) {
 	return v.entries[i].copied(), true
 }
 
+// joined are the IDs of the prompts before a message's own, if it keeps all apart.
+func (r Row) joined() []string {
+	if len(r.Events) == 1 && r.Events[0].User != nil {
+		if u := r.Events[0].User; len(u.Parts) > 1 && len(u.Parts) == len(u.Sends) {
+			return u.Sends[:len(u.Sends)-1]
+		}
+	}
+	return nil
+}
+
 func (e *numbered) copied() conv.Entry {
 	out := conv.Entry{ID: e.id, Events: transcript.Copy(e.Events), Writing: e.writing}
 	for i := range out.Events {
 		out.Events[i].ID = transcript.EventID{Off: e.id, N: i}
 		if e.uid != "" {
 			out.Events[i].UID = e.uid + ":" + strconv.Itoa(i)
+		}
+	}
+	if len(e.joined) > 0 {
+		u := out.Events[0].User
+		u.Parts = slices.Clone(u.Parts)
+		for i, uid := range append(slices.Clip(e.joined), e.uid) {
+			if uid != "" {
+				u.Parts[i].UID = uid + ":0"
+			}
 		}
 	}
 	return out
@@ -116,6 +136,9 @@ func (v *View) number() {
 	rows, met := false, false // whether there were rows, and one of them stays
 	for _, e := range v.entries {
 		known[e.Off], uids[e.uid] = e, true
+		for _, uid := range e.joined {
+			uids[uid] = true
+		}
 		if rows = rows || e.Off >= 0; e.Off < 0 {
 			if m := v.live[-1-e.Off]; m.heir >= 0 {
 				heirs[m.heir] = e
@@ -145,22 +168,28 @@ func (v *View) number() {
 			continue
 		}
 		*used = max(*used, e.used)
+		for _, uid := range e.joined {
+			delete(uids, uid)
+		}
 		if delete(uids, e.uid); e.Off >= 0 && e.Off < first {
 			v.left = max(v.left, e.changed)
 		} else {
 			moved = true
 		}
 	}
+	claim := func(name string) string { // so that no two events have one uid
+		uid := UID(name)
+		if name == "" || uids[uid] {
+			return ""
+		}
+		uids[uid] = true
+		return uid
+	}
 	change := moved || v.whole == now
 	for i, r := range items {
 		e := next[i]
 		if e == nil {
-			e = &numbered{changed: now}
-			if name := cmp.Or(r.block, r.id); name != "" {
-				if uid := UID(name); !uids[uid] {
-					e.uid, uids[uid] = uid, true
-				}
-			}
+			e = &numbered{changed: now, uid: claim(cmp.Or(r.block, r.id))}
 			next[i] = e
 		}
 		writing := false
@@ -172,6 +201,17 @@ func (v *View) number() {
 		}
 		if e.Off != r.Off {
 			e.changed = now
+		}
+		if e.changed == now {
+			for _, uid := range e.joined {
+				delete(uids, uid)
+			}
+			ids := r.joined()
+			moved = moved || len(ids) < len(e.joined) // as with fewer events
+			e.joined = nil
+			for _, id := range ids {
+				e.joined = append(e.joined, claim(id))
+			}
 		}
 		moved = moved || len(r.Events) < len(e.Events)
 		change = change || e.changed == now

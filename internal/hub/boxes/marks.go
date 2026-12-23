@@ -34,18 +34,15 @@ type promptRecord struct {
 	sum                []byte // of what was sent, without noclip's line and marks
 }
 
-// markAgents sets From on the user messages that aren't all the user's. In
-// doubt it marks: the user's words shown as mixed do no harm, an agent's shown
-// as the user's do. It changes only what a copy of an entry may change.
+// markAgents splits joined messages, and sets From on those that aren't all the
+// user's. In doubt it marks: the user's words shown as mixed do no harm, an
+// agent's shown as the user's do. It changes only what a copy of an entry may
+// change, and which events the entry has.
 func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
-	var said []*transcript.UserMsg
+	said := userMessages(entries)
 	var ids []string
-	for _, e := range entries {
-		for _, event := range e.Events {
-			if u := event.User; u != nil {
-				said, ids = append(said, u), append(ids, u.Sends...)
-			}
-		}
+	for _, u := range said {
+		ids = append(ids, u.Sends...)
 	}
 	if len(said) == 0 {
 		return
@@ -58,7 +55,10 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 	if err != nil {
 		log.Printf("box %s: agent %s: who wrote its messages: %v", k.box, k.agent, err)
 	}
-	for _, u := range said {
+	for i := range entries {
+		entries[i].Events = splitJoined(entries[i].Events, records)
+	}
+	for _, u := range userMessages(entries) {
 		// A row joined from several prompts names them all, and is filed under
 		// the last one's ID.
 		notTheUsers := err != nil
@@ -89,6 +89,43 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 			u.From = &transcript.From{}
 		}
 	}
+}
+
+func userMessages(entries []conv.Entry) (all []*transcript.UserMsg) {
+	for _, e := range entries {
+		for _, event := range e.Events {
+			if event.User != nil {
+				all = append(all, event.User)
+			}
+		}
+	}
+	return all
+}
+
+// mostParts is how many prompts of one row get an event each. Many more wouldn't
+// fit into a page together, whatever is cut (conv.Pages keeps a row whole).
+const mostParts = 48
+
+// splitJoined gives each prompt of a joined message an event of its own, as if it had a
+// row of its own. Only the records decide: they must know every one of them.
+func splitJoined(events []transcript.Event, records map[string]promptRecord) (out []transcript.Event) {
+	if len(events) != 1 || events[0].User == nil {
+		return events
+	}
+	u := events[0].User
+	if n := len(u.Parts); n < 2 || n > mostParts || n != len(u.Sends) {
+		return events
+	}
+	for i, part := range u.Parts {
+		if records[u.Sends[i]].kind != "message" {
+			return events
+		}
+		e := events[0]
+		e.ID.N, e.UID = i, part.UID
+		e.User = &transcript.UserMsg{Clip: transcript.Clip{Text: part.Text}, Source: u.Source, Sends: u.Sends[i : i+1]}
+		out = append(out, e)
+	}
+	return out
 }
 
 // promptRecords reads what the records say of the lines with these IDs in a box.

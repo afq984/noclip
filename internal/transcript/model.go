@@ -68,7 +68,14 @@ type UserMsg struct {
 	// they were sent, for matching a box's live echoes in the hub. Not sent to
 	// clients.
 	Sends []string `json:"-"`
+	// Parts are the texts of a message made of several texts and nothing else. If
+	// there are as many as Sends, each is that prompt's. Not sent to clients.
+	Parts []Part `json:"-"`
 }
+
+// Part is one of the prompts that the harness joined into a message. UID is what
+// its Event would have as a row of its own.
+type Part struct{ UID, Text string }
 type Text struct{ Clip }
 type Thinking struct {
 	Clip
