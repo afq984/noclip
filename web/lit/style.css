@@ -3042,7 +3042,7 @@ details > summary.step + .step-body {
   /* It names a sender, who chose the name: it gives way, and leaves the words room. */
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 55%;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
