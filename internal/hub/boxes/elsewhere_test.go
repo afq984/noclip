@@ -20,6 +20,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
@@ -135,8 +136,7 @@ func (f *fleet) pageShows(t *testing.T, agent, text string) {
 func TestElsewhere(t *testing.T) {
 	f := newPlayers(t)
 	boss := f.boss
-	var session string
-	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", boss.Agent).Scan(&session))
+	session := f.session(t, boss.Agent)
 	child := f.start(t, "helper", "hello")
 	child = f.up(t, launch.HostID, child.Agent)
 	f.turns(t, boss, 1) // the notice of its turn's end
@@ -243,6 +243,180 @@ func TestElsewhere(t *testing.T) {
 	say("the sixth")
 	f.heard(t, boss, "the sixth")
 	f.elsewhere(t, boss.Agent, "none")
+}
+
+func (f *fleet) session(t *testing.T, agent string) (id string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", agent).Scan(&id))
+	return id
+}
+
+func (h holder) open() string {
+	return fmt.Sprintf("open terminal=true pid=%d dated=true", h.Process.Pid)
+}
+
+// A second terminal that comes and goes without a word doesn't make the first one's
+// words known to the agent.
+func TestElsewhereAgain(t *testing.T) {
+	f := newPlayers(t)
+	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	f.holds(t, session, "sdk-cli")
+	term := f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open())
+	f.files(t, session, "user", "cli", "said there")
+	term.ends()
+	f.elsewhere(t, agent, "written terminal=true pid=0 dated=true")
+	id := f.message(t, "dev_phone", launch.HostID, agent, "later")
+	term = f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open())
+	term.ends()
+	f.elsewhere(t, agent, "written terminal=true pid=0 dated=true")
+	time.Sleep(1200 * time.Millisecond)
+	if got := f.says(t, launch.HostID, id); got != "held - -" {
+		t.Fatal(got)
+	}
+}
+
+// A terminal that comes after a Resume's own look, before the new run is ready,
+// keeps the first message from it.
+func TestElsewhereBeforeReady(t *testing.T) {
+	f := newPlayers(t)
+	session := f.session(t, f.boss.Agent)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	program, err := os.ReadFile(cli)
+	check(t, err)
+	slow := filepath.Join(f.said, "slow")
+	check(t, os.WriteFile(slow, nil, 0600))
+	check(t, os.WriteFile(cli, []byte(strings.Replace(string(program), "#!/bin/sh\n", "#!/bin/sh\nwhile [ -e "+slow+" ]; do /usr/bin/sleep 0.02; done\n", 1)), 0700))
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "before")
+	f.heard(t, f.boss, "before")
+	f.turns(t, f.boss, 1)
+	f.stop(t, f.boss)
+	run, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: f.boss.Run, Box: launch.HostID, Agent: f.boss.Agent, Run: f.boss.Run})
+	check(t, err)
+	until(t, "a process", func() bool {
+		var n int
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_starts WHERE job=? AND process>0", run).Scan(&n))
+		return n == 1
+	})
+	f.holds(t, session, "sdk-cli")
+	term := f.holds(t, session, "cli")
+	id := f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "first")
+	check(t, os.Remove(slow))
+	until(t, "a ready run", func() bool { return f.run(t, launch.HostID, f.boss.Agent) == "ready open - kept live" })
+	f.elsewhere(t, f.boss.Agent, term.open())
+	time.Sleep(1200 * time.Millisecond)
+	if got := f.says(t, launch.HostID, id); got != "held - -" {
+		t.Fatal(got)
+	}
+	term.ends()
+	f.heard(t, f.boss, "first")
+}
+
+// A message waits for another write to its agent, and a terminal comes meanwhile.
+// It is looked for once more as the message's turn comes.
+func TestElsewhereDuringWrite(t *testing.T) {
+	f := newPlayers(t)
+	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	f.holds(t, session, "sdk-cli")
+	f.elsewhere(t, agent, "none")
+	r := f.opened(t, launch.HostID)
+	var process int
+	check(t, f.db.DB.QueryRow("SELECT process FROM box_starts WHERE job=?", f.boss.Run).Scan(&process))
+	const written = "written terminal=true pid=0 dated=true"
+	for _, name := range []string{"the loop has seen it", "it came just now", "it spoke and went"} {
+		other := input{child: child{Process: process}, request: request{Kind: "refuse"}}
+		_, release := r.inputSlot(r.writers, &other)
+		id := f.message(t, "dev_phone", launch.HostID, agent, name)
+		time.Sleep(300 * time.Millisecond) // it waits for the slot
+		term := f.holds(t, session, "cli")
+		state := term.open()
+		switch name {
+		case "the loop has seen it":
+			f.elsewhere(t, agent, state)
+		case "it spoke and went":
+			f.elsewhere(t, agent, state)
+			f.files(t, session, "user", "cli", "said there")
+			term.ends()
+			state = written
+			f.elsewhere(t, agent, state)
+		}
+		release()
+		f.elsewhere(t, agent, state)
+		time.Sleep(1200 * time.Millisecond)
+		if got := f.says(t, launch.HostID, id); got != "held - -" {
+			t.Fatal(name, got)
+		}
+		if state != written {
+			term.ends()
+			f.heard(t, f.boss, name)
+			f.elsewhere(t, agent, "none")
+		}
+	}
+}
+
+// What can't be read any more holds messages back for a while, not for good.
+func TestElsewhereUnreadable(t *testing.T) {
+	home, session := t.TempDir(), "83dfa1a1-68f1-420b-b258-e1698e6c53cf"
+	began := time.Now()
+	o := &others{home: home, logged: map[string]bool{}}
+	own := claude.Holder{PID: 1, Session: session, Entrypoint: "sdk-cli", Started: began.UnixMilli()}
+	term := claude.Holder{PID: 2, Session: session, Entrypoint: claude.Terminal}
+	at := func(after time.Duration) { o.looked = began.Add(after) }
+	state := func(e elsewhere) string {
+		if e.now == nil {
+			return "none"
+		}
+		return e.now.State
+	}
+
+	// The registry, while a terminal is there.
+	e := elsewhere{until: began.Add(lookAfter)}
+	at(0)
+	if _, _, ok := o.read(); !ok {
+		t.Fatal("no registry is an unreadable one")
+	}
+	e.look(o, session, []claude.Holder{own, term}, nil, 1)
+	check(t, os.MkdirAll(home+"/.claude", 0700))
+	check(t, os.WriteFile(home+"/.claude/sessions", nil, 0600)) // no folder
+	for after, want := range map[time.Duration]bool{time.Second: false, lookAfter: false, time.Second + lookAfter: true} {
+		o.unread = began.Add(time.Second)
+		at(after)
+		if _, _, ok := o.read(); ok != want {
+			t.Errorf("%s: %t", after, ok)
+		}
+	}
+	if o.unread = (time.Time{}); state(e) != "open" {
+		t.Fatal(state(e))
+	}
+	e.look(o, session, nil, nil, 1)
+	if state(e) != "none" {
+		t.Error("the registry stays unreadable:", state(e))
+	}
+
+	// The session's file, after words in the terminal.
+	folder := filepath.Join(home, ".claude/projects/-tmp")
+	path := filepath.Join(folder, session+".jsonl")
+	row := fmt.Appendf(nil, `{"type":"user","entrypoint":"cli","timestamp":%q,"message":{"role":"user","content":"said"}}`+"\n", began.Add(time.Second).UTC().Format(time.RFC3339Nano))
+	check(t, os.MkdirAll(folder, 0700))
+	check(t, os.WriteFile(path, row, 0600))
+	for _, step := range []struct {
+		after time.Duration
+		there bool
+		want  string
+	}{
+		{1, true, "written"}, {2, false, "written"}, {9, false, "written"},
+		{10, true, "written"}, {11, false, "written"}, {20, false, "written"}, {21, false, "none"},
+	} {
+		os.Remove(path)
+		if step.there {
+			check(t, os.WriteFile(path, row, 0600))
+		}
+		at(step.after * time.Second)
+		if e.look(o, session, []claude.Holder{own}, nil, 1); state(e) != step.want {
+			t.Errorf("after %d s: %s, want %s", step.after, state(e), step.want)
+		}
+	}
 }
 
 // The pinned Claude Code in a terminal opens the session of an agent that runs.

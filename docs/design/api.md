@@ -1400,9 +1400,9 @@ never ends the other program, nor the agent.
 
 - **`state: "open"`:** the program has the session now. `pid` is its process, `terminal: true` says that it's in a
   terminal, and `since` is when the hub noticed, about 1 s after it came; left out if it was there when the hub
-  started. Nothing is lost by opening the session, only once both sides write. A turn that runs already, and work in the
-  background, go on: the hub can't hold those back. An open conversation shows what is said there too: the hub reads the
-  file again when it has grown.
+  opened the host's box, as after a hub restart. Nothing is lost by opening the session, only once both sides write. A
+  turn that runs already, and work in the background, go on: the hub can't hold those back. An open conversation shows
+  what is said there too: the hub reads the file again when it has grown.
 - **Once the program is gone** and nothing was written there, `elsewhere` goes, and the messages are written, oldest first.
 - **`state: "written"`:** the program is gone, and what was said there the agent doesn't know. Its next message would cut
   that out of the conversation. So the messages stay held until the user stops the agent. Resume then knows both sides.

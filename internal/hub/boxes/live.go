@@ -223,7 +223,12 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 			continue
 		}
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			sent, err := x.dispatchPrompt(ctx, w, claude.Eligible)
+			sent, err := x.dispatchPrompt(ctx, w, func(q claude.Queue) (bool, error) {
+				if x.others.share(w.Job, q.Session) {
+					return false, nil
+				}
+				return claude.Eligible(q)
+			})
 			switch {
 			case ctx.Err() != nil:
 			case err == nil && sent.Outcome != "":

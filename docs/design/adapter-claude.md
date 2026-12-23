@@ -430,14 +430,16 @@ The user can open its session in a terminal at any time. What the app is told, a
 `claude/holders.go`).
 
 - **It reads the registry itself,** in the user's home, by the helper's rules, but in Go: once a second while a host
-  agent runs, for all of them at once, and before it writes a held message. **Measured:** 0.15 ms for 12 entries, where
+  agent runs, for all of them at once, and before each held message, also right as it is written, since it may have
+  waited for another write. Only a message that is being written then can still cross with a terminal. **Measured:** 0.15 ms for 12 entries, where
   the helper's script alone takes 25 ms and its run several saves. A box isn't looked at.
 - **Another program** is there when two live entries name the session. The agent's own is the one that isn't in a
   terminal, and of those the oldest. **Measured** with 2.1.332 and 2.1.355: an entry is there 0.07 s after the start,
   before anyone can type, and follows `/resume` and `/clear`; an agent's subagents have none; `claude -p` and
   `--fork-session` have another session. So none of these is a false alarm. An entry that can't be judged counts for
   nothing, and is logged once, so that a new form of entry never holds messages for good; but one that is being written
-  doesn't end what the hub knew.
+  doesn't end what the hub knew. If the whole registry can't be read, or the session's file is gone, what the hub knew
+  holds for 10 s more. A terminal's entry without the agent's own counts for nothing either.
 - **Not seen:** a program in another PID namespace with the same home, and one that comes and goes within a second.
 - **What is lost, measured:** nothing by opening the session, though the terminal files a notice of the agent's background
   commands at once. Once both sides have written, the file has two branches, and Resume follows the one with the last row. The

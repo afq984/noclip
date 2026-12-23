@@ -293,16 +293,11 @@ func TestNotices(t *testing.T) {
 // whichever of them started the other.
 func TestUndelivered(t *testing.T) {
 	f := newPlayers(t)
-	session := func(who StartedAgent) (id string) {
-		check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&id))
-		return id
-	}
 	// busy keeps messages from an agent.
 	busy := func(who StartedAgent) {
 		t.Helper()
-		f.holds(t, session(who), "sdk-cli")
-		term := f.holds(t, session(who), "cli")
-		f.elsewhere(t, who.Agent, fmt.Sprintf("open terminal=true pid=%d dated=true", term.Process.Pid))
+		f.holds(t, f.session(t, who.Agent), "sdk-cli")
+		f.elsewhere(t, who.Agent, f.holds(t, f.session(t, who.Agent), "cli").open())
 	}
 	who := f.start(t, "help[er]", "hello")
 	who = f.up(t, launch.HostID, who.Agent)

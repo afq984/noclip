@@ -98,7 +98,8 @@ func readEntry(path string) ([]byte, error) {
 
 // Others splits the holders of session into noclip's own run and the rest. Its
 // own isn't in a terminal, and was there first: a start is refused while another
-// has the session. One holder alone is taken for its own.
+// has the session. One holder alone is taken for its own, also a terminal: if a
+// later Claude Code calls noclip's runs that too, no message must wait for it.
 func Others(all []Holder, session string) (own Holder, others []Holder) {
 	for _, h := range all {
 		if h.Session == session {
