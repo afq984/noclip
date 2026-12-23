@@ -39,8 +39,10 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 | A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
 | Answers and their attribution | A question is shown and can't be answered: the agent shows Needs you with Interrupt and Stop now. An answer request gets no input ID and no write. Interrupt withdraws the question (**measured**), and the matching `withdrawn` closes only that question's display, across restarts |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
-| Attach | Unavailable until the session picker. Part 1 still builds and tests its command, since the records keep its provenance |
 | Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. A mode the model enters by itself is shown from the CLI's reports; a plan question it raises is a question like any other |
+
+Attach is how a host agent goes on with a conversation noclip didn't start (api.md §2.9): History gives the
+conversation, and a box has none to give.
 
 ### After a refused session move
 
@@ -531,7 +533,7 @@ About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
 Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
 claim races; answers, with the plan's subject from the `assistant` tool call (an `ExitPlanMode` request carries empty
 input, **measured**), the answer echo, withdrawal and tool results kept apart, and only the user's request as consent;
-a login refresh across harnesses, with stable per-file keys before reading; the session picker and Attach; mode and
+a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode and
 model changes during a session.
 
 ## Open points
