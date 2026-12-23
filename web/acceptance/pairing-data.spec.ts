@@ -433,6 +433,11 @@ const stored = (page: Page) =>
     if (names.includes("hub-lit-v1"))
       entries = await new Promise((resolve) => {
         const open = indexedDB.open("hub-lit-v1");
+        // Deleted since it was listed: opening it would make an empty one.
+        open.onupgradeneeded = () => {
+          open.transaction!.abort();
+          resolve([]);
+        };
         open.onsuccess = () => {
           const all = open.result
             .transaction("data")
