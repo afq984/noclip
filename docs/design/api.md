@@ -1129,8 +1129,13 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
 device and `rid`, apart from the terminal queue. A box message's state is
 `box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
-`reason`) or `none`, with `receipt` and `promptId`.
+`reason`) or `none`, with `receipt` and `promptUid`.
 
+- **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
+  copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none` and
+  an Interrupt have none. No event may ever carry it: when the harness files several waiting messages as one row, the row
+  has the last one's. So the app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms
+  after it learned it, behind the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
@@ -1141,7 +1146,10 @@ device and `rid`, apart from the terminal queue. A box message's state is
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
 - **Prompt:** `kind: "text"`, `payload: {text}`. An agent that is initializing or busy takes a hold, which also waits
   through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
+  A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
+  it sends.
 - **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one.
+  `not_supported` until the hub has it.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
@@ -1163,11 +1171,15 @@ prompt in its outbox and posts it again as a retry. So a prompt written offline 
 
 | Not saved | `code` |
 |---|---|
-| The box is recovering or reconnecting | `box_unavailable` |
+| The box is recovering or reconnecting, or boxes are off | `box_unavailable` |
 | No answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
 | Another write holds the slot an Interrupt needs | `busy` |
+
+These carry `retry: true`. A box that isn't in the hub's list is `not_found`, without it. `internal`, also without it,
+means that the hub can't tell whether the message was saved. The app keeps it as unanswered, offers no Cancel, and asks
+again with the same `rid`.
 
 **Waiting after "not now".** A change of the agent's or box's record gets one try, 1 second later. Otherwise the app
 posts again after a new connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), never within 5
@@ -1187,7 +1199,8 @@ message written offline comes back `agent_gone` or `run_changed`. After `unknown
 that it could arrive twice (`boxRecoveryText`).
 
 Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
-prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all.
+prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all. Open is every one
+that isn't `done`: held, being written, or written with no word from the agent yet. The rate counts both kinds together.
 
 **What a saved message says.** A write can't be taken back, and may happen before the hub knows what came of it.
 

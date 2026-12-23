@@ -9,6 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/sendq"
@@ -244,6 +245,7 @@ type connection struct {
 	resumed      bool
 	epoch        string
 	av, sv       int64
+	boxSends     *int64           // the last box message pushed; nil until the app asks
 	unsent       []state.Snapshot // pages of the list not yet queued; no delta goes before them
 	watches      map[string]context.CancelFunc
 	order        []string
@@ -446,7 +448,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.ids[id] = true
 	}
 	// A box's address never reaches a handler written for terminals.
-	if t != "presence" && !strings.HasPrefix(t, "conv.") && namesBox(req) {
+	if t != "presence" && t != "box.send" && !strings.HasPrefix(t, "conv.") && namesBox(req) {
 		if id != "" {
 			x.err(id, "not_supported")
 		}
@@ -470,6 +472,11 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		json.Unmarshal(b, &p)
 		x.s.Notify.Presence(x.id, p)
 	case "resume":
+		boxSends, ok := boxSince(req)
+		if !ok {
+			x.err(id, "bad_request")
+			return
+		}
 		x.mu.Lock()
 		ar := get[struct {
 			Epoch string `json:"epoch"`
@@ -491,6 +498,9 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		if _, named := req["sends"]; !named || !x.resumed {
 			x.sv = sr.Since
+		}
+		if x.boxSends == nil { // a later resume moves this one no more than the others
+			x.boxSends = boxSends
 		}
 		x.sendPaused = false
 		x.resumeChat(req)
@@ -521,8 +531,10 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.reply(id, map[string]any{"t": "ok"}, 0)
 	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
 		x.asks(id, t, m, term, req)
-	case "box.create", "box.start", "box.stop", "box.delete", "box.send", "agent.start", "agent.stop", "agent.resume", "agent.discard":
+	case "box.create", "box.start", "box.stop", "box.delete", "agent.start", "agent.stop", "agent.resume", "agent.discard":
 		x.boxRequest(id, t, req)
+	case "box.send":
+		x.boxSend(id, req)
 	case "send":
 		// A box is prompted with box.send. A send naming one is never typed into a terminal.
 		_, box := req["box"]
@@ -571,6 +583,13 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 		for _, rid := range rids {
+			if boxes.IsSendRID(rid) {
+				if e := x.queryBoxSend(id, rid); e != nil {
+					x.err(id, "internal")
+					return
+				}
+				continue
+			}
 			s, e := x.s.Queue.Query(x.ctx, x.device, rid)
 			if e != nil {
 				x.err(id, "internal")
@@ -729,6 +748,7 @@ func (x *connection) catchup(agents func(epoch string, v int64) []any) {
 		}
 	}
 	x.sendPages()
+	x.catchupBoxSends()
 	if x.sendPaused {
 		return
 	}

@@ -64,6 +64,8 @@ func (o *outbound) push(v any, priority int) bool {
 		limit = 20 << 10
 	case "send.state":
 		limit = 300
+	case "box.send.state":
+		limit = 400
 	}
 	if len(b) > limit {
 		if typ == "send.state" {

@@ -27,6 +27,8 @@ type Boxes struct {
 	Power func(ctx context.Context, box string, on bool) error
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
+	// Send runs box.send, with welcome.limits.
+	Send func(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
@@ -52,7 +54,7 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
 	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case t == "box.delete" || t == "agent.discard" || t == "box.send": // box.send has its own answers
+	case t == "box.delete" || t == "agent.discard":
 		x.err(id, "not_supported")
 	case x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)

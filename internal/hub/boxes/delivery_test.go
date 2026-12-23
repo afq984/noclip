@@ -50,17 +50,23 @@ func took(t *testing.T, dir string) (lines []string) {
 }
 
 // message sends an agent one from the app.
-func (f *fleet) message(t *testing.T, device, box, agent, text string) uint64 {
+func (f *fleet) message(t *testing.T, device, box, agent, text string) (id uint64) {
 	t.Helper()
 	var run string
 	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=?", box, agent).Scan(&run))
-	out, err := f.m.send(t.Context(), boxSend{Device: device, RID: randomRID(), Box: box, Agent: agent, Kind: "text", Run: run, Text: text},
-		sendLimits{Text: 1 << 20, PerAgent: 8})
+	q := Send{Device: device, RID: randomRID(), Box: box, Agent: agent, Kind: "text", Run: run, Text: text}
+	out, err := f.m.Send(t.Context(), q, 1<<20, 8)
 	check(t, err)
-	if out.HubID == 0 {
-		t.Fatal("refused:", out.Reason)
+	if out.State == "done" && out.Outcome == "refused" || out.RID != q.RID || out.PromptUID == "" {
+		t.Fatalf("reads %+v", out)
 	}
-	return out.HubID
+	again, err := f.m.Send(t.Context(), q, 1<<20, 8)
+	check(t, err)
+	if again.Version < out.Version || again.PromptUID != out.PromptUID {
+		t.Fatalf("a retry reads %+v, was %+v", again, out)
+	}
+	check(t, f.db.DB.QueryRow("SELECT hub_id FROM box_sends WHERE device_id=? AND rid=?", device, q.RID).Scan(&id))
+	return id
 }
 
 func randomRID() string {
@@ -423,6 +429,31 @@ func (f *fleet) rid(t *testing.T, box string, message uint64) (rid string) {
 	t.Helper()
 	check(t, f.db.DB.QueryRow("SELECT rid FROM box_sends WHERE box=? AND hub_id=?", box, message).Scan(&rid))
 	return rid
+}
+
+// A message that was saved and can't be read back isn't called "not saved". The
+// same post then finds it.
+func TestSendUnread(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.agent(t, id, "a", takes(id, "a"))
+	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+	q := Send{Device: "device", RID: randomRID(), Box: id, Agent: "a", Kind: "text", Text: "hello"}
+	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent='a'", id).Scan(&q.Run))
+	f.exec(t, `CREATE TEMP TRIGGER unread AFTER INSERT ON box_sends BEGIN
+		UPDATE box_requests SET state='dispatched' WHERE box=NEW.box AND hub_id=NEW.hub_id; END`)
+	_, err := f.m.Send(t.Context(), q, 1<<10, 8)
+	if code, again := SendCode(err); err == nil || code != "internal" || again {
+		t.Fatal(err, code, again)
+	}
+	f.exec(t, "DROP TRIGGER unread; UPDATE box_requests SET state='held' WHERE request_key GLOB 'send/*'")
+	s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+	check(t, err)
+	if s.RID != q.RID || s.Version == 0 {
+		t.Fatalf("reads %+v", s)
+	}
+	until(t, "the message", func() bool { return len(took(t, dir)) == 1 })
 }
 
 // A message that waits for a new run ends with it when the run never starts,

@@ -1,0 +1,118 @@
+package api
+
+// Messages to box agents (api.md §2.9): box.send, and the states that follow.
+
+import (
+	"encoding/json"
+	"log"
+	"time"
+
+	"github.com/afq984/noclip/internal/hub/boxes"
+)
+
+// maxVersion is the highest number that a browser holds exactly.
+const maxVersion = 1<<53 - 1
+
+// startedAfter holds back the news that an agent began to work on a message. The
+// app then takes its own copy away, so the conversation has to show it first.
+const startedAfter = 300 * time.Millisecond
+
+type boxSendState struct {
+	T string `json:"t"`
+	boxes.SendState
+}
+
+func sendState(s boxes.SendState) boxSendState { return boxSendState{"box.send.state", s} }
+
+// refuseSend answers a box.send of which nothing was saved. With again, the app
+// posts the same message once more later.
+func (x *connection) refuseSend(id, code string, again bool) {
+	out := map[string]any{"t": "err", "code": code, "msg": code}
+	if again {
+		out["retry"] = true
+	}
+	x.reply(id, out, 0)
+}
+
+func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
+	aim := get[struct{ Run, Turn string }](req, "aim")
+	payload := get[struct {
+		Text   string
+		Blocks json.RawMessage
+	}](req, "payload")
+	q := boxes.Send{Device: x.device, RID: get[string](req, "rid"), Box: get[string](req, "box"), Agent: get[string](req, "agent"),
+		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Text: payload.Text, Blocks: payload.Blocks}
+	_, m := req["m"]
+	_, term := req["term"]
+	held := json.Unmarshal(req["heldMs"], &q.HeldMS)
+	switch {
+	case x.s.Boxes == nil || m || term || held != nil:
+		x.err(id, "bad_request")
+		return
+	case x.s.Boxes.Off != "":
+		x.refuseSend(id, "box_unavailable", true)
+		return
+	case !x.limit(false):
+		x.refuseSend(id, "rate_limited", true)
+		return
+	}
+	s, err := x.s.Boxes.Send(x.ctx, q, x.s.Queue.Limits.TextBytes, x.s.Queue.Limits.PerAgent)
+	if err == nil {
+		x.reply(id, sendState(s), 0)
+		return
+	}
+	code, again := boxes.SendCode(err)
+	if code == "internal" {
+		log.Printf("box %s: message not saved, or not read back: %v", q.Box, err)
+	}
+	if _, listed := x.s.State.ListedBox(q.Box); !listed && code == "box_unavailable" {
+		code, again = "not_found", false // no box that could come back
+	}
+	x.refuseSend(id, code, again)
+}
+
+// queryBoxSend answers one rid of a send.query.
+func (x *connection) queryBoxSend(id, rid string) error {
+	s, ok, err := boxes.ReadSend(x.ctx, x.s.Store, x.device, rid)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		s = boxes.SendState{RID: rid, State: "none", At: time.Now().UnixMilli()}
+	}
+	x.reply(id, sendState(s), 0)
+	return nil
+}
+
+// boxSince is resume.boxSends, nil if the app doesn't ask for them. It isn't ok
+// outside the range of a version.
+func boxSince(req map[string]json.RawMessage) (since *int64, ok bool) {
+	raw, named := req["boxSends"]
+	if !named {
+		return nil, true
+	}
+	var r struct{ Since *int64 }
+	if json.Unmarshal(raw, &r) != nil || r.Since == nil || *r.Since < 0 || *r.Since > maxVersion {
+		return nil, false
+	}
+	return r.Since, true
+}
+
+// catchupBoxSends pushes the box messages that changed. They go in the order of
+// their versions, and after the conversation's updates that wait to be sent.
+func (x *connection) catchupBoxSends() {
+	if x.boxSends == nil {
+		return
+	}
+	all, err := boxes.SendsSince(x.ctx, x.s.Store, x.device, *x.boxSends, 100)
+	if err != nil {
+		return // no box was ever made, or the next look finds them
+	}
+	for _, s := range all {
+		if s.Started() && time.Since(time.UnixMilli(s.At)) < startedAfter {
+			return
+		}
+		x.out.push(sendState(s), 2)
+		*x.boxSends = s.Version
+	}
+}
