@@ -236,11 +236,14 @@ test.describe("what can only be read", () => {
     await expect(card(page).locator(".title")).toHaveText("Add a dark theme");
   });
 
-  test("a plan without its text says that it waits", async ({ page }) => {
+  test("a plan without its text says so, and can be approved", async ({
+    page,
+  }) => {
     await open(page, "box-agent-plan-untold");
     await expect(card(page)).toContainText(
-      "The agent has a plan and waits for your approval.",
+      "The agent has a plan, but its text didn’t come. Ask to see it, or approve it as it is.",
     );
+    await expect(page.getByTestId("ask-approve")).toBeEnabled();
   });
 
   test("something else that waits says to stop and write", async ({ page }) => {
@@ -626,4 +629,84 @@ test("a question answered elsewhere comes back if the hub goes on listing it", a
   await page.clock.fastForward(5_000);
   await expect(card(page)).toContainText("Which generator?");
   await expect(receipt(page)).toHaveCount(0);
+});
+
+// A plan is never approved before all that can come of it has.
+
+test("a cut plan is filled in before it can be approved", async ({ page }) => {
+  await plan(page, "box-agent-plan-long");
+  await expect(card(page).locator(".ask-plan li")).toHaveCount(41);
+  await expect(approve(page)).toBeEnabled();
+  await expect(card(page)).not.toContainText(/Shortened|too long/);
+});
+
+test("a cut plan that's still on its way can't be approved", async ({
+  page,
+}) => {
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    hub.holdBoxRequests(true);
+    hub.boxScene("a-scenario", {
+      status: "blocked",
+      questions: [
+        {
+          id: "q-cut",
+          kind: "plan",
+          since: 0,
+          clipped: true,
+          moreParts: 1,
+          parts: [{ question: "# A plan\n\nThe start of it…" }],
+        },
+      ],
+    });
+  });
+  await expect(card(page)).toContainText("The start of it");
+  await expect(approve(page)).toBeDisabled();
+});
+
+test("a plan that can't be had whole says so, and stays unapproved", async ({
+  page,
+}) => {
+  await plan(page, "box-agent-working");
+  await expect(field(page)).toBeVisible();
+  // The mock has no whole of one with parts left out.
+  await page.evaluate(() => {
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "blocked",
+      questions: [
+        {
+          id: "q-cut",
+          kind: "plan",
+          since: 0,
+          clipped: true,
+          moreParts: 1,
+          parts: [{ question: "# A plan\n\nThe start of it…" }],
+        },
+      ],
+    });
+  });
+  await expect(card(page)).toContainText("Couldn’t load the whole plan.");
+  await expect(
+    card(page).getByRole("button", { name: "Try again" }),
+  ).toBeVisible();
+  await expect(approve(page)).toBeDisabled();
+});
+
+test("a plan too long even to fetch says so, and can be approved", async ({
+  page,
+}) => {
+  await plan(page, "box-agent-plan-endless");
+  await expect(card(page)).toContainText("The rest is too long to show.");
+  await expect(approve(page)).toBeEnabled();
+});
+
+test("the empty field asks for changes while a plan is open", async ({
+  page,
+}) => {
+  await plan(page);
+  await expect(field(page)).toHaveAttribute("placeholder", "Ask for changes…");
+  await approve(page).click();
+  await expect(field(page)).toHaveAttribute("placeholder", /^Message /);
 });

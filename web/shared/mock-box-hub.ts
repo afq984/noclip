@@ -71,6 +71,13 @@ export const boxScenarios = {
       question: "# Add a dark theme\n\n1. Read the colours from style.css.\n2. Add a second set for dark.\n3. Check contrast." }] }] } },
   "agent-plan-untold": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario", mode: "plan" as const,
     questions: [{ id: "q-plan", kind: "plan" as const, since: 0, parts: [{ header: "Plan", question: "" }] }] } },
+  // Plans cut to fit: `ask.fetch` has the whole, and of the second one not even all.
+  "agent-plan-long": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario", mode: "plan" as const,
+    questions: [{ id: "q-plan-long", kind: "plan" as const, since: 0, clipped: true as const, parts: [{ header: "Plan",
+      question: "# Add a dark theme\n\n1. Read the colours from style.css.…" }] }] } },
+  "agent-plan-endless": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario", mode: "plan" as const,
+    questions: [{ id: "q-plan-endless", kind: "plan" as const, since: 0, clipped: true as const, parts: [{ header: "Plan",
+      question: "# Add a dark theme\n\n1. Read the colours from style.css.…" }] }] } },
   // Something that waits and can't be answered here: no kind.
   "agent-waiting": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
     questions: [{ id: "q-wait", since: 0, parts: [
@@ -103,7 +110,13 @@ export const boxScenarios = {
 } satisfies Record<string, Scene>;
 
 /** What `ask.fetch` has of the questions that the list cuts. */
+const longPlan = [{ header: "Plan", multiSelect: false, options: [], question: ["# Add a dark theme", "",
+  "1. Read the colours from style.css.",
+  ...Array.from({ length: 40 }, (_, i) => `${i + 2}. Give screen ${i + 1} its dark colours and check their contrast.`),
+].join("\n") }];
 const wholeQuestions: Record<string, AskQuestion[]> = {
+  "q-plan-long": longPlan,
+  "q-plan-endless": longPlan,
   "q-long": [
     { header: "Generator", question: "Which generator should write the docs site?", multiSelect: false, options: [
       { label: "mdbook", description: "Small and fast, one binary, and nothing else to install." },
