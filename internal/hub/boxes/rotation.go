@@ -51,6 +51,7 @@ type outputPass struct {
 	late    bool // the box opens although a line may be stuck in its full journal
 	More    bool
 	Stalled []child
+	cut     bool // for a release: its output was still coming
 }
 
 // unsure says that the agent's stdout ends within a line, or isn't read on.

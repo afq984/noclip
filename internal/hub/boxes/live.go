@@ -258,6 +258,7 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		})
 	// With both ended nothing more can come. Else it is waited for a while.
 	case exited && (got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
+		pass.cut = x.left[a.Run].cut
 		call, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		// What can't be read, or is still open, is given up and recorded as a loss.
@@ -360,10 +361,16 @@ type leftOpen struct {
 	since    time.Time // the process was found gone
 	out, err int64     // where its output had come then, and once marked, how far to read
 	marked   bool
+	cut      bool // the wait was given up, so output may be missing
 }
 
 // mostPiped is the most a pipe holds, unless root has raised the limit.
 const mostPiped = 1 << 20
+
+// readLimit ends that wait, from when the process was found gone. The end can't
+// be marked while the box reads full, which is about the space all its processes
+// share: a neighbour that writes on keeps it so.
+var readLimit = 30 * time.Second
 
 // readToItsEnd is whether an ended process's open output has been waited for
 // long enough, and all that will be read of it is. That is stopGrace: for
@@ -388,10 +395,12 @@ func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) 
 		}
 		out, readOut := upTo(was.out, p.Stdout, got.Stdout)
 		diag, readDiag := upTo(was.err, p.Stderr, got.Stderr)
-		if time.Since(was.since) < stopGrace || !readOut || !readDiag {
+		waited, known := time.Since(was.since), readOut && readDiag
+		if waited < stopGrace || !known && waited < readLimit {
 			return false
 		}
-		was = leftOpen{was.since, out, diag, true}
+		// Without a known end, what the box holds by now is still read.
+		was = leftOpen{since: was.since, out: out, err: diag, marked: true, cut: !known}
 		x.left[a.Run] = was
 	}
 	return (got.Stdout.Stalled || got.Stdout.End >= was.out) && (got.Stderr.Stalled || got.Stderr.End >= was.err)

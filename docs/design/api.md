@@ -1040,8 +1040,11 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
   host run on the user's machine. One that holds the agent's output, as after an agent that ended by itself,
   doesn't keep it from `stopped`: 10 s after the process is gone, what has come is read and the box closes its end
-  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt
-  instead ends one turn and leaves the session running.
+  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. While the box has
+  no room for more output, which its agents share, the hub can't tell how far the agent's own goes: 30 s after the
+  process is gone it stops waiting to learn that: it reads what the box holds by then, stays `stopping` until it has,
+  and says `output_lost`, as more may have been still to come. A hub restart or a box opened again counts both times
+  anew. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
@@ -1091,10 +1094,11 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
   Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
 - **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
-  have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss. The hub's log
+  have ended, else 10 to 30 s after its process is gone and what the box holds by then is read. What is given up is
+  recorded as a loss. The hub's log
   has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
-  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
-  `unconfirmed`, never as not sent. `driver.reason`:
+  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose
+  receipt was in it reads `unconfirmed`, never as not sent. `driver.reason`:
   - `output_lost`: the app says "Part of its output may be missing."
   - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
     conversation, which noclip doesn't show. Resume returns to this one."

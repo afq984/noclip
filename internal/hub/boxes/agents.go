@@ -108,7 +108,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
 			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
-			AND l.process=p.process AND l.kind='loss' AND (l.code='unused' OR EXISTS (SELECT 1 FROM box_stream_ranges f
+			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)

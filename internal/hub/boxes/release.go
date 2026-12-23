@@ -48,7 +48,7 @@ var errReleaseWaiting = errors.New("waiting for exit, input settlement or confir
 
 // A fault can precede the last consumed byte. An open pipe can grow
 // beyond every observed end, even after the child has exited.
-func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard bool) (bool, error) {
+func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard, cut bool) (bool, error) {
 	if got.End < saved || got.EOF && got.End != saved {
 		return false, errStale
 	}
@@ -67,6 +67,9 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 	span := streamRange{Stream: stream, Code: "discard", Start: saved}
 	if got.End > saved { // read and never used, as half a line
 		span.Code = "unused"
+	}
+	if cut && !got.EOF { // whether more was coming isn't known
+		span.Code = "cut"
 	}
 	if start.Valid {
 		span.Start = min(saved, start.Int64)
@@ -103,11 +106,11 @@ func prepareRelease(ctx context.Context, c *sql.Conn, k child, args []any, pass 
 		return err
 	}
 	watch := pass.status[k]
-	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard)
+	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut)
 	if err != nil {
 		return err
 	}
-	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard)
+	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut)
 	if err != nil {
 		return err
 	}

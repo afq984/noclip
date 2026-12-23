@@ -1,10 +1,16 @@
 package boxes
 
 import (
+	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 )
 
 // An agent is stopped though a command it left in a group of its own holds its
@@ -68,4 +74,57 @@ func TestAgentLeavesCommandBehind(t *testing.T) {
 			until(t, "a broken pipe", func() bool { _, err := os.Stat(dirs[name] + "/broken"); return err == nil })
 		}
 	}
+}
+
+// Resume isn't offered while an ended agent's output is waited for, by this hub
+// or by the next one. After that it works, though the command it left runs on.
+func TestResumeBesideCommandLeftBehind(t *testing.T) {
+	grace := stopGrace
+	stopGrace = 3 * time.Second
+	t.Cleanup(func() { stopGrace = grace })
+	f := hostFleet(t)
+	said := t.TempDir()
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	// The first run leaves a command that holds its output and goes on for as
+	// long as the folder is there.
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexport PATH=/usr/bin:/bin\nset -- "+said+"\n"+answers+
+		`[ -e "$dir/ran" ] || { : >"$dir/ran"; wait go; /usr/bin/setsid sh -c 'trap "" PIPE
+		while [ -d "$0" ]; do echo >>"$0/beat"; sleep .05; done' "$dir" & exit 7; }
+		while read -r line; do :; done
+		`), 0700))
+	started, err := f.m.StartAgent(t.Context(), f.s,
+		AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude"})
+	check(t, err)
+	driver := func() *hub.Driver {
+		got, err := readAgent(t.Context(), f.db, launch.HostID, started.Agent)
+		check(t, err)
+		return got.Driver
+	}
+	resume := func(key, run string) error {
+		_, err := f.m.ResumeAgent(context.Background(), f.s, AgentResume{Device: "dev_phone", Key: key,
+			Box: launch.HostID, Agent: started.Agent, Run: run})
+		return err
+	}
+	until(t, "a live agent", func() bool { return driver().State == "live" })
+	check(t, os.WriteFile(said+"/go", nil, 0600))
+	until(t, "the hub to see the exit", func() bool { return driver().State == "stopping" })
+	if err := resume("early", started.Run); !errors.Is(err, AgentState("stopping")) {
+		t.Fatal(err)
+	}
+	f.hub(t) // the hub restarts during the wait
+	f.opened(t, launch.HostID)
+	if d := driver(); d.State != "stopping" {
+		t.Fatal("after the restart", d)
+	}
+	until(t, "the agent to be stopped", func() bool { d := driver(); return d.State == "stopped" && d.Resume && d.Reason == "" })
+	check(t, resume("go", started.Run))
+	until(t, "the new run", func() bool { d := driver(); return d.State == "live" && d.Run != started.Run })
+	beats := func() int64 {
+		info, err := os.Stat(said + "/beat")
+		check(t, err)
+		return info.Size()
+	}
+	was := beats()
+	until(t, "the command to run on", func() bool { return beats() > was })
 }

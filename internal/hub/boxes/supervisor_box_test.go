@@ -32,6 +32,7 @@ type fleet struct {
 	s       Setup
 	ids     []string
 	program string
+	flags   []string // more of the box program's
 	state   string
 
 	mu    sync.Mutex
@@ -94,7 +95,7 @@ func (f *fleet) unit(id, op string) (string, error) {
 		l := os.NewFile(uintptr(fd), "box.sock")
 		defer l.Close()
 		f.count++
-		cmd := mortal(exec.Command(f.program, "--state", filepath.Join(f.state, strconv.Itoa(f.count))))
+		cmd := mortal(exec.Command(f.program, append(f.flags, "--state", filepath.Join(f.state, strconv.Itoa(f.count)))...))
 		cmd.Env, cmd.Stderr, cmd.ExtraFiles = []string{"PATH=/usr/bin:/bin"}, os.Stderr, []*os.File{l}
 		if err := cmd.Start(); err != nil {
 			return "", err
