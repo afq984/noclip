@@ -490,6 +490,16 @@ func TestBoxTurnBetweenTwoLooks(t *testing.T) {
 	}
 }
 
+// Nor for the first turn of an agent that was first met a moment before.
+func TestBoxShortFirstTurn(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.turns.User = true
+	if n := r.after(time.Second, done("a-1", 1)) + r.after(20*time.Second, done("a-1", 1)); n != 0 {
+		t.Fatal(n)
+	}
+}
+
 // What was still held back doesn't finish when the user stops the agent, or the
 // box stops. An agent that was already at rest when its box crashed did.
 func TestBoxNoFinishedAfterAStop(t *testing.T) {
@@ -549,6 +559,24 @@ func TestBoxUsersTurnIsNotHeldByOthers(t *testing.T) {
 	r.turns.OpenUser, r.turns.User = false, true
 	if n := r.after(time.Second, done("a-1", 2)) + r.after(20*time.Second, done("a-1", 2)) + r.after(time.Hour, done("a-1", 2)); n != 1 {
 		t.Fatal(n)
+	}
+}
+
+// The user's turn that failed is pushed as that, though another's ended well since.
+func TestBoxUsersErrorIsNotReplaced(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.after(time.Second, working("a-1", 1))
+	r.turns = boxes.Turns{Last: "failed", User: true}
+	r.after(2*time.Minute, done("a-1", 1))
+	r.turns = boxes.Turns{Last: "done", Succeeded: true}
+	r.after(10*time.Second, done("a-1", 2))
+	if n := r.after(10*time.Second, done("a-1", 2)); n != 1 {
+		t.Fatal(n)
+	}
+	var kind string
+	if err := r.db.DB.QueryRow("SELECT kind FROM notifications").Scan(&kind); err != nil || kind != "error" {
+		t.Fatal(kind, err)
 	}
 }
 

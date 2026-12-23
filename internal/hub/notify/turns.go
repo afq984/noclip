@@ -34,6 +34,8 @@ const finishedFloor = time.Minute
 // error, a turn that fails is silent until one succeeds or the user writes.
 func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved closing) error {
 	var r turnRow
+	last := n.looked[a.M+"/"+a.Term]
+	n.looked[a.M+"/"+a.Term] = now.UnixMilli()
 	err := n.Store.DB.QueryRowContext(ctx, "SELECT seen,due,user,told,turn,began,settled FROM notify_turns WHERE machine=? AND agent=?", a.M, a.Term).
 		Scan(&r.seen, &r.due, &r.user, &r.told, &r.turn, &r.began, &r.settled)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -47,8 +49,6 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 		return err
 	}
 	old := r
-	last := n.looked[a.M+"/"+a.Term]
-	n.looked[a.M+"/"+a.Term] = now.UnixMilli()
 	if a.CompletionSeq > r.seen {
 		if r.began == 0 { // a turn that no look saw open is at most as long as the time since the last
 			r.began = last
@@ -65,7 +65,7 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 		case t.Last == "interrupted": // the user did that
 			r.due, r.user, r.began, r.settled = "", false, 0, 0
 		case t.Last == "failed" && r.told:
-		case t.Last == "done" && !t.User && r.due == "done" && r.user: // the user's turn ended before this one
+		case t.Last == "done" && !t.User && r.due != "" && r.user: // the user's turn ended before this one
 		case t.Last == "failed" && r.due == "failed" && !t.User:
 		default:
 			r.due, r.user, r.settled = t.Last, r.user || t.User, 0
