@@ -613,7 +613,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                             void m.boxResumes.press(m, a);
                           }}
                         >
-                          ${resume?.waiting ? "Resuming…" : resume?.trouble?.code === "scan_incomplete" || resume?.accept ? "Resume anyway" : "Resume"}
+                          ${resume?.waiting ? "Resuming…" : resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
                         </button>`
                       : html`<button
                           type="button"

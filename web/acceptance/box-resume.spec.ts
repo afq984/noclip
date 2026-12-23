@@ -117,7 +117,7 @@ test("a lost answer is asked again with the same key", async ({ page }) => {
 for (const [how, words] of [
   [
     "session_held",
-    "Can’t resume: another agent is using this session. End that one first.",
+    "Can’t resume: this conversation is open in another Claude Code, perhaps in a terminal. Close it there first.",
   ],
   [
     "scan_failed",
@@ -292,4 +292,52 @@ test("a stopped box is started from there, and then Resume is offered", async ({
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(resume(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start box…" })).toHaveCount(0);
+});
+
+for (const [what, viewport, touch] of [
+  ["a phone", { width: 390, height: 844 }, true],
+  ["a desk", { width: 1280, height: 800 }, false],
+] as const)
+  test.describe(what, () => {
+    test.use({ viewport, hasTouch: touch, isMobile: touch });
+    test(`the composer keeps its height as an agent is resumed, on ${what}`, async ({
+      page,
+    }) => {
+      await open(page, "ended");
+      const height = async () =>
+        (await page.locator(".composer").boundingBox())!.height;
+      const ended = await height();
+      await resume(page).click();
+      await expect(resume(page)).toHaveCount(0);
+      expect(await height()).toBe(ended);
+    });
+  });
+
+/** Every Resume from now on gets no answer in time. */
+const silent = (page: Page) =>
+  page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { askRequest(message: Asked): unknown };
+    };
+    const said = (window as unknown as { asked: Asked[] }).asked;
+    hub.askRequest = (message) => {
+      said.push(message);
+      return new Promise((resolve) => setTimeout(resolve, 35_000));
+    };
+  });
+
+test("new connections add no retry loops", async ({ page }) => {
+  await open(page, "ended");
+  await silent(page);
+  await resume(page).click();
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.__mockHub!.online(false));
+    await page.clock.runFor(1000);
+    await page.evaluate(() => window.__mockHub!.online(true));
+    await page.clock.runFor(1000);
+  }
+  const before = (await asked(page)).length;
+  // One loop: an answer's wait of 35 s, then 2 s, so two more in 80 s.
+  await page.clock.runFor(80_000);
+  expect((await asked(page)).length - before).toBe(2);
 });

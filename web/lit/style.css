@@ -1930,8 +1930,24 @@ hub-ask > .ask[data-collapsed="false"] {
   flex: 1;
   min-width: 0;
 }
+/* Send's height, so the composer doesn't move as an agent ends or resumes. The tap area is
+   larger than what's drawn. */
 .composer-resume button {
+  position: relative;
   flex: none;
+  height: var(--target);
+  min-height: var(--target);
+}
+.composer-resume button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+@media (pointer: fine) {
+  .composer-resume button {
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
 }
 .composer-hint--danger,
 .composer-hint--whole {

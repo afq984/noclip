@@ -24,12 +24,17 @@ export type Resume = {
 /** What the user is told of a refusal. `agent_state` alone is no error: the list is behind. */
 function refusal(
   model: HubStore,
-  box: string,
+  { box, agent }: Resume,
   reply: Extract<HubMessage, { t: "err" }>,
 ) {
   const { why, folder } = reply.detail ?? {};
-  if (reply.code === "session_held")
-    return "Can’t resume: another agent is using this session. End that one first.";
+  // Any live process of the harness on it, which may be the user's own: none in the list.
+  if (reply.code === "session_held") {
+    const held = model.agents.find(
+      (a) => a.box?.box === box && a.box.agent === agent,
+    );
+    return `Can’t resume: this conversation is open in another ${held?.harnessName ?? "program"}, perhaps in a terminal. Close it there first.`;
+  }
   if (reply.code === "agent_state") {
     const other = model.agents.find(
       (a) => a.box?.box === box && a.driver?.reason === "session_moved",
@@ -59,6 +64,8 @@ function refusal(
 /** Resume of a box agent's session (api.md §2.9, agent.resume). It never sends a message. */
 export class BoxResumes {
   private list = new Signal.State(new Map<string, Resume>());
+  /** The latest send of each agent's Resume: an earlier one's answer and retries are dropped. */
+  private sent = new Map<string, number>();
 
   /** What has become of Resume for the run the agent has now. */
   of(a: Agent) {
@@ -103,14 +110,18 @@ export class BoxResumes {
     return this.list.get().get(`${resume.box}/${resume.agent}`) === resume;
   }
   private async send(model: HubStore, resume: Resume) {
+    const id = `${resume.box}/${resume.agent}`;
+    const mine = (this.sent.get(id) ?? 0) + 1;
+    this.sent.set(id, mine);
+    const latest = () => this.sent.get(id) === mine && this.current(resume);
     const end = (trouble?: Resume["trouble"]) => {
-      if (this.current(resume))
+      if (latest())
         void this.put(model, { ...resume, waiting: false, trouble });
     };
     const late = () =>
       end({ code: "", text: "Resume isn’t confirmed. Try again." });
     if (Date.now() - resume.pressed > persist) return late();
-    if (!model.online || !this.current(resume)) return;
+    if (!model.online || !latest()) return;
     const reply = await model.askRequest({
       t: "agent.resume",
       id: model.id(),
@@ -119,9 +130,11 @@ export class BoxResumes {
       run: resume.run,
       ...(resume.accept ? { acceptIncompleteScan: true } : {}),
     });
-    if (!this.current(resume)) return;
+    if (!latest()) return;
     if (!reply || (reply.t === "err" && reply.code === "outcome_unknown")) {
-      setTimeout(() => void this.send(model, resume), 2000);
+      setTimeout(() => {
+        if (latest()) void this.send(model, resume);
+      }, 2000);
       return;
     }
     // Saved, or overtaken by a crash or another tap: the list will show it.
@@ -130,6 +143,6 @@ export class BoxResumes {
       (reply.code === "agent_state" && reply.detail?.reason !== "session_move")
     )
       setTimeout(end, listed);
-    else end({ code: reply.code, text: refusal(model, resume.box, reply) });
+    else end({ code: reply.code, text: refusal(model, resume, reply) });
   }
 }
