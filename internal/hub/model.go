@@ -221,6 +221,8 @@ type Agent struct {
 	// A box agent's open questions, oldest first, and how many more are open than are shown.
 	Questions     []BoxQuestion `json:"questions,omitempty"`
 	MoreQuestions int           `json:"moreQuestions,omitempty"`
+	// Mode is "plan" while a box agent is in its harness's plan mode, and else empty.
+	Mode string `json:"mode,omitempty"`
 	// Background is a box agent's work that still runs beside or after its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
 

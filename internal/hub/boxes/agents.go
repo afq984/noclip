@@ -92,6 +92,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var opened int64
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
+	var plans bool        // and that it is in plan mode
 	var r run
 	var resume, lost, asks bool
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
@@ -108,13 +109,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
 		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
 			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
+		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN coalesce(json_extract(CAST(p.adapter_state AS TEXT),'$.init.mode')='plan',0) ELSE 0 END,
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &r.unread); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -155,6 +158,9 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			a.Status = "working"
 		default:
 			a.Status = "idle"
+		}
+		if plans {
+			a.Mode = "plan"
 		}
 		if background != nil {
 			a.Background = new(hub.BoxBackground)

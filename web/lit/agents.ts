@@ -2,7 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
-import type { Agent } from "../shared/protocol.ts";
+import type { Agent, Box } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
@@ -12,7 +12,8 @@ import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { newAgent } from "./agent-start.ts";
+import { newAgent, picks } from "./agent-start.ts";
+import { asStopping } from "./agent-stop.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   rowSays,
@@ -55,6 +56,46 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private listBusyUntil = 0;
   private displayedNeeds: Agent[] = [];
   private listTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether "No agents." can be said of an empty box: only of a running one the hub is in touch
+   * with. A button under the heading stands alone. */
+  private knownIdle(box: Box) {
+    const m = this.model,
+      off = !!m.boxSupport?.off;
+    return (
+      box.phase === "running" &&
+      !box.router &&
+      !off &&
+      !boxWhy(box, off) &&
+      !boxOffer(box, off)?.button &&
+      !m.boxAsks.stopped(box) &&
+      !(m.online && m.boxAsks.pending(box) === "stop")
+    );
+  }
+  /** A list with no agents: that it's so, and how to begin, or why one can't. */
+  private none() {
+    const m = this.model;
+    // Once: a group that's open and says there are none also says where.
+    const said = m.boxes.some(
+      (b) =>
+        !m.folded[`box:${b.box}`] &&
+        this.knownIdle(b) &&
+        picks(m, b).length > 0,
+    );
+    return html`${said ? nothing : html`<p class="list-none">No agents running</p>`}
+    ${
+      firstAgent(m)
+        ? html`<div class="empty empty-first">
+            ${firstAgentButton(m, (path) => this.navigate(path))}
+          </div>`
+        : // Only where there's no host and no box at all, and one can be made: a listed one says
+          // itself what it needs.
+          m.boxSupport && !m.boxSupport.off && !m.boxes.length
+          ? html`<p class="list-how">
+              To start one here, turn on host agents in hub.toml, or make a box.
+            </p>`
+          : nothing
+    }`;
+  }
   /** The one place that mentions boxes to someone who has none. */
   private newBox() {
     const m = this.model;
@@ -87,7 +128,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
     clearTimeout(this.listTimer);
     this.listTimer = setTimeout(() => this.requestUpdate(), 1050);
   };
-  private row(a: Agent, needs = false) {
+  private row(listed: Agent, needs = false) {
+    const a = asStopping(this.model, listed);
     const m = this.model;
     const key = a.conv && conversationID(a.m, a.conv.key);
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);
@@ -133,9 +175,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? "Needs approval"
           : statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
+    // Nothing is timed of one that's ending.
     const age = stale
       ? asOf(a)
-      : a.since === undefined
+      : a.since === undefined || a.driver?.state === "stopping"
         ? ""
         : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     // What line 2 says after the state's word. An empty part takes its separator with it.
@@ -263,14 +306,19 @@ export class HubAgents extends SignalWatcher(LitElement) {
         </button>
       </header>
       <div class="list-scroll">
-        <section data-testid="needs-you" class="needs-section">
-          <h2
-            class=${`group-h ${this.displayedNeeds.length ? "group-h--attention" : ""}`}
-          >
-            ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
-          </h2>
-          ${this.displayedNeeds.map((a) => this.row(a, true))}
-        </section>
+        ${
+          // Of no agents at all, nothing is said here: "No agents running" says it below.
+          m.agents.length
+            ? html`<section data-testid="needs-you" class="needs-section">
+                <h2
+                  class=${`group-h ${this.displayedNeeds.length ? "group-h--attention" : ""}`}
+                >
+                  ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
+                </h2>
+                ${this.displayedNeeds.map((a) => this.row(a, true))}
+              </section>`
+            : nothing
+        }
         <div class="machine-groups">
           ${m.boxes.map((box) => {
             const logins = m.boxCreate.noLogin(box.box).map((file) => {
@@ -366,47 +414,52 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ].map((a) => this.row(a))}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
-                  // Said only when the app can know: of a running box the hub is in touch with.
-                  // A button under the heading stands alone.
-                  box.phase === "running" &&
-                  !why &&
-                  !inBox.length &&
-                  !box.router &&
-                  !off &&
-                  !stopping &&
-                  !offer?.button
-                    ? html`<p class="box-notice">No agents.</p>`
+                  !inBox.length && this.knownIdle(box)
+                    ? html`<p class="box-notice">
+                        ${picks(m, box).length ? "No agents." : "Agents can't be started here."}
+                      </p>`
                     : nothing
                 }
               </div>
             </section>`;
           })}
-          ${m.boxes.length ? this.newBox() : nothing}
-          ${m.machines.map(
-            (machine) =>
-              html`<section
-                data-testid="machine-group"
-                data-machine=${machine.m}
-                class="machine-group"
-              >
-                <h2 data-testid="machine-heading" data-machine=${machine.m}>
-                  <button
-                    class="group-h"
-                    aria-expanded=${!m.folded[machine.m] ? "true" : "false"}
-                    @click=${() => m.toggleMachine(machine.m)}
+          ${m.boxes.length && m.agents.length ? this.newBox() : nothing}
+          ${
+            // A machine that isn't there and has nothing listed may well be off on purpose. One
+            // of another version is a fault the user can mend.
+            m.machines
+              .filter(
+                (machine) =>
+                  machine.state === "up" ||
+                  machine.state === "incompatible" ||
+                  m.agents.some((a) => a.m === machine.m && !a.box),
+              )
+              .map(
+                (machine) =>
+                  html`<section
+                    data-testid="machine-group"
+                    data-machine=${machine.m}
+                    class="machine-group"
                   >
-                    <span>${machine.label}</span
-                    ><span class="chev" aria-hidden="true">›</span
-                    ><span class="note"
-                      >${machine.state === "up" ? "" : `unreachable${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
-                    >
-                  </button>
-                </h2>
-                <div ?hidden=${!!m.folded[machine.m]}>
-                  ${m.agents.filter((a) => a.m === machine.m && !a.box && !isQuiet(a)).map((a) => this.row(a))}
-                </div>
-              </section>`,
-          )}
+                    <h2 data-testid="machine-heading" data-machine=${machine.m}>
+                      <button
+                        class="group-h"
+                        aria-expanded=${!m.folded[machine.m] ? "true" : "false"}
+                        @click=${() => m.toggleMachine(machine.m)}
+                      >
+                        <span>${machine.label}</span
+                        ><span class="chev" aria-hidden="true">›</span
+                        ><span class="note"
+                          >${machine.state === "up" ? "" : machine.state === "incompatible" ? "version doesn't match" : `not connected${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
+                        >
+                      </button>
+                    </h2>
+                    <div ?hidden=${!!m.folded[machine.m]}>
+                      ${m.agents.filter((a) => a.m === machine.m && !a.box && !isQuiet(a)).map((a) => this.row(a))}
+                    </div>
+                  </section>`,
+              )
+          }
           ${
             managed.length
               ? html`<section data-testid="managed-group" class="machine-group">
@@ -432,7 +485,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </section>`
               : nothing
           }
-          ${m.boxes.length ? nothing : this.newBox()}
+          ${m.boxes.length || !m.agents.length ? nothing : this.newBox()}
           ${
             // A hub that never had boxes is not told of them here (api.md §2.9, `off`).
             m.boxSupport?.off && m.boxes.length
@@ -445,16 +498,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ${
           !m.ready
             ? html`<div class="skeleton">Connecting to your workspace…</div>`
-            : firstAgent(m)
-              ? html`<div class="empty empty-first">
-                  ${firstAgentButton(m, (path) => this.navigate(path))}
-                </div>`
-              : !m.agents.length
-                ? html`<p class="empty">
-                    No agents running. Conversations appear in History once the
-                    hub has seen them.
-                  </p>`
-                : nothing
+            : !m.agents.length
+              ? this.none()
+              : nothing
+        }
+        ${
+          // With no agents, the last thing in the list.
+          m.agents.length ? nothing : this.newBox()
         }
       </div>
     </section>`;

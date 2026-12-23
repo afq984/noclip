@@ -1008,7 +1008,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         : since === undefined
           ? ""
           : html`<hub-age precise .since=${since} .now=${m.now}></hub-age>`;
-    return m.agent?.status === "working"
+    // Not of an agent that's ending: the header says it is.
+    return m.agent?.status === "working" &&
+      m.agent.driver?.state !== "stopping" &&
+      !m.agentStops.underWay(m.agent)
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"

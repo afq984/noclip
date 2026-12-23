@@ -14,6 +14,7 @@ import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
 import { firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
+import { AgentStops } from "./agent-stop.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { BoxSends } from "./box-send.ts";
@@ -237,6 +238,7 @@ export class HubStore extends HubState {
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
       this.boxResumes.reset();
+      this.agentStops.reset();
       void this.storage.set("agentResume", undefined);
     }
     this.boxSends.asDevice(this, device);
@@ -480,6 +482,7 @@ export class HubStore extends HubState {
   private flushing = false;
   private pop = () => {
     this.entryVersion++;
+    this.agentStops.quiet();
     this.contextKey = undefined;
     this.returnOrigin = this.listOrigin;
     this.listOrigin = originOf(history.state);
@@ -728,6 +731,7 @@ export class HubStore extends HubState {
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
+  readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxStops = new BoxStops();
   private boxesListed() {
@@ -745,7 +749,8 @@ export class HubStore extends HubState {
       const wait =
         message.t.startsWith("box.") ||
         message.t === "agent.start" ||
-        message.t === "agent.resume"
+        message.t === "agent.resume" ||
+        message.t === "agent.stop"
           ? 35_000
           : 10_000;
       const timeout = setTimeout(() => {
@@ -799,6 +804,7 @@ export class HubStore extends HubState {
         );
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
+        this.agentStops.welcome(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -830,6 +836,7 @@ export class HubStore extends HubState {
         this.boxes = m.boxes ?? [];
         this.boxesListed();
         this.agentStart.listed(this);
+        this.agentStops.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -909,6 +916,7 @@ export class HubStore extends HubState {
 
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
+        this.agentStops.listed(this);
         void this.flush();
         this.boxSends.pump(this);
         void this.storage
@@ -1368,6 +1376,7 @@ export class HubStore extends HubState {
   /** `replace` is for a screen that has become another: Back doesn't return to it. */
   navigate(path: string, replace = false) {
     this.entryVersion++;
+    this.agentStops.quiet();
     this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
     const params = new URLSearchParams(
@@ -1622,9 +1631,11 @@ export class HubStore extends HubState {
     this.push.clear();
     this.agentStart.reset();
     this.boxResumes.reset();
+    this.agentStops.reset();
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
+    this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
@@ -1765,6 +1776,7 @@ export class HubStore extends HubState {
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
     this.sendNoteState.set(undefined);
+    this.agentStops.quiet();
     if (this.error === notSent(true) || this.error === notSent(false))
       this.error = "";
     if (a && this.chat.route) {

@@ -371,6 +371,8 @@ export interface Agent extends ChatAgent {
   box?: BoxRef;
   /** The agent in the same box that started this one. */
   startedBy?: string;
+  /** Box agents: the harness is in plan mode, where it changes nothing. Absent in any other mode. */
+  mode?: "plan";
   /**
    * Work that still runs after or beside the main turn, counted: subagents and
    * the like, and commands. The agent takes a message at once, so its status

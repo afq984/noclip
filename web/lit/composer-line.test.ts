@@ -22,6 +22,7 @@ const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
     sendNote: more.sendNote ?? "",
     boxResumes: { of: () => undefined },
+    agentStops: { of: () => undefined, underWay: () => false },
     boxAsks: {
       stopped: () => false,
       pending: () => undefined,

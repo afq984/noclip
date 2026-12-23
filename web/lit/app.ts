@@ -20,6 +20,8 @@ import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
+import "./agent-stop-sheet.ts";
+import { asStopping, stoppableAgent } from "./agent-stop.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
@@ -76,6 +78,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
+  /** The box and agent "Stop agent…" was pressed for. */
+  @state() accessor agentStop: { box: string; agent: string } | undefined;
   @state() accessor newBox = false;
   @state() accessor holdBusy = false;
   @state() accessor holdFailed = "";
@@ -292,6 +296,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
+    this.agentStop = undefined;
     this.newBox = false;
     this.hub.navigate(path);
   }
@@ -335,6 +340,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.hub.terminalInput = false;
       this.composerFocused = false;
       this.feedbackPlaceholder = false;
+      // What lies over a screen goes with it, by the browser's Back too.
+      this.promptsOpen = false;
+      this.healthOpen = false;
+      this.boxSheet = "";
+      this.agentStop = undefined;
+      this.newBox = false;
+      this.media = undefined;
+      this.file = undefined;
       this.holdBusy = false;
       this.holdFailed = "";
       this.managerPending = undefined;
@@ -463,7 +476,10 @@ export class HubApp extends SignalWatcher(LitElement) {
           Open in History
         </button>
       </div>`;
-    const held = boxHold(m, a);
+    // As once the hub lists it as stopping: the turn's Stop goes, and nothing more is sent.
+    const held = m.agentStops.underWay(a)
+      ? "Can't send: the agent is stopping"
+      : boxHold(m, a);
     const hint = held
       ? held
       : !m.key
@@ -890,8 +906,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     </section>`;
   }
   /** The state as the list says it, then what runs in the background (choice 3). */
-  private headerStatus(a: Agent) {
+  private headerStatus(listed: Agent) {
     const m = this.hub,
+      a = asStopping(m, listed),
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
@@ -941,6 +958,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${firstAgentButton(this.hub, (path) => this.navigate(path))}
         </div>
       </section>`;
+    // With no agents there's nothing to pick.
+    if (!this.hub.agents.length)
+      return html`<section class="conv-pane desktop-empty"></section>`;
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
       .sort(bySince);
@@ -1307,7 +1327,26 @@ export class HubApp extends SignalWatcher(LitElement) {
                         }`
                     : nothing
                 }
-                ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}`
+                ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
+                ${
+                  // Last, and apart: it ends the agent, so it isn't what the finger finds first.
+                  stoppableAgent(m, m.agent) &&
+                  !m.agentStops.of(m.agent!)?.waiting
+                    ? html`<div class="sheet-end">
+                        <button
+                          type="button"
+                          class="btn btn-quiet sheet-stop"
+                          ?disabled=${!m.online}
+                          @click=${() => {
+                            this.promptsOpen = false;
+                            this.agentStop = m.agent!.box;
+                          }}
+                        >
+                          Stop agent…
+                        </button>
+                      </div>`
+                    : nothing
+                }`
         }
       </section>
     </div>`;
@@ -1360,7 +1399,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...m.agent, status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : `${m.agents.filter((a) => needsYou(m, a)).length} agents need you`}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asStopping(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? `${m.agents.filter((a) => needsYou(m, a)).length} agents need you` : m.ready ? "No agents running" : ""}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${
@@ -1461,7 +1500,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
+      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer

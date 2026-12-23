@@ -13,8 +13,30 @@ const (
 	FlagCancelQueued = "interrupt_cancel_queued_v1"
 )
 
-// maxAdvert bounds the encoded advertisement kept in the state.
-const maxAdvert = 16 << 10
+// maxAdvert bounds the encoded advertisement kept in the state, and maxMode the
+// mode that a process began in.
+const (
+	maxAdvert = 16 << 10
+	maxMode   = 64
+)
+
+// modePlan is the mode in which Claude Code makes a plan and changes nothing. The
+// model enters it by itself. It leaves it only when its plan is approved, or when
+// the mode is set (measured with 2.1.332): an Interrupt leaves it there.
+const modePlan = "plan"
+
+// LeftForPlan reads from a saved state the mode to set back with an Interrupt: a
+// plan waits for the user's approval, and the process went to plan mode from the
+// mode it began in, which this is. It is empty otherwise, so an agent that was in
+// plan mode from its beginning stays in it.
+func LeftForPlan(saved []byte) string {
+	var s state
+	if json.Unmarshal(saved, &s) != nil || !s.Planning ||
+		!slices.ContainsFunc(s.Questions, func(q openQuestion) bool { return q.Plan }) {
+		return ""
+	}
+	return s.Began
+}
 
 // StopFlags reports cancellation support and whether the checkpoint
 // is usable for a final interrupt. A damaged state permits close only.
@@ -35,6 +57,24 @@ type turnState struct {
 	Opened bool      `json:"opened,omitempty"` // a turn has opened in this process
 	Turn   *openTurn `json:"turn,omitempty"`
 	Init   *advert   `json:"init,omitempty"` // this process's latest system/init
+	// Began is the mode in its first one, and Planning says that it went from that
+	// to plan mode, and is there.
+	Began    string `json:"began,omitempty"`
+	Planning bool   `json:"planning,omitempty"`
+}
+
+// mode takes a mode that the process says it is in, before Init has it.
+func (s *turnState) mode(now string) {
+	switch {
+	case s.Init == nil:
+		if len(now) <= maxMode {
+			s.Began = now
+		}
+	case now != modePlan:
+		s.Planning = false
+	case s.Init.Mode == s.Began && s.Began != "" && s.Began != modePlan:
+		s.Planning = true
+	}
 }
 
 type openTurn struct {
@@ -57,6 +97,9 @@ type advert struct {
 func (s turnState) valid(stdout int64) bool {
 	if t := s.Turn; t != nil && (!s.Opened || t.Start == nil || *t.Start < 0 || *t.Start >= stdout ||
 		!validUUID(t.Key) && t.Key != at(*t.Start)) || s.Init != nil && !s.Opened { // an init always opens a turn
+		return false
+	}
+	if len(s.Began) > maxMode || s.Planning && (s.Init == nil || s.Init.Mode != modePlan || s.Began == "" || s.Began == modePlan) {
 		return false
 	}
 	if s.Init != nil {
@@ -125,6 +168,7 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 			return true, false
 		}
 		if d.Init != nil { // no advertisement before the first system/init
+			d.mode(a.Mode)
 			d.Init = &a
 		}
 		d.observe(end, "mode", d.turnKey(), "", "", map[string]any{"mode": f.str("permissionMode")})
@@ -179,6 +223,7 @@ func (d *decoder) advertise(start, end int64, a *advert) bool {
 		d.fault(start, end, "advertisement")
 		return false
 	}
+	d.mode(a.Mode)
 	d.Init = a
 	return true
 }

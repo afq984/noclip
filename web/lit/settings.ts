@@ -121,7 +121,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
         held messages
       </p>
       <h2 class="section-heading">Machines</h2>
-      ${m.machines.map((machine) => html`<div class="setting-row"><span>${machine.label}</span><span>${machine.state === "up" ? "✓ Connected" : "⚠ Unreachable"}</span></div>`)}
+      ${m.machines.map((machine) => html`<div class="setting-row"><span>${machine.label}</span><span>${machine.state === "up" ? "✓ Connected" : "Not connected"}</span></div>`)}
       <h2 class="section-heading">Devices</h2>
       ${m.devices.map(
         (d) =>

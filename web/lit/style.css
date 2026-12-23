@@ -2260,6 +2260,17 @@ p {
 .history-row small {
   display: block;
 }
+/* A list with no agents. */
+.list-none,
+.list-how {
+  padding: var(--space-3) calc(var(--space-2) + var(--space-0)) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.list-how {
+  padding-top: var(--space-2);
+}
 .ended,
 .skeleton {
   padding: var(--space-4);
@@ -2468,6 +2479,27 @@ hub-screen {
 }
 .sheet p {
   margin-block: var(--space-4);
+}
+/* The end of a sheet, below a line, that stays in reach however long what's above it is. */
+.sheet-end {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  margin: var(--space-4) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-2) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-content);
+}
+/* Its words stand where the sheet's other text does. */
+.sheet-end > .btn {
+  justify-content: flex-start;
+  width: 100%;
+  padding-inline: 0;
+  text-align: left;
+}
+.chat-sheet:has(.chat-sheet-head) .sheet-end {
+  bottom: calc(-1 * max(24px, env(safe-area-inset-bottom)));
+  margin: var(--space-4) -16px calc(-1 * max(24px, env(safe-area-inset-bottom)));
+  padding: var(--space-2) 16px max(24px, env(safe-area-inset-bottom));
 }
 .settings-dialog {
   position: relative;

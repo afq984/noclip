@@ -40,7 +40,7 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 | Answers and their attribution | A question is shown and can't be answered: the agent shows Needs you with Interrupt and Stop now. An answer request gets no input ID and no write. Interrupt withdraws the question (**measured**), and the matching `withdrawn` closes only that question's display, across restarts |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
 | Attach | Unavailable until the session picker. Part 1 still builds and tests its command, since the records keep its provenance |
-| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. A mode the model enters by itself is shown from the CLI's reports; a plan question it raises is a question like any other |
+| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. Plan mode, which the model enters by itself, is shown from the CLI's reports, and an Interrupt on a waiting plan sets the mode back; a plan question it raises is a question like any other |
 
 ### After a refused session move
 
@@ -301,6 +301,16 @@ display at its commit, even before the turn's `result`; an Interrupt request alo
 
 - **Interrupt** is an ordinary input. It takes the write slot ahead of held prompts and keeps the user's intended turn.
   **Measured:** its receipt comes within milliseconds; when idle it is harmless.
+- **An Interrupt on a waiting plan also takes the agent out of plan mode,** while noclip can't approve a plan. **Measured**
+  (2.1.332 and 2.1.355): after an Interrupt alone the agent stays in plan mode, and "go ahead" only brings the next
+  plan. So `set_permission_mode` goes in one write with the Interrupt, back to the mode in the process's first `init`,
+  and only if the process went from that mode to plan mode. An agent that began in plan mode stays in it. noclip starts
+  agents in the mode that asks least, so the mode is never a wider one. **Measured:** the plan is turned down first, a
+  message that waits in the CLI then starts in the other mode, and the mode alone doesn't approve a waiting plan.
+  - A refusal (`bypass_disabled`, for one) is kept as a `control_error` that matches no request, and the agent's record
+    goes on to say plan mode.
+  - An Interrupt with no plan waiting leaves the mode as it is: the agent goes on planning with the next message, and an
+    Interrupt on that plan takes it out.
 - **Drain** saves a local Stop and closes the input. **Measured:** the CLI finishes its turn and any prompts it already
   queued, then exits; a waiting question is withdrawn and queued work still runs.
 - **Stop now** follows the records side's Stop step:
@@ -333,10 +343,11 @@ display at its commit, even before the turn's `result`; an Interrupt request alo
 
 **The state,** version 1, at most 64 KiB encoded, in `box_processes.adapter_version` and `adapter_state`: the job's
 session; whether a turn has opened; the open turn's key, opening position and whether it has had its `init`; the
-latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the open questions (at most 64, one
-per request ID, all of the open turn, which isn't saved with them), each its request ID and its tool use ID's bytes,
-which JSON writes in base64 so that they can't grow under escaping and must be valid UTF-8 when read back; counts of
-unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
+latest `init`'s capability flags, model, mode and version (at most 16 KiB together); the first `init`'s mode (at most
+64 bytes, else none), and whether the process went from it to plan mode and is there; the open questions (at most 64,
+one per request ID, all of the open turn, which isn't saved with them), each its request ID, whether it's a plan, and
+its tool use ID's bytes, which JSON writes in base64 so that they can't grow under escaping and must be valid UTF-8
+when read back; counts of unrecognised frames and standard error bytes; the standard error tail (4 KiB). An
 unknown version is never read as empty: it suspends the child.
 
 ### For the records side

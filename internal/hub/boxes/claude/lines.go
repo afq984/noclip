@@ -61,7 +61,8 @@ type Block struct {
 var ErrDeferred = errors.New("claude: not in the first slice")
 
 // Supports reports whether this slice writes a line for a request kind.
-// Answers, login refreshes and mode, model or queue changes wait.
+// Answers, login refreshes and mode, model or queue changes wait. The mode that
+// goes back with an Interrupt is no request of its own.
 func Supports(kind string) error {
 	switch kind {
 	case "initialize", "prompt", "interrupt":
@@ -108,6 +109,14 @@ func InterruptLine(id string, cancelQueued bool) (Line, error) {
 		request["cancel_queued"] = true
 	}
 	return control(id, request)
+}
+
+// ModeLine sets the permission mode.
+func ModeLine(id, mode string) (Line, error) {
+	if mode == "" {
+		return Line{}, errLine
+	}
+	return control(id, object{"subtype": "set_permission_mode", "mode": mode})
 }
 
 // RefuseLine refuses a permission request, in words the agent can act on.

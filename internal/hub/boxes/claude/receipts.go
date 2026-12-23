@@ -15,6 +15,9 @@ const (
 	maxReason        = 1 << 10
 )
 
+// exitPlan is the tool that asks the user to approve a plan.
+const exitPlan = "ExitPlanMode"
+
 // controlState is what matching a withdrawal to its question needs: the open
 // turn's questions, one per request ID. A tool use ID is saved as bytes, which
 // encode in at most 4/3 of their length, so 64 of them leave room in the
@@ -26,6 +29,7 @@ type controlState struct {
 type openQuestion struct {
 	Request string `json:"request"`
 	ToolUse []byte `json:"toolUse"`
+	Plan    bool   `json:"plan,omitempty"` // it asks to approve a plan
 }
 
 func (s controlState) valid(turn *openTurn) bool {
@@ -145,7 +149,7 @@ func (d *decoder) receipt(end int64, f fields) {
 func permission(r fields) bool {
 	needs, given := r["requires_user_interaction"]
 	switch r.str("tool_name") {
-	case "", "AskUserQuestion", "ExitPlanMode":
+	case "", "AskUserQuestion", exitPlan:
 		return false
 	}
 	return r.str("subtype") == "can_use_tool" && (!given || string(needs) != "true")
@@ -217,7 +221,7 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		if r.str("subtype") == "can_use_tool" && d.Turn != nil && validUUID(id) && !open && toolUse != "" &&
 			len(toolUse) <= maxToolUse && len(d.Questions) < maxOpenQuestions && (!given || kind(needs) == 't' || kind(needs) == 'f') &&
 			d.observeWithin(maxQuestion, end, "question", d.Turn.Key, id, toolUse, p) {
-			d.Questions = append(d.Questions, openQuestion{id, []byte(toolUse)})
+			d.Questions = append(d.Questions, openQuestion{id, []byte(toolUse), r.str("tool_name") == exitPlan})
 			return
 		}
 		q := summary{}
