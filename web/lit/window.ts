@@ -6,11 +6,20 @@ export interface Turn {
   events: TranscriptEvent[];
   estimate: number;
 }
+/** noclip's notice of an agent this one started: one row until it's opened. */
+const notice = (e: TranscriptEvent) => e.kind === "user" && !!e.from?.event;
 /** Window by whole prompt turns, keeping a code block or expanded tool intact. */
 export function turns(events: TranscriptEvent[]): Turn[] {
   const result: Turn[] = [];
   for (const event of events) {
-    if (!result.length || (event.kind === "user" && event.source === "prompt"))
+    // Notices that follow each other stay in one turn, so that they stand close.
+    const last = result.at(-1)?.events.at(-1);
+    if (
+      !last ||
+      (event.kind === "user" &&
+        event.source === "prompt" &&
+        !(notice(event) && notice(last)))
+    )
       result.push({ id: placeKey(event), events: [], estimate: 0 });
     const turn = result.at(-1)!;
     turn.events.push(event);
@@ -31,6 +40,7 @@ export function turns(events: TranscriptEvent[]): Turn[] {
       for (const event of chunk) {
         if (event.kind === "result" && calls.has(event.callId)) continue;
         turn.estimate +=
+          notice(event) ||
           event.kind === "thinking" ||
           event.kind === "call" ||
           event.kind === "result"

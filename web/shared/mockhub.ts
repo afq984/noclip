@@ -830,7 +830,7 @@ export class MockHub {
     device = "terminal",
     publish = true,
     uid?: string,
-    from?: { agent?: string; name?: string },
+    from?: Extract<TranscriptEvent, { kind: "user" }>["from"],
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -2168,7 +2168,7 @@ export interface MockControl {
   replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], bounds?: ChatReplayBounds): void;
   appendChatEvents(events: TranscriptEvent[]): void;
   growTurn(m: string, key: string): void;
-  append(m: string, key: string, text: string, from?: { agent?: string; name?: string }): void;
+  append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
