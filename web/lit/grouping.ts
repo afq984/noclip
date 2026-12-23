@@ -8,26 +8,32 @@ export const placeKey = (event: TranscriptEvent) => event.uid ?? event.id;
 const isStep = (event: TranscriptEvent) =>
   event.kind === "call" || event.kind === "result" || event.kind === "thinking";
 
+/** Whether a call is a row of its own, something said between the user and the agent: a plan or a
+ * question. */
+export const ownRow = (event: TranscriptEvent) =>
+  event.kind === "call" &&
+  (event.tool === "proposal" || event.tool === "question");
+
 /** The same consecutive step groups drive rendering and unmeasured heights. */
 export function groupEvents(
   events: TranscriptEvent[],
   split?: (event: TranscriptEvent) => boolean,
 ): TranscriptEvent[][] {
   const chunks: TranscriptEvent[][] = [];
-  // A plan is a row of its own, never one of a number of steps, with its result wherever that
+  // A plan or a question is never one of a number of steps, and has its result wherever that
   // came.
-  const plans = new Map<string, TranscriptEvent[]>();
+  const alone = new Map<string, TranscriptEvent[]>();
   for (const event of events) {
     if (event.kind === "notice" && event.code === "channel") continue;
-    if (event.kind === "call" && event.tool === "proposal") {
+    if (event.kind === "call" && ownRow(event)) {
       const chunk: TranscriptEvent[] = [event];
-      plans.set(event.callId, chunk);
+      alone.set(event.callId, chunk);
       chunks.push(chunk);
       continue;
     }
-    const plan = event.kind === "result" && plans.get(event.callId);
-    if (plan) {
-      plan.push(event);
+    const own = event.kind === "result" && alone.get(event.callId);
+    if (own) {
+      own.push(event);
       continue;
     }
     const previous = chunks.at(-1);
@@ -37,7 +43,7 @@ export function groupEvents(
       previous &&
       isStep(previous[0]!) &&
       !split?.(previous[0]!) &&
-      !(previous[0]!.kind === "call" && previous[0]!.tool === "proposal")
+      !ownRow(previous[0]!)
     )
       previous.push(event);
     else chunks.push([event]);

@@ -68,6 +68,9 @@ const noticeWords: Record<NoticeEvent, [before: string, after: string]> = {
 export const isNotice = (e: TranscriptEvent) =>
   e.kind === "user" && !!e.from?.event;
 
+/** The call by which an agent turns to planning. It takes nothing and tells nothing. */
+const planning = "EnterPlanMode";
+
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor event!: TranscriptEvent;
@@ -194,6 +197,74 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 <span class="message-text">${said.text}</span>
               </div>
               ${said.more ? this.clip(said) : nothing}`
+          : nothing
+      }
+    </div>`;
+  }
+  /** A question is what the agent asked and the user answered, not a tool's output: the question,
+   * the answer under it, and opened the choices with the chosen ones marked. */
+  private question(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const r = this.result;
+    if (!r && this.onCard(e.callId)) return nothing;
+    const questions = e.questions ?? [];
+    const answers = r?.answers ?? [];
+    const answered = answers.map((a) => a.answer).join(" · ");
+    const unanswered = r?.status === "denied" || r?.status === "error";
+    const open = this.expanded;
+    return html`<div class="plan-row question-row" data-testid="question-row">
+      <button
+        class="step tool-toggle"
+        data-testid="tool-toggle"
+        aria-expanded=${open ? "true" : "false"}
+        @click=${() => {
+          this.expanded = !this.expanded;
+          this.model.unfold("tool", e.uid, this.expanded);
+        }}
+      >
+        <span class="chev" aria-hidden="true">›</span
+        ><span class="tool">Question</span
+        ><span class="target"
+          ><bdi>${questions[0]?.question ?? e.title}</bdi></span
+        >
+        ${questions.length > 1 ? html`<span class="chip">+${questions.length - 1}</span>` : nothing}
+        ${unanswered && !answered ? html`<span class="chip">not answered</span>` : nothing}
+      </button>
+      ${answered ? html`<p class="question-answer muted">${answered}</p>` : nothing}
+      ${
+        open
+          ? html`<div class="step-body tool-body" data-testid="tool-body">
+              ${questions.map((q, i) => {
+                const said = answers.find((a) => a.question === q.question);
+                // More than one choice comes as one answer, the labels joined by commas.
+                const chose = (label: string) =>
+                  said?.answer === label ||
+                  (!!q.multiple &&
+                    `, ${said?.answer ?? ""}, `.includes(`, ${label}, `));
+                const own =
+                  said && !q.options?.some((o) => chose(o.label))
+                    ? said.answer
+                    : "";
+                return html`${questions.length > 1 || i ? html`<p>${q.question}</p>` : nothing}
+                  <ul class="question-options">
+                    ${q.options?.map(
+                      (o) =>
+                        html`<li class=${chose(o.label) ? "chosen" : ""}>
+                          ${chose(o.label) ? html`<span aria-hidden="true">✓ </span><span class="sr-only">Chosen: </span>` : nothing}<b
+                            >${o.label}</b
+                          >
+                          ${o.description}
+                        </li>`,
+                    )}
+                    ${own ? html`<li class="chosen"><span aria-hidden="true">✓ </span><span class="sr-only">Your answer: </span>${own}</li>` : nothing}
+                  </ul>`;
+              })}
+              ${
+                // Without an answer for each, what the tool got back says what happened.
+                r && !answers.length && (r.text || r.more)
+                  ? html`<div class="muted">${this.clip(r)}</div>`
+                  : nothing
+              }
+            </div>`
           : nothing
       }
     </div>`;
@@ -325,6 +396,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           body = this.plan(e);
           break;
         }
+        if (e.tool === "question") {
+          body = this.question(e);
+          break;
+        }
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
@@ -340,18 +415,20 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           >
             <span class="chev" aria-hidden="true">›</span
             ><span class="tool"
-              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name}</span
+              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.name}</span
             >${
-              e.path
-                ? // Cut at its start, so that the name shows.
-                  html`<span class="target target--path" title=${e.path}
-                    ><bdi dir="ltr"
-                      >${shownPath(e.path, this.model.agent?.cwd)}</bdi
-                    ></span
-                  >`
-                : html`<span class="target"
-                    >${e.command?.text ?? e.title}</span
-                  >`
+              e.name === planning
+                ? nothing
+                : e.path
+                  ? // Cut at its start, so that the name shows.
+                    html`<span class="target target--path" title=${e.path}
+                      ><bdi dir="ltr"
+                        >${shownPath(e.path, this.model.agent?.cwd)}</bdi
+                      ></span
+                    >`
+                  : html`<span class="target"
+                      >${e.command?.text ?? e.title}</span
+                    >`
             }
             ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : lineCount(this.result.lines)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
           </button>
@@ -360,7 +437,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step-body tool-body"
             ?hidden=${!this.expanded}
           >
-            ${e.title && e.title !== e.command?.text && e.title !== e.path ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${e.title && e.title !== e.command?.text && e.title !== e.path && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
@@ -377,14 +454,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   </ul>`
                 : nothing
             }
-            ${e.questions?.map(
-              (q) =>
-                html`<p>${q.header} ${q.question}</p>
-                  <ul>
-                    ${q.options?.map((o) => html`<li>${o.label} ${o.description}</li>`)}
-                  </ul>`,
-            )}
-            ${!e.command && !e.diff && !e.agent && !e.plan && !e.query && !e.url ? html`<p>${e.title || e.name}</p>` : nothing}
+            ${!e.command && !e.diff && !e.agent && !e.plan && !e.query && !e.url && e.name !== planning ? html`<p>${e.title || e.name}</p>` : nothing}
             ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
           </div>
         </div>`;
