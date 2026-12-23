@@ -997,24 +997,21 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderWorking() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
+    // The hub lists no output line for a box's or the host's agent, so nothing is said of its
+    // output: the text growing above may be it.
+    const line =
+      m.agent?.line2?.text ?? (m.agent?.box ? "" : "Waiting for output");
+    const age =
+      m.agent?.box && m.agent.stale
+        ? asOf(m.agent)
+        : since === undefined
+          ? ""
+          : html`<hub-age precise .since=${since} .now=${m.now}></hub-age>`;
     return m.agent?.status === "working"
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"
-            >Working ·
-            ${
-              m.agent.box && m.agent.stale
-                ? asOf(m.agent) && `${asOf(m.agent)} ·`
-                : since !== undefined
-                  ? html`<hub-age
-                        precise
-                        .since=${since}
-                        .now=${m.now}
-                      ></hub-age>
-                      ·`
-                  : nothing
-            }
-            ${m.agent.line2?.text ?? "Waiting for output"}</span
+            >Working${age ? html` · ${age}` : nothing}${line ? ` · ${line}` : nothing}</span
           >${
             // A box agent can't be interrupted until the hub says it can (api.md §2.9).
             m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
