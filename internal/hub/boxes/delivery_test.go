@@ -284,6 +284,51 @@ func TestDeliveryRunEnds(t *testing.T) {
 	}
 }
 
+// An agent that ends by itself never said that it had its message. That one is
+// unconfirmed then, and the one behind it never went. In the same box, a message
+// to an agent that goes on stays as it was.
+func TestDeliveryAgentEnds(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.agent(t, id, "a", `read -r line; printf '%s\n' "$line" >>"$dir/in"; wait go`)
+	f.agent(t, id, "b", "wait quit")
+	until(t, "the agents", func() bool {
+		return f.run(t, id, "a") == "ready open - kept live" && f.run(t, id, "b") == "ready open - kept live"
+	})
+	quiet, behind := f.message(t, "device", id, "a", "1"), f.message(t, "device", id, "a", "2")
+	other := f.message(t, "device", id, "b", "1")
+	reads := func(message uint64) SendState {
+		t.Helper()
+		var rid string
+		check(t, f.db.DB.QueryRow("SELECT rid FROM box_sends WHERE box=? AND hub_id=?", id, message).Scan(&rid))
+		s, ok, err := ReadSend(t.Context(), f.db, "device", rid)
+		check(t, err)
+		if !ok {
+			t.Fatal("no message", message)
+		}
+		return s
+	}
+	until(t, "both writes", func() bool {
+		return f.says(t, id, quiet) == "dispatched written -" && f.says(t, id, other) == "dispatched written -"
+	})
+	before, stays := reads(quiet), reads(other)
+	if before.State != "sending" || reads(behind).State != "queued" {
+		t.Fatalf("reads %+v, and behind it %+v", before, reads(behind))
+	}
+	check(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0600))
+	until(t, "the run to end", func() bool { return reads(quiet).State == "done" })
+	if s := reads(quiet); s.Outcome != "unconfirmed" || s.Reason != "" || s.Version <= before.Version {
+		t.Errorf("reads %+v, was %+v", s, before)
+	}
+	if s := reads(behind); s.Outcome != "refused" || s.Reason != "agent_gone" {
+		t.Errorf("the one behind reads %+v", s)
+	}
+	if s := reads(other); !reflect.DeepEqual(s, stays) {
+		t.Errorf("the other agent's reads %+v, was %+v", s, stays)
+	}
+}
+
 // A message that waits for a new run ends with it when the run never starts,
 // also when nobody can tell. None is dropped while the start is pending.
 func TestDeliveryStartFails(t *testing.T) {
