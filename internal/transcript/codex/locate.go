@@ -78,10 +78,8 @@ func find(home, id string, segments bool) (string, error) {
 		}
 		for i := len(entries) - 1; i >= 0; i-- {
 			name := entries[i].Name()
-			p, e := jsonl.Contained(root, filepath.Join(dir, name))
-			if e != nil {
-				continue
-			}
+			// The name first: following links costs a call for each part of
+			// the path, and a home has thousands of rollouts.
 			if depth < 3 {
 				n := 2
 				if depth == 0 {
@@ -93,14 +91,21 @@ func find(home, id string, segments bool) (string, error) {
 				if _, e = strconv.Atoi(name); e != nil {
 					continue
 				}
+			} else if !strings.Contains(strings.ToLower(name), strings.ToLower(id)) {
+				continue
+			} else if got := RolloutID(name); got != id && !(segments && strings.HasPrefix(strings.ToLower(got), strings.ToLower(id)+"_")) {
+				continue
+			}
+			p, e := jsonl.Contained(root, filepath.Join(dir, name))
+			if e != nil {
+				continue
+			}
+			if depth < 3 {
 				if path, e := visit(p, depth+1); e == nil {
 					return path, nil
 				}
-			} else if got := RolloutID(name); got == id || (segments && strings.HasPrefix(strings.ToLower(got), strings.ToLower(id)+"_")) {
-				info, e := os.Stat(p)
-				if e == nil && info.Mode().IsRegular() {
-					return p, nil
-				}
+			} else if info, e := os.Stat(p); e == nil && info.Mode().IsRegular() {
+				return p, nil
 			}
 		}
 		return "", os.ErrNotExist

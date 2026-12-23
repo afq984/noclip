@@ -582,12 +582,15 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
   - Host agents' conversations (`m` is `box:host`, Claude Code), from the hub's records, `live` while the agent runs
-    and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row, unless the
-    terminal runs it now; with boxes off, host agents' conversations aren't listed as this computer's.
-  - While `local` isn't linked, this computer's Claude Code and Codex conversations from their files
-    (`~/.claude/projects`, `~/.codex/sessions`), `term` empty. A conversation also seen in a terminal is one row.
-    `lastSeenAt` is when the file was last written, `title` the first thing the user wrote in it, and a file with
-    none, or of a subagent, isn't listed. No row is `live`: nothing says whether its session still runs. Titles and
+    and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
+    terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
+  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
+    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
+    sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
+    one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
+    file was last written, `title` the first thing the user wrote in it, and a file with
+    none, or of a subagent, isn't listed. Without the link no row of this computer is
+    `live`: nothing says whether its session still runs. Titles and
     folders are kept in memory only. `q` searches those of the latest 500 files that had to be read, and older files
     by key.
 - **Summaries:** `{"t":"history.summaries","id","items":[{m,key}]}` (≤ 32 items) returns

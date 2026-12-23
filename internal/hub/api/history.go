@@ -36,7 +36,8 @@ type historyRow struct {
 	// Open says that conv.open of m and key would give the conversation.
 	Open bool `json:"open"`
 
-	file *history.Session // whose start is still to be read for title and folder
+	file      *history.Session // whose start is still to be read for title and folder
+	unsighted bool             // known from its file only, so it is listed only with a title
 }
 
 // after orders the list: the latest first, then by machine and key.
@@ -110,9 +111,9 @@ var errBadHistoryQuery = errors.New("bad history query")
 
 func (x *connection) history(req map[string]json.RawMessage, id string) {
 	openOnly := get[bool](req, "open")
-	// Without a link, this computer's rows come from its files too.
-	_, linked := x.s.Coords.Get("local")
-	files := !linked && x.s.Files != nil
+	// This computer's rows come from its files as much as from its terminals,
+	// with a link or without, so that the list doesn't depend on it.
+	files := x.s.Files != nil
 	var where []string
 	if files {
 		where = append(where, "machine<>'local'")
@@ -154,11 +155,11 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	}
 	// Looking through the folders is most of the cost: only for rows that need it.
 	var sessions []history.Session
-	if x.s.Files != nil && (files || len(hosts) > 0) {
+	if files {
 		sessions = x.s.Files.Sessions()
 		written(hosts, sessions)
 	}
-	if shown && !files {
+	if shown {
 		if hosts, err = x.notLive(hosts); err != nil {
 			x.err(id, "internal")
 			return
@@ -333,8 +334,8 @@ func written(hosts []historyRow, sessions []history.Session) {
 	}
 }
 
-// localRows is this computer's rows while it isn't linked: what was sighted in a
-// terminal and what the files hold, one for each conversation.
+// localRows is this computer's rows: what was sighted in a terminal and what the
+// files hold, one for each conversation. What a link says of one wins.
 func (x *connection) localRows(sessions []history.Session) ([]historyRow, error) {
 	hosted, err := x.hostKeys()
 	if err != nil {
@@ -344,24 +345,41 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 	if err != nil {
 		return nil, err
 	}
-	// The host agents' rows stand for theirs, when they're shown.
+	// The host agents' rows stand for theirs, when they're shown, but for one
+	// that a terminal runs now.
 	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
-		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] })
+		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] && !r.Live })
 	}
+	// A Codex session is sighted once for each stretch it was rewound to: the
+	// one that runs, or the latest, stands for all of them.
+	slices.SortFunc(sighted, func(a, b historyRow) int {
+		if a.Live != b.Live {
+			if a.Live {
+				return -1
+			}
+			return 1
+		}
+		return after(a, b)
+	})
+	_, linked := x.s.Coords.Get("local")
 	at := map[string]int{}
-	for i := range sighted {
-		at[conversation(sighted[i].Key)] = i
+	var out []historyRow
+	for _, r := range sighted {
+		if _, ok := at[conversation(r.Key)]; ok {
+			continue
+		}
+		at[conversation(r.Key)] = len(out)
 		// Without the link, nothing says that its terminal is still there.
-		sighted[i].Live = false
+		r.Open, r.Live = linked, r.Live && linked
+		out = append(out, r)
 	}
-	out := sighted
 	for i := range sessions {
 		s := &sessions[i]
 		if j, ok := at[conversation(s.Key)]; ok {
 			out[j].Open, out[j].file = true, s
 			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
 		} else if !hosted[s.Key] {
-			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s})
+			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, unsighted: true})
 		}
 	}
 	return out, nil
@@ -403,11 +421,11 @@ func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, ope
 		if r.file != nil && (!known || r.Cwd == "") && (q == "" || matches() || read < searchedFiles) {
 			read++
 			head, ok := x.s.Files.Head(*r.file)
-			if !ok && !known && r.M == "local" {
+			if !ok && !known && r.unsighted {
 				continue
 			}
 			r.Title, r.Cwd = cmp.Or(r.Title, head.Title), cmp.Or(r.Cwd, head.Cwd)
-		} else if r.file != nil && !known && r.M == "local" {
+		} else if r.file != nil && !known && r.unsighted {
 			continue
 		}
 		if matches() {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -80,11 +81,17 @@ func TestHistoryOfThisComputer(t *testing.T) {
 			t.Fatalf("got %s\nwant %s", a, b)
 		}
 	}
-	// newAPI's machine is up: files stay out, host agents don't.
-	rows, _ := ask(map[string]any{})
-	expect(rows, "box:host 00000003 Helper open=true", "elsewhere 00000008 Away open=true",
-		"local 00000009 Gone open=true", "local 00000002 In a terminal open=true")
+	// newAPI's machine is up: the files are listed all the same, and what the link
+	// says of a sighted conversation wins.
+	linked, _ := ask(map[string]any{})
+	expect(linked, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
+		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
+		"elsewhere 00000008 Away open=true", "local 00000009 Gone open=true")
+	if !linked[2].Live || linked[2].Term == "" {
+		t.Fatalf("%+v", linked[2])
+	}
 	f.fake.Up = false
+	var rows []historyRow
 	rows, _ = ask(map[string]any{})
 	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
 		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
@@ -130,7 +137,6 @@ func TestHistoryOfThisComputer(t *testing.T) {
 // A rewound Codex session, seen in a terminal under its first key, is one row.
 func TestHistoryOfARewoundSession(t *testing.T) {
 	f := newAPI(t)
-	f.fake.Up = false
 	home := t.TempDir()
 	computer := history.New(home)
 	f.s.Local, f.s.Files = computer, computer
@@ -139,13 +145,19 @@ func TestHistoryOfARewoundSession(t *testing.T) {
 	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	check(t, os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Again"}]}}`+"\n"), 0o600))
 	_, err := f.s.Store.DB.Exec(`DELETE FROM sightings;
-		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at) VALUES('local','codex/` + first + `','codex','t1','Seen',1,2)`)
+		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+			VALUES('local','codex/` + first + `','codex','t1','Before the rewind',1,2,2);
+		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at)
+			VALUES('local','codex/` + first + `_` + sessionID(2) + `','codex','t1','Seen',3,4)`)
 	check(t, err)
 	c, _ := connectWelcome(t, f)
-	send(t, c, map[string]any{"t": "history.query", "id": "h"})
-	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
-	if len(rows) != 1 || rows[0].Key != "codex/"+first || !rows[0].Open {
-		t.Fatalf("%+v", rows)
+	for i, up := range []bool{true, false} {
+		f.fake.Up = up
+		send(t, c, map[string]any{"t": "history.query", "id": strconv.Itoa(i)})
+		rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+		if len(rows) != 1 || rows[0].Key != "codex/"+first+"_"+sessionID(2) || !rows[0].Open || rows[0].Live != up {
+			t.Fatalf("linked %v: %+v", up, rows)
+		}
 	}
 }
 
