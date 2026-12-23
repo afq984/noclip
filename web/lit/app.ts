@@ -420,8 +420,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                   : "sends when the turn ends"
               : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
-    // Stop takes Send's place while a box agent's turn is open and nothing is typed.
-    const turn = a.box && !held && !m.draft.trim() ? a.turn : undefined;
+    // Stop takes Send's place while a box agent's turn is open and nothing is typed. A
+    // suspended or stopping agent keeps its turn, but takes no Interrupt (api.md §2.9).
+    const interruptible = a.driver?.state === "live" && !a.driver.reason;
+    const turn = interruptible && !held && !m.draft.trim() ? a.turn : undefined;
     const stop = turn ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;

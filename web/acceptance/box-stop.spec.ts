@@ -15,8 +15,10 @@ const sends = (page: Page) =>
       aim: s.request.kind === "interrupt" ? s.request.aim : undefined,
     })),
   );
-const fail = (page: Page, how: "busy" | "unacknowledged" | "harness_refused") =>
-  page.evaluate((how) => window.__mockHub!.failNextBox(how), how);
+const fail = (
+  page: Page,
+  how: "busy" | "unacknowledged" | "harness_refused" | "turn_ending",
+) => page.evaluate((how) => window.__mockHub!.failNextBox(how), how);
 
 /** Opens the one agent of a mock box scenario, the clock held. */
 async function open(page: Page, scenario: string) {
@@ -169,3 +171,38 @@ test("no Stop where nothing can be sent", async ({ page }) => {
   await expect(send(page)).toBeDisabled();
   await expect(stop(page)).toHaveCount(0);
 });
+
+test("a turn that was already ending is no error", async ({ page }) => {
+  await open(page, "working");
+  await expect(stop(page)).toBeVisible();
+  await page.clock.runFor(700);
+  await fail(page, "turn_ending");
+  await stop(page).click();
+  await expect(hint(page)).toHaveText("Stopping…");
+  await page.clock.runFor(1000);
+  await expect(hint(page)).toHaveText("Stopping…");
+  await expect(page.getByText("Couldn’t stop it")).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", { turn: "" }),
+  );
+  await expect(stop(page)).toHaveCount(0);
+});
+
+// Both keep the turn, and the hub refuses an Interrupt of either.
+for (const [what, driver] of [
+  ["suspended", { state: "live", reason: "session_moved" }],
+  ["stopping", { state: "stopping" }],
+] as const)
+  test(`no Stop for an agent that is ${what}`, async ({ page }) => {
+    await open(page, "working");
+    await expect(stop(page)).toBeVisible();
+    await page.evaluate(
+      (driver) =>
+        window.__mockHub!.boxScene("a-scenario", {
+          driver: { ...driver, run: "j-scenario" },
+        }),
+      driver,
+    );
+    await expect(stop(page)).toHaveCount(0);
+    await expect(send(page)).toBeDisabled();
+  });

@@ -56,7 +56,13 @@ export class BoxStops {
   }
   /** `delivered` says only that the harness got it: the turn ends with its own result. */
   receive(state: BoxSendState) {
-    if (state.state === "done" && state.outcome !== "delivered")
+    // `turn_changed` is no error: what the user wanted to stop has ended, or is ending.
+    // "Stopping…" stays until the agent's turn goes.
+    if (
+      state.state === "done" &&
+      state.outcome !== "delivered" &&
+      state.reason !== "turn_changed"
+    )
       this.fail(
         state.rid,
         state.outcome === "unknown" || state.outcome === "unconfirmed"
