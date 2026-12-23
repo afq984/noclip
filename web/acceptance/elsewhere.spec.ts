@@ -143,7 +143,7 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
   await sheet.getByRole("button", { name: "Stop agent" }).click();
   for (const row of [0, 1])
     await expect(waiting(page).nth(row)).toContainText(
-      "Not sent: the agent ended. Your text is kept.",
+      /Not sent\s*·\s*Send again/,
     );
   // Once resumed, "Send again" goes to the new run.
   await page.getByTestId("resume").click();

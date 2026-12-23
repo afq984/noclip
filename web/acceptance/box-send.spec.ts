@@ -116,7 +116,7 @@ test("a message the box never got says so and can be sent again", async ({
   await open(page, "background");
   await page.evaluate(() => window.__mockHub!.failNextBox("not_written"));
   await send(page, "Are you there?");
-  await expect(pending(page)).toContainText("Your text is kept.");
+  await expect(pending(page)).toContainText("never reached the agent");
   await expect(said(page)).toHaveCount(0);
   await pending(page).getByRole("button", { name: "Send again" }).click();
   await expect(said(page)).toHaveText(["Are you there?"]);
@@ -149,9 +149,7 @@ test("a refused message's text goes back to the field, or away", async ({
   await send(page, "First.");
   await expect(pending(page)).toContainText("The agent dropped it");
   await field(page).fill("Typed since.");
-  await pending(page)
-    .getByRole("button", { name: "Edit retained text" })
-    .click();
+  await pending(page).getByRole("button", { name: "Edit" }).click();
   await expect(pending(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue("Typed since.\nFirst.");
   await page.evaluate(() => window.__mockHub!.failNextBox("harness_refused"));
@@ -240,7 +238,7 @@ test("a queued message the agent then refuses comes back with Send again", async
   await expect(pending(page)).toHaveCount(0);
   await page.evaluate(() => window.__mockHub!.refuseWaiting());
   await expect(pending(page)).toContainText(
-    "The agent dropped it before starting on it. Your text is kept.",
+    "The agent dropped it before starting on it.",
   );
   await pending(page).getByRole("button", { name: "Send again" }).click();
   await status(page, "idle"); // the mock's agent still works on the first turn
