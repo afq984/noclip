@@ -117,6 +117,25 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
   @state() private accessor file: FileSelection | undefined;
+  /** Where the cursor was in the message field when Settings or History was opened. */
+  private typing: { agent: string; from: number; to: number } | undefined;
+  /** The list's button for a page is about to take the focus from wherever it is. */
+  private pagePressed = (event: Event) => {
+    if (isPage(this.hub.route)) return;
+    if (!(event.target as Element).closest("[data-page]")) return;
+    const a = this.hub.agent,
+      at = document.activeElement;
+    this.typing =
+      a &&
+      at instanceof HTMLTextAreaElement &&
+      at.matches("[data-testid=composer-input]")
+        ? {
+            agent: `${a.m}/${a.term}`,
+            from: at.selectionStart,
+            to: at.selectionEnd,
+          }
+        : undefined;
+  };
   private composerField: HTMLTextAreaElement | null = null;
   private composerValue = "";
   private composerWidth = 0;
@@ -153,6 +172,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.addEventListener("box-new", this.openNewBox);
     this.addEventListener("click", this.rowClicked);
     this.addEventListener("page-leave", this.leaveAsked);
+    this.addEventListener("pointerdown", this.pagePressed, true);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -1340,7 +1360,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   private pageTop = 0;
   /** The page the focus was last moved for, or "". */
   private pageFocused = "";
-  /** Opening a page moves the focus into it, and leaving gives it back to the list's button. */
+  /** Opening a page moves the focus into it, and leaving gives it back to where it was: the
+   * message field's cursor, else the list's button. */
   private focusPage() {
     const page = isPage(this.hub.route) ? this.hub.route : "",
       left = this.pageFocused;
@@ -1358,8 +1379,26 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? "#history-search"
           : ".page-back, .page-close",
       )?.focus({ preventScroll: true });
-    else if (document.activeElement === document.body)
-      shown(`hub-agents [data-page="${left}"]`)?.focus({ preventScroll: true });
+    else {
+      const at = document.activeElement,
+        button = shown(`hub-agents [data-page="${left}"]`);
+      // Not from where the reader has gone meanwhile.
+      if (at !== document.body && at !== button) return;
+      if (!this.backToTyping()) button?.focus({ preventScroll: true });
+    }
+  }
+  private backToTyping() {
+    const was = this.typing,
+      a = this.hub.agent,
+      field = this.querySelector<HTMLTextAreaElement>(
+        "[data-testid=composer-input]",
+      );
+    this.typing = undefined;
+    if (!was || !field || !a || `${a.m}/${a.term}` !== was.agent) return false;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(was.from, was.to);
+    cameByItself(field);
+    return true;
   }
   private historyView() {
     const m = this.hub;
