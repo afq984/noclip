@@ -1381,19 +1381,20 @@ export class HubApp extends SignalWatcher(LitElement) {
       )?.focus({ preventScroll: true });
     else {
       const at = document.activeElement,
-        button = shown(`hub-agents [data-page="${left}"]`);
+        button = shown(`hub-agents [data-page="${left}"]`),
+        was = this.typing;
+      // Of this time only: a page opened later without the field has nothing to go back to.
+      this.typing = undefined;
       // Not from where the reader has gone meanwhile.
       if (at !== document.body && at !== button) return;
-      if (!this.backToTyping()) button?.focus({ preventScroll: true });
+      if (!this.backToTyping(was)) button?.focus({ preventScroll: true });
     }
   }
-  private backToTyping() {
-    const was = this.typing,
-      a = this.hub.agent,
+  private backToTyping(was: typeof this.typing) {
+    const a = this.hub.agent,
       field = this.querySelector<HTMLTextAreaElement>(
         "[data-testid=composer-input]",
       );
-    this.typing = undefined;
     if (!was || !field || !a || `${a.m}/${a.term}` !== was.agent) return false;
     field.focus({ preventScroll: true });
     field.setSelectionRange(was.from, was.to);
