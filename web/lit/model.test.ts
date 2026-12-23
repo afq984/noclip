@@ -884,6 +884,24 @@ test("a host agent's row reads done until its result has been on screen", async 
       upsert: [a],
     });
   const shown = () => shownStatus(model, model.agents[0]!);
+  const list = (a: Agent) =>
+    receive({
+      t: "agents.snapshot",
+      epoch: "e",
+      v: 1,
+      agents: [a],
+      machines: model.machines,
+    });
+  // A device that has had no list says Done of nothing, and takes its first as seen.
+  model.read = {};
+  model.agents = [agent(1)];
+  assert.equal(shown(), "idle");
+  list(agent(1));
+  assert.equal(shown(), "idle");
+  // What finished while the app was closed is Done with the next list.
+  list(agent(2));
+  assert.equal(shown(), "done");
+  model.read = { "first list": 1 };
   // Nothing finished yet.
   model.agents = [agent(0)];
   assert.equal(shown(), "idle");

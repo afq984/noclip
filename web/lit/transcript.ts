@@ -1056,6 +1056,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         page?.liveness.state === "none");
     // With nothing said, why it didn't start is all there is to show (boxEnd).
     const unstarted = !events.length && agent?.driver?.state === "failed";
+    // A message of the user's own stands there before the page does. Neither line that waits
+    // for the page is said then: it would move the message as it went.
+    const own = !!m.boxSends.of(agent).length;
     const away = m.away(),
       cannot = away && awayLine(away);
     if (m.chat.on && !page && !waiting)
@@ -1068,7 +1071,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${unstarted ? nothing : waiting ? html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>` : !page ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
+      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`

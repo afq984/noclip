@@ -16,6 +16,8 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
+/** The key in `read` that says this device has had its first list of agents from the hub. */
+export const firstList = "first list";
 /** Where `read` keeps how many results of a box's or host agent this device has seen. */
 export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
 /**
@@ -26,7 +28,11 @@ export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
 export function shownStatus(model: HubStore, a: Agent) {
   if (!a.box || a.status !== "idle") return a.status;
   if (a.background?.agents) return "working";
-  return a.completionSeq > (model.read[resultsSeen(a)] ?? 0) ? "done" : "idle";
+  // Nothing is Done before the first list: a stored one may be from before this was kept.
+  return model.read[firstList] &&
+    a.completionSeq > (model.read[resultsSeen(a)] ?? 0)
+    ? "done"
+    : "idle";
 }
 const counted = (n: number, what: string) => `${n} ${what}${n > 1 ? "s" : ""}`;
 /** A row's second line for work in the background: its agents, or, with no turn open, its

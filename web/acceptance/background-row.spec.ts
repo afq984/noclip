@@ -14,7 +14,7 @@ async function open(page: Page, width: number) {
   await page.goto("/?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
 }
-const scene = (page: Page, background: object, completionSeq = 0) =>
+const scene = (page: Page, background: object, completionSeq = 3) =>
   page.evaluate(
     ([background, completionSeq]) =>
       window.__mockHub!.boxScene("a-2-idle", {
@@ -28,11 +28,11 @@ const scene = (page: Page, background: object, completionSeq = 0) =>
 test("subagents keep it working; a command doesn't", async ({ page }) => {
   await open(page, 390);
   const idle = row(page, "a-2-idle");
-  await scene(page, { agents: 2, commands: 1 }, 1);
+  await scene(page, { agents: 2, commands: 1 }, 4);
   await expect(idle.locator(".row-state")).toContainText("Working");
   await expect(idle.locator(".mark")).toHaveClass(/mark--working/);
   await expect(idle.locator(".row-line2")).toContainText("2 subagents");
-  await scene(page, { commands: 1 }, 1);
+  await scene(page, { commands: 1 }, 4);
   await expect(idle.locator(".row-state")).toContainText("Done");
   await expect(idle.locator(".row-line2")).toContainText("1 command running");
 });

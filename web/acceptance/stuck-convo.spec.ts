@@ -66,3 +66,22 @@ test("a stuck box has Stop box… where Resume stood", async ({ page }) => {
     page.getByRole("dialog").getByRole("button", { name: "Stop box" }),
   ).toBeVisible();
 });
+
+test("a box that still takes messages has no Stop box… there", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-background",
+  );
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await listed(page, "b-scenario", {
+    label: "changed",
+    reason: "settings_changed",
+  });
+  await expect(
+    page.getByTestId("conversation").locator("header"),
+  ).toContainText("changed");
+  await expect(button(page, "Stop box…")).toHaveCount(0);
+  await page.getByTestId("composer-input").fill("Go on.");
+  await expect(page.getByTestId("composer-send")).toBeEnabled();
+});
