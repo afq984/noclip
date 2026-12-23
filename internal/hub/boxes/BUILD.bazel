@@ -86,6 +86,7 @@ go_test(
         "exited_test.go",
         "faulted_test.go",
         "helper_test.go",
+        "history_cost_test.go",
         "host_test.go",
         "hostfolder_test.go",
         "initialize_cut_test.go",
