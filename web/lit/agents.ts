@@ -251,7 +251,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
     // Nothing is timed of one that's ending.
-    const age = stale
+    // Without a connection the ages stay: the strip says since when nothing is new. One whose box
+    // the hub can't reach is dated.
+    const age = a.stale
       ? asOf(a)
       : a.since === undefined || a.driver?.state === "stopping"
         ? ""

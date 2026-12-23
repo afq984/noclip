@@ -190,6 +190,22 @@ export class HubState {
   set online(value: boolean) {
     this._online.set(value);
   }
+  private _lostAt = new Signal.State<number | undefined>(undefined);
+  /** When this page lost its connection, while it has none. */
+  get lostAt() {
+    return this._lostAt.get();
+  }
+  set lostAt(value: number | undefined) {
+    this._lostAt.set(value);
+  }
+  private _lostLong = new Signal.State<boolean>(false);
+  /** There has been no connection for long enough to say so: a hub's restart is over sooner. */
+  get lostLong() {
+    return this._lostLong.get();
+  }
+  set lostLong(value: boolean) {
+    this._lostLong.set(value);
+  }
   private _ready = new Signal.State<boolean>(false);
   get ready() {
     return this._ready.get();

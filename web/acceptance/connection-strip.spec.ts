@@ -1,0 +1,49 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// What a lost connection moves and says (tasks/first-day-ux-6.md, 5 and 6).
+
+const strip = (page: Page) => page.getByTestId("connection-state");
+async function open(page: Page) {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+}
+
+test("a short break moves nothing, and a longer one says since when", async ({
+  page,
+}) => {
+  await open(page);
+  // A hub's restart: the strip never comes.
+  const came = await page.evaluate(async () => {
+    let came = false;
+    const watch = new MutationObserver(() => {
+      came ||= !!document.querySelector('[data-testid="connection-state"]');
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    window.__mockHub!.online(false);
+    await new Promise((done) => setTimeout(done, 1000));
+    window.__mockHub!.online(true);
+    await new Promise((done) => setTimeout(done, 1500));
+    watch.disconnect();
+    return came;
+  });
+  expect(came).toBe(false);
+  const row = page.locator('.machine-groups [data-agent="devbox/permission"]');
+  const before = await row.innerText();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(strip(page)).toContainText(
+    /Offline since \d\d:\d\d · showing saved state/,
+  );
+  // The ages stay: the strip has said what there is to say.
+  await expect(row).toHaveText(before, { useInnerText: true });
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("a device that is offline says so at once", async ({ page }) => {
+  await open(page);
+  await page.context().setOffline(true);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(strip(page)).toContainText("Offline since", { timeout: 1000 });
+});

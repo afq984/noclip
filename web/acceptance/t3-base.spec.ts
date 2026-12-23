@@ -708,7 +708,9 @@ test.describe("the desktop list gives the name line 1", () => {
       await expect(page.getByTestId("app-ready")).toBeVisible();
       if (!online) {
         await page.evaluate(() => window.__mockHub!.online(false));
-        await expect(page.getByTestId("agents-list")).toContainText("as of");
+        await expect(
+          page.locator(".machine-groups .stale").first(),
+        ).toBeVisible();
       }
       const rows = await rowFacts(page);
       expect(rows.length).toBeGreaterThan(4);
@@ -798,9 +800,9 @@ for (const size of [
         // A point on the strip's text lands on the strip, not on the transcript behind it.
         const onStrip = await strip(page).evaluate((el) => {
           const range = document.createRange();
-          const words = document
-            .createTreeWalker(el, NodeFilter.SHOW_TEXT)
-            .nextNode()!;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let words = walker.nextNode()!;
+          while (!words.textContent!.trim()) words = walker.nextNode()!;
           range.selectNodeContents(words);
           const box = range.getBoundingClientRect();
           const target = document.elementFromPoint(
@@ -1148,15 +1150,16 @@ for (const online of [true, false])
     await expect(page.getByTestId("app-ready")).toBeVisible();
     if (!online) {
       await page.evaluate(() => window.__mockHub!.online(false));
-      await expect(page.getByTestId("agents-list")).toContainText("as of");
+      await expect(
+        page.locator(".machine-groups .stale").first(),
+      ).toBeVisible();
     }
     const row = page.locator(
       '.machine-groups [data-agent="devbox/permission"]',
     );
     await expect(row.locator(".row-line2")).toHaveCount(0);
+    // Offline too: the strip says since when nothing is new.
     await expect(row).toHaveAccessibleName(
-      online
-        ? /^permission Needs approval · \d+m$/
-        : /^permission Needs approval · as of \d\d:\d\d$/,
+      /^permission Needs approval · \d+m$/,
     );
   });
