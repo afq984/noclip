@@ -1877,10 +1877,8 @@ export class HubStore extends HubState {
           this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
             text: said,
           })
-        ) {
-          this.terminalWords.told(this, { ...a.box!, text: said });
+        )
           await this.clearSent(draftKey, text);
-        }
         return;
       }
       if (!(await this.boxSends.press(this, a, text, inField))) return;

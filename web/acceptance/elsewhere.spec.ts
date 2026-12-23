@@ -262,6 +262,73 @@ test("messages aren't held once both went on, and other words leave the strip", 
   await expect(strip(page)).toBeVisible();
 });
 
+test("words sent earlier don't end the strip for what was said since", async ({
+  page,
+}) => {
+  await open(page, { elsewhere: both, status: "working" });
+  await put(page).click();
+  await send(page).click();
+  await expect(waiting(page)).toHaveCount(1);
+  // The terminal is opened again and more is said, while the message still waits.
+  await scene(page, { elsewhere: { ...both, said: "s2" } });
+  await apart(page);
+  await put(page).click();
+  await expect(field(page)).toHaveValue(inField);
+  const rest = () =>
+    page.evaluate(
+      (term) => window.__mockHub!.setStatus("box:host", term, "idle"),
+      term,
+    );
+  await rest();
+  await expect(waiting(page)).toHaveCount(0);
+  await apart(page);
+  await expect(strip(page)).toContainText("both went on");
+  // The one that carries the newer words does end it.
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  await rest();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+/** The words as the answer to an open question: the field answers it. */
+async function answering(page: Page) {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
+  await expect(page.getByTestId("ask-card")).toBeVisible();
+  await page.evaluate(
+    (both) =>
+      window.__mockHub!.boxScene("a-scenario", { elsewhere: { ...both } }),
+    both,
+  );
+  await put(page).click();
+  await expect(field(page)).toHaveValue(inField);
+}
+
+test("sent as an answer, the words end the strip once it's delivered", async ({
+  page,
+}) => {
+  await answering(page);
+  await send(page).click();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("a refused answer leaves the strip, and the words in the field", async ({
+  page,
+}) => {
+  await answering(page);
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  await apart(page);
+  await expect(strip(page)).toContainText("both went on");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseAnswers("question_answered"),
+  );
+  await expect(field(page)).toHaveValue(inField);
+  await expect(strip(page)).toContainText("both went on");
+});
+
 test("× ends it", async ({ page }) => {
   await open(page, { elsewhere: both });
   await dismiss(page).click();

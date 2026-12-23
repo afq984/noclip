@@ -4,7 +4,7 @@ import type { HubStore } from "./model.ts";
 
 // An agent and a terminal both went on (api.md §2.9, "Another program in the session"): the agent
 // doesn't know what was said in the terminal. The words go into the field, for the user to send or
-// not; the hub is told once they're sent, or on the strip's ×.
+// not; the hub is told on the strip's ×, or once the agent has a message that carries them.
 
 const heading = "Said in a terminal meanwhile:";
 /** A message's limit (api.md §2.9), in bytes. */
@@ -12,6 +12,8 @@ const textBytes = 16384;
 const storageKey = "terminalWords";
 const utf8 = new TextEncoder();
 const size = (s: string) => utf8.encode(s).length;
+
+export const hasWords = (s: string) => s.includes(heading);
 
 /** `s` cut to `room` bytes, ending "…" where something is left out. */
 function cutTo(s: string, room: number, more: boolean) {
@@ -43,25 +45,32 @@ export function withWords(
   return before + cutTo(text, room, !!cut);
 }
 
-/** What was put in a field and not yet sent, or sent and not yet told to the hub. */
-type Put = { said: string; sent?: true };
-type Puts = Record<string, Put>;
+/** A message or an answer that was sent with the words in it. */
+type Carrier = { box: string; agent: string; said: string; taken?: true };
+type Saved = {
+  /** The `said` last put into each agent's field. */
+  puts: Record<string, string>;
+  /** By `rid`, bound as it's sent, so that it never stands for words that came later. */
+  carriers: Record<string, Carrier>;
+};
+/** More than can be under way at once; the oldest are ones the agent never took. */
+const carried = 20;
 type Where = { box: string; agent: string };
 const idOf = ({ box, agent }: Where) => `${box}/${agent}`;
 
 export class TerminalWords {
-  private puts = new Signal.State<Puts>({});
+  private saved = new Signal.State<Saved>({ puts: {}, carriers: {} });
   /** The requests under way, by agent. */
   private busy = new Signal.State(new Set<string>());
   /** The `said` whose words the hub couldn't give. */
   private lost = new Signal.State(new Set<string>());
   private tried = new Set<string>();
 
-  restore(saved: Puts | undefined) {
-    this.puts.set(saved ?? {});
+  restore(saved: Saved | undefined) {
+    this.saved.set(saved ?? { puts: {}, carriers: {} });
   }
   reset() {
-    this.puts.set({});
+    this.restore(undefined);
     this.busy.set(new Set());
     this.lost.set(new Set());
     this.tried.clear();
@@ -80,47 +89,61 @@ export class TerminalWords {
     if (!a.box || !said || this.getting(a)) return;
     const id = idOf(a.box);
     const key = model.draftKey;
-    const has = () => (model.drafts[key] ?? "").includes(heading);
+    const has = () => hasWords(model.drafts[key] ?? "");
     // They're there already.
-    if (this.puts.get()[id]?.said === said && has()) return;
+    if (this.saved.get().puts[id] === said && has()) return;
     const reply = await this.ask(model, a.box, {
       t: "elsewhere.fetch",
       said,
     });
     if (reply?.t === "elsewhere.words") {
       model.putDraft(key, withWords(model.drafts[key] ?? "", reply));
-      this.keep(model, id, { said });
+      this.keep(model, { puts: { [id]: said } });
     } else if (reply?.t === "err" && reply.code === "internal")
       // The hub can't give them. Any other error leaves the button: `not_found` is for an older
       // `said`, whose successor is on its way, and `rate_limited` passes.
       this.lost.set(new Set(this.lost.get()).add(said));
   }
-  /** The strip's ×, and the end of words that were sent. */
+  /** The strip's ×, and the end of words that the agent has. */
   async dismiss(model: HubStore, a: Agent) {
     const said = a.elsewhere?.said;
     if (!a.box || !said || this.getting(a)) return;
     await this.ask(model, a.box, { t: "elsewhere.dismiss", said });
   }
-  /** A message of this device's was taken by the agent: if it carries the words that were put in
-   * its field, the strip has done its work. */
-  told(model: HubStore, at: Where & { text: string }) {
-    const id = idOf(at);
-    const put = this.puts.get()[id];
-    if (!put || put.sent || !at.text.includes(heading)) return;
-    this.keep(model, id, { ...put, sent: true });
+  /** A message or an answer is on its way, sent with `text`. One that is sent again takes over
+   * what the one before it, `from`, carried. */
+  carry(model: HubStore, rid: string, at: Where, text: string, from?: string) {
+    const { puts, carriers } = this.saved.get();
+    const said = from === undefined ? puts[idOf(at)] : carriers[from]?.said;
+    if (!said || !hasWords(text)) return;
+    this.keep(model, {
+      carriers: { [rid]: { box: at.box, agent: at.agent, said } },
+    });
+  }
+  /** The text of `rid` is back in a field that held none of the words. */
+  back(model: HubStore, rid: string) {
+    const c = this.saved.get().carriers[rid];
+    if (c) this.keep(model, { puts: { [idOf(c)]: c.said } });
+  }
+  /** The agent has `rid`: if it carried the words, the strip has done its work. */
+  taken(model: HubStore, rid: string) {
+    const c = this.saved.get().carriers[rid];
+    if (!c || c.taken) return;
+    this.keep(model, { carriers: { [rid]: { ...c, taken: true } } });
     this.listed(model);
   }
   /** The list of agents has changed. */
   listed(model: HubStore) {
     if (!model.online) return;
-    for (const [id, put] of Object.entries(this.puts.get())) {
-      if (!put.sent || this.tried.has(put.said)) continue;
-      const a = model.agents.find((a) => a.box && idOf(a.box) === id);
+    for (const c of Object.values(this.saved.get().carriers)) {
+      if (!c.taken || this.tried.has(c.said)) continue;
+      const a = model.agents.find((a) => a.box && idOf(a.box) === idOf(c));
       // Not where more was said since: nobody dismisses what they haven't seen.
-      if (a?.elsewhere?.state !== "both" || a.elsewhere.said !== put.said)
+      if (a?.elsewhere?.state !== "both" || a.elsewhere.said !== c.said)
         continue;
+      if (this.getting(a)) continue;
       // Once a connection, so that a refusal isn't asked about again and again.
-      this.tried.add(put.said);
+      this.tried.add(c.said);
       void this.dismiss(model, a);
     }
   }
@@ -146,9 +169,15 @@ export class TerminalWords {
     this.busy.set(busy);
     return reply;
   }
-  private keep(model: HubStore, id: string, put: Put) {
-    const next = { ...this.puts.get(), [id]: put };
-    this.puts.set(next);
+  private keep(model: HubStore, more: Partial<Saved>) {
+    const { puts, carriers } = this.saved.get();
+    const next = {
+      puts: { ...puts, ...more.puts },
+      carriers: Object.fromEntries(
+        Object.entries({ ...carriers, ...more.carriers }).slice(-carried),
+      ),
+    };
+    this.saved.set(next);
     void model.storage.set(storageKey, next);
   }
 }
