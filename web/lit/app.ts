@@ -1296,7 +1296,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${m.history.length ? "No past conversations" : "No conversations yet"}
               </h2>
               <p>
-                ${m.history.length ? "Those in your list show up in a search." : "They appear once the hub has seen an agent."}
+                ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
               </p>
               ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
             </div>`

@@ -143,12 +143,18 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
   );
   await sheet.getByRole("button", { name: "Stop agent" }).click();
   for (const row of [0, 1])
-    await expect(waiting(page).nth(row)).toContainText(
-      /Not sent\s*·\s*Send again/,
-    );
-  // Once resumed, "Send again" goes to the new run.
+    await expect(waiting(page).nth(row)).toContainText(/Not sent\s*·\s*Edit/);
+  await expect(page.getByTestId("send-again")).toHaveCount(0);
+  // Once resumed, "Send again" is offered, and goes to the new run.
   await page.getByTestId("resume").click();
   await expect.poll(async () => (await agent(page)).state).toBe("live");
+  const again = waiting(page).first().getByTestId("send-again");
+  await expect(again).toBeEnabled();
+  // Without a connection it stays, and looks it.
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(again).toBeDisabled();
+  await expect(again).toHaveCSS("font-weight", "400");
+  await page.evaluate(() => window.__mockHub!.online(true));
   await waiting(page).first().getByTestId("send-again").click();
   await expect(page.getByTestId("send-refusal")).toHaveCount(1);
   const { run } = await agent(page);

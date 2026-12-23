@@ -211,6 +211,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const answered = answers.map((a) => a.answer).join(" · ");
     const unanswered = r?.status === "denied" || r?.status === "error";
     const open = this.expanded;
+    // Opened, each answer that belongs to a question is marked among its choices.
+    const marked =
+      !!answers.length &&
+      answers.every((a) => questions.some((q) => q.question === a.question));
+    const line = answered || (unanswered ? "Not answered" : "");
     return html`<div class="plan-row question-row" data-testid="question-row">
       <button
         class="step tool-toggle"
@@ -226,10 +231,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         ><span class="target"
           ><bdi>${questions[0]?.question ?? e.title}</bdi></span
         >
-        ${questions.length > 1 ? html`<span class="chip">+${questions.length - 1}</span>` : nothing}
-        ${unanswered && !answered ? html`<span class="chip">not answered</span>` : nothing}
+        ${questions.length > 1 ? html`<span class="chip">${questions.length - 1} more</span>` : nothing}
       </button>
-      ${answered ? html`<p class="question-answer muted">${answered}</p>` : nothing}
+      ${line && !(open && marked) ? html`<p class="question-answer muted">${line}</p>` : nothing}
       ${
         open
           ? html`<div class="step-body tool-body" data-testid="tool-body">

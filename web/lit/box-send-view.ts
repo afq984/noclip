@@ -117,22 +117,27 @@ export function boxPending(
           >
             <span>${wrong.why}</span>
             <span aria-hidden="true">·</span>
-            <button
-              class="text-button not-sent__again"
-              data-testid="send-again"
-              data-once
-              ?disabled=${!model.online || !!boxHold(model, a)}
-              @click=${() => {
-                if (
-                  !wrong.risky ||
-                  window.confirm("It may already be there. Send again?")
-                )
-                  void sends.again(model, m);
-              }}
-            >
-              Send again
-            </button>
-            <span aria-hidden="true">·</span>
+            ${
+              // Not while the agent can't take a message: it comes back when it can.
+              boxHold(model, a)
+                ? nothing
+                : html`<button
+                      class="text-button not-sent__again"
+                      data-testid="send-again"
+                      data-once
+                      ?disabled=${!model.online}
+                      @click=${() => {
+                        if (
+                          !wrong.risky ||
+                          window.confirm("It may already be there. Send again?")
+                        )
+                          void sends.again(model, m);
+                      }}
+                    >
+                      Send again
+                    </button>
+                    <span aria-hidden="true">·</span>`
+            }
             <button
               class="text-button"
               data-once

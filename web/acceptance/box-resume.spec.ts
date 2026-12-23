@@ -62,7 +62,7 @@ for (const [what, viewport, touch] of [
       page,
     }) => {
       await open(page, "ended");
-      await expect(hint(page)).toHaveText("Can't send: the agent has ended");
+      await expect(hint(page)).toHaveText("Can't send: the agent is stopped");
       await field(page).fill("Then the README.");
       await expect(send(page)).toBeDisabled();
       const run = (await driver(page)).run;
@@ -222,13 +222,13 @@ test("agent_state is no error: the app waits for the list", async ({
   await resume(page).click();
   await expect(resume(page)).toHaveText("Resuming…");
   await expect(resume(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(hint(page)).toHaveText("Can't send: the agent has ended");
+  await expect(hint(page)).toHaveText("Can't send: the agent is stopped");
   await resume(page).click({ force: true });
   expect(await asked(page)).toEqual([]);
   // The list never changed: it's offered again, with nothing said.
   await page.clock.runFor(31_000);
   await expect(resume(page)).toHaveText("Resume");
-  await expect(hint(page)).toHaveText("Can't send: the agent has ended");
+  await expect(hint(page)).toHaveText("Can't send: the agent is stopped");
 });
 
 test("an agent that may be on another session is named as the cause", async ({
@@ -266,7 +266,7 @@ test("an agent of a failed host is resumed, and that starts the host", async ({
     .getByTestId("agents-list")
     .locator('[data-agent="box:host/a-second"]')
     .click();
-  await expect(hint(page)).toHaveText("Can't send: the agent has ended");
+  await expect(hint(page)).toHaveText("Can't send: the agent is stopped");
   await expect(resume(page)).toBeVisible();
 });
 

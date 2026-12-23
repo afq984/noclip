@@ -2942,6 +2942,11 @@ hub-event:has([data-kind="agent-notice"])
   font-weight: var(--weight-medium);
   color: var(--text);
 }
+/* Without a connection. */
+.not-sent .not-sent__again:disabled {
+  font-weight: normal;
+  color: var(--text-muted);
+}
 .jump-latest {
   position: absolute;
   right: var(--space-4);
