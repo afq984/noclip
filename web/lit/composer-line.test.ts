@@ -22,6 +22,11 @@ const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
     sendNote: more.sendNote ?? "",
     boxResumes: { of: () => undefined },
+    boxAsks: {
+      stopped: () => false,
+      pending: () => undefined,
+      failure: () => "",
+    },
   }) as unknown as HubStore;
 const line = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
   const m = model(on, more);
@@ -60,10 +65,20 @@ test("a refusal of what was sent comes before Resume and before Start box", () =
   assert.equal(line(stopped, agent(stopped, ended))?.show, "start-box");
 });
 
-test("a closed box offers neither", () => {
+test("a closed box offers neither, only its Stop", () => {
   for (const on of [box, host]) {
     const closed: Box = { ...on, reason: "closed" };
-    assert.equal(line(closed, agent(closed, ended))?.show, "hint");
+    assert.equal(line(closed, agent(closed, ended))?.show, "stop-box");
+  }
+});
+
+test("a stuck host or box is stopped from the line, a healthy one isn't", () => {
+  for (const on of [box, host]) {
+    const stuck: Box = { ...on, router: "restart" };
+    const said = line(stuck, agent(stuck, { state: "live" }));
+    assert.equal(said?.show, "stop-box");
+    assert.match((said as { text: string }).text, /^Can't send yet: /);
+    assert.equal(line(on, agent(on, { state: "live" }))?.show, "hint");
   }
 });
 

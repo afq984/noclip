@@ -636,6 +636,9 @@ plain text; without any, "Claude Code didn't start and gave no reason." Then "St
 opens New agent with the same place and the message this device sent. A stopped agent's lost output
 and its switch to another conversation are said there too, in grey, like "Interrupted".
 
+A box or host that's stuck has "Stop box…" or "Stop host…" in the conversation too, where Resume
+stands, and it opens the same sheet as under its heading (tasks/first-day-ux-2.md, choice 2).
+
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB
 ("Too long to send from here, max 16 KB"). Text goes as typed, including slash commands.

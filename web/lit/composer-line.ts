@@ -1,6 +1,6 @@
 import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
-import { boxOf, boxOffer } from "./boxes.ts";
+import { boxName, boxNote, boxOf, boxOffer } from "./boxes.ts";
 import type { HubStore } from "./model.ts";
 
 /** Live chat's line, as chat-controls.ts words it. */
@@ -64,12 +64,22 @@ export function composerLine(
     return { show: "resume", text, resume } as const;
   }
   // The host starts itself; a box is the user's to start, in its sheet.
-  if (
-    box &&
-    box.kind !== "host" &&
-    boxOffer(box, !!model.boxSupport?.off)?.button === "Start"
-  )
+  const off = !!model.boxSupport?.off;
+  const offer =
+    box && !model.boxAsks.stopped(box) ? boxOffer(box, off)?.button : undefined;
+  if (box && box.kind !== "host" && offer === "Start")
     return { show: "start-box", text: hint, box: box.box } as const;
+  // A box or the host that's stuck is stopped from here too, in the same sheet.
+  if (box && offer === "Stop…") {
+    const stopping = model.online && model.boxAsks.pending(box) === "stop";
+    const text = stopping
+      ? "Stopping…"
+      : model.boxAsks.failure(box) ||
+        held ||
+        `${boxName(box)} · ${boxNote(box, off)}`;
+    const host = box.kind === "host";
+    return { show: "stop-box", text, box: box.box, host, stopping } as const;
+  }
   if (chat) return { show: "chat", chat } as const;
   if (a.questions?.length && !held) return;
   if (hint) return { show: "hint", text: hint, whole: !!held } as const;

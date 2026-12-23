@@ -655,7 +655,9 @@ export class HubApp extends SignalWatcher(LitElement) {
               })}
           ></textarea>
           ${
-            line?.show === "resume" || line?.show === "start-box"
+            line?.show === "resume" ||
+            line?.show === "start-box" ||
+            line?.show === "stop-box"
               ? html`<div
                   class="composer-hint composer-hint--whole composer-resume"
                 >
@@ -680,13 +682,16 @@ export class HubApp extends SignalWatcher(LitElement) {
                         >
                           ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
                         </button>`
-                      : html`<button
-                          type="button"
-                          class="btn btn-quiet"
-                          @click=${() => (this.boxSheet = line.box)}
-                        >
-                          Start box…
-                        </button>`
+                      : line.show === "stop-box" && line.stopping
+                        ? nothing
+                        : html`<button
+                            type="button"
+                            class="btn btn-quiet"
+                            ?disabled=${line.show === "stop-box" && !m.online}
+                            @click=${() => (this.boxSheet = line.box)}
+                          >
+                            ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
+                          </button>`
                   }
                 </div>`
               : line?.show === "refused"
