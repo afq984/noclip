@@ -287,7 +287,7 @@ func (r *Registry) Box(b hub.Box) {
 	for k, a := range r.agents {
 		// Only a reading of the agents themselves shows that one is watched again.
 		if a.M == "box:"+b.Box && !a.Stale && unseen(a, b) {
-			a.Stale = true
+			a.Stale, a.AsOf = true, time.Now().UnixMilli() // the last contact
 			r.agents[k] = a
 			d.Upsert = append(d.Upsert, a)
 		}
