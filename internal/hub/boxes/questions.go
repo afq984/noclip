@@ -129,8 +129,9 @@ func questionParts(payload []byte) (parts []hub.QuestionPart) {
 }
 
 // fitQuestion cuts one that is too big: its answers' descriptions go first,
-// then its questions' text, the longest first. Headers and labels stay while
-// they fit; else only as much of the first question's text is left as does.
+// then its questions' text, the longest first. Where the headers and labels of
+// all don't fit, questions are left out from the end and counted; where not
+// even the first one's do, only its text is left.
 func fitQuestion(q hub.BoxQuestion) hub.BoxQuestion {
 	if encodedLen(q) <= maxQuestionItem {
 		return q
@@ -147,16 +148,19 @@ func fitQuestion(q hub.BoxQuestion) hub.BoxQuestion {
 		}
 	}
 	fits := func(most int) bool {
-		for i := range parts {
-			parts[i].Question = string(texts[i][:min(len(texts[i]), most)])
+		for i := range q.Parts {
+			q.Parts[i].Question = string(texts[i][:min(len(texts[i]), most)])
 		}
-		q.Parts = parts
 		return encodedLen(q) <= maxQuestionItem
 	}
-	if fits(leastQuestion) {
+	for n := len(parts); n > 0; n-- {
+		q.Parts, q.MoreParts = parts[:n], len(parts)-n
+		if !fits(leastQuestion) {
+			continue
+		}
 		for !fits(maxQuestionItem) {
 			long := 0
-			for i := range texts {
+			for i := range n {
 				if len(texts[i]) > len(texts[long]) {
 					long = i
 				}
@@ -165,6 +169,7 @@ func fitQuestion(q hub.BoxQuestion) hub.BoxQuestion {
 		}
 		return q
 	}
+	q.MoreParts = len(parts) - 1
 	for text := texts[0]; ; text = text[:len(text)*9/10] {
 		q.Parts = []hub.QuestionPart{{Question: string(text)}}
 		if encodedLen(q) <= maxQuestionItem {

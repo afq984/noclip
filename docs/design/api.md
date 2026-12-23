@@ -1364,7 +1364,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | What | Limit |
 |---|---|
 | `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
-| One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Marked `clipped` |
+| One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
 | `driver.error` | 512 B |

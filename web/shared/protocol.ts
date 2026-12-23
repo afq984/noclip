@@ -310,6 +310,8 @@ export interface BoxQuestion {
   /** The harness's words, cut to fit. Display only. */
   parts: Question[];
   clipped?: true;
+  /** How many more questions it asks than `parts` has: those left out to fit. */
+  moreParts?: number;
 }
 /**
  * One part of a box prompt, in order. In the first trial a box takes `text`

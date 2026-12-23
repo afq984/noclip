@@ -123,6 +123,14 @@ test("box frames stay within their budgets with real IDs and hostile text", asyn
   assert.deepEqual(kept!.parts.map((p) => p.options), [[{ label: "Yes" }, { label: "No" }], [{ label: "Yes" }, { label: "No" }]]);
   assert.deepEqual([kept!.parts[0]!.header, kept!.parts[0]!.question], ["One", "Short?"]);
   assert.ok(kept!.clipped && kept!.parts[1]!.question.length > 500 && encodedBytes(kept) <= boxLimits.question);
+  assert.equal(kept!.moreParts, undefined);
+  // Where the labels of all don't fit, questions go from the end, counted.
+  const options = ["Keep it in SQLite (recommended)", "One JSON file per box", "Only in the hub's memory",
+    "Somewhere else: I'll say"].map((label) => ({ label }));
+  const [fewer] = shownQuestions([{ id: real("q-"), since: 0, parts: [0, 1, 2, 3].map((n) => (
+    { header: `Choice ${n}`, question: "Where should the hub keep what it has read of each agent?", options })) }]).shown;
+  assert.deepEqual([fewer!.parts.length, fewer!.moreParts, fewer!.parts[2]!.options], [3, 1, options]);
+  assert.ok(fewer!.clipped && encodedBytes(fewer) <= boxLimits.question);
   assert.ok(bytes({ t: "presence", m: boxMachine(box.box), term: real("a-"), view: "transcript", visible: true,
     active: true }) <= 160);
   const worst = realAgent(box.box, { cwd: "d".repeat(boxLimits.folder), turn: real("t-"), outcome: "unknown",
