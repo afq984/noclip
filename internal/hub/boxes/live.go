@@ -41,10 +41,10 @@ type AgentEvents struct {
 	Elsewhere func(AgentRun, *hub.BoxElsewhere)
 	// Activity is what a new frame says the agent is doing, when it says it.
 	Activity func(AgentRun, claude.Activity)
-	// Recalled is what an agent that the hub found as it is did last, and when,
-	// in ms, from the end of its session's file. Once for each, at most, and for
-	// agents of different boxes at once.
-	Recalled func(a AgentRun, what claude.Activity, at int64)
+	// Recalled is told what an agent that the hub found as it is did last, from
+	// the end of its session's file. Once for each, at most, and for agents of
+	// different boxes at once.
+	Recalled Recalled
 }
 
 // OnAgents sets who is told of agents. Set it once, after Attach and before any

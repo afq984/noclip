@@ -8,13 +8,15 @@ import (
 )
 
 // Last is what the end of a session's file says its agent did last: the tool of
-// the last turn, the first line of what it last wrote, and when the file's last
-// row was written. read is as for Window.Next, and folder as for ActivityOf.
-func Last(ctx context.Context, folder string, read func(off, n int64) (Range, error)) (a Activity, at time.Time, err error) {
+// the last turn, the first line of what it last wrote, when the file's last row
+// was written, and when each tool call there was, by its ID. read is as for
+// Window.Next, and folder as for ActivityOf.
+func Last(ctx context.Context, folder string, read func(off, n int64) (Range, error)) (a Activity, at time.Time, calls map[string]time.Time, err error) {
 	w, err := Window{}.Next(ctx, read)
 	if err != nil {
-		return a, at, err
+		return a, at, nil, err
 	}
+	calls = map[string]time.Time{}
 	for _, row := range w.Rows {
 		for _, e := range row.Events {
 			if e.TS.After(at) {
@@ -29,8 +31,11 @@ func Last(ctx context.Context, folder string, read func(off, n int64) (Range, er
 				}
 			case e.Call != nil:
 				a.Step = step(e.Call, folder)
+				if !e.TS.IsZero() {
+					calls[e.Call.CallID] = e.TS
+				}
 			}
 		}
 	}
-	return a, at, nil
+	return a, at, calls, nil
 }

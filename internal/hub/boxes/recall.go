@@ -1,9 +1,9 @@
 package boxes
 
-// What the list says of an agent, its last line and when it was last at work, is
-// kept in memory only. A new hub reads it again from the end of each session's
-// file, in the background: a host agent's on this computer, a box's in its box,
-// once that is open.
+// What the list says of an agent, its last line, when it was last at work and
+// when it asked what's open, is kept in memory only. A new hub reads it again
+// from the end of each session's file, in the background: a host agent's on this
+// computer, a box's in its box, once that is open.
 
 import (
 	"context"
@@ -33,11 +33,16 @@ type remembered struct {
 	tries                 int
 }
 
+// Recalled takes what a session's file says of an agent's run: what it did last,
+// when, and when it asked each of its open questions, by their IDs. Times are in
+// ms, and what the file doesn't tell is left out.
+type Recalled func(a AgentRun, what claude.Activity, at int64, asked map[string]int64)
+
 // recall tells what each agent that the records have now did last, and returns
 // when all have been read. Each box's agents are read one at a time, apart from
 // the others', as a box may be slow or never open: tell is called from several
 // at once.
-func (m *Manager) recall(tell func(a AgentRun, what claude.Activity, at int64)) {
+func (m *Manager) recall(tell Recalled) {
 	all, err := m.toRecall(m.ctx)
 	if err != nil {
 		log.Printf("the agents' last lines can't be read: %v", err)
@@ -53,15 +58,19 @@ func (m *Manager) recall(tell func(a AgentRun, what claude.Activity, at int64)) 
 	reading.Wait()
 }
 
-func (m *Manager) recallBox(left []remembered, tell func(a AgentRun, what claude.Activity, at int64)) {
+func (m *Manager) recallBox(left []remembered, tell Recalled) {
 	for len(left) > 0 {
 		a, wait := left[0], time.Duration(0)
-		what, at, err := m.lastOf(m.ctx, a)
+		what, at, calls, err := m.lastOf(m.ctx, a)
+		var asked map[string]int64
+		if err == nil {
+			asked, err = askedAt(m.ctx, m.store, a.AgentRun, calls)
+		}
 		switch {
 		case m.ctx.Err() != nil:
 			return
 		case err == nil:
-			tell(a.AgentRun, what, max(0, min(at.UnixMilli(), time.Now().UnixMilli())))
+			tell(a.AgentRun, what, pastMilli(at), asked)
 			left = left[1:]
 		case errors.Is(err, claude.ErrNoFile):
 			left = left[1:]
@@ -105,25 +114,25 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 
 // lastOf reads the end of a's session. It waits for its turn among the reads of
 // open conversations, and gives it up when it is slow, as they do.
-func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activity, at time.Time, err error) {
+func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activity, at time.Time, calls map[string]time.Time, err error) {
 	var r *router
 	if a.Box != launch.HostID {
 		m.mu.Lock()
 		r = m.routers[a.Box]
 		m.mu.Unlock()
 		if r == nil || !m.open(a.Box) {
-			return what, at, errAway
+			return what, at, nil, errAway
 		}
 	}
 	if err := m.convs.turn.take(ctx, false); err != nil {
-		return what, at, err
+		return what, at, nil, err
 	}
 	slow, stop := m.convs.clock.After(slowRead)
 	defer stop()
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		what, at, err = a.last(ctx, r)
+		what, at, calls, err = a.last(ctx, r)
 	}()
 	select {
 	case <-read:
@@ -132,11 +141,11 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 		m.convs.turn.give()
 		<-read
 	}
-	return what, at, err
+	return what, at, calls, err
 }
 
 // last reads the file, in r if the agent is a box's.
-func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.Time, error) {
+func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.Time, map[string]time.Time, error) {
 	return claude.Last(ctx, a.folder, func(off, n int64) (claude.Range, error) {
 		if r == nil {
 			return fileRange(a.home, a.session, off, n)
@@ -150,6 +159,9 @@ func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.
 		return claude.ParseRange(out, off, n)
 	})
 }
+
+// pastMilli is at in ms, as far as that is a time and not after now.
+func pastMilli(at time.Time) int64 { return max(0, min(at.UnixMilli(), time.Now().UnixMilli())) }
 
 // fileRange is RangeCommand for a session of this computer's.
 func fileRange(home, session string, off, n int64) (claude.Range, error) {

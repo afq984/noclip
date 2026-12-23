@@ -62,6 +62,29 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 	return shown, 0, nil
 }
 
+// askedAt is when run a asked each of its open questions, by their IDs: the time
+// of the tool call that asks, as calls has it from the session's file. The
+// records have no time of their own.
+func askedAt(ctx context.Context, db *store.Store, a AgentRun, calls map[string]time.Time) (map[string]int64, error) {
+	open, err := openAt(ctx, db, a.Box, a.Run)
+	if err != nil {
+		return nil, err
+	}
+	asked := map[string]int64{}
+	for _, at := range open {
+		var call sql.NullString
+		if err := db.DB.QueryRowContext(ctx, `SELECT correlation FROM box_events
+			WHERE box=? AND instance=? AND process=? AND stream=? AND end_offset=? AND ordinal=?`,
+			a.Box, at.instance, at.process, at.stream, at.end, at.ordinal).Scan(&call); err != nil {
+			return nil, err
+		}
+		if when, ok := calls[call.String]; ok {
+			asked[questionID(a.Run, at.end)] = pastMilli(when)
+		}
+	}
+	return asked, nil
+}
+
 // hasPreview says that a question has more than its part shows.
 func hasPreview(q agentwire.Question) bool {
 	return slices.ContainsFunc(q.Options, func(o agentwire.QuestionOption) bool { return o.Preview != "" })

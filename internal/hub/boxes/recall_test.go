@@ -2,9 +2,11 @@ package boxes
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -51,7 +54,7 @@ func TestRecall(t *testing.T) {
 	}
 	got := map[string]claude.Activity{}
 	var mu sync.Mutex
-	f.m.recall(func(a AgentRun, what claude.Activity, at int64) {
+	f.m.recall(func(a AgentRun, what claude.Activity, at int64, _ map[string]int64) {
 		mu.Lock()
 		defer mu.Unlock()
 		if at != when.UnixMilli() {
@@ -106,7 +109,7 @@ func TestRecallHungBox(t *testing.T) {
 		}
 	}()
 	go func() {
-		f.m.recall(func(a AgentRun, _ claude.Activity, _ int64) { told.Store(a.Box, true) })
+		f.m.recall(func(a AgentRun, _ claude.Activity, _ int64, _ map[string]int64) { told.Store(a.Box, true) })
 		close(ended)
 	}()
 	var pid int
@@ -127,5 +130,54 @@ func TestRecallHungBox(t *testing.T) {
 	<-ended
 	if _, ok := told.Load(f.made); !ok {
 		t.Error("the box's agent wasn't read again")
+	}
+}
+
+// When an agent asked, a question or for a plan's approval, is when its session's
+// file has the tool call that asks. The records don't date it: a hub that only
+// finds it as it is gives no time until the file has said.
+func TestRecallAsked(t *testing.T) {
+	for tool, input := range map[string]string{"AskUserQuestion": twoQuestions, "ExitPlanMode": `{"plan":"do it"}`} {
+		t.Run(tool, func(t *testing.T) {
+			f := newPlayers(t)
+			f.play(t, "asks", opens, `{"type":"control_request","request_id":"`+requestID(1)+`","request":{"subtype":"can_use_tool",`+
+				`"tool_name":"`+tool+`","tool_use_id":"toolu_1","requires_user_interaction":true,"input":`+strings.ReplaceAll(input, `\u`, `\\u`)+`}}`,
+				"hear answer")
+			who := f.up(t, launch.HostID, f.start(t, "helper", "@asks").Agent)
+			var question string
+			until(t, "the question", func() bool {
+				a, err := readAgent(t.Context(), f.db, launch.HostID, who.Agent)
+				if err != nil || len(a.Questions) == 0 {
+					return false
+				}
+				question = a.Questions[0].ID
+				return true
+			})
+			all, bad, err := Agents(t.Context(), f.db, launch.HostID, untold)
+			check(t, errors.Join(bad, err))
+			i := slices.IndexFunc(all, func(a hub.Agent) bool { return a.Term == who.Agent })
+			if since := all[i].Questions[0].Since; since != 0 {
+				t.Error("dated as it was found:", since)
+			}
+			var session string
+			check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&session))
+			file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
+			check(t, os.MkdirAll(filepath.Dir(file), 0700))
+			check(t, os.WriteFile(file, []byte(`{"type":"assistant","timestamp":"2026-12-20T10:00:00Z","message":{"role":"assistant",`+
+				`"content":[{"type":"tool_use","id":"toolu_1","name":"`+tool+`","input":{}}]}}`+"\n"), 0600))
+			var mu sync.Mutex
+			var got map[string]int64
+			f.m.recall(func(a AgentRun, _ claude.Activity, _ int64, asked map[string]int64) {
+				mu.Lock()
+				defer mu.Unlock()
+				if a.Agent == who.Agent {
+					got = asked
+				}
+			})
+			want := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC).UnixMilli()
+			if len(got) != 1 || got[question] != want {
+				t.Error(question, got)
+			}
+		})
 	}
 }
