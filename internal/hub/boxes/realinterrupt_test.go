@@ -140,6 +140,13 @@ func interruptReal(t *testing.T, way string) {
 			if how[ended(first)] == "interrupted" && s.Outcome != "delivered" || how[ended(second)] == "interrupted" && s.Reason != "turn_changed" {
 				t.Errorf("%s: %s", tag, line)
 			}
+			var hit []string
+			if how[ended(second)] == "interrupted" {
+				hit = []string{f.appSays(t, "device")[f.rid(t, id, second)].PromptUID}
+			}
+			if !slices.Equal(s.Hit, hit) {
+				t.Errorf("%s: %s, and names %v, want %v", tag, line, s.Hit, hit)
+			}
 		}
 		if how[ended(second)] == "interrupted" {
 			f.message(t, "device", id, agent, "short-next;"+tag)

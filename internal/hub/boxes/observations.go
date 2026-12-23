@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -216,6 +217,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		if decision == "applied" && match.Valid {
 			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
+				return err
+			}
+		}
+		if decision == "applied" && e.Kind == "result" && bytes.Contains(e.Payload, []byte(endedEarly)) {
+			if err := tellHits(ctx, c, k, e.Turn); err != nil {
 				return err
 			}
 		}

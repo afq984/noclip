@@ -159,6 +159,34 @@ func (r records) dropInterrupt(ctx context.Context, w input) error {
 	})
 }
 
+// tellHits gives the Interrupts that ended this turn in place of the one they
+// name a new version, as only its result says that it was interrupted.
+func tellHits(ctx context.Context, c *sql.Conn, k child, turn string) error {
+	rows, err := c.QueryContext(ctx, `SELECT r.hub_id,r.request_key FROM box_requests r WHERE r.box=? AND r.job=? AND r.kind='interrupt'
+		AND r.turn<>?3 AND `+hitTurn+`=?3`, k.Box, k.Job, turn)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var all []input
+	for rows.Next() {
+		w := input{child: k}
+		if err := rows.Scan(&w.HubID, &w.Key); err != nil {
+			return err
+		}
+		all = append(all, w)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, w := range all {
+		if err := sendChanged(ctx, c, w, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // turnEnd is in each frame that ends a turn. Text within a frame has its quotes
 // escaped, so it's never taken for this.
 var turnEnd = []byte(`"type":"result"`)

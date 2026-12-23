@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -26,6 +27,9 @@ type SendState struct {
 	// conversation.
 	PromptUID string   `json:"promptUid,omitempty"`
 	Receipt   []string `json:"receipt,omitempty"`
+	// Hit are the PromptUIDs of the messages whose turn an Interrupt ended in
+	// place of the one it names.
+	Hit []string `json:"hit,omitempty"`
 }
 
 // Started says that the harness began to work on the message.
@@ -101,8 +105,27 @@ const tookLate = `EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match 
 	WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='control_ok' AND e.decision='applied'
 	AND t.kind='result' AND t.turn=r.turn AND t.decision='applied' AND t.end_offset<e.end_offset)`
 
+// endedEarly is in the saved result of a turn that Claude Code ended for an
+// Interrupt.
+const endedEarly = `"subtype":"error_during_execution"`
+
+// hitTurn is the turn that was open when the harness took an Interrupt r and that
+// has ended interrupted since. With tookLate it isn't the one the Interrupt names.
+const hitTurn = `(SELECT t.turn FROM box_events e INDEXED BY box_event_match JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
+	WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='control_ok' AND e.decision='applied'
+	AND t.kind='result' AND t.decision='applied' AND t.end_offset>e.end_offset AND instr(CAST(t.payload AS TEXT),'` + endedEarly + `')>0
+	AND t.turn=(SELECT o.turn FROM box_events o WHERE (o.box,o.instance,o.process,o.stream)=(e.box,e.instance,e.process,'stdout')
+		AND o.end_offset<e.end_offset AND o.kind='turn' AND o.decision='applied' ORDER BY o.end_offset DESC LIMIT 1))`
+
+// hitLines are the line IDs of the hub's messages in that turn. i is the
+// Interrupt's input.
+const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) FROM box_events s INDEXED BY box_event_turn
+	WHERE s.box=i.box AND s.instance=i.instance AND s.process=i.process AND s.kind='receipt' AND s.turn=` + hitTurn + `
+	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
+
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `
+	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `,
+	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	WHERE m.device_id=? AND m.box IS NOT NULL AND `
@@ -136,16 +159,16 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 	defer rows.Close()
 	for rows.Next() {
 		var s SendState
-		var state, outcome, line string
+		var state, outcome, line, hit string
 		var said int
 		var going, late bool
-		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going, &line, &late); err != nil {
+		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going, &line, &late, &hit); err != nil {
 			return nil, err
 		}
 		if s.Kind == "message" {
 			s.Kind = "text"
 			if line != "" {
-				s.PromptUID = claude.UID(line) + ":0"
+				s.PromptUID = promptUID(line)
 			}
 		}
 		for i, name := range receipts {
@@ -162,10 +185,16 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		if late {
 			s.Outcome, s.Reason = "failed", "turn_changed"
 		}
+		for line := range strings.FieldsSeq(hit) {
+			s.Hit = append(s.Hit, promptUID(line))
+		}
 		all = append(all, s)
 	}
 	return all, rows.Err()
 }
+
+// promptUID is the uid of the event that shows a message with this line ID.
+func promptUID(line string) string { return claude.UID(line) + ":0" }
 
 // sendState judges a message by its request's state (empty if it was refused at
 // once), its input's outcome and what the harness said.
