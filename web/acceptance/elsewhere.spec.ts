@@ -217,7 +217,11 @@ test("a terminal open while the agent works: said before it's lost", async ({
     elsewhere: { ...terminal, both: true, since: Date.now(), pid: 4711 },
   });
   await expect(strip(page)).toHaveText(
-    /^\s*Also\s+open in a terminal since \d\d:\d\d · process 4711\.\s+The agent was working meanwhile, so it won’t learn what’s written there\. Close it, and open it again when the agent has finished\.\s*$/,
+    /^\s*Also\s+open in a terminal since \d\d:\d\d · process 4711\.\s+The agent was working meanwhile, so it won’t learn what’s written there\. Close it, and open it again to go on there\.\s*$/,
+  );
+  await scene(page, { status: "working" });
+  await expect(strip(page)).toContainText(
+    "Close it, and open it again when the agent has finished.",
   );
   await expect(strip(page).getByRole("button")).toHaveCount(0);
   await say(page, "go on");

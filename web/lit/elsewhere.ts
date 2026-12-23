@@ -46,7 +46,12 @@ export function elsewhereStrip(
       ${
         e.both
           ? // What's said there won't reach it: said before it's lost.
-            "The agent was working meanwhile, so it won’t learn what’s written there. Close it, and open it again when the agent has finished."
+            `The agent was working meanwhile, so it won’t learn what’s written there. Close it, and open it again ${
+              // A turn that's open, a question included, isn't finished.
+              a.status === "working" || a.status === "blocked"
+                ? "when the agent has finished"
+                : "to go on there"
+            }.`
           : `Messages wait until ${e.terminal ? "it’s closed there" : "it ends"}.`
       }
     </p>
