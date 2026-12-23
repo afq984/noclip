@@ -773,30 +773,34 @@ func TestStopDetach(t *testing.T) {
 	}
 }
 
-// An Interrupt can arrive after the old head checked the queue but before
-// that head finishes checking for a saved operation.
+// An Interrupt or an answer can arrive after the old head checked the queue but
+// before that head finishes checking for a saved operation.
 func TestInterruptLookup(t *testing.T) {
-	_, _, _, _, k, r := stopFixture(t)
-	held := &input{child: k, State: "held"}
-	slot, release := r.inputSlot(r.writers, held)
-	defer release()
-	var urgent func()
-	checked := false
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	_, done, err := r.admitTurn(ctx, slot, held, func(context.Context) error {
-		if urgent == nil {
-			_, urgent = r.inputSlot(r.writers, &input{child: k, request: request{Kind: "interrupt"}})
-		} else if !checked {
-			checked = true
-			urgent()
-		}
-		return sql.ErrNoRows
-	})
-	check(t, err)
-	done()
-	if !checked {
-		t.Fatal("prompt barged ahead of Interrupt")
+	for _, kind := range []string{"interrupt", "answer"} {
+		t.Run(kind, func(t *testing.T) {
+			_, _, _, _, k, r := stopFixture(t)
+			held := &input{child: k, State: "held"}
+			slot, release := r.inputSlot(r.writers, held)
+			defer release()
+			var urgent func()
+			checked := false
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, done, err := r.admitTurn(ctx, slot, held, func(context.Context) error {
+				if urgent == nil {
+					_, urgent = r.inputSlot(r.writers, &input{child: k, request: request{Kind: kind}})
+				} else if !checked {
+					checked = true
+					urgent()
+				}
+				return sql.ErrNoRows
+			})
+			check(t, err)
+			done()
+			if !checked {
+				t.Fatal("a prompt barged ahead")
+			}
+		})
 	}
 }
 

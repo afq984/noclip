@@ -41,6 +41,9 @@ func others(text string) []transcript.Event {
 		{Kind: "notice", Notice: &transcript.Notice{Code: "summary", Clip: clip}},
 		{Kind: "notice", Notice: &transcript.Notice{Code: "other", Clip: clip}},
 		{Kind: "call", Call: &transcript.ToolCall{CallID: "a", Name: "Task", Agent: &transcript.AgentRef{Prompt: &clip}}},
+		{Kind: "call", Call: &transcript.ToolCall{CallID: "b", Name: "ExitPlanMode", Proposal: transcript.NewProposal(text)}},
+		{Kind: "result", Result: &transcript.ToolResult{CallID: "b", Approved: transcript.NewProposal(text)}},
+		{Kind: "result", Result: &transcript.ToolResult{CallID: "b", Said: &transcript.Clip{Text: text}}},
 	}
 }
 func edited(line string, lines int) transcript.Event {

@@ -9,24 +9,32 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // A box.send. Device is the authenticated one. Run is the agent's run as the
-// app saw it at the tap, and Turn the one an Interrupt is aimed at.
+// app saw it at the tap, and Turn the one an Interrupt is aimed at. An answer has
+// the ID of its Question, and Answers or one Text in place of them. A plan is a
+// question that is approved, or answered with a Text.
 type boxSend struct {
-	Device, RID, Box, Agent, Kind, Run, Turn, Text string
-	Blocks                                         []promptBlock
-	HeldMS                                         int64  // since the tap, new on each post
-	sum                                            string // what an agent's repeat is compared by
+	Device, RID, Box, Agent, Kind, Run, Turn, Question, Text string
+
+	Answers []agentwire.Answer
+	Approve bool
+	Blocks  []promptBlock
+	HeldMS  int64  // since the tap, new on each post
+	sum     string // what an agent's repeat is compared by
 }
 
 // sendError is an error code for the app. Nothing is saved with it.
@@ -38,11 +46,23 @@ var sendRID = regexp.MustCompile(`^b[0-9a-f]{64}$`)
 
 func (s boxSend) valid() bool {
 	return s.Device != "" && sendRID.MatchString(s.RID) && launch.ValidID(s.Box) && len(s.Agent) <= 64 && addressable(s.Agent) &&
-		s.Run != "" && len(s.Run) <= 64 && len(s.Turn) <= 64 && s.HeldMS >= 0 && utf8.ValidString(s.Text) &&
-		!strings.ContainsFunc(s.Text, control) &&
+		s.Run != "" && len(s.Run) <= 64 && len(s.Turn) <= 64 && len(s.Question) <= 128 && s.HeldMS >= 0 && clean(s.Text) &&
+		!slices.ContainsFunc(s.Answers, func(a agentwire.Answer) bool { return !clean(a.Text) }) &&
+		(s.Kind == "ask") == (s.Question != "") && (s.Kind == "ask" || s.Answers == nil && !s.Approve) &&
 		(s.Kind == "text" && s.Turn == "" && (s.Text != "" || len(s.Blocks) > 0) ||
-			s.Kind == "interrupt" && s.Turn != "" && s.Text == "" && s.Blocks == nil)
+			s.Kind == "interrupt" && s.Turn != "" && s.Text == "" && s.Blocks == nil ||
+			s.Kind == "ask" && s.Turn == "" && s.Blocks == nil && s.oneAnswer())
 }
+
+// oneAnswer says that an answer is in exactly one form.
+func (s boxSend) oneAnswer() bool {
+	if s.Approve {
+		return s.Text == "" && s.Answers == nil
+	}
+	return (s.Text != "") != (len(s.Answers) > 0)
+}
+
+func clean(text string) bool { return utf8.ValidString(text) && !strings.ContainsFunc(text, control) }
 
 // Text carries no control character but newline and tab (api.md §2.9).
 func control(c rune) bool { return c == 127 || c < 32 && c != '\n' && c != '\t' }
@@ -54,7 +74,15 @@ func (s boxSend) digest() []byte {
 		return []byte(s.sum)
 	}
 	h := sha256.New()
-	for _, field := range []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text} {
+	fields := []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text}
+	if s.Kind == "ask" { // the others keep the digest that is saved with them
+		b, _ := json.Marshal(s.Answers)
+		fields = append(fields, s.Question, string(b))
+	}
+	if s.Approve {
+		fields = append(fields, "approve")
+	}
+	for _, field := range fields {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
 		h.Write([]byte(field))
 	}
@@ -136,11 +164,15 @@ const sendMaxHeld = 30 * 60 * 1000 // ms
 
 var errRevoked = errors.New("device revoked")
 
-// A message goes with its device's request. An Interrupt's still lacks the turn.
+// A message goes with its device's request. An Interrupt's still lacks the turn, and
+// an answer's the question too.
 func (s boxSend) request() request {
 	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: s.Kind}
-	if s.Kind == "text" {
+	switch s.Kind {
+	case "text":
 		q.Kind = "message"
+	case "ask":
+		q.Kind = "answer"
 	}
 	return q
 }
@@ -292,7 +324,7 @@ func (r records) dropHolds(ctx context.Context, box string) error {
 }
 
 // send admits a box.send, and wakes the live loop, which sends a message. An
-// Interrupt is sent at once.
+// Interrupt and an answer are sent at once.
 func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
 	db, ctx, r, done := m.taking(ctx, s.Box)
 	defer done()
@@ -301,9 +333,19 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 	}
 	defer m.Wake(s.Box)
 	if s.Kind == "interrupt" {
-		return r.interrupt(ctx, db, s)
+		return r.atOnce(ctx, db, s, nil)
 	}
-	out, err := db.admit(ctx, s, r != nil, limits)
+	var out sendRecord
+	var err error
+	if s.Kind != "ask" {
+		out, err = db.admit(ctx, s, r != nil, limits)
+	} else if !s.valid() {
+		err = sendError("bad_request")
+	} else if a, e := db.replyTo(ctx, s, limits.Text); e != nil {
+		err = e
+	} else {
+		out, err = r.atOnce(ctx, db, s, &a)
+	}
 	if err == nil && out.Reason == "" && !out.Again {
 		m.bound.userWrote(s.Box + "/" + s.Agent)
 	}

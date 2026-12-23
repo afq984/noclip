@@ -241,6 +241,7 @@ const (
 	waiting // the box gets it, and the hub hears nothing while it's under way
 	unheard // the box answers it, and the hub doesn't hear
 	stuck   // the box never gets it, and the hub waits until it goes away
+	doubted // the box can't say what became of it
 )
 
 // tap stands between the hub and a box, at the box's socket.
@@ -312,6 +313,9 @@ func (p *tap) serve(hub net.Conn, path string) {
 		}
 		if wire.Read(box, &a) != nil {
 			return
+		}
+		if at == doubted {
+			a, at = wire.Reply{Outcome: "unknown"}, passes
 		}
 		if at == unheard {
 			p.cut()

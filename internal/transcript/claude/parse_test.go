@@ -101,6 +101,45 @@ func TestUserOrigins(tst *testing.T) {
 	}
 }
 
+// A plan is shown whole, with what became of it. The rows are as 2.1.332 writes
+// them, and tool_use_result is what it prints.
+func TestPlan(tst *testing.T) {
+	const denied = "The user doesn't want to proceed with this tool use. STOP what you are doing."
+	call := parse(tst, `{"type":"assistant","message":{"content":[{"id":"c","input":{"plan":"\n## The *plan*\n\n- One\n","planFilePath":"/p.md"},"name":"ExitPlanMode","type":"tool_use"}]}}`, false)[0].Call
+	if call.Tool != "proposal" || call.Title != "The *plan*" || call.Proposal == nil || call.Proposal.Text != "\n## The *plan*\n\n- One\n" || len(call.Proposal.Sum) != 16 {
+		tst.Fatalf("%+v", call)
+	}
+	if none := parse(tst, `{"type":"assistant","message":{"content":[{"id":"c","input":{},"name":"ExitPlanMode","type":"tool_use"}]}}`, false)[0].Call; none.Tool != "proposal" || none.Proposal != nil {
+		tst.Errorf("without a text: %+v", none)
+	}
+	for name, c := range map[string]struct{ result, extra, want string }{
+		"approved":                            {`"content":"User has approved your plan. You can now start.\n\n## Approved Plan:\n## The *plan*"`, `"toolUseResult":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
+		"as it's printed":                     {`"content":"User has approved your plan."`, `"tool_use_result":{"plan":"## The *plan*\n\n- One","isAgent":false}`, "ok approved same"},
+		"another one approved":                {`"content":"User has approved your plan."`, `"toolUseResult":{"plan":"## Another"}`, "ok approved other"},
+		"without a plan":                      {`"content":"User has approved exiting plan mode."`, `"toolUseResult":{"plan":null}`, "ok User has approved exiting plan mode."},
+		"sent back":                           {`"is_error":true,"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `Smaller.\nAnd \"sooner\"."`, `"toolUseResult":"Error: x"`, "denied said Smaller.\nAnd \"sooner\"."},
+		"sent back, with the harness's words": {`"is_error":true,"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `The last one was rejected by the team."`, `"toolUseResult":"Error: x"`, "denied said The last one was rejected by the team."},
+		"stopped":                             {`"is_error":true,"content":"` + denied + `"`, `"toolUseResult":"Error: x"`, "denied " + denied},
+		"printed by a tool":                   {`"content":"` + strings.ReplaceAll(PlanSaid, "\n", `\n`) + `x"`, `"toolUseResult":{"plan":"x"}`, "ok " + PlanSaid + "x"},
+	} {
+		r := parse(tst, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c",`+c.result+`}]},`+c.extra+`}`, false)[0].Result
+		got := r.Status + " "
+		switch {
+		case r.Approved != nil && r.Text == "" && r.Approved.Sum == call.Proposal.Sum:
+			got += "approved same"
+		case r.Approved != nil && r.Text == "":
+			got += "approved other"
+		case r.Said != nil:
+			got += "said " + r.Said.Text
+		default:
+			got += r.Text
+		}
+		if got != c.want {
+			tst.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestResultFactsAndOrder(tst *testing.T) {
 	events := parse(tst, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":[{"type":"text","text":"user rejected"},{"type":"tool_reference","tool_name":"Read"},{"type":"image","source":{"media_type":"image/png","data":"YWJjZA=="}}]}]},"toolUseResult":{"agentId":"a123abc","answers":{"z":"raw, answer","a":"other"},"returnCode":2,"structuredPatch":[],"filePath":"new"}}`, false)
 	r := events[0].Result
@@ -485,6 +524,15 @@ func TestInterrupted(tst *testing.T) {
 		}
 		if s := strings.Join(got, ","); s != c.want {
 			tst.Errorf("%s: %q, want %q", name, s, c.want)
+		}
+	}
+}
+
+// Claude Code's own records that say nothing to the reader aren't shown.
+func TestOwnRecordsAreLeftOut(tst *testing.T) {
+	for _, kind := range strings.Fields("api-request-route data-flow-records data-flow-incomplete derived-from artifact-autoreact-ledger call-started") {
+		if events := parseWithin(tst, `{"type":"`+kind+`","sessionId":"s"}`); len(events) != 0 {
+			tst.Error(kind, events)
 		}
 	}
 }

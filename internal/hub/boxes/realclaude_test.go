@@ -16,14 +16,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/transcript"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
 
 const insideReal = "NOCLIP_TEST_REAL_CLAUDE"
@@ -327,7 +331,11 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tool != "" {
 		reason = "tool_use"
 		b, _ := json.Marshal(input)
-		event("content_block_start", map[string]any{"index": 1, "content_block": map[string]any{"type": "tool_use", "id": "toolu_" + tool, "name": tool, "input": map[string]any{}}})
+		id := "toolu_" + tool
+		for strings.Contains(said, `"`+id+`"`) { // used before
+			id += "+"
+		}
+		event("content_block_start", map[string]any{"index": 1, "content_block": map[string]any{"type": "tool_use", "id": id, "name": tool, "input": map[string]any{}}})
 		event("content_block_delta", map[string]any{"index": 1, "delta": map[string]string{"type": "input_json_delta", "partial_json": string(b)}})
 		event("content_block_stop", map[string]any{"index": 1})
 	}
@@ -480,5 +488,193 @@ func TestRealClaudePlanStop(t *testing.T) {
 				t.Errorf("mode %q; or the plan wasn't turned down", a.Mode)
 			}
 		})
+	}
+}
+
+// The pinned Claude Code takes the user's answers to its question, and hands them
+// to the model as they were given.
+func TestRealClaudeAnswer(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	for name, c := range map[string]struct {
+		Send
+		want []string
+	}{
+		"picks": {Send{Answers: []agentwire.Answer{{Q: 0, Picks: []int{1}}, {Q: 1, Picks: []int{0, 1}, Text: "and <L>"}}},
+			[]string{`color?`, `Blue & green`, `Which sizes?`, `S, M, and <L>`}},
+		"words": {Send{Text: "Neither.\nAsk me later."}, []string{`Neither.`, `Ask me later.`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got atomic.Value
+			model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
+				if strings.Contains(said, "toolu_AskUserQuestion") {
+					got.Store(said)
+					return "Thanks.", "", nil
+				}
+				option := func(label string) map[string]any {
+					return map[string]any{"label": label, "description": "about " + label}
+				}
+				return "I'll ask.", "AskUserQuestion", map[string]any{"questions": []any{
+					map[string]any{"question": json.RawMessage(`"Which \ud83c color?"`), "header": "Color", "multiSelect": false, "options": []any{option("Red"), option("Blue & green")}},
+					map[string]any{"question": "Which sizes?", "header": "Size", "multiSelect": true, "options": []any{option("S"), option("M")}}}}
+			}}
+			f, id := realFleet(t, model)
+			f.paired(t, "device")
+			started, _ := realAgent(t, f, id, model)
+			read := func() hub.Agent {
+				a, err := readAgent(t.Context(), f.db, id, started.Agent)
+				check(t, err)
+				return a
+			}
+			send := func(q Send) (s SendState, reads func() SendState) {
+				t.Helper()
+				q.Device, q.RID, q.Box, q.Agent, q.Run = "device", randomRID(), id, started.Agent, started.Run
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				return s, func() SendState {
+					s, _, err := ReadSend(t.Context(), f.db, "device", q.RID)
+					check(t, err)
+					return s
+				}
+			}
+			send(Send{Kind: "text", Text: "Begin"})
+			until(t, "the question", func() bool { return len(read().Questions) == 1 })
+			asked := read().Questions[0]
+			if asked.Kind != "ask" || len(asked.Parts) != 2 || !asked.Parts[1].Multiple {
+				t.Fatalf("asked %+v", asked)
+			}
+			c.Send.Kind, c.Send.Question = "ask", asked.ID
+			if s, _ := send(c.Send); s.State != "sending" {
+				t.Fatalf("reads %+v", s)
+			}
+			if s, _ := send(c.Send); s.Reason != "question_answered" {
+				t.Errorf("a second answer reads %+v", s)
+			}
+			until(t, "the turn's end", func() bool { return read().Status == "idle" })
+			said, _ := got.Load().(string)
+			_, said, _ = strings.Cut(said, `"tool_result"`) // without the question itself
+			for _, want := range c.want {
+				if b := asJSON(want); !strings.Contains(said, want) && !strings.Contains(said, string(b[1:len(b)-1])) {
+					t.Errorf("the model wasn't told %q", want)
+				}
+			}
+			all := f.appSays(t, "device")
+			for _, s := range all {
+				if s.Kind == "ask" && s.Reason == "" && s.Outcome != "delivered" {
+					t.Errorf("reads %+v", s)
+				}
+			}
+		})
+	}
+}
+
+// The pinned Claude Code takes the user's words about a plan as what to change, and
+// stays in plan mode. Once the next plan is approved, it acts.
+func TestRealClaudePlanAnswer(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	file := regexp.MustCompile(`/[^"\\ ]*/\.claude/plans/[\w-]+\.md`)
+	plan := func(said, text string) map[string]any {
+		return map[string]any{"file_path": file.FindString(said), "content": text + "\n\n- One\n"}
+	}
+	model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
+		used := func(tool string) bool { return strings.Contains(said, "toolu_"+tool) }
+		switch {
+		case !used("EnterPlanMode"):
+			return "I'll plan.", "EnterPlanMode", map[string]any{}
+		case !used("Write"):
+			return "I'll write it.", "Write", plan(said, "# The plan")
+		case !used("ExitPlanMode"):
+			return "Look.", "ExitPlanMode", map[string]any{}
+		case strings.Contains(said, "Make it smaller") && !strings.Contains(said, "# A smaller plan"):
+			return "I'll change it.", "Write", plan(said, "# A smaller plan")
+		case !strings.Contains(said, "has approved your plan"):
+			return "Look again.", "ExitPlanMode", map[string]any{}
+		case !used("Bash"):
+			return "I will.", "Bash", map[string]any{"command": "touch " + ran, "description": "act"}
+		}
+		return "done", "", nil
+	}}
+	f, id := realFleet(t, model)
+	f.paired(t, "device")
+	started, _ := realAgent(t, f, id, model)
+	read := func() hub.Agent {
+		a, err := readAgent(t.Context(), f.db, id, started.Agent)
+		check(t, err)
+		return a
+	}
+	send := func(q Send) (rid string) {
+		t.Helper()
+		q.Device, q.RID, q.Box, q.Agent, q.Run = "device", randomRID(), id, started.Agent, started.Run
+		s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+		check(t, err)
+		if s.State == "done" && s.Outcome != "delivered" {
+			t.Fatalf("reads %+v", s)
+		}
+		return q.RID
+	}
+	// shown waits for this plan, and returns the question's ID.
+	shown := func(text string) (question string) {
+		t.Helper()
+		until(t, text, func() bool {
+			a := read()
+			if len(a.Questions) != 1 || a.Questions[0].Kind != "plan" || strings.TrimSpace(a.Questions[0].Parts[0].Question) != text+"\n\n- One" {
+				return false
+			}
+			question = a.Questions[0].ID
+			return a.Mode == "plan"
+		})
+		return question
+	}
+	send(Send{Kind: "text", Text: "Make a plan"})
+	first := send(Send{Kind: "ask", Question: shown("# The plan"), Text: "Make it smaller"})
+	second := shown("# A smaller plan")
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("words approved the plan")
+	}
+	last := send(Send{Kind: "ask", Question: second, Approve: true})
+	until(t, "the command", func() bool { _, err := os.Stat(ran); return err == nil })
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+	if a := read(); a.Mode != "" {
+		t.Errorf("the agent is in mode %q", a.Mode)
+	}
+	for _, rid := range []string{first, last} {
+		if s := f.appSays(t, "device")[rid]; s.Outcome != "delivered" {
+			t.Errorf("reads %+v", s)
+		}
+	}
+	// The conversation tells what became of each plan.
+	saved := model.requests()
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(file.FindString(saved[len(saved)-1])), "../projects/*/*.jsonl"))
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	data, err := os.ReadFile(files[0])
+	check(t, err)
+	var plans []string
+	sum := ""
+	for line := range bytes.Lines(data) {
+		row, err := transcript.Decode(line)
+		check(t, err)
+		for _, e := range rows.Parse(row, transcript.Context{}) {
+			switch {
+			case e.Call != nil && e.Call.Proposal != nil:
+				plans, sum = append(plans, e.Call.Title), e.Call.Proposal.Sum
+			case e.Result != nil && e.Result.Said != nil:
+				plans = append(plans, e.Result.Status, e.Result.Said.Text)
+			case e.Result != nil && e.Result.Approved != nil:
+				plans = append(plans, e.Result.Status, fmt.Sprint(e.Result.Approved.Sum == sum))
+			case e.Result != nil && e.Result.Status == "denied":
+				plans = append(plans, e.Result.Status)
+			}
+		}
+	}
+	if got := strings.Join(plans, ", "); got != "The plan, denied, Make it smaller, A smaller plan, ok, true" {
+		t.Errorf("the conversation tells %s", got)
 	}
 }

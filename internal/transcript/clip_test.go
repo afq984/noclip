@@ -33,6 +33,31 @@ func TestTrimmingLimits(t *testing.T) {
 	}
 }
 
+// A plan and what the user said about it are cut like an agent's text and a user's,
+// and their handles find them whole.
+func TestTrimPlan(t *testing.T) {
+	long := strings.Repeat("α", 18000)
+	events := []Event{{Kind: "call", Call: &ToolCall{Proposal: NewProposal(long)}}, {Kind: "result", Result: &ToolResult{Approved: NewProposal(long)}},
+		{Kind: "result", Result: &ToolResult{Said: &Clip{Text: long}}}}
+	cut := Copy(events)
+	Trim(cut, "key", "0123456789abcdef")
+	for i, c := range []struct {
+		clip Clip
+		max  int
+	}{{cut[0].Call.Proposal.Clip, 16 << 10}, {cut[1].Result.Approved.Clip, 16 << 10}, {*cut[2].Result.Said, 4 << 10}} {
+		if len(c.clip.Text) > c.max || len(c.clip.Text) < c.max-4 || c.clip.More == nil {
+			t.Fatalf("%d: %d bytes, %v", i, len(c.clip.Text), c.clip.More)
+		}
+		h, err := ParseHandle(c.clip.More.Handle)
+		if text, _, ok := Field(events[i], h.Field); err != nil || !ok || text != long {
+			t.Errorf("%d: handle %q finds %d bytes, %v", i, c.clip.More.Handle, len(text), err)
+		}
+	}
+	if cut[0].Call.Proposal.Sum != cut[1].Result.Approved.Sum || NewProposal(long+"\n").Sum != cut[0].Call.Proposal.Sum || NewProposal(long+"β").Sum == cut[0].Call.Proposal.Sum {
+		t.Error("the sums don't tell the same text from another")
+	}
+}
+
 // Cutting a copy leaves the original whole, for every kind of event.
 
 // Copy names each field that it copies. A new field that can be shared is found

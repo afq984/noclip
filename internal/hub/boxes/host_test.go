@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,7 +77,7 @@ func TestStartAgentOnHost(t *testing.T) {
 	if lines[0] != real {
 		t.Fatalf("ran in %s, not %s", lines[0], real)
 	}
-	for _, want := range []string{"HOME=" + f.s.Home, "SSH_AUTH_SOCK=/run/agent", "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1",
+	for _, want := range []string{"HOME=" + f.s.Home, "SSH_AUTH_SOCK=/run/agent", hostCommandLimit, "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1",
 		"NOCLIP_MSG_SOCKET=" + filepath.Join(f.s.Settings.State, "boxes/host/msg.sock")} {
 		if !strings.Contains(string(out), "\n"+want+"\n") {
 			t.Fatalf("no %s in:\n%s", want, out)
@@ -164,5 +166,113 @@ func TestSetupFor(t *testing.T) {
 	}
 	if _, _, err := f.create(ctx, CreateRequest{Device: "host", Key: "new", Label: "x", Harnesses: []string{"claude"}}, paths); err == nil {
 		t.Fatal("a box by the host's device")
+	}
+}
+
+// A conversation noclip didn't start goes on as a host agent, in its folder,
+// once: not while a program has it open, and never as two agents.
+func TestStartAgentTakesOver(t *testing.T) {
+	f := hostFleet(t)
+	f.s.Host.RunKey = []byte("key")
+	said := filepath.Join(t.TempDir(), "said")
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\n{ pwd; echo \"$*\"; } > "+said+".tmp; /bin/mv "+said+".tmp "+said+
+		"; exec /bin/cat >/dev/null\n"), 0700))
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	check(t, err)
+	const session = "11111111-2222-4333-8444-555555555555"
+	found := 0
+	in := func(folder string) func() (string, string, bool) {
+		return func() (string, string, bool) { found++; return folder, "Fix the heron", true }
+	}
+	q := AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude", Session: session, Conversation: in(work)}
+	refused := func(what string, q AgentStart, want error) {
+		t.Helper()
+		_, err := f.m.StartAgent(t.Context(), f.s, q)
+		var saved int // a look for who holds the session is a helper's start
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_drivers").Scan(&saved))
+		if !errors.Is(err, want) || saved != 0 {
+			t.Fatal(what, err, saved)
+		}
+	}
+	gone := q
+	gone.Conversation = func() (string, string, bool) { return "", "", false }
+	refused("no conversation", gone, ErrNoConversation)
+	link := filepath.Join(f.s.Home, "link")
+	check(t, os.Symlink(work, link))
+	moved := q
+	moved.Conversation = in(link)
+	refused("a link stands where it ran", moved, ErrFolder)
+
+	// A terminal's Claude Code has it open.
+	holder := exec.Command("/bin/sleep", "60")
+	check(t, holder.Start())
+	t.Cleanup(func() { holder.Process.Kill(); holder.Wait() })
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", holder.Process.Pid))
+	check(t, err)
+	_, after, _ := strings.Cut(string(stat), ") ")
+	domain, err := os.Readlink("/proc/self/ns/pid")
+	check(t, err)
+	registry := filepath.Join(f.s.Home, ".claude/sessions", fmt.Sprintf("%d.json", holder.Process.Pid))
+	machine, _ := os.ReadFile("/etc/machine-id") // none in a sandbox
+	check(t, os.MkdirAll(filepath.Dir(registry), 0700))
+	entry, err := json.Marshal(map[string]any{"pid": holder.Process.Pid, "sessionId": session,
+		"procStart": strings.Fields(after)[19], "pidDomain": "linux:" + strings.TrimSpace(string(machine)) + ":" + domain})
+	check(t, err)
+	check(t, os.WriteFile(registry, entry, 0600))
+	// The host runs by now, and may still be opening.
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err = f.m.StartAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOpen) || time.Now().After(until) {
+			break
+		}
+	}
+	refused("held", q, Refusal("session_held"))
+	check(t, os.Remove(registry))
+
+	q.AcceptIncompleteScan = true // the test's own user may run a real one
+	// The first try fails before it is ready: it stays listed, without the
+	// conversation, which the next one has.
+	program, err := os.ReadFile(cli)
+	check(t, err)
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+	failed, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	until(t, "the failed try", func() bool {
+		a, err := readAgent(t.Context(), f.db, launch.HostID, failed.Agent)
+		return err == nil && a.Driver.State == "failed"
+	})
+	if a, err := readAgent(t.Context(), f.db, launch.HostID, failed.Agent); err != nil || a.Conv != nil || a.Session != "" {
+		t.Fatal(a.Conv, a.Session, err)
+	}
+	check(t, os.WriteFile(cli, program, 0700))
+	q.Key = "again"
+	first, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	var out []byte
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if out, err = os.ReadFile(said); err == nil {
+			break
+		} else if time.Now().After(until) {
+			t.Fatal("the CLI didn't run")
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if lines[0] != work || !strings.Contains(lines[1], "--resume "+session+" --system-prompt-snapshot off") {
+		t.Fatal(lines)
+	}
+	a, err := readAgent(t.Context(), f.db, launch.HostID, first.Agent)
+	check(t, err)
+	if a.Conv == nil || a.Session != session || a.Name != "Fix the heron" || a.Cwd != work {
+		t.Fatal(a.Session, a.Name, a.Cwd)
+	}
+	asked := found
+	if again, err := f.m.StartAgent(t.Context(), f.s, q); err != nil || again != first || found != asked {
+		t.Fatal(again, err, found)
+	}
+	q.Key = "two"
+	_, err = f.m.StartAgent(t.Context(), f.s, q)
+	if taken, ok := errors.AsType[Taken](err); !ok || taken != (Taken{launch.HostID, first.Agent}) {
+		t.Fatal("twice: ", err)
 	}
 }

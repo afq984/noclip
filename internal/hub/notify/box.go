@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // named is a with the name the app shows it under.
@@ -107,8 +108,14 @@ func (n *Manager) boxPayload(out map[string]any, a hub.Agent, kind string, show 
 			out["body"] = fmt.Sprintf("%d %s still running · %s", b.Commands, noun, box)
 		}
 	case show && len(a.Questions) > 0 && len(a.Questions[0].Parts) > 0:
+		text := a.Questions[0].Parts[0].Question
 		out["title"] = a.Name + " has a question"
-		r := []rune(a.Questions[0].Parts[0].Question + " · " + box)
-		out["body"] = string(r[:min(120, len(r))])
+		if a.Questions[0].Kind == "plan" {
+			out["title"], text = a.Name+" has a plan", transcript.PlanTitle(text)
+		}
+		if text != "" { // a plan may have none
+			r := []rune(text + " · " + box)
+			out["body"] = string(r[:min(120, len(r))])
+		}
 	}
 }

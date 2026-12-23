@@ -37,10 +37,11 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 | Deferred | What the first slice does when it occurs |
 |---|---|
 | A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
-| Answers and their attribution | A question is shown and can't be answered: the agent shows Needs you with Interrupt and Stop now. An answer request gets no input ID and no write. Interrupt withdraws the question (**measured**), and the matching `withdrawn` closes only that question's display, across restarts |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
-| Attach | Unavailable until the session picker. Part 1 still builds and tests its command, since the records keep its provenance |
 | Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. Plan mode, which the model enters by itself, is shown from the CLI's reports, and an Interrupt on a waiting plan sets the mode back; a plan question it raises is a question like any other |
+
+Attach is how a host agent goes on with a conversation noclip didn't start (api.md §2.9): History gives the
+conversation, and a box has none to give.
 
 ### After a refused session move
 
@@ -185,7 +186,8 @@ an offending frame.
 
 | Frame | Observations | Forwarded live only |
 |---|---|---|
-| `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
+| `control_response` naming an open question | `answer`, with the question's turn, request and tool use IDs; the question is no longer open | |
+| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
@@ -209,7 +211,7 @@ an offending frame.
   turn has ended. The hub answers each `permission` once with a `deny` and words the agent can act on, which Claude Code
   makes the step's result. A `refuse` request is saved before it's written; one the box says it didn't write is sent
   again under a new key, at most five times. A request that was withdrawn gets none. Everything else is left unanswered:
-  the agent's questions to the user, other kinds of request, and ones whose mark or tool name is damaged.
+  other kinds of request, and ones whose mark or tool name is damaged. The agent's questions wait for the user.
 
 - **Summaries.** A `control` payload holds `subtype` and `error` from the reply, `session_state`, and:
   - `models`: each entry's `value`, and `commands`: each entry's `name`, in order, as long as their encoding fits the
@@ -231,7 +233,8 @@ an offending frame.
   missing from a shortened list establishes nothing.
 - **What the router does with them.** The records project `session`, `turn`, `question` and `result`. A matched
   successful `control` for the job's `initialize` is one of readiness's facts: Initialize also needs that input
-  `written` and the child still eligible, and either fact may come first. A `withdrawn` closes its question's display.
+  `written` and the child still eligible, and either fact may come first. An `answer` or a `withdrawn` closes its
+  question's display, and says what became of the user's answer.
   A matched `receipt` or `listed` feeds the queue accounting. The rest are recorded with no effect.
 - **Refused effects.** A `session` naming the job's own session confirms it. One naming another session is a refused
   effect, like a `reset`; the router refuses every observation at that frame's end and Suspend records the fault
@@ -289,13 +292,40 @@ records side's rules 1–4. The adapter's inputs come from the state and the mat
 three 11 MiB prompts queued during text produced echoes of 11.5, 11.5 and 34.6 MB, the last carrying all three. Those
 are why prompts go one at a time before the first `init`, and why the 16 MiB cap exists.
 
-### Questions in the first slice
+### Questions
 
-A question is a `question` observation with its request and tool use IDs, shown with its bounded input. It can't be
-answered here. In the mode that doesn't ask, AskUserQuestion still asks (**measured**), and a plan question appears only
-if the model enters plan mode itself. The agent shows Needs you with Interrupt and Stop now; Interrupt withdraws the
-question with `control_cancel_request` and ends the turn (**measured**). The matching `withdrawn` closes the question's
-display at its commit, even before the turn's `result`; an Interrupt request alone proves no withdrawal.
+A question is a `question` observation with its request and tool use IDs, shown with its bounded input. In the mode that
+doesn't ask, AskUserQuestion still asks (**measured**), and a plan question appears only if the model enters plan mode
+itself. The agent shows Needs you with Interrupt and Stop now; Interrupt withdraws the question with
+`control_cancel_request` and ends the turn (**measured**). The matching `withdrawn` closes the question's display at its
+commit, even before the turn's `result`; an Interrupt request alone proves no withdrawal.
+
+**Answering** is one line, a `control_response` with `behavior: "allow"` and an `updatedInput`: the `questions` as they
+came, and `answers`, with the text of each question as the key and as its value a label, several joined by a comma, or
+the user's own words. In place of `answers`, `response` holds one text as the reply to all of them. **Measured** with
+2.1.332 and 2.1.355:
+
+- The harness finds a value only under the question's exact text, so half a character that the model cut in two goes back
+  as it came. Under any other text the model is told that the user didn't answer.
+- The model gets the values as they are. Own words needn't match an option, and 16 KiB of them arrive whole.
+- Claude Code prints an answer that it took, the same line on its standard output, and the turn goes on. For a second
+  one, or one that comes after the question was withdrawn, it prints nothing and does nothing.
+- **The same line approves a plan that waits** (2.1.332), and the agent leaves plan mode. So the hub chooses the line by
+  its own record of the request, which says `AskUserQuestion` or `ExitPlanMode`, exactly. Any other tool, also one that
+  Claude Code adds later, gets none. A request for permission is no question, so no answer can name one.
+
+**A plan** is approved with `behavior: "allow"` and its input as it came, or goes back with `behavior: "deny"` and a
+`message`, the user's words after a sentence of noclip's that says whose they are. **Measured** with 2.1.332 and 2.1.355:
+
+- Approved, Claude Code goes back by itself to the mode it had before (tried from the one that doesn't ask), and tells
+  the model to begin, all in the same turn. No permission rules are needed.
+- Sent back, the model gets the `message` as the tool's error, and the agent stays in plan mode: the next plan is a new
+  question. A message that waits in the CLI goes on waiting.
+- Both are printed as an answer is, and only the first counts. An Interrupt right after an approval ends the turn before
+  the model hears of it, with the mode already back.
+- **What noclip can't rule out:** Claude Code reads the plan file again as the plan is approved. If something in the box
+  changed it since the agent asked, the model is told that this text was approved, and not the one the user read. The
+  conversation has both texts, and says so (`Proposal` in [transcript-events.md](transcript-events.md)).
 
 ### Interrupt, Drain and Stop now
 
@@ -508,7 +538,7 @@ account details.
 Agents start in the mode that doesn't ask (Approvals). **Measured:** in it Bash ran without a card and AskUserQuestion
 still asked; in the default mode a `touch` waited for an approval and a denial left no file. Not asking loses the
 chance to refuse an operation before it touches the box's files or uses its copied logins. Asking costs a round trip
-per gated operation and unattended waits, and until answers come, only Interrupt and Stop now for each request.
+per gated operation and unattended waits, and until approvals come, only Interrupt and Stop now for each request.
 Neither changes a security promise: processes in one box share its authority, and only a paired user or the hub's
 account acts through noclip.
 
@@ -540,9 +570,7 @@ About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
 ## Second slice
 
 Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
-claim races; answers, with the plan's subject from the `assistant` tool call (an `ExitPlanMode` request carries empty
-input, **measured**), the answer echo, withdrawal and tool results kept apart, and only the user's request as consent;
-a login refresh across harnesses, with stable per-file keys before reading; the session picker and Attach; mode and
+claim races; a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode and
 model changes during a session.
 
 ## Open points

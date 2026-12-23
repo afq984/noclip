@@ -61,13 +61,13 @@ type Block struct {
 var ErrDeferred = errors.New("claude: not in the first slice")
 
 // Supports reports whether this slice writes a line for a request kind.
-// Answers, login refreshes and mode, model or queue changes wait. The mode that
-// goes back with an Interrupt is no request of its own.
+// Login refreshes and mode, model or queue changes wait. The mode that goes back
+// with an Interrupt is no request of its own.
 func Supports(kind string) error {
 	switch kind {
-	case "initialize", "prompt", "interrupt":
+	case "initialize", "prompt", "interrupt", "answer":
 		return nil
-	case "answer", "login", "mode", "model", "withdraw":
+	case "login", "mode", "model", "withdraw":
 		return ErrDeferred
 	}
 	return fmt.Errorf("claude: unknown request kind %q", kind)

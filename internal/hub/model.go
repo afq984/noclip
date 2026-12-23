@@ -217,6 +217,9 @@ type Agent struct {
 	Process coordapi.AgentProcess `json:"-"`
 	Box     *BoxRef               `json:"box,omitempty"`
 	Driver  *Driver               `json:"driver,omitempty"`
+	// Session is a Claude Code host agent's, once it has a conversation: what
+	// claude --resume takes in the folder Cwd.
+	Session string `json:"session,omitempty"`
 	// StartedBy is the agent in the same box that started this one; empty means the user.
 	StartedBy string `json:"startedBy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
@@ -276,6 +279,7 @@ type BoxBackground struct {
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.
 type BoxQuestion struct {
 	ID        string         `json:"id"`
+	Kind      string         `json:"kind,omitempty"` // "ask" is answered, "plan" approved; what has none can't be
 	Since     int64          `json:"since"`
 	Parts     []QuestionPart `json:"parts"`
 	Clipped   bool           `json:"clipped,omitempty"`

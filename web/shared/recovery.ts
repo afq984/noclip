@@ -60,6 +60,8 @@ export function recoveryText(s: SendState): string {
   const reasons: Record<Reason, string> = {
     box_unavailable: "the box isn’t taking new work.",
     turn_changed: "that turn already ended.",
+    question_gone: "the question is gone.",
+    question_answered: "the question was already answered.",
     run_changed: "the agent was restarted since you wrote this.",
     not_written:
       "it never reached the agent. Send it again if you still want to.",

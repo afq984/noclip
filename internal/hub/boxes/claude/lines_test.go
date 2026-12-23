@@ -59,13 +59,13 @@ func TestLines(t *testing.T) {
 }
 
 func TestSupports(t *testing.T) {
-	for _, k := range []string{"initialize", "prompt", "interrupt"} {
+	for _, k := range []string{"initialize", "prompt", "interrupt", "answer"} {
 		if err := Supports(k); err != nil {
 			t.Errorf("%s: %v", k, err)
 		}
 	}
-	// Deferred to the second slice: answers, login refreshes, and changes during a session.
-	for _, k := range []string{"answer", "login", "mode", "model", "withdraw"} {
+	// Deferred to the second slice: login refreshes, and changes during a session.
+	for _, k := range []string{"login", "mode", "model", "withdraw"} {
 		if err := Supports(k); !errors.Is(err, ErrDeferred) {
 			t.Errorf("%s: %v", k, err)
 		}

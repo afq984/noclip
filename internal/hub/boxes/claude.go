@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -51,6 +52,11 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 		return claude.ParseRange(out, off, n)
 	})
 }
+
+// hostCommandLimit lets a host agent's Claude ask for up to 7 days for a
+// command, not 2 hours: sessions wait that long. A command it asks no time for
+// ends as before.
+const hostCommandLimit = "BASH_MAX_TIMEOUT_MS=604800000"
 
 // startIn is what a start may have beside its intent: a first message, who asked
 // if an agent did, and for a host agent's command the folder with its links
@@ -104,6 +110,9 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 				s.Resolved.Folder, cmd.Dir = in.folder, in.folder
 			}
 			cmd.Env = append(cmd.Env, in.env...)
+		}
+		if s.Box == launch.HostID {
+			cmd.Env = append(cmd.Env, hostCommandLimit)
 		}
 		return cmd, err
 	})

@@ -78,6 +78,10 @@ func shrink(events []transcript.Event, named func(transcript.EventID, string) st
 			}
 			if e.Result != nil {
 				clip(&e.Result.Clip, "text")
+				if e.Result.Approved != nil {
+					clip(&e.Result.Approved.Clip, "approved")
+				}
+				clip(e.Result.Said, "said")
 				diff(e.Result.Diff)
 			}
 			if e.Task != nil {
@@ -92,6 +96,9 @@ func shrink(events []transcript.Event, named func(transcript.EventID, string) st
 			}
 			if e.Call != nil {
 				clip(e.Call.Command, "command")
+				if e.Call.Proposal != nil {
+					clip(&e.Call.Proposal.Clip, "proposal")
+				}
 				if e.Call.Agent != nil {
 					clip(e.Call.Agent.Prompt, "prompt")
 				}

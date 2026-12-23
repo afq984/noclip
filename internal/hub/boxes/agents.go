@@ -105,11 +105,13 @@ func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d",
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
+	var operation string
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
 	var plans bool        // and that it is in plan mode
 	var r run
 	var resume, lost, asks, stopped bool
+	var told bool // something was said in its session
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
 	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,d.name,coalesce(s.starter,''),coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
@@ -129,11 +131,17 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
-		`+userStopped+`
+		`+userStopped+`,
+		CASE WHEN d.box='`+launch.HostID+`' AND d.harness='claude' THEN d.completions>0
+			OR EXISTS (SELECT 1 FROM box_starts o WHERE o.box=d.box AND o.agent=d.agent AND o.operation='attach')
+			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
+				JOIN box_starts o USING(box,instance,process)
+				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
+			ELSE 0 END,coalesce(s.operation,'')
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -150,6 +158,14 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	a.Driver.State, a.Driver.Reason = r.driver()
 	if a.Driver.State == "failed" {
 		a.Driver.Error = lastLines(claude.Stderr(saved))
+	}
+	// One that failed to take a session over doesn't have it: its key would
+	// stand for the agent that has it now (HostConversations).
+	if operation == "attach" && r.disposition == "ended" && r.startup != "ready" {
+		session = ""
+	}
+	if told {
+		a.Session = session
 	}
 	if session != "" {
 		a.Conv = &hub.Conv{Key: harness + "/" + session, Liveness: liveness[a.Driver.State]}

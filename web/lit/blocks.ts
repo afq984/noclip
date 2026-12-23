@@ -112,7 +112,7 @@ export function blocks(
       const parts = kinds.flatMap(([tool, singular, plural]) => {
         const count = calls.filter((e) =>
           tool === "other"
-            ? ["plan", "question", "other"].includes(e.tool)
+            ? ["plan", "proposal", "question", "other"].includes(e.tool)
             : e.tool === tool,
         ).length;
         return count ? [`${count} ${count === 1 ? singular : plural}`] : [];

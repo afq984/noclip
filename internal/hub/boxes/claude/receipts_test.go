@@ -202,13 +202,14 @@ func TestQuestions(t *testing.T) {
 	if got := kinds(got, "question", "withdrawn", "request"); !reflect.DeepEqual(got, want) || len(st.Questions) != 0 {
 		t.Errorf("withdrawn question:\n got %v\nwant %v", got, want)
 	}
-	// An answered question stays open until its turn's result; the answer's echo is a control.
+	// The harness prints the answer that it took, which closes its question.
 	out = trace(t, "fresh")
 	got, st = decodeAs(t, out)
-	ask = lines(out, `"subtype":"can_use_tool"`)[0]
-	if q := kinds(got, "question"); len(q) != 1 || q[0].Question != ask.f.str("request_id") || len(st.Questions) != 0 ||
-		!slices.ContainsFunc(got, func(o Observation) bool { return o.Kind == "control" && o.Correlation == ask.f.str("request_id") }) {
-		t.Errorf("answered question: %v, open %v", q, st.Questions)
+	ask, answer := lines(out, `"subtype":"can_use_tool"`)[0], lines(out, `"behavior":"allow"`)[0]
+	taken := obs(answer.end, 0, "answer", kinds(got, "question")[0].Turn, "toolu_3", `{"subtype":"success"}`)
+	taken.Question = ask.f.str("request_id")
+	if q := kinds(got, "question", "answer"); len(q) != 2 || q[0].Question != taken.Question || !reflect.DeepEqual(q[1], taken) || len(st.Questions) != 0 {
+		t.Errorf("answered question: %v, want %v at last, open %v", q, taken, st.Questions)
 	}
 }
 
@@ -473,22 +474,36 @@ func TestRepeatedRequest(t *testing.T) {
 	}
 }
 
-// A question answered, then withdrawn after a restart: the first withdrawal
-// matches it, with its turn and tool use; the second matches nothing.
-func TestWithdrawnAfterAnswer(t *testing.T) {
-	out := trace(t, "fresh")
-	ask, answer := lines(out, `"subtype":"can_use_tool"`)[0], lines(out, `"behavior":"allow"`)[0]
-	var request fields
-	json.Unmarshal(ask.f["request"], &request)
-	first, _ := Decode(Input{Session: lines(out, `"subtype":"init"`)[0].f.str("session_id"), Stdout: out[:answer.end]})
-	cancel := `{"type":"control_cancel_request","request_id":"` + ask.f.str("request_id") + `"}`
-	rest, _ := Decode(Input{Checkpoint: Checkpoint{Stdout: answer.end, Version: first.Version, State: first.State}, Stdout: frames(cancel, cancel)})
-	turn := kinds(first.Observations, "question")[0].Turn
-	want := []Observation{obs(answer.end+int64(len(cancel))+1, 0, "withdrawn", turn, request.str("tool_use_id"), `{}`),
-		obs(answer.end+2*int64(len(cancel))+2, 0, "withdrawn", "", "", `{}`)}
-	want[0].Question, want[1].Question = ask.f.str("request_id"), ask.f.str("request_id")
-	if !reflect.DeepEqual(rest.Observations, want) || turn == "" {
-		t.Errorf("withdrawn after the answer:\n got %v\nwant %v", rest.Observations, want)
+// Once a question is answered or withdrawn, a later answer or withdrawal matches
+// nothing, also after a restart in between.
+func TestQuestionClosesOnce(t *testing.T) {
+	a := LineID("q", "q", "a")
+	asked := frames(`{"type":"command_lifecycle","command_uuid":"`+session+`","state":"started"}`,
+		`{"type":"control_request","request_id":"`+a+`","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"toolu_1","input":{},"requires_user_interaction":true}}`)
+	answer := `{"type":"control_response","response":{"subtype":"success","request_id":"` + a + `","response":{"behavior":"allow","updatedInput":{}}}}`
+	cancel := `{"type":"control_cancel_request","request_id":"` + a + `"}`
+	for _, c := range []struct{ first, second, want string }{
+		{answer, cancel, "answer true toolu_1, withdrawn false "},
+		{cancel, answer, "withdrawn true toolu_1, control false " + a},
+		{answer, answer, "answer true toolu_1, control false " + a},
+	} {
+		for _, reads := range [][][]byte{{frames(c.first, c.second)}, {frames(c.first), frames(c.second)}} {
+			at := Checkpoint{}
+			var got []string
+			for _, more := range append([][]byte{asked}, reads...) {
+				o, err := Decode(Input{Session: session, Checkpoint: at, Stdout: more})
+				if err != nil {
+					t.Fatal(err)
+				}
+				at = Checkpoint{at.Stdout + int64(len(more)), at.Stderr, o.Version, o.State}
+				for _, x := range kinds(o.Observations, "answer", "withdrawn", "control") {
+					got = append(got, fmt.Sprintf("%s %t %s", x.Kind, x.Turn != "", x.Correlation))
+				}
+			}
+			if s := strings.Join(got, ", "); s != c.want {
+				t.Errorf("got %q, want %q", s, c.want)
+			}
+		}
 	}
 }
 

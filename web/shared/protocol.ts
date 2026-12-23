@@ -43,6 +43,9 @@ export interface PlanItem {
   title: string;
   status: "pending" | "in_progress" | "done" | "blocked" | "dropped";
 }
+/** A plan that the agent asks the user to approve. `sum` is the same for the same text, also
+ * where the text is cut. */
+export type Proposal = { sum: string } & Clip;
 export interface ToolCall {
   channel?: ChannelCall;
   callId: string;
@@ -57,6 +60,7 @@ export interface ToolCall {
     | "move"
     | "task"
     | "plan"
+    | "proposal"
     | "question"
     | "other";
   title: string;
@@ -72,6 +76,8 @@ export interface ToolCall {
   agent?: { type?: string; desc?: string; prompt?: Clip };
   questions?: Question[];
   plan?: PlanItem[];
+  /** Of a call with `tool: "proposal"`, whose `title` is the plan's first line. */
+  proposal?: Proposal;
   quiet?: boolean;
 }
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
@@ -104,6 +110,12 @@ type EventBody =
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
       agentId?: string;
+      /** The result of a call with `tool: "proposal"`. The user approved this plan, there in
+       * place of `text`: if its `sum` isn't the call's, they saw another one. */
+      approved?: Proposal;
+      /** Or they sent it back with these words, and `status` is "denied"; without them it was
+       * stopped. Not the user's under any other call: a tool can print what looks like it. */
+      said?: Clip;
     } & Clip)
   | ({ kind: "task"; callId?: string; agentId?: string; status: string } & Clip)
   | ({
@@ -304,17 +316,22 @@ export type BoxMachine = `box:${string}`;
  * as decimal offsets. `to` is null when the end is unknown.
  */
 export type LostSpan = { from: string; to: string | null; damaged: boolean };
-/**
- * A question a box agent's harness has open. In the first trial it is read-only:
- * the team's proposal, not the owner's decision. Answering would be a `box.send`
- * of kind "ask" aimed at `id`.
- */
+/** A question a box agent's harness has open. A `box.send` of kind "ask" aimed at `id` answers it. */
 export interface BoxQuestion {
   /** Minted by the hub. */
   id: string;
+  /**
+   * `ask` can be answered and a `plan` approved. What has no `kind` can't: something else that
+   * waits for the user, or any question of a hub that takes no answers.
+   */
+  kind?: "ask" | "plan";
   since: number;
-  /** The harness's words, cut to fit. Display only. */
+  /**
+   * The harness's words, cut to fit. Display only. An answer names an option by its place, which
+   * stays. A plan is one part; its `question` is empty if the harness didn't send the text.
+   */
   parts: Question[];
+  /** Something was cut, if only a description. `ask.fetch` has the whole. */
   clipped?: true;
   /** How many more questions it asks than `parts` has: those left out to fit. */
   moreParts?: number;
@@ -375,6 +392,12 @@ export interface Agent extends ChatAgent {
   managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
+  /**
+   * A Claude Code host agent's session, once it has a conversation: with `cwd`,
+   * what `claude --resume` needs in a terminal. Two writers lose messages, so
+   * the app offers the command only once `driver` says the agent has ended.
+   */
+  session?: string;
   /** The agent in the same box that started this one. */
   startedBy?: string;
   /** Box agents: the harness is in plan mode, where it changes nothing. Absent in any other mode. */
@@ -605,7 +628,9 @@ export type Reason =
   | "box_unavailable"
   /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
   | "run_changed" | "not_written"
-  | "turn_changed";
+  | "turn_changed"
+  /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
+  | "question_gone" | "question_answered";
 export type Verification = "pending" | "not_found" | "exhausted" | "failed";
 export interface SendDetail {
   verification?: Verification;
@@ -635,9 +660,11 @@ export type BoxSendState = {
   t: "box.send.state";
   re?: string;
   rid: string;
-  kind?: "text" | "interrupt";
+  kind?: "text" | "interrupt" | "ask";
   version: number;
   at: number;
+  /** With `question_answered`, the name of the device that was first. Only in the reply to the post. */
+  by?: string;
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
@@ -698,6 +725,12 @@ export interface HistoryRow {
   live: boolean;
   /** conv.open of m and key would give the conversation now. */
   open: boolean;
+  /**
+   * Whether this conversation can go on as an agent, by agent.start with
+   * `session: key`: in `box`, or not while host agents are off. Absent where it
+   * can't be.
+   */
+  continue?: { box: string } | { why: "host_off" };
 }
 export interface Device {
   id: string;
@@ -728,7 +761,9 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
-  | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed";
+  | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
+  | "session_taken";
 export interface Meta {
   hubId: string;
   version: string | number;
@@ -757,6 +792,8 @@ export type PairError = {
 };
 export type ClientMessage =
   | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
+  /** The whole of a box agent's question: `dialog` is its `id`. The `ask.detail` has an empty `input` and `inputSha`. */
+  | { t: "ask.fetch"; id: string; box: string; agent: string; dialog: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -773,6 +810,14 @@ export type ClientMessage =
       harness: string;
       /** A folder the box can use, as the box sees it. A relative path starts at its home. */
       folder?: string;
+      /**
+       * A HistoryRow's `key`, to go on with that conversation instead of
+       * beginning one. The hub finds its folder: with `folder` or `message` it
+       * is bad_request.
+       */
+      session?: string;
+      /** After scan_incomplete, as with agent.resume. */
+      acceptIncompleteScan?: boolean;
       mode?: string;
       model?: string;
       /** What the list calls the agent: the app sends the first words of the message. */
@@ -896,6 +941,18 @@ export type BoxSend = {
   /** `run` is the agent's driver.run as the app saw it at the tap. */
   | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[] } }
   | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
+  /**
+   * An answer to each part of the question, or one text in place of them all. A plan takes
+   * `approve`, or a text that says what to change: that never approves it.
+   */
+  | {
+      kind: "ask";
+      aim: { run: string; question: string };
+      payload:
+        | { answers: AskAnswer[]; text?: never; approve?: never }
+        | { text: string; answers?: never; approve?: never }
+        | { approve: true; answers?: never; text?: never };
+    }
 );
 export type HubMessage =
   | AskDetail
@@ -931,6 +988,8 @@ export type HubMessage =
         code?: string;
         reason?: string;
         box?: string;
+        /** With session_taken. */
+        agent?: string;
         file?: string;
         /** With reason "folder": what is wrong with it. */
         why?: "missing" | "not_folder" | "no_access" | "box_home";

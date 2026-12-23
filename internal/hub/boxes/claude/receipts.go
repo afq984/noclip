@@ -18,9 +18,9 @@ const (
 // exitPlan is the tool that asks the user to approve a plan.
 const exitPlan = "ExitPlanMode"
 
-// controlState is what matching a withdrawal to its question needs: the open
-// turn's questions, one per request ID. A tool use ID is saved as bytes, which
-// encode in at most 4/3 of their length, so 64 of them leave room in the
+// controlState is what matching an answer or a withdrawal to its question needs:
+// the open turn's questions, one per request ID. A tool use ID is saved as bytes,
+// which encode in at most 4/3 of their length, so 64 of them leave room in the
 // state for the whole advertisement and standard error tail.
 type controlState struct {
 	Questions []openQuestion `json:"questions,omitempty"`
@@ -149,7 +149,7 @@ func (d *decoder) receipt(end int64, f fields) {
 func permission(r fields) bool {
 	needs, given := r["requires_user_interaction"]
 	switch r.str("tool_name") {
-	case "", "AskUserQuestion", exitPlan:
+	case "", askUser, exitPlan:
 		return false
 	}
 	return r.str("subtype") == "can_use_tool" && (!given || string(needs) != "true")
@@ -168,6 +168,13 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		p, id := summary{}, clip(r.str("request_id"), 128)
 		p.text(r, "subtype", 32)
 		p.text(r, "error", 256)
+		// Claude Code prints the answer that it took for a question, and nothing for
+		// one that it ignored: a later one, or one after the question was withdrawn.
+		if i := slices.IndexFunc(d.Questions, func(q openQuestion) bool { return q.Request == id }); i >= 0 && d.Turn != nil {
+			d.observe(end, "answer", d.Turn.Key, id, string(d.Questions[i].ToolUse), p)
+			d.Questions = slices.Delete(d.Questions, i, i+1)
+			return
+		}
 		p.text(inner, "session_state", 64)
 		for _, key := range []string{"cancelled", "still_queued"} {
 			p.count(inner, key)

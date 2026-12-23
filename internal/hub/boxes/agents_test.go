@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -159,7 +160,7 @@ func TestAgentsQuestions(t *testing.T) {
 	a := read()
 	want := []hub.QuestionPart{{Header: "Store", Question: "Which store?", Multiple: true,
 		Options: []hub.QuestionChoice{{Label: "SQLite", Description: "One file"}, {Label: "Files"}}}}
-	if a.Status != "blocked" || len(a.Questions) != 1 || a.MoreQuestions != 0 || a.Questions[0].Clipped ||
+	if a.Status != "blocked" || len(a.Questions) != 1 || a.Questions[0].Kind != "ask" || a.MoreQuestions != 0 || a.Questions[0].Clipped ||
 		!reflect.DeepEqual(a.Questions[0].Parts, want) || strings.Contains(a.Questions[0].ID, id(1)) || a.Questions[0].Since == 0 {
 		t.Fatal(string(asJSON(a)))
 	}
@@ -175,6 +176,9 @@ func TestAgentsQuestions(t *testing.T) {
 	}
 	if len(a.Questions)+a.MoreQuestions != 5 || a.MoreQuestions == 0 || len(asJSON(a.Questions)) > 3072 || len(a.Questions) < 3 {
 		t.Fatal(len(a.Questions), a.MoreQuestions, len(asJSON(a.Questions)))
+	}
+	if a.Questions[1].Kind != "plan" {
+		t.Fatal(string(asJSON(a.Questions[1])))
 	}
 	for _, q := range a.Questions[1:3] {
 		text := q.Parts[0].Question
@@ -199,14 +203,16 @@ func TestAgentsQuestions(t *testing.T) {
 // The words come from the box: what a terminal would obey is made visible, and
 // a question that is too long keeps its answers as long as they fit.
 func TestQuestionWords(t *testing.T) {
-	read := func(input any) hub.BoxQuestion {
+	readTool := func(tool string, input any) hub.BoxQuestion {
 		t.Helper()
-		q := fitQuestion(hub.BoxQuestion{ID: "q-1", Since: 1, Parts: questionParts(asJSON(map[string]any{"tool_name": "T\x07", "input": input}))})
+		asked := claude.ReadAsked(asJSON(map[string]any{"tool_name": tool, "input": input}))
+		q := fitQuestion(hub.BoxQuestion{ID: "q-1", Since: 1, Parts: questionParts(asked)})
 		if len(asJSON(q)) > 1024 {
 			t.Fatal("too big: ", len(asJSON(q)))
 		}
 		return q
 	}
+	read := func(input any) hub.BoxQuestion { return readTool("AskUserQuestion", input) }
 	ask := func(header, question string, options ...hub.QuestionChoice) map[string]any {
 		return map[string]any{"header": header, "question": question, "options": options}
 	}
@@ -216,13 +222,16 @@ func TestQuestionWords(t *testing.T) {
 	if want := []hub.QuestionPart{{Header: "h␛", Question: `a␀b\u202e`, Options: []hub.QuestionChoice{{Label: "l␇", Description: `d\u200f`}}}}; !reflect.DeepEqual(got.Parts, want) || got.Clipped {
 		t.Fatalf("%q", got.Parts)
 	}
-	for _, input := range []any{map[string]any{}, all(ask("", ""))} {
-		if q := read(input); q.Parts[0].Question != "Claude Code is waiting for you: T␇" {
+	if q := read(map[string]any{}); !reflect.DeepEqual(q.Parts, []hub.QuestionPart{{Question: waits}}) {
+		t.Fatalf("%q", q.Parts)
+	}
+	if q := readTool("Other", all(ask("h", "a"))); !reflect.DeepEqual(q.Parts, []hub.QuestionPart{{Question: waits}}) {
+		t.Fatalf("%q", q.Parts)
+	}
+	for plan, want := range map[string]string{"do\x1b it": "do␛ it", "": ""} {
+		if q := readTool("ExitPlanMode", map[string]any{"plan": plan}); !reflect.DeepEqual(q.Parts, []hub.QuestionPart{{Header: "Plan", Question: want}}) {
 			t.Fatalf("%q", q.Parts)
 		}
-	}
-	if q := read(map[string]any{"plan": "do\x1b it"}); q.Parts[0].Header != "Plan" || q.Parts[0].Question != "do␛ it" {
-		t.Fatalf("%q", q.Parts)
 	}
 
 	long := strings.Repeat("why ", 500)
@@ -487,4 +496,33 @@ func TestAgentsReadAgain(t *testing.T) {
 func asJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// The turn Claude Code tells of lost work with, in which nothing was asked and
+// nobody wrote, ends without counting as a finished one.
+func TestAgentsEmptyTurn(t *testing.T) {
+	recorded, err := os.ReadFile("claude/testdata/background-agent.jsonl")
+	check(t, err)
+	lines := strings.SplitAfter(strings.ReplaceAll(string(recorded), "61f04ebb-0000-4000-8000-000000000000", firstLine), "\n")[:33]
+	last := len(lines) - 1
+	for !strings.Contains(lines[last], `"type":"result"`) {
+		last--
+	}
+	var result map[string]any
+	check(t, json.Unmarshal([]byte(lines[last]), &result))
+	result["num_turns"] = 0
+	delete(result, "user_message_uuid")
+	result["origin"] = map[string]string{"kind": "task-notification"}
+	b, err := json.Marshal(result)
+	check(t, err)
+	lines[last] = string(b) + "\n"
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	p.feed(t, strings.Join(lines, ""))
+	agents, bad, err := Agents(t.Context(), p.db, p.b.ID, untold)
+	check(t, errors.Join(bad, err))
+	a := agents[0]
+	if a.Status != "idle" || a.CompletionSeq != 0 || a.Turn != "" {
+		t.Fatal(asJSON(a))
+	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/coder/websocket"
 )
 
@@ -142,6 +143,81 @@ func TestAgentStart(t *testing.T) {
 	answer = fmt.Errorf("%w: %w", boxes.ErrUnknown, NotSetUp("the runtime folder is in use"))
 	if got := ask(nil); got != `{"code":"outcome_unknown","t":"err"}` || said != "the runtime folder is in use" {
 		t.Fatal(got, said)
+	}
+}
+
+// agent.start with a History key goes on with that conversation: the hub finds
+// its folder, and takes it from no one else.
+func TestAgentStartTakesOver(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	onDisk(t, home, 1, 10)
+	f.s.Files = history.New(home)
+	var asked []boxes.AgentStart
+	var answer error
+	f.s.Boxes = &Boxes{Start: func(_ context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {
+		asked = append(asked, q)
+		return boxes.StartedAgent{Agent: "a-1", Run: "j-1"}, answer
+	}}
+	for _, id := range []string{"host", "b-1"} {
+		f.s.State.Box(hub.Box{Box: id, Harnesses: []string{"claude"}, Phase: "running"})
+	}
+	c, _ := connectWelcome(t, f)
+	n := 0
+	ask := func(change map[string]any) string {
+		t.Helper()
+		n++
+		q := map[string]any{"t": "agent.start", "id": fmt.Sprint(n), "key": "k", "box": "host", "harness": "claude",
+			"session": "claude/" + sessionID(1)}
+		maps.Copy(q, change)
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		return string(raw(r))
+	}
+	if got := ask(map[string]any{"acceptIncompleteScan": true}); got != `{"agent":"a-1","box":"host","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	q := asked[0]
+	if q.Session != sessionID(1) || !q.AcceptIncompleteScan || q.Folder != "" {
+		t.Fatal(q)
+	}
+	if folder, title, ok := q.Conversation(); !ok || folder != "/home/u/web" || title != "Task 1" {
+		t.Fatal(folder, title, ok)
+	}
+	for want, forms := range map[string][]map[string]any{
+		"bad_request": {{"session": sessionID(1)}, {"session": ""}, {"session": "claude/../x"}, {"folder": "/"},
+			{"message": map[string]any{"rid": "b" + strings.Repeat("0", 64), "text": "a"}}},
+		"not_supported": {{"box": "b-1"}, {"session": "codex/" + sessionID(1)}, {"harness": "codex"}},
+	} {
+		for _, form := range forms {
+			if got := ask(form); got != `{"code":"`+want+`","t":"err"}` {
+				t.Fatal(form, got)
+			}
+		}
+	}
+	if len(asked) != 1 {
+		t.Fatal("a refused form reached the manager", asked)
+	}
+	ask(map[string]any{"session": "claude/" + sessionID(2)})
+	if _, _, ok := asked[1].Conversation(); ok {
+		t.Fatal("a conversation that isn't there")
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{boxes.Taken{Box: "host", Agent: "a-7"}, `{"code":"session_taken","detail":{"agent":"a-7","box":"host"},"t":"err"}`},
+		{boxes.Refusal("session_held"), `{"code":"session_held","t":"err"}`},
+		{boxes.Refusal("scan_incomplete"), `{"code":"scan_incomplete","t":"err"}`},
+		{boxes.AgentState("session_move"), `{"code":"agent_state","detail":{"reason":"session_move"},"t":"err"}`},
+		{boxes.ErrNoConversation, `{"code":"not_found","t":"err"}`},
+	} {
+		answer = c.err
+		if got := ask(nil); got != c.want {
+			t.Fatal(c.err, got)
+		}
 	}
 }
 

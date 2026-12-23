@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
 )
 
@@ -35,9 +36,16 @@ type historyRow struct {
 	Live        bool   `json:"live"`
 	// Open says that conv.open of m and key would give the conversation.
 	Open bool `json:"open"`
+	// Continue says whether agent.start can go on with the conversation.
+	Continue *historyContinue `json:"continue,omitempty"`
 
 	file      *history.Session // whose start is still to be read for title and folder
 	unsighted bool             // known from its file only, so it is listed only with a title
+}
+
+type historyContinue struct {
+	Box string `json:"box,omitempty"`
+	Why string `json:"why,omitempty"`
 }
 
 // after orders the list: the latest first, then by machine and key.
@@ -236,7 +244,7 @@ func (x *connection) hostTables() (bool, error) {
 
 // hostSessions is the conversation keys of the host's Claude Code agents, which
 // aren't this computer's to list, shown as theirs or not.
-const hostSessions = `SELECT 'claude/'||session FROM box_drivers WHERE box='` + launch.HostID + `' AND harness='claude' AND session<>''`
+const hostSessions = "SELECT 'claude/'||d.session " + boxes.HostConversations
 
 // hostKeys is hostSessions, for the files.
 func (x *connection) hostKeys() (map[string]bool, error) {
@@ -274,7 +282,7 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 	// A resumed session has a driver for each agent that had it; the latest tells.
 	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.session,d.name,coalesce(s.folder,''),i.first_seen_at
 		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_instances i USING(box,instance)
-		WHERE d.box=? AND d.harness='claude' AND d.session<>'' ORDER BY i.first_seen_at DESC`, launch.HostID)
+		WHERE (d.box,d.agent) IN (SELECT d.box,d.agent `+boxes.HostConversations+`) ORDER BY i.first_seen_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -380,11 +388,27 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 		if j, ok := at[conversation(s.Key)]; ok {
 			out[j].Open, out[j].file = true, s
 			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
+			if !hosted[s.Key] && !out[j].Live {
+				out[j].Continue = x.continuing(s.Kind)
+			}
 		} else if !hosted[s.Key] {
-			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, unsighted: true})
+			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, unsighted: true,
+				Continue: x.continuing(s.Kind)})
 		}
 	}
 	return out, nil
+}
+
+// continuing is whether and where a conversation of this computer's that no
+// agent has can go on: only Claude Code's, on the host.
+func (x *connection) continuing(kind string) *historyContinue {
+	if kind != "claude" {
+		return nil
+	}
+	if _, on := x.s.State.ListedBox(launch.HostID); on {
+		return &historyContinue{Box: launch.HostID}
+	}
+	return &historyContinue{Why: "host_off"}
 }
 
 // conversation is a key without the stretch a rewound Codex session is in.

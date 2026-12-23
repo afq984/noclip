@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/coder/websocket"
@@ -107,13 +108,13 @@ func TestBoxSendAnswers(t *testing.T) {
 	}
 }
 
-// An Interrupt can wait for a moment. The connection goes on meanwhile.
-func TestBoxSendInterrupt(t *testing.T) {
+// An Interrupt or an answer can wait for a moment. The connection goes on meanwhile.
+func TestBoxSendAtOnce(t *testing.T) {
 	f := newAPI(t)
 	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
 	asked, wait := make(chan boxes.Send, 1), make(chan bool)
 	f.s.Boxes = &Boxes{Send: func(_ context.Context, q boxes.Send, _, _ int) (boxes.SendState, error) {
-		if q.Kind == "interrupt" {
+		if q.Kind != "text" {
 			asked <- q
 			<-wait
 		}
@@ -128,17 +129,35 @@ func TestBoxSendInterrupt(t *testing.T) {
 			t.Fatal(key, got)
 		}
 	}
-	send(t, c, boxMessage("2", 2, press))
-	want := boxes.Send{Device: f.device.ID, RID: boxRID(2), Box: "b-1", Agent: "a-1", Kind: "interrupt", Run: "j-1", Turn: "t-1", HeldMS: 7}
-	if got := <-asked; string(raw(got)) != string(raw(want)) {
-		t.Fatalf("asked %+v", got)
+	aim := map[string]any{"run": "j-1", "question": "q-1"}
+	answers := []any{map[string]any{"q": 0, "picks": []int{1, 2}}, map[string]any{"q": 1, "picks": []int{}, "text": "own"}}
+	for i, c2 := range []struct {
+		send map[string]any
+		want boxes.Send
+	}{
+		{press, boxes.Send{Kind: "interrupt", Turn: "t-1"}},
+		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"answers": answers}}, boxes.Send{Kind: "ask", Question: "q-1",
+			Answers: []agentwire.Answer{{Q: 0, Picks: []int{1, 2}}, {Q: 1, Picks: []int{}, Text: "own"}}}},
+		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"text": "own"}}, boxes.Send{Kind: "ask", Question: "q-1", Text: "own"}},
+		{map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"approve": true}}, boxes.Send{Kind: "ask", Question: "q-1", Approve: true}},
+	} {
+		n, id := 2*i+2, fmt.Sprint(2*i+2)
+		send(t, c, boxMessage(id, n, c2.send))
+		c2.want.Device, c2.want.RID, c2.want.Box, c2.want.Agent, c2.want.Run, c2.want.HeldMS = f.device.ID, boxRID(n), "b-1", "a-1", "j-1", 7
+		if got := <-asked; string(raw(got)) != string(raw(c2.want)) {
+			t.Fatalf("asked %+v", got)
+		}
+		if got := answer(t, c, boxMessage(fmt.Sprint(n+1), n+1, nil)); !strings.Contains(got, boxRID(n+1)) {
+			t.Fatal(got)
+		}
+		wait <- true
+		if r := read(t, c); get[string](r, "re") != id || get[string](r, "state") != "sending" {
+			t.Fatal(r)
+		}
 	}
-	if got := answer(t, c, boxMessage("3", 3, nil)); !strings.Contains(got, boxRID(3)) {
+	// What isn't an answer isn't one of nothing.
+	if got := answer(t, c, boxMessage("10", 10, map[string]any{"kind": "ask", "aim": aim, "payload": map[string]any{"key": "Escape"}})); got != `{"code":"bad_request","t":"err"}` {
 		t.Fatal(got)
-	}
-	close(wait)
-	if r := read(t, c); get[string](r, "re") != "2" || get[string](r, "state") != "sending" {
-		t.Fatal(r)
 	}
 }
 
@@ -335,6 +354,7 @@ func TestBoxSendStateSize(t *testing.T) {
 		{Kind: "interrupt", Outcome: "unconfirmed", Reason: "agent_suspended", PromptUID: uid,
 			Receipt: []string{"acknowledged", "started", "refused", "cancelled", "discarded"}},
 		{Kind: "interrupt", Outcome: "failed", Reason: "turn_changed", Receipt: []string{"acknowledged"}, Hit: slices.Repeat([]string{uid}, boxes.MaxHit)},
+		{Kind: "ask", Outcome: "refused", Reason: "question_answered", By: strings.Repeat(`"`, boxes.MaxBy/2-1)},
 	} {
 		s.RID, s.Version, s.At, s.State = boxRID(1), maxVersion, 9999999999999, "done"
 		b, err := json.Marshal(struct {
@@ -345,5 +365,44 @@ func TestBoxSendStateSize(t *testing.T) {
 			t.Fatal(len(b), err)
 		}
 		t.Log(len(b), "bytes")
+	}
+}
+
+// ask.fetch with a box has the whole of an agent's question, made safe to show and
+// cut to fit a frame.
+func TestBoxQuestion(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	m.exec("UPDATE box_drivers SET turn='t'")
+	m.exec(`INSERT INTO box_starts(box,job,agent,instance,process,start_id,kind,source,request_key,harness,revision,outcome)
+		VALUES('b-1','j-1','a-1','i',1,1,'agent','','','claude',1,'started')`)
+	ask := func(end int, tool, input string) {
+		m.exec(`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,version,payload,decision)
+			VALUES('b-1','i',1,'stdout',?,0,'question','t','q'||?,1,?,'applied')`, end, end, []byte(`{"tool_name":"`+tool+`","input":`+input+`}`))
+	}
+	ask(5, "AskUserQuestion", `{"questions":[{"question":"Which\u0007?","options":[{"label":"One","description":"1","preview":"a\u202eb"}]}]}`)
+	ask(6, "ExitPlanMode", `{"plan":"`+strings.Repeat("do it \\n", 20000)+`"}`)
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
+	fetch := func(id string, change map[string]any) string {
+		t.Helper()
+		q := map[string]any{"t": "ask.fetch", "id": id, "box": "b-1", "agent": "a-1", "dialog": "q-j-1-5"}
+		maps.Copy(q, change)
+		return answer(t, c, q)
+	}
+	want := `{"dialog":"q-j-1-5","input":{},"inputSha":"","questions":[{"multiSelect":false,` +
+		`"options":[{"description":"1","label":"One","preview":"a\\u202eb"}],"question":"Which␇?"}],"t":"ask.detail"}`
+	if got := fetch("1", nil); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	got := fetch("2", map[string]any{"dialog": "q-j-1-6"})
+	if len(got) > 64<<10 || !strings.Contains(got, `"question":"do it \ndo it`) || !strings.Contains(got, `"truncated":{"bytes":`) {
+		t.Fatalf("%d bytes: %.300s", len(got), got)
+	}
+	for i, bad := range []map[string]any{{"dialog": "q-j-1-7"}, {"dialog": nil}, {"agent": "a-2"}, {"box": "b-2"}, {"box": nil}, {"box": 1}, {"box": "b-1", "m": "local"}} {
+		if got := fetch(fmt.Sprint(i+3), bad); got != `{"code":"not_found","t":"err"}` {
+			t.Fatal(bad, got)
+		}
 	}
 }

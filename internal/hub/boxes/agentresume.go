@@ -99,13 +99,21 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	if open == nil {
 		return "", ErrNotOpen
 	}
-	started, err := m.launch(ctx, open, intent, func(ctx context.Context, r *router) (holderReport, error) {
-		report, err := scanRegistry(ctx, r)
-		if err != nil {
-			err = fmt.Errorf("%w: %w", Refusal("scan_failed"), err)
-		}
-		return report, err
-	}, messaging{s.RunKey, s.DataHome}, in)
+	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
+	return started.Run, refusedSession(err)
+}
+
+// scanForStart looks whether a session that a start would open is open already.
+func scanForStart(ctx context.Context, r *router) (holderReport, error) {
+	report, err := scanRegistry(ctx, r)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", Refusal("scan_failed"), err)
+	}
+	return report, err
+}
+
+// refusedSession is err in the words a refused resume or takeover is told in.
+func refusedSession(err error) error {
 	switch {
 	case errors.Is(err, errSessionMove):
 		err = AgentState("session_move")
@@ -114,7 +122,7 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	case errors.Is(err, errScanIncomplete):
 		err = Refusal("scan_incomplete")
 	}
-	return started.Run, err
+	return err
 }
 
 // startTurn admits a start or resume in a box, one at a time: a repeat finds

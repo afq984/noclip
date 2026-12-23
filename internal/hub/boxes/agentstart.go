@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"log"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // AgentStart is what the app asks for. An empty choice means the default.
@@ -28,6 +31,13 @@ type AgentStart struct {
 	Name                      string       // a label only; addresses and records use the ID
 
 	asked *asked // for a start that an agent asked for
+	// Session makes it go on with a conversation of this computer's that noclip
+	// didn't start, on the host: Claude Code's ID of it, without a Folder or a
+	// Message. Conversation finds its folder and title, and is asked only about
+	// a start that isn't saved yet.
+	Session              string
+	AcceptIncompleteScan bool
+	Conversation         func() (folder, title string, ok bool)
 }
 
 // StartMessage is a new agent's first message, with the rid a box.send of it
@@ -59,7 +69,22 @@ var (
 	ErrNotOffered = errors.New("the box doesn't offer that harness, mode or model")
 	ErrFolder     = errors.New("the folder is outside what a box mounts")
 	ErrUnknown    = errors.New("whether the agent is saved is unknown")
+	// ErrNoConversation: this computer has no conversation to go on with.
+	ErrNoConversation = errors.New("no such conversation")
 )
+
+// Taken is why a conversation can't be taken over: an agent has it.
+type Taken struct{ Box, Agent string }
+
+func (t Taken) Error() string { return "the session is agent " + t.Agent + "'s" }
+
+// HostConversations is, as SQL from FROM on, the host's drivers that have a
+// Claude Code conversation. One that failed to take a session over before it
+// was ready doesn't have it: it can be taken over again.
+const HostConversations = `FROM box_drivers d JOIN box_starts s USING(box,job)
+	LEFT JOIN box_processes p USING(box,instance,process)
+	WHERE d.box='` + launch.HostID + `' AND d.harness='claude' AND d.session<>''
+	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
 
 // ClaudeModes and ClaudeModels are what a Claude Code agent can be started
 // with, the default first.
@@ -88,10 +113,16 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Harness: q.Harness, Operation: "create",
 		Requested: startChoices{q.Folder, q.Mode, q.Model}, Message: q.Message.digest(), Name: q.Name}
+	if q.Session != "" {
+		intent.Operation, intent.RequestedSession, intent.AcceptIncompleteScan = "attach", q.Session, q.AcceptIncompleteScan
+	}
 	// The lookups don't stop with ctx: an agent that is saved must be found.
 	saved, err := scanStart(m.store.DB.QueryRowContext(context.WithoutCancel(ctx),
 		selectStart+` WHERE box=? AND source=? AND request_key=?`, q.Box, q.Device, q.Key))
 	if err == nil {
+		if q.Session != "" && q.Name == "" {
+			intent.Name = saved.Name // the conversation's title, as it was then
+		}
 		if intent.Agent = saved.Agent; saved.startIntent != intent {
 			return none, ErrKeyReused
 		}
@@ -102,9 +133,19 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 
 	r := records{m.store}
-	in, err := m.hostStart(ctx, all, s, q.Folder)
+	folder := q.Folder
+	if q.Session != "" {
+		if folder, intent.Name, err = m.takeOver(ctx, q); err != nil {
+			return none, err
+		}
+	}
+	in, err := m.hostStart(ctx, all, s, folder)
 	if err != nil {
 		return none, err
+	}
+	// The session belongs to the folder it ran in.
+	if q.Session != "" && in.folder != folder {
+		return none, &FolderError{Why: "missing", Folder: homeShort(folder, homesOf(s.Home)...)}
 	}
 	open := m.opened(q.Box)
 	if open == nil {
@@ -129,7 +170,35 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	intent.Agent = agentID(newest, time.Now())
 	in.first, in.asked = q.Message, q.asked
-	return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
+	if q.Session == "" {
+		return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
+	}
+	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
+	return started, refusedSession(err)
+}
+
+// takeOver is the folder and name of an agent that goes on with q's
+// conversation, when it may.
+func (m *Manager) takeOver(ctx context.Context, q AgentStart) (folder, name string, err error) {
+	var agent string
+	err = m.store.DB.QueryRowContext(ctx, "SELECT d.agent "+HostConversations+" AND d.session=? ORDER BY d.agent DESC LIMIT 1",
+		q.Session).Scan(&agent)
+	switch {
+	case err == nil:
+		return "", "", Taken{q.Box, agent}
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", "", fmt.Errorf("%w: %w", ErrNotOpen, err)
+	}
+	folder, title, ok := q.Conversation()
+	if !ok || !filepath.IsAbs(folder) {
+		return "", "", ErrNoConversation
+	}
+	if name = q.Name; name == "" {
+		if title = transcript.Chars(title, 40); agentwire.ValidName(title) {
+			name = title
+		}
+	}
+	return folder, name, nil
 }
 
 // hostStart checks the folder a host agent is to start in, and starts the host

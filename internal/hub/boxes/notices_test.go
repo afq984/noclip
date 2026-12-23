@@ -28,7 +28,8 @@ import (
 // players are talkers whose agents answer a message that names a play, as @name,
 // with that play's lines, and any other with a turn that says ok. In a play UUID
 // is the message's ID and SID the session's. A line "wait x" waits for the file x,
-// "play x" goes on with that play, and "exit" ends the program.
+// "play x" goes on with that play, "hear answer" waits for one and prints it, and
+// "exit" ends the program.
 type players struct {
 	*talkers
 	boss StartedAgent
@@ -62,7 +63,9 @@ func newPlayers(t *testing.T) *players {
 	s = strings.Replace(s, "while read -r line; do :; done", `
 	play() { while read -r out; do case $out in
 		"wait "*) wait "${out#wait }";; "play "*) play "${out#play }";; exit) exit 0;;
+		"hear answer") read -r out <&3; printf '%s\n' "$out";;
 		*) printf '%s\n' "$out" | sed "s/UUID/$v/g; s/SID/$sid/g";; esac; done <"$dir/$1"; }
+	exec 3<&0
 	while read -r line; do
 		case $line in *'"type":"user"'*) ;; *) continue;; esac
 		printf '%s\n' "$line" >>"$dir/heard-$sid"
@@ -1011,5 +1014,22 @@ func TestRealClaudeJoined(t *testing.T) {
 	clear(has)
 	if take(late.Next()); !slices.Equal(shown, want) {
 		t.Errorf("shown later %q, want %q", shown, want)
+	}
+}
+
+// The turn that tells of lost work is nobody's news. One that ends the wait for
+// an agent's subagents is, though it is empty too.
+func TestNoticesOfEmptyTurns(t *testing.T) {
+	f := newPlayers(t)
+	const empty = `{"type":"result","subtype":"success","is_error":false,"num_turns":0,"origin":{"kind":"task-notification"},"result":"","session_id":"SID"}`
+	f.play(t, "waits", opens, subagent, says("started one"), goesOn, noneLeft, empty)
+	waits := f.start(t, "waits", "@waits")
+	f.heard(t, f.boss, "ended its turn without a message: "+waits.Agent)
+	f.play(t, "after", opens, says("done"), goesOn, empty, goesOn, says("again"))
+	after := f.start(t, "after", "@after")
+	f.heard(t, f.boss, "> again")
+	f.turns(t, after, 2)
+	if got := f.notices(t, after); got != "ended ended" {
+		t.Error(got)
 	}
 }

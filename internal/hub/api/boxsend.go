@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
@@ -35,13 +36,16 @@ func (x *connection) refuseSend(id, code string, again bool) {
 }
 
 func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
-	aim := get[struct{ Run, Turn string }](req, "aim")
+	aim := get[struct{ Run, Turn, Question string }](req, "aim")
 	payload := get[struct {
 		Text, Key string
 		Blocks    json.RawMessage
+		Answers   []agentwire.Answer
+		Approve   bool
 	}](req, "payload")
 	q := boxes.Send{Device: x.device, RID: get[string](req, "rid"), Box: get[string](req, "box"), Agent: get[string](req, "agent"),
-		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Text: payload.Text, Blocks: payload.Blocks}
+		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Question: aim.Question,
+		Text: payload.Text, Answers: payload.Answers, Approve: payload.Approve, Blocks: payload.Blocks}
 	_, m := req["m"]
 	_, term := req["term"]
 	held := json.Unmarshal(req["heldMs"], &q.HeldMS)
@@ -56,7 +60,7 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		x.refuseSend(id, "rate_limited", true)
 		return
 	}
-	if q.Kind == "interrupt" { // it can wait for a moment, which mustn't hold up the connection
+	if q.Kind == "interrupt" || q.Kind == "ask" { // it can wait for a moment, which mustn't hold up the connection
 		go x.saveBoxSend(id, q)
 	} else {
 		x.saveBoxSend(id, q)
