@@ -1797,7 +1797,8 @@ export class MockHub {
     if (q.kind === "text") {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
-      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing") {
+      // Held too while another program has the session.
+      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing" || a.elsewhere) {
         r.queuedCompletion ??= a.completionSeq;
         this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
         return;

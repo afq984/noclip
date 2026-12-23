@@ -67,6 +67,12 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
     (a.status === "blocked"
       ? a.questions?.[0]?.parts[0]?.question
       : undefined) ??
+    // Messages to it wait meanwhile, and nothing else would show it.
+    (a.elsewhere?.state === "open"
+      ? a.elsewhere.terminal
+        ? "Open in a terminal"
+        : "In use elsewhere"
+      : undefined) ??
     backgroundLine(a) ??
     (driven
       ? (driven.line ?? a.line2?.text)

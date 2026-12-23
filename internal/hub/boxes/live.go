@@ -13,6 +13,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -32,7 +33,10 @@ type AgentRun struct{ Box, Agent, Run string }
 type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
 	Ended   func(AgentRun)              // its process is gone, and all its frames were given
-	Changed func(AgentRun)              // read its record again; at most once a pass
+	Changed func(AgentRun)              // read its record again; seldom more than once a pass
+	// Elsewhere says that another program has the session of a host's agent, or
+	// wrote in it, or with nil that none has. Changed comes after it.
+	Elsewhere func(AgentRun, *hub.BoxElsewhere)
 	// Activity is what a new frame says the agent is doing, when it says it.
 	Activity func(AgentRun, claude.Activity)
 }
@@ -56,6 +60,7 @@ type liveAgent struct {
 	child
 	AgentRun
 	folder         string // the one it was started in
+	session        string
 	input, startup string // as saved
 	silent         bool   // nothing was ever written to it
 	writing        bool   // a write is under way
@@ -68,7 +73,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
-		coalesce(s.folder,'')
+		coalesce(s.folder,''),coalesce(s.session,'')
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -78,7 +83,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder, &a.session); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -99,6 +104,7 @@ type liveLoop struct {
 	owed   map[string]bool   // runs that may still be owed a refusal
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
+	others others              // programs in the sessions of the host's agents
 	beside sync.WaitGroup
 }
 
@@ -179,6 +185,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	if e, ok := errors.AsType[*notOpen](err); ok && by[e.child] != nil {
 		e.Agent = by[e.child].Agent // for the log
 	}
+	if time.Since(x.others.looked) >= lookEvery {
+		x.lookElsewhere(ctx, all)
+	}
 	for _, a := range all {
 		if err == nil {
 			err = x.tend(ctx, a, before[a.child], *pass)
@@ -191,23 +200,35 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 	}
 	if err == nil {
-		err = x.deliver(ctx) // once for each agent, and only now that its closed input is known
+		err = x.deliver(ctx, all) // once for each agent, and only now that its closed input is known
 	}
 	return busy, err
 }
 
 // deliver sends each agent its oldest held message, once it can take one. What
 // the pass read may have made room, so it's judged after each. A message that
-// can't go yet, or whose turn is taken, stays held for the next pass.
-func (x *liveLoop) deliver(ctx context.Context) error {
+// can't go yet, or whose turn is taken, stays held for the next pass. So does
+// every one for an agent whose session is another program's too.
+func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 	db := records{x.local.db}
 	if err := db.dropHolds(ctx, x.local.id); err != nil {
 		return err
 	}
 	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
+	if len(heads) > 0 {
+		x.lookElsewhere(ctx, all)
+	}
 	for _, w := range heads {
+		if x.others.of[w.Job].now != nil {
+			continue
+		}
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			sent, err := x.dispatchPrompt(ctx, w, claude.Eligible)
+			sent, err := x.dispatchPrompt(ctx, w, func(q claude.Queue) (bool, error) {
+				if x.others.share(w.Job, q.Session) {
+					return false, nil
+				}
+				return claude.Eligible(q)
+			})
 			switch {
 			case ctx.Err() != nil:
 			case err == nil && sent.Outcome != "":

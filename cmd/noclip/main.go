@@ -572,7 +572,7 @@ func run() error {
 	// before anything changes a box
 	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
 	host.tell, host.read = tellBox(db, registry)
-	host.doing = registry.Doing
+	host.doing, host.elsewhere = registry.Doing, registry.Elsewhere
 	host.shown = func(box string) []hub.Agent {
 		host.read(box)
 		return slices.DeleteFunc(registry.All(), func(a hub.Agent) bool { return a.M != "box:"+box })

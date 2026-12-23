@@ -199,11 +199,12 @@ func underHeading(text, agent string) (string, bool) {
 	return unquote(strings.TrimSuffix(said, "\n"))
 }
 
-// underNotice is what a notice says that its agent said, or "" if it says nothing
-// of that. It isn't ok if there is anything else.
+// underNotice is what a notice says that its agent said, or was to be told, or ""
+// if it says nothing of that. It isn't ok if there is anything else.
 func underNotice(text, agent string) (string, bool) {
 	line, said, found := strings.Cut(strings.TrimSuffix(text, "\n"), "\n\n")
-	if !strings.HasPrefix(line, noticeStart) || !strings.Contains(line, ": "+agent) || strings.Contains(line, "\n") {
+	about := strings.HasPrefix(line, noticeStart) && strings.Contains(line, ": "+agent) || strings.HasPrefix(line, undeliveredStart+agent)
+	if !about || strings.Contains(line, "\n") {
 		return "", false
 	}
 	if !found {

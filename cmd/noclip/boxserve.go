@@ -34,6 +34,8 @@ type hubBoxes struct {
 	shown      func(box string) []hub.Agent
 	// doing is told what a box's agent does, by its own output. It must not wait.
 	doing func(box, agent, run, step, reply string, done bool)
+	// elsewhere is told of another program in a host agent's session. It must not wait.
+	elsewhere func(box, agent, run string, now *hub.BoxElsewhere)
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -64,6 +66,9 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	}
 	m.OnChange(h.tell)
 	events := boxes.AgentEvents{Changed: later(h.read)}
+	if tell := h.elsewhere; tell != nil {
+		events.Elsewhere = func(a boxes.AgentRun, now *hub.BoxElsewhere) { tell(a.Box, a.Agent, a.Run, now) }
+	}
 	if tell := h.doing; tell != nil {
 		events.Activity = func(a boxes.AgentRun, what claude.Activity) {
 			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, what.Done)

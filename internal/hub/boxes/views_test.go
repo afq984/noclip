@@ -293,6 +293,25 @@ func TestViewsFollow(t *testing.T) {
 	}
 }
 
+// Another program's rows come without a frame. They are read when the hub sees
+// that the file grew.
+func TestViewsFiled(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.add(a, promptLine(1, "hi"))
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.clock.move(time.Minute)
+	w.add(a, answerLine(2, "m1", "from elsewhere"))
+	settle()
+	if got := e.look(); got != "user:hi" {
+		t.Fatal("untold, the reader has", got)
+	}
+	w.m.convs.filed(a)
+	w.sees(e, "user:hi|text:from elsewhere")
+}
+
 // What a run left unfinished goes when its box opens again, and when its record
 // says that it exited, which is all a faulted agent gives.
 func TestViewsUnfinished(t *testing.T) {

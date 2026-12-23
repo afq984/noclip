@@ -144,8 +144,23 @@ isn't saved isn't counted. The count is in memory, so a new hub starts anew.
 | `failed` | didn't start | What it printed last, up to 512 bytes |
 | `unknown` | may not have started, noclip can't tell | Nothing |
 
-- **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the starter. So a
-  hub that ends in between neither loses it nor sends it twice. If the starter doesn't run, there is none.
+**A message that isn't delivered.** `ok` says that a message is saved, not that it arrives. If the receiver stops, or
+noclip can write to it no more, before the message is written to it, the sender hears that in the same way, as event
+`undelivered`, whether the receiver is its starter or one that it started:
+
+```text
+[noclip] Not from the user. Your message to a-018f3c2a91b4-81d2c07e, named "ui-author", wasn't delivered: that agent takes no more messages. It begins with every line that starts with >:
+
+> Please look at section 2 next.
+```
+
+There is one for each message, with up to 512 bytes of it. If the receiver runs on, but three writes in a row were cut
+off, the line says "noclip couldn't write it to that agent". A starter whose new agent didn't start gets only `failed` or
+`unknown`. Of a message that was written nothing is said, also if the receiver stopped before it answered: noclip can't
+tell what became of it.
+
+- **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the agent that is told.
+  So a hub that ends in between neither loses it nor sends it twice. If that agent doesn't run, there is none.
 - **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the
   background ended, the notice comes. That an agent stopped is always told. An answer to the agent's question changes
   nothing here: the starter isn't told of it, and hears of the turn's end as it would without.
@@ -160,7 +175,7 @@ isn't saved isn't counted. The count is in memory, so a new hub starts anew.
   either agent starts the count anew, as does a new hub. That an agent stopped or didn't start is always told. A turn that an agent
   asked for is bounded by its `send`.
 - **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the messages between
-  two agents.
+  two agents. `undelivered` goes to the sender, and there's never more than one for a message, which did count.
 - **Several at once cost one turn at most.** Those that come while the starter runs a tool join its turn. Those that come
   while it writes start one new turn together (**measured** with Claude Code 2.1.332). The app shows a line for each
   (api.md §2.9, "Conversations").

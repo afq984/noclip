@@ -91,6 +91,7 @@ type Registry struct {
 	journal                []Delta
 	subs                   map[chan struct{}]bool
 	lines                  lines // what box agents are doing
+	others                 others
 }
 
 func New(s *store.Store) *Registry {
@@ -324,6 +325,7 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 		listed[a.Term] = true
 		k := key(m, a.Term)
 		r.lines.settle(k, a)
+		a.Elsewhere = r.others.of(k, a)
 		// A new line alone doesn't send the agent: it goes with the others'.
 		old, ok := r.agents[k]
 		if a.Line2 = old.Line2; !ok || !reflect.DeepEqual(old, a) {
@@ -336,6 +338,7 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 		if a.M == m && !listed[a.Term] {
 			delete(r.agents, k)
 			r.lines.forget(k)
+			r.others.set(k, "", nil)
 			d.Remove = append(d.Remove, Removed{M: m, Term: a.Term})
 		}
 	}

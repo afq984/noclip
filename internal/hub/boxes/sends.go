@@ -294,6 +294,9 @@ func endSends(ctx context.Context, c *sql.Conn, id, instance, job string) error 
 	}
 	for _, w := range all {
 		if w.reason != "" {
+			if err := undelivered(ctx, c, id, w.HubID, takesNoMore); err != nil {
+				return err
+			}
 			if err := changeOne(ctx, c, "UPDATE box_requests SET state='discarded',body=NULL WHERE box=? AND hub_id=?", id, w.HubID); err != nil {
 				return err
 			}

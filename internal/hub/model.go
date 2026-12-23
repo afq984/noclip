@@ -231,6 +231,8 @@ type Agent struct {
 	Mode string `json:"mode,omitempty"`
 	// Background is a box agent's work that still runs beside or after its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
+	// Elsewhere says that another program has a live host agent's session, or wrote in it.
+	Elsewhere *BoxElsewhere `json:"elsewhere,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -274,6 +276,16 @@ type Agent struct {
 type BoxBackground struct {
 	Agents   int `json:"agents,omitempty"`
 	Commands int `json:"commands,omitempty"`
+}
+
+// BoxElsewhere is another program in the session of a running host agent, which
+// gets no message meanwhile (api.md §2.9). It's for the app only: no agent is
+// told of it.
+type BoxElsewhere struct {
+	State    string `json:"state"`              // "open", or "written": gone, but the agent doesn't know what was said there
+	Terminal bool   `json:"terminal,omitempty"` // by its own word
+	Since    int64  `json:"since,omitempty"`    // when the hub saw it come, or go
+	PID      int    `json:"pid,omitempty"`      // while open
 }
 
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.

@@ -376,6 +376,7 @@ export class MockBoxes {
     delete a.turn;
     delete a.questions;
     delete a.moreQuestions;
+    delete a.elsewhere;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
       ...(byUser ? { userStopped: true } : {}) };
@@ -577,7 +578,10 @@ export class MockBoxes {
     const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}),
       // Started without a name, an agent has none: the app shows its folder's.
       name: q.name ?? "" };
-    if (q.session) a.conv = { key: q.session, liveness: "live" };
+    if (q.session) {
+      a.conv = { key: q.session, liveness: "live" };
+      a.session = q.session.slice(q.session.indexOf("/") + 1);
+    }
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
