@@ -156,9 +156,11 @@ for (const [what, touch] of [
         if (how === "ends") await page.keyboard.press("Enter");
         else await page.evaluate(() => window.__mockHub!.online(false));
         await expect(page.locator(".composer .send")).toBeDisabled();
-        await expect(
-          touch ? page.locator(".composer") : field(page),
-        ).toBeFocused();
+        // On a phone it's the card, which has a name to be read out.
+        const held = touch
+          ? page.getByRole("form", { name: "Composer" })
+          : field(page);
+        await expect(held).toBeFocused();
       });
   });
 
