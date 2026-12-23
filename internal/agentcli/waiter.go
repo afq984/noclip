@@ -4,11 +4,13 @@ package agentcli
 // With no hub that is nobody's, so the hook ends itself.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -75,13 +77,34 @@ func (w *waiter) say() {
 	w.said = true
 }
 
-// replaced reports that a later hook waits.
+// replaced reports that a later hook waits. One that ended, as after the hub
+// refused it, leaves the place to this one again.
 func (w *waiter) replaced() bool {
 	if !w.said {
 		return false
 	}
 	name, err := os.ReadFile(w.path)
-	return err == nil && string(name) != w.name
+	if err != nil || string(name) == w.name {
+		return false
+	}
+	later, _, _ := strings.Cut(string(name), " ")
+	if waitsBeside(later) {
+		return true
+	}
+	w.said = false
+	w.say()
+	return false
+}
+
+// waitsBeside reports whether the process pid runs, with the same parent as this one.
+func waitsBeside(pid string) bool {
+	stat, err := os.ReadFile("/proc/" + pid + "/stat")
+	if err != nil {
+		return false
+	}
+	// After the name in brackets: the state and the parent.
+	f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	return len(f) > 1 && f[0] != "Z" && f[0] != "X" && f[1] == strconv.Itoa(os.Getppid())
 }
 
 // pause waits before the next try to connect, and reports whether to make it.

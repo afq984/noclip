@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,5 +160,49 @@ func TestNewerWaitingHookReplacesTheOlder(t *testing.T) {
 	soon(t, "the ring", func() bool { return !running(last) })
 	if said, err := os.ReadFile(a.log); err != nil || string(said) != "doorbell\n" {
 		t.Fatalf("%q %v", said, err)
+	}
+}
+
+// A newer hook that the hub refuses leaves the place to the one that waits: it is
+// still there once that hub has gone.
+func TestRefusedHookLeavesThePlace(t *testing.T) {
+	socket := noHub(t)
+	hubGoes := make(chan struct{})
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for i := 0; ; i++ {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			dec, enc := json.NewDecoder(bufio.NewReader(c)), json.NewEncoder(c)
+			var req agentwire.Request
+			if peerHello(dec, enc) && dec.Decode(&req) == nil && i > 0 {
+				enc.Encode(agentwire.Frame{ID: req.ID, Err: agentwire.Refuse("session_mismatch")})
+			}
+			if i > 0 {
+				c.Close()
+				continue
+			}
+			go func() { <-hubGoes; c.Close() }()
+		}
+	}()
+	a := newStandIn(t)
+	first := a.hook()
+	second := a.hook()
+	soon(t, "the refused hook to end", func() bool { return !running(second) })
+	l.Close()
+	close(hubGoes)
+	said := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "noclip-wake", strconv.Itoa(a.cmd.Process.Pid))
+	soon(t, "the first hook to take its place again", func() bool {
+		b, _ := os.ReadFile(said)
+		return strings.HasPrefix(string(b), strconv.Itoa(first)+" ")
+	})
+	if !running(first) {
+		t.Fatal("no hook waits")
 	}
 }
