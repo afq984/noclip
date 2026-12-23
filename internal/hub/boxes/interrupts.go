@@ -159,11 +159,17 @@ func (r records) dropInterrupt(ctx context.Context, w input) error {
 	})
 }
 
+// hitters are the Interrupts of a process that its agent took and that ended a
+// turn they don't name.
+const hitters = `SELECT r.hub_id,r.request_key FROM box_events c INDEXED BY box_event_turn
+	CROSS JOIN box_requests r ON r.box=c.box AND r.hub_id=c.matched_hub_id
+	WHERE c.box=?1 AND c.instance=?2 AND c.process=?3 AND c.kind='control_ok' AND c.decision='applied'
+	AND r.kind='interrupt' AND r.turn<>?4 AND ` + hitTurn + `=?4`
+
 // tellHits gives the Interrupts that ended this turn in place of the one they
 // name a new version, as only its result says that it was interrupted.
 func tellHits(ctx context.Context, c *sql.Conn, k child, turn string) error {
-	rows, err := c.QueryContext(ctx, `SELECT r.hub_id,r.request_key FROM box_requests r WHERE r.box=? AND r.job=? AND r.kind='interrupt'
-		AND r.turn<>?3 AND `+hitTurn+`=?3`, k.Box, k.Job, turn)
+	rows, err := c.QueryContext(ctx, hitters, k.Box, k.Instance, k.Process, turn)
 	if err != nil {
 		return err
 	}

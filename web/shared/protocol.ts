@@ -627,7 +627,7 @@ export type BoxSendState = {
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
-  /** The `promptUid`s of the messages whose turn an Interrupt ended in place of the one it names. */
+  /** The `promptUid`s of the messages whose turn an Interrupt ended in place of the one it names, the last 4. */
   hit?: string[];
 } & (
   | { state: "queued" | "sending"; queuePos?: number }
