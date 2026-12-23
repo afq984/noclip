@@ -152,8 +152,14 @@ that first one or the one that asks, starts the count anew. What isn't saved isn
   stored for this: the hub finds in the run's records that an earlier turn is still to be told of. An interrupted or
   stopped agent is told of at once. If the last of its agents ends and Claude Code doesn't go on, the notice comes with
   the next turn, or the run's end is told.
-- **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the loop bound, and
-  doesn't start it anew.
+- **At most 30 an hour about one agent for turns that nobody asked for,** in which neither the user nor an agent wrote.
+  An agent goes on by itself, for one, when a command in the background ends, and a notice can begin a turn too. Past the
+  bound the ends of such turns are left out, and the next notice says how many. A message from the user to either agent
+  starts the count anew, as does a new hub. That an agent stopped or didn't start is always told. A turn that an agent
+  asked for is bounded by its `send`.
+- **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the messages between
+  two agents.
+- **It holds nothing up.** If the hub can't save a notice, it logs that and saves the rest.
 
 **For each box,** 8 connections at a time and 8 requests being saved. More wait in the socket's queue, or are told `busy`.
 

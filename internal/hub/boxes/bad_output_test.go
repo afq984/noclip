@@ -241,7 +241,7 @@ func TestBadOutputCrash(t *testing.T) {
 		check(t, err)
 		d, err := f.loadDriver(ctx, b.ID, firstLine)
 		check(t, err)
-		p := &outputPeer{fixture: f, b: b, k: child{d.startKey, d.Process}, r: &router{local: localRecords{db, b.ID, b.RuntimeDir}}}
+		p := &outputPeer{fixture: f, b: b, k: child{d.startKey, d.Process}, r: &router{local: localRecords{db, b.ID, b.RuntimeDir, new(loopBound)}}}
 		for _, s := range steps[:n] {
 			p.feed(t, s)
 		}

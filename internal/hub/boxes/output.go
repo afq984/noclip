@@ -17,7 +17,8 @@ type decodedBatch struct {
 	code    string
 	refused map[int64]bool // all observations of each offending frame
 	faults  []streamRange
-	started bool // by another agent, which hears of its turns
+	started bool       // by another agent, which hears of its turns
+	unasked *loopBound // of those that nobody asked for
 
 	used, runStart int64
 	digest         []byte
@@ -31,7 +32,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	}
 	start := in.Checkpoint
 	old := checkpoint{start.Stdout, start.Stderr, decoder{start.Version, start.State}}
-	b := decodedBatch{in: in, runtime: l.runtime}
+	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound}
 	for _, f := range d.Faults {
 		b.faults = append(b.faults, streamRange{Stream: f.Stream, Start: f.Offset, Code: f.Code})
 	}

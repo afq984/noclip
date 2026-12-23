@@ -7,9 +7,10 @@ import (
 	"time"
 )
 
-// hourly is how many messages two agents may send each other in an hour, and how
-// many starts one agent of the user's may set off. The number is a first guess.
-const hourly = 30
+// hourly is how many messages two agents may send each other in an hour, how many
+// starts one agent of the user's may set off, and of how many turns that nobody
+// asked for an agent's starter hears. The number is a first guess. Tests change it.
+var hourly = 30
 
 // loopBound stops agents that keep each other busy without the user
 // (docs/decisions.md, Messages). It is kept in memory: a new hub counts anew.

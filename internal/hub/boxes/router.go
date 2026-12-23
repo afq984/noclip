@@ -683,7 +683,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	// a later launch replaces its name. Keep fd through the last dial.
 	life, stopRouter := context.WithCancel(m.ctx)
 	r := &router{
-		local: localRecords{m.store, id, m.runtime}, ctx: life, cancel: stopRouter, socket: fd,
+		local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
@@ -828,6 +828,7 @@ func (r *router) watch(ctx context.Context, since uint64, timeout time.Duration)
 type localRecords struct {
 	db          *store.Store
 	id, runtime string
+	bound       *loopBound
 }
 
 type agent struct {

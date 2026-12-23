@@ -6,11 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,6 +52,7 @@ func says(text string) string {
 func newPlayers(t *testing.T) *players {
 	t.Helper()
 	f := &players{talkers: newTalkers(t)}
+	noneLost(t)
 	cli := filepath.Join(f.s.Home, ".local/bin/claude")
 	b, err := os.ReadFile(cli)
 	check(t, err)
@@ -73,6 +74,21 @@ func newPlayers(t *testing.T) *players {
 	f.play(t, "plain", opens, says("ok"))
 	f.boss = f.owner(t, launch.HostID, "boss")
 	return f
+}
+
+// noneLost fails the test if the hub gives up a notice.
+func noneLost(t *testing.T) {
+	log.SetOutput(lossless{t})
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+}
+
+type lossless struct{ t *testing.T }
+
+func (l lossless) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("a notice about it is lost")) {
+		l.t.Errorf("%s", b)
+	}
+	return os.Stderr.Write(b)
 }
 
 func (f *players) play(t *testing.T, name string, lines ...string) {
@@ -111,7 +127,7 @@ func (f *players) send(t *testing.T, to StartedAgent, text string) {
 // notices are the events of those saved about an agent, in order.
 func (f *players) notices(t *testing.T, about StartedAgent) string {
 	t.Helper()
-	rows, err := f.db.DB.Query("SELECT request_key FROM box_requests WHERE source=? ORDER BY hub_id", noclipSource+about.Agent)
+	rows, err := f.db.DB.Query("SELECT request_key FROM box_requests WHERE source=? AND request_key<>'notice/left' ORDER BY hub_id", noclipSource+about.Agent)
 	check(t, err)
 	defer rows.Close()
 	var all []string
@@ -445,6 +461,174 @@ func TestNoticesForStoppedStarter(t *testing.T) {
 	}
 }
 
+// An Interrupt ends one turn and the Stop after it the next. That is one notice,
+// and the box and its other agents go on.
+func TestNoticeOfTwoInterruptedTurns(t *testing.T) {
+	f := newPlayers(t)
+	other := f.start(t, "other", "hello")
+	f.up(t, launch.HostID, other.Agent)
+	f.turns(t, other, 1)
+	f.play(t, "stopped", opens, "wait stopped-now", abortedAt)
+	f.play(t, "next", opens, abortedAt)
+	who := f.up(t, launch.HostID, f.start(t, "stopped", "@stopped").Agent)
+	f.open(t, who)
+	f.send(t, who, "@next")
+	until(t, "the message to be written", func() bool {
+		var n int
+		check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_inputs JOIN box_requests r USING(box,source,request_key)
+			WHERE r.job=? AND r.kind='message' AND outcome='written'`, who.Run).Scan(&n))
+		return n == 2
+	})
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run}))
+	f.goOn(t, "stopped-now")
+	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, who.Agent), " ended") })
+	if got := f.notices(t, who); got != "cut_off" {
+		t.Error(got)
+	}
+	f.message(t, "dev_phone", launch.HostID, other.Agent, "are you there?")
+	f.turns(t, other, 2)
+}
+
+// What a notice tells of is saved though the notice can't be. If the whole save is
+// gone, nothing is.
+func TestNoticeThatFails(t *testing.T) {
+	for _, how := range []string{"ABORT", "ROLLBACK"} {
+		var said bytes.Buffer
+		log.SetOutput(&said)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		p := newOutputPeer(t)
+		p.claude(t, p.b, secondLine, 2)
+		p.exec(t, "UPDATE box_starts SET starter='"+secondLine+"' WHERE agent='"+firstLine+"'")
+		p.exec(t, "UPDATE box_processes SET startup='ready'")
+		p.exec(t, "CREATE TRIGGER fail AFTER INSERT ON box_requests WHEN new.request_key GLOB 'notice/*' BEGIN SELECT RAISE("+how+",'no notices'); END")
+		var before, after string
+		look := func(into *string) {
+			check(t, p.db.DB.QueryRow(`SELECT (SELECT completions FROM box_drivers WHERE agent=?)||' '||(SELECT count(*) FROM box_events)||' '||
+				(SELECT count(*) FROM box_requests)||' '||(SELECT last_request_id FROM boxes)`, firstLine).Scan(into))
+		}
+		look(&before)
+		in, d := p.decode(t, startedFrame+resultFrame, "")
+		err := p.commit(t.Context(), p.k, in, d)
+		look(&after)
+		if how == "ROLLBACK" {
+			if err == nil || before != after {
+				t.Errorf("%s: %v, %q became %q", how, err, before, after)
+			}
+			continue
+		}
+		check(t, err)
+		// The turn's end, and nothing of the notice.
+		if want := fmt.Sprintf("1 %d %s", len(d.Observations), strings.TrimPrefix(before, "0 0 ")); after != want {
+			t.Errorf("%s: %q became %q, want %q", how, before, after, want)
+		}
+		if !strings.Contains(said.String(), "box "+p.b.ID+": run "+p.k.Job+": a notice about it is lost") {
+			t.Error(said.String())
+		}
+	}
+}
+
+// So a run ends, and a start is settled.
+func TestNoticeOfRunThatFails(t *testing.T) {
+	f := newFixture(t)
+	b := f.live(t, "i")
+	f.claude(t, b, "original", 1) // who starts the others
+	ends := f.original(t, b, "a", "create", 2, 7)
+	f.exec(t, "CREATE TRIGGER fail BEFORE INSERT ON box_requests WHEN new.request_key GLOB 'notice/*' BEGIN SELECT RAISE(ABORT,'no notices'); END")
+	f.exit(t, ends, 7)
+	fails := f.original(t, b, "b", "create", 3, 0)
+	f.wantDriver(t, ends, "ended", ends.Session, 7)
+	f.wantDriver(t, fails, "ended", fails.Session, 0)
+}
+
+// An agent that goes on by itself wakes its starter only so often. The next notice
+// says of how many turns it heard nothing.
+func TestNoticeBound(t *testing.T) {
+	was := hourly
+	hourly = 3
+	t.Cleanup(func() { hourly = was })
+	f := newPlayers(t)
+	loop := func(n int) (lines []string) {
+		for i := range n {
+			lines = append(lines, goesOn, says(fmt.Sprint("by itself ", i+1)))
+		}
+		return lines
+	}
+	f.play(t, "loop", append([]string{opens, says("asked")}, loop(8)...)...)
+	who := f.up(t, launch.HostID, f.start(t, "loop", "@loop").Agent)
+	f.turns(t, who, 9)
+	left := func(want int) {
+		t.Helper()
+		var got int
+		check(t, f.db.DB.QueryRow("SELECT coalesce(sum(CAST(body AS INTEGER)),0) FROM box_requests WHERE request_key='notice/left'").Scan(&got))
+		if got != want {
+			t.Fatalf("%d left out, want %d", got, want)
+		}
+	}
+	want := func(events string) {
+		t.Helper()
+		if got := f.notices(t, who); got != events {
+			t.Fatalf("notices %q, want %q", got, events)
+		}
+	}
+	const more = ` more of its turns ended since the last notice: noclip tells of 3 an hour that nobody asked for. Its last message is `
+	want("ended ended ended ended")
+	left(5)
+	// One that the starter asked for is told of, with what was left out.
+	f.send(t, who, "@plain")
+	f.turns(t, who, 10)
+	want("ended ended ended ended ended")
+	left(0)
+	if got := f.heard(t, f.boss, "5 more of"); !strings.Contains(got, `named "loop". 5`+more) {
+		t.Errorf("%q", got)
+	}
+	// The user's message starts the count anew.
+	f.play(t, "again", append(append([]string{opens, says("for the user")}, loop(4)...), goesOn, "wait again-now", abortedAt)...)
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "@again")
+	f.turns(t, who, 15)
+	want("ended ended ended ended ended ended ended ended")
+	left(1)
+	// That it stopped is always told, also in a turn that nobody asked for.
+	f.open(t, who)
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run}))
+	f.goOn(t, "again-now")
+	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, who.Agent), " ended") })
+	want("ended ended ended ended ended ended ended ended cut_off")
+	left(0)
+	if got := f.heard(t, f.boss, "has stopped"); !strings.HasSuffix(got, "1"+strings.TrimSuffix(more, " Its last message is ")) {
+		t.Errorf("%q", got)
+	}
+	f.up(t, launch.HostID, f.boss.Agent) // the count is in no one's way
+}
+
+// A turn that only a notice began is one that nobody asked for, so that a chain of
+// agents doesn't pass them all up.
+func TestNoticeBoundOfChain(t *testing.T) {
+	was := hourly
+	hourly = 3
+	t.Cleanup(func() { hourly = was })
+	f := newPlayers(t)
+	top := f.boss
+	middle := f.up(t, launch.HostID, f.start(t, "middle", "hello").Agent)
+	f.turns(t, middle, 1)
+	f.boss = middle
+	lines := []string{opens, says("asked")}
+	for range 8 {
+		lines = append(lines, goesOn, says("by itself"))
+	}
+	f.play(t, "loop", lines...)
+	low := f.start(t, "low", "@loop")
+	f.turns(t, low, 9)
+	f.turns(t, middle, 5) // its start, the low one's first turn and three more
+	if got := f.notices(t, middle); got != "ended ended ended ended" {
+		t.Errorf("%s heard %q", top.Agent, got)
+	}
+	var left int
+	check(t, f.db.DB.QueryRow("SELECT CAST(body AS INTEGER) FROM box_requests WHERE source=? AND request_key='notice/left'", noclipSource+middle.Agent).Scan(&left))
+	if left != 1 {
+		t.Error(left, "left out")
+	}
+}
+
 // A start that failed, or that nobody can tell of, is told of. A Resume isn't, as
 // the starter knows that the agent stopped.
 func TestNoticeOfStart(t *testing.T) {
@@ -546,9 +730,12 @@ var noticeSteps = map[string]string{
 	"finished": "SELECT count(*) FROM box_events WHERE kind='result'",
 }
 
-// Kill the hub at every step of a notice. Each turn's end is told of once, and in
-// order.
+// Kill the hub at every step of a notice. Each turn's end is told of once and in
+// order, or counted in the next notice.
 func TestNoticesKilledHub(t *testing.T) {
+	was := hourly
+	hourly = 4 // for each hub
+	t.Cleanup(func() { hourly = was })
 	if os.Getenv(superviseCut) != "" {
 		dyingWorker(t, noticeSteps, func(*sql.DB, *Manager, string) {})
 		return
@@ -592,36 +779,45 @@ func TestNoticesKilledHub(t *testing.T) {
 		n, _ := fmt.Sscan(string(b), &turns)
 		return n == 1
 	})
-	count := func(where string) (n int) {
+	count := func(what string) (n int) {
 		t.Helper()
-		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests r LEFT JOIN box_inputs i USING(box,source,request_key) WHERE request_key GLOB 'notice/*' AND "+where).Scan(&n))
+		check(t, f.db.DB.QueryRow("SELECT coalesce(sum("+what+"),0) FROM box_requests r LEFT JOIN box_inputs i USING(box,source,request_key) WHERE request_key GLOB 'notice/*'").Scan(&n))
 		return n
 	}
-	until(t, "every notice", func() bool { return count("1") >= turns })
-	for left := 1; left > 0; { // they go out one after another
-		left = count("state='held' OR outcome='pending'")
-		until(t, "the next one to go", func() bool { return left == 0 || count("state='held' OR outcome='pending'") < left })
+	until(t, "every turn", func() bool {
+		var n int
+		check(t, f.db.DB.QueryRow("SELECT completions FROM box_drivers WHERE agent='child'").Scan(&n))
+		return n == turns
+	})
+	for wait := 1; wait > 0; { // they go out one after another
+		wait = count("state='held' OR outcome='pending'")
+		until(t, "the next one to go", func() bool { return wait == 0 || count("state='held' OR outcome='pending'") < wait })
 	}
-	// One whose write was cut again and again is given up, as any message is.
-	given := count("state='discarded'")
-	heard := func() (all []int) {
+	// One whose write was cut again and again is given up, as any message is, and
+	// what it said is gone.
+	given, told, left := count("state='discarded' AND request_key<>'notice/left'"), count("state='dispatched'"), count("CASE request_key WHEN 'notice/left' THEN CAST(body AS INTEGER) END")
+	heard := func() [][]string {
 		b, err := os.ReadFile(filepath.Join(boss, "in"))
 		check(t, err)
-		for _, m := range regexp.MustCompile(`> turn (\d+)\.`).FindAllStringSubmatch(string(b), -1) {
-			n, err := strconv.Atoi(m[1])
-			check(t, err)
-			all = append(all, n)
-		}
-		return all
+		return regexp.MustCompile(`named \\"child\\"\.(?: (\d+) more)?.*?turn (\d+)\.`).FindAllStringSubmatch(string(b), -1)
 	}
-	until(t, "the boss to have them", func() bool { return len(heard()) >= turns-given })
+	until(t, "the boss to have them", func() bool { return len(heard()) >= told })
 	time.Sleep(100 * time.Millisecond)
-	got := heard()
-	t.Logf("%d turns, %d notices, %d given up, %d heard, killed after %v", turns, count("1"), given, len(got), steps)
-	if count("1") != turns || len(got) != turns-given || !slices.IsSorted(got) || len(slices.Compact(slices.Clone(got))) != len(got) || given > steps["dispatched pending"]/maxCuts {
-		t.Error("heard", got)
+	last, counted := 0, 0
+	for _, m := range heard() {
+		n, err := strconv.Atoi(m[2])
+		check(t, err)
+		more, _ := strconv.Atoi(m[1])
+		if n <= last || given == 0 && n != last+more+1 {
+			t.Errorf("after turn %d: %q", last, m[0])
+		}
+		last, counted = n, counted+more
 	}
-	if turns < 15 || steps["held "] == 0 || steps["dispatched pending"] == 0 {
+	t.Logf("%d turns: %d heard, %d counted in them, %d not yet, %d given up, killed after %v", turns, len(heard()), counted, left, given, steps)
+	if len(heard()) != told || given == 0 && told+counted+left != turns || given > steps["dispatched pending"]/maxCuts {
+		t.Error("the numbers don't add up")
+	}
+	if turns < 15 || counted+left == 0 || steps["held "] == 0 || steps["dispatched pending"] == 0 {
 		t.Error("too little was tried")
 	}
 }
@@ -660,6 +856,7 @@ func TestRealClaudeNotices(t *testing.T) {
 	api := httptest.NewServer(model)
 	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
 	f := &players{talkers: newTalkers(t)}
+	noneLost(t)
 	pointClaude(t, f.s.Home, api.URL)
 	f.boss = f.owner(t, launch.HostID, "boss")
 	who := f.start(t, "helper", "@agent go")

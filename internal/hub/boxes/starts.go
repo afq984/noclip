@@ -372,12 +372,8 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 			if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
 				return err
 			}
-			if n, ok, err := aboutRun(ctx, c, k.Box, k.Job); err != nil {
+			if err := tell(ctx, c, k, func() error { return startFailed(ctx, c, k, outcome, operation == "resume") }); err != nil {
 				return err
-			} else if ok {
-				if err := n.didNotStart(ctx, c, outcome, operation == "resume"); err != nil {
-					return err
-				}
 			}
 		}
 		return changeOne(ctx, c, `UPDATE box_drivers SET disposition=?
@@ -431,7 +427,7 @@ func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
 	if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
 		return err
 	}
-	if err := runEnded(ctx, c, k); err != nil {
+	if err := tell(ctx, c, k, func() error { return runEnded(ctx, c, k) }); err != nil {
 		return err
 	}
 	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
