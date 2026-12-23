@@ -153,7 +153,7 @@ func TestPowerHidesErrors(t *testing.T) {
 		{errors.New("sql: database is locked"), "box_failed", "box_failed"},
 		{NotSetUp("the runtime folder is in use"), "the runtime folder is in use", "box_failed"},
 		{boxes.Moved{Folder: "the home folder", Was: "/a", Now: "/b"},
-			"this box was set up with the home folder at /a, and the hub now has /b: restart the hub with the first to use the box", "box_failed"},
+			"this box was set up with the home folder at /a, but the hub now uses /b. To use the box, start the hub with /a again.", "box_failed"},
 	} {
 		got := powered("b-1", tc.err)
 		if got["code"] != tc.code || got["msg"] != tc.msg || strings.Contains(string(raw(got)), "sql") ||

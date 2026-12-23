@@ -32,8 +32,8 @@ type roots struct {
 type Moved struct{ Folder, Was, Now string }
 
 func (e Moved) Error() string {
-	return fmt.Sprintf("this box was set up with %s at %s, and the hub now has %s: restart the hub with the first to use the box",
-		e.Folder, e.Was, e.Now)
+	return fmt.Sprintf("this box was set up with %s at %s, but the hub now uses %s. To use the box, start the hub with %s again.",
+		e.Folder, e.Was, e.Now, e.Was)
 }
 
 // moved names the first folder a request needs that isn't where the box was set
