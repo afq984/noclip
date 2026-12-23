@@ -216,6 +216,9 @@ type Agent struct {
 	StartedBy string `json:"startedBy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
 	Turn      string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
+	// A box agent's open questions, oldest first, and how many more are open than are shown.
+	Questions     []BoxQuestion `json:"questions,omitempty"`
+	MoreQuestions int           `json:"moreQuestions,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -253,6 +256,28 @@ type Agent struct {
 	Queued        int              `json:"queued"`
 	Stale         bool             `json:"stale"`
 	AsOf          int64            `json:"asOf,omitempty"`
+}
+
+// BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.
+type BoxQuestion struct {
+	ID      string         `json:"id"`
+	Since   int64          `json:"since"`
+	Parts   []QuestionPart `json:"parts"`
+	Clipped bool           `json:"clipped,omitempty"`
+}
+
+// QuestionPart is one question of those asked together.
+type QuestionPart struct {
+	Header   string           `json:"header,omitempty"`
+	Question string           `json:"question"`
+	Multiple bool             `json:"multiple,omitempty"`
+	Options  []QuestionChoice `json:"options,omitempty"`
+}
+
+// QuestionChoice is one of the answers a question offers.
+type QuestionChoice struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
 }
 
 // Box is a box as the app is told it (docs/design/api.md §2.9).

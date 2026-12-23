@@ -13,9 +13,8 @@ import (
 )
 
 // Agents is box's agents as the app is told them, in ID order, as far as the
-// records say. A run's questions aren't read yet. No text shown comes from the
-// box's output. since and asOf are when this hub saw the change: what it only
-// found as it is has none.
+// records say. Only its questions' words come from the box's output. since and
+// asOf are when this hub saw the change: what it only found as it is has none.
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
 // from there while the driver still says so, as none of its records can change
@@ -50,6 +49,7 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 				a.Since = time.Now().UnixMilli()
 				a.AsOf = a.Since
 			}
+			dateQuestions(a.Questions, old.Questions)
 		}
 		out = append(out, a)
 	}
@@ -90,11 +90,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
 		coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
 			AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0),
-		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance AND q.process=p.process
-			AND q.turn=d.turn AND q.kind='question' AND q.decision='applied' AND NOT EXISTS
-			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
-			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
-			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
+		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
+			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
 		d.completions,(SELECT home FROM boxes WHERE id=d.box)
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
@@ -118,6 +115,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	if lost {
 		a.Outcome = "unknown"
+	}
+	if asks && r.disposition == "live" { // a suspended agent keeps them
+		var err error
+		if a.Questions, a.MoreQuestions, err = readQuestions(ctx, db, box, job); err != nil {
+			return hub.Agent{}, err
+		}
 	}
 	if turn != "" { // the hub's own handle, not the harness's ID
 		a.Turn = fmt.Sprintf("t-%s-%d", job, opened)

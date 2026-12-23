@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -126,6 +128,70 @@ func TestAgentsStatus(t *testing.T) {
 	}
 	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it may still run its turn
 	read("unknown", 1, true, true)
+}
+
+// Open questions are listed oldest first, each cut to its budget, those that
+// don't fit only counted, and keep their date while they stay.
+func TestAgentsQuestions(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	id := func(n int) string { return fmt.Sprintf("%08d-1111-4111-8111-111111111111", n) }
+	ask := func(n int, tool string, input any) string {
+		return string(asJSON(map[string]any{"type": "control_request", "request_id": id(n), "request": map[string]any{
+			"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "u", "requires_user_interaction": true, "input": input}})) + "\n"
+	}
+	one := func(text string) any {
+		return map[string]any{"questions": []any{map[string]any{"header": "Store", "question": text, "multiSelect": true,
+			"options": []any{map[string]any{"label": "SQLite", "description": "One file"}, map[string]any{"label": "Files"}}}}}
+	}
+	var app hub.Agent
+	read := func() hub.Agent {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		check(t, errors.Join(bad, err))
+		app = got[0]
+		return app
+	}
+	read()
+	p.feed(t, startedFrame+ask(1, "AskUserQuestion", one("Which store?")))
+	a := read()
+	want := []hub.QuestionPart{{Header: "Store", Question: "Which store?", Multiple: true,
+		Options: []hub.QuestionChoice{{Label: "SQLite", Description: "One file"}, {Label: "Files"}}}}
+	if a.Status != "blocked" || len(a.Questions) != 1 || a.MoreQuestions != 0 || a.Questions[0].Clipped ||
+		!reflect.DeepEqual(a.Questions[0].Parts, want) || strings.Contains(a.Questions[0].ID, id(1)) || a.Questions[0].Since == 0 {
+		t.Fatal(string(asJSON(a)))
+	}
+	app.Questions[0].Since -= 5
+	first := app.Questions[0]
+	// Characters the encoder writes as six bytes, and ones of several bytes.
+	long := strings.Repeat("<é界>", 2000)
+	p.feed(t, ask(2, "ExitPlanMode", map[string]any{"plan": long})+ask(3, "AskUserQuestion", one(long))+
+		ask(4, "AskUserQuestion", one(long))+ask(5, "AskUserQuestion", one("Short?")))
+	a = read()
+	if !reflect.DeepEqual(a.Questions[0], first) {
+		t.Fatal("the first changed", string(asJSON(a.Questions[0])))
+	}
+	if len(a.Questions)+a.MoreQuestions != 5 || a.MoreQuestions == 0 || len(asJSON(a.Questions)) > 3072 || len(a.Questions) < 3 {
+		t.Fatal(len(a.Questions), a.MoreQuestions, len(asJSON(a.Questions)))
+	}
+	for _, q := range a.Questions[1:3] {
+		text := q.Parts[0].Question
+		if !q.Clipped || len(asJSON(q)) > 1024 || len(asJSON(q)) < 800 || !strings.HasPrefix(long, text) || !utf8.ValidString(text) {
+			t.Fatal(len(asJSON(q)), string(asJSON(q)))
+		}
+	}
+	p.feed(t, `{"type":"control_cancel_request","request_id":"`+id(1)+`"}`+"\n")
+	if a = read(); a.Questions[0].ID == first.ID || len(a.Questions)+a.MoreQuestions != 4 {
+		t.Fatal(string(asJSON(a)))
+	}
+	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it keeps them while its turn may run
+	if a = read(); a.Status != "unknown" || len(a.Questions) == 0 {
+		t.Fatal(string(asJSON(a)))
+	}
+	p.exec(t, "UPDATE box_drivers SET disposition='ended'")
+	if a = read(); a.Questions != nil || a.MoreQuestions != 0 {
+		t.Fatal(string(asJSON(a)))
+	}
 }
 
 // The folder is told with the box's home as ~, and no other folder is.
