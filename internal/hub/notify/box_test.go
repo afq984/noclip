@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -27,11 +29,12 @@ type boxRig struct {
 	sender *webpush.Sender
 	pushed atomic.Int32
 	now    time.Time
+	turns  boxes.Turns // what the records say of the agent's turns
 }
 
 func newBoxRig(t *testing.T) *boxRig {
 	t.Helper()
-	r := &boxRig{T: t, db: hubtest.Store(t), now: time.Now()}
+	r := &boxRig{T: t, db: hubtest.Store(t), now: time.Now(), turns: boxes.Turns{Last: "done"}}
 	auth := hubtest.Auth(t, r.db)
 	device, _ := hubtest.Pair(t, auth, "Phone")
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { r.pushed.Add(1); w.WriteHeader(201) }))
@@ -52,6 +55,7 @@ func (r *boxRig) restart() {
 	r.st = state.New(r.db)
 	r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
 	r.n = New(r.db, r.st, r.sender)
+	r.n.Turns = func(context.Context, string, string, string) (boxes.Turns, error) { return r.turns, nil }
 }
 
 // after lists the box's agents, ticks d later, and says how many pushes that sent.
@@ -153,5 +157,137 @@ func TestBoxPayload(t *testing.T) {
 		if p["title"] != title || p["body"] != body || p["url"] != "/a/box:b-1/a-1" || p["tag"] != "agent:box:b-1:a-1" || p["ask"] != nil {
 			t.Fatalf("show %v: %v", show, p)
 		}
+	}
+}
+
+// working and done are a box agent in its n-th turn, and after it.
+func working(term string, n int) hub.Agent {
+	a := boxAgent(term, "working")
+	a.Turn, a.CompletionSeq = fmt.Sprint("t", n), int64(n-1)
+	return a
+}
+
+func done(term string, n int) hub.Agent {
+	a := boxAgent(term, "idle")
+	a.CompletionSeq = int64(n)
+	return a
+}
+
+// turn runs a-1's n-th turn for d, one of the user's if said, then lets 20 s pass.
+func (r *boxRig) turn(n int, d time.Duration, user bool, others ...hub.Agent) int {
+	r.Helper()
+	sent := r.after(time.Second, append([]hub.Agent{working("a-1", n)}, others...)...)
+	if user {
+		r.turns.UserResults++
+	}
+	end := append([]hub.Agent{done("a-1", n)}, others...)
+	return sent + r.after(d, end...) + r.after(20*time.Second, end...)
+}
+
+func TestBoxFinished(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	if n := r.turn(1, time.Second, true); n != 0 {
+		t.Fatal("a turn under a minute:", n)
+	}
+	if n := r.turn(2, time.Minute, true); n != 1 {
+		t.Fatal("a turn over a minute:", n)
+	}
+	r.restart()
+	if n := r.after(time.Hour, done("a-1", 2)); n != 0 {
+		t.Fatal("pushed again:", n)
+	}
+	busy := done("a-1", 3)
+	busy.Background = &hub.BoxBackground{Agents: 1}
+	r.after(time.Second, working("a-1", 3))
+	r.turns.UserResults++
+	if n := r.after(time.Minute, busy) + r.after(time.Hour, busy); n != 0 {
+		t.Fatal("pushed while a subagent ran:", n)
+	}
+	rest := done("a-1", 3)
+	rest.Background = &hub.BoxBackground{Commands: 1}
+	if n := r.after(time.Second, rest) + r.after(20*time.Second, rest); n != 1 {
+		t.Fatal("with only a command left:", n)
+	}
+	if p := r.n.payload(rest, "finished", false, 0, nil, time.Now()); p["body"] != "1 command still running · web" || p["type"] != "finished" {
+		t.Fatal(p)
+	}
+}
+
+func TestBoxInterruptedAndFailedTurns(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.turns.Last = "interrupted"
+	if n := r.turn(1, time.Hour, true); n != 0 {
+		t.Fatal("interrupted:", n)
+	}
+	r.turns.Last = "failed"
+	if n := r.turn(2, time.Second, true); n != 1 {
+		t.Fatal("failed:", n)
+	}
+	gone := done("a-1", 2)
+	gone.Status, gone.Driver = "unknown", &hub.Driver{State: "stopped", Run: "run"}
+	// A run that ends inside a turn: by a Stop, with its box, and by itself.
+	for i, c := range []struct {
+		stopped bool
+		phase   string
+		want    int
+	}{{true, "running", 0}, {false, "stopping", 0}, {false, "running", 1}} {
+		r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
+		r.after(time.Second, working("a-1", 3))
+		r.turns.Stopped = c.stopped
+		r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: c.phase})
+		if n := r.after(time.Second, gone) + r.after(20*time.Second, gone); n != c.want {
+			t.Fatal(i, "a run that ended in a turn:", n)
+		}
+	}
+}
+
+func TestBoxFinishedAfterRestart(t *testing.T) {
+	r := newBoxRig(t)
+	var all []hub.Agent
+	for i := range 50 {
+		all = append(all, done(fmt.Sprint("a-", i), 3+i))
+	}
+	if n := r.after(0, all...) + r.after(time.Hour, all...); n != 0 {
+		t.Fatal("old turns, met for the first time:", n)
+	}
+	r.restart()
+	if n := r.after(time.Hour, all...) + r.after(time.Hour, all...); n != 0 {
+		t.Fatal("old turns after a restart:", n)
+	}
+	// One went on while the hub was off, for several turns.
+	r.restart()
+	r.turns.UserResults = 2
+	all[7].CompletionSeq += 3
+	if n := r.after(time.Second, all...) + r.after(20*time.Second, all...) + r.after(time.Hour, all...); n != 1 {
+		t.Fatal("finished while the hub was off:", n)
+	}
+}
+
+func TestBoxCoordinatorIsPushedOnce(t *testing.T) {
+	r := newBoxRig(t)
+	child := func(term, status, starter string) hub.Agent {
+		a := boxAgent(term, status)
+		a.StartedBy = starter
+		return a
+	}
+	// a-3 was started by an agent that a-1 started.
+	busy := []hub.Agent{child("a-2", "idle", "a-1"), child("a-3", "working", "a-2")}
+	r.after(0, append([]hub.Agent{done("a-1", 0)}, busy...)...)
+	// The user's turn is pushed while they work.
+	if n := r.turn(1, time.Minute, true, busy...); n != 1 {
+		t.Fatal("the user's turn:", n)
+	}
+	sent := 0
+	for n := 2; n < 12; n++ {
+		sent += r.turn(n, time.Minute, false, busy...)
+	}
+	if sent != 0 {
+		t.Fatal("pushed while its agents worked:", sent)
+	}
+	idle := []hub.Agent{child("a-2", "idle", "a-1"), child("a-3", "idle", "a-2"), done("a-1", 11)}
+	if n := r.after(time.Second, idle...) + r.after(20*time.Second, idle...) + r.after(time.Hour, idle...); n != 1 {
+		t.Fatal("once its agents are done:", n)
 	}
 }

@@ -9,6 +9,7 @@ import (
 // leaves user_version alone, so the last good hub can still open the store.
 var extensions = []struct{ marker, file string }{
 	{"notify_questions", "migrations/ext_0001_notify_questions.sql"},
+	{"notify_turns", "migrations/ext_0002_notify_turns.sql"},
 }
 
 func (s *Store) migrateExtensions() error {

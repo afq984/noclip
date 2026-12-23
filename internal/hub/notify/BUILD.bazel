@@ -6,11 +6,13 @@ go_library(
         "box.go",
         "chat.go",
         "notify.go",
+        "turns.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/notify",
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/hub",
+        "//internal/hub/boxes",
         "//internal/hub/secrets",
         "//internal/hub/state",
         "//internal/hub/store",
@@ -27,6 +29,7 @@ go_test(
     embed = [":notify"],
     deps = [
         "//internal/hub",
+        "//internal/hub/boxes",
         "//internal/hub/hubtest",
         "//internal/hub/state",
         "//internal/hub/store",

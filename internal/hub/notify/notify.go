@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/secrets"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -49,14 +50,19 @@ type Manager struct {
 	State                                               *state.Registry
 	Sender                                              *webpush.Sender
 	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
-	mu                                                  sync.Mutex
-	presence                                            map[string]Presence
-	bursts                                              map[string]*burst
-	tickMu                                              sync.Mutex
+	// Turns reads how a box agent's turns went.
+	Turns    func(ctx context.Context, box, agent, job string) (boxes.Turns, error)
+	mu       sync.Mutex
+	presence map[string]Presence
+	bursts   map[string]*burst
+	tickMu   sync.Mutex
 }
 
 func New(s *store.Store, st *state.Registry, sender *webpush.Sender) *Manager {
-	return &Manager{Store: s, State: st, Sender: sender, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}}
+	turns := func(ctx context.Context, box, agent, job string) (boxes.Turns, error) {
+		return boxes.ReadTurns(ctx, s, box, agent, job)
+	}
+	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}}
 }
 func (n *Manager) Presence(id string, p Presence) {
 	n.mu.Lock()
@@ -214,7 +220,7 @@ func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	}
 	for _, a := range agents {
 		if a.Box != nil {
-			if err := n.boxAgent(ctx, now, a, badge, resolved); err != nil {
+			if err := n.boxAgent(ctx, now, a, agents, badge, resolved); err != nil {
 				return err
 			}
 			continue
@@ -328,6 +334,9 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 		enabled := rules.NeedsYou
 		if kind == "finished" {
 			enabled = rules.Finished
+		}
+		if kind == "error" {
+			enabled = rules.Errors
 		}
 		if kind == "unreachable" {
 			enabled = rules.Unreachable
@@ -511,7 +520,7 @@ func (n *Manager) payload(a hub.Agent, kind string, show bool, badge int, resolv
 		}
 	}
 	if a.Box != nil {
-		n.boxPayload(out, a, show)
+		n.boxPayload(out, a, kind, show)
 	}
 	return out
 }

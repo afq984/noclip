@@ -1566,7 +1566,7 @@ the 16-byte tag and the delimiter.
 ```
 
 **Fields.**
-- **`type`:** `needs_you | reminder | finished | unreachable | summary`.
+- **`type`:** `needs_you | reminder | finished | error | unreachable | summary`.
 - **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
 - **`badge`:** the *Needs you* count.
 - **`resolved`:** up to 20 tags of agents that no longer need you; the SW closes their
@@ -1602,6 +1602,15 @@ status `blocked` for 20 s; the episode is the question that began the blocked pe
 a question seen in it is still open, and is kept in `notify_questions` so that a restart of the hub
 neither repeats it nor loses one that was never pushed. The body is the box and the harness, or with
 message text shown the question's first 120 characters; the tap opens the conversation.
+
+`finished`: the completion count went up, no turn is open, no subagent runs and 20 s have passed;
+a command still running is named in the body. Turns under 1 min send none. A turn that took in a
+message of the user's is pushed as it ends. One that only an agent's message or a background task
+started waits while any agent this one started, directly or further down, works, and one push covers
+all that waited; an agent that waits for an answer doesn't hold it. An Interrupt or Stop sends none.
+`error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
+kept running. `notify_turns` keeps what was dealt with: an agent met for the first time is taken as
+it stands, and a turn that ended while the hub was off sends one push.
 
 **At fire time:**
 1. **Transaction 1** does `INSERT OR IGNORE` with `result='pending'`. If nothing was inserted, the

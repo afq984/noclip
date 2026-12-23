@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"path"
 	"slices"
@@ -16,20 +17,28 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 )
 
+// named is a with the name the app shows it under.
+func named(a hub.Agent) hub.Agent {
+	if a.Name == "" {
+		a.Name = path.Base(a.Cwd)
+	}
+	return a
+}
+
 // boxAgent pushes what a box's agent is due. One that another agent started,
 // and one whose box the hub doesn't see now, gets nothing and loses nothing.
-func (n *Manager) boxAgent(ctx context.Context, now time.Time, a hub.Agent, badge int, resolved []string) error {
+func (n *Manager) boxAgent(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved []string) error {
 	if a.Stale || a.StartedBy != "" {
 		return nil
+	}
+	if err := n.boxTurns(ctx, now, a, agents, badge, resolved); err != nil {
+		return err
 	}
 	episode, since, err := n.asking(ctx, now, a)
 	if err != nil || episode == "" || now.Sub(since) < n.NeedsDelay {
 		return err
 	}
-	if a.Name == "" { // as the app names it
-		a.Name = path.Base(a.Cwd)
-	}
-	return n.needsYou(ctx, now, a, episode, badge, resolved)
+	return n.needsYou(ctx, now, named(a), episode, badge, resolved)
 }
 
 // asking is the blocked period the agent is in, "" for none. It lasts while one
@@ -70,14 +79,25 @@ func (n *Manager) asking(ctx context.Context, now time.Time, a hub.Agent) (episo
 
 // boxPayload words a push about a box's agent. There is no dialog to answer
 // from it: the tap opens the conversation.
-func (n *Manager) boxPayload(out map[string]any, a hub.Agent, show bool) {
+func (n *Manager) boxPayload(out map[string]any, a hub.Agent, kind string, show bool) {
 	box := a.Box.Box
 	if b, ok := n.State.ListedBox(box); ok && b.Label != "" {
 		box = b.Label
 	}
 	out["url"] = "/a/" + url.PathEscape(a.M) + "/" + url.PathEscape(a.Term)
 	out["body"] = box + " · " + a.HarnessName
-	if show && a.Status == "blocked" && len(a.Questions) > 0 && len(a.Questions[0].Parts) > 0 {
+	switch {
+	case kind == "error":
+		out["title"] = a.Name + " stopped with an error"
+	case kind == "finished":
+		if b := a.Background; b != nil && b.Commands > 0 {
+			noun := "commands"
+			if b.Commands == 1 {
+				noun = "command"
+			}
+			out["body"] = fmt.Sprintf("%d %s still running · %s", b.Commands, noun, box)
+		}
+	case show && len(a.Questions) > 0 && len(a.Questions[0].Parts) > 0:
 		out["title"] = a.Name + " has a question"
 		r := []rune(a.Questions[0].Parts[0].Question + " · " + box)
 		out["body"] = string(r[:min(120, len(r))])
