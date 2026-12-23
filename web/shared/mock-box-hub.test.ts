@@ -859,7 +859,7 @@ test("a start saves its first message with the agent, once, and never for an age
     assert.equal(await result({ ...start, key: "k2", message: bad }), "bad_request");
   assert.equal(hub.inspect().agents.length, agents);
 
-  hub.boxes.failNext("start_failed");
+  hub.boxes.failNext("init_failed");
   const lost = await request({ ...start, key: "k3", message: { rid: rid("second"), text: "go" } });
   assert.ok(lost.t === "ok");
   const failed = hub.inspect().agents.find((a) => a.term === lost.agent)!;

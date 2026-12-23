@@ -15,6 +15,7 @@ import {
   mergeEvents,
   transcriptRange,
 } from "./model.ts";
+import { driverShown } from "./driver-word.ts";
 import { plainFolder } from "./start-refused.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
 
@@ -2005,6 +2006,41 @@ test("a clock set back before the two minutes were over ends them too", async (t
   await settle();
   assert.deepEqual(sent(), []);
   assert.ok(model.agentStart.stalled(model));
+});
+
+test("a box agent's word comes from its driver where that says more than its status", () => {
+  const shown = (
+    state: string,
+    more: Record<string, unknown> = {},
+    agent: Partial<Agent> = {},
+  ) => driverShown({ driver: { state, run: "j", ...more }, ...agent } as Agent);
+  assert.deepEqual(shown("starting"), { word: "Starting…" });
+  assert.deepEqual(shown("initializing"), { word: "Starting…" });
+  assert.deepEqual(shown("failed", { reason: "start_failed" }), {
+    word: "Couldn't start",
+    line: "The agent didn't start.",
+  });
+  assert.deepEqual(
+    shown("failed", {
+      reason: "init_failed",
+      error: "\nError: no key\n  at x",
+    }),
+    { word: "Couldn't start", line: "Error: no key" },
+  );
+  assert.deepEqual(shown("stopping"), { word: "Stopping…" });
+  assert.deepEqual(shown("stopped", { resume: true }), { word: "Stopped" });
+  // A turn that was cut off is still said.
+  assert.equal(shown("stopped", {}, { outcome: "unknown" }), undefined);
+  assert.equal(
+    shown("unconfirmed", { reason: "exit_unknown" })!.word,
+    "Unknown",
+  );
+  assert.match(
+    shown("unconfirmed", { reason: "exit_unknown" })!.line!,
+    /^Can't learn whether the agent exited/,
+  );
+  assert.equal(shown("live", { reason: "stalled" })!.word, "Not followed");
+  assert.equal(shown("live"), undefined);
 });
 
 test("with boxes off a start says it has no answer, rather than that it's starting", async (t) => {

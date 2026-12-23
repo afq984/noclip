@@ -6,7 +6,8 @@ import type { Agent } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { asOf, bySince, stateWord, time } from "./presentation.ts";
+import { asOf, bySince, statusWord, time } from "./presentation.ts";
+import { driverShown } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
@@ -118,14 +119,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
           : inNeeds && !groupShown;
     const current =
       m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
+    const driven = driverShown(a);
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
-          : unknown
-            ? "Outcome unknown"
-            : stateWord(a.status);
+          : statusWord(a);
     // Nothing is counted from a time the hub didn't give.
     const age = stale
       ? asOf(a)
@@ -168,10 +168,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   : a.unreadChat && a.line2?.src === "chat"
                     ? html`<b>New message:</b> ${a.line2.text}`
                     : (a.ask?.title ??
-                      a.line2?.text ??
-                      (a.status === "unknown"
-                        ? "Status unknown"
-                        : "No recent output"))
+                      // The blank keeps the row's height.
+                      (driven
+                        ? (driven.line ?? a.line2?.text ?? "\u00a0")
+                        : (a.line2?.text ??
+                          (a.status === "unknown"
+                            ? "Status unknown"
+                            : "No recent output"))))
               }</span
             >`
       }

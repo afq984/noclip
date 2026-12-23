@@ -67,7 +67,7 @@ export const boxScenarios = {
   "agent-undated": { box: running, undated: true, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
   "agent-suspended": { box: running,
     agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
-  "agent-failed": { box: running, agent: driver("failed", { reason: "start_failed",
+  "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
     error: "Error: no API key found\n    at Session.start" }) },
   "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: 1 } },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
@@ -451,9 +451,9 @@ export class MockBoxes {
     const target = this.ready.has(a.term) ? { resume: true as const } : {};
     if (failure === "init_silent") a.driver = { state: "initializing", run };
     else if (failure === "start_unconfirmed") a.driver = { state: "unconfirmed", run, reason: failure };
-    // An init that failed printed nothing; a start that did says what.
+    // A start that failed had no process to print anything; an init that failed may have.
     else if (failure) a.driver = { state: "failed", run, reason: failure, ...target,
-      ...(failure === "start_failed" ? { error: "Error: no API key found\n    at Session.start" } : {}) };
+      ...(failure === "init_failed" ? { error: "Error: no API key found\n    at Session.start" } : {}) };
     else {
       this.ready.add(a.term);
       a.driver = { state: "live", run };

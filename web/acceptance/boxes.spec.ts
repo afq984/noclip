@@ -2118,3 +2118,22 @@ for (const [what, height] of [
     await expect(refusal).toHaveCount(0);
     expect(await row()).toEqual(before);
   });
+
+test("an agent that couldn't start says so in the list, its header and aloud", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-failed",
+  );
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const header = page.getByTestId("conversation").locator("header");
+  await expect(header).toContainText("Couldn't start");
+  await expect(header).not.toContainText("Unknown");
+  await expect(
+    page.getByRole("status").filter({ hasText: ": Couldn't start" }),
+  ).toBeAttached();
+  const row = page.getByTestId("agent-row");
+  await expect(row).toContainText("Couldn't start");
+  await expect(row).toContainText("Error: no API key found");
+  await expect(row).not.toContainText("Status unknown");
+});
