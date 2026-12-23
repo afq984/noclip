@@ -319,6 +319,12 @@ first, it opens that agent the same way. A refusal stands above the field, in pl
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
 agents off: "To continue it here, turn on host agents in hub.toml."
 
+**Continue in a terminal…** (tasks/switch-ux.md). In ⋯ of a Claude Code host agent with a session, above
+"Stop agent…", whether it runs or not. The sheet gives `cd FOLDER && claude --resume ID` with Copy only
+once the agent has ended: two writers in one session lose messages. While it runs it has **Stop agent**,
+with no second question, and the command appears in the same sheet. Where the end isn't known, no
+command.
+
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.
 

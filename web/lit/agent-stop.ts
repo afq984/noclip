@@ -36,6 +36,15 @@ export function stoppableAgent(model: HubStore, a: Agent | undefined) {
   return running(a) && box?.phase === "running" && boxReason(box) !== "closed";
 }
 
+/** Whether a Stop now would end unfinished work. Only a ready agent counts. */
+export const unfinishedWork = (a: Agent) =>
+  a.driver?.state === "live" &&
+  (!!a.turn ||
+    a.status === "working" ||
+    a.status === "blocked" ||
+    !!a.background?.agents ||
+    !!a.background?.commands);
+
 /** The agent as it's shown: stopping from the press on, so that it isn't read as the Stop of a
  * turn. */
 export const asStopping = (model: HubStore, a: Agent): Agent =>

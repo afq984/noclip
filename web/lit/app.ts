@@ -27,6 +27,7 @@ import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
+import { forTerminal } from "./terminal-sheet.ts";
 import { asStopping, stoppableAgent } from "./agent-stop.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
@@ -92,6 +93,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor boxSheet = "";
   /** The box and agent "Stop agent…" was pressed for. */
   @state() accessor agentStop: { box: string; agent: string } | undefined;
+  /** The box and agent "Continue in a terminal…" was pressed for. */
+  @state() accessor terminalFor: { box: string; agent: string } | undefined;
   @state() accessor newBox = false;
   @state() accessor holdBusy = false;
   @state() accessor holdFailed = "";
@@ -309,6 +312,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.promptsOpen = false;
     this.boxSheet = "";
     this.agentStop = undefined;
+    this.terminalFor = undefined;
     this.newBox = false;
     this.hub.navigate(path);
   }
@@ -357,6 +361,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.healthOpen = false;
       this.boxSheet = "";
       this.agentStop = undefined;
+      this.terminalFor = undefined;
       this.newBox = false;
       this.media = undefined;
       this.file = undefined;
@@ -1554,27 +1559,48 @@ export class HubApp extends SignalWatcher(LitElement) {
                   ><span class="switch" aria-hidden="true"></span>
                 </button>
                 ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
-                ${
-                  // Last, and apart: it ends the agent, so it isn't what the finger finds first.
-                  stoppableAgent(m, m.agent) &&
-                  !m.agentStops.of(m.agent!)?.waiting
-                    ? html`<div class="sheet-end">
-                        <button
-                          type="button"
-                          class="btn btn-quiet sheet-stop"
-                          ?disabled=${!m.online}
-                          @click=${() => {
-                            this.promptsOpen = false;
-                            this.agentStop = m.agent!.box;
-                          }}
-                        >
-                          Stop agent…
-                        </button>
-                      </div>`
-                    : nothing
-                }`
+                ${this.sheetEnd()}`
         }
       </section>
+    </div>`;
+  }
+  /** What leaves this app's hands, apart from the rest of ⋯. The Stop comes last: it ends the
+   * agent, so it isn't what the finger finds first. */
+  private sheetEnd() {
+    const m = this.hub,
+      terminal = forTerminal(m, m.agent),
+      stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
+    if (!terminal && !stop) return nothing;
+    return html`<div class="sheet-end">
+      ${
+        terminal
+          ? html`<button
+              type="button"
+              class="btn btn-quiet"
+              @click=${() => {
+                this.promptsOpen = false;
+                this.terminalFor = m.agent!.box;
+              }}
+            >
+              Continue in a terminal…
+            </button>`
+          : nothing
+      }
+      ${
+        stop
+          ? html`<button
+              type="button"
+              class="btn btn-quiet sheet-stop"
+              ?disabled=${!m.online}
+              @click=${() => {
+                this.promptsOpen = false;
+                this.agentStop = m.agent!.box;
+              }}
+            >
+              Stop agent…
+            </button>`
+          : nothing
+      }
     </div>`;
   }
   protected render() {
@@ -1726,7 +1752,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
+      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer

@@ -711,6 +711,21 @@ hub-new-agent {
 .box-sheet-title {
   overflow-wrap: anywhere;
 }
+/* A command to run elsewhere: whole, however long, with its Copy below. */
+.terminal-command {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.terminal-command code {
+  justify-self: start;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
 .box-notice {
   margin: 0 var(--space-2) var(--space-2)
     calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));

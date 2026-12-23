@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { stoppableAgent } from "./agent-stop.ts";
+import { stoppableAgent, unfinishedWork } from "./agent-stop.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -34,13 +34,7 @@ export class HubAgentStopSheet extends SheetElement {
     const name = a.label || a.name;
     // Only a ready agent is sure to be resumable.
     const ready = a.driver!.state === "live";
-    const working =
-      ready &&
-      (!!a.turn ||
-        a.status === "working" ||
-        a.status === "blocked" ||
-        !!a.background?.agents ||
-        !!a.background?.commands);
+    const working = unfinishedWork(a);
     return this.sheet(
       "Stop agent",
       html`<h2 class="box-sheet-title">Stop <bdi>${name}</bdi>?</h2>
