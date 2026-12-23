@@ -103,7 +103,9 @@ func (v *View) Live(child any, l Live) bool {
 
 // join lets r stand for the waiting prompts that it repeats before its own. When
 // Claude Code starts several together, it prints each alone, and the last with
-// all the others, as their row will be. noclip's prompts have one block each.
+// all the others, as their row will be. noclip's prompts have one block each, as
+// long as boxes take no images. With images this must tell a joined message from
+// one that begins with the text of the message before it.
 func (v *View) join(r Row) {
 	n := len(r.blocks) - 1
 	if n < 1 || n > len(v.live) {

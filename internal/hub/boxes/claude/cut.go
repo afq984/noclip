@@ -21,6 +21,9 @@ func cut(events []transcript.Event) []transcript.Event {
 		var texts []*string
 		var diff *transcript.Diff
 		if u := e.User; u != nil {
+			if len(u.Text) > textBound {
+				u.Parts = nil // they are pieces of the whole text, and would keep it
+			}
 			texts = append(texts, &u.Text)
 		}
 		if x := e.Text; x != nil {

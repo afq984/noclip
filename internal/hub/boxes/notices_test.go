@@ -229,7 +229,7 @@ func TestNotices(t *testing.T) {
 		event = strings.Split(event, "/")[1]
 		read := func(text string) (transcript.From, string) {
 			u := &transcript.UserMsg{Clip: transcript.Clip{Text: text}, Sends: []string{line}}
-			f.m.markAgents(viewKey{launch.HostID, f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}})
+			f.m.markAgents(viewKey{launch.HostID, f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
 			if u.From == nil {
 				t.Fatal(c.play, ": the user's")
 			}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +39,11 @@ type promptRecord struct {
 // user's. In doubt it marks: the user's words shown as mixed do no harm, an
 // agent's shown as the user's do. It changes only what a copy of an entry may
 // change, and which events the entry has.
-func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
+//
+// known is what the records said to the same reader before, and gets what they
+// say now. So a message once split stays split, also while they can't be read: an
+// update with fewer events for it would leave the others on the screen.
+func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]promptRecord) {
 	said := userMessages(entries)
 	var ids []string
 	for _, u := range said {
@@ -55,16 +60,18 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 	if err != nil {
 		log.Printf("box %s: agent %s: who wrote its messages: %v", k.box, k.agent, err)
 	}
+	maps.Copy(known, records)
 	for i := range entries {
-		entries[i].Events = splitJoined(entries[i].Events, records)
+		entries[i].Events = splitJoined(entries[i].Events, known)
 	}
 	for _, u := range userMessages(entries) {
 		// A row joined from several prompts names them all, and is filed under
 		// the last one's ID.
-		notTheUsers := err != nil
+		notTheUsers := false
 		for _, id := range u.Sends {
-			source := records[id].source
-			notTheUsers = notTheUsers || strings.HasPrefix(source, agentSource) || strings.HasPrefix(source, noclipSource)
+			r, ok := known[id]
+			notTheUsers = notTheUsers || err != nil && !ok ||
+				strings.HasPrefix(r.source, agentSource) || strings.HasPrefix(r.source, noclipSource)
 		}
 		switch {
 		case notTheUsers:
@@ -72,7 +79,7 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 			if len(u.Sends) != 1 || len(u.Images) > 0 {
 				break
 			}
-			r := records[u.Sends[0]]
+			r := known[u.Sends[0]]
 			if agent, ok := strings.CutPrefix(r.source, agentSource); ok {
 				if text, ok := underHeading(u.Text, agent); ok {
 					u.From.Agent, u.From.Name, u.Text = agent, r.name, text
@@ -85,7 +92,7 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 		// The records may lack the line: a list of joined prompts could miss
 		// one, or the hub's state may be newer than the session. noclip's tag is
 		// enough then, except on what the user sent, who can type it too.
-		case tagged(u.Text) && !usersOwn(u, records):
+		case tagged(u.Text) && !usersOwn(u, known):
 			u.From = &transcript.From{}
 		}
 	}

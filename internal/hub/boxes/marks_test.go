@@ -226,7 +226,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	// With records that have nothing of this box, noclip's line is enough.
 	lost := []conv.Entry{{Events: transcript.Copy(entries[5].Events)}}
 	lost[0].Events[0].User.From = nil
-	f.m.markAgents(viewKey{"b-newer", boss.Agent}, lost)
+	f.m.markAgents(viewKey{"b-newer", boss.Agent}, lost, map[string]promptRecord{})
 	if got, said := mark(lost[0]); got != mixed || said != fromA {
 		t.Error("with no record of the line:", got, said)
 	}
@@ -238,7 +238,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		"first\u2028" + notice:           mixed,
 	} {
 		e := []conv.Entry{{Events: []transcript.Event{{User: &transcript.UserMsg{Text: text}}}}}
-		f.m.markAgents(viewKey{"b-newer", boss.Agent}, e)
+		f.m.markAgents(viewKey{"b-newer", boss.Agent}, e, map[string]promptRecord{})
 		if got, _ := mark(e[0]); got != want {
 			t.Errorf("with no record, %q: %q", text, got)
 		}
@@ -249,7 +249,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	cancel()
 	unread := []conv.Entry{{Events: transcript.Copy(entries[6].Events)}}
 	unread[0].Events[0].User.From = nil
-	(&Manager{ctx: ctx, store: f.db}).markAgents(viewKey{made.ID, boss.Agent}, unread)
+	(&Manager{ctx: ctx, store: f.db}).markAgents(viewKey{made.ID, boss.Agent}, unread, map[string]promptRecord{})
 	if got, _ := mark(unread[0]); got != mixed {
 		t.Error("with no records:", got)
 	}
@@ -310,7 +310,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	})
 	check(t, err)
 	u, _ := view.Since(0)
-	f.m.markAgents(viewKey{made.ID, third.Agent}, u.Entries)
+	f.m.markAgents(viewKey{made.ID, third.Agent}, u.Entries, map[string]promptRecord{})
 	uids := func(entries []conv.Entry) (out []string) {
 		for _, e := range entries {
 			for _, event := range e.Events {
@@ -321,6 +321,29 @@ func TestMarkAgentMessages(t *testing.T) {
 	}
 	if !slices.Equal(uids(u.Entries), uids(entries)) || !slices.Equal(marks(u.Entries...), marks(entries...)) {
 		t.Errorf("another hub has the uids %q, not %q", uids(u.Entries), uids(entries))
+	}
+	// While the records can't be read, a reader's messages stay as it had them: with
+	// fewer events for one, a page would keep the others. A new reader's are all marked.
+	readable := f.m.convs.mark
+	f.m.convs.mark = (&Manager{ctx: ctx, store: f.db}).markAgents
+	for _, reader := range []*Reader{r, later} {
+		reader.count = 0
+		if got := reader.Next().Entries; !reflect.DeepEqual(got, entries) {
+			t.Errorf("with the records gone: %q", marks(got...))
+		}
+	}
+	blind, err := f.m.Converse(made.ID, third.Agent)
+	check(t, err)
+	defer blind.Close()
+	<-blind.News()
+	for i, e := range blind.Next().Entries {
+		if got := marks(e); len(got) != 1 || got[0][0] != mixed {
+			t.Errorf("without records, row %d reads %q", i, got)
+		}
+	}
+	f.m.convs.mark = readable
+	if one, found = blind.Entry(split.ID); !found || !reflect.DeepEqual(one, split) {
+		t.Errorf("with the records again: %q", marks(one))
 	}
 	// A page holds all of a row or nothing, and a cut text is fetched from its part.
 	long := []conv.Entry{}

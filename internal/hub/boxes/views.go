@@ -66,7 +66,7 @@ type convs struct {
 	record func(context.Context, viewKey) (viewRecord, error)
 	read   func(ctx context.Context, box, session string, v *claude.View) (waiting, unfinished bool, err error)
 	turn   readTurn
-	mark   func(viewKey, []conv.Entry) // says which messages aren't the user's
+	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
 
 	mu    sync.Mutex // taken before a view's
 	views map[viewKey]*openView
@@ -119,6 +119,7 @@ type Reader struct {
 	view  *claude.View // of the last Next
 	gen   string
 	count int64
+	known map[string]promptRecord // what the records said of its messages, by line
 }
 
 // Converse opens an agent's conversation. It doesn't wait for anything.
@@ -147,7 +148,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 		c.views[k] = v
 		m.actions.Go(func() { v.run(ctx, open) })
 	}
-	r := &Reader{v: v, news: make(chan struct{}, 1)}
+	r := &Reader{v: v, news: make(chan struct{}, 1), known: map[string]promptRecord{}}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.readers[r] = true
@@ -206,7 +207,7 @@ func (r *Reader) Next() conv.Update {
 // three must, so that a text is the same in a page and fetched.
 func (r *Reader) mark(entries []conv.Entry) {
 	if r.v.c.mark != nil {
-		r.v.c.mark(r.v.viewKey, entries)
+		r.v.c.mark(r.v.viewKey, entries, r.known)
 	}
 }
 
