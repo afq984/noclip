@@ -24,8 +24,9 @@ export function statusWord(a: Agent) {
   // Whatever it was at: it's the agent that ends, not a turn.
   if (a.driver?.state === "stopping") return "Stopping…";
   // A box's or host agent is blocked on its `questions`; it never carries an `ask`.
-  return a.ask?.kind === "question" ||
-    (a.status === "blocked" && a.questions?.length)
+  const asked = a.status === "blocked" ? a.questions?.[0] : undefined;
+  if (asked?.kind === "plan") return "Has a plan";
+  return a.ask?.kind === "question" || asked
     ? "Has a question"
     : a.ask?.kind === "permission"
       ? "Needs approval"

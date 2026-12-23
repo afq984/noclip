@@ -15,13 +15,24 @@ import {
 } from "./exact-ask.ts";
 import { time } from "./presentation.ts";
 import type {
+  Agent,
   Ask,
   AskAnswer,
   AskDetail,
   AskOption,
   AskQuestion,
+  BoxQuestion,
 } from "../shared/protocol.ts";
-import { answerKey, type HubStore } from "./model.ts";
+import {
+  asksByQuestions,
+  boxAsk,
+  openAgain,
+  outcomeWords,
+} from "./box-answer.ts";
+import { readOnlyBody, readOnlyNote } from "./box-question.ts";
+import { boxHold } from "./boxes.ts";
+import { takesStop } from "./composer-line.ts";
+import { answerKey, identity, type HubStore } from "./model.ts";
 
 const modifiedEnter = (e: KeyboardEvent) =>
   e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
@@ -130,12 +141,21 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.card = null;
     this.clips = [];
   }
+  /** The question on the card: a terminal's, a tapped notification's, or a box agent's. */
+  private current(): Ask | undefined {
+    const m = this.model;
+    if (asksByQuestions(m.agent)) {
+      // One that is only read too (a plan): the card's state is kept by the question's id.
+      const q = this.model.boxAnswers.current(this.model.agent);
+      return q && boxAsk(q);
+    }
+    return m.push.pending && m.push.value?.route === m.route
+      ? m.push.value.ask
+      : m.agent?.ask;
+  }
   protected willUpdate() {
-    const ask =
-      this.model.push.pending &&
-      this.model.push.value?.route === this.model.route
-        ? this.model.push.value.ask
-        : this.model.agent?.ask;
+    const ask = this.current();
+    this.fillAfterResume();
     const navigating =
       this.route !== this.model.route ||
       this.entryVersion !== this.model.entryVersion;
@@ -204,7 +224,16 @@ export class HubAsk extends SignalWatcher(LitElement) {
       ask?.id !== this.dialog ||
       (binding ?? "") !== this.hash
     ) {
-      if (!navigating && this.ready && this.model.ready && ask && this.dialog) {
+      // A box agent's next question is a new card, not a changed one: it takes no tap at first.
+      if (!navigating && ask && asksByQuestions(this.model.agent)) {
+        if (ask.id !== this.dialog) this.makeInert();
+      } else if (
+        !navigating &&
+        this.ready &&
+        this.model.ready &&
+        ask &&
+        this.dialog
+      ) {
         const own = this.model.sends.findLast(
           (p) =>
             p.request.kind === "ask" && p.request.aim.dialog === this.dialog,
@@ -261,12 +290,56 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private keep() {
     const { model, kept, hash, selected, text, reason, choices } = this;
     if (!kept) return;
+    const a = model.agent;
     const written =
       selected || text || reason || choices.length
-        ? { hash, selected, text, reason, choices }
+        ? {
+            hash,
+            selected,
+            text,
+            reason,
+            choices,
+            // For a box's: what would go into the field if its run ended first.
+            ...(asksByQuestions(a)
+              ? { run: a.driver?.run, said: this.said() }
+              : {}),
+          }
         : undefined;
     // Outside this update, which watches the drafts that the write changes.
     queueMicrotask(() => model.keepAnswer(kept, written));
+  }
+  /** What's picked and typed, each with its question: "Which color? Blue". */
+  private said() {
+    const ask = this.current();
+    if (!ask) return "";
+    const questions = this.questions(ask);
+    return this.answers(ask)
+      .map((answer) => {
+        const q = questions[answer.q]!;
+        const chose = answer.picks.map((pick) => q.options[pick]?.label ?? "");
+        return `${q.question} ${[...chose, answer.text].filter(Boolean).join(", ")}`;
+      })
+      .join("\n");
+  }
+  /** After Resume, what was picked or typed for the run that ended goes into the field, if that's
+   * empty. It's never sent by itself. */
+  private fillAfterResume() {
+    const m = this.model,
+      a = m.agent;
+    if (!asksByQuestions(a) || a.driver?.state !== "live") return;
+    for (const [key, value] of Object.entries(m.drafts)) {
+      if (!key.startsWith(`ask:${identity(a)}/`)) continue;
+      const { run, said } = JSON.parse(value) as {
+        run?: string;
+        said?: string;
+      };
+      if (!run || run === a.driver.run) continue;
+      // Outside this update, which watches the drafts that the writes change.
+      queueMicrotask(() => {
+        if (said && !m.draft) m.setDraft(said);
+        m.keepAnswer(key);
+      });
+    }
   }
   protected updated() {
     this.keep();
@@ -295,7 +368,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
       }
     }
     this.fitCard();
-    const ask = this.model.agent?.ask;
+    const q = this.model.boxAnswers.current(this.model.agent);
+    const ask = asksByQuestions(this.model.agent)
+      ? q && boxAsk(q)
+      : this.model.agent?.ask;
     if (
       !this.collapsed &&
       this.model.online &&
@@ -402,12 +478,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.requestFor = ask.id;
     this.loading = true;
     const model = this.model;
+    const at = asksByQuestions(model.agent) ? model.agent!.box : undefined;
     const result = await model.askRequest({
       t: "ask.fetch",
       id: model.id(),
+      ...(at ? { box: at.box, agent: at.agent } : {}),
       dialog: ask.id,
     });
-    if (this.dialog !== ask.id || this.inputSha !== ask.inputSha) return false;
+    if (this.requestFor !== ask.id) return false;
     this.loading = false;
     if (
       result?.t === "ask.detail" &&
@@ -417,7 +495,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
       this.detail = result;
       return true;
     }
-    this.askError = "Couldn’t load the full prompt. Check Screen.";
+    this.askError = at
+      ? "Couldn’t load the whole question."
+      : "Couldn’t load the full prompt. Check Screen.";
     return false;
   }
   private async showAll(ask: Ask) {
@@ -684,8 +764,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
     }, 600);
   }
   private supportsText(ask: Ask) {
+    const a = this.model.agent;
     return (
-      !!this.model.agent?.capabilities?.typedAnswers &&
+      !!(asksByQuestions(a) || a?.capabilities?.typedAnswers) &&
       ask.kind === "question" &&
       ask.parsed
     );
@@ -721,6 +802,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
     if (ask.tool?.kind === "question") {
       const questions = this.questions(ask);
       const answers = this.answers(ask);
+      const box = this.model.boxAnswers.current(this.model.agent);
+      // Not before every question is here.
+      if (box?.moreParts && !this.detail) return;
       if (
         questions.length &&
         answers.length === questions.length &&
@@ -734,7 +818,15 @@ export class HubAsk extends SignalWatcher(LitElement) {
             (pick) => questions[answer.q]?.options[pick]?.label ?? "",
           ),
         );
-        void this.model.answerQuestions(ask, answers, chose);
+        if (box)
+          this.model.boxAnswers.press(
+            this.model,
+            this.model.agent!,
+            box,
+            { answers },
+            chose,
+          );
+        else void this.model.answerQuestions(ask, answers, chose);
       }
       return;
     }
@@ -922,13 +1014,115 @@ export class HubAsk extends SignalWatcher(LitElement) {
       } else this.submit(ask);
     }
   }
+  /** A plan, or anything else that waits and can't be answered here: the card, to read. */
+  private renderReadOnly(a: Agent, q: BoxQuestion) {
+    const m = this.model;
+    const plan = q.kind === "plan";
+    const ask = boxAsk(q);
+    const parts = this.detail?.questions ?? ask.questions!;
+    // Once all of it is here, nothing is said of what the list left out.
+    const whole = !!this.detail && !this.detail.truncated;
+    const { clipped, moreParts, ...uncut } = q;
+    // Folded, the bar names it by its first line, a plan's without the heading's marks.
+    const title = parts[0]?.question
+      .trim()
+      .split("\n")[0]!
+      .replace(/^#+\s*/, "");
+    const kind = plan ? "Plan" : "Question";
+    return html`<section
+      class="ask ask-card ask-read"
+      data-testid="ask-card"
+      data-dialog=${q.id}
+      data-collapsed=${this.collapsed}
+      data-tight=${this.tight}
+      role="group"
+      aria-label=${kind}
+      @keydown=${(e: KeyboardEvent) => this.keydown(e, ask)}
+    >
+      <button
+        type="button"
+        class="ask-head"
+        data-testid="ask-toggle"
+        aria-expanded=${!this.collapsed}
+        aria-controls=${`ask-body-${q.id}`}
+        title=${this.collapsed ? "Show the prompt" : "Hide the prompt; it keeps waiting"}
+        @click=${() => this.toggle()}
+      >
+        <span class="mark mark--blocked" aria-hidden="true"></span
+        ><span class="kind">${kind}</span>
+        ${
+          this.collapsed
+            ? html`<span class="title">${title}</span
+                ><span class="bar-status"
+                  ><hub-age .since=${q.since} .now=${m.now}></hub-age
+                ></span>`
+            : html`<span class="wait"
+                >waiting <hub-age .since=${q.since} .now=${m.now}></hub-age
+              ></span>`
+        }
+        ${icon(this.collapsed ? "chev-up" : "chev-down")}
+      </button>
+      <div class="ask-body" id=${`ask-body-${q.id}`} ?hidden=${this.collapsed}>
+        ${readOnlyBody(plan, parts, whole ? uncut : q)}
+        ${
+          this.askError
+            ? html`<p class="ask-note ask-note--muted" role="status">
+                ${this.askError}
+                <button
+                  type="button"
+                  class="btn btn-quiet"
+                  ?disabled=${!m.online}
+                  @click=${() => {
+                    this.askError = "";
+                    void this.fetch(ask);
+                  }}
+                >
+                  Try again
+                </button>
+              </p>`
+            : nothing
+        }
+        <p class="ask-note ask-note--muted">
+          ${readOnlyNote(q, takesStop(a, boxHold(m, a)))}
+        </p>
+      </div>
+    </section>`;
+  }
+  /** What became of the last answer, where its card was, until the turn is over or something else
+   * is sent. */
+  private renderOutcome(a: Agent) {
+    const m = this.model;
+    const last = m.boxAnswers.of(a);
+    if (!last || openAgain(last)) return nothing;
+    const words = outcomeWords(last);
+    const reason =
+      last.outcome?.state === "done" ? last.outcome.reason : undefined;
+    if (
+      !words ||
+      (a.turn &&
+        a.turn !== last.turn &&
+        reason !== "run_changed" &&
+        reason !== "agent_gone") ||
+      m.boxSends.of(a).some((sent) => sent.createdAt > last.createdAt)
+    )
+      return nothing;
+    return html`<p class="ask-receipt" role="status" data-testid="ask-receipt">
+      ${words.lead}${words.label ? html`<b>${words.label}</b>` : nothing}
+    </p>`;
+  }
   protected render() {
     const m = this.model,
       a = m.agent,
-      ask =
-        m.push.pending && m.push.value?.route === m.route
-          ? m.push.value.ask
-          : a?.ask;
+      box = this.model.boxAnswers.current(this.model.agent),
+      ask = this.current();
+    if (a && box && box.kind !== "ask")
+      return html`${this.renderOutcome(a)}${this.renderReadOnly(a, box)}`;
+    const sent = m.boxAnswers.pending(a);
+    const answer = m.boxAnswers.of(a);
+    const unused =
+      box && answer?.question.id === box.id && openAgain(answer)
+        ? outcomeWords(answer)?.lead
+        : undefined;
     const refused = m.sends.findLast(
       (p) =>
         p.request.kind === "ask" &&
@@ -949,19 +1143,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
     const unknown = ask?.state === "unknown" || !!(ask?.hold && a?.stale);
     const state = unknown
       ? "unknown"
-      : ask?.state === "sending"
+      : sent
         ? "sending"
-        : pending
-          ? pending.state === "held"
-            ? "held"
-            : "sending"
-          : this.promptChanged
-            ? "changed"
-            : failure
-              ? "refused"
-              : "ready";
+        : ask?.state === "sending"
+          ? "sending"
+          : pending
+            ? pending.state === "held"
+              ? "held"
+              : "sending"
+            : this.promptChanged
+              ? "changed"
+              : failure || unused
+                ? "refused"
+                : "ready";
     const locked =
       unknown ||
+      !!sent ||
       state === "sending" ||
       this.releasing ||
       m.askLocked ||
@@ -975,7 +1172,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     const harness = a?.harnessName ?? "the agent";
     const reasonPlaceholder = `Tell ${harness} what to do instead`;
     const exactPreview =
-      exact && m.push.pending && m.push.value?.route === m.route;
+      exact && !a?.box && m.push.pending && m.push.value?.route === m.route;
     const exactQuestions =
       exact && !exactPreview && ask?.tool?.kind === "question";
     const questions = ask && exactQuestions ? this.questions(ask) : [];
@@ -1007,10 +1204,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 : state === "refused"
                   ? "Not sent"
                   : "";
+    const offline = asksByQuestions(a) && !m.online;
     const disabled =
       locked ||
+      offline ||
       (exactQuestions
-        ? !questions.length || answerCount !== questions.length
+        ? !questions.length ||
+          answerCount !== questions.length ||
+          (!!box?.moreParts && !this.detail)
         : !selected ||
           (selected.needsText &&
             (!this.text.trim() ||
@@ -1089,7 +1290,31 @@ export class HubAsk extends SignalWatcher(LitElement) {
                       </p>`
                     : nothing
                 }
-                ${this.askError ? html`<p class="ask-note ask-note--muted" role="status">${this.askError}</p>` : nothing}
+                ${
+                  this.askError
+                    ? html`<p class="ask-note ask-note--muted" role="status">
+                        ${this.askError}
+                        ${
+                          asksByQuestions(a)
+                            ? html`<button
+                                type="button"
+                                class="btn btn-quiet"
+                                ?disabled=${!m.online}
+                                @click=${() => {
+                                  this.askError = "";
+                                  void this.fetch(ask);
+                                }}
+                              >
+                                Try again
+                              </button>`
+                            : nothing
+                        }
+                      </p>`
+                    : nothing
+                }
+                ${unused ? html`<p class="ask-note ask-note--danger ask-note--above" role="alert">${unused}</p>` : nothing}
+                ${sent && m.boxAnswers.unconfirmed(sent) ? html`<p class="ask-note ask-note--muted" role="status">Not confirmed yet</p>` : nothing}
+                ${offline && !sent ? html`<p class="ask-note ask-note--muted" role="status">Offline. You can send this when you reconnect.</p>` : nothing}
                 ${this.promptChanged && ask.state !== "fallback" ? html`<p class="ask-note ask-note--attention" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
                 ${failure?.result?.state === "done" ? html`<p class="ask-note ask-note--danger" role="alert">${recoveryText(failure.result)}</p>` : nothing}
                 ${
@@ -1261,8 +1486,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
                 <span class="ask-hint" role="status"
                   >${this.hint ? "Press Send to answer" : ""}</span
                 >
-                ${exactQuestions ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
-                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" data-widest=${!exactQuestions && !m.push.checking && state !== "sending" && ask.options.some((o) => o.needsText) ? "Send answer" : nothing} ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? "Send answers" : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
+                ${exactQuestions && questions.length > 1 ? html`<span class="count">${answerCount} of ${questions.length} answered</span>` : nothing}
+                ${ask.parsed ? html`<button class="btn btn-primary" data-testid="ask-send" data-widest=${!exactQuestions && !m.push.checking && state !== "sending" && ask.options.some((o) => o.needsText) ? "Send answer" : nothing} ?disabled=${disabled} @click=${() => this.submit(ask)}>${m.push.checking ? "Checking…" : state === "sending" ? html`<span class="spinner"></span>Sending…` : state === "held" ? "Held" : exactQuestions ? (questions.length > 1 ? "Send answers" : "Send answer") : selected?.needsText ? "Send answer" : "Send"}</button>` : nothing}
               </div>
               ${this.collapsed && this.promptChanged ? html`<p class="sr-only" role="alert">The prompt changed. Nothing was pressed.</p>` : nothing}
               ${this.collapsed && failure?.result?.state === "done" ? html`<p class="sr-only" role="alert">${recoveryText(failure.result)}</p>` : nothing}
@@ -1270,6 +1495,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
           : nothing
       }
       ${!ask && !refused?.retired && refused?.result?.state === "done" ? html`<p class="refusal" role="alert" aria-live="assertive">${recoveryText(refused.result)}</p>` : nothing}
+      ${asksByQuestions(a) ? this.renderOutcome(a) : nothing}
     `;
   }
 }

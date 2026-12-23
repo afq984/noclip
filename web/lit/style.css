@@ -758,45 +758,30 @@ hub-new-agent {
 .outcome-card p {
   flex: 1;
 }
-/* A box agent's question, to read only. Its words scroll; the line under them stays. */
-.box-question {
-  display: flex;
-  flex-direction: column;
-  max-height: 40dvh;
-  margin-bottom: var(--space-2);
-  border: 1px solid var(--attention-border);
-  border-radius: var(--radius-md);
-  background: var(--attention-bg);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+/* A plan, or anything else that waits, on the card: its words, to read. */
+.ask-plan,
+.ask-read-body {
+  overflow-wrap: anywhere;
 }
-:root[data-keyboard] .box-question {
-  max-height: calc(var(--app-height) * 0.3);
+.ask-plan {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
 }
-.box-question-body {
+.ask-read-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
 }
 .box-question-text {
   font-weight: 600;
 }
 .box-question-head,
 .box-question-more,
-.box-question li span {
+.ask-read-body li span {
   color: var(--text-muted);
 }
-.box-question ul {
+.ask-read-body ul {
   padding-left: var(--space-4);
-}
-.box-question-note {
-  flex: none;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--attention-border);
 }
 .outcome-card--quiet {
   border-color: var(--border);
@@ -891,6 +876,13 @@ hub-new-agent {
 }
 .conv-title .meta .where--box > .where-rest {
   flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
+  container-type: inline-size;
+}
+/* Where only its dot would show, nothing does. */
+@container (max-width: 2.2em) {
+  .where-rest > span {
+    display: none;
+  }
 }
 .conv-title .meta .word--attention {
   color: var(--attention-text);
@@ -1856,6 +1848,10 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask-note--muted {
   background: var(--bg-subtle);
+}
+/* Over the question it's about: as far from it as from what stands above. */
+.ask-note--above {
+  margin-bottom: var(--space-2);
 }
 .ask[data-state="sending"] .opt,
 .ask[data-state="held"] .opt,

@@ -17,7 +17,8 @@ import { BoxResumes, type Resume } from "./box-resume.ts";
 import { AgentStops } from "./agent-stop.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
-import { BoxSends } from "./box-send.ts";
+import { boxText, BoxSends } from "./box-send.ts";
+import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { HubState, type BoxSupport } from "./state.ts";
@@ -467,6 +468,17 @@ export class HubStore extends HubState {
         machine?.state === "incompatible" ||
         (machine?.state === "connecting" && this.awayMachine === id);
     this.awayMachine = away ? id : undefined;
+    // This computer's conversations are read from their files while no terminal is connected
+    // (api.md): away only where the hub couldn't give this one.
+    if (
+      away &&
+      id === "local" &&
+      (this.page
+        ? this.page.liveness.reason === "unwatched"
+        : !this.key ||
+          this.unavailableTranscript.get() !== conversationID(id, this.key))
+    )
+      return undefined;
     if (away) return [machine!.label || machine!.m, "is unreachable"];
     // A box is no machine, and is never in the list.
     if (this.ready && id && !machine && !isBoxTarget(id))
@@ -631,6 +643,7 @@ export class HubStore extends HubState {
     this.savePages();
     this.boxCreate.stop();
     this.boxSends.stop();
+    this.boxAnswers.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -664,6 +677,7 @@ export class HubStore extends HubState {
       boxSends,
       resumes,
       recordsShown,
+      answers,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -684,6 +698,7 @@ export class HubStore extends HubState {
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),
       this.storage.get<boolean>("recordsShown"),
+      this.storage.get<BoxAnswer[]>("boxAnswers"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -701,6 +716,7 @@ export class HubStore extends HubState {
     this.agentStart.restore(this, starting, choice);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
+    this.boxAnswers.restore(this, answers);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -736,6 +752,7 @@ export class HubStore extends HubState {
   readonly boxResumes = new BoxResumes();
   readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
+  readonly boxAnswers = new BoxAnswers();
   readonly boxStops = new BoxStops();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
@@ -805,6 +822,7 @@ export class HubStore extends HubState {
           this,
           m.boxes?.off ? undefined : m.boxes?.sendVersion,
         );
+        this.boxAnswers.welcome(this);
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
         this.agentStops.welcome(this);
@@ -1071,6 +1089,7 @@ export class HubStore extends HubState {
       case "box.send.state":
         this.boxSends.receive(this, m);
         this.boxStops.receive(m);
+        this.boxAnswers.receive(this, m);
         break;
       case "screen.frame":
         this.frames = new Map(this.frames).set(identity(m), m);
@@ -1620,6 +1639,7 @@ export class HubStore extends HubState {
     this.boxSupport = undefined;
     this.boxCreate.reset();
     this.boxSends.reset();
+    this.boxAnswers.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
@@ -1640,6 +1660,10 @@ export class HubStore extends HubState {
     this.sendNoteState.set(undefined);
     this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
+  }
+  /** Text put back into a conversation's field that isn't on screen. */
+  putDraft(key: string, text: string) {
+    this.writeDrafts({ ...this.drafts, [key]: text });
   }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
@@ -1662,6 +1686,18 @@ export class HubStore extends HubState {
       if (removed.some(of)) return false;
       const agent = this.agents.find(of);
       if (!agent) return Date.now() - JSON.parse(value).at < answerWait;
+      if (asksByQuestions(agent)) {
+        if (
+          agent.questions?.some((q) => key.startsWith(answerKey(agent, q.id)))
+        )
+          return true;
+        // Its run has ended: it's kept for the field after Resume.
+        const { run, at } = JSON.parse(value);
+        return (
+          (agent.driver?.state !== "live" || agent.driver.run !== run) &&
+          Date.now() - at < answerWait
+        );
+      }
       return !!agent.ask && key.startsWith(answerKey(agent, agent.ask.id));
     });
     if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
@@ -1798,6 +1834,18 @@ export class HubStore extends HubState {
     if (isBoxTarget(a.m)) {
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
+      // With a question open, what's written since it came answers it.
+      if (inField && this.boxAnswers.mode(a, text) === "answer") {
+        const said = boxText(text);
+        if (
+          said.trim() &&
+          this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
+            text: said,
+          })
+        )
+          await this.clearSent(draftKey, text);
+        return;
+      }
       if (!(await this.boxSends.press(this, a, text, inField))) return;
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;

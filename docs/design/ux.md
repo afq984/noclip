@@ -291,14 +291,21 @@ prompts".
 ```
 
 **Layout.** The page starts at the top, as wide as a phone or as a conversation. A row is the Agents
-list's row: the name, then the machine (only where there are several), folder and age, and "Live"
-where it is. Rows of a machine that isn't connected are muted, under one line: "Local isn't
-connected, so these can't be opened now."
+list's row: the name, then folder and age, and "Live" where it is. A box or another computer is named
+before the folder; this computer's conversations aren't, whether from a terminal or a host agent.
+Where one of those needs a name, as in the header of an old conversation, it's "Terminal" or "Host".
+A box or host agent's row opens the agent while it's listed, with its folder as listed there. This
+computer's conversations are read from their files while herdr isn't connected. Only rows that can't
+be opened are muted, under one line: "‹machine› isn't connected, so these can't be opened now."
+("the greyed ones" where others of its rows open), and for this computer's only "These can't be
+opened now.", with "This conversation can't be opened now." on the page of one. An old conversation
+is named as its row is, and has no Screen.
 
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
 "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
-composer; if its machine is unreachable: "devbox is unreachable · showing a saved copy" above the
+composer; if its machine is unreachable (never a conversation that's read from this computer's files,
+which is only read only): "devbox is unreachable · showing a saved copy" above the
 composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
 connected, so this can't be opened now." instead of the text); for a machine the hub's list doesn't have, "devbox isn't connected to this
 hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
@@ -642,16 +649,36 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | connected, agent idle, done or error | Send | delivered now |
 | connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
 | a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
 | session not yet known | (disabled) | reason shown under the field |
 
-A box or host agent's open questions stand in a card above the field, with their options, to read
-only for now: the hub takes no answer yet. Under them: "Can't be answered here yet. Press Stop, then
-write your answer." (without the second sentence where there is no Stop), and nothing is said beside
-the field. Answering from the card comes next: the user answers from the agent's view (decisions).
+A box or host agent's open questions are answered on the card that terminal agents have (§6.3),
+without Screen, Esc, Keys or "Answer at the terminal", the oldest first. A card whose question was
+cut to fit fills itself in; with questions left out, Send answers waits for the whole. What's picked
+and typed is kept on the device for that question and never sent by itself; after a Resume it goes
+into the empty field, each with its question. An answer isn't held for later: offline the card says
+"Offline. You can send this when you reconnect." and Send answers is off.
+
+The field answers too. Written into an empty field, it replies to the whole card ("Answers the
+question, instead of the options"). Text that was there when the question came is a message, which
+waits ("Goes in once the question is answered").
+
+What became of an answer is said where the card was: "You chose ‹label›", "You typed an answer",
+"Can't tell if your answer counted.", "The question is gone, so your answer wasn't used.", "Already
+answered from ‹device›" or "Already answered on another device.", "The agent ended, so your answer
+wasn't used." and "The agent was restarted, so your answer wasn't used." A typed answer that wasn't
+used goes back into the field, if that's empty. An answer of which nothing was written opens the card
+again, with "Your answer didn't reach the agent. Send it again." Still on its way after 30 seconds,
+the card says "Not confirmed yet" (tasks/answer-questions-ux.md).
+
+A plan is only read for now: "Plan", its text, and "Plans can't be approved here yet. Press Stop,
+then write “go ahead” or what to change. It can then start right away." With text in the field, the
+line under it says "Waits until you press Stop", with a Stop beside it. While an agent is in plan
+mode, its header says "Plan mode" after the status. Something else that waits is shown to read only,
+with "Can't be answered here yet. Press Stop, then write your answer."
 
 At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
 harness's name, as the hub gives it) and under it the harness's own last words, all of them, as

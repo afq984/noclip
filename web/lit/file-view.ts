@@ -21,6 +21,7 @@ import {
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
 import { lineCount, time } from "./presentation.ts";
+import { placeName } from "./boxes.ts";
 
 export interface FileSelection {
   link: FileLink;
@@ -289,9 +290,7 @@ export class HubFileView extends LitElement {
       );
     const { file, download } = this.result;
     if (file.error) {
-      const machine =
-        this.model.machines.find((item) => item.m === link.machine)?.label ??
-        link.machine;
+      const machine = placeName(this.model, link.machine);
       const reason =
         file.error === "gone"
           ? `This file is gone: ${attachmentName(link.path)}`

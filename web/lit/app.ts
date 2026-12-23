@@ -32,7 +32,6 @@ import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
 import { composerLine, takesStop, turnToStop } from "./composer-line.ts";
-import { boxQuestions } from "./box-question.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -62,6 +61,8 @@ import {
   boxName,
   boxNote,
   boxOf,
+  placeName,
+  thisComputer,
   inStoppedFold,
   listOrder,
   showsStopped,
@@ -487,33 +488,50 @@ export class HubApp extends SignalWatcher(LitElement) {
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
+    // What Send does while a box agent's question is open.
+    const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const hint = held
       ? held
       : !m.key
         ? a.transcript === false
           ? ""
           : "Can't send yet: waiting for the agent's session"
-        : m.sendLabel === "Hold"
-          ? "offline; sends when you reconnect"
-          : m.sendLabel === "Type"
-            ? "types straight into the terminal"
-            : m.sendLabel === "Queue"
-              ? a.box
-                ? // A box agent takes a message at the earliest point its harness
-                  // allows without interrupting; noclip holds it until then.
-                  a.ask
-                  ? "goes in once the question is answered"
-                  : a.driver?.state === "starting" ||
-                      a.driver?.state === "initializing"
-                    ? "goes in when the agent is ready"
-                    : "goes in at a safe point, without interrupting"
-                : a.ask
-                  ? "sends after you answer the prompt"
-                  : "sends when the turn ends"
-              : "";
+        : mode === "answer"
+          ? !m.draft
+            ? ""
+            : m.online
+              ? "Answers the question, instead of the options"
+              : "Offline. You can send this when you reconnect."
+          : m.sendLabel === "Hold"
+            ? "offline; sends when you reconnect"
+            : mode
+              ? !m.draft
+                ? ""
+                : mode === "wait"
+                  ? "Waits until you press Stop"
+                  : "Goes in once the question is answered"
+              : m.sendLabel === "Type"
+                ? "types straight into the terminal"
+                : m.sendLabel === "Queue"
+                  ? a.box
+                    ? // A box agent takes a message at the earliest point its harness
+                      // allows without interrupting; noclip holds it until then.
+                      a.ask
+                      ? "goes in once the question is answered"
+                      : a.driver?.state === "starting" ||
+                          a.driver?.state === "initializing"
+                        ? "goes in when the agent is ready"
+                        : "goes in at a safe point, without interrupting"
+                    : a.ask
+                      ? "sends after you answer the prompt"
+                      : "sends when the turn ends"
+                  : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
-    const stop = turn ? m.boxStops.of(a) : undefined;
+    // Stop stays in reach under what waits for it.
+    const waitStop =
+      mode === "wait" && m.draft && takesStop(a, held) ? a.turn : undefined;
+    const stop = turn || waitStop ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;
     // Which of these the line under the field shows: composerLine.
@@ -522,16 +540,23 @@ export class HubApp extends SignalWatcher(LitElement) {
       held,
       turn,
       stop: stopNote,
+      waitStop,
       ...(chat && { chat }),
     });
-    const sendLabel = m.chat.route ? (m.online ? "Send" : "Hold") : m.sendLabel;
+    // An answer isn't held: it goes now or not at all.
+    const sendLabel = m.chat.route
+      ? m.online
+        ? "Send"
+        : "Hold"
+      : mode === "answer"
+        ? "Send"
+        : m.sendLabel;
     const disabled = m.chat.route
       ? (!m.draft.trim() && !m.chat.chips.length) ||
         m.chat.chips.some((x) => x.state !== "ready")
-      : !!held || !m.key || !m.draft.trim();
+      : !!held || !m.key || !m.draft.trim() || (mode === "answer" && !m.online);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
-        ${boxQuestions(a, takesStop(a, held))}
         <hub-ask
           ?hidden=${this.dock === "keys"}
           @open-keys=${() => {
@@ -725,29 +750,45 @@ export class HubApp extends SignalWatcher(LitElement) {
                           </button>`
                   }
                 </div>`
-              : line?.show === "refused"
-                ? html`<p
-                    class="composer-hint composer-hint--danger"
-                    id="composer-hint"
-                    role="alert"
+              : line?.show === "wait"
+                ? html`<div
+                    class="composer-hint composer-hint--whole composer-resume"
                   >
-                    ${line.text}
-                  </p>`
-                : line?.show === "chat"
-                  ? html`<p
-                      class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
-                      id="composer-hint"
+                    <p id="composer-hint" role="status">${line.text}</p>
+                    <button
+                      type="button"
+                      class="btn btn-quiet"
+                      data-testid="wait-stop"
+                      data-once
+                      ?disabled=${!m.online}
+                      @click=${() => void m.boxStops.press(m, a)}
                     >
-                      <b>${line.chat.word}</b> · ${line.chat.text}
+                      Stop
+                    </button>
+                  </div>`
+                : line?.show === "refused"
+                  ? html`<p
+                      class="composer-hint composer-hint--danger"
+                      id="composer-hint"
+                      role="alert"
+                    >
+                      ${line.text}
                     </p>`
-                  : line
+                  : line?.show === "chat"
                     ? html`<p
-                        class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                        class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
                         id="composer-hint"
                       >
-                        ${line.text}
+                        <b>${line.chat.word}</b> · ${line.chat.text}
                       </p>`
-                    : nothing
+                    : line
+                      ? html`<p
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                          id="composer-hint"
+                        >
+                          ${line.text}
+                        </p>`
+                      : nothing
           }
           <button
             type=${turn ? "button" : "submit"}
@@ -820,13 +861,20 @@ export class HubApp extends SignalWatcher(LitElement) {
         </button>
         <div class="conv-title">
           <span class="name"
-            ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
+            ><bdi
+              >${a?.label || a?.name || this.pastName() || "Conversation"}</bdi
+            ></span
           >
           <span class="meta"
             >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
         </div>
-        <div class="segmented" role="group" aria-label="View" ?hidden=${!!box}>
+        <div
+          class="segmented"
+          role="group"
+          aria-label="View"
+          ?hidden=${!!box || !a}
+        >
           <button
             data-testid="view-transcript-desktop"
             aria-pressed=${m.view === "transcript"}
@@ -847,7 +895,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </div>
         <button
           class="btn view-toggle"
-          ?hidden=${!!box}
+          ?hidden=${!!box || !a}
           data-testid="view-screen"
           aria-label="Screen"
           title="Screen"
@@ -932,7 +980,13 @@ export class HubApp extends SignalWatcher(LitElement) {
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+  }
+  /** The name an old conversation's row has in History. */
+  private pastName() {
+    const m = this.hub;
+    const row = m.history.find((r) => r.m === m.machine && r.key === m.key);
+    return row?.label || row?.title;
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
@@ -942,14 +996,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!box)
       return html`<span class="where"
         >${a ? "·" : ""}
-        ${m.machines.find((machine) => machine.m === m.machine)?.label ?? m.machine}
+        ${
+          // An old conversation from a terminal of this computer.
+          !a && m.machine === "local"
+            ? "Terminal"
+            : placeName(m, m.machine ?? "")
+        }
         ${rest}</span
       >`;
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
       ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
-      <span class="where-rest">${rest}</span></span
+      <span class="where-rest"><span>${rest}</span></span></span
     >`;
   }
   private managedMeta(a: Agent) {
@@ -1044,9 +1103,11 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
-    // Machines that aren't connected and have rows here: theirs can't be opened.
+    // Machines that aren't connected and have rows here that can't be opened. This computer's
+    // are mostly read from their files all the same.
     const away = m.machines.filter(
-      (x) => x.state !== "up" && m.history.some((row) => row.m === x.m),
+      (x) =>
+        x.state !== "up" && m.history.some((row) => row.m === x.m && !row.open),
     );
     return html`<section class="standard-page history-page">
       <header class="pane-header">
@@ -1072,7 +1133,19 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
-      ${away.map((x) => html`<p class="history-away" role="status">${x.label || x.m} isn't connected, so these can't be opened now.</p>`)}
+      ${away.map((x) => {
+        const all = m.history.every((row) => row.m !== x.m || !row.open);
+        const which = all ? "these" : "the greyed ones";
+        // This computer isn't named, and someone who doesn't use herdr would know nothing to do
+        // with its name.
+        return html`<p class="history-away" role="status">
+          ${
+            x.m === "local"
+              ? `${which[0]!.toUpperCase()}${which.slice(1)} can't be opened now.`
+              : `${x.label || x.m} isn't connected, so ${which} can't be opened now.`
+          }
+        </p>`;
+      })}
       ${
         m.history.length
           ? html`<div class="history-rows">
@@ -1090,21 +1163,20 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
   private pastRow(row: HistoryRow, away: Machine[]) {
     const m = this.hub;
-    const box = m.boxes.find((b) => b.box === row.m);
-    // The machine is said only when there's more than one to have run on.
-    const machine =
-      m.machines.length + m.boxes.length > 1
-        ? box
-          ? boxName(box)
-          : (m.machines.find((x) => x.m === row.m)?.label ?? row.m)
-        : "";
-    const folder =
-      row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
+    const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
+    // A box or host agent that's still listed is opened as itself, where Resume is.
+    const agent = isBoxTarget(row.m)
+      ? m.agents.find((a) => a.m === row.m && a.term === row.term)
+      : undefined;
+    // Its folder is listed from its home, which the row's own may not be.
+    const folder = agent?.cwd
+      ? shownFolder(agent.cwd)
+      : row.cwd && (isBoxTarget(row.m) ? shownFolder(row.cwd) : row.cwd);
     const where = [machine, folder].filter(Boolean).join(" · ");
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
-      class=${`row history-row ${away.some((x) => x.m === row.m) ? "stale" : ""}`}
-      @click=${() => this.navigate(row.live ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
+      class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}
+      @click=${() => this.navigate(row.live || agent ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
     >
       <span class="row-name"
         ><bdi>${row.label || row.title || row.term}</bdi></span

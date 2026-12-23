@@ -212,8 +212,19 @@ func TestServeHost(t *testing.T) {
 		t.Fatal("host work without the opt-in")
 	}
 
+	// The hub starts the unit while it already serves, so a stop can come first.
+	starts := func() int { return strings.Count(s.calls(), "start noclip-host.service") }
+	started := func(before int, what string) {
+		t.Helper()
+		for until := time.Now().Add(20 * time.Second); starts() == before; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatalf("%s isn't started: %s", what, s.calls())
+			}
+		}
+	}
 	for _, listen := range []string{"unix:" + s.root + "/web.sock", "127.0.0.1:0"} {
 		putTestFile(t, s.root+"/cfg/noclip/noclip.toml", strings.Replace(string(configured), "unix:"+s.root+"/web.sock", listen, 1)+"host_agents = true\n")
+		before := starts()
 		s.up()
 		got := list()
 		if off {
@@ -222,26 +233,22 @@ func TestServeHost(t *testing.T) {
 		if len(got) != 1 || got[0].Box != "host" || got[0].Kind != "host" || got[0].Label != "Host" || !slices.Equal(got[0].Harnesses, []string{"claude"}) {
 			t.Fatalf("%s: %+v", listen, got)
 		}
+		started(before, listen+": the host")
 		out := s.stop()
 		if strings.Contains(out, "boxes are off") {
 			t.Fatalf("a hub that only has the host: %s", out)
 		}
 	}
-	if !strings.Contains(s.calls(), "start noclip-host.service") || strings.Contains(s.calls(), "noclip-box@") {
+	if strings.Contains(s.calls(), "noclip-box@") {
 		t.Fatal(s.calls())
 	}
 
 	// A stop that needed SIGKILL, or a crash, leaves the unit failed with
 	// nothing in it: the next hub starts it all the same, with no reset.
 	putTestFile(t, s.root+"/home/units/noclip-host.service", "failed\n")
-	starts := func() int { return strings.Count(s.calls(), "start noclip-host.service") }
 	before := starts()
 	s.up()
-	for until := time.Now().Add(20 * time.Second); starts() == before; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(until) {
-			t.Fatal("a failed unit isn't started: ", s.calls())
-		}
-	}
+	started(before, "a failed unit")
 	s.stop()
 	if strings.Contains(s.calls(), "reset-failed") {
 		t.Fatal(s.calls())

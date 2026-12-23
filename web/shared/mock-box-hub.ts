@@ -2,7 +2,7 @@ import { boxMachine, isBoxRid } from "./box-address.ts";
 import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
+  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
 } from "./protocol.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
@@ -14,7 +14,9 @@ export type BoxFailure =
   | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
-  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending";
+  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
+  // An answer's refusals: `answered_elsewhere` names the device that was first.
+  | "question_gone" | "question_answered" | "answered_elsewhere" | "agent_gone" | "run_changed";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -55,7 +57,24 @@ export const boxScenarios = {
   incompatible: { box: { phase: "starting", reason: "incompatible" } },
   "agent-question": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
     questions: ["Which generator?", "Which theme?"].map((question, i) =>
-      ({ id: `q-scenario-${i}`, since: 0, parts: [{ question, options: [{ label: "One" }, { label: "Two" }] }] })) } },
+      ({ id: `q-scenario-${i}`, kind: "ask" as const, since: 0,
+        parts: [{ question, options: [{ label: "One" }, { label: "Two" }] }] })) } },
+  // One question of two parts, cut to fit: `ask.fetch` has the whole (wholeQuestions).
+  "agent-question-long": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
+    questions: [{ id: "q-long", kind: "ask" as const, since: 0, clipped: true as const, parts: [
+      { header: "Generator", question: "Which generator should write the docs site?", options: [
+        { label: "mdbook", description: "Small and fast, one binary…" }, { label: "Docusaurus", description: "React…" }] },
+      { header: "Theme", question: "Which colours should it have?", multiple: true, options: [
+        { label: "Light" }, { label: "Dark" }] }] }] } },
+  "agent-plan": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario", mode: "plan" as const,
+    questions: [{ id: "q-plan", kind: "plan" as const, since: 0, parts: [{ header: "Plan",
+      question: "# Add a dark theme\n\n1. Read the colours from style.css.\n2. Add a second set for dark.\n3. Check contrast." }] }] } },
+  "agent-plan-untold": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario", mode: "plan" as const,
+    questions: [{ id: "q-plan", kind: "plan" as const, since: 0, parts: [{ header: "Plan", question: "" }] }] } },
+  // Something that waits and can't be answered here: no kind.
+  "agent-waiting": { box: running, agent: { ...driver("live"), status: "blocked", turn: "t-scenario",
+    questions: [{ id: "q-wait", since: 0, parts: [
+      { question: "The agent is waiting for something that can't be answered here yet." }] }] } },
   "agent-starting": { box: running, agent: driver("starting") },
   "agent-initializing": { box: running, agent: driver("initializing") },
   "agent-init-failed": { box: running, agent: driver("failed", { reason: "init_failed" }) },
@@ -82,6 +101,17 @@ export const boxScenarios = {
   "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: { from: "4096", to: "8192", damaged: true },
     stderr: { from: "0", to: null, damaged: false } } }) },
 } satisfies Record<string, Scene>;
+
+/** What `ask.fetch` has of the questions that the list cuts. */
+const wholeQuestions: Record<string, AskQuestion[]> = {
+  "q-long": [
+    { header: "Generator", question: "Which generator should write the docs site?", multiSelect: false, options: [
+      { label: "mdbook", description: "Small and fast, one binary, and nothing else to install." },
+      { label: "Docusaurus", description: "React components in pages, and a heavier build." }] },
+    { header: "Theme", question: "Which colours should it have?", multiSelect: true, options: [
+      { label: "Light" }, { label: "Dark" }] },
+  ],
+};
 
 const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
@@ -241,6 +271,7 @@ export class MockBoxes {
     if (driver?.state === "live" || driver?.state === "stopping" || driver?.reason === "exit_unknown")
       this.ready.add("a-scenario");
     const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent };
+    if (listed.questions) listed.questions = listed.questions.map((q) => ({ ...q, since: this.host.now() }));
     if (scene.undated) {
       delete listed.since;
       delete listed.asOf;
@@ -277,7 +308,7 @@ export class MockBoxes {
     if (!a?.turn) throw Error("No open turn");
     const open = a.questions ? this.asked.get(term) ?? a.questions : [];
     const questions = "ask" in change
-      ? [...open, { id: `q-mock${++this.n}`, since: this.host.now(), parts: [{ question: change.ask }] }]
+      ? [...open, { id: `q-mock${++this.n}`, kind: "ask" as const, since: this.host.now(), parts: [{ question: change.ask }] }]
       : open.filter((q) => q.id !== change.withdraw);
     this.asked.set(term, questions);
     const { shown, more } = shownQuestions(questions);
@@ -287,6 +318,36 @@ export class MockBoxes {
     else delete a.moreQuestions;
     a.status = questions.length ? "blocked" : "working";
     this.host.changed(a);
+  }
+  private openQuestions(a: Agent) {
+    return a.questions ? this.asked.get(a.term) ?? a.questions : [];
+  }
+  /** Why an answer isn't taken, if it isn't: the first one has the question (api.md §2.9). */
+  answer(a: Agent, id: string): { reason: Reason; by?: string } | undefined {
+    const asked = this.openQuestions(a).find((q) => q.id === id);
+    const failure = this.take("question_gone", "question_answered", "answered_elsewhere", "agent_gone", "run_changed");
+    if (failure === "agent_gone") this.end(a);
+    else if (failure === "run_changed") this.scene(a.term, { driver: { ...a.driver!, run: "j-next" } });
+    else if (failure) this.answered(a, id);
+    if (failure)
+      return failure === "answered_elsewhere" ? { reason: "question_answered", by: "Work laptop" } : { reason: failure };
+    if (!asked) return { reason: "question_gone" };
+    // A plan's approval is another step, and nothing else can be answered.
+    if (asked.kind !== "ask") return { reason: "not_supported" };
+    return;
+  }
+  /** The question has had its answer. */
+  answered(a: Agent, id: string) {
+    if (a.turn && this.openQuestions(a).some((q) => q.id === id)) this.question(a.term, { withdraw: id });
+    else if (a.questions) this.scene(a.term, { questions: a.questions.filter((q) => q.id !== id) });
+  }
+  /** The whole of an open question, for `ask.fetch`. */
+  whole(a: Agent, id: string): AskQuestion[] | undefined {
+    const q = this.openQuestions(a).find((q) => q.id === id);
+    // Parts that the list left out aren't made up: such a fetch fails.
+    if (q?.moreParts && !wholeQuestions[id]) return;
+    return q && (wholeQuestions[id] ?? q.parts.map((part) => ({ ...(part.header ? { header: part.header } : {}),
+      question: part.question, multiSelect: !!part.multiple, options: part.options ?? [] })));
   }
   /** Changes a box agent as the hub would on seeing something, for tests. */
   scene(term: string, change: Partial<Agent>) {

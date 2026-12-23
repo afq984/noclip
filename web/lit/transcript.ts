@@ -1068,7 +1068,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         away &&
         (away[1] === "is unreachable"
           ? html`<span role="status"
-              >${away[0]} isn't connected, so this can't be opened now.</span
+              >${
+                m.machine === "local"
+                  ? "This conversation can't be opened now."
+                  : `${away[0]} isn't connected, so this can't be opened now.`
+              }</span
             >`
           : awayLine(away));
     if (m.chat.on && !page && !waiting)

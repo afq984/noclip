@@ -35,7 +35,7 @@ export const takesStop = (a: Agent, held: string) =>
  * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
  * 5. Live chat's line.
  * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
- *    Not how Send will go while a question is open: its card says what to do.
+ *    Where what's typed waits behind a plan or the like (`waitStop`), Stop is beside it.
  */
 export function composerLine(
   model: HubStore,
@@ -45,12 +45,14 @@ export function composerLine(
     held,
     turn,
     stop,
+    waitStop,
     chat,
   }: {
     hint: string;
     held: string;
     turn?: string | undefined;
     stop?: string | undefined;
+    waitStop?: string | undefined;
     chat?: ChatLine;
   },
 ) {
@@ -86,7 +88,7 @@ export function composerLine(
     return { show: "stop-box", text, box: box.box, host, stopping } as const;
   }
   if (chat) return { show: "chat", chat } as const;
-  if (a.questions?.length && !held) return;
+  if (waitStop && hint) return { show: "wait", text: hint } as const;
   if (hint) return { show: "hint", text: hint, whole: !!held } as const;
   return;
 }
