@@ -1380,7 +1380,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
 | `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
-| `elsewhere` | `{state, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. Only while the driver is `live`. |
+| `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
 | Who sent a prompt | The saved request's device, never an echo. |
@@ -1395,19 +1395,31 @@ stay shown, since one that ends can start the agent again. When a task ends, Cla
 
 **Another program in the session.** The user can open a running host agent's session in a terminal
 (`claude --resume ID`). Two programs in one session don't hear each other, and Claude Code later goes on with only one
-side: the one that wrote last. So the agent's `elsewhere` says so, and the hub writes the agent no message meanwhile. It
-never ends the other program, nor the agent.
+side ([adapter](adapter-claude.md), "While a host agent runs"). So the agent's `elsewhere` says so, and the hub writes
+the agent no message meanwhile. It never ends the other program, nor the agent.
 
 - **`state: "open"`:** the program has the session now. `pid` is its process, `terminal: true` says that it's in a
   terminal, and `since` is when the hub noticed, about 1 s after it came; left out if it was there when the hub
   opened the host's box, as after a hub restart. Nothing is lost by opening the session, only once both sides write. A
   turn that runs already, and work in the background, go on: the hub can't hold those back. An open conversation shows
   what is said there too: the hub reads the file again when it has grown.
-- **Once the program is gone** and nothing was written there, `elsewhere` goes, and the messages are written, oldest first.
-- **`state: "written"`:** the program is gone, and what was said there the agent doesn't know. Its next message would cut
-  that out of the conversation. So the messages stay held until the user stops the agent. Resume then knows both sides.
-  If the agent wrote last, by a turn that ran on, a Resume would change nothing: `elsewhere` goes.
-  The hub can tell only for a terminal, not for another `claude -p`.
+  `both: true` says that the agent works now, or went on since the program came. What is said there won't reach it, so
+  the app can warn beforehand.
+- **Once the program is gone** and nothing was said there, `elsewhere` goes, and the messages are written, oldest first.
+- **`state: "written"`:** the program is gone, and only it wrote: the agent was at rest all the time. Its next message
+  would cut what was said there out of the conversation. So the messages stay held until the user stops the agent. A
+  Resume then knows both sides. If the agent goes on by itself before that, it becomes `both`.
+- **`state: "both"`:** the program is gone, and the agent went on meanwhile: it was working, or began to by itself. What was
+  said there it doesn't know, and no Resume brings that back. Nothing is held for it. It stays while the agent is
+  stopped, over a Resume and a hub restart and on every device, until the user dismisses it. While another program has the
+  session again, `open` stands in its place. It also goes if a Resume does take those words in, as it can after a crash.
+  - **`elsewhere.fetch{box, agent, said}`** gets the words from the session's file, as `elsewhere.words{said, words, cut?}`:
+    what the user wrote there and the texts that answered it, oldest first, without tools and their results. At most
+    48 KiB; the answers are left out first. The hub saves where they stand, not the words.
+  - **`elsewhere.dismiss{box, agent, said}`** gets `ok`, also a second time. The app sends it for × and once the user has
+    sent the words to the agent. If more was said since, `said` is another one, and the old one gets `not_found`, so
+    nobody dismisses what they haven't seen.
+- **The hub can tell only for a terminal,** not for another `claude -p`, which looks like the agent itself in the file.
 - **What is held** stays `queued`: the user's messages, those of other agents and noclip's notices. An answer, an
   Interrupt and `agent.stop` go through, as they belong to the turn that runs. A message is accepted as always.
 - **At a Stop, or when the agent ends,** each held message is dropped, as after any Stop. A message of the user's becomes
@@ -1415,6 +1427,9 @@ never ends the other program, nor the agent.
   does, so it shows the message as not sent with **Send again**, which takes the new run after a Resume ("Keeping the
   text"). An agent whose message was dropped gets a notice (agent-messages.md, `undelivered`).
 - **Resume** while a program has the session is refused `session_held`, as before.
+- **Not covered: the agent's own work can be lost too.** If both wrote and the agent is the first to end, by a Stop while the
+  terminal is still open or by a crash, a Resume goes on from the terminal's side, without what the agent did meanwhile.
+  The page still shows it.
 - The hub doesn't tell agents any of this, the `pid` least of all.
 - **Next step, not built:** one "Continue" for `written`, a single request that stops the run, resumes the session when its
   process is gone, and writes what was held to the new run, so that nothing has to be sent again. It needs the held

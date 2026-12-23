@@ -439,8 +439,8 @@ The user can open its session in a terminal at any time. What the app is told, a
 
 - **It reads the registry itself,** in the user's home, by the helper's rules, but in Go: once a second while a host
   agent runs, for all of them at once, and before each held message, also right as it is written, since it may have
-  waited for another write. Only a message that is being written then can still cross with a terminal. **Measured:** 0.15 ms for 12 entries, where
-  the helper's script alone takes 25 ms and its run several saves. A box isn't looked at.
+  waited for another write. Only a message that is being written then can still cross with a terminal. **Measured:**
+  0.15 ms for 12 entries, where the helper's script alone takes 25 ms and its run several saves. A box isn't looked at.
 - **Another program** is there when two live entries name the session. The agent's own is the one that isn't in a
   terminal, and of those the oldest. **Measured** with 2.1.332 and 2.1.355: an entry is there 0.07 s after the start,
   before anyone can type, and follows `/resume` and `/clear`; an agent's subagents have none; `claude -p` and
@@ -449,13 +449,25 @@ The user can open its session in a terminal at any time. What the app is told, a
   doesn't end what the hub knew. If the whole registry can't be read, or the session's file is gone, what the hub knew
   holds for 10 s more. A terminal's entry without the agent's own counts for nothing either.
 - **Not seen:** a program in another PID namespace with the same home, and one that comes and goes within a second.
-- **What is lost, measured:** nothing by opening the session, though the terminal files a notice of the agent's background
-  commands at once. Once both sides have written, the file has two branches, and Resume follows the one with the last row. The
-  page shows both.
-- **`written`** means that the file's last words, a prompt or a message of Claude's, are of a program with another
-  `entrypoint` than the agent's own entry has, and newer than its start. That is in the file, so the next hub finds it too. A
-  notice, a slash command, a tool's result and a subagent's row aren't words. The hub looks for 10 s after the other
-  program went or it came itself. Another `claude -p` has the agent's own `entrypoint`, so its words aren't noticed.
+- **What is lost, measured** with both versions. Nothing by opening the session, though the terminal files a notice of the
+  agent's background commands at once. Each row names the one it goes on from (`parentUuid`), so once both sides have
+  written, the file has two branches. The page shows both. **A Resume follows one of them:** that of the program that ended
+  last in good order, whoever wrote last. It leaves a `last-prompt` row with the place where it stood, and what was added
+  after that place counts too. So:
+  - Only the terminal wrote, and the agent was at rest, also with a command in the background: after a Stop, Resume knows
+    all.
+  - The agent was working as the terminal opened, or went on later by itself: Stop and Resume follow the agent's side. The
+    terminal's words are gone from it, also if they came last.
+  - The agent was killed, or stopped before the terminal ended: Resume follows the terminal's side, and what the agent did
+    since is gone from it.
+  - Nobody can choose the side: `--resume-session-at` finds only rows of the one that Claude Code follows.
+- **`written` or `both`** comes from these branches (`claude/sides.go`). What another program said counts if its row has
+  another `entrypoint` than the agent's own entry and is newer than its start. A prompt and a message of Claude's are words;
+  a notice, a slash command, a tool's result and a subagent's row aren't. If the words go on from the agent's last row and no
+  turn is open, only the other program wrote. Else both did. As soon as a row of the agent's goes on from the words, the
+  agent knows them. That is all in the file, so the next hub finds it too; of `both` it saves where the words stand, and
+  whether the user dismissed them (table `elsewhere_said`). Another `claude -p` has the agent's own `entrypoint`, so its
+  words aren't noticed.
 
 ## The session record
 
