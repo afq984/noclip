@@ -554,6 +554,10 @@ opened from (a group row, even a one-line one, or its *Needs you* row). With no 
 (a URL, a push, a reload) it is the *Needs you* row while it shows, else the group row; Alt+↑/↓
 select the group row and Alt+N the *Needs you* row; a folded group hands it to the other row. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
 user answers a question in another, selecting an answer and then sending it.
+With a mouse or trackpad, opening an agent by a tap on its row or by Alt+↑/↓ or Alt+N puts the
+cursor in its field, so what's typed goes to it. Not on a phone, where the keyboard would cover the
+conversation; nor with a card to answer, whose options their keys pick (§6.3), nor where focusing
+the field opens Screen (unknown status).
 
 **Preview 1 only.** The preview runs only when its own server opts in (`web/scripts/server.mjs
 --preview`) and the URL asks for it. Asked for anywhere else, the page says "Open this preview on
@@ -965,7 +969,8 @@ after the hub ack if still working. Keys are never held offline.
 For an agent in a box or on the host, Stop takes Send's place in the composer while the agent has an
 open turn and the field is empty; typing brings Send back. It ignores presses for 600 ms after it
 appears, so a double tap on Send can't interrupt. Each press posts one Interrupt, never posted
-again (`api.md` §2.9). The hint line reads "Stopping…" until the turn ends; a refusal, or 30 s with
+again (`api.md` §2.9). The hint line is empty beside Stop: how a message goes in is said from the
+first letter, when the button is Send. It reads "Stopping…" until the turn ends; a refusal, or 30 s with
 the turn still open, says so and offers Stop again.
 
 An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub

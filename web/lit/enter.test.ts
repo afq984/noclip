@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { enterToSend } from "./enter.ts";
+import { cameByItself, enterToSend } from "./enter.ts";
 
 test("Enter sends at a desk, and Ctrl or Cmd+Enter everywhere", (t) => {
   let desk = true;
@@ -44,4 +44,45 @@ test("Enter sends at a desk, and Ctrl or Cmd+Enter everywhere", (t) => {
   // A held Enter sends once, and adds no lines meanwhile.
   desk = true;
   assert.deepEqual(press({ repeat: true }), [false, true]);
+});
+
+test("a plain Enter waits where the cursor has only just come by itself", (t) => {
+  let now = 5000;
+  Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+  t.mock.method(performance, "now", () => now);
+  t.after(() => Reflect.deleteProperty(globalThis, "matchMedia"));
+  const field = new EventTarget() as HTMLElement;
+  const press = (key: string, more: Partial<KeyboardEvent> = {}) => {
+    let sent = false;
+    enterToSend(
+      {
+        key,
+        keyCode: 0,
+        target: field,
+        preventDefault: () => {},
+        ...more,
+      } as KeyboardEvent,
+      () => (sent = true),
+    );
+    return sent;
+  };
+  cameByItself(field);
+  assert.equal(press("Enter"), false);
+  assert.equal(press("Enter"), false);
+  // Ctrl+Enter is no habit of opening a row.
+  press("Control", { ctrlKey: true });
+  assert.equal(press("Enter", { ctrlKey: true }), true);
+  press("Shift", { shiftKey: true });
+  assert.equal(press("Enter"), false);
+  // Another key, a click, or a second.
+  press("a");
+  assert.equal(press("Enter"), true);
+  cameByItself(field);
+  field.dispatchEvent(new Event("pointerdown"));
+  assert.equal(press("Enter"), true);
+  cameByItself(field);
+  now += 999;
+  assert.equal(press("Enter"), false);
+  now += 1;
+  assert.equal(press("Enter"), true);
 });
