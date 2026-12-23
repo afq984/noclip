@@ -79,6 +79,12 @@ test("a stuck host or box is stopped from the line, a healthy one isn't", () => 
     assert.equal(said?.show, "stop-box");
     assert.match((said as { text: string }).text, /^Can't send yet: /);
     assert.equal(line(on, agent(on, { state: "live" }))?.show, "hint");
+    // One that still takes messages keeps its line, though its list offers Stop.
+    const changed: Box = { ...on, reason: "settings_changed" };
+    assert.equal(
+      line(changed, agent(changed, { state: "live" }))?.show,
+      "hint",
+    );
   }
 });
 
