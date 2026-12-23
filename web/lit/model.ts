@@ -1,14 +1,21 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
-import { isBoxTarget } from "../shared/box-address.ts";
-import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
+import {
+  boxReadText,
+  inputRecoveryText,
+  readRecoveryText,
+} from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
+import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
+import { BoxSends } from "./box-send.ts";
+import type { SavedBoxSends } from "./box-send.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -45,15 +52,6 @@ export const answerKey = (
   dialog: string,
   inputSha = "",
 ) => `ask:${identity(a)}/${dialog}/${inputSha}`;
-/** A box agent nobody named goes by its folder, as a terminal agent does (ux.md). */
-const named = (a: Agent) =>
-  a.name
-    ? a
-    : {
-        ...a,
-        name:
-          a.cwd?.split("/").filter(Boolean).pop() ?? a.harnessName ?? a.kind,
-      };
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -141,6 +139,17 @@ function peerRefKey(
 }
 export type InputOrigin = "stop" | "keys" | "ask";
 export type ListOrigin = { id: string; needs: boolean };
+/** A box agent started without a name is called by its folder (api.md §2.9). */
+const named = (a: Agent): Agent =>
+  a.name || !a.box
+    ? a
+    : {
+        ...a,
+        name:
+          a.cwd?.split("/").findLast((part) => part && part !== "~") ??
+          a.harnessName ??
+          a.kind,
+      };
 function originOf(state: unknown): ListOrigin | undefined {
   const origin = (state as { origin?: Partial<ListOrigin> } | null)?.origin;
   return typeof origin?.id === "string" && typeof origin.needs === "boolean"
@@ -187,6 +196,10 @@ export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   return !!latest && compareEventIDs(pending.echo, latest.id) <= 0;
 }
 
+/** The refusals of a box's conv.open that can pass by themselves (api.md, "Conversations").
+ * After box_unavailable or box_failed the hub sends the page once it can. */
+const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
+
 /** One protocol/state path for every view; the controller owns all subscriptions. */
 export class HubStore extends HubState {
   readonly storage = new LocalData();
@@ -215,7 +228,10 @@ export class HubStore extends HubState {
     if (before && before !== device) {
       this.boxCreate.reset();
       void this.storage.set("boxCreate", undefined);
+      // As much holds for a start, which would be a second agent.
+      this.agentStart.elsewhere(this);
     }
+    this.boxSends.asDevice(this, device);
     if (before === device && !this.pending.some(elsewhere)) return;
     this.sendsSince = 0;
     // No answer comes for these any more.
@@ -261,6 +277,7 @@ export class HubStore extends HubState {
     ...(this.chat.since !== undefined
       ? { chat: { since: this.chat.since } }
       : {}),
+    boxSends: { since: this.boxSends.cursor },
   });
   private beforeRequests = new Set<string>();
   private refused = new Signal.State(0);
@@ -378,11 +395,52 @@ export class HubStore extends HubState {
   private cleanup: (() => void)[] = [];
   /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
   private opened:
-    | { m: string; key: string; id: string; lost?: boolean; answered?: true }
+    | {
+        m: string;
+        key: string;
+        id: string;
+        lost?: boolean;
+        answered?: true;
+        /** How often it was asked again after a refusal. */
+        tries?: number;
+      }
     | undefined;
+  private reopen: ReturnType<typeof setTimeout> | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
+  /** Why the hub didn't open a box agent's conversation. The page says it where the
+   * conversation would be, not in the banner: where the box can't be read yet, the hub
+   * sends the page by itself once it can. */
+  private boxRefusal = new Signal.State<
+    { id: string; code: string } | undefined
+  >(undefined);
+  get refusal() {
+    const r = this.boxRefusal.get();
+    return r &&
+      this.machine &&
+      this.key &&
+      r.id === conversationID(this.machine, this.key)
+      ? boxReadText(r.code, this.machine === boxMachine("host"))
+      : undefined;
+  }
+  /** Asks once more for a box conversation the hub refused for now, after a pause that
+   * doubles, for as long as it is the one on screen. */
+  private askAgain(opened: NonNullable<HubStore["opened"]>) {
+    const tries = opened.tries ?? 0;
+    opened.tries = tries + 1;
+    clearTimeout(this.reopen);
+    this.reopen = setTimeout(
+      () => {
+        if (this.opened !== opened || !this.online) return;
+        opened.id = this.id();
+        this.opening.add(opened.id);
+        const { m, key, id } = opened;
+        this.send({ t: "conv.open", id, m, key });
+      },
+      Math.min(30_000, 1000 * 2 ** tries),
+    );
+  }
   /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
   private signedIn: object | undefined;
   /** The machine last found away: a retry lists it as connecting again. */
@@ -425,6 +483,7 @@ export class HubStore extends HubState {
   private visibility = () => {
     // A hidden app may be closed without another word.
     if (document.visibilityState === "hidden") this.savePages();
+    else this.agentStart.watch(this);
     this.syncScreen();
   };
   /** Pages with text the device's copy hasn't got yet. */
@@ -535,7 +594,12 @@ export class HubStore extends HubState {
           (this.agent?.status === "unknown" && !this.agent.box) ||
             this.terminalInput
           ? "Type"
-          : this.agent?.status === "working" || this.agent?.status === "blocked"
+          : this.agent?.status === "working" ||
+              this.agent?.status === "blocked" ||
+              // A starting box agent takes a message, which waits until it's ready.
+              (!this.agent?.outcome &&
+                (this.agent?.driver?.state === "starting" ||
+                  this.agent?.driver?.state === "initializing"))
             ? "Queue"
             : "Send";
   }
@@ -546,8 +610,10 @@ export class HubStore extends HubState {
     }
   }
   dispose() {
+    clearTimeout(this.reopen);
     this.savePages();
     this.boxCreate.stop();
+    this.boxSends.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -560,6 +626,7 @@ export class HubStore extends HubState {
       window.removeEventListener("popstate", this.pop);
       document.removeEventListener("visibilitychange", this.visibility);
     }
+    this.agentStart.stop();
   }
   async start(transport: Transport) {
     this.listen();
@@ -575,6 +642,9 @@ export class HubStore extends HubState {
       boxSupport,
       device,
       creating,
+      starting,
+      choice,
+      boxSends,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -590,6 +660,9 @@ export class HubStore extends HubState {
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
       this.storage.get<Creating>("boxCreate"),
+      this.storage.get<Starting>("agentStart"),
+      this.storage.get<Choice>("agentChoice"),
+      this.storage.get<SavedBoxSends>("boxSends"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -603,6 +676,8 @@ export class HubStore extends HubState {
     await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
+    this.agentStart.restore(this, starting, choice);
+    this.boxSends.restore(boxSends);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -634,6 +709,8 @@ export class HubStore extends HubState {
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
   readonly boxCreate = new BoxCreate();
+  readonly agentStart = new AgentStart();
+  readonly boxSends = new BoxSends();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
     this.boxCreate.listed(this);
@@ -645,8 +722,11 @@ export class HubStore extends HubState {
         resolve(undefined);
         return;
       }
-      // The hub answers a box request within 30 s.
-      const wait = message.t.startsWith("box.") ? 35_000 : 10_000;
+      // The hub answers a box request within 30 s, a start in a silent box after 10 s.
+      const wait =
+        message.t.startsWith("box.") || message.t === "agent.start"
+          ? 35_000
+          : 10_000;
       const timeout = setTimeout(() => {
         this.askReplies.delete(message.id);
         resolve(undefined);
@@ -692,6 +772,11 @@ export class HubStore extends HubState {
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
         void this.boxCreate.send(this);
+        this.boxSends.welcome(
+          this,
+          m.boxes?.off ? undefined : m.boxes?.sendVersion,
+        );
+        void this.agentStart.send(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -720,6 +805,7 @@ export class HubStore extends HubState {
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
         this.boxesListed();
+        this.agentStart.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -740,6 +826,7 @@ export class HubStore extends HubState {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
           });
         void this.flush();
+        this.boxSends.pump(this);
         break;
       case "agents.delta": {
         const upsert = (m.upsert ?? []).map(named),
@@ -786,7 +873,9 @@ export class HubStore extends HubState {
         void this.chat.flushHeld();
 
         this.push.reconcile(this.agents);
+        this.agentStart.listed(this);
         void this.flush();
+        this.boxSends.pump(this);
         void this.storage
           .set("agents", {
             agents: this.agents,
@@ -811,6 +900,7 @@ export class HubStore extends HubState {
           previous = this.pages.get(id);
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
+        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
@@ -932,6 +1022,9 @@ export class HubStore extends HubState {
         }
         break;
       }
+      case "box.send.state":
+        this.boxSends.receive(this, m);
+        break;
       case "screen.frame":
         this.frames = new Map(this.frames).set(identity(m), m);
         break;
@@ -983,6 +1076,7 @@ export class HubStore extends HubState {
           if (this.beforeRequests.delete(m.re))
             this.refused.set(this.refused.get() + 1);
           this.fetching.delete(m.re);
+          const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
             // the link is gone, the list says so next, and that marks it.
@@ -995,9 +1089,16 @@ export class HubStore extends HubState {
               conversationID(this.opened.m, this.opened.key),
             );
             void this.chat.loadAllHistory();
+            if (box)
+              this.boxRefusal.set({
+                id: conversationID(this.opened.m, this.opened.key),
+                code: m.code,
+              });
+            if (box && passingRefusals.has(m.code)) this.askAgain(this.opened);
           }
           if (this.opening.delete(m.re) && m.code === "machine_unreachable")
             break;
+          if (box) break;
         }
         if (
           m.code === "verification_pending" ||
@@ -1066,6 +1167,9 @@ export class HubStore extends HubState {
       !!a &&
       (!!this.chat.route ||
         this.push.pending ||
+        // A box agent's conversation is there after it ends, and the composer says why
+        // nothing can be sent.
+        isBoxTarget(a.m) ||
         (a.conv?.liveness !== "exited" && a.conv?.liveness !== "missing"))
     );
   }
@@ -1225,7 +1329,8 @@ export class HubStore extends HubState {
       });
     else this.transport?.connect();
   }
-  navigate(path: string) {
+  /** `replace` is for a screen that has become another: Back doesn't return to it. */
+  navigate(path: string, replace = false) {
     this.entryVersion++;
     this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
@@ -1241,7 +1346,7 @@ export class HubStore extends HubState {
     const next = this.nextOrigin;
     this.nextOrigin = undefined;
     this.listOrigin = next && `/a/${next.id}` === path ? next : undefined;
-    history.pushState(
+    history[replace ? "replaceState" : "pushState"](
       this.listOrigin ? { origin: this.listOrigin } : null,
       "",
       `${path}${query}`,
@@ -1318,6 +1423,7 @@ export class HubStore extends HubState {
       if (!this.opened || !this.ready) {
         const id = this.id();
         this.opened = { m, key, id };
+        this.boxRefusal.set(undefined);
         this.opening.add(id);
         this.send({ t: "conv.open", id, m, key });
       }
@@ -1410,6 +1516,7 @@ export class HubStore extends HubState {
     this.boxes = [];
     this.boxSupport = undefined;
     this.boxCreate.reset();
+    this.boxSends.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
@@ -1421,6 +1528,7 @@ export class HubStore extends HubState {
     this.rules = undefined;
     this.error = "";
     this.push.clear();
+    this.agentStart.reset();
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
@@ -1458,6 +1566,13 @@ export class HubStore extends HubState {
     this.persistTimer = setTimeout(() => {
       void this.storage.set("drafts", this.drafts);
     }, 300);
+  }
+  /** A draft that has been sent from a screen that isn't a conversation's. */
+  dropDraft(key: string) {
+    const { [key]: _, ...rest } = this.drafts;
+    this.drafts = rest;
+    this.storage.journalDrafts(rest);
+    void this.storage.set("drafts", rest);
   }
   private updatePending(p: Pending, changes: Partial<Pending>) {
     this.pending = this.pending.map((row) =>
@@ -1554,6 +1669,13 @@ export class HubStore extends HubState {
       this.error = "Too long to send from here, max 16 KB";
       return;
     }
+    // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
+    if (isBoxTarget(a.m)) {
+      const draftKey = this.draftKey;
+      if (!(await this.boxSends.press(this, a, text))) return;
+      if (!preserveDraft) await this.clearSent(draftKey, text);
+      return;
+    }
     let input: SendInput;
     if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
       if (!this.frame) {
@@ -1593,12 +1715,14 @@ export class HubStore extends HubState {
     const pending = await this.enqueue(input, text, a, resendOf);
     // A send already rejected while it was being written keeps its draft.
     const rejected = !!pending && this.rejected.has(pending.request.rid);
-    if (!preserveDraft && !rejected && this.drafts[draftKey] === text) {
-      this.drafts = { ...this.drafts, [draftKey]: "" };
-      this.storage.journalDrafts(this.drafts);
-      await this.storage.set("drafts", this.drafts);
-    }
+    if (!preserveDraft && !rejected) await this.clearSent(draftKey, text);
     return pending;
+  }
+  private async clearSent(draftKey: string, text: string) {
+    if (this.drafts[draftKey] !== text) return;
+    this.drafts = { ...this.drafts, [draftKey]: "" };
+    this.storage.journalDrafts(this.drafts);
+    await this.storage.set("drafts", this.drafts);
   }
   answer(ask: Ask, option: string, label: string, text?: string) {
     if (text !== undefined) text = text.trim();

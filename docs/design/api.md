@@ -1139,7 +1139,8 @@ opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `tr
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
 device and `rid`, apart from the terminal queue. A box message's state is
 `box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
-`reason`) or `none`, with `receipt` and `promptUid`.
+`reason`) or `none`, with `receipt` and `promptUid`: the `uid` of the conversation's event for the message, from its
+first state on. The app hides its own copy once the conversation shows an event with that `uid`.
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
   copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none` and
@@ -1314,6 +1315,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
   the box's status as `detail.reason`; `box_failed` with reason `unread` when the file can't be read. After the last two
   the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
+  `not_found`, `queue_full` and `rate_limited` can pass by themselves: while the conversation is on screen the app
+  asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's

@@ -15,6 +15,8 @@ import {
   mergeEvents,
   transcriptRange,
 } from "./model.ts";
+import { driverShown } from "./driver-word.ts";
+import { plainFolder } from "./start-refused.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
 
 const read = (name: string): unknown =>
@@ -1734,7 +1736,7 @@ async function creator(
   await model.start(new Session(transport, mockAuth, model.resume));
   await settle();
   const boxSent = () => sent.filter((m) => m.t.startsWith("box."));
-  return { model, storage, boxSent };
+  return { model, storage, boxSent, sent };
 }
 
 test("a Create is saved until its answer, and a later run sends it with the same key", async (t) => {
@@ -1818,4 +1820,400 @@ test("a box is started once after its Create, and a hub that starts no agents ti
   other.model.boxCreate.type("api");
   await other.model.boxCreate.press(other.model);
   assert.deepEqual(other.boxSent(), []);
+});
+
+/** A model on the New agent screen of a hub with a host, one place ticked. */
+async function starter(
+  t: { after: (fn: () => void) => void },
+  hub: MockHub,
+  storage?: Map<string, unknown>,
+) {
+  // No browser here: the screen turns into the conversation through the history.
+  Object.assign(globalThis, {
+    history: { pushState() {}, replaceState() {} },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "history"));
+  const made = await creator(t, hub, storage);
+  const sent = () => made.sent.filter((m) => m.t === "agent.start");
+  const start = (text: string) => {
+    made.model.agentStart.choose(made.model, {
+      place: { box: "host", folder: "d/noclip" },
+    });
+    made.model.navigate("/new");
+    made.model.setDraft(text);
+    return made.model.agentStart.press(made.model, made.model.draft);
+  };
+  return { ...made, sent, start };
+}
+
+test("a start is saved before it's sent, and becomes the agent's conversation", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, storage, sent, start } = await starter(t, hub);
+  const pressed = start("  Fix the login redirect\nIt drops the query. ");
+  // A second press while the first is out asks nothing.
+  await model.agentStart.press(model, "again");
+  await pressed;
+  await settle();
+  assert.equal(sent().length, 1);
+  const asked = sent()[0] as {
+    name?: string;
+    folder?: string;
+    model?: string;
+    message?: { text: string };
+  };
+  assert.deepEqual(
+    [asked.name, asked.folder, asked.model, asked.message?.text],
+    [
+      "Fix the login redirect",
+      "d/noclip",
+      undefined,
+      "Fix the login redirect\nIt drops the query.",
+    ],
+  );
+  assert.match(model.route, /^\/a\/box:host\/a-mock/);
+  assert.equal(storage.get("agentStart"), undefined);
+  assert.equal(model.drafts["/new"], undefined);
+});
+
+test("a start's first message is kept until it's started on, and a refusal of it stays", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub);
+  hub.boxes.failNext("start_failed");
+  await first.start("go");
+  await settle();
+  const shown = (model: HubStore) =>
+    model.boxSends.of(model.agent).map((m) => {
+      const s = m.state as unknown as Record<string, string> | undefined;
+      return [m.text, s?.state, s?.outcome, s?.reason];
+    });
+  const refused = [["go", "done", "refused", "not_written"]];
+  assert.deepEqual(shown(first.model), refused);
+  const route = first.model.route;
+  first.model.dispose();
+  const second = await starter(t, hub, first.storage);
+  second.model.navigate(route);
+  await settle();
+  assert.deepEqual(shown(second.model), refused);
+  // It's asked about and never posted: the start saved it.
+  assert.deepEqual(
+    [...first.boxSent(), ...second.boxSent()].filter((m) => m.t === "box.send"),
+    [],
+  );
+});
+
+test("an agent started without a name is called by its folder", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model } = await creator(t, hub);
+  const request = { t: "agent.start", box: "host", harness: "claude" } as const;
+  await model.askRequest({
+    ...request,
+    id: "s1",
+    key: "k1",
+    folder: "d/noclip",
+  });
+  await model.askRequest({ ...request, id: "s2", key: "k2" });
+  await settle();
+  assert.deepEqual(
+    model.agents.filter((a) => a.box).map((a) => a.name),
+    ["noclip", "Claude Code"],
+  );
+});
+
+test("a start without an answer keeps its key and rid, and a later run sends the same", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub);
+  hub.boxes.failNext("start_unknown");
+  await first.start("go");
+  await settle();
+  assert.ok(first.model.agentStart.waiting);
+  assert.equal(first.model.agentStart.text, "go");
+  const [asked] = first.sent();
+  first.model.dispose();
+  const second = await starter(t, hub, first.storage);
+  await settle();
+  const again = second.sent()[0] as unknown as Record<string, unknown>;
+  const before = asked as unknown as Record<string, unknown>;
+  assert.deepEqual([again.key, again.message], [before.key, before.message]);
+  assert.equal(second.model.agentStart.waiting, false);
+  assert.equal(
+    hub.inspect().agents.filter((a) => a.m === "box:host").length,
+    1,
+  );
+});
+
+/** A start pressed `ago` milliseconds back that has had no answer, with its text as the draft. */
+const unanswered = (ago: number) =>
+  new Map<string, unknown>([
+    [
+      "agentStart",
+      {
+        key: "k1",
+        box: "host",
+        harness: "claude",
+        message: { rid: "b" + "0".repeat(64), text: "go" },
+        pressed: Date.now() - ago,
+      },
+    ],
+    ["drafts", { "/new": "go" }],
+  ]);
+
+test("after two minutes a start is asked again only by the user, or given up", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub, unanswered(121_000));
+  await settle();
+  assert.deepEqual(first.sent(), []);
+  assert.ok(first.model.agentStart.stalled(first.model));
+  first.model.agentStart.giveUp(first.model);
+  assert.equal(first.model.agentStart.waiting, false);
+  assert.equal(first.storage.get("agentStart"), undefined);
+  assert.equal(first.model.drafts["/new"], "go");
+
+  const second = await starter(t, hub, unanswered(121_000));
+  await second.model.agentStart.retry(second.model);
+  await settle();
+  const [asked] = second.sent() as unknown as Record<string, unknown>[];
+  assert.equal(asked!.key, "k1");
+  // What the app keeps for itself stays with it.
+  assert.equal("pressed" in asked!, false);
+  assert.equal(second.model.agentStart.waiting, false);
+});
+
+test("once found too old, a start stays so however the clock is set", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const first = await starter(t, hub, unanswered(121_000));
+  await settle();
+  const saved = first.storage.get("agentStart") as { over?: boolean };
+  assert.equal(saved.over, true);
+  first.model.dispose();
+  // The clock went back an hour.
+  t.mock.method(Date, "now", () => 0);
+  const second = await starter(t, hub, first.storage);
+  await settle();
+  assert.deepEqual(second.sent(), []);
+  assert.ok(second.model.agentStart.stalled(second.model));
+});
+
+test("a clock set back before the two minutes were over ends them too", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, sent } = await starter(t, hub, unanswered(-3_600_000));
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.stalled(model));
+});
+
+test("a box agent's word comes from its driver where that says more than its status", () => {
+  const shown = (
+    state: string,
+    more: Record<string, unknown> = {},
+    agent: Partial<Agent> = {},
+  ) => driverShown({ driver: { state, run: "j", ...more }, ...agent } as Agent);
+  assert.deepEqual(shown("starting"), { word: "Starting…" });
+  assert.deepEqual(shown("initializing"), { word: "Starting…" });
+  assert.deepEqual(shown("failed", { reason: "start_failed" }), {
+    word: "Couldn't start",
+    line: "The agent didn't start.",
+  });
+  assert.deepEqual(
+    shown("failed", {
+      reason: "init_failed",
+      error: "\nError: no key\n  at x",
+    }),
+    { word: "Couldn't start", line: "Error: no key" },
+  );
+  assert.deepEqual(shown("stopping"), { word: "Stopping…" });
+  assert.deepEqual(shown("stopped", { resume: true }), { word: "Stopped" });
+  // A turn that was cut off is still said.
+  assert.equal(shown("stopped", {}, { outcome: "unknown" }), undefined);
+  assert.equal(
+    shown("unconfirmed", { reason: "exit_unknown" })!.word,
+    "Unknown",
+  );
+  assert.match(
+    shown("unconfirmed", { reason: "exit_unknown" })!.line!,
+    /^Can't learn whether the agent exited/,
+  );
+  assert.equal(shown("live", { reason: "stalled" })!.word, "Not followed");
+  assert.equal(shown("live"), undefined);
+});
+
+test("with boxes off a start says it has no answer, rather than that it's starting", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  hub.boxes.off = "Boxes are off.";
+  const { model, sent } = await starter(t, hub, unanswered(0));
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.stalled(model));
+});
+
+test("a refused folder the hub says no more about is still named", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model } = await creator(t, hub);
+  const words = (
+    box: string,
+    folder: string,
+    detail?: Record<string, string>,
+  ) =>
+    plainFolder(model, {
+      t: "err",
+      code: "bad_request",
+      msg: "bad_request",
+      asked: { box, folder },
+      ...(detail ? { detail } : {}),
+    });
+  assert.equal(
+    words("host", "d/x", { reason: "folder" }),
+    "Can't start in this folder: ~/d/x",
+  );
+  assert.match(
+    words("host", "d/../x"),
+    /^Can't use this path: ~\/d\/\.\.\/x\./,
+  );
+  assert.match(words("host", "a//b"), /^Can't use this path/);
+  // Not the folder's doing.
+  assert.equal(words("host", "d/x"), "");
+});
+
+test("a phone paired again doesn't send the start its old device saved", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const saved = {
+    key: "k1",
+    box: "host",
+    harness: "claude",
+    name: "go",
+    message: { rid: "b" + "0".repeat(64), text: "go" },
+    pressed: Date.now(),
+  };
+  const { model, sent, storage } = await starter(
+    t,
+    hub,
+    new Map<string, unknown>([
+      ["device", "dev_before"],
+      ["agentStart", saved],
+      ["drafts", { "/new": "go" }],
+    ]),
+  );
+  await settle();
+  assert.deepEqual(sent(), []);
+  assert.ok(model.agentStart.unsure && !model.agentStart.waiting);
+  assert.equal(model.drafts["/new"], "go");
+  assert.deepEqual(storage.get("agentStart"), { ...saved, unsure: true });
+  model.agentStart.forget(model);
+  assert.equal(storage.get("agentStart"), undefined);
+});
+
+test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
+  const { model } = await setup(t);
+  const to = { m: "box:b-1", key: "claude/s" };
+  model.agents = [
+    {
+      m: to.m,
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: to.key, liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  receive({ t: "err", re, code: "box_unavailable", msg: "box_unavailable" });
+  assert.equal(model.refusal, "The box can’t be read right now.");
+  assert.equal(model.error, "");
+  receive({
+    t: "conv.page",
+    ...to,
+    stream: { key: to.key, gen: "g", pv: "box" },
+    liveness: { state: "live" },
+    events: [],
+    start: "k:g:0",
+    cursor: "page",
+    fromStart: true,
+    more: false,
+  });
+  assert.equal(model.refusal, undefined);
+});
+
+test("a box conversation refused for now is asked for again while it is on screen", async (t) => {
+  const { model } = await setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: string[] = [];
+  const send = model["send"].bind(model);
+  model["send"] = (message) => {
+    if (message.t === "conv.open") sent.push(message.id);
+    else send(message);
+  };
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:b-1",
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const refuse = (code: string) =>
+    receive({ t: "err", re: sent.at(-1), code, msg: code });
+  refuse("queue_full");
+  t.mock.timers.tick(999);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 2);
+  refuse("not_found"); // the pause doubles
+  t.mock.timers.tick(1999);
+  assert.equal(sent.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 3);
+  for (const final of ["box_unavailable", "box_failed", "not_supported"]) {
+    refuse(final);
+    t.mock.timers.tick(60_000);
+    assert.equal(sent.length, 3, final);
+  }
+  refuse("queue_full");
+  model.route = "/";
+  model.openRoute();
+  t.mock.timers.tick(60_000);
+  assert.equal(sent.length, 3, "after leaving");
+});
+
+test("a refused open of a host agent's conversation names the host, not a box", async (t) => {
+  const { model } = await setup(t);
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:host",
+      term: "a",
+      box: { box: "host", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:host/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  for (const [code, says] of [
+    ["box_unavailable", "Host can’t be read right now."],
+    ["box_failed", "The conversation couldn’t be read from Host."],
+    ["queue_full", "Too many conversations are being read. Trying again."],
+    ["not_found", "This part of the conversation could not be found."],
+  ]) {
+    receive({ t: "err", re, code, msg: code });
+    assert.equal(model.refusal, says);
+  }
 });

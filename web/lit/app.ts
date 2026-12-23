@@ -21,6 +21,9 @@ import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./new-box.ts";
+import "./new-agent.ts";
+import { newAgent, shownFolder } from "./agent-start.ts";
+import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
   stateWord,
@@ -42,7 +45,7 @@ import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
-import { boxHold, boxNote, boxOf, listOrder } from "./boxes.ts";
+import { boxHold, boxName, boxNote, boxOf, listOrder } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
@@ -170,6 +173,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.querySelector<HTMLTextAreaElement>(
         "[data-testid=composer-input]",
       )?.focus();
+      return;
+    }
+    // By the key's place: on a Mac Option+A types a letter, so there it's left to a field.
+    if (
+      e.altKey &&
+      e.code === "KeyA" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      canStartAgents(this.hub) &&
+      !(
+        navigator.platform.startsWith("Mac") &&
+        (e.target as HTMLElement).closest("input, textarea, [contenteditable]")
+      )
+    ) {
+      e.preventDefault();
+      this.navigate(newAgent);
       return;
     }
     if (!e.altKey || !["ArrowUp", "ArrowDown", "n"].includes(e.key)) return;
@@ -355,9 +374,14 @@ export class HubApp extends SignalWatcher(LitElement) {
         !m.chatWithoutTranscript
           ? m.away()
           : undefined;
-    return away
-      ? html`<p class="skeleton away-note">
-          ${awayLine(away, " · showing a saved copy")}
+    if (away)
+      return html`<p class="skeleton away-note">
+        ${awayLine(away, " · showing a saved copy")}
+      </p>`;
+    // A box is no machine: what says that its page is old is the hub's refusal.
+    return m.view === "transcript" && m.page && m.refusal
+      ? html`<p class="skeleton away-note" role="status">
+          ${m.refusal.replace(/\.$/, "")} · showing a saved copy
         </p>`
       : nothing;
   }
@@ -389,7 +413,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                   // allows without interrupting; noclip holds it until then.
                   a.ask
                   ? "goes in once the question is answered"
-                  : "goes in at a safe point, without interrupting"
+                  : a.driver?.state === "starting" ||
+                      a.driver?.state === "initializing"
+                    ? "goes in when the agent is ready"
+                    : "goes in at a safe point, without interrupting"
                 : a.ask
                   ? "sends after you answer the prompt"
                   : "sends when the turn ends"
@@ -502,6 +529,12 @@ export class HubApp extends SignalWatcher(LitElement) {
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
             this.feedbackPlaceholder = false;
+            // At a desk the click on Send leaves the cursor where the next words go. On a phone
+            // the keyboard closing shows what happened.
+            if (matchMedia("(pointer: fine)").matches)
+              this.querySelector<HTMLElement>(
+                "[data-testid=composer-input]",
+              )?.focus();
             void m
               .compose()
               .then(() =>
@@ -516,7 +549,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : `Message ${a.label || a.name}…`}
+            placeholder=${m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : a.box && a.name.length > 24 ? "Message the agent…" : `Message ${a.label || a.name}…`}
             rows="1"
             enterkeyhint="enter"
             @input=${(e: Event) => {
@@ -589,7 +622,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${icon("back")}
         </button>
         <div class="conv-title">
-          <span class="name">${a?.label || a?.name || "Conversation"}</span>
+          <span class="name"
+            ><bdi>${a?.label || a?.name || "Conversation"}</bdi></span
+          >
           <span class="meta"
             >${a ? status(a, m.now) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
           >
@@ -646,7 +681,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ? html`<div class=${`drop ${m.chat.route ? "" : "drop--off"}`}>
                 <div class="drop-box">
                   <b
-                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : `Chat is off for ${a?.label ?? a?.name ?? ""}`}</b
+                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
                   >
                   <span
                     >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
@@ -689,7 +724,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private whereMeta(a: Agent | undefined, box: Box | undefined, note: string) {
     const m = this.hub;
-    const rest = `· ${a?.kind ?? "History"}${a?.cwd ? ` · ${a.cwd}` : ""}`;
+    // A box's folder is written from its home, as where it was chosen.
+    const cwd = a?.cwd && box ? shownFolder(a.cwd) : a?.cwd;
+    const rest = `· ${a?.kind ?? "History"}${cwd ? ` · ${cwd}` : ""}`;
     if (!box)
       return html`<span class="where"
         >·
@@ -698,7 +735,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       >`;
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
-      ><span class="where-label">· Box ${box.label}</span>
+      ><span class="where-label">· ${boxName(box)}</span>
       ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
       <span class="where-rest">${rest}</span></span
     >`;
@@ -716,10 +753,19 @@ export class HubApp extends SignalWatcher(LitElement) {
       return html`<span class="managed" title="Managed">· managed</span>`;
     const label = manager.label || manager.name;
     return html`<span class="managed" title=${`Managed by ${label}`}
-      >· managed <span class="by">by ${label}</span></span
+      >· managed <span class="by">by <bdi>${label}</bdi></span></span
     >`;
   }
   private emptyConversation() {
+    // Its words wait for the list, or they'd change under the reader's eyes.
+    if (!this.hub.ready && !this.hub.agents.length)
+      return html`<section class="conv-pane desktop-empty"></section>`;
+    if (firstAgent(this.hub))
+      return html`<section class="conv-pane desktop-empty">
+        <div class="empty">
+          ${firstAgentButton(this.hub, (path) => this.navigate(path))}
+        </div>
+      </section>`;
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
       .sort(bySince);
@@ -730,7 +776,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${needs.length} agents need you. Alt+N opens the next one; Alt+↑ and
           Alt+↓ move through the list.
         </p>
-        ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open ${needs[0].label || needs[0].name}<kbd class="hint-fine">Alt N</kbd></button>` : nothing}
+        ${needs[0] ? html`<button class="btn btn-primary" @click=${() => this.navigate(`/a/${needs[0]!.m}/${needs[0]!.term}`)}>Open <bdi>${needs[0].label || needs[0].name}</bdi><kbd class="hint-fine">Alt N</kbd></button>` : nothing}
       </div>
     </section>`;
   }
@@ -954,7 +1000,13 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       >
         <div class="sheet-handle"></div>
-        ${!this.healthOpen && m.agent?.chat ? html`<div class="chat-sheet-head"><span>${m.agent.label || m.agent.name}</span></div>` : nothing}
+        ${
+          !this.healthOpen && m.agent?.chat
+            ? html`<div class="chat-sheet-head">
+                <span><bdi>${m.agent.label || m.agent.name}</bdi></span>
+              </div>`
+            : nothing
+        }
         <button
           class="sheet-close icon-button"
           aria-label="Close dialog"
@@ -1062,7 +1114,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   protected render() {
     const m = this.hub,
-      conversation = m.route.startsWith("/a/") || m.route.startsWith("/c/");
+      starting = m.route === newAgent,
+      conversation =
+        starting || m.route.startsWith("/a/") || m.route.startsWith("/c/");
     if (this.connection.phase === "pair" || this.connection.phase === "paired")
       return html`<main class="app-shell">
         <hub-pairing .connection=${this.connection}></hub-pairing>
@@ -1076,7 +1130,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </p>
         <button @click=${() => location.reload()}>Reload</button>
       </main>`;
-    document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : "Agents")}`;
+    document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : starting ? "New agent" : "Agents")}`;
     return html`<main
         class=${`app-shell ${conversation ? "in-conversation" : ""}`}
       >
@@ -1137,7 +1191,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                       }}
                     ></hub-agents>`}
                   </aside>
-                  ${this.conversation()}`
+                  ${
+                    starting
+                      ? html`<hub-new-agent
+                          .model=${m}
+                          .back=${() => this.navigate("/")}
+                        ></hub-new-agent>`
+                      : this.conversation()
+                  }`
               : m.route === "/settings"
                 ? html`<div class="settings-backdrop">
                     <section

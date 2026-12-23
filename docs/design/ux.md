@@ -549,6 +549,26 @@ The connection reads "Simulated" where the wireframe shows the app's "Live". The
 hand-off, and its reply delays say nothing about real latency. Creating and deleting boxes, starting
 agents, and box tools come later.
 
+### 4.8 Starting an agent
+
+**+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
+agent will start. It's there where the hub can start an agent in the host or in a box. The places are
+the folders of the agents the user started, newest first, then the home of each place with none, and
+the first time none is ticked. One quiet choice beside **Start** holds the harness and model, the
+last picked if the box still offers it. **Another folder…** opens a sheet with the host and the
+boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
+Picking a listed place moves no row. With the host ticked, the line above the message says "Host.
+It can do anything you can, without asking."
+
+The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
+name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
+
+**Start** (Ctrl+Enter, Cmd+Enter on a Mac) needs a place and a message. It sends one `agent.start`
+with the message inside (api.md §2.9), saved on the device first with its key, and asked again with
+that key until the hub answers, so no second agent is made. The screen then becomes the agent's
+conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
+send what the old one saved: the text stays in the field, as one that may not have started.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys
@@ -569,7 +589,7 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | connected, agent idle, done or error | Send | delivered now |
 | connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
 | a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Held by noclip" or "Taken by the agent" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |

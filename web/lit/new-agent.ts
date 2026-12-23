@@ -1,0 +1,362 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { live } from "lit/directives/live.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import {
+  picks,
+  recentPlaces,
+  samePlace,
+  shownFolder,
+  takesAgents,
+  takingBoxes,
+  tooLong,
+  type Place,
+  newAgent,
+} from "./agent-start.ts";
+import { boxName, boxNote } from "./boxes.ts";
+import "./folder-sheet.ts";
+import { icon } from "./icons.ts";
+import { startRefused } from "./start-refused.ts";
+import type { HubStore } from "./model.ts";
+
+/** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
+@customElement("hub-new-agent")
+export class HubNewAgent extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
+  @property({ attribute: false }) accessor back!: () => void;
+  @state() private accessor folder = false;
+  /** Said until the next Start: the one given up may have happened. */
+  @state() private accessor gaveUp = false;
+  /** This visit's rows, kept once the hub has said what there is. */
+  private rows: Place[] = [];
+  private held = false;
+  protected createRenderRoot() {
+    return this;
+  }
+  private ticked = "";
+  private refused: unknown;
+  /** How much of the list lay from the top of the screenful to its end, before a render. */
+  private rest: number | undefined;
+  private resized = new ResizeObserver(() => this.reveal());
+  protected firstUpdated() {
+    this.querySelector("textarea")?.focus();
+    // With a keyboard up there's room for few places.
+    this.resized.observe(this.querySelector(".places")!);
+  }
+  /** The ticked place is never out of sight: an agent would start in the wrong project. */
+  private reveal() {
+    this.querySelector('.place[aria-pressed="true"]')?.scrollIntoView({
+      block: "nearest",
+    });
+  }
+  protected willUpdate() {
+    const list = this.querySelector(".places");
+    this.rest = list ? list.scrollHeight - list.scrollTop : undefined;
+  }
+  protected updated() {
+    // Rows rest on the dock and notices stand above them, so this keeps every row where it was,
+    // in browsers that don't anchor the scroll themselves too.
+    const list = this.querySelector(".places")!;
+    if (this.rest !== undefined) list.scrollTop = list.scrollHeight - this.rest;
+    // Whoever pressed Start sees why nothing happened, also with a phone's keyboard up.
+    const refused = this.model.agentStart.refusal;
+    if (refused && refused !== this.refused)
+      this.querySelector('.places-notes [role="alert"]')?.scrollIntoView({
+        block: "nearest",
+      });
+    this.refused = refused;
+    const ticked = JSON.stringify(this.model.agentStart.place(this.model));
+    if (ticked !== this.ticked) this.reveal();
+    this.ticked = ticked;
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.resized.disconnect();
+    // At a desk, what's typed next goes to the new agent.
+    if (
+      this.model.agentStart.takeArrival() &&
+      matchMedia("(min-width: 900px) and (pointer: fine)").matches
+    )
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>("[data-testid=composer-input]")
+          ?.focus(),
+      );
+  }
+  /** A place that turns up meanwhile waits for the next visit, so that no row moves under the
+   * finger. What the user typed or ticked goes on top, where it moves nothing below. */
+  private listed() {
+    const m = this.model;
+    const { place, typed } = m.agentStart.choice;
+    if (!this.held) {
+      this.rows = recentPlaces(m);
+      this.held = m.ready && this.rows.length > 0;
+    }
+    for (const own of [place, typed])
+      if (own && !this.rows.some((p) => samePlace(p, own)))
+        this.rows = [own, ...this.rows];
+    return this.rows.filter((p) => m.boxes.some((b) => b.box === p.box));
+  }
+  private submit() {
+    const { agentStart, draft } = this.model;
+    if (agentStart.ready(this.model, draft)) this.gaveUp = false;
+    void agentStart.press(this.model, draft);
+  }
+  private placeRow(place: Place) {
+    const m = this.model;
+    const box = m.boxes.find((b) => b.box === place.box)!;
+    const host = box.kind === "host";
+    const ticked = m.agentStart.place(m);
+    const on = ticked?.box === place.box && ticked.folder === place.folder;
+    const name =
+      place.folder.split("/").filter(Boolean).at(-1) ??
+      (host ? "Home" : box.label);
+    // Why it takes no agent now, as its heading says it.
+    const note = takesAgents(m, box) ? "" : boxNote(box, !!m.boxSupport?.off);
+    return html`<button
+      type="button"
+      class="place"
+      aria-pressed=${on}
+      ?disabled=${m.agentStart.waiting}
+      @click=${() => m.agentStart.choose(m, { place })}
+    >
+      ${icon(host ? "host" : "box")}
+      <span class="place-name"><bdi>${name}</bdi></span>
+      <span class="place-where"
+        >${boxName(box)} ·
+        <bdi>${shownFolder(place.folder)}</bdi>${note ? ` · ${note}` : ""}</span
+      >
+      <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
+    </button>`;
+  }
+  private noAnswer() {
+    const m = this.model;
+    return html`<div class="box-notice start-stalled" role="alert">
+      <p>No answer. The agent may have started; look in the list.</p>
+      <button
+        type="button"
+        class="btn"
+        data-once
+        ?disabled=${!m.online || !!m.boxSupport?.off}
+        @click=${() => void m.agentStart.retry(m)}
+      >
+        Try again
+      </button>
+      <button
+        type="button"
+        class="text-button"
+        data-once
+        @click=${() => {
+          m.agentStart.giveUp(m);
+          this.gaveUp = true;
+        }}
+      >
+        Give up
+      </button>
+    </div>`;
+  }
+  protected render() {
+    const m = this.model;
+    const start = m.agentStart;
+    const place = start.place(m);
+    const box = m.boxes.find((b) => b.box === place?.box);
+    const pick = start.pick(m);
+    const options = picks(
+      m,
+      box ?? m.boxes.find((b) => picks(m, b).length > 0),
+    );
+    const text = start.text ?? m.draft;
+    const stalled = start.stalled(m);
+    const targets = takingBoxes(m).map((b) => b.box);
+    return html`<section class="new-agent conv-pane" data-testid="new-agent">
+      <header class="pane-header">
+        <button
+          class="icon-btn new-agent-back"
+          aria-label="Back to Agents"
+          @click=${this.back}
+        >
+          ${icon("back")}
+        </button>
+        <h1>New agent</h1>
+      </header>
+      <div
+        class="places"
+        @mousedown=${
+          // A tap on a place leaves the cursor in the message, and a phone's keyboard up.
+          (event: Event) => event.preventDefault()
+        }
+      >
+        <div class="places-list" role="group" aria-labelledby="where">
+          <div class="places-notes">
+            ${
+              start.refusal
+                ? startRefused(m, start.refusal, (place) =>
+                    start.choose(m, { place, typed: place }),
+                  )
+                : nothing
+            }
+            ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
+            ${
+              start.unsure
+                ? html`<p class="box-notice" role="status">
+                    May not have started: this device was paired again. Check
+                    the list before starting it again.
+                  </p>`
+                : nothing
+            }
+            ${stalled ? this.noAnswer() : nothing}
+            ${
+              this.gaveUp
+                ? html`<p class="box-notice" role="alert">
+                    The agent may have started; look in the list.
+                  </p>`
+                : nothing
+            }
+            ${m.online ? nothing : html`<p class="box-notice">Needs a live connection</p>`}
+          </div>
+          <h2 class="places-h" id="where">Where</h2>
+          ${this.listed().map((p) => this.placeRow(p))}
+          <button
+            type="button"
+            class="place place--more"
+            ?disabled=${start.waiting || !targets.length}
+            @click=${() => (this.folder = true)}
+          >
+            ${icon("folder")}<span class="place-name">Another folder…</span>
+          </button>
+        </div>
+      </div>
+      <div class="dock">
+        <div class="dock-inner">
+          <p class="host-note">
+            ${
+              // Both are there whatever is ticked, so that no place moves under the tap.
+              m.boxes.some((b) => b.kind === "host")
+                ? html`<span ?data-unsaid=${box?.kind !== "host"}
+                    >${icon("host")}<span
+                      ><b>Host.</b> It can do anything you can, without
+                      asking.</span
+                    ></span
+                  >`
+                : nothing
+            }
+            <span ?data-unsaid=${!!place}>Choose where it should run.</span>
+          </p>
+          <form
+            class="composer new-composer"
+            @submit=${(event: Event) => {
+              event.preventDefault();
+              this.submit();
+            }}
+          >
+            <textarea
+              class="field"
+              aria-label="Message"
+              placeholder="What should it do?"
+              rows="2"
+              enterkeyhint="enter"
+              .value=${live(text)}
+              ?readonly=${start.waiting}
+              @input=${(event: Event) => {
+                const { value } = event.target as HTMLTextAreaElement;
+                m.setDraft(value);
+                if (!value) start.forget(m);
+              }}
+              @keydown=${(event: KeyboardEvent) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  this.submit();
+                }
+              }}
+            ></textarea>
+            <select
+              class="pick"
+              aria-label="Harness and model"
+              ?disabled=${start.waiting || !options.length}
+              @change=${(event: Event) => {
+                const chosen =
+                  options[(event.target as HTMLSelectElement).selectedIndex]!;
+                start.choose(m, {
+                  harness: chosen.harness,
+                  model: chosen.model,
+                });
+              }}
+            >
+              ${options.map(
+                (o) =>
+                  // `live`: the user's own tap moves the choice too, and lit must see it.
+                  html`<option
+                    .selected=${live(o.harness === pick?.harness && o.model === pick.model)}
+                  >
+                    ${o.label}
+                  </option>`,
+              )}
+            </select>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              data-once
+              title="Start (Ctrl+Enter)"
+              ?disabled=${!start.ready(m, text)}
+            >
+              ${start.waiting && !stalled && m.online ? html`<span class="spinner"></span>Starting…` : "Start"}
+            </button>
+          </form>
+        </div>
+      </div>
+      ${
+        this.folder
+          ? html`<hub-folder-sheet
+              .model=${m}
+              .targets=${targets}
+              .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
+              .ticked=${place && targets.includes(place.box) ? place.folder : ""}
+              @close=${async () => {
+                this.folder = false;
+                await this.updateComplete;
+                this.querySelector("textarea")?.focus();
+              }}
+              @place=${(event: CustomEvent<Place>) =>
+                start.choose(m, {
+                  place: event.detail,
+                  typed: event.detail,
+                })}
+            ></hub-folder-sheet>`
+          : nothing
+      }
+    </section>`;
+  }
+}
+/** Nothing has run yet, and an agent can be started now or soon: the empty screens say how to
+ * begin, and nothing else. With every box stopped or in trouble, their headings in the list say
+ * what to press. */
+export const firstAgent = (model: HubStore) =>
+  model.ready &&
+  !model.agents.length &&
+  canStartAgents(model) &&
+  model.boxes.some(
+    (b) =>
+      picks(model, b).length > 0 &&
+      (takesAgents(model, b) ||
+        (!b.reason && (b.phase === "starting" || b.router === "recovering"))),
+  );
+/** Off while Start would be, whatever is typed: offline, or no box takes an agent yet. */
+export const firstAgentButton = (
+  model: HubStore,
+  navigate: (path: string) => void,
+) =>
+  html`<button
+    class="btn btn-primary"
+    ?disabled=${!model.online || !takingBoxes(model).length}
+    @click=${() => navigate(newAgent)}
+  >
+    New agent<kbd class="hint-fine">Alt A</kbd>
+  </button>`;
+/** Whether there's anywhere to start an agent. */
+export const canStartAgents = (model: HubStore) =>
+  !model.boxSupport?.off && model.boxes.some((b) => picks(model, b).length > 0);
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-new-agent": HubNewAgent;
+  }
+}
