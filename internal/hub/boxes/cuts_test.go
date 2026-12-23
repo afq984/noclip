@@ -36,7 +36,7 @@ func TestCuts(t *testing.T) {
 		var job string
 		check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE agent='a'").Scan(&job))
 		withBox := func() bool {
-			got, err := ReadTurns(ctx, f.db, b.ID, "a", job)
+			got, err := ReadTurns(ctx, f.db, b.ID, job, 0)
 			check(t, err)
 			return got.EndedWithBox
 		}

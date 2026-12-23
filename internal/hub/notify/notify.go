@@ -44,6 +44,7 @@ type burst struct {
 	start       time.Time
 	count       int
 	names, tags []string
+	news        bool // one of them is not a question
 }
 type Manager struct {
 	keysMu                                              sync.RWMutex
@@ -52,24 +53,25 @@ type Manager struct {
 	Sender                                              *webpush.Sender
 	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	// Turns reads how a box agent's turns went.
-	Turns func(ctx context.Context, box, agent, job string) (boxes.Turns, error)
+	Turns func(ctx context.Context, box, job string, n int64) (boxes.Turns, error)
 	// Cuts reads the runs of boxes that stopped by themselves.
 	Cuts     func(ctx context.Context, from, to int64) ([]boxes.Cut, error)
 	mu       sync.Mutex
 	presence map[string]Presence
+	looked   map[string]int64 // when each box agent was last looked at, by this hub
 	bursts   map[string]*burst
 	tickMu   sync.Mutex
 	failing  map[string]string // by agent, under tickMu
 }
 
 func New(s *store.Store, st *state.Registry, sender *webpush.Sender) *Manager {
-	turns := func(ctx context.Context, box, agent, job string) (boxes.Turns, error) {
-		return boxes.ReadTurns(ctx, s, box, agent, job)
+	turns := func(ctx context.Context, box, job string, n int64) (boxes.Turns, error) {
+		return boxes.ReadTurns(ctx, s, box, job, n)
 	}
 	cuts := func(ctx context.Context, from, to int64) ([]boxes.Cut, error) {
 		return boxes.ReadCuts(ctx, s, from, to)
 	}
-	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, Cuts: cuts, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}, failing: map[string]string{}}
+	return &Manager{Store: s, State: st, Sender: sender, Turns: turns, Cuts: cuts, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, presence: map[string]Presence{}, bursts: map[string]*burst{}, failing: map[string]string{}, looked: map[string]int64{}}
 }
 func (n *Manager) Presence(id string, p Presence) {
 	n.mu.Lock()
@@ -452,6 +454,7 @@ func (n *Manager) decide(ctx context.Context, now time.Time, a hub.Agent, episod
 				n.bursts[device] = b
 			}
 			b.count++
+			b.news = b.news || kind != "needs_you" && kind != "reminder"
 			b.names = append(b.names, a.Name)
 			b.tags = append(b.tags, "agent:"+a.M+":"+a.Term)
 			if b.count >= 3 {
@@ -631,7 +634,7 @@ func (n *Manager) summaries(ctx context.Context, now time.Time, badge int) error
 	for device, b := range n.bursts {
 		if now.Sub(b.start) >= 10*time.Second {
 			if b.count >= 3 {
-				if e := n.summary(ctx, device, b.count, b.names, b.tags, badge, now); e != nil {
+				if e := n.summary(ctx, device, b.count, b.news, b.names, b.tags, badge, now); e != nil {
 					return e
 				}
 			}
@@ -660,13 +663,13 @@ func (n *Manager) summaries(ctx context.Context, now time.Time, badge int) error
 		if _, e = n.Store.DB.ExecContext(ctx, "UPDATE notify_rules SET snoozed_n=0,snoozed_names=NULL WHERE device_id=?", p.d); e != nil {
 			return e
 		}
-		if e = n.summary(ctx, p.d, p.n, names, nil, badge, now); e != nil {
+		if e = n.summary(ctx, p.d, p.n, false, names, nil, badge, now); e != nil {
 			return e
 		}
 	}
 	return nil
 }
-func (n *Manager) summary(ctx context.Context, device string, count int, names, tags []string, badge int, now time.Time) error {
+func (n *Manager) summary(ctx context.Context, device string, count int, news bool, names, tags []string, badge int, now time.Time) error {
 	rules, e := n.Rules(ctx, device)
 	if e != nil {
 		return e
@@ -680,7 +683,11 @@ func (n *Manager) summary(ctx context.Context, device string, count int, names, 
 		r := []rune(body)
 		body = string(r[:min(120, len(r))])
 	}
-	payload := map[string]any{"v": 1, "type": "summary", "tag": "summary", "title": fmt.Sprintf("%d agents need you", count), "body": body, "url": "/", "badge": badge, "resolved": tags[:min(20, len(tags))], "ts": now.UnixMilli()}
+	title := fmt.Sprintf("%d agents need you", count)
+	if news { // not only questions
+		title = fmt.Sprintf("%d agents have news", count)
+	}
+	payload := map[string]any{"v": 1, "type": "summary", "tag": "summary", "title": title, "body": body, "url": "/", "badge": badge, "resolved": tags[:min(20, len(tags))], "ts": now.UnixMilli()}
 	subs, e := n.subscriptions(ctx, device)
 	if e != nil {
 		return e

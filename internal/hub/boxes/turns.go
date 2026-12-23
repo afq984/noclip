@@ -4,17 +4,19 @@ package boxes
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // Turns is what the records say of how an agent's turns went.
 type Turns struct {
-	// UserResults counts the results of turns that took in a message of the
-	// user's, over all the agent's runs.
-	UserResults int
+	// User says that one of the run's latest n ended turns took in a message of
+	// the user's.
+	User bool
+	// Succeeded says that one of those n turns ended well.
+	Succeeded bool
+	// OpenUser says that the run's open turn has taken in a message of the user's.
+	OpenUser bool
 	// Last is how the run's latest ended turn did: "done", "failed", or
 	// "interrupted" when the user's Interrupt or Stop ended it. "done" if it has none.
 	Last string
@@ -30,18 +32,37 @@ type Turns struct {
 // agent's nor noclip's own.
 const fromUser = `r.kind='message' AND r.source NOT LIKE 'agent:%' AND r.source NOT LIKE 'noclip:%'`
 
-// ReadTurns reads how the turns of box's agent went, whose latest run is job.
-func ReadTurns(ctx context.Context, db *store.Store, box, agent, job string) (t Turns, err error) {
-	// A turn takes a message in by opening with it, or later, as a receipt or
-	// the harness's list of the turn's messages says.
-	err = db.DB.QueryRowContext(ctx, `SELECT count(*) FROM box_starts s
-		JOIN box_events e INDEXED BY box_event_turn ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.kind='result' AND e.decision='applied'
-		WHERE s.box=?1 AND s.agent=?2 AND (EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.line_id=e.turn AND `+fromUser+`)
-			OR EXISTS (SELECT 1 FROM box_requests r JOIN box_events v INDEXED BY box_event_match ON v.box=r.box AND v.matched_hub_id=r.hub_id
-				WHERE r.box=s.box AND r.job=s.job AND `+fromUser+` AND v.instance=e.instance AND v.process=e.process AND v.turn=e.turn
-				AND (v.kind='listed' OR v.kind='receipt' AND CAST(v.payload AS TEXT)->>'state'='started')))`,
-		box, agent).Scan(&t.UserResults)
-	if err != nil {
+// tookUsers says that the turn named turn, of the start s, took in a message of the
+// user's. A turn takes one in by opening with it, or later, as a receipt or the
+// harness's list of the turn's messages says.
+func tookUsers(turn string) string {
+	return `(EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.line_id=` + turn + ` AND ` + fromUser + `)
+		OR EXISTS (SELECT 1 FROM box_events v INDEXED BY box_event_turn
+			CROSS JOIN box_requests r ON r.box=v.box AND r.hub_id=v.matched_hub_id
+			WHERE v.box=s.box AND v.instance=s.instance AND v.process=s.process AND v.kind IN ('listed','receipt') AND v.turn=` + turn + ` AND v.decision='applied'
+			AND (v.kind='listed' OR CAST(v.payload AS TEXT)->>'state'='started') AND r.job=s.job AND ` + fromUser + `))`
+}
+
+// latestResults reads a run's results from the end of its output, so that the
+// cost is that of the results asked for, however long the run. An Interrupt that
+// the harness took after the turn it names had ended is that of the turn it did
+// end, as hitTurn says.
+var latestResults = `SELECT
+		coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',0),
+		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
+			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END),
+		` + tookUsers("e.turn") + `
+	FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
+	WHERE s.box=? AND s.job=? AND e.kind='result' AND e.decision='applied'
+	ORDER BY e.end_offset DESC, e.ordinal DESC LIMIT ?`
+
+var openTurnOfUser = `SELECT EXISTS (SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
+	WHERE d.box=? AND d.job=? AND d.turn IS NOT NULL AND ` + tookUsers("d.turn") + `)`
+
+// ReadTurns reads how the turns of box's run job went, n of them new to the
+// caller. Turns of an earlier run are not read.
+func ReadTurns(ctx context.Context, db *store.Store, box, job string, n int64) (t Turns, err error) {
+	if err = db.DB.QueryRowContext(ctx, openTurnOfUser, box, job).Scan(&t.OpenUser); err != nil {
 		return t, err
 	}
 	// An Interrupt of a turn that ended since says nothing of the run's end.
@@ -55,23 +76,29 @@ func ReadTurns(ctx context.Context, db *store.Store, box, agent, job string) (t 
 		WHERE s.box=? AND s.job=? AND i.retired_at IS NOT NULL)`, box, job).Scan(&t.EndedWithBox); err != nil {
 		return t, err
 	}
-	var ok, interrupted bool
-	err = db.DB.QueryRowContext(ctx, `SELECT
-			coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',0),
-			EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt' AND r.turn=e.turn)
-		FROM box_starts s
-		JOIN box_events e INDEXED BY box_event_turn ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.kind='result' AND e.decision='applied'
-		WHERE s.box=? AND s.job=? ORDER BY e.end_offset DESC LIMIT 1`, box, job).Scan(&ok, &interrupted)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		t.Last, err = "done", nil
-	case err != nil:
-	case interrupted || !ok && t.Stopped:
-		t.Last = "interrupted"
-	case !ok:
-		t.Last = "failed"
-	default:
+	rows, err := db.DB.QueryContext(ctx, latestResults, box, job, max(n, 1))
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for i := int64(0); rows.Next(); i++ {
+		var ok, interrupted, user bool
+		if err := rows.Scan(&ok, &interrupted, &user); err != nil {
+			return t, err
+		}
+		if i == 0 {
+			switch {
+			case interrupted || !ok && t.Stopped:
+				t.Last = "interrupted"
+			case !ok:
+				t.Last = "failed"
+			}
+		}
+		t.User = t.User || user && i < n
+		t.Succeeded = t.Succeeded || ok && !interrupted && i < n
+	}
+	if t.Last == "" {
 		t.Last = "done"
 	}
-	return t, err
+	return t, rows.Err()
 }

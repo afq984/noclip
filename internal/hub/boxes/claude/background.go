@@ -4,7 +4,32 @@ package claude
 // the whole list on each change (system/background_tasks_changed), and nothing
 // when a process starts, so a new process's decoder starts with none.
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"log"
+	"sync"
+)
+
+var unknownTasks struct {
+	sync.Mutex
+	seen map[string]bool
+}
+
+// logUnknownTask logs a task type once. The box wrote it, so it is cut short and
+// quoted, and no more than a few are kept.
+func logUnknownTask(kind string) {
+	kind = kind[:min(len(kind), 64)]
+	unknownTasks.Lock()
+	defer unknownTasks.Unlock()
+	if unknownTasks.seen[kind] || len(unknownTasks.seen) >= 16 {
+		return
+	}
+	if unknownTasks.seen == nil {
+		unknownTasks.seen = map[string]bool{}
+	}
+	unknownTasks.seen[kind] = true
+	log.Printf("claude: background task of the unknown type %q counts as an agent", kind)
+}
 
 // Background counts that work by what waits for it: agents, which the turn's
 // end doesn't finish, and commands, which may never end.
@@ -30,7 +55,10 @@ func (s *state) background(list json.RawMessage) bool {
 		case t.Ambient:
 		case t.Type == "local_bash", t.Type == "monitor_ws", t.Type == "monitor_mcp", t.Type == "mcp_task":
 			n.Commands++
+		case t.Type == "local_agent", t.Type == "local_workflow", t.Type == "remote_agent":
+			n.Agents++
 		default:
+			logUnknownTask(t.Type)
 			n.Agents++
 		}
 	}

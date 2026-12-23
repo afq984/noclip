@@ -58,7 +58,14 @@ func (r *boxRig) restart() {
 	r.st = state.New(r.db)
 	r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
 	r.n = New(r.db, r.st, r.sender)
-	r.n.Turns = func(context.Context, string, string, string) (boxes.Turns, error) { return r.turns, nil }
+	// A turn of the user's is in the first reading of new turns after it.
+	r.n.Turns = func(_ context.Context, _, _ string, n int64) (boxes.Turns, error) {
+		t := r.turns
+		if n > 0 {
+			r.turns.User = false
+		}
+		return t, nil
+	}
 	r.n.Cuts = func(_ context.Context, from, to int64) (out []boxes.Cut, _ error) {
 		for _, c := range r.cuts {
 			if c.at >= from && c.at <= to {
@@ -195,14 +202,18 @@ func TestBoxAgentNames(t *testing.T) {
 // One agent whose records can't be read silences no other.
 func TestOneAgentsErrorDoesNotEndTheRound(t *testing.T) {
 	r := newBoxRig(t)
-	r.n.Turns = func(_ context.Context, _, agent, _ string) (boxes.Turns, error) {
-		if agent == "a-1" {
+	r.n.Turns = func(_ context.Context, _, job string, _ int64) (boxes.Turns, error) {
+		if job == "damaged" {
 			return boxes.Turns{}, errors.New("damaged")
 		}
 		return boxes.Turns{}, nil
 	}
-	both := []hub.Agent{boxAgent("a-1", "blocked", "q1"), boxAgent("a-2", "blocked", "q1")}
-	if n := r.after(0, both...) + r.after(20*time.Second, both...); n != 1 {
+	bad := boxAgent("a-1", "idle")
+	bad.Driver.Run = "damaged"
+	r.after(0, bad, boxAgent("a-2", "idle"))
+	bad.CompletionSeq = 1
+	asks := boxAgent("a-2", "blocked", "q1")
+	if n := r.after(0, bad, asks) + r.after(20*time.Second, bad, asks); n != 1 {
 		t.Fatal(n)
 	}
 }
@@ -241,7 +252,7 @@ func (r *boxRig) turn(n int, d time.Duration, user bool, others ...hub.Agent) in
 	r.Helper()
 	sent := r.after(time.Second, append([]hub.Agent{working("a-1", n)}, others...)...)
 	if user {
-		r.turns.UserResults++
+		r.turns.User = true
 	}
 	end := append([]hub.Agent{done("a-1", n)}, others...)
 	return sent + r.after(d, end...) + r.after(20*time.Second, end...)
@@ -263,7 +274,7 @@ func TestBoxFinished(t *testing.T) {
 	busy := done("a-1", 3)
 	busy.Background = &hub.BoxBackground{Agents: 1}
 	r.after(time.Second, working("a-1", 3))
-	r.turns.UserResults++
+	r.turns.User = true
 	if n := r.after(time.Minute, busy) + r.after(time.Hour, busy); n != 0 {
 		t.Fatal("pushed while a subagent ran:", n)
 	}
@@ -321,7 +332,7 @@ func TestBoxFinishedAfterRestart(t *testing.T) {
 	}
 	// One went on while the hub was off, for several turns.
 	r.restart()
-	r.turns.UserResults = 2
+	r.turns.User = true
 	all[7].CompletionSeq += 3
 	if n := r.after(time.Second, all...) + r.after(20*time.Second, all...) + r.after(time.Hour, all...); n != 1 {
 		t.Fatal("finished while the hub was off:", n)
@@ -391,7 +402,7 @@ func TestFinishedNotificationsStay(t *testing.T) {
 		if term == "a-2" {
 			second = done("a-2", 1)
 		}
-		r.turns.UserResults++
+		r.turns.User = true
 		if n := r.after(time.Minute, both(first, second)...) + r.after(20*time.Second, both(first, second)...); n != 1 {
 			t.Fatal(term, n)
 		}
@@ -436,5 +447,147 @@ func TestBoxStoppedLongAgo(t *testing.T) {
 	r.cuts = []cutAt{{boxes.Cut{Box: "b-1", Instance: "i1", Working: 1}, r.now.Add(-2 * time.Hour).UnixMilli()}}
 	if n := r.after(time.Minute); n != 0 {
 		t.Fatal(n)
+	}
+}
+
+func (r *boxRig) box(phase string) {
+	r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: phase})
+}
+
+func gone(a hub.Agent) hub.Agent {
+	a.Status, a.Turn, a.Background, a.Driver = "unknown", "", nil, &hub.Driver{State: "stopped", Run: "run"}
+	return a
+}
+
+func child(status string) hub.Agent {
+	a := boxAgent("a-2", status)
+	a.StartedBy = "a-1"
+	return a
+}
+
+// A turn that no look saw open is at most as long as the time since the last.
+func TestBoxTurnBetweenTwoLooks(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.after(10*time.Minute, done("a-1", 0))
+	r.turns.User = true
+	if n := r.after(time.Second, done("a-1", 1)) + r.after(20*time.Second, done("a-1", 1)); n != 0 {
+		t.Fatal(n)
+	}
+}
+
+// What was still held back doesn't finish when the user stops the agent, or the
+// box stops. An agent that was already at rest when its box crashed did.
+func TestBoxNoFinishedAfterAStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		held, stopped, withBox bool
+		phase                  string
+		want                   int
+	}{
+		"held, Stop":        {true, true, false, "running", 0},
+		"held, box stops":   {true, false, false, "stopping", 0},
+		"held, box stopped": {true, false, true, "running", 0},
+		"at rest, Stop":     {false, true, false, "running", 0},
+		"at rest, crash":    {false, false, true, "stopped", 1},
+	} {
+		r := newBoxRig(t)
+		rest := done("a-1", 1)
+		if c.held {
+			rest.Background = &hub.BoxBackground{Agents: 1}
+		}
+		r.after(0, done("a-1", 0))
+		r.after(time.Second, working("a-1", 1))
+		r.turns.User = true
+		r.after(2*time.Minute, rest)
+		r.turns.Stopped, r.turns.EndedWithBox = c.stopped, c.withBox
+		r.box(c.phase)
+		if n := r.after(5*time.Second, gone(rest)) + r.after(20*time.Second, gone(rest)); n != c.want {
+			t.Error(name, n)
+		}
+	}
+}
+
+// Agents that keep writing don't hold back the end of the user's turn, another
+// message of the user's does.
+func TestBoxUsersTurnIsNotHeldByOthers(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0), child("working"))
+	r.after(time.Second, working("a-1", 1), child("working"))
+	r.turns.User = true
+	n := r.after(2*time.Minute, done("a-1", 1), child("working"))
+	for i := 2; i < 6; i++ {
+		n += r.after(5*time.Second, working("a-1", i), child("working"))
+		n += r.after(5*time.Second, done("a-1", i), child("working"))
+	}
+	if n != 1 {
+		t.Fatal(n)
+	}
+
+	r = newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.after(time.Second, working("a-1", 1))
+	r.turns.User = true
+	r.after(2*time.Minute, working("a-1", 2))
+	r.turns.OpenUser = true
+	if n := r.after(20*time.Second, working("a-1", 2)) + r.after(time.Hour, working("a-1", 2)); n != 0 {
+		t.Fatal("pushed in the user's next turn:", n)
+	}
+	r.turns.OpenUser, r.turns.User = false, true
+	if n := r.after(time.Second, done("a-1", 2)) + r.after(20*time.Second, done("a-1", 2)) + r.after(time.Hour, done("a-1", 2)); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+// Turns that fail one after another are one push, until one succeeds or the user
+// writes.
+func TestBoxFailingTurnsArePushedOnce(t *testing.T) {
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	n := 0
+	turn := func(last string, succeeded, user bool) (sent int) {
+		n++
+		r.turns = boxes.Turns{Last: last}
+		r.after(time.Second, working("a-1", n))
+		r.turns.Succeeded, r.turns.User = succeeded, user
+		return r.after(3*time.Second, done("a-1", n)) + r.after(20*time.Second, done("a-1", n))
+	}
+	sent := 0
+	for range 10 {
+		sent += turn("failed", false, false)
+	}
+	if sent != 1 {
+		t.Fatal(sent)
+	}
+	if got := turn("failed", false, true); got != 1 {
+		t.Fatal("the user's:", got)
+	}
+	turn("done", true, false)
+	if got := turn("failed", false, false); got != 1 {
+		t.Fatal("after a success:", got)
+	}
+}
+
+// Three together need the user only if all of them ask.
+func TestBoxSummaryOfNews(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		want bool
+	}{{"needs_you", false}, {"finished", true}} {
+		r := newBoxRig(t)
+		a := boxAgent("a-1", "idle")
+		for i := range 3 {
+			a.Term = fmt.Sprint("a-", i)
+			if err := r.n.decide(context.Background(), r.now, a, "e", c.kind, 0, func() ([]string, error) { return nil, nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, b := range r.n.bursts {
+			if b.news != c.want {
+				t.Error(c.kind, b.news)
+			}
+		}
+		if len(r.n.bursts) != 1 {
+			t.Fatal(len(r.n.bursts))
+		}
 	}
 }

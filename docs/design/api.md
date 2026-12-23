@@ -1621,13 +1621,18 @@ neither repeats it nor loses one that was never pushed. The body is the box and 
 message text shown the question's first 120 characters; the tap opens the conversation.
 
 `finished`: the completion count went up, no turn is open, no subagent runs and 20 s have passed;
-a command still running is named in the body. Turns under 1 min send none. A turn that took in a
-message of the user's is pushed as it ends. One that only an agent's message or a background task
-started waits while any agent this one started, directly or further down, works, and one push covers
-all that waited; an agent that waits for an answer doesn't hold it. An Interrupt or Stop sends none.
+a command still running is named in the body. Turns under 1 min send none; one that no look saw open
+counts from the look before. A turn that took in a message of the user's is pushed 20 s after it
+ends, also while turns that others started follow it; another message of the user's holds it until
+that turn ends. One that only an agent's message or a background task started waits while any agent
+this one started, directly or further down, works, and one push covers all that waited; an agent
+that waits for an answer doesn't hold it. An Interrupt or Stop sends none, also for what was still
+waiting, and nor does a box that stops while a push is held back.
 `error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
-kept running. `notify_turns` keeps what was dealt with: an agent met for the first time is taken as
-it stands, and a turn that ended while the hub was off sends one push.
+kept running. It doesn't wait for turns that others start. After one, an error result is silent
+until a turn succeeds or the user writes. `notify_turns` keeps what was dealt with: an agent met for
+the first time is taken as it stands, and a turn that ended while the hub was off sends one push.
+Turns of an earlier run aren't read.
 
 A box or the host that stops without a Stop, with agents in the middle of a turn, is one `error` push,
 "Host stopped" or "Box web stopped", "3 agents were working", and none per agent: 20 s after its run
@@ -1653,7 +1658,7 @@ and was cut while the hub was off isn't counted.
 **Summary.**
 - **Bursts:** per device, when a third push would go within 10 s of the first, it and any later ones
   in that window become one `summary`, sent when the window closes. It reads "3 agents need you",
-  the body lists the names, and `resolved` lists the tags it covers.
+  or "3 agents have news" if one of them isn't a question, the body lists the names, and `resolved` lists the tags it covers.
 - **Snooze:** a snooze that ends with `snoozed_n > 0` sends one summary and resets the counters.
 
 ## 5. Hub ↔ coordinator protocol 3
