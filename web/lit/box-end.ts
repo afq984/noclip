@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent } from "./agent-start.ts";
 import type { HubStore } from "./model.ts";
@@ -22,12 +23,18 @@ function startAgain(model: HubStore, a: Agent) {
 
 /**
  * What stands at the end of a box or host agent's conversation about how its driver ended
- * (tasks/first-day-ux-2.md, choice 5): why it didn't start.
+ * (tasks/first-day-ux-2.md, choice 5).
  */
 export function boxEnd(model: HubStore) {
   const a = model.agent,
     d = a?.box ? a.driver : undefined;
-  if (!a || d?.state !== "failed") return nothing;
+  if (!a || !d) return nothing;
+  if (
+    d.state === "stopped" &&
+    (d.reason === "output_lost" || d.reason === "session_moved")
+  )
+    return html`<p class="system-note">${driverNote(d)}</p>`;
+  if (d.state !== "failed") return nothing;
   // The harness wrote `error`: it's shown as text, and decides nothing.
   return html`<section class="start-failed" data-testid="start-failed">
     <p class="start-failed-head">

@@ -612,7 +612,8 @@ the field. Answering from the card comes next: the user answers from the agent's
 At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
 harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
 plain text; without any, "Claude Code didn't start and gave no reason." Then "Start again…", which
-opens New agent with the same place and the message this device sent.
+opens New agent with the same place and the message this device sent. A stopped agent's lost output
+and its switch to another conversation are said there too, in grey, like "Interrupted".
 
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB

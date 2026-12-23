@@ -1,7 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
-// A box agent that didn't start, at the end of its conversation
+// What stands at the end of a box agent's conversation about how it ended
 // (tasks/first-day-ux-2.md, choice 5).
 
 const failure = (page: Page) => page.getByTestId("start-failed");
@@ -93,3 +93,27 @@ test("a failed Resume is resumed, not started again", async ({ page }) => {
   await expect(again(page)).toHaveCount(0);
   await expect(page.getByTestId("resume")).toBeVisible();
 });
+
+const lost = "Part of its output is missing.";
+const moved =
+  "It switched to another conversation, which noclip doesn't show. Resume returns to this one.";
+
+for (const [reason, sentence] of [
+  ["output_lost", lost],
+  ["session_moved", moved],
+] as const)
+  test(`a stopped agent with ${reason} says so at the end, in grey`, async ({
+    page,
+  }) => {
+    await open(page, "box-agent-ended");
+    await scene(page, {
+      driver: { state: "stopped", run: "j-scenario", reason, resume: true },
+    });
+    const note = transcript(page).locator(".system-note", {
+      hasText: sentence,
+    });
+    await expect(note).toHaveText(sentence);
+    await expect(
+      page.getByTestId("conversation").locator("header"),
+    ).toContainText("Stopped");
+  });
