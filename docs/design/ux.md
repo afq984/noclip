@@ -191,11 +191,11 @@ Ask card (§6) or Screen key pad (§5.6), then the always-visible composer (§5)
 │ Running it to see the failure.       │
 │ › $ go test ./auth/...      ✕ exit 1 │
 │ It times out on retry. Fixing that:  │
-│ ⌄ Edit auth.go                +4 −2  │
+│ ✎ Edit auth.go              +4 −2 ⌄  │
 │   - if err != nil {                  │
 │   + if errors.Is(err, ErrTimeout) {  │
 │   +     return retry(ctx)            │
-│ › 3 steps: 2 commands, 1 read        │
+│ ≡ 3 steps 2 commands, 1 read      ›  │
 │ The test passes 20 runs in a row.    │
 │ ◐ Working · 1m 12s · go test -count  │
 │                          [↓ Latest]  │
@@ -1061,20 +1061,23 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 
 ### 7.2 Tool steps
 
-One row each, `› Verb target … chip`, middle-truncated (full path on expand):
+One row each: a small picture of the kind of step, `Verb target … chip`, and at the end the arrow that
+opens it, always drawn. The word says what the picture shows. A path is cut at its start (whole on
+expand):
 
 | Tool | Row | Expanded |
 |---|---|---|
-| Bash, exec | `› $ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
-| Read | `› Read auth.go` · `212 lines` | head, loaded on demand |
-| Edit, apply_patch | `› Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
-| Write | `› Write new.go` · `120 lines` | first 40 lines, then more |
-| Grep, Glob | `› Grep "ErrTimeout"` · `7 matches` | matches |
-| WebFetch, WebSearch | `› Fetch example.com` | result text |
-| other / MCP | `› ‹name›` + first argument | arguments as key: value, then result |
+| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
+| Read | `Read auth.go` · `212 lines` | head, loaded on demand |
+| Edit, apply_patch | `Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
+| Write | `Write new.go` · `120 lines` | first 40 lines, then more |
+| Grep, Glob | `Grep "ErrTimeout"` · `7 matches` | matches |
+| WebFetch, WebSearch | `Fetch example.com` | result text |
+| other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
 A failed step shows `✕ exit 1` / `✕ failed` / `✕ denied` in the error token and stays folded.
-Three or more consecutive steps fold into "› 5 steps: 3 commands, 2 edits · 1 failed" *(collie)*.
+Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
+count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
 While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it
 stays open after it finishes so nothing jumps.
 

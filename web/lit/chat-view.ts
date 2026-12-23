@@ -14,7 +14,7 @@ import { isQuiet } from "../shared/management.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
-import { icon } from "./icons.ts";
+import { icon, stepIcon } from "./icons.ts";
 import { guardPresses } from "./press-guard.ts";
 import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
 import type { FileSelection } from "./file-view.ts";
@@ -174,7 +174,7 @@ export function messageRow(
           data-event-id=${i === 0 ? call.id : nothing}
         >
           <summary class="step step--msg">
-            <span class="chev" aria-hidden="true"></span>
+            ${stepIcon("chat")}
             <span class="tool">Message</span
             >${row.direction ? html`<span class="msg-dir">${row.direction}</span>` : nothing}
             <span class="target">${row.text.split("\n", 1)[0]}</span>
@@ -186,6 +186,7 @@ export function messageRow(
                   >`
                 : nothing
             }
+            <span class="chev" aria-hidden="true"></span>
           </summary>
           <div class="step-content">
             <div class="msg-quote">${inertFileLinks(row.text)}</div>

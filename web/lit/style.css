@@ -1291,6 +1291,18 @@ hub-new-agent {
     min-height: var(--row-fine);
   }
 }
+/* What kind of step it is, in the row's own colour. Its arrow stands at the end. */
+.step-icon {
+  flex: none;
+  display: grid;
+  width: 14px;
+  place-items: center;
+}
+.step-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
 .step .chev {
   transition: transform var(--dur-fold) var(--ease);
 }

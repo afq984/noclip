@@ -9,6 +9,7 @@ import type {
   TranscriptEvent,
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
+import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
@@ -170,10 +171,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           this.model.unfold("tool", e.uid, this.expanded);
         }}
       >
-        <span class="chev" aria-hidden="true"></span
-        ><span class="tool">Plan</span
+        ${stepIcon("plan")}<span class="tool">Plan</span
         ><span class="target"><bdi>${e.proposal ? e.title : ""}</bdi></span>
         ${ending ? html`<span class="chip">${ending}</span>` : nothing}
+        <span class="chev" aria-hidden="true"></span>
       </button>
       ${
         changed
@@ -226,12 +227,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           this.model.unfold("tool", e.uid, this.expanded);
         }}
       >
-        <span class="chev" aria-hidden="true"></span
-        ><span class="tool">Question</span
+        ${stepIcon("question")}<span class="tool">Question</span
         ><span class="target"
           ><bdi>${questions[0]?.question ?? e.title}</bdi></span
         >
         ${questions.length > 1 ? html`<span class="chip">${questions.length - 1} more</span>` : nothing}
+        <span class="chev" aria-hidden="true"></span>
       </button>
       ${line && !(open && marked) ? html`<p class="question-answer muted">${line}</p>` : nothing}
       ${
@@ -280,10 +281,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     return html`<div class="steps">
       <details data-testid="agent-message" ?open=${!e.from!.agent}>
         <summary class="step step--msg">
-          <span class="chev" aria-hidden="true"></span>
+          ${stepIcon("chat")}
           <span class="tool">Message</span
           ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
           <span class="target">${e.text.split("\n", 1)[0]}</span>
+          <span class="chev" aria-hidden="true"></span>
         </summary>
         <div class="step-content">
           ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
@@ -385,13 +387,13 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ?open=${this.opened}
             >
               <summary class="step step--thinking">
-                <span class="chev" aria-hidden="true"></span
-                ><span class="tool">Thinking</span
+                ${stepIcon("thinking")}<span class="tool">Thinking</span
                 ><span class="target"
                   >${e.hidden ? "(hidden)" : e.text.split("\n")[0] || "reasoning"}</span
                 ><span class="chip"
                   >${e.ms ? `${e.ms < 1000 ? "<1" : Math.round(e.ms / 1000)}s` : ""}</span
                 >
+                <span class="chev" aria-hidden="true"></span>
               </summary>
               ${e.more ? this.clip(e) : html`<p>${e.text || "Reasoning is private."}</p>`}
             </details>`;
@@ -418,8 +420,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               this.model.unfold("tool", e.uid, this.expanded);
             }}
           >
-            <span class="chev" aria-hidden="true"></span
-            ><span class="tool"
+            ${stepIcon(e.name === planning ? "plan" : e.tool)}<span class="tool"
               >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.name}</span
             >${
               e.name === planning
@@ -436,6 +437,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                     >`
             }
             ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : lineCount(this.result.lines)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+            <span class="chev" aria-hidden="true"></span>
           </button>
           <div
             data-testid="tool-body"
@@ -477,9 +479,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         body = this.orphan
           ? html`<details ?open=${this.opened}>
               <summary class="step">
-                <span class="chev" aria-hidden="true"></span
-                ><span class="tool">Result</span
+                ${stepIcon("other")}<span class="tool">Result</span
                 ><span class="target">${this.callName}</span>
+                <span class="chev" aria-hidden="true"></span>
               </summary>
               <div class="step-body">${output}</div>
             </details>`
@@ -520,12 +522,13 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   </p>`
                 : html`<details class="steps" ?open=${this.opened}>
                     <summary class="step">
-                      <span class="chev" aria-hidden="true"></span>${
+                      ${stepIcon("other")}${
                         heading
                           ? html`<span class="tool">${heading}</span>`
                           : html`<span class="tool">System</span
                               ><span class="target">${e.code}</span>`
                       }
+                      <span class="chev" aria-hidden="true"></span>
                     </summary>
                     <div class="step-body">
                       ${e.code === "non-human-origin" && e.target ? html`<p class="system-note">${e.target}</p>` : nothing}${this.clip(e)}
