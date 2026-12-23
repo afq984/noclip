@@ -196,6 +196,157 @@ test("an open question can still be answered", async ({ page }) => {
   await expect(send(page)).toBeEnabled();
 });
 
+const both = {
+  state: "both",
+  said: "s1",
+  terminal: true,
+} as const;
+const inField =
+  "Said in a terminal meanwhile:\n\nMe: also handle an empty list\n\nAnswer: Done: an empty list now returns early.";
+/** Past what counts as a double tap. */
+const apart = (page: Page) => page.waitForTimeout(700);
+const put = (page: Page) =>
+  strip(page).getByRole("button", { name: "Put it in the field" });
+const dismiss = (page: Page) =>
+  strip(page).getByRole("button", { name: "Dismiss" });
+
+test("a terminal open while the agent works: said before it's lost", async ({
+  page,
+}) => {
+  await open(page, {
+    elsewhere: { ...terminal, both: true, since: Date.now(), pid: 4711 },
+  });
+  await expect(strip(page)).toHaveText(
+    /^\s*Also\s+open in a terminal since \d\d:\d\d · process 4711\.\s+The agent was working meanwhile, so it won’t learn what’s written there\. Close it, and open it again when the agent has finished\.\s*$/,
+  );
+  await expect(strip(page).getByRole("button")).toHaveCount(0);
+  await say(page, "go on");
+  await expect(waiting(page)).toContainText(
+    "◷ Waits until the terminal is closed",
+  );
+});
+
+test("both went on: the words go into the field, and the strip goes once they're sent", async ({
+  page,
+}) => {
+  await open(page, { elsewhere: both });
+  await expect(strip(page)).toContainText(
+    "The agent and the terminal both went on. The agent doesn’t know what was said in the terminal.",
+  );
+  await expect(strip(page)).not.toContainText("Tell it again");
+  await field(page).fill("and then:");
+  await expect(send(page)).toBeEnabled();
+  await put(page).click();
+  await expect(field(page)).toHaveValue(`and then:\n\n${inField}`);
+  // Never sent by itself, and put only once.
+  await apart(page);
+  await put(page).click();
+  await expect(field(page)).toHaveValue(`and then:\n\n${inField}`);
+  await expect(waiting(page)).toHaveCount(0);
+  await expect(strip(page)).toBeVisible();
+  await send(page).click();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("messages aren't held once both went on, and other words leave the strip", async ({
+  page,
+}) => {
+  await open(page, { elsewhere: both });
+  await put(page).click();
+  await say(page, "never mind that, run the tests");
+  await expect(waiting(page).filter({ hasText: "Waits" })).toHaveCount(0);
+  await expect(strip(page)).toBeVisible();
+});
+
+test("× ends it", async ({ page }) => {
+  await open(page, { elsewhere: both });
+  await dismiss(page).click();
+  await expect(strip(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+});
+
+test("where the hub can't give the words, only × is left", async ({ page }) => {
+  await open(page, { elsewhere: both });
+  await page.evaluate(() => window.__mockHub!.terminalSaid(null));
+  await put(page).click();
+  await expect(strip(page)).toContainText("Tell it again if it matters.");
+  await expect(put(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+  // More said since: asked again.
+  await page.evaluate(() =>
+    window.__mockHub!.terminalSaid({
+      words: [{ by: "user", text: "one more thing" }],
+      cut: true,
+    }),
+  );
+  await scene(page, { elsewhere: { ...both, said: "s2" } });
+  await apart(page);
+  await put(page).click();
+  await expect(field(page)).toHaveValue(
+    "Said in a terminal meanwhile:\n\nMe: one more thing…",
+  );
+});
+
+test("it stays over Stop and Resume, and offline it can't be used", async ({
+  page,
+}) => {
+  await open(page, { elsewhere: both });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Stop agent…" }).click();
+  const sheet = page.getByRole("dialog", { name: "Stop agent" });
+  await expect(sheet).not.toContainText("terminal");
+  await sheet.getByRole("button", { name: "Stop agent" }).click();
+  await expect.poll(async () => (await agent(page)).state).toBe("stopped");
+  await expect(strip(page)).toContainText("both went on");
+  await page.getByTestId("resume").click();
+  await expect.poll(async () => (await agent(page)).state).toBe("live");
+  await expect(strip(page)).toContainText("both went on");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(put(page)).toBeDisabled();
+  await expect(dismiss(page)).toBeDisabled();
+});
+
+test("words put in the field before a reload still end the strip when sent", async ({
+  page,
+}) => {
+  await open(page, { elsewhere: both });
+  await put(page).click();
+  await expect(field(page)).toHaveValue(inField);
+  // The mock forgets the scene with the page; the app keeps its field.
+  await page.reload();
+  await expect(field(page)).toHaveValue(inField);
+  await scene(page, { elsewhere: both });
+  await send(page).click();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("stopping the agent beside an open terminal is warned of", async ({
+  page,
+}) => {
+  const since = new Date(2026, 0, 2, 14, 3).getTime();
+  await open(page, {
+    elsewhere: { ...terminal, both: true, since },
+    session: "0199c2f4-5e1a-7c33-9b2d-4a6f8e1c9d07",
+  });
+  const warning =
+    "Close the terminal first, or the agent can forget what it did since 14:03.";
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  await page.getByRole("button", { name: "Stop agent…" }).click();
+  const stop = page.getByRole("dialog", { name: "Stop agent" });
+  await expect(stop).toContainText(warning);
+  await expect(stop.getByRole("button", { name: "Stop agent" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await more.click();
+  await page.getByRole("button", { name: "Continue in a terminal…" }).click();
+  const move = page.getByRole("dialog", { name: "Continue in a terminal" });
+  await expect(move).toContainText(warning);
+  await scene(page, { elsewhere: { ...terminal, both: true } });
+  await expect(move).toContainText("forget what it did meanwhile.");
+  await scene(page, { elsewhere: terminal });
+  await expect(move).not.toContainText("forget");
+});
+
 for (const [device, viewport] of [
   ["a phone", { width: 390, height: 844 }],
   ["a desk", { width: 1280, height: 800 }],

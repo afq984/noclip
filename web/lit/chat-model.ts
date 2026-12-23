@@ -7,7 +7,12 @@ import type {
   ChatSlot,
   ChatWindow,
 } from "../shared/chat.ts";
-import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
+import type {
+  Agent,
+  ClientMessage,
+  HubMessage,
+  Page,
+} from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { transcriptRange, type HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
@@ -339,7 +344,8 @@ export class ChatModel {
           m.t === "ok" ||
           m.t === "blob.ready" ||
           m.t === "file.content" ||
-          m.t === "file.ticket"
+          m.t === "file.ticket" ||
+          m.t === "elsewhere.words"
         )
           return true;
       }
@@ -391,7 +397,9 @@ export class ChatModel {
     this.rows.set(map);
   }
   request(
-    message: ChatRequest & { id: string },
+    message:
+      | (ChatRequest & { id: string })
+      | Extract<ClientMessage, { t: "elsewhere.fetch" | "elsewhere.dismiss" }>,
   ): Promise<RequestReply | undefined> {
     if (!this.host.online) return Promise.resolve(undefined);
     return new Promise((resolve) => {

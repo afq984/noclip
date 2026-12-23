@@ -1060,6 +1060,10 @@ export class MockHub {
       this.accept(c, send);
       return;
     }
+    if (q.t === "elsewhere.fetch" || q.t === "elsewhere.dismiss") {
+      this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
+      return;
+    }
     if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
@@ -1797,7 +1801,7 @@ export class MockHub {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
       // Held too while another program has the session.
-      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing" || a.elsewhere) {
+      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing" || a.elsewhere && a.elsewhere.state !== "both") {
         r.queuedCompletion ??= a.completionSeq;
         this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
         return;
@@ -2295,6 +2299,8 @@ export interface MockControl {
   holdBoxRequests(hold: boolean): void;
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
+  /** What `elsewhere.fetch` answers: null where the hub can't give the words. */
+  terminalSaid(said: MockBoxes["said"]): void;
 }
 declare global {
   interface Window {
@@ -2464,6 +2470,7 @@ export async function createMockTransport(): Promise<Transport> {
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
     boxScene: (term, change) => hub.boxes.scene(term, change),
+    terminalSaid: (said) => (hub.boxes.said = said),
   };
   return hub.transport();
 }

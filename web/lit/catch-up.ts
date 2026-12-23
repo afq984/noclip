@@ -12,14 +12,15 @@ import type { HubStore } from "./model.ts";
 export const mustCatchUp = (a: Agent) =>
   a.elsewhere?.state === "written" && a.status !== "blocked";
 
-/** A waiting message's line. */
-export const heldFor = ({ elsewhere }: Agent) =>
-  elsewhere?.state === "written"
+/** A waiting message's line. None once both went on: messages aren't held then. */
+export const heldFor = ({ elsewhere: e }: Agent) =>
+  e?.state === "written"
     ? "◷ The agent has to catch up first"
-    : elsewhere &&
-      (elsewhere.terminal
+    : e?.state === "open"
+      ? e.terminal
         ? "◷ Waits until the terminal is closed"
-        : "◷ Waits until the other one ends");
+        : "◷ Waits until the other one ends"
+      : undefined;
 
 /** The line at the field, with text in it that would go as a message. */
 export const heldHint = ({ elsewhere }: Agent) =>

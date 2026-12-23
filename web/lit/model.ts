@@ -49,6 +49,7 @@ import type {
 import { LocalData, notSent } from "./storage.ts";
 import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
+import { TerminalWords } from "./terminal-words.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -243,6 +244,7 @@ export class HubStore extends HubState {
       this.boxResumes.reset();
       this.continues.reset();
       this.catchUps.reset();
+      this.terminalWords.reset();
       this.agentStops.reset();
       void this.storage.set("agentResume", undefined);
     }
@@ -684,6 +686,7 @@ export class HubStore extends HubState {
       resumes,
       recordsShown,
       answers,
+      terminalWords,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -705,6 +708,9 @@ export class HubStore extends HubState {
       this.storage.get<Resume[]>("agentResume"),
       this.storage.get<boolean>("recordsShown"),
       this.storage.get<BoxAnswer[]>("boxAnswers"),
+      this.storage.get<Parameters<TerminalWords["restore"]>[0]>(
+        "terminalWords",
+      ),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -720,6 +726,8 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.agentStart.restore(this, starting, choice);
+    // Before the messages: one restored as taken may carry the words.
+    this.terminalWords.restore(terminalWords);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
@@ -758,6 +766,7 @@ export class HubStore extends HubState {
   readonly boxResumes = new BoxResumes();
   readonly continues = new Continues();
   readonly catchUps = new CatchUps();
+  readonly terminalWords = new TerminalWords();
   readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
@@ -834,6 +843,7 @@ export class HubStore extends HubState {
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
         this.continues.welcome(this);
+        this.terminalWords.welcome();
         this.agentStops.welcome(this);
         this.openRoute();
         if (
@@ -868,6 +878,7 @@ export class HubStore extends HubState {
         this.agentStart.listed(this);
         this.agentStops.listed(this);
         this.catchUps.listed(this);
+        this.terminalWords.listed(this);
         this.continues.listed(this);
         this.approvalDefaults = m.approvalDefaults ?? [];
 
@@ -950,6 +961,7 @@ export class HubStore extends HubState {
         this.agentStart.listed(this);
         this.agentStops.listed(this);
         this.catchUps.listed(this);
+        this.terminalWords.listed(this);
         this.continues.listed(this);
         void this.flush();
         this.boxSends.pump(this);
@@ -1676,6 +1688,7 @@ export class HubStore extends HubState {
     this.boxResumes.reset();
     this.continues.reset();
     this.catchUps.reset();
+    this.terminalWords.reset();
     this.agentStops.reset();
   }
   setDraft(text: string) {
@@ -1864,8 +1877,10 @@ export class HubStore extends HubState {
           this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
             text: said,
           })
-        )
+        ) {
+          this.terminalWords.told(this, { ...a.box!, text: said });
           await this.clearSent(draftKey, text);
+        }
         return;
       }
       if (!(await this.boxSends.press(this, a, text, inField))) return;

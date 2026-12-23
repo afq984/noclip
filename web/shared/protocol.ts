@@ -997,6 +997,7 @@ export type BoxSend = {
 );
 export type HubMessage =
   | AskDetail
+  | ElsewhereWords
   | ChatReply
   | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
   | {

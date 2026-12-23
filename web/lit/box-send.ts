@@ -123,7 +123,10 @@ export class BoxSends {
     this.list.set(saved?.messages ?? []);
     for (const m of this.all) {
       if (m.state) this.time(m.rid, m.state);
-      if (started(m.state)) this.leave(model, m.rid);
+      if (started(m.state)) {
+        model.terminalWords.told(model, m);
+        this.leave(model, m.rid);
+      }
     }
   }
   private save(model: HubStore) {
@@ -273,6 +276,7 @@ export class BoxSends {
     }
     const m = this.find(state.rid);
     if (m && !m.elsewhere) {
+      if (started(state)) model.terminalWords.told(model, m);
       if (state.state === "none" && started(m.state)) {
         this.drop(m.rid);
         changed = true;

@@ -508,8 +508,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     // What Send does while a box agent's question is open.
     const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
-    // Another program in the session holds messages back, not answers.
-    const behind = mode === "answer" ? undefined : a.elsewhere?.state;
+    // Another program in the session holds messages back, not answers. Nothing is held once
+    // both have gone on and the program is gone.
+    const behind =
+      mode === "answer" || a.elsewhere?.state === "both"
+        ? undefined
+        : a.elsewhere?.state;
     const hint = held
       ? held
       : !m.key

@@ -6,6 +6,7 @@ import {
   unfinishedWork,
   waitingNote,
 } from "./agent-stop.ts";
+import { closeFirst } from "./elsewhere.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -46,6 +47,7 @@ export class HubAgentStopSheet extends SheetElement {
     const ready = a.driver!.state === "live";
     const working = unfinishedWork(a);
     const act = this.resume ? "Stop and resume" : "Stop";
+    const warning = closeFirst(a);
     return this.sheet(
       this.resume ? act : "Stop agent",
       html`<h2 class="box-sheet-title">${act} <bdi>${name}</bdi>?</h2>
@@ -69,6 +71,7 @@ export class HubAgentStopSheet extends SheetElement {
             : nothing
         }
         ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
+        ${warning ? html`<p class="terminal-warning">${warning}</p>` : nothing}
         ${m.online ? nothing : html`<p>Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"

@@ -2,7 +2,7 @@ import { boxMachine, isBoxRid } from "./box-address.ts";
 import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
+  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, Reason, Send,
 } from "./protocol.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
@@ -354,6 +354,24 @@ export class MockBoxes {
     Object.assign(a, change);
     this.host.changed(a);
   }
+  /** What was said in the terminal, or null where the hub can't give it. */
+  said: Pick<ElsewhereWords, "words" | "cut"> | null = { words: [
+    { by: "user", text: "also handle an empty list" },
+    { by: "agent", text: "Done: an empty list now returns early." },
+  ] };
+  private dismissed = new Set<string>();
+  /** `elsewhere.fetch` and `elsewhere.dismiss`. */
+  elsewhere(q: Extract<ClientMessage, { t: "elsewhere.fetch" | "elsewhere.dismiss" }>) {
+    if (q.t === "elsewhere.dismiss" && this.dismissed.has(q.said)) return ok();
+    const a = this.host.agents().find((a) => a.box?.box === q.box && a.box.agent === q.agent);
+    if (a?.elsewhere?.state !== "both" || a.elsewhere.said !== q.said) return fail("not_found");
+    if (q.t === "elsewhere.fetch")
+      return this.said ? { t: "elsewhere.words" as const, said: q.said, ...this.said } : fail("internal");
+    this.dismissed.add(q.said);
+    delete a.elsewhere;
+    this.host.changed(a);
+    return ok();
+  }
   /** A run ends. An open turn gets no result. `byUser`: a Stop of the agent or its box ended it. */
   private end(a: Agent, byUser = false) {
     // Only an attempt that became ready leaves Resume a target; how the run ended says nothing.
@@ -363,7 +381,8 @@ export class MockBoxes {
     delete a.turn;
     delete a.questions;
     delete a.moreQuestions;
-    delete a.elsewhere;
+    // What a terminal said and the agent doesn't know stays until it's dismissed.
+    if (a.elsewhere?.state !== "both") delete a.elsewhere;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
       ...(byUser ? { userStopped: true } : {}) };
