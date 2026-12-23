@@ -69,7 +69,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns') ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}

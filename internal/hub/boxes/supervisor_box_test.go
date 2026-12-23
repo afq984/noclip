@@ -41,6 +41,7 @@ type fleet struct {
 	last  map[string]hub.Box // what the app was told
 	heard []string           // and of agents
 	went  map[string]string  // and of other programs in their sessions
+	filed map[string]string  // by session, the last row that a test put into its file
 }
 
 func newFleet(t *testing.T, n int) *fleet {

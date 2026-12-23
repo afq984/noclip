@@ -294,10 +294,10 @@ func TestNotices(t *testing.T) {
 func TestUndelivered(t *testing.T) {
 	f := newPlayers(t)
 	// busy keeps messages from an agent.
-	busy := func(who StartedAgent) {
+	busy := func(who StartedAgent, works ...string) {
 		t.Helper()
 		f.holds(t, f.session(t, who.Agent), "sdk-cli")
-		f.elsewhere(t, who.Agent, f.holds(t, f.session(t, who.Agent), "cli").open())
+		f.elsewhere(t, who.Agent, f.holds(t, f.session(t, who.Agent), "cli").open()+strings.Join(works, ""))
 	}
 	who := f.start(t, "help[er]", "hello")
 	who = f.up(t, launch.HostID, who.Agent)
@@ -361,7 +361,7 @@ func TestUndelivered(t *testing.T) {
 	mad := f.start(t, "mad", "@mad")
 	mad = f.up(t, launch.HostID, mad.Agent)
 	f.open(t, mad)
-	busy(mad)
+	busy(mad, " both")
 	f.send(t, mad, "to a mad one")
 	f.goOn(t, "mad-now")
 	f.heard(t, f.boss, `Your message to `+mad.Agent+`, named "mad", wasn't delivered: that agent takes no more messages. It begins with every line that starts with >:`+"\n\n> to a mad one")

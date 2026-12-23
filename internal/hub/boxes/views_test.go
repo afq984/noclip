@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -310,6 +311,80 @@ func TestViewsFiled(t *testing.T) {
 	}
 	w.m.convs.filed(a)
 	w.sees(e, "user:hi|text:from elsewhere")
+}
+
+// The user goes on with an ended host agent in a terminal. An open page shows
+// that, one that is opened again has it at once, and so has one after a Resume.
+func TestViewsEnded(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	home := t.TempDir()
+	session := "83dfa1a1-68f1-420b-b258-e1698e6c53cf"
+	path := filepath.Join(home, ".claude/projects/-tmp", session+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	is := func(r viewRecord) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		r.session = session
+		w.recs[viewKey{"b", "a"}] = r
+	}
+	filed := 0
+	file := func(line string) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		filed += len(line) + 1
+		w.files[session] += line + "\n"
+		check(t, os.WriteFile(path, make([]byte, filed), 0600)) // only its size counts
+	}
+	reads := func() int {
+		settle()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.reads["b"]
+	}
+	is(viewRecord{run: "r-a", exited: true, home: home})
+	file(promptLine(1, "hi"))
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.clock.move(glances)
+	before := reads()
+	for range 5 {
+		w.clock.move(glances)
+		settle()
+	}
+	if got := reads(); got != before {
+		t.Fatalf("%d reads of a file that didn't change", got-before)
+	}
+	file(answerLine(2, "m1", "from the terminal"))
+	w.clock.move(glances)
+	w.sees(e, "user:hi|text:from the terminal")
+
+	// Nobody reads it for a while.
+	e.r.Close()
+	settle()
+	file(answerLine(3, "m2", "more"))
+	before = reads()
+	w.clock.move(2 * glances)
+	if got := reads(); got != before {
+		t.Fatal("it is read for nobody")
+	}
+	e = w.open(a)
+	w.sees(e, "user:hi|text:from the terminal|text:more")
+
+	// The agent is resumed before anybody looked again.
+	settle()
+	file(answerLine(4, "m3", "the last"))
+	is(viewRecord{run: "r-b"})
+	w.m.convs.changed(a)
+	w.clock.move(readApart)
+	w.sees(e, "user:hi|text:from the terminal|text:more|text:the last")
+	file(answerLine(5, "m4", "while it runs"))
+	before = reads()
+	w.clock.move(2 * glances)
+	if got := reads(); got != before {
+		t.Error("the file of a running agent is looked at")
+	}
 }
 
 // What a run left unfinished goes when its box opens again, and when its record

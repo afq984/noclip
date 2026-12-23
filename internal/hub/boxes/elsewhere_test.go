@@ -3,6 +3,7 @@ package boxes
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -33,6 +34,9 @@ func (f *fleet) tellElsewhere(a AgentRun, now *hub.BoxElsewhere) {
 	f.went[a.Agent] = "none"
 	if now != nil {
 		f.went[a.Agent] = fmt.Sprintf("%s terminal=%t pid=%d dated=%t", now.State, now.Terminal, now.PID, now.Since > 0)
+		if now.Both {
+			f.went[a.Agent] += " both"
+		}
 	}
 }
 
@@ -92,16 +96,39 @@ func (h holder) ends() {
 	h.Wait()
 }
 
-// files adds a row to a session's file, as said by a program started that way.
-func (f *fleet) files(t *testing.T, session, typ, entrypoint, text string) {
+// files adds a row to a session's file, as said by a program started that way. It
+// goes on from the row with the ID parent, or else from the last one.
+func (f *fleet) files(t *testing.T, session, typ, entrypoint, text string, parent ...string) (id string) {
 	t.Helper()
 	path := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	check(t, err)
 	defer file.Close()
-	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "uuid": rand.Text(), "entrypoint": entrypoint, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+	on, id := append(parent, f.filed[session])[0], rand.Text()
+	check(t, json.NewEncoder(file).Encode(map[string]any{"type": typ, "uuid": id, "parentUuid": on, "entrypoint": entrypoint, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		"message": map[string]any{"role": typ, "content": []map[string]string{{"type": "text", "text": text}}}}))
+	if f.filed == nil {
+		f.filed = make(map[string]string)
+	}
+	f.filed[session] = id
+	return id
+}
+
+// both is what the records say that an agent doesn't know, and nothing if it does.
+func (f *fleet) both(t *testing.T, agent string) (said string) {
+	t.Helper()
+	all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false })
+	check(t, errors.Join(bad, err))
+	for _, a := range all {
+		if a.Term == agent && a.Elsewhere != nil {
+			if a.Elsewhere.State != "both" {
+				t.Fatalf("%+v", a.Elsewhere)
+			}
+			said = a.Elsewhere.Said
+		}
+	}
+	return said
 }
 
 // pageShows waits until an agent's page has this among its texts.
@@ -213,7 +240,7 @@ func TestElsewhere(t *testing.T) {
 	held(fourth)
 	// The agent had something to say by itself, so a Resume wouldn't know the
 	// terminal's words either.
-	f.files(t, session, "assistant", "sdk-cli", "by itself")
+	f.files(t, session, "assistant", "sdk-cli", "by itself", "its last")
 	f.heard(t, boss, "the fourth")
 	f.elsewhere(t, boss.Agent, "none")
 
@@ -275,6 +302,167 @@ func TestElsewhereAgain(t *testing.T) {
 	if got := f.says(t, launch.HostID, id); got != "held - -" {
 		t.Fatal(got)
 	}
+}
+
+// The agent goes on while a terminal has its session. It doesn't get to know what
+// was said there, so the user is told until they dismiss it, over restarts and
+// runs, and no message waits for that.
+func TestElsewhereBoth(t *testing.T) {
+	f := newPlayers(t)
+	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	own := f.holds(t, session, "sdk-cli")
+	say := func(text string) uint64 { t.Helper(); return f.message(t, "dev_phone", launch.HostID, agent, text) }
+	is := func(want string) {
+		t.Helper()
+		var got string
+		defer func() {
+			if t.Failed() {
+				t.Logf("the records have %q, not %q", got, want)
+			}
+		}()
+		until(t, "what the agent doesn't know", func() bool { got = f.both(t, agent); return got == want })
+	}
+	stays := func(want string) {
+		t.Helper()
+		time.Sleep(1200 * time.Millisecond)
+		if got := f.both(t, agent); got != want {
+			t.Fatalf("the records have %q, not %q", got, want)
+		}
+	}
+
+	// It works as the terminal comes.
+	f.play(t, "works", opens, "wait done", says("Finished."))
+	say("@works now")
+	f.open(t, f.boss)
+	last := f.files(t, session, "assistant", "sdk-cli", "I'm on it")
+	term := f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open()+" both")
+	stays("")
+	f.files(t, session, "user", "cli", "said there")
+	first := f.files(t, session, "assistant", "cli", "and answered")
+	is(first) // if the agent ends before the terminal, nobody looks any more
+	time.Sleep(10 * time.Millisecond)
+	went := time.Now().UnixMilli()
+	term.ends()
+	f.elsewhere(t, agent, "none")
+	is(first)
+	if all, err := readSaid(t.Context(), f.db, launch.HostID); err != nil || all[agent].since < went {
+		t.Errorf("the terminal went at %d, not %d %v", went, all[agent].since, err)
+	}
+	id := say("not held")
+	until(t, "a message that is on its way", func() bool { return !strings.HasPrefix(f.says(t, launch.HostID, id), "held") })
+	f.goOn(t, "done")
+	f.turns(t, f.boss, 1)
+	last = f.files(t, session, "assistant", "sdk-cli", "Finished.", last)
+	f.heard(t, f.boss, "not held")
+	stays(first)
+	f.hub(t)
+	stays(first)
+	read := func(said string, want ...claude.Words) {
+		t.Helper()
+		if got, err := ReadSaid(t.Context(), f.db, launch.HostID, agent, said); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%+v %v", got, err)
+		}
+	}
+	read(first, claude.Words{Text: "said there"}, claude.Words{Agent: true, Text: "and answered"})
+
+	// At rest, a Resume would take in what a terminal says, until the agent goes on
+	// by itself. What it already doesn't know stays.
+	f.turns(t, f.boss, 2)
+	term = f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open())
+	second := f.files(t, session, "user", "cli", "said later", last)
+	term.ends()
+	f.elsewhere(t, agent, "written terminal=true pid=0 dated=true")
+	stays(first)
+	last = f.files(t, session, "assistant", "sdk-cli", "by itself", last)
+	f.elsewhere(t, agent, "none")
+	is(second)
+	read(second, claude.Words{Text: "said there"}, claude.Words{Agent: true, Text: "and answered"}, claude.Words{Text: "said later"})
+	if err := DismissSaid(t.Context(), f.db, launch.HostID, agent, first); err != ErrNotSaid {
+		t.Error("the user dismissed what they haven't seen:", err)
+	}
+
+	// The app's list has it of an ended agent too, whose records aren't read again.
+	f.stop(t, f.boss)
+	var list []hub.Agent
+	lists := func() (got *hub.BoxElsewhere) {
+		t.Helper()
+		all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(_, term string) (hub.Agent, bool, bool) {
+			i := slices.IndexFunc(list, func(a hub.Agent) bool { return a.Term == term })
+			return append(list, hub.Agent{})[max(i, 0)], i >= 0, true
+		})
+		check(t, errors.Join(bad, err))
+		list = all
+		return all[slices.IndexFunc(all, func(a hub.Agent) bool { return a.Term == agent })].Elsewhere
+	}
+	for range 2 {
+		if got := lists(); got == nil || got.State != "both" || got.Said != second || !got.Terminal || got.Since == 0 {
+			t.Fatalf("%+v", got)
+		}
+	}
+	own.ends()
+	boss := f.resume(t, f.boss)
+	own = f.holds(t, session, "sdk-cli")
+	stays(second)
+	third := f.files(t, session, "user", "cli", "in the next run", last)
+	f.files(t, session, "assistant", "sdk-cli", "by itself again", last)
+	is(third)
+	read(third, claude.Words{Text: "said there"}, claude.Words{Agent: true, Text: "and answered"}, claude.Words{Text: "said later"}, claude.Words{Text: "in the next run"})
+	f.stop(t, boss)
+	own.ends()
+	lists()
+	for range 2 {
+		check(t, DismissSaid(t.Context(), f.db, launch.HostID, agent, third))
+	}
+	if got := lists(); got != nil {
+		t.Fatalf("after the dismissal %+v", got)
+	}
+	if _, err := ReadSaid(t.Context(), f.db, launch.HostID, agent, third); err != ErrNotSaid {
+		t.Error(err)
+	}
+	boss = f.resume(t, boss)
+	f.holds(t, session, "sdk-cli")
+	f.hub(t)
+	stays("")
+	say("the last")
+	f.heard(t, boss, "the last")
+}
+
+// The dismissal holds in the run that it was made in. New words count again, but
+// alone, and if a run knows them after all, nobody has to dismiss them.
+func TestElsewhereDismissed(t *testing.T) {
+	f := newPlayers(t)
+	agent, session := f.boss.Agent, f.session(t, f.boss.Agent)
+	f.holds(t, session, "sdk-cli")
+	is := func(want string) {
+		t.Helper()
+		until(t, "what the agent doesn't know", func() bool { return f.both(t, agent) == want })
+	}
+	hello := f.files(t, session, "assistant", "sdk-cli", "Hello")
+	term := f.holds(t, session, "cli")
+	f.elsewhere(t, agent, term.open())
+	f.files(t, session, "assistant", "sdk-cli", "by itself")
+	f.elsewhere(t, agent, term.open()+" both") // the terminal doesn't know that
+	first := f.files(t, session, "user", "cli", "said there", hello)
+	is(first)
+	check(t, DismissSaid(t.Context(), f.db, launch.HostID, agent, first))
+	time.Sleep(1200 * time.Millisecond)
+	is("")
+	f.hub(t)
+	time.Sleep(1200 * time.Millisecond)
+	is("")
+	second := f.files(t, session, "user", "cli", "said again", first)
+	is(second)
+	if got, err := ReadSaid(t.Context(), f.db, launch.HostID, agent, second); err != nil || !slices.Equal(got, []claude.Words{{Text: "said again"}}) {
+		t.Errorf("%+v %v", got, err)
+	}
+	term.ends()
+	f.elsewhere(t, agent, "none")
+	time.Sleep(lookAfter + time.Second) // the file is still read for this
+	is(second)
+	f.files(t, session, "assistant", "sdk-cli", "I know", second)
+	is("")
 }
 
 // A terminal that comes after a Resume's own look, before the new run is ready,
@@ -363,6 +551,11 @@ func TestElsewhereUnreadable(t *testing.T) {
 	own := claude.Holder{PID: 1, Session: session, Entrypoint: "sdk-cli", Started: began.UnixMilli()}
 	term := claude.Holder{PID: 2, Session: session, Entrypoint: claude.Terminal}
 	at := func(after time.Duration) { o.looked = began.Add(after) }
+	looks := func(e *elsewhere, holders ...claude.Holder) {
+		was := e.now
+		e.look(o, session, holders, nil, false, 1)
+		e.judge(&liveAgent{}, &saidRow{}, was, 1)
+	}
 	state := func(e elsewhere) string {
 		if e.now == nil {
 			return "none"
@@ -371,12 +564,12 @@ func TestElsewhereUnreadable(t *testing.T) {
 	}
 
 	// The registry, while a terminal is there.
-	e := elsewhere{until: began.Add(lookAfter)}
+	e := elsewhere{until: began.Add(lookAfter), sides: claude.Sides{From: -1}}
 	at(0)
 	if _, _, ok := o.read(); !ok {
 		t.Fatal("no registry is an unreadable one")
 	}
-	e.look(o, session, []claude.Holder{own, term}, nil, 1)
+	looks(&e, own, term)
 	check(t, os.MkdirAll(home+"/.claude", 0700))
 	check(t, os.WriteFile(home+"/.claude/sessions", nil, 0600)) // no folder
 	for after, want := range map[time.Duration]bool{time.Second: false, lookAfter: false, time.Second + lookAfter: true} {
@@ -389,7 +582,7 @@ func TestElsewhereUnreadable(t *testing.T) {
 	if o.unread = (time.Time{}); state(e) != "open" {
 		t.Fatal(state(e))
 	}
-	e.look(o, session, nil, nil, 1)
+	looks(&e)
 	if state(e) != "none" {
 		t.Error("the registry stays unreadable:", state(e))
 	}
@@ -397,7 +590,7 @@ func TestElsewhereUnreadable(t *testing.T) {
 	// The session's file, after words in the terminal.
 	folder := filepath.Join(home, ".claude/projects/-tmp")
 	path := filepath.Join(folder, session+".jsonl")
-	row := fmt.Appendf(nil, `{"type":"user","entrypoint":"cli","timestamp":%q,"message":{"role":"user","content":"said"}}`+"\n", began.Add(time.Second).UTC().Format(time.RFC3339Nano))
+	row := fmt.Appendf(nil, `{"type":"user","uuid":"a","parentUuid":null,"entrypoint":"cli","timestamp":%q,"message":{"role":"user","content":"said"}}`+"\n", began.Add(time.Second).UTC().Format(time.RFC3339Nano))
 	check(t, os.MkdirAll(folder, 0700))
 	check(t, os.WriteFile(path, row, 0600))
 	for _, step := range []struct {
@@ -413,20 +606,27 @@ func TestElsewhereUnreadable(t *testing.T) {
 			check(t, os.WriteFile(path, row, 0600))
 		}
 		at(step.after * time.Second)
-		if e.look(o, session, []claude.Holder{own}, nil, 1); state(e) != step.want {
+		if looks(&e, own); state(e) != step.want {
 			t.Errorf("after %d s: %s, want %s", step.after, state(e), step.want)
 		}
 	}
 }
 
 // The pinned Claude Code in a terminal opens the session of an agent that runs.
-// Nothing that is said on either side is lost.
+// Nothing that is said on either side is lost while the agent is at rest. Of one
+// that works, the hub knows that it won't get to know what the terminal says.
 func TestRealClaudeElsewhere(t *testing.T) {
 	if os.Getenv(insideReal) == "" {
 		isolateClaude(t)
 		return
 	}
-	model := &scriptedModel{}
+	tool := filepath.Join(t.TempDir(), "go")
+	model := &scriptedModel{act: func(said string) (string, string, map[string]any) {
+		if strings.Contains(said, "six stoat") && !strings.Contains(said, "toolu_Bash") {
+			return "I will.", "Bash", map[string]any{"command": "until [ -e " + tool + " ]; do sleep 0.1; done", "description": "wait"}
+		}
+		return "ok", "", nil
+	}}
 	api := httptest.NewServer(model)
 	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
 	f := hostFleet(t)
@@ -470,7 +670,7 @@ func TestRealClaudeElsewhere(t *testing.T) {
 	until(t, "the turn's end", func() bool { a := read(); return a.Status == "idle" && a.Session != "" })
 	session := read().Session
 
-	open := func() (keys *os.File, end func()) {
+	open := func(more string) (keys *os.File, end func()) {
 		t.Helper()
 		keys, screen := terminal(t)
 		cmd := mortal(exec.Command(filepath.Join(f.s.Home, ".local/bin/claude"), "--dangerously-skip-permissions", "--resume", session))
@@ -480,14 +680,15 @@ func TestRealClaudeElsewhere(t *testing.T) {
 		check(t, cmd.Start())
 		end = func() { cmd.Process.Signal(syscall.SIGTERM); cmd.Wait() }
 		t.Cleanup(end)
-		begun := time.Now()
-		f.elsewhere(t, agent, fmt.Sprintf("open terminal=true pid=%d dated=true", cmd.Process.Pid))
-		t.Logf("noticed %s after its start", time.Since(begun).Round(time.Millisecond))
+		if begun := time.Now(); more != "ended" {
+			f.elsewhere(t, agent, fmt.Sprintf("open terminal=true pid=%d dated=true", cmd.Process.Pid)+more)
+			t.Logf("noticed %s after its start", time.Since(begun).Round(time.Millisecond))
+		}
 		return keys, end
 	}
 
 	// The terminal only looks.
-	_, end := open()
+	_, end := open("")
 	second := say("two otter")
 	time.Sleep(1200 * time.Millisecond)
 	if got := f.says(t, launch.HostID, second); got != "held - -" {
@@ -501,16 +702,20 @@ func TestRealClaudeElsewhere(t *testing.T) {
 	until(t, "the turn's end", func() bool { return read().Status == "idle" })
 
 	// The user goes on in the terminal.
-	keys, end := open()
-	for !model.asked("three badger") { // it takes a moment before it hears its keys
-		if _, err := keys.WriteString("\x1b[200~three badger\x1b[201~"); err != nil {
-			t.Fatal(err)
+	types := func(keys *os.File, text string) {
+		t.Helper()
+		for !model.asked(text) { // it takes a moment before it hears its keys
+			if _, err := keys.WriteString("\x1b[200~" + text + "\x1b[201~"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+			keys.WriteString("\r")
+			time.Sleep(500 * time.Millisecond)
 		}
-		time.Sleep(500 * time.Millisecond)
-		keys.WriteString("\r")
-		time.Sleep(500 * time.Millisecond)
+		f.pageShows(t, agent, text)
 	}
-	f.pageShows(t, agent, "three badger")
+	keys, end := open("")
+	types(keys, "three badger")
 	time.Sleep(500 * time.Millisecond)
 	end()
 	f.elsewhere(t, agent, "written terminal=true pid=0 dated=true")
@@ -519,13 +724,72 @@ func TestRealClaudeElsewhere(t *testing.T) {
 	if got := f.says(t, launch.HostID, fourth); got != "held - -" || model.asked("four lynx") {
 		t.Fatal(got)
 	}
-	check(t, f.m.StopAgent(t.Context(), AgentStop{"dev_phone", "stop", launch.HostID, agent, started.Run}))
-	until(t, "an ended run", func() bool { return read().Driver.Resume })
-	_, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "resume", Box: launch.HostID, Agent: agent, Run: started.Run})
-	check(t, err)
-	until(t, "a live agent", func() bool { return read().Driver.State == "live" })
+	run := started.Run
+	again := func(meanwhile func()) {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{"dev_phone", "stop" + run, launch.HostID, agent, run}))
+		until(t, "an ended run", func() bool { return read().Driver.Resume })
+		meanwhile()
+		run, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "after" + run, Box: launch.HostID, Agent: agent, Run: run})
+		check(t, err)
+		until(t, "a live agent", func() bool { a := read(); return a.Driver.State == "live" && a.Driver.Run == run })
+	}
+	again(func() {})
 	say("five marten")
 	if got := knew("one heron", "two otter", "three badger", "five marten"); len(got) != 4 {
+		t.Fatal("after the Resume the agent knew only", got)
+	}
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+	f.elsewhere(t, agent, "none")
+	if got := f.both(t, agent); got != "" {
+		t.Fatal("it knows all, but not", got)
+	}
+
+	// The user goes on in the terminal while the agent has a tool running.
+	say("six stoat")
+	until(t, "a tool", func() bool { return model.asked("six stoat") && read().Status == "working" })
+	time.Sleep(time.Second)
+	keys, end = open(" both")
+	types(keys, "seven vole")
+	time.Sleep(500 * time.Millisecond)
+	end()
+	f.elsewhere(t, agent, "none")
+	said := f.both(t, agent)
+	words, err := ReadSaid(t.Context(), f.db, launch.HostID, agent, said)
+	if check(t, err); !slices.Equal(words, []claude.Words{{Text: "seven vole"}, {Agent: true, Text: "ok"}}) {
+		t.Fatalf("%+v", words)
+	}
+	check(t, os.WriteFile(tool, nil, 0600))
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+	say("eight weasel")
+	if got := knew("five marten", "six stoat", "seven vole", "eight weasel"); !slices.Equal(got, []string{"five marten", "six stoat", "eight weasel"}) {
+		t.Fatal("the running agent knew", got)
+	}
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+	again(func() {})
+	say("nine polecat")
+	if got := knew("six stoat", "seven vole", "eight weasel", "nine polecat"); !slices.Equal(got, []string{"six stoat", "eight weasel", "nine polecat"}) {
+		t.Fatal("after the Resume the agent knew", got)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if got := f.both(t, agent); got != said {
+		t.Fatalf("the user is told of %q, not %q", got, said)
+	}
+	until(t, "the turn's end", func() bool { return read().Status == "idle" })
+
+	// The agent has ended, and the user goes on in the terminal. The page, open all
+	// the time, shows that, and the next run knows it.
+	r, err := f.m.Converse(launch.HostID, agent)
+	check(t, err)
+	defer r.Close()
+	again(func() {
+		keys, end = open("ended")
+		types(keys, "ten badger")
+		time.Sleep(500 * time.Millisecond)
+		end()
+	})
+	say("eleven otter")
+	if got := knew("nine polecat", "ten badger", "eleven otter"); len(got) != 3 {
 		t.Fatal("after the Resume the agent knew only", got)
 	}
 }

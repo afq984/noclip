@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -41,6 +42,7 @@ const (
 	slowRead  = 2 * time.Second  // then the next read starts beside it
 	lookFor   = 2 * time.Minute  // for a row that's missing
 	maxRetry  = time.Minute      // between reads that fail
+	glances   = 2 * time.Second  // between looks whether the file of an ended host agent grew
 )
 
 // clock is time, so that a test can move it.
@@ -156,6 +158,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 	if v.blank != conv.Reading {
 		r.news <- struct{}{}
 	}
+	v.poke() // what nobody looked at may be old
 	return r, nil
 }
 
@@ -361,6 +364,23 @@ type viewState struct {
 	took, retry time.Duration
 	look, until time.Time // when to look again for a missing row, and no longer
 	step        time.Duration
+
+	// The user can go on with an ended host agent in a terminal, and nothing tells
+	// of that. So the file is looked at while there's a reader.
+	home   string // the user's, if it's such an agent
+	path   string
+	size   int64     // of the file as the last read began
+	glance time.Time // when to look next
+}
+
+// glanced looks at the file if it's time to, and says when to look again.
+func (s *viewState) glanced(now time.Time) time.Time {
+	if !s.reading && !now.Before(s.glance) {
+		s.glance = now.Add(glances)
+		size, _ := sizeOf(s.home, s.session, &s.path)
+		s.want = s.want || size != s.size
+	}
+	return s.glance
 }
 
 // due is when the next read should start, if one should.
@@ -402,14 +422,21 @@ func (v *openView) run(ctx context.Context, open bool) {
 			v.look(ctx, s)
 		}
 		now := v.c.clock.Now()
+		v.mu.Lock()
+		alone, idle := len(v.readers) == 0, v.idle
+		v.mu.Unlock()
+		var glance time.Time
+		if s.home != "" && s.open && !alone {
+			glance = s.glanced(now)
+		}
 		at, due := s.due(now)
 		if due = due && !s.reading && s.open && s.session != ""; due && !at.After(now) {
 			v.start(ctx, s, done)
 			due = false
 		}
-		v.mu.Lock()
-		alone, idle := len(v.readers) == 0, v.idle
-		v.mu.Unlock()
+		if !glance.IsZero() && !s.reading && (!due || glance.Before(at)) {
+			at, due = glance, true
+		}
 		if end := idle.Add(linger); alone && (!due || end.Before(at)) {
 			if !end.After(now) {
 				if v.leave() {
@@ -542,6 +569,8 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		s.startOver()
 	}
 	s.session, s.begun = got.session, got.begun
+	s.want = s.want || s.home != "" && got.home == "" // it was resumed, and nobody looks any more
+	s.home = got.home
 	if got.moved {
 		s.moved(got.run)
 	}
@@ -562,6 +591,9 @@ func (v *openView) start(ctx context.Context, s *viewState, done chan<- readDone
 	into := v.target(s)
 	v.mu.Unlock()
 	c, box, session, opening := v.c, v.box, s.session, s.opening
+	if s.home != "" {
+		s.size, _ = sizeOf(s.home, session, &s.path)
+	}
 	s.reading, s.want, s.opening, s.added, s.fresh, s.look, s.began = true, false, false, false, 0, time.Time{}, c.clock.Now()
 	go func() {
 		got := readDone{into: into}
@@ -681,7 +713,8 @@ type viewRecord struct {
 	session, run string
 	moved        bool // the run may be on another session than the record's
 	exited       bool
-	begun        bool // it was resumed, or a turn has ended
+	begun        bool   // it was resumed, or a turn has ended
+	home         string // the user's, of a host agent that ended
 }
 
 func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, err error) {
@@ -690,10 +723,11 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 			AND f.process=p.process AND f.kind='fault' AND f.code IN ('reset','session_change')),0),
 		d.disposition='ended' OR coalesce(p.exit_code IS NOT NULL OR p.exit_unknown,0),
 		s.operation<>'create' OR EXISTS (SELECT 1 FROM box_events e WHERE e.box=p.box AND e.instance=p.instance
-			AND e.process=p.process AND e.kind='result')
+			AND e.process=p.process AND e.kind='result'),
+		CASE WHEN d.box='`+launch.HostID+`' AND d.disposition='ended' THEN (SELECT home FROM boxes WHERE id=d.box) ELSE '' END
 		FROM box_drivers d JOIN box_starts s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=? AND d.harness='claude' AND s.session<>''`, k.box, k.agent).
-		Scan(&got.session, &got.run, &got.moved, &got.exited, &got.begun)
+		Scan(&got.session, &got.run, &got.moved, &got.exited, &got.begun, &got.home)
 	return got, err
 }
 

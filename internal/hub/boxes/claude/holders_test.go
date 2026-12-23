@@ -1,11 +1,9 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -132,67 +130,5 @@ func TestOthers(t *testing.T) {
 		if own, others := Others(tc.all, s1); own != tc.own || !slices.Equal(others, tc.others) {
 			t.Errorf("%s: %v %v", name, own, others)
 		}
-	}
-}
-
-func TestSaidElsewhere(t *testing.T) {
-	at := time.Date(2026, 12, 24, 1, 0, 0, 0, time.UTC)
-	own := Holder{1, s1, "sdk-cli", at.UnixMilli()}
-	row := func(typ, entrypoint string, after time.Duration, content any, more ...string) string {
-		f := map[string]any{"type": typ, "entrypoint": entrypoint, "timestamp": at.Add(after).Format(time.RFC3339Nano),
-			"message": map[string]any{"role": typ, "content": content}}
-		for i := 0; i < len(more); i += 2 {
-			var v any
-			if err := json.Unmarshal([]byte(more[i+1]), &v); err != nil {
-				t.Fatal(err)
-			}
-			f[more[i]] = v
-		}
-		b, _ := json.Marshal(f)
-		return string(b)
-	}
-	text := []map[string]string{{"type": "text", "text": "Done."}}
-	agent, term := row("assistant", "sdk-cli", time.Second, text), row("assistant", "cli", 2*time.Second, text)
-	const meta = `{"type":"cost-state","sessionId":"x"}`
-	for name, tc := range map[string]struct {
-		rows []string
-		own  Holder
-		want string
-	}{
-		"nothing":                   {nil, own, ""},
-		"the agent alone":           {[]string{agent, meta}, own, ""},
-		"the terminal last":         {[]string{agent, term, meta, meta}, own, Terminal},
-		"the user in the terminal":  {[]string{agent, row("user", "cli", 2*time.Second, "And now?")}, own, Terminal},
-		"another program":           {[]string{agent, row("user", "claude-vscode", 2*time.Second, "And now?")}, own, "claude-vscode"},
-		"the agent after it":        {[]string{term, agent}, own, ""},
-		"another run with -p":       {[]string{agent, row("user", "sdk-cli", time.Second, "Other.")}, own, ""},
-		"before the agent began":    {[]string{row("assistant", "cli", -time.Millisecond, text)}, own, ""},
-		"no entry of the agent's":   {[]string{agent, term}, Holder{}, ""},
-		"an unfinished row":         {[]string{agent, term[:40]}, own, ""},
-		"no entrypoint in the rows": {[]string{agent, row("assistant", "", 2*time.Second, text)}, own, ""},
-		// What the terminal writes without a word of the user's or Claude's.
-		"only the notice of opening": {[]string{agent, row("user", "cli", 2*time.Second, "<task-notification>\n<task-id>b1</task-id>\n<status>stopped</status>\n</task-notification>",
-			"promptSource", `"system"`, "origin", `{"kind":"task-notification"}`)}, own, ""},
-		"only slash commands": {[]string{agent, row("user", "cli", 2*time.Second, "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"),
-			row("user", "cli", 2*time.Second, "<local-command-stdout>Compacted</local-command-stdout>"),
-			row("user", "cli", 2*time.Second, "## Context Usage", "isMeta", "true")}, own, ""},
-		"a subagent's":      {[]string{agent, row("assistant", "cli", 2*time.Second, text, "isSidechain", "true")}, own, ""},
-		"a tool's result":   {[]string{agent, row("user", "cli", 2*time.Second, []map[string]string{{"type": "tool_result", "tool_use_id": "t", "content": "x"}})}, own, ""},
-		"no answer was due": {[]string{agent, row("assistant", "cli", 2*time.Second, []map[string]string{{"type": "text", "text": "No response requested."}}, "message", `{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}`)}, own, ""},
-	} {
-		path := filepath.Join(t.TempDir(), "s.jsonl")
-		body := strings.Join(tc.rows, "\n")
-		if name != "an unfinished row" {
-			body += "\n"
-		}
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if by, err := SaidElsewhere(path, tc.own); by != tc.want || err != nil {
-			t.Errorf("%s: %q %v, want %q", name, by, err, tc.want)
-		}
-	}
-	if _, err := SaidElsewhere(filepath.Join(t.TempDir(), "none"), own); err == nil {
-		t.Error("no file is no error")
 	}
 }

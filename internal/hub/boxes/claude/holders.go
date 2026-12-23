@@ -5,7 +5,6 @@ package claude
 // costs a process and several saves.
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -15,10 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/afq984/noclip/internal/transcript"
-	rows "github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
@@ -119,63 +115,4 @@ func Others(all []Holder, session string) (own Holder, others []Holder) {
 		return cmp.Or(cmp.Compare(a.Started, b.Started), cmp.Compare(a.PID, b.PID))
 	})
 	return others[0], others[1:]
-}
-
-const (
-	// saidWithin is how far back from a file's end the last words are looked for.
-	saidWithin = 16 << 20
-	// saidRow is the longest row that is read for them.
-	saidRow = 8 << 20
-)
-
-// SaidElsewhere says whether the last words in a session's file, the user's or
-// Claude's, are of a program with another entrypoint than own, and newer than it.
-// Then own doesn't know them, and a Resume goes on from them. by is that
-// entrypoint, or empty. A second program with own's can't be told from it. What
-// Claude Code writes by itself when it opens a session or ends is nobody's words.
-func SaidElsewhere(path string, own Holder) (by string, err error) {
-	if own.Entrypoint == "" || own.Started == 0 {
-		return "", nil // it can't be told
-	}
-	r, err := jsonl.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	r.Max = saidRow
-	for off := r.End; r.End-off < saidWithin; {
-		row, ok, err := r.Prev(off)
-		if err != nil || !ok {
-			return "", err
-		}
-		off = row.Off
-		if !bytes.Contains(row.Data, []byte(`"type":"user"`)) && !bytes.Contains(row.Data, []byte(`"type":"assistant"`)) {
-			continue // most of a file's bytes are in other rows
-		}
-		v, err := transcript.Decode(row.Data)
-		if err != nil || !spoken(v) {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, v.Get("timestamp").String())
-		if by = v.Get("entrypoint").String(); err != nil || at.UnixMilli() < own.Started || by == own.Entrypoint {
-			by = ""
-		}
-		return by, nil
-	}
-	return "", nil
-}
-
-// spoken says whether a row is the user's words or Claude's, of the main conversation.
-func spoken(v *transcript.Value) bool {
-	typ := v.Get("type").String()
-	if typ != "user" && typ != "assistant" {
-		return false
-	}
-	parsing.Lock()
-	defer parsing.Unlock()
-	events := rows.Parse(v, transcript.Context{})
-	if typ == "assistant" {
-		return len(events) > 0
-	}
-	return slices.ContainsFunc(events, func(e transcript.Event) bool { return e.Kind == "user" && e.User.Source == "prompt" })
 }

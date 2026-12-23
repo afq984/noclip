@@ -832,7 +832,7 @@ export type ClientMessage =
   /**
    * What was said in another program and the agent doesn't know, while `elsewhere` is
    * `both`; `said` is its own. Fetch gets `elsewhere.words`, dismiss `ok`, also a second
-   * time. `not_found` if it isn't there, or not any more.
+   * time. `not_found` if `said` isn't the current one, `internal` if the words can't be read.
    */
   | { t: "elsewhere.fetch" | "elsewhere.dismiss"; id: string; box: string; agent: string; said: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }

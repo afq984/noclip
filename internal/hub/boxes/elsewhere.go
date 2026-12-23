@@ -1,11 +1,12 @@
 package boxes
 
 // Another program in the session of a running host agent, such as claude
-// --resume in a terminal. The two don't hear each other, and Claude Code later
-// goes on from what was written last. So the agent gets no message meanwhile, nor
-// afterwards while one would cut off what was said there. The hub ends neither
-// of them (docs/decisions.md). Boxes aren't looked at: no terminal of the user's
-// is in one.
+// --resume in a terminal. The two don't hear each other, and a Resume later goes
+// on from only one. So the agent gets no message meanwhile, nor afterwards while
+// one would cut off what was said there. If the agent went on by itself, that is
+// cut off already: it's saved, for the user to see (unheard.go). The hub ends
+// neither of them (docs/decisions.md). Boxes aren't looked at: no terminal of the
+// user's is in one.
 
 import (
 	"context"
@@ -43,13 +44,14 @@ type others struct {
 }
 
 type elsewhere struct {
-	now   *hub.BoxElsewhere // as the app is told
-	own   claude.Holder     // the agent's own process, once its entry was read
+	now   *hub.BoxElsewhere // "open" or "written", as the app is told
+	came  int64             // while open, when its program started or came to the session
 	path  string            // the session's file, once there is one
 	shown int64             // its size when the page was last told to read it
-	size  int64             // of the file, when its last words were looked at
-	until time.Time         // look at them until then
-	lost  time.Time         // since when they can't be read
+	sides claude.Sides      // what was said in it, and which of that the agent knows
+	size  int64             // of the file, when that was read
+	until time.Time         // read it until then
+	lost  time.Time         // since when it can't be read
 }
 
 // lookElsewhere looks once for all agents, and tells what changed. What can't be
@@ -84,14 +86,29 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 	for _, why := range bad {
 		o.log("an entry of Claude Code's live sessions can't be judged: " + why)
 	}
+	said, err := readSaid(ctx, x.local.db, x.local.id)
+	if err != nil {
+		o.log("what was said elsewhere can't be read from the records: " + err.Error())
+		return
+	}
 	of := make(map[string]elsewhere)
 	for _, a := range all {
 		was, known := o.of[a.Run]
 		is := was
+		saved := said[a.Agent]
 		if !known {
 			is.size, is.until = -1, o.looked.Add(lookAfter)
+			if is.sides.From = -1; saved.app() != nil {
+				is.sides.From = saved.first
+			}
 		}
-		is.look(o, a.session, holders, bad, since)
+		is.look(o, a.session, holders, bad, saved.app() != nil, since)
+		news := is.judge(a, &saved, was.now, since)
+		if news {
+			if err := saveSaid(ctx, x.local.db, x.local.id, a.Agent, saved); err != nil {
+				o.log("what was said elsewhere can't be saved: " + err.Error())
+			}
+		}
 		// No frame tells of what another program files, nor of its last rows.
 		if was.now != nil || is.now != nil {
 			if size, ok := is.file(o, a.session); ok && size != is.shown {
@@ -100,13 +117,11 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 			}
 		}
 		of[a.Run] = is
-		if known && reflect.DeepEqual(was.now, is.now) {
-			continue
-		}
-		if tell := x.m.agents.Elsewhere; tell != nil {
+		same := known && reflect.DeepEqual(was.now, is.now)
+		if tell := x.m.agents.Elsewhere; tell != nil && !same {
 			tell(a.AgentRun, is.now)
 		}
-		if tell := x.m.agents.Changed; tell != nil && (known || is.now != nil) {
+		if tell := x.m.agents.Changed; tell != nil && (news || !same && (known || is.now != nil)) {
 			tell(a.AgentRun)
 		}
 	}
@@ -160,68 +175,118 @@ func (o *others) log(what string) {
 	}
 }
 
-// look finds what is so now. since is the time of a change it finds.
-func (e *elsewhere) look(o *others, session string, holders []claude.Holder, bad map[int]string, since int64) {
+// look finds which program has the session now, and reads what was added to its
+// file. saved says that the records have words the agent may yet get to know, and
+// since is the time of a change.
+func (e *elsewhere) look(o *others, session string, holders []claude.Holder, bad map[int]string, saved bool, since int64) {
 	own, rest := claude.Others(holders, session)
 	if own.PID != 0 && own.Entrypoint != claude.Terminal {
-		e.own = own
+		e.sides.Own = own
 	}
-	if e.now != nil && e.now.State == "open" {
-		// An entry that is being written, this one or the agent's own, ends nothing.
-		pid := e.now.PID
-		if bad[pid] != "" || slices.ContainsFunc(holders, func(h claude.Holder) bool { return h.PID == pid && h.Session == session }) {
-			e.until = o.looked.Add(lookAfter)
-			return
-		}
-	}
-	if len(rest) > 0 {
+	open := e.now != nil && e.now.State == "open"
+	// An entry that is being written, this one or the agent's own, ends nothing.
+	still := open && (bad[e.now.PID] != "" || slices.ContainsFunc(holders, func(h claude.Holder) bool { return h.PID == e.now.PID && h.Session == session }))
+	switch {
+	case still:
+	case len(rest) > 0:
 		h := rest[max(0, slices.IndexFunc(rest, func(h claude.Holder) bool { return h.Entrypoint == claude.Terminal }))]
 		e.now = &hub.BoxElsewhere{State: "open", Terminal: h.Entrypoint == claude.Terminal, Since: since, PID: h.PID}
-		e.until, e.size = o.looked.Add(lookAfter), -1 // the last words count again, also if there are no new ones
-		return
-	}
-	if e.now == nil && o.looked.After(e.until) {
-		return
+		e.came = h.Started
+		if since > 0 { // it may have opened another session first
+			e.came = max(e.came, since-2*lookEvery.Milliseconds())
+		}
+	case open:
+		e.now = nil
 	}
 	written := e.now != nil && e.now.State == "written"
-	if !written {
-		e.now = nil
+	if still || len(rest) > 0 {
+		e.until = o.looked.Add(lookAfter)
+	} else if !written && !saved && o.looked.After(e.until) {
+		return // no other program can have written
 	}
 	size, ok := e.file(o, session)
 	if ok && size == e.size {
 		e.lost = time.Time{}
 		return
 	}
-	if e.own.PID == 0 {
+	if e.sides.Own.PID == 0 {
 		return // without the agent's own entry nobody can tell
 	}
-	by, err := claude.SaidElsewhere(e.path, e.own)
-	if err != nil {
+	if err := e.sides.Read(e.path); err != nil {
 		if ok {
-			o.log("the end of a session's file can't be read: " + err.Error())
+			o.log("a session's file can't be read: " + err.Error())
 		}
 		if written && o.over(&e.lost) { // or messages would wait for good
-			e.now = nil
+			e.sides, e.size = claude.Sides{Own: e.sides.Own, From: e.sides.From}, -1
 		}
 		return
 	}
 	e.size, e.lost = size, time.Time{}
-	if by == "" {
-		e.now = nil
-	} else if !written {
-		e.now = &hub.BoxElsewhere{State: "written", Terminal: by == claude.Terminal, Since: since}
+}
+
+// judge tells by what was said whether the agent may get messages. Words that go
+// on from its own last ones a Resume takes in, so it gets none until then. Without
+// the others it went on already, or does when its turn ends. Those go to saved,
+// and judge says whether that changed.
+func (e *elsewhere) judge(a *liveAgent, saved *saidRow, was *hub.BoxElsewhere, since int64) (changed bool) {
+	open := e.now != nil && e.now.State == "open"
+	cut := a.turn || e.sides.Wrote > e.came // while it's open, whether what is said won't reach the agent
+	var next string                         // the program whose words a Resume takes in
+	var apart []claude.Said
+	for _, w := range e.sides.Unknown() {
+		switch {
+		case saved.said != "" && w.Off <= saved.last:
+			if !saved.dismissed {
+				apart = append(apart, w)
+			}
+		case w.At < e.sides.Own.Started: // the agent's Resume took it in, or the run before it saw to it
+		case a.turn || w.Apart:
+			apart = append(apart, w)
+			cut = cut || w.At >= e.came
+		default:
+			next = w.By
+		}
 	}
+	if n := len(apart); n > 0 {
+		gone := !open && was != nil && was.State == "open"
+		if last := apart[n-1]; last.ID != saved.said || gone {
+			if was != nil && was.State == "written" {
+				since = was.Since
+			}
+			*saved = saidRow{session: a.session, own: e.sides.Own.Entrypoint, said: last.ID, first: apart[0].Off, last: last.Off,
+				terminal: last.By == claude.Terminal, since: since}
+			changed = true
+		}
+	} else if saved.app() != nil && e.sides.Knows(saved.said) {
+		*saved, changed = saidRow{}, true
+	}
+	switch {
+	case open && cut != e.now.Both:
+		now := *e.now // the app's list has the old one
+		now.Both, e.now = cut, &now
+	case open:
+	case next == "":
+		e.now = nil
+	case e.now == nil:
+		e.now = &hub.BoxElsewhere{State: "written", Terminal: next == claude.Terminal, Since: since}
+	}
+	return changed
 }
 
 // file finds the session's file, and says how big it is. There is none before the
 // first message.
 func (e *elsewhere) file(o *others, session string) (size int64, ok bool) {
-	if e.path == "" {
-		e.path, _ = rows.Find(o.home, session)
+	return sizeOf(o.home, session, &e.path)
+}
+
+// sizeOf is how big a session's file in the user's home is. path keeps where it is.
+func sizeOf(home, session string, path *string) (size int64, ok bool) {
+	if *path == "" {
+		*path, _ = rows.Find(home, session)
 	}
-	file, err := os.Stat(e.path)
+	file, err := os.Stat(*path)
 	if err != nil {
-		e.path = "" // it may be elsewhere now
+		*path = "" // it may be elsewhere now
 		return 0, false
 	}
 	return file.Size(), true

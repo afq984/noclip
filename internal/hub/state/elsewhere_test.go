@@ -42,4 +42,16 @@ func TestElsewhere(t *testing.T) {
 	a.Driver = &hub.Driver{State: "live", Run: "k"}
 	r.BoxAgents(lineBox, []hub.Agent{a})
 	want("the next run", 1, nil)
+
+	// What the records say of it stays, but behind a program that is there now.
+	both := &hub.BoxElsewhere{State: "both", Said: "s", Since: 6}
+	a.Elsewhere = both
+	r.BoxAgents(lineBox, []hub.Agent{a})
+	want("the agent doesn't know what was said", 1, both)
+	r.Elsewhere(lineBox, a.Term, "k", open)
+	r.BoxAgents(lineBox, []hub.Agent{a})
+	want("a terminal came again", 1, open)
+	a.Driver = &hub.Driver{State: "ended", Run: "k"}
+	r.BoxAgents(lineBox, []hub.Agent{a})
+	want("the agent ended", 1, both)
 }
