@@ -158,6 +158,9 @@ type ToolResult struct {
 	Approved *Proposal `json:"approved,omitempty"`
 	Said     *Clip     `json:"said,omitempty"`
 }
+
+// QA is what the user answered to a question. Question is empty for one reply to
+// several questions.
 type QA struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`

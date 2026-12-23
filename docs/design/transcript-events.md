@@ -274,7 +274,10 @@ Each block becomes `result{callId: tool_use_id}`.
     `New = [newStart, newLines]`;
   - an empty or absent `originalFile` sets `Created`;
   - `agentId` (if it matches the agent-id pattern) sets `AgentID`;
-  - `answers` (an object keyed by question text) become `Answers`, in document order;
+  - `answers` (an object keyed by question text) become `Answers`, in document order. A pick is its label, several are
+    joined by `, `, and own words stand as typed;
+  - `response` beside `questions` and `answers`, one reply typed to the whole card, becomes an answer too: to the card's
+    one question, or with an empty `Question` if the card has several (measured with 2.1.332 and 2.1.355);
   - `exitCode`, `exit_code` or `returnCode` set `Exit`. None of them appear in 2.1.316 Bash
     results, whose keys are `stdout, stderr, interrupted, isImage, noOutputExpected,
     returnCodeInterpretation, persisted*`, so `Exit` is usually nil.
