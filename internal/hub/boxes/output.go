@@ -17,6 +17,7 @@ type decodedBatch struct {
 	code    string
 	refused map[int64]bool // all observations of each offending frame
 	faults  []streamRange
+	started bool // by another agent, which hears of its turns
 
 	used, runStart int64
 	digest         []byte
@@ -133,14 +134,15 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn,coalesce(d.turn,''),
 		coalesce((SELECT r.line_id FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE p.startup='waiting' AND i.box=p.box AND i.instance=p.instance AND i.process=p.process
-			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest
+			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
+		coalesce(s.starter,'owner')<>'owner'
 		FROM box_starts s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
 		WHERE s.box=? AND s.instance=? AND s.process=? AND s.job=? AND s.start_id=? AND b.runtime_dir=?
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
 		AND (s.kind<>'agent' OR (s.harness='claude' AND s.session=? AND d.job IS NOT NULL))`,
 		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session).
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest)
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started)
 	if err != nil {
 		return err
 	}

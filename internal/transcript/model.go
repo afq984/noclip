@@ -52,6 +52,9 @@ type Image struct {
 type From struct {
 	Agent string `json:"agent,omitempty"`
 	Name  string `json:"name,omitempty"`
+	// Event says that the message is noclip's notice about Agent, and what
+	// happened. The text is then what the agent said, if anything.
+	Event string `json:"event,omitempty"`
 }
 type UserMsg struct {
 	Clip

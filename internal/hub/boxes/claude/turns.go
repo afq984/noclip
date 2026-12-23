@@ -150,6 +150,9 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		}
 		fields := map[string]any{"subtype": clip(subtype, 64), "error": isError, "stop": clip(f.str("stop_reason"), 64),
 			"terminal": clip(f.str("terminal_reason"), 64)}
+		if n := d.Background; n != nil { // what goes on beside or after the turn
+			fields["agents"], fields["commands"] = n.Agents, n.Commands
+		}
 		switch {
 		case d.Turn != nil:
 			d.observe(end, "result", d.Turn.Key, "", "", fields)
