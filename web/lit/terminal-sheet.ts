@@ -77,13 +77,21 @@ export class HubTerminalSheet extends SheetElement {
     this.timer = setTimeout(() => (this.copied = false), 2000);
   }
   private command(a: Agent) {
-    // Another device may have resumed it since the list last came.
-    if (!this.model.online) return html`<p>Needs a live connection</p>`;
     // Pasted into a terminal, a control character in a folder's name could run something else.
     if (/\p{Cc}/u.test(a.cwd ?? ""))
       return html`<p>noclip can’t write a command for this folder’s name.</p>`;
     const command = terminalCommand(a.cwd ?? "", a.session!);
-    return html`<p>Run this on the computer noclip runs on:</p>
+    // Offline the command stays: with noclip itself down, a terminal is the way on. Another
+    // device may have resumed the agent since the list last came.
+    return html`${
+        this.model.online
+          ? nothing
+          : html`<p class="terminal-warning">
+              noclip isn’t connected, so the agent may be running again. With
+              both open, messages get lost.
+            </p>`
+      }
+      <p>Run this on the computer noclip runs on:</p>
       <div class="terminal-command">
         <code>${command}</code>
         <button class="btn btn-quiet" @click=${() => void this.copy(command)}>

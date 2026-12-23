@@ -170,14 +170,28 @@ test("a box's agent has none", async ({ page }) => {
   await expect(item(page)).toHaveCount(0);
 });
 
-test("offline there's no command: the agent may have been resumed since", async ({
+test("offline the command of an ended agent stays, with what that risks", async ({
   page,
 }) => {
   await open(page, { driver: ended });
   await ask(page);
   await expect(command(page)).toBeVisible();
+  await expect(sheet(page)).not.toContainText("isn’t connected");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(sheet(page)).toContainText(
+    "noclip isn’t connected, so the agent may be running again. With both open, messages get lost.",
+  );
+  await expect(command(page)).toBeVisible();
+});
+
+test("offline a running agent gets no command and no Stop", async ({
+  page,
+}) => {
+  await open(page);
+  await ask(page);
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(sheet(page)).toContainText("Needs a live connection");
+  await expect(stop(page)).toBeDisabled();
   await expect(command(page)).toHaveCount(0);
 });
 

@@ -323,7 +323,9 @@ agents off: "To continue it here, turn on host agents in hub.toml."
 "Stop agent…", whether it runs or not. The sheet gives `cd FOLDER && claude --resume ID` with Copy only
 once the agent has ended: two writers in one session lose messages. While it runs it has **Stop agent**,
 with no second question, and the command appears in the same sheet. Where the end isn't known, no
-command.
+command. Offline, the command of an ended agent stays, under "noclip isn't connected, so the agent may
+be running again. With both open, messages get lost.": with noclip down, the terminal is the way on. A
+folder name with control characters gets no command.
 
 **Interactions.** A live row opens `/a/…`, an ended one `/c/…`. Resume is out (§12). **Laptop:** a
 table with name, machine, kind, folder, prompts and last activity.

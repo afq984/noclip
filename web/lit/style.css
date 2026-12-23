@@ -712,6 +712,9 @@ hub-new-agent {
   overflow-wrap: anywhere;
 }
 /* A command to run elsewhere: whole, however long, with its Copy below. */
+.terminal-warning {
+  color: var(--attention-text);
+}
 .terminal-command {
   display: grid;
   justify-items: end;
