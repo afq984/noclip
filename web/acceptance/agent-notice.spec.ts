@@ -22,9 +22,9 @@ async function open(page: Page) {
 const each: [Notice, string][] = [
   [{ event: "ended", text: "Section 1 is built." }, "helper finished"],
   [{ event: "interrupted" }, "helper was interrupted"],
-  [{ event: "error", text: "Out of credit." }, "helper stopped with an error"],
+  [{ event: "error", text: "Out of credit." }, "helper hit an error"],
   [{ event: "stopped" }, "helper stopped"],
-  [{ event: "cut_off" }, "helper was cut off"],
+  [{ event: "cut_off" }, "helper stopped in the middle of its work"],
   [{ event: "failed", text: "No API key." }, "helper didn't start"],
   [{ event: "unknown" }, "Can't tell whether helper started"],
 ];
@@ -95,13 +95,17 @@ test.describe("on a phone", () => {
     await tell(page, [
       { event: "stopped", agent: "a-gone", name: "gone" },
       { event: "ended", text: "Ready.", name: "\u5be9".repeat(32) },
+      { event: "cut_off", name: "\u5be9".repeat(32) },
     ]);
-    const [gone, long] = await rows(page).all();
+    const [gone, long, longest] = await rows(page).all();
     await expect(gone!).toHaveText(/gone\s*stopped/);
     await expect(gone!.getByRole("button")).toHaveCount(0);
     // A long name gives way to what happened.
     const words = long!.locator("[aria-expanded] > span").first();
     await expect(words).toBeInViewport({ ratio: 1 });
+    await expect(
+      longest!.getByText("stopped in the middle of its work"),
+    ).toBeInViewport({ ratio: 1 });
     await long!.getByTestId("notice-agent").click();
     await expect(page).toHaveURL(/\/a\/box:host\/a-2-idle/);
   });

@@ -54,9 +54,9 @@ export function sender(from: { agent?: string; name?: string }) {
 const noticeWords: Record<NoticeEvent, [before: string, after: string]> = {
   ended: ["", "finished"],
   interrupted: ["", "was interrupted"],
-  error: ["", "stopped with an error"],
+  error: ["", "hit an error"],
   stopped: ["", "stopped"],
-  cut_off: ["", "was cut off"],
+  cut_off: ["", "stopped in the middle of its work"],
   failed: ["", "didn't start"],
   unknown: ["Can't tell whether", "started"],
 };

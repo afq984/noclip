@@ -645,8 +645,9 @@ conversation too, where Resume stands, and it opens the same sheet as under its 
 (tasks/first-day-ux-2.md, choice 2; first-day-ux-3.md, point 6).
 
 noclip's notice of an agent that this one started (api.md §2.9, `from.event`) is one quiet row, no
-bubble and no box: "helper finished", "helper was interrupted", "helper stopped with an error",
-"helper stopped", "helper was cut off", "helper didn't start", "Can't tell whether helper started".
+bubble and no box: "helper finished", "helper was interrupted", "helper hit an error",
+"helper stopped", "helper stopped in the middle of its work", "helper didn't start", "Can't tell
+whether helper started".
 What that agent said folds under the row, closed at first. Its name opens it, while it's in the
 list. Rows that follow each other stand together.
 
