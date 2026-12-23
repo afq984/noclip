@@ -231,7 +231,7 @@ func endSends(ctx context.Context, c *sql.Conn, id, instance, job string) error 
 	rows, err := c.QueryContext(ctx, `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN ''
 			WHEN s.process IS NULL THEN 'not_written' ELSE 'agent_gone' END
 		FROM box_requests r JOIN box_starts s USING(box,job) LEFT JOIN box_inputs i USING(box,source,request_key)
-		WHERE r.box=? AND s.instance=? AND ? IN ('',s.job) AND r.request_key GLOB 'send/*'
+		WHERE r.box=? AND s.instance=? AND ? IN ('',s.job) AND (r.request_key GLOB 'send/*' OR r.request_key GLOB 'notice/*')
 		AND `+runGoing+` AND (r.state='held' OR i.outcome='pending' OR i.outcome='written' AND `+sentReceipts+`=0)
 		ORDER BY r.hub_id`, id, instance, job)
 	if err != nil {

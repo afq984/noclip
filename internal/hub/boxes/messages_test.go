@@ -56,6 +56,15 @@ func TestMessagingByBox(t *testing.T) {
 		if s.StockVersion != version || told != (version == 2) {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
+		// Only an agent that another one started has a starter to tell.
+		for starter, reports := range map[string]bool{"": false, "a-1": version == 2} {
+			c := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine, Starter: starter}
+			cmd, err := claudeCommand("/home/u", &c, m, "/state")
+			check(t, err)
+			if said := strings.Contains(strings.Join(cmd.Args, " "), "Your starter gets your last message"); said != reports {
+				t.Errorf("%s, started by %q: %q", box, starter, cmd.Args)
+			}
+		}
 		// A resume keeps its origin's version.
 		s.Operation = "resume"
 		again, err := claudeCommand("/home/u", &s, m, "/state")

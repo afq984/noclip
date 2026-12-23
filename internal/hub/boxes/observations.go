@@ -268,6 +268,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
+		if decision == "applied" && e.Kind == "result" && batch != nil {
+			if err := batch.turnEnded(ctx, c, k, e); err != nil {
+				return err
+			}
+		}
 		if decision != "applied" || batch != nil {
 			continue
 		}

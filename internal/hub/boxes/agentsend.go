@@ -246,10 +246,15 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	return got.Agent, err
 }
 
-// heading is noclip's line above an agent's text. An agent chose the name, so it
-// comes last, after all that noclip says, and keeps nothing that could end its
-// quotation, break the line or pass for noclip's tag.
+// heading is noclip's line above an agent's text.
 func heading(relation, id, name string) string {
+	return headingStart + relation + ", " + named(id, name) + headingEnd + "\n\n"
+}
+
+// named is an agent's ID and name in a line of noclip's. An agent chose the
+// name, so it keeps nothing that could end its quotation, break the line or pass
+// for noclip's tag.
+func named(id, name string) string {
 	name = strings.Map(func(r rune) rune {
 		switch {
 		case !unicode.IsGraphic(r):
@@ -263,11 +268,10 @@ func heading(relation, id, name string) string {
 		}
 		return r
 	}, name)
-	line := headingStart + relation + ", " + id
-	if name != "" {
-		line += `, named "` + name + `"`
+	if name == "" {
+		return id
 	}
-	return line + headingEnd + "\n\n"
+	return id + `, named "` + name + `"`
 }
 
 // quoteMark stands before every line of an agent's text, so that nothing in it

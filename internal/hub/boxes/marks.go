@@ -29,7 +29,8 @@ const (
 
 // promptRecord is what the records say of one line.
 type promptRecord struct {
-	source, kind, name string // name is the sending agent's
+	source, kind, name string // name is the sending agent's, or of the one that a notice is about
+	event              string // a notice's
 	sum                []byte // of what was sent, without noclip's line and marks
 }
 
@@ -76,6 +77,10 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 				if text, ok := underHeading(u.Text, agent); ok {
 					u.From.Agent, u.From.Name, u.Text = agent, r.name, text
 				}
+			} else if agent, ok := strings.CutPrefix(r.source, noclipSource); ok {
+				if text, ok := underNotice(u.Text, agent); ok {
+					*u.From, u.Text = transcript.From{Agent: agent, Name: r.name, Event: r.event}, text
+				}
 			}
 		// The records may lack the line: a list of joined prompts could miss
 		// one, or the hub's state may be newer than the session. noclip's tag is
@@ -94,21 +99,24 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	}
 	// Lines are indexed within their run, so this looks each up in each of the
 	// box's runs, and doesn't grow with all that was ever sent.
-	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.kind,r.body_sha,
-		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,?3)),'')
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.request_key,r.kind,r.body_sha,
+		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,instr(r.source,':')+1)),'')
 		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
 		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))`,
-		box, string(list), len(agentSource)+1)
+		box, string(list))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	records := map[string]promptRecord{}
 	for rows.Next() {
-		var line string
+		var line, key string
 		var r promptRecord
-		if err := rows.Scan(&line, &r.source, &r.kind, &r.sum, &r.name); err != nil {
+		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.name); err != nil {
 			return nil, err
+		}
+		if about, ok := strings.CutPrefix(key, noticeKey); ok {
+			r.event, _, _ = strings.Cut(about, "/")
 		}
 		records[line] = r
 	}
@@ -145,4 +153,17 @@ func underHeading(text, agent string) (string, bool) {
 	}
 	// A joined row's blocks can end in a newline that the harness added.
 	return unquote(strings.TrimSuffix(said, "\n"))
+}
+
+// underNotice is what a notice says that its agent said, or "" if it says nothing
+// of that. It isn't ok if there is anything else.
+func underNotice(text, agent string) (string, bool) {
+	line, said, found := strings.Cut(strings.TrimSuffix(text, "\n"), "\n\n")
+	if !strings.HasPrefix(line, noticeStart) || !strings.Contains(line, ": "+agent) || strings.Contains(line, "\n") {
+		return "", false
+	}
+	if !found {
+		return "", true
+	}
+	return unquote(said)
 }

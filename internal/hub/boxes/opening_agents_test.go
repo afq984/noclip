@@ -6,10 +6,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 )
@@ -175,18 +178,57 @@ func TestOpenBacklog(t *testing.T) {
 
 // Agents that never stop writing keep the journal full, and one has part of a
 // line out. Nothing tells then whether the line is stuck, so the box opens after a
-// while, says so in the log, and still takes messages.
-func TestOpenFullJournal(t *testing.T) {
+// while, and says so in the log.
+func TestOpenAnyway(t *testing.T) {
 	defer func(d time.Duration) { openAnyway = d }(openAnyway)
-	openAnyway = time.Second
+	openAnyway = 300 * time.Millisecond
+	part, line := []byte(`{"type":"assistant`), []byte(streamMore)
+	for name, other := range map[string]bool{"its own stderr": false, "another's stdout": true} {
+		t.Run(name, func(t *testing.T) {
+			var said logged
+			log.SetOutput(&said)
+			defer log.SetOutput(os.Stderr)
+			p := readyPeer(t)
+			procs := []wire.Process{{Number: 1, Stdout: wire.Stream{End: int64(len(part)), Full: true}}}
+			more := &procs[0].Stderr
+			if other {
+				p.claude(t, p.b, secondLine, 2)
+				p.exec(t, "UPDATE box_processes SET startup='ready'")
+				procs = append(procs, wire.Process{Number: 2})
+				more = &procs[1].Stdout
+			}
+			more.Full = true
+			begun := time.Now()
+			x := p.opens(t, t.Context(), recoveryFrames(t, p.l, p.b), func(q recoveryFrame) wire.Reply {
+				switch {
+				case q.Op == "list": // more has come at each look
+					more.End += int64(100 * len(line))
+					return wire.Reply{Processes: slices.Clone(procs)}
+				case q.Op == "read" && q.Process == 1 && q.Stream == "stdout":
+					return wire.Reply{Data: part[q.Offset:], First: q.Consumed, Full: true}
+				case q.Op == "read" && (q.Stream == "stdout") == other && q.Offset < more.End:
+					return wire.Reply{Data: line, First: q.Consumed, Full: true}
+				}
+				return idleBox(t)(q)
+			})
+			check(t, x.err)
+			if took := time.Since(begun); took < openAnyway {
+				t.Error("too early, after", took)
+			}
+			if text := said.String(); strings.Count(text, "with its journal full") != 1 || !strings.Contains(text, "and "+firstLine+" has part") {
+				t.Errorf("logged %s", text)
+			}
+		})
+	}
+}
+
+// A real box opens like that too, and still takes messages.
+func TestOpenFullJournal(t *testing.T) {
 	const part = `printf '{"type":"assistant'; `
 	const flood = `long=$(head -c 60000 /dev/zero | tr '\0' x); wait go; while needed; do i=0; while [ $i -lt 50 ]; do i=$((i+1)); printf '{"type":"assistant","n":"%s"}\n' "$long"; done; done`
 	for name, scripts := range map[string][2]string{"its own stderr": {part + "( " + flood + " ) >&2", "read -r line"},
 		"another's stdout": {part + "read -r line", flood}} {
 		t.Run(name, func(t *testing.T) {
-			var said logged
-			log.SetOutput(&said)
-			defer log.SetOutput(os.Stderr)
 			f := liveFleet(t, 1)
 			f.paired(t, "device")
 			id := f.ids[0]
@@ -205,23 +247,25 @@ func TestOpenFullJournal(t *testing.T) {
 			for _, dir := range dirs {
 				check(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0600))
 			}
-			time.Sleep(4 * time.Second) // the journal fills
-			begun := time.Now()
+			f.fills(t, id)
 			f.hub(t)
-			f.opened(t, id)
-			took := time.Since(begun)
-			t.Log("opened after", took)
-			if took < openAnyway {
-				t.Error("too early")
-			}
+			within(t, time.Minute, "the box to open", func() bool { return f.m.open(id) })
 			rid := f.rid(t, id, f.message(t, "device", id, "c", "1"))
-			until(t, "the message", func() bool { return f.appSays(t, "device")[rid].Outcome == "delivered" })
-			t.Log("a message was delivered after", time.Since(begun)-took)
-			if text := said.String(); strings.Count(text, "with its journal full") != 1 || !strings.Contains(text, "and a has part") || strings.Contains(text, "closed for now") {
-				t.Errorf("logged %s", text)
-			}
+			within(t, time.Minute, "the message", func() bool { return f.appSays(t, "device")[rid].Outcome == "delivered" })
 		})
 	}
+}
+
+// fills waits until a box's journal is full. Without a hub it stays so.
+func (f *fleet) fills(t *testing.T, id string) {
+	t.Helper()
+	box := client.New(launch.SocketPath(f.s.RuntimeDir, id), "")
+	defer box.Close()
+	within(t, time.Minute, "the journal to fill", func() bool {
+		w, err := box.Watch(t.Context(), 0, 0)
+		check(t, err)
+		return slices.ContainsFunc(w.Processes, func(p wire.Process) bool { return p.Stdout.Full || p.Stderr.Full })
+	})
 }
 
 // What one visit left unread doesn't keep a box closed. A line that may be stuck
