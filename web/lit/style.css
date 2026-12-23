@@ -1134,12 +1134,20 @@ hub-new-agent {
   color: var(--text-muted);
 }
 .step .target {
+  /* Not `.target`'s flex box, which takes no ellipsis. */
+  display: block;
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The ellipsis stands where the text starts to be cut; the path itself still reads left to
+   right, in its <bdi>. */
+.step .target--path {
+  direction: rtl;
+  text-align: left;
 }
 /* A plan in the conversation is something to read: its words, not a tool's name and output. */
 .plan-row .step .tool {
