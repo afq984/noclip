@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -125,6 +126,47 @@ func TestAgentsStatus(t *testing.T) {
 	}
 	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it may still run its turn
 	read("unknown", 1, true, true)
+}
+
+// The count kept on the driver is the count of applied results, whatever is
+// saved twice or rolled back.
+func TestAgentsCompletionCount(t *testing.T) {
+	p := newOutputPeer(t)
+	ctx := t.Context()
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	count := func(want int) {
+		t.Helper()
+		var kept, fresh int
+		check(t, p.db.DB.QueryRow(`SELECT d.completions,(SELECT count(*) FROM box_starts n JOIN box_events e
+			USING(box,instance,process) WHERE n.box=d.box AND n.agent=d.agent AND e.kind='result' AND e.decision='applied')
+			FROM box_drivers d WHERE d.box=?`, p.b.ID).Scan(&kept, &fresh))
+		if kept != want || fresh != want {
+			t.Fatalf("kept %d, counted %d, want %d", kept, fresh, want)
+		}
+	}
+	p.feed(t, startedFrame)
+	in, d := p.decode(t, resultFrame, "")
+	check(t, p.commit(ctx, p.k, in, d))
+	count(1)
+	check(t, p.commit(ctx, p.k, in, d)) // the same output again
+	p.restart(t)
+	check(t, p.commit(ctx, p.k, in, d))
+	count(1)
+	const add = `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,version,payload,decision)
+		SELECT box,instance,process,'stdout',1000000,0,'result','other',1,x'','applied' FROM box_processes`
+	cut := errors.New("cut")
+	if err := p.db.Tx(ctx, func(c *sql.Conn) error {
+		_, err := c.ExecContext(ctx, add)
+		return errors.Join(err, cut)
+	}); !errors.Is(err, cut) {
+		t.Fatal(err)
+	}
+	count(1)
+	p.exec(t, add)
+	if _, err := p.db.DB.Exec(add); err == nil {
+		t.Fatal("saved an event twice")
+	}
+	count(2)
 }
 
 // A hub that never used boxes has no tables to read.

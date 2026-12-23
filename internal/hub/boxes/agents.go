@@ -87,15 +87,14 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
 		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
-		coalesce((SELECT t.end_offset FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
-			AND t.process=p.process AND t.turn=d.turn AND t.kind='turn' AND t.decision='applied' ORDER BY t.end_offset DESC LIMIT 1),0),
-		EXISTS (SELECT 1 FROM box_events q WHERE q.box=p.box AND q.instance=p.instance AND q.process=p.process
+		coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
+			AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0),
+		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance AND q.process=p.process
 			AND q.turn=d.turn AND q.kind='question' AND q.decision='applied' AND NOT EXISTS
-			(SELECT 1 FROM box_events w WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
-			AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
+			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
+			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
 			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
-		(SELECT count(*) FROM box_starts n JOIN box_events e USING(box,instance,process)
-			WHERE n.box=d.box AND n.agent=d.agent AND e.kind='result' AND e.decision='applied')
+		d.completions
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
