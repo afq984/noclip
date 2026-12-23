@@ -1431,6 +1431,8 @@ test("sheets without a chat title retain their close button layout", async ({
   await oldClose.click();
 
   await page.goto("/?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
   await page.getByRole("button", { name: /^Connection: .*Details$/ }).click();
   const healthSheet = page.getByRole("dialog", { name: "Connection details" });
   const healthClose = healthSheet.getByRole("button", { name: "Close dialog" });

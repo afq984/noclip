@@ -1,6 +1,15 @@
 import "./style.css";
 import { boxPreviewRefused } from "../shared/preview.ts";
 
+// Whether the keyboard is in use, for the ring around what has the focus (style.css).
+const root = document.documentElement;
+addEventListener(
+  "keydown",
+  () => root.toggleAttribute("data-keys", true),
+  true,
+);
+addEventListener("pointerdown", () => root.removeAttribute("data-keys"), true);
+
 function notice(title: string, text: string) {
   const empty = document.createElement("div");
   empty.className = "empty";

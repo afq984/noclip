@@ -144,7 +144,7 @@ for (const [what, query, how] of [
     if (how) {
       const line = (await page.locator(".list-how").boundingBox())!;
       const box = (await page
-        .getByRole("button", { name: "+ New box" })
+        .getByRole("button", { name: "New box" })
         .boundingBox())!;
       expect(box.y).toBeGreaterThan(line.y);
     }
@@ -391,9 +391,7 @@ test("the width cuts a long name, and the marks after it stay", async ({
   expect(cut.width).toBeGreaterThanOrEqual(20);
 });
 
-test("“Nothing needs you” isn't in the colour of what does", async ({
-  page,
-}) => {
+test("“Needs you” is there only while something does", async ({ page }) => {
   await page.goto("/?mock=1");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const heading = page.getByTestId("needs-you").getByRole("heading");
@@ -414,8 +412,8 @@ test("“Nothing needs you” isn't in the colour of what does", async ({
     });
   });
   await page.reload();
-  await expect(heading).toHaveText("Nothing needs you");
-  await expect(heading).not.toHaveClass(/group-h--attention/);
+  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  await expect(heading).toHaveCount(0);
 });
 
 // A part that has nothing to say leaves no separator behind.

@@ -113,7 +113,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         class="group-h"
         @click=${() => this.dispatchEvent(new CustomEvent("box-new", { bubbles: true }))}
       >
-        <span>+ New box</span
+        ${icon("plus")}<span>New box</span
         ><span class="note"
           >${waiting && !m.boxSupport.off ? "Creating…" : ""}</span
         >
@@ -313,7 +313,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         @click=${() => toggleStopped(m, box)}
       >
         <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
-        ><span class="chev" aria-hidden="true">›</span>
+        ><span class="chev" aria-hidden="true"></span>
       </button>
       ${shown ? repeat(ended, agentKey, (a) => this.row(a)) : nothing}`;
   }
@@ -339,14 +339,22 @@ export class HubAgents extends SignalWatcher(LitElement) {
     >
       <header class="pane-header">
         <h1>Agents</h1>
-        <button
-          class="health"
-          data-state=${this.health.toLowerCase()}
-          aria-label=${`Connection: ${this.health}. Details`}
-          @click=${this.showHealth}
+        ${
+          // Said only while something is wrong, and not of a break of a moment.
+          this.health === "Live" || this.health === "Connecting"
+            ? nothing
+            : html`<button
+                class="health"
+                data-state=${this.health.toLowerCase()}
+                aria-label=${`Connection: ${this.health}. Details`}
+                @click=${this.showHealth}
+              >
+                ${this.health}
+              </button>`
+        }
+        <span class="sr-only" role="status"
+          >${this.health === "Live" || this.health === "Connecting" ? "" : this.health}</span
         >
-          ${this.health}
-        </button>
         ${
           canStartAgents(m)
             ? html`<button
@@ -376,13 +384,14 @@ export class HubAgents extends SignalWatcher(LitElement) {
       </header>
       <div class="list-scroll">
         ${
-          // Of no agents at all, nothing is said here: "No agents running" says it below.
-          m.agents.length
+          this.displayedNeeds.length
             ? html`<section data-testid="needs-you" class="needs-section">
-                <h2
-                  class=${`group-h ${this.displayedNeeds.length ? "group-h--attention" : ""}`}
-                >
-                  ${this.displayedNeeds.length ? html`<span>Needs you<span class="count"> · ${this.displayedNeeds.length}</span></span>` : "Nothing needs you"}
+                <h2 class="group-h group-h--attention">
+                  <span
+                    >Needs you<span class="count"
+                      >${` · ${this.displayedNeeds.length}`}</span
+                    ></span
+                  >
                 </h2>
                 ${this.displayedNeeds.map((a) => this.row(a, true))}
               </section>`
@@ -434,7 +443,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                   >
                     ${icon(host ? "host" : "box")}<span class="box-name"
                       >${host ? "Host" : html`<span class="sr-only">Box </span>${box.label}`}</span
-                    ><span class="chev" aria-hidden="true">›</span
+                    ><span class="chev" aria-hidden="true"></span
                     ><span
                       class=${`note note--box ${boxWaits(note) ? "note--waits" : ""}`}
                       >${note}</span
@@ -521,7 +530,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         @click=${() => m.toggleMachine(machine.m)}
                       >
                         <span>${machine.label}</span
-                        ><span class="chev" aria-hidden="true">›</span
+                        ><span class="chev" aria-hidden="true"></span
                         ><span class="note"
                           >${machine.state === "up" ? "" : machine.state === "incompatible" ? "version doesn't match" : `not connected${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
                         >
@@ -546,7 +555,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         >Managed<span class="count"
                           >${` · ${managed.length}`}</span
                         ></span
-                      ><span class="chev" aria-hidden="true">›</span
+                      ><span class="chev" aria-hidden="true"></span
                       ><span class="note"
                         >${working ? `${working} working` : ""}</span
                       >

@@ -170,7 +170,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           this.model.unfold("tool", e.uid, this.expanded);
         }}
       >
-        <span class="chev" aria-hidden="true">›</span
+        <span class="chev" aria-hidden="true"></span
         ><span class="tool">Plan</span
         ><span class="target"><bdi>${e.proposal ? e.title : ""}</bdi></span>
         ${ending ? html`<span class="chip">${ending}</span>` : nothing}
@@ -226,7 +226,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           this.model.unfold("tool", e.uid, this.expanded);
         }}
       >
-        <span class="chev" aria-hidden="true">›</span
+        <span class="chev" aria-hidden="true"></span
         ><span class="tool">Question</span
         ><span class="target"
           ><bdi>${questions[0]?.question ?? e.title}</bdi></span
@@ -280,7 +280,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     return html`<div class="steps">
       <details data-testid="agent-message" ?open=${!e.from!.agent}>
         <summary class="step step--msg">
-          <span class="chev" aria-hidden="true">›</span>
+          <span class="chev" aria-hidden="true"></span>
           <span class="tool">Message</span
           ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
           <span class="target">${e.text.split("\n", 1)[0]}</span>
@@ -338,7 +338,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 }}
               >
                 <span>${after}</span
-                ><span class="chev" aria-hidden="true">›</span>
+                ><span class="chev" aria-hidden="true"></span>
               </button>`
             : html`<span>${after}</span>`
         }
@@ -385,7 +385,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ?open=${this.opened}
             >
               <summary class="step step--thinking">
-                <span class="chev" aria-hidden="true">›</span
+                <span class="chev" aria-hidden="true"></span
                 ><span class="tool">Thinking</span
                 ><span class="target"
                   >${e.hidden ? "(hidden)" : e.text.split("\n")[0] || "reasoning"}</span
@@ -418,7 +418,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               this.model.unfold("tool", e.uid, this.expanded);
             }}
           >
-            <span class="chev" aria-hidden="true">›</span
+            <span class="chev" aria-hidden="true"></span
             ><span class="tool"
               >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.name}</span
             >${
@@ -477,7 +477,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         body = this.orphan
           ? html`<details ?open=${this.opened}>
               <summary class="step">
-                <span class="chev" aria-hidden="true">›</span
+                <span class="chev" aria-hidden="true"></span
                 ><span class="tool">Result</span
                 ><span class="target">${this.callName}</span>
               </summary>
@@ -520,7 +520,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   </p>`
                 : html`<details class="steps" ?open=${this.opened}>
                     <summary class="step">
-                      <span class="chev" aria-hidden="true">›</span>${
+                      <span class="chev" aria-hidden="true"></span>${
                         heading
                           ? html`<span class="tool">${heading}</span>`
                           : html`<span class="tool">System</span

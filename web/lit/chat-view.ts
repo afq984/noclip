@@ -174,7 +174,7 @@ export function messageRow(
           data-event-id=${i === 0 ? call.id : nothing}
         >
           <summary class="step step--msg">
-            <span class="chev" aria-hidden="true">›</span>
+            <span class="chev" aria-hidden="true"></span>
             <span class="tool">Message</span
             >${row.direction ? html`<span class="msg-dir">${row.direction}</span>` : nothing}
             <span class="target">${row.text.split("\n", 1)[0]}</span>

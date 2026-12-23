@@ -1554,7 +1554,7 @@ test("an agent with no times shows no duration", async ({ page }) => {
 });
 
 // app-boxes-buttons-ux.md §2: New box.
-const newBox = (page: Page) => page.getByRole("button", { name: "+ New box" });
+const newBox = (page: Page) => page.getByRole("button", { name: "New box" });
 /** Opens the sheet and waits until it takes presses. */
 async function sheet(page: Page) {
   await newBox(page).click();
@@ -1596,7 +1596,7 @@ test("New box makes a box, closes its sheet and starts the box", async ({
   await expect(groups.locator(".note--box")).toHaveText("");
   // The row follows the last box.
   await expect(page.locator(".machine-groups > :nth-child(2)")).toContainText(
-    "+ New box",
+    "New box",
   );
   await expect(await sheet(page)).not.toContainText("A box is a separate");
 });

@@ -158,7 +158,7 @@ for assistive technology only.
 | Loading with cache | cached list at once, stale-styled until the snapshot lands |
 | Offline / reconnecting | strip "Offline · showing 14:02" (§8.3); all rows stale |
 | One machine unreachable | only that group goes stale |
-| Nothing needs you | header reads "Nothing needs you" (one line); the section shrinks under settle-then-move |
+| Nothing needs you | the section and its heading are gone, under settle-then-move |
 | Agent gone | row reads "– Ended 14:10" in place and leaves on the next visit to the list; History keeps it |
 | No agents | "No agents running", and the New agent button where an agent can be started. With no host and no box at all: "To start one here, turn on host agents in hub.toml, or make a box." "+ New box" comes last. No *Needs you*; on desktop the middle holds the button or nothing |
 | Unpaired | Pairing screen |
@@ -556,7 +556,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 
 ```
 ┌──────────────────────────────────────┐
-│ Agents                      Live ⟲ ⚙ │
+│ Agents                         + ⟲ ⚙ │
 ├──────────────────────────────────────┤
 │ NEEDS YOU · 2                        │
 │ ◌ docs          Outcome unknown · 6m │
@@ -636,7 +636,7 @@ the field opens Screen (unknown status).
 its preview server" and starts nothing: no app, storage, push hand-off or transport. A banner
 reads "Preview · simulated boxes" with **Reset**, which clears the preview's own device data, or
 says why it couldn't, and reloads the preview's other tabs first so none can save older state.
-The connection reads "Simulated" where the wireframe shows the app's "Live". The preview makes no hub connections, never opens the app's own storage or push
+The connection always reads "Simulated" beside the title (§8.3). The preview makes no hub connections, never opens the app's own storage or push
 hand-off, and its reply delays say nothing about real latency. Creating and deleting boxes, starting
 agents, and box tools come later.
 
@@ -1153,17 +1153,18 @@ ack return a fresh frame. A "Paused" toggle stops live frames.
 
 | Mark | Word | Meaning |
 |---|---|---|
-| green dot | Live | live; median RTT < 800 ms |
-| amber dot | Slow | RTT > 800 ms, or slow mode on |
-| amber ring | Reconnecting | socket closed, or 2 heartbeats missed (20 s heartbeat); shown after a 1 s grace |
+| none | none | live; median RTT < 800 ms |
+| grey dot | Slow | RTT > 800 ms, or slow mode on |
+| grey ring | Reconnecting | socket closed, or 2 heartbeats missed (20 s heartbeat); shown after a 1 s grace |
 | red square | Offline | browser offline, or 3 reconnects failed |
 
-Its glyphs never reuse a status mark. The mark always sits in the same header slot, sized for the
-longest word. A strip appears only for a standing condition and
+Its glyphs never reuse a status mark. The word shows only while something is wrong. It stands beside
+"Agents", or, in a list narrower than 320 px, in its place: the heading stays for screen readers, and
+the word is announced as a status. It isn't amber, since nothing waits for the user there. A strip appears only for a standing condition and
 sits under the header on a solid ground; the conversation starts below it, text never shows through
 it, and the scroll position doesn't move when it comes or goes: "Reconnecting…" (after 5 s), "Offline ·
 showing 14:02 · 2 messages held [Retry]", "Hub can't reach devbox since 14:02"; recovery shows "Back
-online" for 1.5 s. Tapping the mark opens the connection sheet: RTT (median, p90), bytes this
+online" for 1.5 s. Tapping the word, or "Connection details" in Settings, opens the connection sheet: RTT (median, p90), bytes this
 session, slow mode (auto / on / off), per-machine reachability, held sends with Cancel, ⟳ Resync. An
 auth failure is not a connection state; it goes to Pairing.
 

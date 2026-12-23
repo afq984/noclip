@@ -1,5 +1,6 @@
 import { LitElement, html, type TemplateResult } from "lit";
 import { SignalWatcher } from "@lit-labs/signals";
+import { icon } from "./icons.ts";
 
 /** A sheet that opens under a finger: the further taps of a double or triple tap do nothing in it,
  * its backdrop included (press-guard.ts, by the backdrop's class). It closes on Escape wherever
@@ -50,7 +51,7 @@ export class SheetElement extends SignalWatcher(LitElement) {
           aria-label="Close dialog"
           @click=${() => this.close()}
         >
-          ×
+          ${icon("close")}
         </button>
         ${content}
       </section>

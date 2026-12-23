@@ -134,7 +134,7 @@ export function blocks(
               data-event-id=${`steps:${placeKey(chunk[0]!)}`}
               data-uid=${ifDefined(chunk[0]!.uid)}
             >
-              <span class="chev" aria-hidden="true">›</span
+              <span class="chev" aria-hidden="true"></span
               ><span class="tool">${steps} steps</span
               ><span class="target"
                 >${parts.join(", ")}${failures ? ` · ${failures} failed` : ""}</span

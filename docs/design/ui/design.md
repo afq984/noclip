@@ -81,16 +81,25 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 ## Components
 
 **Agent list row (`.row`).** T3 Code's sidebar row: a two-line grid with 6/10 px padding and an 8 px
-radius; a one-line row is 32 px with a mouse and 44 px on touch. Hover is T3 Code's quiet row hover,
-and the selected row a white card (7 % white on black in dark) with a hairline ring. Line 1: a 12 px
+radius; a one-line row is 32 px with a mouse and 44 px on touch. Hover tints the row
+grey, 6 % of zinc-900 (9 % of white in dark): T3 Code's own can hardly be seen. The selected row is a
+white card (15 % in dark) with a hairline ring, so the two differ. Line 1: a 12 px
 CSS-shape mark, the name (14/20, 500) and "Word · age" (12 px) on the right; the name gives way
 first. Line 2: 12 px muted with an ellipsis; in *Needs you* it starts with the box or machine and is
 full-contrast. Marks: ▲ blocked, ✕ error,
 ● done, half disc working, ring idle, dashed ring unknown, bar ended; flags ■ unseen, ✎ draft. A
 blocked agent keeps a one-line slot in its group, so the group never moves. Group headers: T3 Code's
-section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch.
+section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch; their arrow is a drawn
+14 px mark, never a letter, which a font places as it likes. The sidebar's icon buttons are 28 px with
+a mouse, their marks 16 px; the first mark and the last stand where the rows' content begins and ends.
 
-**Transcript blocks.** Blocks sit 16 px apart, paragraphs 12, turns 24.
+**The conversation's column.** Text, field, cards, strips and filter stand between the same two lines
+at every width, with a scroll bar or without. The margin is 16 px up to a room of 480 px, grows evenly
+to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
+
+**Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
+12; turns 24. Rows of the agent's work that follow each other touch, and their arrows stand where the
+text starts.
 
 - **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
   radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose.
@@ -153,8 +162,8 @@ section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch.
 
 - **A card, always shown:** T3 Code's composer, 16 px radius with a soft shadow. A borderless field
   on top grows from 44 px to six lines (16/24 on touch, 14/24 with a mouse); attach and a round Send
-  sit below it, 32 px with a mouse and 44 px on touch. A focused field draws a 2 px focus-colour ring
-  on the card. The card shares the transcript's 736 px column. Send keeps the arrow for Send and Queue,
+  sit below it, 32 px with a mouse and 44 px on touch. With the cursor in the field the card's
+  line is darker. The card shares the transcript's 736 px column. Send keeps the arrow for Send and Queue,
   and shows a tray (Hold) or terminal (Type); the word is hidden text inside it. For every state
   but Send, a quiet 12 px line in the card's bottom row, between attach and Send, says what will
   happen: "Sends when the turn ends".
@@ -196,12 +205,19 @@ Keycaps appear only under `pointer: fine`.
 
 ## Accessibility
 
-- **Targets:** 44 px or more on touch (options 44, the typed row 52). Under `pointer: fine`, tool
-  rows, one-line list rows, group headers, the segmented control, attach and Send drop to 32 px,
-  above WCAG 2.2's 24. Measured: 0 targets under
+- **Targets:** 44 px or more on touch (options 44, the typed row 52). Under `pointer: fine` controls
+  and rows drop to T3 Code's 32 px, the sidebar's and the segmented control's buttons to 28, above
+  WCAG 2.2's 24; a link in a text is as high as its line. Measured: 0 targets under
   44 px on every phone screen, keyboard-up included.
-- **Focus:** `:focus-visible` draws a 2 px primary ring at a 2 px offset; fields use an inset ring,
-  and the composer's is drawn on its card.
+- **Focus:** whoever uses the keyboard sees a 2 px primary ring just inside the control (outside one
+  that has the primary colour itself). A press with a mouse or finger takes it away until the next
+  key, also where a dialog then takes the focus. A text field shows its cursor and a darker line
+  instead, however the focus came.
+- **Hover** shows on everything that can be pressed, by one tint that works on every surface, and a
+  stronger one while pressed. Touch has none, so nothing stays marked after a tap.
+- **Scroll bars** with a mouse are 6 px, with no arrows and no track, as T3 Code's; the mouse takes
+  hold of 10 px, and under it they are drawn that wide. They lie in the margin, so rows keep their
+  place. Nothing but code, tables and the Screen scrolls sideways.
 - **Contrast:** text keeps 4.5:1 on every surface, tinted ones included, in both themes
   (`tokens.spec.ts`); light muted text is a step darker than T3 Code's zinc-500 for that.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;

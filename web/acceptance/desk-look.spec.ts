@@ -1,0 +1,254 @@
+import { expect, test } from "../shared/browser-test.ts";
+import type { Locator, Page } from "../shared/browser-test.ts";
+
+// How the app looks at the owner's desk: a window of 1106 x 723 at 150 %, with scroll bars that
+// take room. Headless Chromium hides them unless it's told not to.
+test.use({
+  launchOptions: {
+    chromiumSandbox: false,
+    executablePath: process.env.NOCLIP_CHROMIUM_BIN!,
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  },
+});
+const desk = {
+  viewport: { width: 1106, height: 723 },
+  deviceScaleFactor: 1.5,
+};
+const row = (page: Page, id: string) =>
+  page.locator(`.machine-groups [data-agent="${id}"]`);
+async function open(page: Page, query: string) {
+  await page.goto(`/?mock=1${query}`);
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+}
+/** What can be scrolled sideways, and the page itself where it scrolls at all. */
+const loose = (page: Page) =>
+  page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll("body *")]
+      .filter((e) => {
+        const sideways = /auto|scroll/.test(getComputedStyle(e).overflowX);
+        if (e === document.documentElement)
+          return (
+            e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight
+          );
+        return sideways && e.scrollWidth > e.clientWidth;
+      })
+      .map((e) => `${e.tagName}.${e.className}`),
+  );
+const middle = async (part: Locator) => {
+  const box = (await part.boundingBox())!;
+  return box.y + box.height / 2;
+};
+/** The painted colour over the sidebar's, as one step of grey from 0 to 255. */
+const shade = (part: Locator) =>
+  part.evaluate((el) => {
+    const context = Object.assign(document.createElement("canvas"), {
+      width: 1,
+      height: 1,
+    }).getContext("2d")!;
+    const list = document.querySelector("[data-testid=agents-list]")!;
+    for (const from of [list, el]) {
+      context.fillStyle = getComputedStyle(from).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+    }
+    return context.getImageData(0, 0, 1, 1).data[1]!;
+  });
+
+for (const query of ["", "&scenario=boxes"])
+  test(`nothing scrolls sideways, nor the page itself (${query || "machines"})`, async ({
+    newPage,
+  }) => {
+    const page = await newPage(desk);
+    await open(page, query);
+    expect(await loose(page)).toEqual([]);
+    await page.locator(".machine-groups [data-agent]").first().click();
+    await expect(page.locator(".composer")).toBeVisible();
+    expect(await loose(page)).toEqual([]);
+    if (query) return;
+    // The longest word for the connection fits beside the buttons, too.
+    await page.evaluate(() => window.__mockHub!.online(false));
+    await expect(page.locator(".health")).toBeVisible();
+    expect(await loose(page)).toEqual([]);
+  });
+
+test("the scroll bar is thin and moves no row off its place", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await open(page, "&scenario=boxes");
+  const { bar, left, right } = await page
+    .locator(".list-scroll")
+    .evaluate((list) => {
+      const outer = list.getBoundingClientRect();
+      const inner = list.querySelector(".row")!.getBoundingClientRect();
+      return {
+        bar: (list as HTMLElement).offsetWidth - list.clientWidth,
+        left: inner.left - outer.left,
+        right: outer.right - inner.right,
+      };
+    });
+  // One gutter on each side.
+  expect(bar).toBeLessThanOrEqual(20);
+  expect([left, right]).toEqual([10, 10]);
+});
+
+test("in the headings the marks, words and buttons stand on one line", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await open(page, "&scenario=boxes");
+  for (const head of await page.locator(".box-head").all()) {
+    const word = await middle(head.locator(".box-name"));
+    for (const part of [
+      head.locator(".group-h > svg"),
+      head.locator(".chev"),
+      ...(await head.locator(".icon-btn svg").all()),
+    ])
+      expect(Math.abs((await middle(part)) - word)).toBeLessThanOrEqual(1);
+  }
+  const buttons = await page.locator(".pane-header .icon-btn").all();
+  expect(buttons.length).toBe(3);
+  const title = (await page.locator(".pane-header .health").boundingBox())!;
+  for (const button of buttons) {
+    expect(
+      Math.abs((await middle(button)) - (title.y + title.height / 2)),
+    ).toBeLessThanOrEqual(1);
+    // Its square, seen under the pointer, keeps clear of the words.
+    expect(
+      (await button.boundingBox())!.x - (title.x + title.width),
+    ).toBeGreaterThanOrEqual(4);
+  }
+});
+
+for (const colorScheme of ["light", "dark"] as const)
+  test(`rest, hover and the open row can be told apart, ${colorScheme}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ ...desk, colorScheme });
+    await open(page, "&scenario=boxes");
+    const claude = row(page, "local/web-claude");
+    for (const part of [
+      claude,
+      page.locator(".box-head button.group-h").first(),
+      page.locator(".pane-header .icon-btn").first(),
+    ]) {
+      await page.mouse.move(900, 400);
+      const rest = await shade(part);
+      await part.hover();
+      expect(Math.abs((await shade(part)) - rest)).toBeGreaterThanOrEqual(10);
+    }
+    await claude.hover();
+    const hover = await shade(claude);
+    await claude.click();
+    await page.mouse.move(900, 400);
+    await expect(claude).toHaveAttribute("aria-current", "page");
+    expect(Math.abs((await shade(claude)) - hover)).toBeGreaterThanOrEqual(10);
+  });
+
+test("the ring shows for the keyboard only, and inside its control", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await open(page, "&scenario=boxes");
+  const more = page.getByRole("button", { name: "Box api actions" });
+  const close = page.getByRole("button", { name: "Close dialog" });
+  await more.click();
+  await expect(close).toBeFocused();
+  await expect(close).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(more).toHaveCSS("outline-style", "solid");
+  await expect(more).toHaveCSS("outline-offset", "-2px");
+});
+
+test("“Agents” is said while all works, and what's wrong in its place when not", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await open(page, "");
+  const title = page.getByRole("heading", { name: "Agents", exact: true });
+  await expect(title).toBeVisible();
+  await expect(page.locator(".health")).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(page.locator(".health")).toHaveText("Offline");
+  await expect(page.locator(".pane-header [role=status]")).toHaveText(
+    "Offline",
+  );
+  // Still the heading, for who doesn't see it.
+  await expect(title).toHaveCount(1);
+});
+
+for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
+  test(`text and message field share both edges at ${width} px, scrolling or not`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ viewport: { width, height: 723 } });
+    const edges = async (selector: string) => {
+      const box = (await page.locator(selector).first().boundingBox())!;
+      return [box.x, box.x + box.width];
+    };
+    // The first has a conversation longer than the window, the second a short one with a question.
+    for (const path of [
+      "/a/local/claude?mock=1&scenario=long",
+      "/a/local/api-claude?mock=1&scenario=boxes",
+    ]) {
+      await page.goto(path);
+      await expect(page.locator(".col").first()).toBeVisible();
+      const [left, right] = await edges(".col");
+      const field = await edges(".composer");
+      expect(Math.abs(left! - field[0]!)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(right! - field[1]!)).toBeLessThanOrEqual(0.5);
+      const pane = (await page.locator(".conv-pane").first().boundingBox())!;
+      const margin = left! - pane.x;
+      expect(margin).toBeGreaterThanOrEqual(16);
+      expect(right! - left!).toBeLessThanOrEqual(736);
+      expect(margin - (pane.x + pane.width - right!)).toBeCloseTo(0, 0);
+    }
+  });
+
+test("every field shows that the cursor is in it", async ({ newPage }) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/api-claude?mock=1&scenario=boxes");
+  const answer = page.locator(".opt .answer");
+  const line = (part: Locator) =>
+    part.evaluate((el) => getComputedStyle(el).borderTopColor);
+  const rest = await line(answer);
+  await answer.focus();
+  await expect.poll(() => line(answer)).not.toBe(rest);
+  const field = page.getByTestId("composer-input");
+  const card = page.locator(".composer");
+  const cardRest = await line(card);
+  await field.focus();
+  await expect.poll(() => line(card)).not.toBe(cardRest);
+  // A radio or tick box, which has no cursor, has the ring for the keyboard.
+  await page.evaluate(() => {
+    const box = Object.assign(document.createElement("input"), {
+      type: "checkbox",
+      id: "tick",
+    });
+    document.querySelector(".composer")!.before(box);
+  });
+  await page.keyboard.press("Shift");
+  await page.locator("#tick").focus();
+  await expect(page.locator("#tick")).toHaveCSS("outline-style", "solid");
+});
+
+test("a button over the text stays solid under the pointer", async ({
+  newPage,
+}) => {
+  const page = await newPage(desk);
+  await page.goto("/a/local/claude?mock=1&scenario=long");
+  const log = page.getByTestId("transcript");
+  await expect(log).toBeVisible();
+  await expect
+    .poll(async () => {
+      await log.hover();
+      await page.mouse.wheel(0, -600);
+      return page.getByTestId("jump-latest").count();
+    })
+    .toBe(1);
+  const latest = page.getByTestId("jump-latest");
+  await latest.hover();
+  expect(
+    await latest.evaluate((el) => getComputedStyle(el).backgroundColor),
+  ).not.toMatch(/rgba|\//);
+});
