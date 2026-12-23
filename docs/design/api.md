@@ -1380,6 +1380,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
 | `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
+| `elsewhere` | `{state, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. Only while the driver is `live`. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
 | Who sent a prompt | The saved request's device, never an echo. |
@@ -1391,6 +1392,33 @@ box's own. They are bounded and only displayed.
 the main turn's end and for no `agents`. `commands` don't hold it back, as a server left running would for good; they
 stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
+
+**Another program in the session.** The user can open a running host agent's session in a terminal
+(`claude --resume ID`). Two programs in one session don't hear each other, and Claude Code later goes on with only one
+side: the one that wrote last. So the agent's `elsewhere` says so, and the hub writes the agent no message meanwhile. It
+never ends the other program, nor the agent.
+
+- **`state: "open"`:** the program has the session now. `pid` is its process, `terminal: true` says that it's in a
+  terminal, and `since` is when the hub noticed, 1 s after it came at most; left out if it was there when the hub
+  started. Nothing is lost by opening the session, only once both sides write. A turn that runs already, and work in the
+  background, go on: the hub can't hold those back.
+- **Once the program is gone** and nothing was written there, `elsewhere` goes, and the messages are written, oldest first.
+- **`state: "written"`:** the program is gone, and what was said there the agent doesn't know. Its next message would cut
+  that out of the conversation. So the messages stay held until the user stops the agent. Resume then knows both sides.
+  If the agent wrote last, by a turn that ran on, a Resume would change nothing: `elsewhere` goes.
+  The hub can tell only for a terminal, not for another `claude -p`.
+- **What is held** stays `queued`: the user's messages, those of other agents and noclip's notices. An answer, an
+  Interrupt and `agent.stop` go through, as they belong to the turn that runs. A message is accepted as always.
+- **At a Stop, or when the agent ends,** each held message is dropped, as after any Stop. A message of the user's becomes
+  `done`, refused · `agent_gone`, under its `rid`: nothing of it was written. The hub no longer has its text. The app
+  does, so it shows the message as not sent with **Send again**, which takes the new run after a Resume ("Keeping the
+  text"). An agent whose message was dropped gets a notice (agent-messages.md, `undelivered`).
+- **Resume** while a program has the session is refused `session_held`, as before.
+- The hub doesn't tell agents any of this, the `pid` least of all.
+- **Next step, not built:** one "Continue" for `written`, a single request that stops the run, resumes the session when its
+  process is gone, and writes what was held to the new run, so that nothing has to be sent again. It needs the held
+  messages moved from one run to the next, with their versions, and one saved request that survives a hub restart
+  between its two halves. A guess: 150 lines in the hub and 50 in the app, and no change of the box program.
 
 **Questions.** `questions` lists the open ones, oldest first, several at once, each with an `id` the hub minted. Their
 words are the harness's, with control characters and direction marks made visible. The harness's word that it took an
@@ -1453,6 +1481,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what
     a failed start printed. It is empty when there's nothing of that. See agent-messages.md, "The notice".
+    `undelivered` says that a message this agent sent to `agent`, which may also be its starter, wasn't delivered. `text`
+    is the start of that message.
 - **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
   each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first
   number and then 0, 1, 2 and so on. Each has the `uid` that it would have in a row of its own, so the one that
