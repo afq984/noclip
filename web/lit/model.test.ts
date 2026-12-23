@@ -11,6 +11,7 @@ import {
   boxOffer,
   listOrder,
   showsStopped,
+  shownStatus,
   stopWarning,
   toggleStopped,
 } from "./boxes.ts";
@@ -857,6 +858,50 @@ test("stopped agents go after their box's others, newest first, but not the one 
   // Opened inside the fold, it stays there.
   model.folded = { "stopped:b-1": true };
   assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+});
+
+test("a host agent's row reads done until its result has been on screen", async (t) => {
+  const { model } = await setup(t);
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  const agent = (completionSeq: number): Agent => ({
+    ...fixtures.agents.agents[0]!,
+    m: "box:host",
+    term: "a",
+    box: { box: "host", agent: "a" },
+    transcript: true,
+    conv: { key: "claude/s", liveness: "live" },
+    status: "idle",
+    completionSeq,
+  });
+  const delta = (a: Agent) =>
+    receive({
+      t: "agents.delta",
+      epoch: "e",
+      base: 1,
+      v: 2,
+      upsert: [a],
+    });
+  const shown = () => shownStatus(model, model.agents[0]!);
+  // Nothing finished yet.
+  model.agents = [agent(0)];
+  assert.equal(shown(), "idle");
+  delta(agent(1));
+  assert.equal(shown(), "done");
+  // Not while agents of its own still run.
+  delta({ ...agent(1), background: { agents: 1 } });
+  assert.equal(shown(), "idle");
+  delta({ ...agent(1), background: { commands: 1 } });
+  assert.equal(shown(), "done");
+  model.route = "/a/box:host/a";
+  model.openRoute();
+  assert.equal(shown(), "idle");
+  // It finishes again while open.
+  delta(agent(2));
+  assert.equal(shown(), "idle");
+  model.route = "/";
+  delta(agent(3));
+  assert.equal(shown(), "done");
 });
 
 test("a box with nothing but ended agents shows them, and goes on showing them", async (t) => {

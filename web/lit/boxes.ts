@@ -16,6 +16,18 @@ export function boxOf(model: HubStore, a: Agent | undefined) {
 /** "Host" where a box says "Box" and its name (app-start-agent-ux.md §3). */
 export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
+/** Where `read` keeps how many results of a box's or host agent this device has seen. */
+export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
+/** The row's status. The hub says no "done" of a box's or host agent, so it's one that's idle
+ * with a result this device hasn't opened. It hasn't finished while agents of its own still run
+ * behind it (api.md, "Background work"). */
+export const shownStatus = (model: HubStore, a: Agent) =>
+  a.box &&
+  a.status === "idle" &&
+  !a.background?.agents &&
+  a.completionSeq > (model.read[resultsSeen(a)] ?? 0)
+    ? "done"
+    : a.status;
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
   const all = model.agents.filter((a) => a.box?.box === box);

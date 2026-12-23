@@ -23,6 +23,7 @@ import {
   boxWhy,
   inStoppedFold,
   listOrder,
+  shownStatus,
   showsStopped,
   toggleStopped,
 } from "./boxes.ts";
@@ -123,12 +124,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const current =
       m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
     const driven = driverShown(a);
+    const state = shownStatus(m, a);
     const word =
       a.chatQuestion || a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
-          : statusWord(a);
+          : statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
     const age = stale
       ? asOf(a)
@@ -172,7 +174,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       }}
     >
       <span
-        class=${`mark mark--${unknown ? "unknown" : a.status}`}
+        class=${`mark mark--${unknown ? "unknown" : state}`}
         aria-hidden="true"
       ></span>
       <span class="row-name"

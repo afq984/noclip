@@ -51,6 +51,9 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 - **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
   opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
   hub's settle time against the device's read marker, never from a literal `done`.
+- **A box's or host agent** gets no `done` and no settle time from the hub. Its row reads Done ● while
+  it's idle, with no `background.agents`, and has a result (`completionSeq`) this device hasn't had
+  on screen, and Idle from then on.
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
