@@ -407,7 +407,13 @@ kbd {
 .row-line2 .row-word {
   display: none;
 }
+.row-line2--word {
+  display: none;
+}
 @container (max-width: 319px) {
+  .row-line2--word {
+    display: block;
+  }
   .row-state .row-word {
     display: none;
   }

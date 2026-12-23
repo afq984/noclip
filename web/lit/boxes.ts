@@ -18,16 +18,26 @@ export const boxName = (box: Box) =>
   box.kind === "host" ? "Host" : `Box ${box.label}`;
 /** Where `read` keeps how many results of a box's or host agent this device has seen. */
 export const resultsSeen = (a: Agent) => `results ${a.m}/${a.term}`;
-/** The row's status. The hub says no "done" of a box's or host agent, so it's one that's idle
- * with a result this device hasn't opened. It hasn't finished while agents of its own still run
- * behind it (api.md, "Background work"). */
-export const shownStatus = (model: HubStore, a: Agent) =>
-  a.box &&
-  a.status === "idle" &&
-  !a.background?.agents &&
-  a.completionSeq > (model.read[resultsSeen(a)] ?? 0)
-    ? "done"
-    : a.status;
+/**
+ * The row's status. The hub leaves a box's or host agent "idle" while agents of its own run
+ * behind its turn (api.md, "Background work"): it's still working. It says no "done" of one
+ * either, so that is one that has finished with a result this device hasn't opened.
+ */
+export function shownStatus(model: HubStore, a: Agent) {
+  if (!a.box || a.status !== "idle") return a.status;
+  if (a.background?.agents) return "working";
+  return a.completionSeq > (model.read[resultsSeen(a)] ?? 0) ? "done" : "idle";
+}
+const counted = (n: number, what: string) => `${n} ${what}${n > 1 ? "s" : ""}`;
+/** A row's second line for work in the background: its agents, or, with no turn open, its
+ * commands, which may never end. */
+export function backgroundLine(a: Agent) {
+  const { agents, commands } = a.background ?? {};
+  if (agents && (a.status === "idle" || a.status === "working"))
+    return counted(agents, "subagent");
+  if (commands && a.status === "idle")
+    return `${counted(commands, "command")} running`;
+}
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
   const all = model.agents.filter((a) => a.box?.box === box);
@@ -237,8 +247,10 @@ export function stopWarning(box: Box, agents: Agent[]) {
     (a) => a.driver?.state !== "stopped" && a.driver?.state !== "failed",
   );
   const count = runs.length;
-  const unfinished = runs.filter((a) =>
-    ["working", "blocked", "unknown"].includes(a.status),
+  const unfinished = runs.filter(
+    (a) =>
+      ["working", "blocked", "unknown"].includes(a.status) ||
+      a.background?.agents,
   ).length;
   if (!known)
     return `${host ? "Ends every host agent." : "Can't tell what's running."} ${boxWarnings.stop}`;

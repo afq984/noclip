@@ -54,6 +54,10 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 - **A box's or host agent** gets no `done` and no settle time from the hub. Its row reads Done ● while
   it's idle, with no `background.agents`, and has a result (`completionSeq`) this device hasn't had
   on screen, and Idle from then on.
+- **Work in the background** (`background`, box and host agents). While `agents` run, the row reads
+  Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
+  then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
+  where the state word leads it.
 - herdr-core's `msg` becomes the row's second line and `progress` (0–100) a hairline bar; `title`
   is unused. One component draws every mark; under reduced motion nothing turns.
 - **Freshness.** Every live value carries `asOf`. Live: no age shown. Stale (socket down, or
