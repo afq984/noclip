@@ -248,10 +248,14 @@ func endAll(t *testing.T, box int) {
 	})
 }
 
-// isolateViews reruns this test inside bubblewrap, with the box program and the
-// pinned CLI and no network but loopback.
+// isolateViews reruns this test with each pinned CLI, inside bubblewrap with the
+// box program and no network but loopback.
 func isolateViews(t *testing.T) {
-	bin := testherdr.RequireBinary(t, "NOCLIP_CLAUDE_BIN")
+	name := t.Name()
+	testherdr.EachClaude(t, func(t *testing.T, bin string) { isolateView(t, name, bin) })
+}
+
+func isolateView(t *testing.T, name, bin string) {
 	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
 	check(t, err)
@@ -262,11 +266,11 @@ func isolateViews(t *testing.T) {
 		"--symlink", "usr/sbin", "/sbin", "--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc",
 		"--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/etc", "--dir", "/run", "--dir", "/home",
 		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", exe, "/opt/probe",
-		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=90s")
+		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+name+"$", "-test.v", "-test.timeout=90s")
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideViews + "=1"}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
-	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+name+" ")) {
 		t.Fatalf("isolated run: %v", err)
 	}
 }

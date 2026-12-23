@@ -343,6 +343,7 @@ func TestUndelivered(t *testing.T) {
 	r := records{f.db}
 	b, err := r.load(t.Context(), launch.HostID)
 	check(t, err)
+	open := f.opened(t, launch.HostID)
 	for range maxCuts {
 		heads, err := r.holdHeads(t.Context(), b)
 		check(t, err)
@@ -350,9 +351,11 @@ func TestUndelivered(t *testing.T) {
 		if len(heads) != 1 {
 			t.Fatal(heads)
 		}
+		_, release := open.inputSlot(open.writers, &heads[0]) // or the hub sees to the open write itself
 		w, _, err := r.dispatchHeld(t.Context(), heads[0])
 		check(t, err)
 		check(t, r.finishInput(t.Context(), w, client.NotWritten, false, false))
+		release()
 	}
 	f.heard(t, f.boss, `Your message to `+cuts.Agent+`, named "cuts", wasn't delivered: noclip couldn't write it to that agent. It begins with every line that starts with >:`+"\n\n> too often")
 

@@ -73,8 +73,8 @@ func TestTerminalLines(t *testing.T) {
 
 // The user's own conversation in a terminal goes on in noclip ("Continue
 // here"), then in a terminal with the line that the app shows, and in noclip
-// again. The pinned Claude Code knows all that was said before, each time, in
-// one file. It's the same whether a terminal was left, closed or killed.
+// again. Claude Code knows all that was said before, each time, in one file. It's
+// the same whether a terminal was left, closed or killed.
 func TestRealClaudeBothWays(t *testing.T) {
 	if os.Getenv(insideReal) == "" {
 		lines, err := filepath.Abs(terminalLines)
@@ -198,6 +198,7 @@ func bothWays(t *testing.T, cwd string, first, second func(*terminalUser)) {
 // terminalUser is at a terminal in which a shell runs one line.
 type terminalUser struct {
 	t     *testing.T
+	home  string
 	model *scriptedModel
 	keys  *os.File
 	shell int // the process group of all that the line runs
@@ -213,11 +214,13 @@ func (f *fleet) atTerminal(t *testing.T, model *scriptedModel, line string) *ter
 	cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty = true, true
 	check(t, cmd.Start())
 	go cmd.Wait()
-	u := &terminalUser{t, model, keys, cmd.Process.Pid}
+	u := &terminalUser{t, f.s.Home, model, keys, cmd.Process.Pid}
 	t.Cleanup(u.kill)
 	return u
 }
 
+// types sends one message, and waits until it and its answer are in the
+// session's file: what isn't there is lost with a terminal that's killed.
 func (u *terminalUser) types(text string) {
 	u.t.Helper()
 	for begun := time.Now(); !u.model.asked(text); { // it takes a moment before it hears its keys
@@ -226,7 +229,14 @@ func (u *terminalUser) types(text string) {
 		}
 		u.enter(text)
 	}
-	time.Sleep(time.Second) // the answer, and its row
+	until(u.t, "the answer to be saved: "+text, func() bool {
+		files, _ := filepath.Glob(u.home + "/.claude/projects/*/*.jsonl")
+		return slices.ContainsFunc(files, func(name string) bool {
+			b, _ := os.ReadFile(name)
+			_, after, _ := strings.Cut(string(b), text)
+			return strings.Contains(after, `"type":"assistant"`)
+		})
+	})
 }
 
 func (u *terminalUser) enter(text string) {
