@@ -127,7 +127,7 @@ export class HubTerminalSheet extends SheetElement {
         data-once
         ?disabled=${!m.online || !stoppableAgent(m, a)}
         @click=${() => {
-          m.catchUps.cancel(a);
+          m.catchUps.cancel(a.box!);
           void m.agentStops.press(m, a);
         }}
       >
