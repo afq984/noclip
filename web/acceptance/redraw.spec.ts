@@ -79,12 +79,13 @@ test("text that grows builds nothing else again", async ({ page }) => {
   await page.evaluate((grows) => {
     const seen = { elsewhere: [] as string[], reads: 0 };
     (window as unknown as { seen: typeof seen }).seen = seen;
-    // What a step group's summary counts: read only when the group is built.
-    const call = [...document.querySelectorAll("hub-event")]
-      .map((element) => element.event)
-      .findLast((event) => event.kind === "call")!;
-    Object.defineProperty(call, "tool", {
-      get: () => (seen.reads++, "exec"),
+    // What a step group's summary counts failures by: read only when the group is built. Not
+    // the call's `tool`, which is also read to tell which events make a group.
+    const result = [...document.querySelectorAll("hub-event")]
+      .map((element) => element.result)
+      .findLast((result) => !!result)!;
+    Object.defineProperty(result, "status", {
+      get: () => (seen.reads++, "ok"),
     });
     new MutationObserver((records) => {
       for (const record of records) {

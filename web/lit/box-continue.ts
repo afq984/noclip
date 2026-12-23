@@ -6,6 +6,8 @@ import { conversationID, type HubStore } from "./model.ts";
 
 /** A tap with no answer is asked again unasked for this long, as a Resume is. */
 const persist = 120_000;
+/** How long the list may take to show the agent an answer named. */
+const listed = 30_000;
 
 /** A tap on "Continue here", and what has become of it. */
 export type Continuing = {
@@ -87,6 +89,11 @@ export class Continues {
     this.list.set(new Map(this.list.get()).set(conversationID(c.m, c.key), c));
     return c;
   }
+  private drop(id: string) {
+    const list = new Map(this.list.get());
+    list.delete(id);
+    this.list.set(list);
+  }
   async press(model: HubStore, m: string, key: string) {
     const offer = this.row(model, m, key)?.continue;
     const last = this.of(m, key);
@@ -148,8 +155,12 @@ export class Continues {
           ? { box: reply.detail?.box, agent: reply.detail?.agent }
           : {};
     if (box && agent) {
-      this.put({ ...c, made: { box, agent } });
+      const made = this.put({ ...c, made: { box, agent } });
       this.listed(model);
+      // One removed before this device saw it: the button is for tapping again.
+      setTimeout(() => {
+        if (this.of(c.m, c.key) === made) this.drop(conversationID(c.m, c.key));
+      }, listed);
     } else if (reply.t === "err")
       end({ code: reply.code, text: refusal(model, c, reply) });
   }
@@ -171,9 +182,7 @@ export class Continues {
         model.putDraft(to, typed);
         model.dropDraft(id);
       }
-      const list = new Map(this.list.get());
-      list.delete(id);
-      this.list.set(list);
+      this.drop(id);
       if (model.route === `/c/${c.m}/${c.key}`) model.navigate(path, true);
     }
   }

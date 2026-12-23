@@ -145,6 +145,28 @@ for (const [failure, words, label] of [
     await expect(page).toHaveURL(/\/a\/box:host\//);
   });
 
+test("an agent that never shows up in the list doesn't keep the button busy", async ({
+  page,
+}) => {
+  await page.clock.install({ time: now });
+  await open(page);
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { askRequest(message: { t: string }): unknown };
+    };
+    const ask = hub.askRequest;
+    hub.askRequest = (message) => {
+      if (message.t !== "agent.start") return ask.call(hub, message);
+      hub.askRequest = ask;
+      return Promise.resolve({ t: "ok", box: "host", agent: "a-gone" });
+    };
+  });
+  await button(page).click();
+  await expect(button(page)).toHaveText("Continuing…");
+  await page.clock.runFor(31_000);
+  await expect(button(page)).toHaveText("Continue here");
+});
+
 test("offline it's off, and nothing is asked", async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.__mockHub!.online(false));
