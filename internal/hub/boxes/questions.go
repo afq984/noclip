@@ -5,7 +5,9 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -50,13 +52,38 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 			return nil, 0, err
 		}
 		asked := claude.ReadAsked(payload)
-		q := fitQuestion(hub.BoxQuestion{ID: questionID(job, at.end), Kind: asked.Kind, Since: now, Parts: questionParts(asked)})
+		q := fitQuestion(hub.BoxQuestion{ID: questionID(job, at.end), Kind: asked.Kind, Since: now, Parts: questionParts(asked),
+			Clipped: slices.ContainsFunc(asked.Questions, hasPreview)})
 		if encodedLen(append(shown, q)) > maxQuestionList {
 			return shown, len(open) - i, nil
 		}
 		shown = append(shown, q)
 	}
 	return shown, 0, nil
+}
+
+// hasPreview says that a question has more than its part shows.
+func hasPreview(q agentwire.Question) bool {
+	return slices.ContainsFunc(q.Options, func(o agentwire.QuestionOption) bool { return o.Preview != "" })
+}
+
+// ReadQuestion returns the whole of an agent's open question, for a plan one part
+// with its text. It isn't ok if there's no such question or it has no words.
+func ReadQuestion(ctx context.Context, db *store.Store, box, agent, id string) (parts []agentwire.Question, ok bool, err error) {
+	var job string
+	var payload []byte
+	end, _ := strconv.ParseInt(id[strings.LastIndexByte(id, '-')+1:], 10, 64)
+	err = db.DB.QueryRowContext(ctx, `SELECT d.job,q.payload FROM box_drivers d JOIN box_starts s USING(box,job)
+		JOIN box_events q ON q.box=s.box AND q.instance=s.instance AND q.process=s.process AND q.turn=d.turn
+		WHERE d.box=? AND d.agent=? AND q.stream='stdout' AND q.end_offset=? AND `+openQuestion, box, agent, end).Scan(&job, &payload)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && questionID(job, end) != id {
+		return nil, false, nil
+	}
+	asked := claude.ReadAsked(payload)
+	if asked.Plan != "" {
+		return []agentwire.Question{{Header: "Plan", Question: asked.Plan}}, true, err
+	}
+	return asked.Questions, asked.Kind == "ask", err
 }
 
 // questionID names a question to the app by where in its run's output it stands.

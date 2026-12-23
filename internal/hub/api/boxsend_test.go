@@ -366,3 +366,42 @@ func TestBoxSendStateSize(t *testing.T) {
 		t.Log(len(b), "bytes")
 	}
 }
+
+// ask.fetch with a box has the whole of an agent's question, made safe to show and
+// cut to fit a frame.
+func TestBoxQuestion(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	m.exec("UPDATE box_drivers SET turn='t'")
+	m.exec(`INSERT INTO box_starts(box,job,agent,instance,process,start_id,kind,source,request_key,harness,revision,outcome)
+		VALUES('b-1','j-1','a-1','i',1,1,'agent','','','claude',1,'started')`)
+	ask := func(end int, tool, input string) {
+		m.exec(`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,version,payload,decision)
+			VALUES('b-1','i',1,'stdout',?,0,'question','t','q'||?,1,?,'applied')`, end, end, []byte(`{"tool_name":"`+tool+`","input":`+input+`}`))
+	}
+	ask(5, "AskUserQuestion", `{"questions":[{"question":"Which\u0007?","options":[{"label":"One","description":"1","preview":"a\u202eb"}]}]}`)
+	ask(6, "ExitPlanMode", `{"plan":"`+strings.Repeat("do it \\n", 20000)+`"}`)
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
+	fetch := func(id string, change map[string]any) string {
+		t.Helper()
+		q := map[string]any{"t": "ask.fetch", "id": id, "box": "b-1", "agent": "a-1", "dialog": "q-j-1-5"}
+		maps.Copy(q, change)
+		return answer(t, c, q)
+	}
+	want := `{"dialog":"q-j-1-5","input":{},"inputSha":"","questions":[{"multiSelect":false,` +
+		`"options":[{"description":"1","label":"One","preview":"a\\u202eb"}],"question":"Which␇?"}],"t":"ask.detail"}`
+	if got := fetch("1", nil); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	got := fetch("2", map[string]any{"dialog": "q-j-1-6"})
+	if len(got) > 64<<10 || !strings.Contains(got, `"question":"do it \ndo it`) || !strings.Contains(got, `"truncated":{"bytes":`) {
+		t.Fatalf("%d bytes: %.300s", len(got), got)
+	}
+	for i, bad := range []map[string]any{{"dialog": "q-j-1-7"}, {"dialog": nil}, {"agent": "a-2"}, {"box": "b-2"}, {"box": nil}, {"box": 1}, {"box": "b-1", "m": "local"}} {
+		if got := fetch(fmt.Sprint(i+3), bad); got != `{"code":"not_found","t":"err"}` {
+			t.Fatal(bad, got)
+		}
+	}
+}

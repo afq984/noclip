@@ -1358,6 +1358,11 @@ appear as `ask`, which has the fields a terminal answer is aimed with. `kind` sa
 with `box.send{kind: "ask"}`, above. A `plan` can't be approved from the app yet, nor can one without a `kind`, something
 else that waits for the user, be answered: the user interrupts, and then writes to the agent.
 
+`clipped` says that something of a question was left out to fit, if only an option's description or its `preview`, which
+the list never has. `ask.fetch{box, agent, dialog}`, with the question's `id` as `dialog`, gets the whole while it's
+open, a plan's text too: an `ask.detail` as for a terminal's, with an empty `input` and `inputSha`, at most 64 KiB, cut
+as those are and then marked `truncated`. It's `not_found` once the question is gone.
+
 **Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
 the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
 Code's reason ([adapter](adapter-claude.md), "Refusing").

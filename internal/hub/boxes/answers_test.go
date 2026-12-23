@@ -502,3 +502,53 @@ func TestQuestionID(t *testing.T) {
 		}
 	}
 }
+
+// The app fetches the whole of a question that was cut to fit its list, a plan's
+// text too, for as long as it's open.
+func TestWholeQuestion(t *testing.T) {
+	p := newAnswerPeer(t)
+	long := strings.Repeat("why ", 1000)
+	preview := `{"questions":[{"question":"Which?","options":[{"label":"One","preview":"<b>\u0007"},{"label":"Two"}]}]}`
+	cut := p.asks(t, 1, "AskUserQuestion", `{"questions":[{"question":"`+long+`","options":[{"label":"One","description":"1"}]}]}`)
+	shown := p.asks(t, 2, "AskUserQuestion", preview)
+	plan := p.asks(t, 3, "ExitPlanMode", `{"plan":"`+long+`"}`)
+	bare := p.asks(t, 4, "ExitPlanMode", `{}`)
+	other := p.asks(t, 5, "Other", preview)
+	read := func(agent, id string) string {
+		t.Helper()
+		parts, ok, err := ReadQuestion(t.Context(), p.db, p.b.ID, agent, id)
+		check(t, err)
+		if !ok {
+			return "none"
+		}
+		return string(asJSON(parts))
+	}
+	for id, want := range map[string]string{
+		cut:   `[{"question":"` + long + `","multiSelect":false,"options":[{"label":"One","description":"1"}]}]`,
+		shown: string(asJSON([]agentwire.Question{{Question: "Which?", Options: []agentwire.QuestionOption{{Label: "One", Preview: "<b>\a"}, {Label: "Two"}}}})),
+		plan:  `[{"header":"Plan","question":"` + long + `","multiSelect":false,"options":null}]`,
+		bare:  "none", other: "none", questionID(p.k.Job, 1): "none", questionID("j", 9): "none", "": "none", "x": "none", cut + "0": "none",
+	} {
+		if got := read(firstLine, id); got != want {
+			t.Errorf("%s reads %.200s, want %.200s", id, got, want)
+		}
+		if got := read("another", id); got != "none" {
+			t.Errorf("of another agent %s reads %.200s", id, got)
+		}
+	}
+	a, err := readAgent(t.Context(), p.db, p.b.ID, firstLine)
+	check(t, err)
+	for i, id := range []string{cut, shown, plan} { // each says that there's more to fetch
+		if q := a.Questions[i]; q.ID != id || !q.Clipped {
+			t.Errorf("listed %+v", q)
+		}
+	}
+	p.says(t, "withdrawn", 1, `{}`)
+	if read(firstLine, cut) != "none" || read(firstLine, plan) == "none" {
+		t.Error("a closed question is read, or an open one isn't")
+	}
+	p.event(t, p.k, "result", "t", "")
+	if read(firstLine, plan) != "none" {
+		t.Error("a question is read after its turn")
+	}
+}

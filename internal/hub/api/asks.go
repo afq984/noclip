@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
@@ -31,6 +34,15 @@ func (x *connection) asks(id, operation, m, term string, req map[string]json.Raw
 	switch operation {
 	case "ask.fetch":
 		detail, ok := x.s.State.AskDetail(dialog)
+		if raw, boxed := req["box"]; boxed && m == "" && term == "" {
+			var box string
+			json.Unmarshal(raw, &box)
+			parts, found, err := boxes.ReadQuestion(x.ctx, x.s.Store, box, get[string](req, "agent"), dialog)
+			if err != nil {
+				log.Printf("box %s: question not read: %v", box, err)
+			}
+			detail, ok = state.DetailOf(dialog, agentwire.AskOpen{Input: json.RawMessage(`{}`), Questions: parts}), found && err == nil
+		}
 		if !ok {
 			x.err(id, "not_found")
 			return
