@@ -7,22 +7,45 @@ import type { HubStore } from "./model.ts";
 export type ChatLine = { word: string; text: string; attention: boolean };
 
 /**
+ * The turn Stop is for, where it takes Send's place: a live agent's open turn, with nothing typed
+ * and nothing holding the composer. A suspended or stopping agent keeps its turn, but takes no
+ * Interrupt (api.md §2.9).
+ */
+export function turnToStop(model: HubStore, a: Agent, held: string) {
+  const live = a.driver?.state === "live" && !a.driver.reason;
+  return a.box && live && !held && !model.draft.trim() ? a.turn : undefined;
+}
+
+/**
  * The one line under the composer's field, and its button if it has one. Several can be true at
  * once; the first of these is shown:
  *
  * 1. The hub refused what was just sent: its sentence, as an alert.
- * 2. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
+ * 2. Stop: "Stopping…", or why it failed (`stop`). Only where there is a turn to stop (turnToStop),
+ *    so it never meets 3 or 4.
+ * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
  *    never while the agent is stopping). Beside it: what became of the last tap, or else `hint`.
- * 3. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
- * 4. Live chat's line.
- * 5. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
+ * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
+ * 5. Live chat's line.
+ * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
  */
 export function composerLine(
   model: HubStore,
   a: Agent,
-  { hint, held, chat }: { hint: string; held: string; chat?: ChatLine },
+  {
+    hint,
+    held,
+    stop,
+    chat,
+  }: {
+    hint: string;
+    held: string;
+    stop?: string | undefined;
+    chat?: ChatLine;
+  },
 ) {
   if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
+  if (stop) return { show: "hint", text: stop, whole: true } as const;
   const box = boxOf(model, a);
   if (a.driver?.resume && takesAgents(model, box)) {
     const resume = model.boxResumes.of(a);
@@ -37,6 +60,6 @@ export function composerLine(
   )
     return { show: "start-box", text: hint, box: box.box } as const;
   if (chat) return { show: "chat", chat } as const;
-  if (hint) return { show: "hint", text: hint, held: !!held } as const;
+  if (hint) return { show: "hint", text: hint, whole: !!held } as const;
   return;
 }

@@ -944,11 +944,16 @@ with the loose conversation aim, without confirmation. Ignore taps for 600 ms af
 While pending show Stopping… and aria-disabled. Reset on refusal or status change, or five seconds
 after the hub ack if still working. Keys are never held offline.
 
+For an agent in a box or on the host, Stop takes Send's place in the composer while the agent has an
+open turn and the field is empty; typing brings Send back. It ignores presses for 600 ms after it
+appears, so a double tap on Send can't interrupt. Each press posts one Interrupt, never posted
+again (`api.md` §2.9). The hint line reads "Stopping…" until the turn ends; a refusal, or 30 s with
+the turn still open, says so and offers Stop again.
+
 An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub
 offers it and the box takes work (`api.md` §2.9). What was typed stays and isn't sent by itself. One
 request per tap, under a key the app saves: a lost answer is asked again with it, unasked for two
 minutes. `agent_state` is no error, the list being behind; a refusal is said in the sentence's place.
-
 
 ## 8. Low bandwidth
 

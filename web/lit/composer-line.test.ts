@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent, Box, Driver } from "../shared/protocol.ts";
 import { boxHold } from "./boxes.ts";
-import { composerLine } from "./composer-line.ts";
+import { composerLine, turnToStop } from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
 
 // The pairs that can meet on the composer's line.
@@ -34,7 +34,7 @@ test("a stopping agent is held, and offered Resume once it has ended", () => {
   assert.deepEqual(line(box, agent(box, { state: "stopping" })), {
     show: "hint",
     text: "Can't send: the agent is stopping",
-    held: true,
+    whole: true,
   });
   assert.equal(line(box, agent(box, ended))?.show, "resume");
 });
@@ -45,7 +45,7 @@ test("boxes being off holds a box's agent, and says nothing of the host's", () =
   assert.deepEqual(said, {
     show: "hint",
     text: "Can't send yet. Boxes are off: no user units",
-    held: true,
+    whole: true,
   });
   assert.equal(line(host, agent(host, ended), off)?.show, "resume");
   assert.equal(boxHold(model(host, off), agent(host, { state: "live" })), "");
@@ -65,4 +65,24 @@ test("a closed box offers neither", () => {
     const closed: Box = { ...on, reason: "closed" };
     assert.equal(line(closed, agent(closed, ended))?.show, "hint");
   }
+});
+
+test("a hold while a turn is open leaves no Stop", () => {
+  const working = { ...agent(box, { state: "live" }), turn: "t1" };
+  const turn = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
+    const m = { ...model(on, more), draft: "" } as unknown as HubStore;
+    return turnToStop(m, a, boxHold(m, a));
+  };
+  assert.equal(turn(box, working), "t1");
+  assert.equal(turn({ ...box, router: "recovering" }, working), undefined);
+  assert.equal(turn(box, working, { off: "no user units" }), undefined);
+  assert.equal(turn(box, { ...working, outcome: "unknown" }), undefined);
+  for (const driver of [
+    { state: "stopping" },
+    { state: "live", reason: "stalled" },
+  ] as const)
+    assert.equal(turn(box, { ...agent(box, driver), turn: "t1" }), undefined);
+  // A host's agent isn't held by boxes being off.
+  const hosted = { ...agent(host, { state: "live" }), turn: "t1" };
+  assert.equal(turn(host, hosted, { off: "no user units" }), "t1");
 });

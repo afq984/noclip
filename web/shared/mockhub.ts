@@ -1014,9 +1014,9 @@ export class MockHub {
       // Queued and reported like any send, under the box address.
       const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
       // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
-      const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.state.state !== "done");
-      const full = open.filter((s) => agentID(s.request) === agentID(send)).length >= 8
-        || open.filter((s) => s.device === c.device).length >= 32;
+      const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.request.kind !== "interrupt" && s.state.state !== "done");
+      const full = send.kind !== "interrupt" && (open.filter((s) => agentID(s.request) === agentID(send)).length >= 8
+        || open.filter((s) => s.device === c.device).length >= 32);
       const wait = !this.sends.has(`${c.device}/${q.rid}`)
         && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
       if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
@@ -1741,6 +1741,11 @@ export class MockHub {
     }
     this.transition(r, { ...r.state, state: "sending" });
     const fate = this.boxes.fate();
+    // The turn has ended, or took an Interrupt just before, and the app hasn't heard yet.
+    if (fate === "turn_ending") {
+      this.finish(r, "refused", "turn_changed");
+      return;
+    }
     // No receipt yet: it stays `sending` until its run ends.
     if (fate === "unacknowledged") return;
     if (fate && fate !== "waiting") {
@@ -2189,6 +2194,8 @@ export interface MockControl {
   upsert(agents: object[], boxes: object[]): void;
   /** Box requests wait, unanswered and undone, until let go. */
   holdBoxRequests(hold: boolean): void;
+  /** Changes a box agent as the hub would on seeing something. */
+  boxScene(term: string, change: Partial<Agent>): void;
 }
 declare global {
   interface Window {
@@ -2354,6 +2361,7 @@ export async function createMockTransport(): Promise<Transport> {
     inspect: () => hub.inspect(),
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
+    boxScene: (term, change) => hub.boxes.scene(term, change),
   };
   return hub.transport();
 }
