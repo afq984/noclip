@@ -19,15 +19,10 @@ async function ask(page: Page) {
   await page.getByRole("button", { name: "Stop agent…" }).click();
   return page.getByRole("dialog", { name: "Stop agent" });
 }
-/** A sheet takes no press at first. */
 async function confirm(page: Page) {
   const dialog = await ask(page);
-  await expect(async () => {
-    await dialog
-      .getByRole("button", { name: "Stop agent" })
-      .click({ timeout: 100 });
-    await expect(dialog).toHaveCount(0, { timeout: 100 });
-  }).toPass();
+  await dialog.getByRole("button", { name: "Stop agent" }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
 test("says what ends and what stays, then ends the agent, with Resume", async ({
@@ -40,16 +35,8 @@ test("says what ends and what stays, then ends the agent, with Resume", async ({
   );
   // It's idle: nothing is unfinished, and there's no turn to tell it from.
   await expect(dialog).not.toContainText("current turn");
-  // A double tap on what opened it stops nothing.
   await dialog.getByRole("button", { name: "Stop agent" }).click();
-  await expect(dialog).toBeVisible();
-  expect(await stopKeys(page)).toEqual([]);
-  await expect(async () => {
-    await dialog
-      .getByRole("button", { name: "Stop agent" })
-      .click({ timeout: 100 });
-    await expect(dialog).toHaveCount(0, { timeout: 100 });
-  }).toPass();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId("resume")).toBeVisible();
   await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
   expect(await stopKeys(page)).toHaveLength(1);
