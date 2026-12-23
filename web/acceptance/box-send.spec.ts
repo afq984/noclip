@@ -210,6 +210,9 @@ test("a send with no result yet is called unconfirmed after 30 s", async ({
   await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
   await send(page, "Are you there?");
   await expect(pending(page)).toContainText("Sending…");
+  // The 30 s count from the hub's answer, so let that arrive first.
+  await expect.poll(() => sends(page)).toBe(1);
+  await page.clock.runFor(500);
   await page.clock.fastForward(29_000);
   await expect(pending(page)).toContainText("Sending…");
   await page.clock.fastForward(2_000);
