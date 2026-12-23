@@ -204,7 +204,7 @@ type Driver struct {
 	Reason string `json:"reason,omitempty"`
 	Resume bool   `json:"resume,omitempty"`
 	// UserStopped says that the user's Stop, of the agent or of its box, ended
-	// this run. Its outcome may still read "unknown".
+	// this run, or the one whose outcome still reads "unknown" after a Resume.
 	UserStopped bool `json:"userStopped,omitempty"`
 	// Error is the harness's last lines from a start that failed: its words, to show as text only.
 	Error string `json:"error,omitempty"`

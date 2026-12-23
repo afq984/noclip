@@ -349,7 +349,8 @@ export interface Driver {
   resume?: true;
   /**
    * The user's Stop, of the agent or of its box, ended this run: show that, not a crash, even where `outcome` is
-   * "unknown". Gone with the next run. Absent where the hub can't be sure.
+   * "unknown". While a Resume is under way, or after one failed, it is about the run that `outcome` is about, and it
+   * goes when `outcome` does. Absent where the hub can't be sure.
    */
   userStopped?: true;
   /**

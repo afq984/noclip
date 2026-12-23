@@ -84,17 +84,20 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 const turnOpened = `coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
 	AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0)`
 
-// userStopped holds for a run d with process p and start s that the user's Stop
-// ended. An exit that is known says so after a Stop of the agent, which is saved
-// only while no exit is: Claude Code then exits 0, or 1 out of a turn, or takes
-// the signal the Stop ends with, and any other signal is a crash. An exit that
-// will never be known says so if the user stopped the box, which ends what still
-// ran in it.
-const userStopped = `d.disposition='ended' AND CASE WHEN p.exit_code IS NOT NULL
-	THEN (p.exit_code>=0 OR p.exit_code IN (-15,-9)) AND EXISTS (SELECT 1 FROM box_requests u INDEXED BY box_request_job
-		WHERE u.box=d.box AND u.job=d.job AND u.kind='stop')
-	ELSE coalesce(p.exit_unknown,0) AND EXISTS (SELECT 1 FROM box_instances u
-		WHERE u.box=s.box AND u.instance=s.instance AND u.retired_reason='stopped') END`
+// userStopped holds where the user's Stop ended the run that driver d's row
+// speaks of: the one whose turn has no result, which a Resume keeps until the
+// new run is ready, or else the latest, once ended. An exit that is known says so
+// after a Stop of the agent, which is saved only while no exit is: Claude Code
+// then exits 0, or 1 out of a turn, or takes the signal the Stop ends with, and
+// any other signal is a crash. An exit that will never be known says so if the
+// user stopped the box, which ends what still ran in it.
+const userStopped = `EXISTS (SELECT 1 FROM box_starts us LEFT JOIN box_processes up USING(box,instance,process)
+	WHERE us.box=d.box AND us.job=CASE WHEN d.resume_turn IS NULL THEN d.job ELSE d.resume_job END
+	AND (d.resume_turn IS NOT NULL OR d.disposition='ended') AND CASE WHEN up.exit_code IS NOT NULL
+	THEN (up.exit_code>=0 OR up.exit_code IN (-15,-9)) AND EXISTS (SELECT 1 FROM box_requests u INDEXED BY box_request_job
+		WHERE u.box=us.box AND u.job=us.job AND u.kind='stop')
+	ELSE coalesce(up.exit_unknown,0) AND EXISTS (SELECT 1 FROM box_instances u
+		WHERE u.box=us.box AND u.instance=us.instance AND u.retired_reason='stopped') END)`
 
 // turnHandle names a turn to the app: the hub's own handle, not the harness's ID.
 func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d", job, opened) }

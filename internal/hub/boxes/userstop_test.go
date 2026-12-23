@@ -1,10 +1,14 @@
 package boxes
 
 import (
+	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -55,7 +59,7 @@ func TestAgentStoppedByUser(t *testing.T) {
 		"itself":   {"wait go; exit 0", false, false},
 		"crashes":  {"wait go; exit 1", false, false},
 		"segfault": {idles + crash, true, false}, // as the Stop came
-		"turn":  {"sid=" + claude.LineID(id, "session", "turn") + works + "; exit 1", true, true},
+		"turn":     {"sid=" + claude.LineID(id, "session", "turn") + works + "; exit 1", true, true},
 	}
 	dirs := map[string]string{}
 	for name, a := range agents {
@@ -125,5 +129,65 @@ func TestBoxStoppedByUser(t *testing.T) {
 		if d := f.ended(t, dies, agent); d.UserStopped {
 			t.Errorf("in the box that died %s reads %+v", agent, d)
 		}
+	}
+}
+
+// What explains an outcome stays as long as the outcome does: while a Resume is
+// under way, after one that failed, and until the new run is live.
+func TestUserStoppedAcrossResume(t *testing.T) {
+	f := hostFleet(t)
+	f.hear()
+	f.paired(t, "device")
+	said := t.TempDir()
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	// It gives no result for a turn it was stopped in.
+	cut := strings.Replace(works, `[ -z "$on" ] || { echo`, "true || { echo", 1)
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexport PATH=/usr/bin:/bin\n"+
+		`for a; do case $was in --session-id|--resume) sid=$a ;; esac; was=$a; done
+		set -- `+said+`
+		[ ! -e "$1/fail" ] || exit 1
+		while [ -e "$1/slow" ]; do sleep .02; done
+		`+answers+cut), 0700))
+	started, err := f.m.StartAgent(t.Context(), f.s,
+		AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude"})
+	check(t, err)
+	read := func() (a hub.Agent) {
+		t.Helper()
+		a, err := readAgent(t.Context(), f.db, launch.HostID, started.Agent)
+		check(t, err)
+		return a
+	}
+	is := func(when string) {
+		t.Helper()
+		if a := read(); a.Outcome != "unknown" || !a.Driver.UserStopped {
+			t.Fatal(when, ": ", a.Outcome, *a.Driver)
+		}
+	}
+	until(t, "a live agent", func() bool { return read().Driver.State == "live" })
+	f.message(t, "device", launch.HostID, started.Agent, "one")
+	until(t, "a turn", func() bool { return read().Turn != "" })
+	f.stopAgent(t, launch.HostID, started.Agent)
+	until(t, "the end", func() bool { return read().Driver.Resume })
+	is("stopped in a turn")
+	resume := func(key string) {
+		t.Helper()
+		_, err := f.m.ResumeAgent(context.Background(), f.s, AgentResume{Device: "dev_phone", Key: key,
+			Box: launch.HostID, Agent: started.Agent, Run: read().Driver.Run})
+		check(t, err)
+	}
+	check(t, os.WriteFile(said+"/fail", nil, 0600))
+	resume("fails")
+	until(t, "the failed run", func() bool { d := read().Driver; return d.State == "failed" && d.Run != started.Run })
+	is("after a failed Resume")
+	check(t, os.Remove(said+"/fail"))
+	check(t, os.WriteFile(said+"/slow", nil, 0600))
+	resume("works")
+	until(t, "the new run", func() bool { return read().Driver.State == "initializing" })
+	is("while it starts")
+	check(t, os.Remove(said+"/slow"))
+	until(t, "a live agent", func() bool { return read().Driver.State == "live" })
+	if a := read(); a.Outcome != "" || a.Driver.UserStopped {
+		t.Fatal("live again: ", a.Outcome, *a.Driver)
 	}
 }
