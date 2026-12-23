@@ -1018,8 +1018,9 @@ show as unknown, and output the hub hasn't read may be lost.
   process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. An agent still there 10 s after
   the hub saw the Stop gets `SIGTERM` to its process group, and 10 s later `SIGKILL`
   (`internal/hub/boxes/agentstop.go`), so a Stop also ends one that hangs, and cuts off a turn that takes longer. A
-  hub restart or a box opened again counts the time anew. A process that left the group goes on, until its box or the
-  host's unit stops. Interrupt instead ends one turn and leaves the session running.
+  hub restart or a box opened again counts the time anew. A process outside the group goes on until its box or the host's unit
+  stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
+  host run on the user's machine. One that holds the agent's output also keeps it from ever reading `stopped`. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model

@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -134,15 +135,31 @@ func (r *router) recoverClose(ctx context.Context, k child) error {
 	if state != "closing" {
 		return errStale
 	}
+	// An agent released meanwhile is gone, which is what the close was for.
 	if err := r.client.CloseInput(ctx, k.Process); err != nil {
+		if reply, ok := errors.AsType[*client.ReplyError](err); ok && reply.Message == "unknown process" && r.releasing(ctx, k) {
+			return nil
+		}
 		r.pause()
 		return errors.New("box input close incomplete")
 	}
 	err = db.QueryRowContext(ctx, `UPDATE box_processes SET input_state='closed'
 		WHERE box=?1 AND instance=?2 AND process=?3 AND input_state IN ('closing','closed')
 		AND EXISTS (SELECT 1`+agentInput+`) RETURNING input_state`, args...).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) && r.releasing(ctx, k) {
+		return nil
+	}
 	if err != nil {
 		r.pause()
 	}
 	return err
+}
+
+// releasing is whether the process's release has begun. The box may forget it
+// from then on.
+func (r *router) releasing(ctx context.Context, k child) bool {
+	var begun bool
+	err := r.local.db.DB.QueryRowContext(ctx, `SELECT forget_state<>'kept' FROM box_processes
+		WHERE box=? AND instance=? AND process=?`, k.Box, k.Instance, k.Process).Scan(&begun)
+	return err == nil && begun
 }

@@ -19,13 +19,15 @@ func TestStopAgent(t *testing.T) {
 	const hang = `while needed; do sleep .02; done`
 	f.agent(t, id, "leaves", `while read -r line; do :; done; exit 7`)
 	f.agent(t, id, "hangs", hang)
+	// It exits, and leaves a child of its group holding the output.
+	f.agent(t, id, "parent", `sh -c 'while [ -d "$0" ]; do sleep .02; done' "$dir" & while read -r line; do :; done; exit 7`)
 	f.agent(t, id, "deaf", `trap '' TERM; `+hang)
 	f.agent(t, id, "stays", hang)
 	run := func(agent string) (job string) {
 		check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=?", id, agent).Scan(&job))
 		return job
 	}
-	for _, agent := range []string{"leaves", "hangs", "deaf", "stays"} {
+	for _, agent := range []string{"leaves", "hangs", "parent", "deaf", "stays"} {
 		until(t, agent+" to be ready", func() bool { return f.run(t, id, agent) == "ready open - kept live" })
 	}
 	stop := func(q AgentStop) error { return f.m.StopAgent(t.Context(), q) }
@@ -61,6 +63,8 @@ func TestStopAgent(t *testing.T) {
 	if err := stop(ask("again", "hangs")); !errors.Is(err, AgentState("stopped")) {
 		t.Fatal(err)
 	}
+	check(t, stop(ask("parent", "parent")))
+	until(t, "a child left behind", func() bool { return f.run(t, id, "parent") == "ready closed 7 forgotten ended" })
 	// The next hub ends what the last one was asked to stop.
 	stopGrace = time.Second
 	deaf := ask("deaf", "deaf")
