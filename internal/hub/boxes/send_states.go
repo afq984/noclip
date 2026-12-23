@@ -92,13 +92,16 @@ const saidStarted, saidRefused = 1 << 1, 1 << 2
 
 // sentReceipts is what the harness said of a request r. An ID it only lists as
 // in a turn is no receipt.
-const sentReceipts = `(SELECT coalesce(sum(DISTINCT CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEXT))
+const sentReceipts = `(SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)`
+
+const receiptBit = `CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEXT))
 		THEN coalesce(CAST(e.payload AS TEXT)->>'state',CAST(e.payload AS TEXT)->>'list','') ELSE '' END
 	WHEN 'receipt queued' THEN 1 WHEN 'receipt started' THEN 2 WHEN 'receipt refused' THEN 4
 	WHEN 'receipt cancelled' THEN 8 WHEN 'listed cancelled' THEN 8 WHEN 'receipt discarded' THEN 16
-	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4 ELSE 0 END END),0)
-	FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
-	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error'))`
+	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4 ELSE 0 END END`
+
+const receiptEvents = `FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
+	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error')`
 
 // runGoing says that the run of a request r may still say something about it.
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`

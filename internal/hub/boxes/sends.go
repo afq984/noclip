@@ -221,6 +221,17 @@ func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error
 		reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
 }
 
+// unsettled are the app's messages to runs that go on, which nothing says the
+// harness has. It starts from those runs, as the box's others are many.
+const unsettled = `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN ''
+		WHEN s.process IS NULL THEN 'not_written' ELSE 'agent_gone' END
+	FROM (SELECT DISTINCT job FROM box_drivers WHERE box=?1 AND disposition<>'ended') d
+	CROSS JOIN box_starts s ON s.box=?1 AND s.job=d.job AND s.instance=?2 AND ?3 IN ('',s.job)
+	CROSS JOIN box_requests r INDEXED BY box_request_job ON r.box=?1 AND r.job=s.job AND r.request_key GLOB 'send/*'
+	LEFT JOIN box_inputs i ON i.box=?1 AND i.source=r.source AND i.request_key=r.request_key
+	WHERE r.state='held' OR i.outcome='pending' OR i.outcome='written' AND NOT EXISTS (SELECT 1 ` + receiptEvents + ` AND ` + receiptBit + `<>0)
+	ORDER BY r.hub_id`
+
 // endSends gives the app's messages to runs that end their last state, in the
 // transaction that ends the runs and before their drivers say so: all of an
 // instance, or the one of a job. One still held is discarded, and reads
@@ -228,12 +239,7 @@ func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error
 // tell whether it arrived. The caller saves that. One that was written and got
 // no receipt won't get any more.
 func endSends(ctx context.Context, c *sql.Conn, id, instance, job string) error {
-	rows, err := c.QueryContext(ctx, `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN ''
-			WHEN s.process IS NULL THEN 'not_written' ELSE 'agent_gone' END
-		FROM box_requests r JOIN box_starts s USING(box,job) LEFT JOIN box_inputs i USING(box,source,request_key)
-		WHERE r.box=? AND s.instance=? AND ? IN ('',s.job) AND r.request_key GLOB 'send/*'
-		AND `+runGoing+` AND (r.state='held' OR i.outcome='pending' OR i.outcome='written' AND `+sentReceipts+`=0)
-		ORDER BY r.hub_id`, id, instance, job)
+	rows, err := c.QueryContext(ctx, unsettled, id, instance, job)
 	if err != nil {
 		return err
 	}
