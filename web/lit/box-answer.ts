@@ -71,6 +71,9 @@ export function boxAsk(q: BoxQuestion): Ask {
 /** A send still unsettled after this is said to be unconfirmed. */
 const late = 30_000;
 
+/** How long a question that was answered elsewhere stays off, listed or not. */
+const relisted = 5_000;
+
 /** Outcomes after which the question takes no answer of ours any more. */
 const gone = new Set([
   "question_gone",
@@ -134,6 +137,7 @@ export class BoxAnswers {
   private before = new Map<string, boolean>();
   /** Questions that an answer of ours has settled, though the list may name them a moment more. */
   private done = new Set<string>();
+  private returns = new Set<ReturnType<typeof setTimeout>>();
   /** Replies to requests of an earlier connection or pairing are ignored. */
   private generation = 0;
 
@@ -159,6 +163,7 @@ export class BoxAnswers {
   /** The question that the card and the field are for: the one whose answer is on its way, else
    * the oldest open that no answer of ours has settled. */
   current(a: Agent | undefined): BoxQuestion | undefined {
+    this.tick.get();
     if (!asksByQuestions(a)) return;
     return (
       this.pending(a)?.question ??
@@ -326,6 +331,15 @@ export class BoxAnswers {
         (openAgain({ ...x, outcome: state }) || gone.has(state.reason ?? "")));
     if (!openAgain({ ...x, outcome: this.find(rid)!.outcome }))
       this.done.add(x.question.id);
+    // Where nothing of the answer that was first was written, the question takes another (api.md):
+    // if the hub goes on listing it, it's shown again.
+    if (state?.state === "done" && state.reason === "question_answered")
+      this.returns.add(
+        setTimeout(() => {
+          this.done.delete(x.question.id);
+          this.tick.set(this.tick.get() + 1);
+        }, relisted),
+      );
     // Typed in the field and not used: it goes back there, to be sent or not.
     if (unused && "text" in x.payload) this.putBack(model, x, x.payload.text);
     void this.save(model);
@@ -361,6 +375,8 @@ export class BoxAnswers {
   }
   stop() {
     this.generation++;
+    this.returns.forEach(clearTimeout);
+    this.returns.clear();
     for (const timers of this.timers.values()) timers.forEach(clearTimeout);
     this.timers.clear();
   }

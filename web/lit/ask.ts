@@ -1093,7 +1093,13 @@ export class HubAsk extends SignalWatcher(LitElement) {
   private renderOutcome(a: Agent) {
     const m = this.model;
     const last = m.boxAnswers.of(a);
-    if (!last || openAgain(last)) return nothing;
+    // Nor under its own question's card, when that is back.
+    if (
+      !last ||
+      openAgain(last) ||
+      m.boxAnswers.current(a)?.id === last.question.id
+    )
+      return nothing;
     const words = outcomeWords(last);
     const reason =
       last.outcome?.state === "done" ? last.outcome.reason : undefined;

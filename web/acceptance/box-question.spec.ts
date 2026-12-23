@@ -403,3 +403,36 @@ test("an answered question that's still listed takes nothing more", async ({
   await send(page).click();
   await expect(receipt(page)).toHaveText("You typed an answer");
 });
+
+test("a question answered elsewhere comes back if the hub goes on listing it", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await two(page);
+  await expect(card(page)).toContainText("Which generator?");
+  await page.clock.fastForward(700);
+  await fail(page, "answered_elsewhere");
+  await choose(page);
+  await expect(receipt(page)).toHaveText("Already answered from Work laptop");
+  await expect(card(page)).toContainText("Which theme?");
+  // Nothing of the other answer was written after all, so the hub lists it still.
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    const a = hub.inspect().agents.find((a) => a.term === "a-scenario")!;
+    hub.boxScene("a-scenario", {
+      questions: [
+        {
+          id: "q-scenario-0",
+          kind: "ask",
+          since: 0,
+          parts: [{ question: "Which generator?" }],
+        },
+        ...a.questions!,
+      ],
+    });
+  });
+  await expect(card(page)).toContainText("Which theme?");
+  await page.clock.fastForward(5_000);
+  await expect(card(page)).toContainText("Which generator?");
+  await expect(receipt(page)).toHaveCount(0);
+});
