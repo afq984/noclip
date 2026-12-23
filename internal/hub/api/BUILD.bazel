@@ -13,6 +13,7 @@ go_library(
         "api.go",
         "asks.go",
         "assets.go",
+        "boxconv.go",
         "boxes.go",
         "boxsend.go",
         "chat.go",
@@ -35,6 +36,7 @@ go_library(
         "//internal/hub/sendq",
         "//internal/hub/state",
         "//internal/hub/store",
+        "//internal/transcript/conv",
         "@com_github_coder_websocket//:websocket",
     ],
 )
@@ -44,6 +46,7 @@ go_test(
     srcs = [
         "api_test.go",
         "assets_budget_test.go",
+        "boxconv_test.go",
         "boxcreate_test.go",
         "boxes_test.go",
         "boxpower_test.go",

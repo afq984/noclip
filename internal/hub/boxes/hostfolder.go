@@ -27,6 +27,28 @@ type FolderError struct {
 func (e *FolderError) Error() string        { return "folder " + e.Folder + ": " + e.Why }
 func (e *FolderError) Is(target error) bool { return target == ErrFolder }
 
+// homesOf is home, and where its links lead if that is elsewhere.
+func homesOf(home string) []string {
+	homes := []string{filepath.Clean(home)}
+	if real, err := filepath.EvalSymlinks(home); err == nil && real != homes[0] {
+		homes = append(homes, real)
+	}
+	return homes
+}
+
+// homeShort is path with the home it is in written ~, as the app shows it.
+func homeShort(path string, homes ...string) string {
+	for _, home := range homes {
+		if path == home {
+			return "~"
+		}
+		if rest, ok := strings.CutPrefix(path, home+"/"); ok {
+			return "~/" + rest
+		}
+	}
+	return path
+}
+
 // hostFolder is the folder a host agent starts in, with every link followed:
 // any folder but one in a box's home or journals, where the box writes what a
 // host agent would trust, hooks included. asked is absolute, under the home if
@@ -39,21 +61,8 @@ func (r records) hostFolder(ctx context.Context, s Setup, asked string) (string,
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.Home, path)
 	}
-	homes := []string{s.Home}
-	if real, err := filepath.EvalSymlinks(s.Home); err == nil && real != s.Home {
-		homes = append(homes, real)
-	}
-	short := func(p string) string {
-		for _, home := range homes {
-			if p == home {
-				return "~"
-			}
-			if rest, ok := strings.CutPrefix(p, home+"/"); ok {
-				return "~/" + rest
-			}
-		}
-		return p
-	}
+	homes := homesOf(s.Home)
+	short := func(p string) string { return homeShort(p, homes...) }
 	refuse := func(why, real string) *FolderError {
 		e := &FolderError{Why: why, Folder: short(real)}
 		if real != filepath.Clean(path) {

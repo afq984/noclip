@@ -66,7 +66,7 @@ func TestAgents(t *testing.T) {
 			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
 				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
-				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Cwd: "/work", Outcome: c.outcome,
+				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Transcript: true, Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
 			if !reflect.DeepEqual(got, []hub.Agent{want}) {
@@ -126,6 +126,22 @@ func TestAgentsStatus(t *testing.T) {
 	}
 	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it may still run its turn
 	read("unknown", 1, true, true)
+}
+
+// The folder is told with the box's home as ~, and no other folder is.
+func TestAgentsFolderUnderHome(t *testing.T) {
+	f := newFixture(t)
+	b := f.live(t, "i")
+	f.original(t, b, "a", "create", 1, 7)
+	for folder, want := range map[string]string{b.Home: "~", b.Home + "/src/api": "~/src/api", b.Home + "2/src": b.Home + "2/src",
+		"/tmp/work": "/tmp/work"} {
+		f.exec(t, "UPDATE box_starts SET folder='"+folder+"'")
+		got, bad, err := Agents(t.Context(), f.db, b.ID, untold)
+		check(t, errors.Join(bad, err))
+		if got[0].Cwd != want {
+			t.Errorf("%s told as %s, want %s", folder, got[0].Cwd, want)
+		}
+	}
 }
 
 // The count kept on the driver is the count of applied results, whatever is

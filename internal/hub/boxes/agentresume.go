@@ -1,0 +1,138 @@
+package boxes
+
+// The app's agent.resume: an ended agent's session in a new run.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// AgentResume is what the app asks: go on from the run it saw of an agent.
+type AgentResume struct {
+	Device, Key, Box, Agent, Run string
+	AcceptIncompleteScan         bool
+}
+
+// Refusal is why a Resume saved nothing, as the app's error code. The same key
+// may be sent again.
+type Refusal string
+
+func (r Refusal) Error() string { return "resume refused: " + string(r) }
+
+// ResumeAgent saves a new run of an agent on the session its last ready one
+// had, and starts its harness. Nothing is sent to it. A nil error means the run
+// is saved, however it went. The same device and key give the same run again.
+// ErrUnknown means the records couldn't say whether it is saved.
+func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (string, error) {
+	s, ok := all.For(q.Box)
+	if !ok {
+		return "", ErrNotOpen
+	}
+	ctx, done, err := m.startTurn(ctx, q.Box)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	// The lookups don't stop with ctx: a run that is saved must be found. Start
+	// and Resume share their keys.
+	saved, err := scanStart(m.store.DB.QueryRowContext(context.WithoutCancel(ctx),
+		selectStart+` WHERE box=? AND source=? AND request_key=?`, q.Box, q.Device, q.Key))
+	switch {
+	case err == nil && saved.Operation == "resume" && saved.Agent == q.Agent && saved.ExpectedJob == q.Run &&
+		saved.AcceptIncompleteScan == q.AcceptIncompleteScan:
+		return saved.Job, nil
+	case err == nil:
+		return "", ErrKeyReused
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("%w: %w", ErrUnknown, err)
+	}
+	a, err := readAgent(ctx, m.store, q.Box, q.Agent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoAgent
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotOpen, err)
+	}
+	switch {
+	case !s.Unboxed && m.opened(q.Box) == nil:
+		return "", ErrNotOpen
+	case a.Driver.Run != q.Run:
+		return "", AgentState("run_changed")
+	case !a.Driver.Resume:
+		return "", AgentState(a.Driver.State)
+	}
+	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
+		ExpectedJob: q.Run, AcceptIncompleteScan: q.AcceptIncompleteScan}
+	var folder string // in full, which a.Cwd isn't
+	if err := m.store.DB.QueryRowContext(ctx, `SELECT d.harness,d.session,d.resume_job,coalesce(d.resume_turn,''),coalesce(s.folder,'')
+		FROM box_drivers d JOIN box_starts s USING(box,job) WHERE d.box=? AND d.agent=?`, q.Box, q.Agent).
+		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn, &folder); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotOpen, err)
+	}
+	// The session belongs to the folder it ran in.
+	in, err := m.hostStart(ctx, all, s, folder)
+	if err != nil {
+		return "", err
+	}
+	if s.Unboxed && in.folder != folder { // a link stands there now
+		return "", &FolderError{Why: "missing", Folder: a.Cwd}
+	}
+	open := m.opened(q.Box)
+	if open == nil {
+		return "", ErrNotOpen
+	}
+	started, err := m.launch(ctx, open, intent, func(ctx context.Context, r *router) (holderReport, error) {
+		report, err := scanRegistry(ctx, r)
+		if err != nil {
+			err = fmt.Errorf("%w: %w", Refusal("scan_failed"), err)
+		}
+		return report, err
+	}, messaging{s.RunKey, s.DataHome}, in)
+	switch {
+	case errors.Is(err, errSessionMove):
+		err = AgentState("session_move")
+	case errors.Is(err, errSessionHeld):
+		err = Refusal("session_held")
+	case errors.Is(err, errScanIncomplete):
+		err = Refusal("scan_incomplete")
+	}
+	return started.Run, err
+}
+
+// startTurn admits a start or resume in a box, one at a time: a repeat finds
+// what the first one saved, and each agent ID is later than the last.
+func (m *Manager) startTurn(ctx context.Context, box string) (context.Context, func(), error) {
+	m.mu.Lock()
+	if m.ctx.Err() != nil || m.store == nil { // too late to look the request up
+		m.mu.Unlock()
+		return nil, nil, ErrUnknown
+	}
+	m.actions.Add(1)
+	m.mu.Unlock()
+	lock, _ := m.naming.LoadOrStore(box, new(sync.Mutex))
+	turn := lock.(*sync.Mutex)
+	turn.Lock() // several resumes may wait, as after a crash
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	stop := context.AfterFunc(m.ctx, cancel)
+	return ctx, func() {
+		turn.Unlock()
+		stop()
+		cancel()
+		m.actions.Done()
+	}, nil
+}
+
+// opened is a box's router while it takes new work, or nil.
+func (m *Manager) opened(box string) *router {
+	m.mu.Lock()
+	open := m.routers[box]
+	m.mu.Unlock()
+	if open == nil || !m.open(box) {
+		return nil
+	}
+	return open
+}

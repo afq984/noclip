@@ -679,6 +679,32 @@ func TestStopCloseRetry(t *testing.T) {
 	startEOF(t, c)
 }
 
+// The live loop can release an agent that ends by itself while its input is
+// being closed. That is no fault of the box.
+func TestStopReleased(t *testing.T) {
+	for name, reply := range map[string]wire.Reply{"saved": {}, "forgotten": {Error: "unknown process"}} {
+		t.Run(name, func(t *testing.T) {
+			m, f, b, l, k, r := stopFixture(t)
+			ctx := t.Context()
+			stop := endAsync(ctx, r, k, endRequest("drain"))
+			c := startPeer(t, l, b.Instance)
+			inputFrame(t, c, "close", k, 0, nil)
+			// The box forgets it between the release's two saves.
+			state := map[string]string{"saved": "forgotten", "forgotten": "pending"}[name]
+			f.exec(t, "UPDATE box_processes SET forget_state=?", state)
+			check(t, wire.Write(c, reply))
+			check(t, receive(t, stop).err)
+			if _, done, err := r.begin(ctx, true); err != nil {
+				t.Fatal("the box was closed: ", err)
+			} else {
+				done()
+			}
+			m.detach(r)
+			startEOF(t, c)
+		})
+	}
+}
+
 func TestStopDetach(t *testing.T) {
 	for _, op := range []string{"interrupt", "stop", "close"} {
 		t.Run(op, func(t *testing.T) {

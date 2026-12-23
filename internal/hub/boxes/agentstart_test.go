@@ -73,7 +73,7 @@ func TestStartAgent(t *testing.T) {
 	}
 	agents, bad, err := Agents(t.Context(), f.db, made.ID, untold)
 	check(t, errors.Join(bad, err))
-	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != f.s.Home || a.Driver.State != "initializing" ||
+	if a := agents[0]; a.Term != first.Agent || a.Driver.Run != first.Run || a.Cwd != "~" || a.Driver.State != "initializing" ||
 		a.Name != "Fix the build" || a.StartedBy != "" {
 		t.Fatal(a, *a.Driver)
 	}
@@ -119,6 +119,20 @@ func TestStartAgent(t *testing.T) {
 	check(t, err)
 	if a := agents[2]; a.Term != failed.Agent || a.Driver.State != "failed" {
 		t.Fatal(a, *a.Driver)
+	}
+
+	// ~ is the box's home, also beside a folder really named ~.
+	check(t, os.MkdirAll(filepath.Join(f.s.Home, "~", "work"), 0700))
+	for asked, want := range map[string]string{"~": f.s.Home, "~/work": filepath.Join(f.s.Home, "work")} {
+		home := ask
+		home.Key, home.Folder = "home "+asked, asked
+		made, err := start(home)
+		check(t, err)
+		var folder string
+		check(t, f.db.DB.QueryRow("SELECT folder FROM box_starts WHERE job=?", made.Run).Scan(&folder))
+		if folder != want {
+			t.Errorf("%s started in %s, not %s", asked, folder, want)
+		}
 	}
 
 	// What is saved is answered whatever the box does now.

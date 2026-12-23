@@ -1,0 +1,148 @@
+package boxes
+
+// Which of a conversation's user messages an agent wrote. In Claude Code's file
+// an agent's message is a prompt like any other, and the box writes that file,
+// so what a row says of itself isn't enough: the hub's records say what agents
+// sent (api.md §2.9, "Conversations").
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
+)
+
+// noclipTag begins the line that noclip puts above an agent's text, and each of
+// its own notices to an agent. noclipSource begins the source of the latter.
+const (
+	noclipTag    = "[noclip] "
+	noclipSource = "noclip:"
+	headingStart = noclipTag + "Not from the user. From "
+	headingEnd   = ". Its message is every line that starts with >:"
+)
+
+// promptRecord is what the records say of one line.
+type promptRecord struct {
+	source, kind, name string // name is the sending agent's
+	sum                []byte // of what was sent, without noclip's line and marks
+}
+
+// markAgents sets From on the user messages that aren't all the user's. In
+// doubt it marks: the user's words shown as mixed do no harm, an agent's shown
+// as the user's do. It changes only what a copy of an entry may change.
+func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
+	var said []*transcript.UserMsg
+	var ids []string
+	for _, e := range entries {
+		for _, event := range e.Events {
+			if u := event.User; u != nil {
+				said, ids = append(said, u), append(ids, u.Sends...)
+			}
+		}
+	}
+	if len(said) == 0 {
+		return
+	}
+	// Read after the entries: a line is saved before its box gets it, so
+	// whatever they hold is here.
+	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
+	defer cancel()
+	records, err := m.promptRecords(ctx, k.box, ids)
+	if err != nil {
+		log.Printf("box %s: agent %s: who wrote its messages: %v", k.box, k.agent, err)
+	}
+	for _, u := range said {
+		// A row joined from several prompts names them all, and is filed under
+		// the last one's ID.
+		notTheUsers := err != nil
+		for _, id := range u.Sends {
+			source := records[id].source
+			notTheUsers = notTheUsers || strings.HasPrefix(source, agentSource) || strings.HasPrefix(source, noclipSource)
+		}
+		switch {
+		case notTheUsers:
+			u.From = &transcript.From{}
+			if len(u.Sends) != 1 || len(u.Images) > 0 {
+				break
+			}
+			r := records[u.Sends[0]]
+			if agent, ok := strings.CutPrefix(r.source, agentSource); ok {
+				if text, ok := underHeading(u.Text, agent); ok {
+					u.From.Agent, u.From.Name, u.Text = agent, r.name, text
+				}
+			}
+		// The records may lack the line: a list of joined prompts could miss
+		// one, or the hub's state may be newer than the session. noclip's tag is
+		// enough then, except on what the user sent, who can type it too.
+		case tagged(u.Text) && !usersOwn(u, records):
+			u.From = &transcript.From{}
+		}
+	}
+}
+
+// promptRecords reads what the records say of the lines with these IDs in a box.
+func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (map[string]promptRecord, error) {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	// Lines are indexed within their run, so this looks each up in each of the
+	// box's runs, and doesn't grow with all that was ever sent.
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.kind,r.body_sha,
+		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,?3)),'')
+		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
+		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))`,
+		box, string(list), len(agentSource)+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	records := map[string]promptRecord{}
+	for rows.Next() {
+		var line string
+		var r promptRecord
+		if err := rows.Scan(&line, &r.source, &r.kind, &r.sum, &r.name); err != nil {
+			return nil, err
+		}
+		records[line] = r
+	}
+	return records, rows.Err()
+}
+
+// tagged says whether a line of the text begins as noclip's own do. The tag
+// further into a line is somebody speaking of it: an agent's lines have a mark
+// before them.
+func tagged(text string) bool {
+	return slices.ContainsFunc(lines(text), func(line string) bool { return strings.HasPrefix(line, noclipTag) })
+}
+
+// usersOwn says whether a message is exactly one that the user sent, by the
+// digest that the records keep of it.
+func usersOwn(u *transcript.UserMsg, records map[string]promptRecord) bool {
+	if len(u.Sends) != 1 || len(u.Images) > 0 {
+		return false
+	}
+	r := records[u.Sends[0]]
+	return r.kind == "message" && bytes.Equal(r.sum, promptDigest([]promptBlock{{Kind: "text", Data: []byte(u.Text)}}))
+}
+
+// underHeading is what an agent's message says, without noclip's line naming it
+// and the mark on each line. It isn't ok if a line lacks its mark, so that
+// something other than the agent's text is there.
+func underHeading(text, agent string) (string, bool) {
+	line, said, found := strings.Cut(text, "\n\n")
+	after, headed := strings.CutPrefix(line, headingStart)
+	after, ended := strings.CutSuffix(after, headingEnd)
+	_, after, _ = strings.Cut(after, ", ") // past how the two stand to each other
+	if !found || !headed || !ended || after != agent && !strings.HasPrefix(after, agent+`, named "`) {
+		return "", false
+	}
+	// A joined row's blocks can end in a newline that the harness added.
+	return unquote(strings.TrimSuffix(said, "\n"))
+}

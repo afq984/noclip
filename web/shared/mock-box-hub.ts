@@ -1,5 +1,5 @@
-import { boxMachine } from "./box-address.ts";
-import { boxStatus } from "./box-status.ts";
+import { boxMachine, isBoxRid } from "./box-address.ts";
+import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
   Agent, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
@@ -12,9 +12,9 @@ export type BoxReply =
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
-  | "init_failed" | "init_silent" | "scan_failed"
+  | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
-  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
+  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -67,10 +67,15 @@ export const boxScenarios = {
   "agent-undated": { box: running, undated: true, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
   "agent-suspended": { box: running,
     agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
-  "agent-failed": { box: running, agent: driver("failed", { reason: "start_failed" }) },
+  "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
+    error: "Error: no API key found\n    at Session.start" }) },
+  "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: 1 } },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },
+  "agent-ended": { box: running, agent: driver("stopped", { resume: true }) },
+  "agent-ended-stopped-box": { box: { phase: "stopped" }, agent: driver("stopped", { resume: true }) },
+  "agent-ended-for-good": { box: running, agent: driver("stopped") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
   "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
   "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
@@ -78,9 +83,14 @@ export const boxScenarios = {
     stderr: { from: "0", to: null, damaged: false } } }) },
 } satisfies Record<string, Scene>;
 
-const fail = (code: ErrorCode, detail?: { reason?: string; box?: string; file?: string }): BoxReply =>
+const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
 const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
+
+/** A start's refused folder, each way it can be (start-contract.md row 4). */
+const folderWhy = { folder: "missing", not_folder: "not_folder", no_access: "no_access", box_home: "box_home" } as const;
+/** The host's entry among the boxes. */
+const hostBox: Box = { box: "host", label: "Host", kind: "host", harnesses: ["claude"], phase: "running" };
 
 /** A string's size on the wire, without its quotes. */
 const size = (v: string) => encodedBytes(v) - 2;
@@ -100,6 +110,9 @@ function validName(name: string): boolean {
   return seen;
 }
 
+/** A first message is refused as a box.send's text is, before anything is saved. */
+const badMessage = ({ rid, text }: { rid: string; text: string }) =>
+  !isBoxRid(rid) || !text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || new TextEncoder().encode(text).length > 16384;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
   const { folder, model, name } = q;
@@ -162,7 +175,22 @@ export class MockBoxes {
   }
   /** Why boxes are off, when they are. */
   off?: string;
-  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded") {
+  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed") {
+    // The host's program has died: two agents of it, ended and to be resumed.
+    if (name === "host-failed") {
+      const box: Box = { ...hostBox, phase: "stopped", reason: "exited" };
+      this.boxes.push(box);
+      this.host.boxChanged(box);
+      for (const term of ["a-scenario", "a-second"]) {
+        this.ready.add(term);
+        this.host.add({ ...this.agent(box.box, term, "claude"), driver: { state: "stopped", run: `j-${term}`, resume: true } });
+      }
+      return;
+    }
+    if (name === "host") {
+      this.boxes.push({ ...hostBox });
+      return this.host.boxChanged(this.boxes.at(-1)!);
+    }
     if (name === "off") return void (this.off = "The hub listens on TCP.");
     if (name === "off-recorded") {
       // What a hub with boxes off lists of the boxes it recorded (boxes/list.go).
@@ -206,6 +234,10 @@ export class MockBoxes {
       conv: { key: `${kind}/${term}`, liveness: "live" },
       status: "unknown", since: now, completionSeq: 0, queued: 0, stale: false, asOf: now,
     };
+  }
+  /** The hub starts a stopped host for a start or a resume on it. */
+  private wake(box: Box) {
+    if (startsItself(box)) this.set(box, "running");
   }
   private set(box: Box, phase: Box["phase"], reason?: BoxReason) {
     box.phase = phase;
@@ -275,7 +307,7 @@ export class MockBoxes {
   }
   /** How a staged write ends, when it isn't acknowledged. */
   fate() {
-    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting");
+    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
     if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
@@ -401,15 +433,31 @@ export class MockBoxes {
       if (a.box?.box === box.box && a.driver?.state !== "stopped" && a.driver?.state !== "failed") this.end(a);
     this.set(box, "stopped");
   }
+  /** The rids of starts' first messages. */
+  private firsts = new Set<string>();
+  /** Why a message a start brought is refused when the start failed: it never reached the agent. */
+  unwritten(a: Agent, q: Send) {
+    return a.driver?.state === "failed" && this.firsts.has(q.rid);
+  }
+  private refusedFolder(folder = ""): BoxReply | undefined {
+    const wanted = this.take("folder", "not_folder", "no_access", "box_home");
+    if (!wanted) return;
+    const shown = folder.startsWith("/") ? folder : folder ? `~/${folder}` : "~";
+    const box = this.boxes.find((b) => !b.kind);
+    return fail("bad_request", { reason: "folder", why: folderWhy[wanted], folder: shown,
+      ...(wanted === "box_home" ? { ...(box ? { box: box.box } : {}), boxFolder: "~/src/web" } : {}) });
+  }
   private start(device: string, q: Extract<Request, { t: "agent.start" }>): BoxReply {
     const box = this.boxes.find((b) => b.box === q.box);
     if (!box) return fail("not_found");
-    const bad = badChoices(q) ?? (this.take("folder") && fail("bad_request", { reason: "folder" }));
+    const bad = badChoices(q) ?? (q.message && badMessage(q.message) ? fail("bad_request") : undefined)
+      ?? this.refusedFolder(q.folder);
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name, q.message?.rid, q.message?.text]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
+    this.wake(box);
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
@@ -417,10 +465,13 @@ export class MockBoxes {
       || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
     // Padded, so that the IDs sort in the order they were made.
     const term = `a-mock${String(++this.n).padStart(4, "0")}`;
-    const a: Agent = { ...this.agent(q.box, term, q.harness), name: q.name ?? "", ...(q.folder ? { cwd: q.folder } : {}) };
+    const a: Agent = { ...this.agent(q.box, term, q.harness), ...(q.folder ? { cwd: q.folder } : {}),
+      // Started without a name, an agent has none: the app shows its folder's.
+      name: q.name ?? "" };
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
+    if (q.message) this.firsts.add(q.message.rid);
     this.host.add(a);
     this.launch(a);
     // Saved, and the hub can't say so: the same key gets the agent.
@@ -435,7 +486,9 @@ export class MockBoxes {
     const target = this.ready.has(a.term) ? { resume: true as const } : {};
     if (failure === "init_silent") a.driver = { state: "initializing", run };
     else if (failure === "start_unconfirmed") a.driver = { state: "unconfirmed", run, reason: failure };
-    else if (failure) a.driver = { state: "failed", run, reason: failure, ...target };
+    // A start that failed had no process to print anything; an init that failed may have.
+    else if (failure) a.driver = { state: "failed", run, reason: failure, ...target,
+      ...(failure === "init_failed" ? { error: "Error: no API key found\n    at Session.start" } : {}) };
     else {
       this.ready.add(a.term);
       a.driver = { state: "live", run };
@@ -460,6 +513,7 @@ export class MockBoxes {
     // The hub needs both. The preview app's Resume has neither yet, and its older box agents have no run to name.
     const bare = q.t === "agent.resume" && !q.run && !q.key;
     if (a.driver && !bare && (!q.run || !q.key)) return fail("bad_request");
+    if (q.t === "agent.resume" && a.driver?.resume) this.wake(box);
     // Stop stays open while the box is recovering.
     if (box.phase !== "running" || q.t === "agent.resume" && box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
@@ -479,10 +533,14 @@ export class MockBoxes {
       } else this.end(a);
       return ok();
     }
-    if (!a.driver?.resume || q.run !== undefined && q.run !== a.driver.run) return refused();
+    if (q.run !== undefined && q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });
+    if (!a.driver?.resume) return refused();
     // A driver that may be on another session blocks every Resume in its box.
     if (this.host.agents().some((other) => other.box?.box === id && other.driver?.state !== "stopped"
       && (this.moved.has(other.term) || other.driver?.reason === "session_moved"))) return fail("agent_state", { reason: "session_move" });
+    // The folder is checked again, and then the session (api.md §2.9).
+    const folder = this.refusedFolder(a.cwd);
+    if (folder) return folder;
     const failure = this.take("session_held", "scan_failed")
       ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
     if (failure) return fail(failure);
@@ -492,6 +550,8 @@ export class MockBoxes {
     a.driver = { state: "starting", run };
     this.launch(a);
     if (a.driver.state === "live") this.host.resumed(a);
+    // Saved, and the hub can't say so: the same key gets the run.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ run });
   }
 }

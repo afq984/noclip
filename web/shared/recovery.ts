@@ -136,6 +136,9 @@ export function boxRecoveryText(s: BoxSendState): string {
     return "Sent, but the agent never confirmed it. Sending it again could deliver it twice.";
   if (s.outcome === "failed")
     return "Sent, and the agent refused it. Your text is kept.";
+  // A box agent has no screen or keys to use instead.
+  if (s.reason === "not_supported")
+    return "Not sent: this agent can’t take it. Your text is kept.";
   const why = recoveryText({ ...s, t: "send.state" });
   return s.outcome === "cancelled" ? why : `${why} Your text is kept.`;
 }
@@ -150,6 +153,18 @@ export function inputRecoveryText(state: SendState): string {
     .replace(/^Not sent:\s*/, "")
     .replace(/;\s*your text is kept|Your text is kept[.;]\s*/gi, "");
   return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
+/** Why a box agent's conversation isn't open. Apart from readRecoveryText, whose codes
+ * sends use too. The host is listed with the boxes, but its user never made one: it goes
+ * by "Host", as in the list. */
+export function boxReadText(code: string, host = false): string {
+  const reasons: Record<string, string> = {
+    box_unavailable: `${host ? "Host" : "The box"} can’t be read right now.`,
+    box_failed: `The conversation couldn’t be read from ${host ? "Host" : "the box"}.`,
+    queue_full: "Too many conversations are being read. Trying again.",
+  };
+  return reasons[code] ?? readRecoveryText(code);
 }
 
 /** Read failures have different recovery copy from sending/input failures. */

@@ -1,0 +1,127 @@
+package boxes
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+// After the host program dies, its agents are resumed at once. Each goes on in a
+// new run of the same session and folder, with the environment and token of now.
+func TestResumeAgent(t *testing.T) {
+	f := hostFleet(t)
+	f.s.Host.RunKey = []byte("key")
+	f.s.Host.Env = []string{"SSH_AUTH_SOCK=/run/old"}
+	// Each run of the stand-in leaves its environment in a file.
+	said := t.TempDir()
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\n/usr/bin/env >"+said+"/$$.tmp; /bin/mv "+said+"/$$.tmp "+said+"/$$.env\n"+
+		"set -- "+said+"\nexport PATH=/usr/bin:/bin\n"+answers+"while read -r line; do :; done\n"), 0700))
+	work := filepath.Join(f.s.Home, "work")
+	check(t, os.Mkdir(work, 0700))
+	var made []StartedAgent
+	for n := range 3 {
+		got, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: strconv.Itoa(n),
+			Box: launch.HostID, Harness: "claude", Folder: "work"})
+		check(t, err)
+		made = append(made, got)
+		until(t, "a start", func() bool { return strings.HasPrefix(f.run(t, launch.HostID, got.Agent), "ready open") })
+	}
+	ask := func(a StartedAgent, key string) AgentResume {
+		return AgentResume{Device: "dev_phone", Key: key, Box: launch.HostID, Agent: a.Agent, Run: a.Run}
+	}
+	resume := func(q AgentResume) (string, error) { return f.m.ResumeAgent(context.Background(), f.s, q) }
+	if _, err := resume(ask(made[0], "early")); !errors.Is(err, AgentState("live")) {
+		t.Fatal(err)
+	}
+	driver := func(agent string) hub.Agent {
+		a, err := readAgent(t.Context(), f.db, launch.HostID, agent)
+		check(t, err)
+		return a
+	}
+
+	_, err := f.unit(launch.HostID, "stop") // it kills the program
+	check(t, err)
+	for _, a := range made {
+		until(t, "an ended run", func() bool { d := driver(a.Agent).Driver; return d.State == "stopped" && d.Resume })
+	}
+	envs, err := filepath.Glob(said + "/*.env")
+	check(t, err)
+	f.s.Host.Env = []string{"SSH_AUTH_SOCK=/run/new"}
+	// The folder has to be there still.
+	check(t, os.Rename(work, work+".away"))
+	if _, err := resume(ask(made[0], "gone")); !errors.Is(err, ErrFolder) {
+		t.Fatal(err)
+	}
+	check(t, os.Symlink(work+".away", work))
+	if _, err := resume(ask(made[0], "linked")); !errors.Is(err, ErrFolder) {
+		t.Fatal(err)
+	}
+	check(t, os.Remove(work))
+	check(t, os.Rename(work+".away", work))
+
+	runs := make([]string, len(made))
+	var calls sync.WaitGroup
+	for i, a := range made {
+		calls.Go(func() {
+			var err error
+			if runs[i], err = resume(ask(a, "go"+a.Agent)); err != nil {
+				t.Error(a.Agent, err)
+			}
+		})
+	}
+	calls.Wait()
+	if t.Failed() {
+		return
+	}
+	for i, a := range made {
+		until(t, "a resumed run", func() bool { return strings.HasPrefix(f.run(t, launch.HostID, a.Agent), "ready open") })
+		now := driver(a.Agent)
+		if now.Driver.Run != runs[i] || runs[i] == a.Run || now.Cwd != driver(made[0].Agent).Cwd {
+			t.Fatalf("%+v", now)
+		}
+	}
+	all, err := filepath.Glob(said + "/*.env")
+	check(t, err)
+	tokens := map[string]bool{}
+	for _, path := range all {
+		b, err := os.ReadFile(path)
+		check(t, err)
+		old := false
+		for _, was := range envs {
+			old = old || was == path
+		}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if name, value, _ := strings.Cut(line, "="); name == "NOCLIP_MSG_TOKEN" {
+				tokens[value] = true
+			}
+		}
+		if !old && !strings.Contains("\n"+string(b), "\nSSH_AUTH_SOCK=/run/new\n") {
+			t.Fatalf("an old environment:\n%s", b)
+		}
+	}
+	if len(all) != 6 || len(tokens) != 6 {
+		t.Fatal(len(all), "runs,", len(tokens), "tokens")
+	}
+
+	// An old run can't be resumed, though the agent may be.
+	if _, err := resume(ask(made[0], "old")); !errors.Is(err, AgentState("run_changed")) {
+		t.Fatal(err)
+	}
+	// A repeat is the same run, and its key asks nothing else.
+	if again, err := resume(ask(made[1], "go"+made[1].Agent)); err != nil || again != runs[1] {
+		t.Fatal(again, err)
+	}
+	if _, err := resume(ask(made[2], "go"+made[1].Agent)); !errors.Is(err, ErrKeyReused) {
+		t.Fatal(err)
+	}
+}

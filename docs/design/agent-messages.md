@@ -107,6 +107,14 @@ A final refusal promises that nothing is saved under this key.
 A start can take up to 30 s, longer than a connection's 10 s. The hub answers `unknown` in time, and the command's
 repeat with the same key gets the saved answer.
 
+**Left for change 4 of the messages,** which wakes an agent when one it started ends its turn: end what `start`
+prints with "You'll get its last message when its turn ends.", and the start-up text, version 2, with "noclip wakes
+you when an agent you started ends its turn." Neither is promised until then.
+
+**Left for change 4 of the messages,** which wakes an agent when one it started ends its turn: end what `start`
+prints with "You'll get its last message when its turn ends.", and the start-up text, version 2, with "noclip wakes
+you when an agent you started ends its turn." Neither is promised until then.
+
 ## The command's end
 
 | Exit | Meaning |
@@ -118,3 +126,5 @@ repeat with the same key gets the saved answer.
 | 4 | A request went out and no answer says what became of it. It may be saved, and a new invocation has a new key, so running it again may deliver it twice. |
 
 While the hub is away, with no socket there or nothing listening on it, the command tries again every half second.
+Each attempt has 15 s for its answer, also one that starts just before the 60 s are up, so the command ends within
+75 s.

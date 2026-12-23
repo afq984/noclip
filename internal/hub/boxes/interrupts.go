@@ -28,9 +28,10 @@ const interruptAgain = 10 * time.Second
 
 // interrupt saves an Interrupt together with its write, and answers once that is
 // saved. The write then goes on by itself. An Interrupt is never held and never
-// written again: what stands in its way for too long refuses it.
-func (r *router) interrupt(ctx context.Context, db records, s boxSend, open bool) (sendRecord, error) {
-	w, out, err := db.admitInterrupt(ctx, s, open, false)
+// written again: what stands in its way for too long refuses it. r is nil while the
+// box takes no work.
+func (r *router) interrupt(ctx context.Context, db records, s boxSend) (sendRecord, error) {
+	w, out, err := db.admitInterrupt(ctx, s, r != nil, false)
 	if err != nil || out.Version != 0 {
 		return out, err
 	}

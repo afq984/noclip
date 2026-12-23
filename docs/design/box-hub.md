@@ -445,8 +445,9 @@ issuing close. This bars every later allocation, including initialization and he
 work. A previously assigned write may still run. Attempt the reserved interrupt
 once, then close. Bound the wait. Use the independent control connection for
 close even if a write or query blocks. Keep named cancellations, `still_queued`,
-already taken prompts and uncertain outcomes distinct. Offer user-directed group
-signals if stuck. Neither a signal nor close proves exit.
+already taken prompts and uncertain outcomes distinct. After a Stop, signal the
+process group of an agent that stays: SIGTERM, then SIGKILL. A Drain sends none.
+Neither a signal nor close proves exit.
 
 ### Streaming and recovery
 
@@ -526,7 +527,10 @@ inputs**. A settled unknown write remains unknown.
 
 - With both EOF confirmations and no loss, end the driver and mark forget pending
   together. Trailing output can still settle a turn after the exit was observed.
-- With damaged or abandoned output, require explicit user discard. Record loss per
+- Output still open 10 s after the process is gone is held by something it left
+  behind, and needs no user: read what has come by then, and release it as
+  discarded. What that command writes later isn't the agent's; it gets a broken pipe.
+- With other damaged or abandoned output, require explicit user discard. Record loss per
   stream from the first affected byte through the abandoned tail, including any
   unknown extent, before issuing `Forget`. Persist forget pending in that transaction.
   End the driver only after forget completes. An unknown exit keeps its reservation

@@ -70,7 +70,7 @@ export class HubNewBox extends SheetElement {
                   )}
                 </fieldset>`
           }
-          ${m.boxes.length ? nothing : html`<p>A box is a separate place on the hub's computer where agents work.</p>`}
+          ${m.boxes.some((b) => !b.kind) ? nothing : html`<p>A box is a separate place on the hub's computer where agents work.</p>`}
           <p>${boxWarnings.create}</p>
           ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
           ${m.online ? nothing : html`<p>Needs a live connection</p>`}
