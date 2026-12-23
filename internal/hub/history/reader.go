@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
@@ -21,6 +22,8 @@ import (
 type Computer struct {
 	resolver  conv.Resolver
 	summaries conv.SummaryCache
+	mu        sync.Mutex
+	heads     map[string]headEntry // by path
 }
 
 var _ hub.Coordinator = (*Computer)(nil)

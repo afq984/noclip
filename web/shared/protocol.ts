@@ -688,6 +688,8 @@ export interface HistoryRow {
   lastSeenAt: number;
   endedAt?: number | null;
   live: boolean;
+  /** conv.open of m and key would give the conversation now. */
+  open: boolean;
 }
 export interface Device {
   id: string;
@@ -832,6 +834,8 @@ export type ClientMessage =
   | { t: "conv.close"; m: string; key: string }
   | {
       t: "history.query";
+      /** Only rows that can be opened. */
+      open?: boolean;
       id: string;
       q?: string;
       m?: string;

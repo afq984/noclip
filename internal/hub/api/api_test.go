@@ -620,6 +620,7 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 		t.Fatal("watch did not cancel")
 	}
 }
+
 // With no link to herdr, this computer's conversations are read by the hub, and
 // one that is open goes on when the link drops.
 func TestConversationWithoutTheLink(t *testing.T) {

@@ -1,0 +1,192 @@
+package history
+
+// The list of this computer's conversations. A list costs a look at the name and
+// time of every file, and a reading of the start of those that are shown.
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/claude"
+	"github.com/afq984/noclip/internal/transcript/codex"
+	"github.com/afq984/noclip/internal/transcript/jsonl"
+)
+
+// Session is a conversation's file, not yet read.
+type Session struct {
+	Key, Kind string
+	At        int64 // when the file was last written
+	path      string
+	root      string
+	size      int64
+}
+
+// Head is what the start of a conversation's file says of it.
+type Head struct {
+	Title, Cwd string // Title is the first thing the user wrote, "" for none yet
+	side       bool   // a subagent's
+}
+
+const (
+	// headBytes is how far into a file its title is looked for, and headRow the
+	// longest row read: a first message may carry a picture.
+	headBytes = 4 << 20
+	headRow   = 2 << 20
+	// headsKept bounds the memory of what has been read.
+	headsKept = 2048
+)
+
+type headEntry struct {
+	head Head
+	size int64
+}
+
+// Sessions is every conversation of the user's own, the latest written first. A
+// subagent's file of Claude Code's lies deeper or has another kind of name, and
+// isn't listed. A folder that can't be read is left out.
+func (c *Computer) Sessions() []Session {
+	newest := map[string]Session{}
+	add := func(id string, s Session, d os.DirEntry) {
+		if !d.Type().IsRegular() {
+			return
+		}
+		info, err := d.Info()
+		if err != nil {
+			return
+		}
+		s.At, s.size = info.ModTime().UnixMilli(), info.Size()
+		if old, ok := newest[id]; !ok || old.At < s.At {
+			newest[id] = s
+		}
+	}
+	root := filepath.Join(c.resolver.Home, ".claude", "projects")
+	projects, _ := os.ReadDir(root)
+	for _, p := range projects {
+		if !p.IsDir() {
+			continue
+		}
+		files, _ := os.ReadDir(filepath.Join(root, p.Name()))
+		for _, f := range files {
+			if id, ok := strings.CutSuffix(f.Name(), ".jsonl"); ok && transcript.ValidSession(id) {
+				add("claude/"+id, Session{Key: "claude/" + id, Kind: "claude", path: filepath.Join(root, p.Name(), f.Name()), root: root}, f)
+			}
+		}
+	}
+	root = filepath.Join(c.resolver.Home, ".codex", "sessions")
+	var days func(dir string, depth int)
+	days = func(dir string, depth int) {
+		entries, _ := os.ReadDir(dir)
+		for _, d := range entries {
+			path := filepath.Join(dir, d.Name())
+			if depth < 3 {
+				if _, err := strconv.Atoi(d.Name()); err == nil && d.IsDir() {
+					days(path, depth+1)
+				}
+			} else if id := codex.RolloutID(d.Name()); id != "" {
+				// A rewound session has a file for each stretch: the latest stands for it.
+				session, _, _ := strings.Cut(id, "_")
+				add("codex/"+session, Session{Key: "codex/" + id, Kind: "codex", path: path, root: root}, d)
+			}
+		}
+	}
+	days(root, 0)
+	out := make([]Session, 0, len(newest))
+	for _, s := range newest {
+		out = append(out, s)
+	}
+	slices.SortFunc(out, func(a, b Session) int { return cmp.Or(cmp.Compare(b.At, a.At), cmp.Compare(a.Key, b.Key)) })
+	return out
+}
+
+// Head reads the start of a session's file. ok is false for one that shouldn't
+// be listed: it can't be read, the user has written nothing in it, or it is a
+// subagent's.
+func (c *Computer) Head(s Session) (Head, bool) {
+	c.mu.Lock()
+	e, known := c.heads[s.path]
+	c.mu.Unlock()
+	// A title, once there, stays as the file grows.
+	if !known || s.size < e.size || e.head.Title == "" && s.size != e.size {
+		head, err := readHead(s)
+		if err != nil {
+			return Head{}, false
+		}
+		e = headEntry{head, s.size}
+		c.mu.Lock()
+		if c.heads == nil {
+			c.heads = map[string]headEntry{}
+		}
+		if len(c.heads) >= headsKept {
+			for k := range c.heads {
+				delete(c.heads, k)
+				break
+			}
+		}
+		c.heads[s.path] = e
+		c.mu.Unlock()
+	}
+	return e.head, e.head.Title != "" && !e.head.side
+}
+
+func readHead(s Session) (Head, error) {
+	var out Head
+	path, err := jsonl.Contained(s.root, s.path)
+	if err != nil {
+		return out, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return out, err
+	}
+	defer f.Close()
+	parse := claude.Parse
+	if s.Kind == "codex" {
+		parse = codex.Parse
+	}
+	r := bufio.NewReaderSize(io.LimitReader(f, headBytes), 64<<10)
+	for {
+		// A row with no newline is still being written, or goes past the limit.
+		line, err := r.ReadBytes('\n')
+		if err == io.EOF {
+			return out, nil
+		} else if err != nil {
+			return out, err
+		}
+		if len(line) > headRow {
+			continue
+		}
+		v, err := transcript.Decode(bytes.TrimSpace(line))
+		if err != nil {
+			continue
+		}
+		meta := v.Get("payload")
+		if v.Get("type").String() == "session_meta" && (meta.Get("source", "subagent") != nil || meta.Get("thread_source").String() == "subagent") {
+			out.side = true
+			return out, nil
+		}
+		if out.Cwd == "" {
+			out.Cwd = cmp.Or(v.Get("cwd").String(), meta.Get("cwd").String())
+		}
+		for _, ev := range parse(v, transcript.Context{}) {
+			if ev.User == nil || ev.User.Source != "prompt" {
+				continue
+			}
+			// What a program put there under the user's name starts with a tag
+			// or, from Codex, a heading of its own.
+			text := strings.TrimSpace(ev.User.Text)
+			if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "# AGENTS.md instructions") {
+				continue
+			}
+			out.Title = transcript.Chars(transcript.FirstLine(text), 160)
+			return out, nil
+		}
+	}
+}

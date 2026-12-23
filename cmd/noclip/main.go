@@ -793,7 +793,8 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	}
 	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
-		handler.Local = history.New(home)
+		computer := history.New(home)
+		handler.Local, handler.Files = computer, computer
 	}
 	if cfg.Assets != "" {
 		handler.Assets = os.DirFS(cfg.Assets)
