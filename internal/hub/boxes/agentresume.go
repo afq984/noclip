@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // AgentResume is what the app asks: go on from the run it saw of an agent.
@@ -68,11 +70,22 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
 		ExpectedJob: q.Run, AcceptIncompleteScan: q.AcceptIncompleteScan}
 	var folder string // in full, which a.Cwd isn't
-	if err := m.store.DB.QueryRowContext(ctx, `SELECT d.harness,d.session,d.resume_job,coalesce(d.resume_turn,''),coalesce(s.folder,'')
-		FROM box_drivers d JOIN box_starts s USING(box,job) WHERE d.box=? AND d.agent=?`, q.Box, q.Agent).
-		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn, &folder); err != nil {
+	var sent, ready bool
+	var decoded []byte // what the last run's output left
+	if err := m.store.DB.QueryRowContext(ctx, `SELECT d.harness,d.session,d.resume_job,coalesce(d.resume_turn,''),coalesce(s.folder,''),
+		EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+			JOIN box_starts o USING(box,instance,process)
+			WHERE i.box=d.box AND o.agent=d.agent AND r.kind='message' AND i.outcome<>'notWritten'),
+		coalesce(p.startup,'')='ready',p.adapter_state
+		FROM box_drivers d JOIN box_starts s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
+		WHERE d.box=? AND d.agent=?`, q.Box, q.Agent).
+		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn, &folder,
+			&sent, &ready, &decoded); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotOpen, err)
 	}
+	// Claude Code saves a conversation from its first message on: before that,
+	// there is none to resume. One that was sent may still not have been read.
+	unsaved := !sent || !ready && claude.NoConversation(decoded, intent.RequestedSession)
 	// The session belongs to the folder it ran in.
 	in, err := m.hostStart(ctx, all, s, folder)
 	if err != nil {
@@ -81,6 +94,7 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	if s.Unboxed && in.folder != folder { // a link stands there now
 		return "", &FolderError{Why: "missing", Folder: a.Cwd}
 	}
+	in.unsaved = unsaved
 	open := m.opened(q.Box)
 	if open == nil {
 		return "", ErrNotOpen

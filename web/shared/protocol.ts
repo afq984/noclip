@@ -329,7 +329,9 @@ export interface Driver {
   run: string;
   /** While initializing or live, `stalled`, `session_moved` and `output_unusable` mean the hub writes nothing more. */
   reason?: "start_failed" | "init_failed" | "start_unconfirmed" | "stalled" | "session_moved"
-    | "output_unusable" | "exit_unknown";
+    | "output_unusable" | "exit_unknown"
+    /** Stopped, with part of its output never read. `session_moved` wins over it. */
+    | "output_lost";
   /**
    * A failed start's own words: the harness's last lines, plain text, at most
    * 512 B. The harness wrote them, so they're shown as text and decide nothing.

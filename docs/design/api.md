@@ -1038,7 +1038,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
   host run on the user's machine. One that holds the agent's output, as after an agent that ended by itself,
   doesn't keep it from `stopped`: 10 s after the process is gone, what has come is read and the box closes its end
-  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt instead ends one turn and leaves the session running.
+  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt
+  instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
@@ -1084,10 +1085,20 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
-  `why: "missing"` for the link.
-- **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
-  the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
-  (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
+  `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
+  the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
+  Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
+- **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
+  have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss. The hub's log
+  has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
+  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
+  `unconfirmed`, never as not sent. `driver.reason`:
+  - `output_lost`: proposed sentence, "Part of this agent's output couldn't be read."
+  - `session_moved`, after a `/clear` or a change of session: proposed sentence, "This agent moved to another
+    conversation, which noclip doesn't follow. Resume goes on with the one before."
+- **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
+  Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
+  the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
 
 **Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
 refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no

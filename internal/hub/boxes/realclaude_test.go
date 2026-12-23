@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/testherdr"
 )
@@ -126,13 +128,7 @@ func realFleet(t *testing.T, model *scriptedModel) (*fleet, string) {
 	}
 	// Where the hub looks for the CLI, with what points it at the stand-in added
 	// to the hub's own environment for it.
-	cli := filepath.Join(f.s.Home, ".local/bin/claude")
-	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
-	check(t, os.WriteFile(cli, []byte(fmt.Sprintf(`#!/bin/sh
-export ANTHROPIC_BASE_URL=%[1]s ANTHROPIC_API_KEY=noclip-test-dummy HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s NO_PROXY=127.0.0.1,localhost
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
-exec /opt/claude "$@"
-`, api.URL)), 0700))
+	pointClaude(t, f.s.Home, api.URL)
 	q := creation()
 	q.Key, q.Harnesses = "Claude-1", []string{"claude"}
 	made, err := f.m.Create(t.Context(), q, f.s)
@@ -172,6 +168,19 @@ func realAgent(t *testing.T, f *fleet, id string, model *scriptedModel) (started
 	}
 	until(t, "the agent to be live", func() bool { return state() == "live " })
 	return started, state
+}
+
+// pointClaude puts the pinned CLI where the hub looks for one, with what points
+// it at the stand-in added to the hub's own environment for it.
+func pointClaude(t *testing.T, home, api string) {
+	t.Helper()
+	cli := filepath.Join(home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte(fmt.Sprintf(`#!/bin/sh
+export ANTHROPIC_BASE_URL=%[1]s ANTHROPIC_API_KEY=noclip-test-dummy HTTP_PROXY=%[1]s HTTPS_PROXY=%[1]s NO_PROXY=127.0.0.1,localhost
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1
+exec /opt/claude "$@"
+`, api)), 0700))
 }
 
 // terminate does what stopping the box's unit does (KillMode=control-group): a
@@ -310,4 +319,84 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	event("content_block_stop", map[string]any{"index": 0})
 	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]int{"output_tokens": 1}})
 	event("message_stop", map[string]any{})
+}
+
+// The pinned Claude Code saves a conversation from its first message on. An
+// agent stopped before that is resumed, and one whose conversation is gone says
+// so once and is then started afresh under the same ID.
+func TestRealClaudeResumeUnsaved(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	model := &scriptedModel{}
+	api := httptest.NewServer(model)
+	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
+	f := hostFleet(t)
+	pointClaude(t, f.s.Home, api.URL)
+	started, err := f.m.StartAgent(t.Context(), f.s,
+		AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude"})
+	check(t, err)
+	agent := started.Agent
+	driver := func() *hub.Driver {
+		got, err := readAgent(t.Context(), f.db, launch.HostID, agent)
+		check(t, err)
+		return got.Driver
+	}
+	live := func() {
+		t.Helper()
+		until(t, "a live agent", func() bool { return driver().State == "live" })
+	}
+	stop := func(key string) {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{"dev_phone", key, launch.HostID, agent, driver().Run}))
+		until(t, "an ended run", func() bool { d := driver(); return d.State == "stopped" && d.Resume })
+	}
+	resume := func(key string) {
+		t.Helper()
+		_, err := f.m.ResumeAgent(context.Background(), f.s, AgentResume{Device: "dev_phone", Key: key,
+			Box: launch.HostID, Agent: agent, Run: driver().Run, AcceptIncompleteScan: true})
+		check(t, err)
+	}
+	said := 0
+	say := func(text string) {
+		t.Helper()
+		var k child
+		check(t, f.db.DB.QueryRow(`SELECT s.box,s.job,s.instance,s.start_id,s.process FROM box_drivers d
+			JOIN box_starts s USING(box,job) WHERE d.agent=?`, agent).Scan(&k.Box, &k.Job, &k.Instance, &k.ID, &k.Process))
+		r := f.opened(t, launch.HostID)
+		said++
+		held, err := r.holdPrompt(t.Context(), k, message(fmt.Sprint("said", said)), []promptBlock{{"text", "", []byte(text)}})
+		check(t, err)
+		_, err = r.dispatchPrompt(t.Context(), held, func(claude.Queue) (bool, error) { return true, nil })
+		check(t, err)
+		until(t, "the model to be asked", func() bool { return model.asked(text) })
+		until(t, "the turn's result", func() bool {
+			var n int
+			check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_events WHERE kind='result' AND process=?`, k.Process).Scan(&n))
+			return n > 0
+		})
+	}
+
+	live()
+	stop("stop1")
+	resume("unsent")
+	live()
+	say("remember the heron")
+	stop("stop2")
+	resume("saved")
+	live()
+	say("and the second thing")
+	if !slices.ContainsFunc(model.requests(), func(asked string) bool {
+		return strings.Contains(asked, "remember the heron") && strings.Contains(asked, "and the second thing")
+	}) {
+		t.Fatal("the resumed session forgot", model.requests())
+	}
+	stop("stop3")
+	projects := filepath.Join(f.s.Home, ".claude/projects")
+	check(t, os.Rename(projects, projects+".gone"))
+	resume("gone")
+	until(t, "the refusal", func() bool { d := driver(); return d.State == "failed" && d.Resume })
+	resume("afresh")
+	live()
 }

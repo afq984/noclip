@@ -102,11 +102,14 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
 			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
 			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
-		d.completions,(SELECT home FROM boxes WHERE id=d.box)
+		d.completions,(SELECT home FROM boxes WHERE id=d.box),
+		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
+			AND l.process=p.process AND l.kind='loss' AND (l.code='unused' OR EXISTS (SELECT 1 FROM box_stream_ranges f
+				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &r.unread); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -153,7 +156,7 @@ var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 // run is what the records hold of an agent's latest attempt.
 type run struct {
 	disposition, outcome, startup, input, fault string
-	exited, exitUnknown, moved                  bool
+	exited, exitUnknown, moved, unread          bool // unread: output given up after a fault
 }
 
 // driver is the attempt's state and reason, in api.md §2.9's words.
@@ -166,6 +169,13 @@ func (r run) driver() (state, reason string) {
 	case "ended":
 		switch {
 		case r.startup == "ready" || r.startup == "" && r.outcome == "started":
+			// Resume goes on with the session it had, not one it moved to.
+			switch {
+			case r.moved || r.fault == "reset" || r.fault == "session_change":
+				return "stopped", "session_moved"
+			case r.unread:
+				return "stopped", "output_lost"
+			}
 			return "stopped", ""
 		case r.startup == "": // there was never a process
 			return "failed", "start_failed"
