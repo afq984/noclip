@@ -1617,7 +1617,9 @@ A box or the host that stops without a Stop, with agents in the middle of a turn
 "Host stopped" or "Box web stopped", "3 agents were working", and none per agent: 20 s after its run
 ended as `exited` or `replacement`, unless the user has stopped the box or started or resumed an agent
 there since. A hub restart alone sends nothing; a reboot sends one once the hub has found the box gone,
-if within an hour of that. A turn that began and was cut while the hub was off isn't counted.
+however long the computer was off. The push is given up an hour after that finding, so that an old
+record is never pushed: at an upgrade, or once its row in `notifications` is deleted. A turn that began
+and was cut while the hub was off isn't counted.
 
 **At fire time:**
 1. **Transaction 1** does `INSERT OR IGNORE` with `result='pending'`. If nothing was inserted, the
