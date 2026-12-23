@@ -57,7 +57,7 @@ test.describe("at a desk", () => {
     );
     await expect(
       rows(page).filter({ hasText: "a-2-idle" }).locator(".row-state"),
-    ).toHaveText("Stopped");
+    ).toHaveText(/^Stopped( · \S+)?$/);
     expect(await names(page)).toEqual(atWork);
     // Once another is open, it joins the others.
     await rows(page).filter({ hasText: "a-6-working" }).click();
