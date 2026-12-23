@@ -377,6 +377,7 @@ func TestNoticesHeld(t *testing.T) {
 	// The user's own turn ends the wait too, if the starter waits for one before it.
 	f.play(t, "users", opens, noneLeft, says("for the user"))
 	f.play(t, "asked", opens, subagent, says("They work."))
+	f.opened(t, launch.HostID)
 	f.message(t, "dev_phone", launch.HostID, who.Agent, "@asked")
 	f.turns(t, who, 4)
 	f.message(t, "dev_phone", launch.HostID, who.Agent, "@users")
