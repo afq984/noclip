@@ -17,6 +17,7 @@ go_library(
         "decode.go",
         "eligible.go",
         "entries.go",
+        "holders.go",
         "lines.go",
         "link.go",
         "queue.go",
@@ -36,6 +37,7 @@ go_library(
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/conv",
+        "//internal/transcript/jsonl",
     ],
 )
 
@@ -51,6 +53,7 @@ go_test(
         "decode_test.go",
         "eligible_test.go",
         "entries_test.go",
+        "holders_test.go",
         "lines_test.go",
         "range_test.go",
         "receipts_test.go",
