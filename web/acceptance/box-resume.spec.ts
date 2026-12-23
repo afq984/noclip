@@ -250,6 +250,7 @@ test("an agent of a failed host is resumed, and that starts the host", async ({
   await page.goto(hostAgent("a-scenario"));
   await expect(hint(page)).toHaveText("Host stopped. Resume starts it again.");
   await expect(page.getByText("Failed")).toHaveCount(0);
+  await expect(page.locator(".where")).not.toContainText("(");
   await field(page).fill("Go on.");
   await expect(send(page)).toBeDisabled();
   await resume(page).click();

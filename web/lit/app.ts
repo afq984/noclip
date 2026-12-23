@@ -54,6 +54,7 @@ import {
   listOrder,
 } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
+import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 
@@ -649,7 +650,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent,
       box = boxOf(m, a),
-      note = box ? boxNote(box, !!m.boxSupport?.off) : "";
+      // A host that starts itself is said where the user acts, not beside every agent's name.
+      note = box && !startsItself(box) ? boxNote(box, !!m.boxSupport?.off) : "";
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
