@@ -1233,6 +1233,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
   `stops: true` there are earlier ones that it can't show yet.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
+  - **A text over 1 MiB** in the session file is kept only so far, for the hub's memory, and so is all of a diff. Its
+    last line says that the rest is only in Claude Code's own file, and `conv.fetch` ends there. A message still shown
+    from the live output may be longer, and gets this end when the file's row takes its place.
 - **`liveness`** has state `none` while there is nothing yet, and reason `limited` while the agent prints too much to
   show live: until its turn ends, only what the file has is shown.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
