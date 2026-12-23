@@ -110,6 +110,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var job, harness, session, starter, turn, home string
 	var opened int64
 	var operation string
+	var begun int64
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
 	var plans bool        // and that it is in plan mode
@@ -141,11 +142,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
 				JOIN box_starts o USING(box,instance,process)
 				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
-			ELSE 0 END,coalesce(s.operation,'')
+			ELSE 0 END,coalesce(s.operation,''),
+		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -158,7 +160,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if starter != "owner" { // else the user started it
 		a.StartedBy = starter
 	}
-	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended", UserStopped: stopped}
+	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended", UserStopped: stopped}
 	a.Driver.State, a.Driver.Reason = r.driver()
 	if a.Driver.State == "failed" {
 		a.Driver.Error = lastLines(claude.Stderr(saved))

@@ -74,6 +74,12 @@ func TestAgents(t *testing.T) {
 				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Transcript: true, Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
+			if len(got) == 1 {
+				if got[0].Driver.StartedAt == 0 {
+					t.Fatal("no start time")
+				}
+				want.Driver.StartedAt = got[0].Driver.StartedAt
+			}
 			if !reflect.DeepEqual(got, []hub.Agent{want}) {
 				t.Fatalf("got %s, want %s", asJSON(got), asJSON(want))
 			}

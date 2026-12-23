@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
@@ -49,6 +50,10 @@ func TestResumeAgent(t *testing.T) {
 		return a
 	}
 
+	started := driver(made[0].Agent).Driver.StartedAt
+	if now := time.Now().UnixMilli(); started <= 0 || started > now {
+		t.Fatal("started at ", started)
+	}
 	_, err := f.unit(launch.HostID, "stop") // it kills the program
 	check(t, err)
 	for _, a := range made {
@@ -86,7 +91,8 @@ func TestResumeAgent(t *testing.T) {
 	for i, a := range made {
 		until(t, "a resumed run", func() bool { return strings.HasPrefix(f.run(t, launch.HostID, a.Agent), "ready open") })
 		now := driver(a.Agent)
-		if now.Driver.Run != runs[i] || runs[i] == a.Run || now.Cwd != driver(made[0].Agent).Cwd {
+		if now.Driver.Run != runs[i] || runs[i] == a.Run || now.Cwd != driver(made[0].Agent).Cwd ||
+			now.Driver.StartedAt < started+1 { // the Resume's own, saved for the next hub
 			t.Fatalf("%+v", now)
 		}
 	}

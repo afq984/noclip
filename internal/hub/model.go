@@ -203,6 +203,9 @@ type Driver struct {
 	Run    string `json:"run"`
 	Reason string `json:"reason,omitempty"`
 	Resume bool   `json:"resume,omitempty"`
+	// StartedAt is when the hub accepted the start or Resume that made Run, in
+	// ms. Left out for a run from before the hub saved it.
+	StartedAt int64 `json:"startedAt,omitempty"`
 	// UserStopped says that the user's Stop, of the agent or of its box, ended
 	// this run, or the one whose outcome still reads "unknown" after a Resume.
 	UserStopped bool `json:"userStopped,omitempty"`
