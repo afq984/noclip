@@ -71,6 +71,15 @@ export const isNotice = (e: TranscriptEvent) =>
 
 /** The call by which an agent turns to planning. It takes nothing and tells nothing. */
 const planning = "EnterPlanMode";
+type Result = Extract<TranscriptEvent, { kind: "result" }>;
+const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
+/** What came of a step, at the end of its row. Never by its colour alone. */
+const outcome = (r: Result) =>
+  r.exit
+    ? `✕ exit ${r.exit}`
+    : r.status === "denied"
+      ? "denied"
+      : `${r.status === "error" ? "failed · " : ""}${lineCount(r.lines)}`;
 
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
@@ -436,7 +445,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                       >${e.command?.text ?? e.title}</span
                     >`
             }
-            ${this.result ? html`<span class=${`chip ${this.result.status === "error" || this.result.status === "denied" ? "chip--danger" : ""}`}>${this.result.exit ? `✕ exit ${this.result.exit}` : lineCount(this.result.lines)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+            ${this.result ? html`<span class=${`chip ${wentWrong(this.result) ? "chip--danger" : ""}`}>${outcome(this.result)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
             <span class="chev" aria-hidden="true"></span>
           </button>
           <div

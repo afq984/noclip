@@ -26,6 +26,7 @@ import { atDesk, enterToSend } from "./enter.ts";
 export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor back!: () => void;
+  @property({ attribute: false }) accessor close!: () => void;
   @state() private accessor folder = false;
   /** Said until the next Start: the one given up may have happened. */
   @state() private accessor gaveUp = false;
@@ -180,6 +181,14 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           ${icon("back")}
         </button>
         <h1>New agent</h1>
+        <button
+          class="icon-btn page-close"
+          aria-label="Close new agent"
+          title="Close"
+          @click=${this.close}
+        >
+          ${icon("close")}
+        </button>
       </header>
       <div
         class="places"

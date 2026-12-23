@@ -357,7 +357,15 @@ export class HubApp extends SignalWatcher(LitElement) {
     const from = this.hub.route;
     if (!isPage(path)) {
       // Back from an agent opened beside Settings goes where Settings would have gone.
-      this.hub.navigate(path, from === "/settings" && path.startsWith("/a/"));
+      const again = path === newAgent && from === newAgent;
+      const over = again ? this.overScreen : true;
+      this.hub.navigate(
+        path,
+        again || (from === "/settings" && path.startsWith("/a/")),
+      );
+      // Its × leads back to what it was opened over, as a page's does.
+      if (path === newAgent)
+        history.replaceState({ ...history.state, over }, "", location.href);
       return;
     }
     this.pageTop = 0;
@@ -370,12 +378,19 @@ export class HubApp extends SignalWatcher(LitElement) {
   private get overScreen() {
     return !!(history.state as { over?: boolean } | null)?.over;
   }
-  /** Leaves Settings or History for the screen it was opened over: by its button, by the list's
-   * button that opened it, by Escape. The browser's Back does the same. */
+  /** Leaves Settings, History or New agent for the screen it was opened over: by its button, and a
+   * page also by the list's button that opened it and by Escape. The browser's Back does the same. */
   private leavePage() {
-    if (this.overScreen) history.back();
-    else this.navigate("/");
+    if (this.leaving) return;
+    if (!this.overScreen) return this.navigate("/");
+    // Back happens a moment later. A second press until then would go back twice.
+    this.leaving = true;
+    window.addEventListener("popstate", () => (this.leaving = false), {
+      once: true,
+    });
+    history.back();
   }
+  private leaving = false;
   /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
    * screen on a phone. */
   private page(name: string, content: TemplateResult) {
@@ -1847,6 +1862,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               ? html`<hub-new-agent
                   .model=${m}
                   .back=${() => this.navigate("/")}
+                  .close=${() => this.leavePage()}
                 ></hub-new-agent>`
               : conversation
                 ? this.conversation()

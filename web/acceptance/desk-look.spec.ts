@@ -261,3 +261,16 @@ test("a button over the text stays solid under the pointer", async ({
     ).toBeLessThanOrEqual(1);
   }
 });
+
+test("a narrow window holds the steps' rows whole", async ({ newPage }) => {
+  for (const width of [320, 390, 480, 1106]) {
+    const page = await newPage({ viewport: { width, height: 723 } });
+    await page.goto("/a/local/claude?mock=1&scenario=long");
+    const log = page.getByTestId("transcript");
+    await expect(log.locator(".step").last()).toBeVisible();
+    expect(
+      await log.evaluate((el) => el.scrollWidth - el.clientWidth),
+      `at ${width}`,
+    ).toBe(0);
+  }
+});
