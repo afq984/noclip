@@ -32,7 +32,7 @@ type hubBoxes struct {
 	tell       func(hub.Box)    // told of each box that changes
 	read       func(box string) // puts a box's agents in the app's list again
 	// doing is told what a box's agent does, by its own output. It must not wait.
-	doing func(box, agent, step, reply string, done bool)
+	doing func(box, agent, run, step, reply string, done bool)
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -64,7 +64,9 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	m.OnChange(h.tell)
 	events := boxes.AgentEvents{Changed: later(h.read)}
 	if tell := h.doing; tell != nil {
-		events.Activity = func(a boxes.AgentRun, what claude.Activity) { tell(a.Box, a.Agent, what.Step, what.Reply, what.Done) }
+		events.Activity = func(a boxes.AgentRun, what claude.Activity) {
+			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, what.Done)
+		}
 	}
 	m.OnAgents(events)
 	h.manager = m

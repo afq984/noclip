@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -30,7 +31,9 @@ type Line struct {
 	Line2 json.RawMessage `json:"line2"`
 }
 
-type activity struct{ step, reply string }
+// A step is of one run, and of its turn: it's forgotten when either is over,
+// while a reply stays.
+type activity struct{ run, step, reply string }
 
 // lines has its own lock, as the hub's live loop writes to it and mustn't wait.
 type lines struct {
@@ -38,16 +41,20 @@ type lines struct {
 	every time.Duration // lineEvery
 	of    map[string]activity
 	fresh map[string]bool // those with news since the last send
+	armed bool            // a send is due
 }
 
-// Doing takes what a box's agent is doing: the tool it has begun to use, the
+// Doing takes what a run of a box's agent is doing: the tool it has begun to use, the
 // first line of what it wrote, or done, that its turn is over.
-func (r *Registry) Doing(box, agent, step, reply string, done bool) {
+func (r *Registry) Doing(box, agent, run, step, reply string, done bool) {
 	k := key("box:"+box, agent)
 	l := &r.lines
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	a := l.of[k]
+	if a.run != run {
+		a.run, a.step = run, ""
+	}
 	if done {
 		a.step = ""
 	}
@@ -60,7 +67,8 @@ func (r *Registry) Doing(box, agent, step, reply string, done bool) {
 	if a == l.of[k] {
 		return
 	}
-	if len(l.fresh) == 0 {
+	if !l.armed {
+		l.armed = true
 		time.AfterFunc(l.every, r.sendLines)
 	}
 	l.of[k], l.fresh[k] = a, true
@@ -68,7 +76,8 @@ func (r *Registry) Doing(box, agent, step, reply string, done bool) {
 
 // shownLine is text's first line, safe to show and short.
 func shownLine(text string) string {
-	line := strings.TrimSpace(strings.ReplaceAll(agentwire.AskDisplay(transcript.FirstLine(text)), "\t", " "))
+	// AskDisplay first, as it makes a lone carriage return end a line.
+	line := strings.TrimSpace(strings.ReplaceAll(transcript.FirstLine(agentwire.AskDisplay(text)), "\t", " "))
 	line = transcript.Chars(line, 120)
 	for encodedSize(line)-2 > lineBytes {
 		line = transcript.Chars(line, len([]rune(line))*9/10)
@@ -82,7 +91,7 @@ func (l *lines) line(k, status string) json.RawMessage {
 	defer l.mu.Unlock()
 	a := l.of[k]
 	text, src := a.reply, "reply"
-	if a.step != "" && (status == "working" || text == "") {
+	if a.step != "" && working(status) {
 		text, src = a.step, "step"
 	}
 	if text == "" {
@@ -90,6 +99,31 @@ func (l *lines) line(k, status string) json.RawMessage {
 	}
 	out, _ := json.Marshal(map[string]string{"text": text, "src": src})
 	return out
+}
+
+func working(status string) bool { return status == "working" || status == "blocked" }
+
+// settle forgets k's step if, as its records have it, that is over.
+func (l *lines) settle(k string, a hub.Agent) {
+	if !working(a.Status) || a.Driver != nil && a.Driver.Run != l.run(k) {
+		l.stop(k)
+	}
+}
+
+func (l *lines) run(k string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.of[k].run
+}
+
+// stop forgets k's step.
+func (l *lines) stop(k string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if a, ok := l.of[k]; ok {
+		a.step = ""
+		l.of[k] = a
+	}
 }
 
 func (l *lines) forget(k string) {
@@ -110,6 +144,7 @@ func (r *Registry) sendLines() {
 		fresh = append(fresh, k)
 	}
 	clear(r.lines.fresh)
+	r.lines.armed = false
 	r.lines.mu.Unlock()
 	slices.Sort(fresh)
 	var out []Line

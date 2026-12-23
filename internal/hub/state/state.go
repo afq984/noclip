@@ -288,8 +288,13 @@ func (r *Registry) Box(b hub.Box) {
 	d := Delta{BoxUpsert: []hub.Box{b}}
 	for k, a := range r.agents {
 		// Only a reading of the agents themselves shows that one is watched again.
-		if a.M == "box:"+b.Box && !a.Stale && unseen(a, b) {
+		if a.M != "box:"+b.Box || !unseen(a, b) {
+			continue
+		}
+		r.lines.stop(k) // what it does from here on isn't read
+		if !a.Stale {
 			a.Stale, a.AsOf = true, time.Now().UnixMilli() // the last contact
+			a.Line2 = r.lines.line(k, a.Status)
 			r.agents[k] = a
 			d.Upsert = append(d.Upsert, a)
 		}
@@ -317,8 +322,12 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	for _, a := range agents {
 		a.Stale = a.Stale || unseen(a, r.boxes[i]) // a.Stale: its records couldn't be read
 		listed[a.Term] = true
-		a.Line2 = r.lines.line(key(m, a.Term), a.Status)
-		if old, ok := r.agents[key(m, a.Term)]; !ok || !reflect.DeepEqual(old, a) {
+		k := key(m, a.Term)
+		r.lines.settle(k, a)
+		// A new line alone doesn't send the agent: it goes with the others'.
+		old, ok := r.agents[k]
+		if a.Line2 = old.Line2; !ok || !reflect.DeepEqual(old, a) {
+			a.Line2 = r.lines.line(k, a.Status)
 			r.agents[key(m, a.Term)] = a
 			d.Upsert = append(d.Upsert, a)
 		}
