@@ -331,10 +331,10 @@ func TestInterruptHit(t *testing.T) {
 				e := event{End: at.Stdout + 1, Kind: kind, Turn: turn, Correlation: line, Version: 1, Payload: []byte(payload)}
 				check(t, p.observe(t.Context(), p.k, at, prefix{[]byte("x"), []event{e}}, prefix{}, at.decoder))
 			}
-			// Two messages, one of them another device's, that wait behind turn t.
+			// Messages of two devices wait behind turn t, more than a state names.
 			var lines, uids []string
 			p.paired(t, "other")
-			for i, device := range []string{"device", "other"} {
+			for i, device := range []string{"device", "other", "other", "device", "device", "other"} {
 				q := prompt(p.b, p.k)
 				q.Device, q.RID, q.Agent = device, testRID(50+i), firstLine
 				p.admitted(t, q)
@@ -385,8 +385,8 @@ func TestInterruptHit(t *testing.T) {
 				next()
 			}
 			after := reads()
-			if c.hit != slices.Equal(after.Hit, uids) || c.hit != (after.Version > before.Version) || !c.hit && after.Hit != nil {
-				t.Fatalf("read %+v, then %+v, messages %v", before, after, uids)
+			if c.hit != slices.Equal(after.Hit, uids[2:]) || c.hit != (after.Version > before.Version) || !c.hit && after.Hit != nil {
+				t.Fatalf("read %+v, then %+v, messages %v", before, after, uids[2:])
 			}
 		})
 	}

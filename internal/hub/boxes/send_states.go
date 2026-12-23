@@ -28,9 +28,13 @@ type SendState struct {
 	PromptUID string   `json:"promptUid,omitempty"`
 	Receipt   []string `json:"receipt,omitempty"`
 	// Hit are the PromptUIDs of the messages whose turn an Interrupt ended in
-	// place of the one it names.
+	// place of the one it names, the last MaxHit of them.
 	Hit []string `json:"hit,omitempty"`
 }
+
+// MaxHit keeps a state within the 400 bytes that the app's connection takes. Where
+// the harness files several messages as one row, that has the last one's uid.
+const MaxHit = 4
 
 // Started says that the harness began to work on the message.
 func (s SendState) Started() bool { return slices.Contains(s.Receipt, "started") }
@@ -190,7 +194,8 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		if late {
 			s.Outcome, s.Reason = "failed", "turn_changed"
 		}
-		for line := range strings.FieldsSeq(hit) {
+		lines := strings.Fields(hit)
+		for _, line := range lines[max(0, len(lines)-MaxHit):] {
 			s.Hit = append(s.Hit, promptUID(line))
 		}
 		all = append(all, s)
