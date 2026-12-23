@@ -1,0 +1,95 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// A box agent that didn't start, at the end of its conversation
+// (tasks/first-day-ux-2.md, choice 5).
+
+const failure = (page: Page) => page.getByTestId("start-failed");
+const transcript = (page: Page) => page.getByTestId("transcript");
+const again = (page: Page) =>
+  page.getByRole("button", { name: "Start again…" });
+
+async function open(page: Page, scenario: string) {
+  await page.goto(`/a/box:b-scenario/a-scenario?mock=1&scenario=${scenario}`);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+}
+const scene = (page: Page, change: object) =>
+  page.evaluate((c) => window.__mockHub!.boxScene("a-scenario", c), change);
+
+test.use({
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+});
+
+test("a failed start says why, in the harness's own words", async ({
+  page,
+}) => {
+  await open(page, "box-agent-failed");
+  await expect(failure(page)).toContainText("Claude Code didn't start");
+  await expect(failure(page)).not.toContainText("gave no reason");
+  await expect(failure(page).locator("pre")).toHaveText(
+    "Error: no API key found\n    at Session.start",
+  );
+  await expect(transcript(page)).not.toContainText("No conversation yet");
+});
+
+test("its words are text, and wrap", async ({ page }) => {
+  await open(page, "box-agent-failed");
+  await scene(page, {
+    driver: {
+      state: "failed",
+      run: "j-scenario",
+      reason: "init_failed",
+      error: `<img src=x onerror=alert(1)> ${"x".repeat(400)}`,
+    },
+  });
+  await expect(failure(page).locator("pre")).toContainText("<img src=x");
+  await expect(failure(page).locator("img")).toHaveCount(0);
+  expect(
+    await failure(page)
+      .locator("pre")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+});
+
+test("Start again opens New agent with the same place", async ({ page }) => {
+  await open(page, "box-agent-init-failed");
+  await expect(failure(page)).toContainText(
+    "Claude Code didn't start and gave no reason.",
+  );
+  await again(page).click();
+  await expect(page.getByTestId("new-agent")).toBeVisible();
+  await expect(
+    page.getByTestId("new-agent").locator(".place[aria-pressed=true]"),
+  ).toContainText("Box agent-init-failed");
+});
+
+test("and with the message this device sent", async ({ page }) => {
+  await page.goto("/new?mock=1&scenario=box-running");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.locator(".new-agent .place").first().click();
+  await page.locator(".new-agent textarea").fill("Fix the flaky test.");
+  await page.locator(".new-agent textarea").press("Control+Enter");
+  await expect(page).toHaveURL(/\/a\/box:/);
+  const term = decodeURIComponent(new URL(page.url()).pathname.split("/")[3]!);
+  await page.evaluate(
+    (t) =>
+      window.__mockHub!.boxScene(t, {
+        driver: { state: "failed", run: "j-gone", reason: "init_failed" },
+        status: "unknown",
+      }),
+    term,
+  );
+  await again(page).click();
+  await expect(page.locator(".new-agent textarea")).toHaveValue(
+    "Fix the flaky test.",
+  );
+});
+
+test("a failed Resume is resumed, not started again", async ({ page }) => {
+  await open(page, "box-agent-resume-failed");
+  await expect(failure(page)).toContainText("Claude Code didn't start");
+  await expect(again(page)).toHaveCount(0);
+  await expect(page.getByTestId("resume")).toBeVisible();
+});

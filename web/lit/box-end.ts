@@ -1,0 +1,52 @@
+import { html, nothing } from "lit";
+import type { Agent } from "../shared/protocol.ts";
+import { homeRelative, newAgent } from "./agent-start.ts";
+import type { HubStore } from "./model.ts";
+import { canStartAgents } from "./new-agent.ts";
+
+/** New agent with the failed one's place, and the words this device sent it. */
+function startAgain(model: HubStore, a: Agent) {
+  const text = model.boxSends
+    .of(a)
+    .map((m) => m.text)
+    .join("\n");
+  model.agentStart.choose(model, {
+    place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
+    harness: a.kind,
+  });
+  model.navigate(newAgent);
+  // Not over a start that is on its way. What was already written there stays.
+  if (!model.agentStart.waiting && text && !model.draft.includes(text))
+    model.setDraft([model.draft, text].filter(Boolean).join("\n"));
+}
+
+/**
+ * What stands at the end of a box or host agent's conversation about how its driver ended
+ * (tasks/first-day-ux-2.md, choice 5): why it didn't start.
+ */
+export function boxEnd(model: HubStore) {
+  const a = model.agent,
+    d = a?.box ? a.driver : undefined;
+  if (!a || d?.state !== "failed") return nothing;
+  // The harness wrote `error`: it's shown as text, and decides nothing.
+  return html`<section class="start-failed" data-testid="start-failed">
+    <p class="start-failed-head">
+      ${a.harnessName ?? "The agent"} didn't
+      start${d.error ? "" : " and gave no reason."}
+    </p>
+    ${d.error ? html`<pre>${d.error}</pre>` : nothing}
+    ${
+      // One that was ready once is resumed, not started again.
+      !d.resume && canStartAgents(model)
+        ? html`<button
+            type="button"
+            class="btn btn-quiet"
+            data-once
+            @click=${() => startAgain(model, a)}
+          >
+            Start again…
+          </button>`
+        : nothing
+    }
+  </section>`;
+}
