@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -375,6 +377,7 @@ func TestNoticesHeld(t *testing.T) {
 	// The user's own turn ends the wait too, if the starter waits for one before it.
 	f.play(t, "users", opens, noneLeft, says("for the user"))
 	f.play(t, "asked", opens, subagent, says("They work."))
+	f.opened(t, launch.HostID)
 	f.message(t, "dev_phone", launch.HostID, who.Agent, "@asked")
 	f.turns(t, who, 4)
 	f.message(t, "dev_phone", launch.HostID, who.Agent, "@users")
@@ -898,5 +901,115 @@ func TestRealClaudeNotices(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The pinned Claude Code joins what waits when a turn ends into one row. From its
+// first echo on, each message shows once, under the uid that the app has for it.
+func TestRealClaudeJoined(t *testing.T) {
+	if os.Getenv(insideReal) == "" {
+		isolateClaude(t)
+		return
+	}
+	done := make(chan struct{})
+	model := &scriptedModel{
+		hold: func(ctx context.Context, said string) {
+			if strings.Contains(said, "@busy") && !strings.Contains(said, "mine 1") {
+				select {
+				case <-done:
+				case <-ctx.Done():
+				}
+			}
+		},
+		act: func(string) (string, string, map[string]any) { return "ok", "", nil },
+	}
+	api := httptest.NewServer(model)
+	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
+	f := &players{talkers: newTalkers(t)}
+	noneLost(t)
+	pointClaude(t, f.s.Home, api.URL)
+	f.boss = f.owner(t, launch.HostID, "boss")
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "@busy")
+	f.open(t, f.boss)
+	r, err := f.m.Converse(launch.HostID, f.boss.Agent)
+	check(t, err)
+	defer r.Close()
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "mine 1")
+	one := f.start(t, "one", "go")
+	f.turns(t, one, 1)
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "mine 2")
+	two := f.start(t, "two", "go")
+	f.turns(t, two, 1)
+	until(t, "all to be written", func() bool {
+		var n int
+		check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+			WHERE r.kind='message' AND i.outcome='written' AND r.job=(SELECT job FROM box_drivers WHERE agent=?)`, f.boss.Agent).Scan(&n))
+		return n == 5
+	})
+	time.Sleep(300 * time.Millisecond) // for Claude Code to read them
+
+	want := []string{"@busy", "mine 1", "one ended: ok", "mine 2", "two ended: ok"}
+	has, uids := map[transcript.EventID]transcript.Event{}, map[string]string{}
+	var shown []string
+	take := func(u conv.Update) {
+		if u.Whole {
+			clear(has)
+		}
+		for _, e := range u.Entries {
+			for _, event := range e.Events {
+				has[event.ID] = event
+			}
+		}
+		shown = nil
+		for _, id := range slices.SortedFunc(maps.Keys(has), transcript.EventID.Compare) {
+			event := has[id]
+			if event.User == nil {
+				continue
+			}
+			text := event.User.Text
+			if from := event.User.From; from != nil {
+				text = from.Name + " " + from.Event + ": " + text
+			}
+			if was := uids[text]; !slices.Contains(want, text) || slices.Contains(shown, text) || was != "" && was != event.UID {
+				t.Errorf("%q shows after %q, with the uid %q and before %q", text, shown, event.UID, was)
+			}
+			shown, uids[text] = append(shown, text), event.UID
+		}
+	}
+	close(done)
+	for quiet := false; !quiet; {
+		select {
+		case <-r.News():
+			take(r.Next())
+		case <-time.After(3 * time.Second):
+			quiet = true
+		}
+	}
+	if !slices.Equal(shown, want) {
+		t.Fatalf("shown %q, want %q", shown, want)
+	}
+	rows := map[int64]int{}
+	for id, event := range has {
+		if event.User != nil {
+			rows[id.Off]++
+		}
+	}
+	if len(rows) != 2 {
+		t.Errorf("%d rows: nothing was joined", len(rows))
+	}
+	said := f.appSays(t, "dev_phone")
+	for _, text := range []string{"@busy", "mine 1", "mine 2"} {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(s SendState) bool { return s.PromptUID == uids[text] }) {
+			t.Errorf("no message of the app's has the uid of %q", text)
+		}
+	}
+	// One who opens the page now sees the same.
+	late, err := f.m.Converse(launch.HostID, f.boss.Agent)
+	check(t, err)
+	defer late.Close()
+	<-late.News()
+	clear(has)
+	if take(late.Next()); !slices.Equal(shown, want) {
+		t.Errorf("shown later %q, want %q", shown, want)
 	}
 }

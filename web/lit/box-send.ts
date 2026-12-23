@@ -3,6 +3,7 @@ import { boxRid } from "../shared/box-address.ts";
 import { boxRetryMs } from "../shared/recovery.ts";
 import type { Agent, BoxSendState, HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { notSent } from "./storage.ts";
 
 /** The text as a box's hub takes it: CR LF and CR are newlines, and the other control
  * characters it refuses, all of 0 to 31 and 127 but newline and tab, are left out. */
@@ -45,8 +46,8 @@ export type SavedBoxSends = {
 const late = 30_000;
 
 /** How long after `started` the app's copy still waits, while connected, for the conversation
- * to show the message. It may never: the conversation may not be open or readable, and a row joined from
- * several messages has only one's `uid`. */
+ * to show the message. It may never: the conversation may not be open or readable, and of messages in
+ * one row that the hub can't tell apart only the last one's `uid` is there. */
 const awaited = 10_000;
 
 const started = (s: BoxSendState | undefined) =>
@@ -211,20 +212,30 @@ export class BoxSends {
       });
   }
 
-  /** False if nothing was left to send once the text was cleaned. */
-  async press(model: HubStore, a: Agent, typed: string) {
+  /** False if the field has to keep the text: nothing was left of it once cleaned, or it's
+   * `inField` and was neither saved nor sent. */
+  async press(model: HubStore, a: Agent, typed: string, inField = false) {
     const text = boxText(typed);
     if (!text.trim()) return false;
-    this.add(a, text);
-    await this.save(model);
+    const rid = this.add(a, text);
+    const saved = await this.save(model);
     this.pump(model);
+    const m = this.find(rid);
+    // Queued, it would be sent later with its text still in the field.
+    if (saved === false && inField && m && !m.posted) {
+      this.drop(rid);
+      void this.save(model);
+      model.error = notSent(model.online);
+      return false;
+    }
     return true;
   }
   private add(a: Agent, text: string) {
+    const rid = boxRid();
     this.list.set([
       ...this.all,
       {
-        rid: boxRid(),
+        rid,
         box: a.box!.box,
         agent: a.box!.agent,
         run: a.driver?.run ?? "",
@@ -232,6 +243,7 @@ export class BoxSends {
         createdAt: Date.now(),
       },
     ]);
+    return rid;
   }
   /** Takes over the first message of an agent the hub has started, so that it's kept and its
    * fate shown like any other. A second call for the same `rid` does nothing. */

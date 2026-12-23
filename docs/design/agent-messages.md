@@ -159,6 +159,9 @@ that first one or the one that asks, starts the count anew. What isn't saved isn
   asked for is bounded by its `send`.
 - **It goes up only,** from an agent to its starter, so it can't go round. It doesn't count toward the messages between
   two agents.
+- **Several at once cost one turn at most.** Those that come while the starter runs a tool join its turn. Those that come
+  while it writes start one new turn together (**measured** with Claude Code 2.1.332). The app shows a line for each
+  (api.md §2.9, "Conversations").
 - **It holds nothing up.** If the hub can't save a notice, it logs that and saves the rest.
 
 **For each box,** 8 connections at a time and 8 requests being saved. More wait in the socket's queue, or are told `busy`.

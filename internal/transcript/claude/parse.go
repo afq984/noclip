@@ -39,6 +39,29 @@ func stamp(events []t.Event, ids ...*t.Value) {
 	}
 }
 
+// keepParts tells the texts apart of a message that is nothing but several. When
+// Claude Code joins prompts, it ends all but the last with a newline of its own.
+// The parts are pieces of the message's text, so they take no more memory, and
+// there are none if it doesn't consist of them, as where a paste's tags went.
+func keepParts(events []t.Event, blocks []*t.Value, exact bool) {
+	other := func(b *t.Value) bool { return b.Get("type").String() != "text" }
+	if len(events) != 1 || events[0].User == nil || len(blocks) < 2 || slices.ContainsFunc(blocks, other) {
+		return
+	}
+	rest, parts := events[0].User.Text, make([]t.Part, len(blocks))
+	for i, b := range blocks {
+		text, last := unwrapPastes(t.StripANSI(b.Get("text").String()), exact), i == len(blocks)-1
+		n := len(text)
+		if !strings.HasPrefix(rest, text) || last && n < len(rest) || !last && !strings.HasPrefix(rest[n:], "\n") {
+			return
+		}
+		if parts[i].Text = rest[:n]; !last {
+			parts[i].Text, rest = strings.TrimSuffix(rest[:n], "\n"), rest[n+1:]
+		}
+	}
+	events[0].User.Parts = parts
+}
+
 func UnwrapPastes(s string) string { return unwrapPastes(s, false) }
 func unwrapPastes(s string, exact bool) string {
 	if !strings.Contains(s, "<pasted_content ") {
@@ -242,6 +265,7 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			out = userText(content.String(), source, ctx.PromptHash)
 		} else {
 			out = userBlocks(v, content.List(), source, ctx)
+			keepParts(out, content.List(), ctx.PromptHash)
 		}
 		stamp(out, append(v.Get("mergedSendUuids").List(), v.Get("uuid"))...)
 	case "assistant":

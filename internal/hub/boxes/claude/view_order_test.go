@@ -55,7 +55,7 @@ func expect(messages []message, filed, from, to int) (out []string) {
 			out = append(out, "file "+m.text)
 			continue
 		}
-		if from < m.lone && m.lone <= to {
+		if from < m.lone && m.lone <= to && to < m.whole {
 			out = append(out, "live "+m.early)
 		}
 		if from < m.whole && m.whole <= to {
@@ -96,7 +96,7 @@ func liveOf(t *testing.T, name string) map[int]Live {
 // Two recorded runs, against the rows the CLI wrote for them. The hub may
 // restart after any frame, and the file may be behind the frames or ahead of
 // them. Each message shows once, in order, and from the file as soon as it has
-// it. Only a prompt echoed alone and again with the next shows twice until then.
+// it. A prompt echoed alone and again with the next goes over to that.
 func TestViewRecorded(t *testing.T) {
 	b, err := os.ReadFile("../../../transcript/testdata/recorded/claude/stream-json.jsonl")
 	if err != nil {

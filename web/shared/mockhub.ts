@@ -850,6 +850,12 @@ export class MockHub {
     this.pushEvents(m, key, [event], publish);
     return event.id;
   }
+  /** Appends the messages that the harness joined into one row: an event for each. */
+  appendJoined(m: string, key: string, messages: JoinedMessage[]) {
+    const p = this.pages.get(`${m}/${key}`)!;
+    const off = Math.max(0, ...p.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
+    this.pushEvents(m, key, messages.map((x, i) => ({ id: `${off}:${i}`, kind: "user", source: "prompt", ...x })));
+  }
   /** Appends the agent's own reply text to a conversation. */
   say(m: string, key: string, text: string) {
     const p = this.pages.get(`${m}/${key}`)!;
@@ -2145,6 +2151,8 @@ type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
 /** `box.send.state` holds pushes alone, so a reply can overtake them as it can on the hub. */
 type HeldChatReply = "conv.page" | "chat.page" | "chat.msg" | "box.send.state";
 
+type JoinedMessage = Pick<Extract<TranscriptEvent, { kind: "user" }>, "uid" | "text" | "from">;
+
 export interface MockControl {
   failNextBox(failure: BoxFailure): void;
   pageSnapshots(bytes: number): void;
@@ -2169,6 +2177,7 @@ export interface MockControl {
   appendChatEvents(events: TranscriptEvent[]): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
+  appendJoined(m: string, key: string, messages: JoinedMessage[]): void;
   resetPage(m: string, key: string): void;
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
@@ -2338,6 +2347,7 @@ export async function createMockTransport(): Promise<Transport> {
     append: (m, key, text, from) => {
       hub.append(m, key, text, undefined, undefined, undefined, from);
     },
+    appendJoined: (m, key, messages) => hub.appendJoined(m, key, messages),
     resetPage: (m, key) => hub.resetPage(m, key),
     inputFailure: reason => hub.inputFailure(reason),
     failNextManage: code => hub.failNextManage(code),

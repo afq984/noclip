@@ -382,6 +382,40 @@ test("a live page replaces stale peer facts for its own references", async (t) =
   assert.equal(model.page?.peerChat?.retained?.state, "queued");
 });
 
+test("a new hub's page replaces the event of a joined row by one for each message", async (t) => {
+  const { model, transport } = await setup(t);
+  const page = model.page!;
+  const user = (
+    id: TranscriptEvent["id"],
+    uid: string,
+    text: string,
+  ): TranscriptEvent => ({
+    id,
+    uid,
+    kind: "user",
+    source: "prompt",
+    text,
+  });
+  const old = {
+    ...page,
+    stream: { ...page.stream, gen: "aaaaaaaaaaaaaaaa" },
+    events: [{ ...user("1048576:0", "b:0", "one\n\ntwo"), from: {} }],
+  } as Page;
+  model.pages = new Map(model.pages).set(model.draftKey, old);
+  const split = [
+    user("1048576:0", "a:0", "one"),
+    user("1048576:1", "b:0", "two"),
+  ];
+  transport.emit({
+    ...page,
+    t: "conv.page",
+    stream: { ...page.stream, gen: "bbbbbbbbbbbbbbbb" },
+    events: split,
+  });
+  await settle();
+  assert.deepEqual(model.page!.events, split);
+});
+
 test("positions merge numerically without duplicates; only actual prompts form an aim", () => {
   const a: TranscriptEvent = {
     id: "90:0",
@@ -2518,4 +2552,81 @@ test("a start still being saved when the phone turns out to be a new device isn'
   assert.equal(storage.get("agentStart"), undefined);
   assert.ok(!model.agentStart.waiting && !model.agentStart.saving);
   assert.equal(model.drafts["/new"], "go");
+});
+
+test("offline, a message that couldn't be saved stays in its field and isn't queued", async () => {
+  const agents = {
+    box: { m: "box:host", box: { box: "host", agent: "one" } },
+    terminal: { m: "local" },
+    chat: { m: "local" },
+  };
+  for (const [whose, at] of Object.entries(agents))
+    for (const saves of [false, true]) {
+      const model = new HubStore();
+      model.storage.set = async () => saves;
+      model.route = `/a/${at.m}/one`;
+      const a = {
+        ...at,
+        term: "one",
+        name: "one",
+        status: "idle",
+        conv: { key: "claude/one", liveness: "live" },
+      } as Agent;
+      model.agents = [a];
+      const queued = () =>
+        whose === "box"
+          ? model.boxSends.of(a).length
+          : whose === "chat"
+            ? model.chat.hasHeld
+              ? 1
+              : 0
+            : model.sends.length;
+      model.setDraft("Precious words");
+      if (whose === "chat") await model.chat.send(a, model.draft, []);
+      else await model.compose();
+      const said = `${whose}, saved: ${saves}`;
+      assert.equal(model.draft, saves ? "" : "Precious words", said);
+      assert.equal(queued(), saves ? 1 : 0, said);
+      assert.equal(/^Not sent/.test(model.error), !saves, said);
+      // Words that aren't in the field have nowhere else to be.
+      model.setDraft("Something else");
+      if (whose !== "chat") {
+        await model.compose("Sent again");
+        assert.equal(queued(), saves ? 2 : 1, said);
+        assert.equal(model.draft, "Something else", said);
+      }
+      model.dispose();
+    }
+});
+
+test("connected, a message that couldn't be saved behind one unanswered isn't told to reconnect", async (t) => {
+  const hub = new MockHub(fixtures);
+  const { model } = await creator(t, hub);
+  model.route = "/a/box:host/one";
+  const a = {
+    m: "box:host",
+    box: { box: "host", agent: "one" },
+    term: "one",
+    name: "one",
+    status: "idle",
+    conv: { key: "claude/one", liveness: "live" },
+  } as Agent;
+  model.agents = [a];
+  let asked = 0;
+  // The first is never answered.
+  Object.assign(model, {
+    askRequest: () => (asked++, new Promise(() => {})),
+  });
+  Object.assign(model.storage, { set: async () => false });
+  model.setDraft("first");
+  await model.compose();
+  assert.equal(model.draft, "");
+  model.setDraft("second");
+  await model.compose();
+  assert.equal(model.draft, "second");
+  assert.equal(
+    model.error,
+    "Not sent: this device couldn't save it. Send it again in a moment.",
+  );
+  assert.equal(asked, 1);
 });

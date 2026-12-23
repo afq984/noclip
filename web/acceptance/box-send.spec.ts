@@ -321,6 +321,38 @@ test("an agent's message is shown as that agent's, never in the user's bubble", 
   await expect(mixed!.locator(".msg-quote")).toBeVisible();
 });
 
+test("a message that the harness joined with notices shows once, in its place among them", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await send(page, "Check the links too.");
+  await expect(pending(page)).toContainText("Check the links too.");
+  await expect.poll(() => sends(page)).toBe(1); // it is saved first
+  await page.evaluate((m) => {
+    const hub = window.__mockHub!;
+    const uid = `u${hub.inspect().sends[0]!.request.rid.slice(1, 17)}`;
+    const done = (name: string) => ({
+      uid: `${name}:0`,
+      text: `${name} is done.`,
+      from: { agent: name, name, event: "ended" as const },
+    });
+    hub.appendJoined(m!, "claude/a-scenario", [
+      done("one"),
+      { uid, text: "Check the links too." },
+      done("two"),
+    ]);
+  }, agent);
+  await expect(pending(page)).toHaveCount(0);
+  await expect(said(page).filter({ hasText: "Check the links" })).toHaveCount(
+    1,
+  );
+  await expect(page.getByTestId("agent-notice")).toHaveCount(2);
+  const last = page.locator('[data-testid="transcript"] hub-event');
+  await expect(last.nth(-3)).toContainText("one finished");
+  await expect(last.nth(-2)).toHaveText("Check the links too.");
+  await expect(last.nth(-1)).toContainText("two finished");
+});
+
 test("a message a hub with boxes off refuses is kept, and the app says why", async ({
   page,
 }) => {

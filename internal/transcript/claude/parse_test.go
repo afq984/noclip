@@ -271,6 +271,22 @@ func TestPromptSends(tst *testing.T) {
 			tst.Errorf("%s: stamped %v", tc.name, events[0].TS)
 		}
 	}
+	// Only a message of several texts and nothing else keeps them apart.
+	for content, want := range map[string][]t.Part{
+		`[{"type":"text","text":"A\n\n"},{"type":"text","text":"\u001b[1mB\u001b[0m\n"},{"type":"text","text":""},{"type":"text","text":"C\n"}]`: {{Text: "A\n"}, {Text: "B"}, {}, {Text: "C\n"}},
+		`[{"type":"text","text":"A\n"},{"type":"text","text":"<pasted_content id=\"1\">\nB\n</pasted_content>\n"},{"type":"text","text":"C"}]`:   nil,
+		`[{"type":"text","text":"<pasted_content id=\"1\">\nA"},{"type":"text","text":"B</pasted_content>"}]`:                                    nil,
+		`[{"type":"text","text":"A"}]`: nil,
+		`"A\nB"`:                       nil,
+		`[{"type":"text","text":"A\n"},` + image + `]`:                                          nil,
+		`[{"type":"text","text":"A\n"},{"type":"tool_result","tool_use_id":"t","content":"B"}]`: nil,
+		`[{"type":"text","text":"A\n"},{"type":"text","text":"B\n"},{"type":"a new kind"}]`:     nil,
+	} {
+		events := parse(tst, `{"type":"user","uuid":"`+c+`","mergedSendUuids":["`+a+`","`+b+`"],"message":{"content":`+content+`}}`, false)
+		if len(events) == 0 || events[0].User == nil || !slices.Equal(events[0].User.Parts, want) {
+			tst.Errorf("%s: %+v", content, events)
+		}
+	}
 	// A long queued prompt is mapped in one pass over its blocks.
 	blocks := slices.Repeat([]string{`{"type":"text","text":"` + strings.Repeat("x", 64) + `"}`}, 2048)
 	row, err := t.Decode([]byte(queued(`"prompt":[` + strings.Join(blocks, ",") + `],"source_uuid":"` + a + `"`)))
