@@ -1139,7 +1139,7 @@ hub-new-agent {
 .plan-row .msg-user {
   margin-top: var(--space-2);
 }
-/* Where else the agent's session is: grey, or amber where the user has to act. */
+/* Where else the agent's session is: quiet, or an amber card where the user has to act. */
 .elsewhere {
   display: flex;
   flex-wrap: wrap;
@@ -1158,8 +1158,9 @@ hub-new-agent {
   flex: 1 1 16rem;
 }
 .elsewhere--written {
-  border-color: currentColor;
-  color: var(--attention-text);
+  border-color: var(--attention-border);
+  background: var(--attention-bg);
+  color: var(--text);
 }
 .elsewhere-pid {
   color: var(--text-muted);

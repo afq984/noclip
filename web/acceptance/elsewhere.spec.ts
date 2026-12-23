@@ -106,9 +106,14 @@ test("after it went on there, nothing is sent until Stop and resume", async ({
 test("a working agent is asked about first", async ({ page }) => {
   await open(page, { elsewhere: written, status: "working" });
   await stopAndResume(page).click();
-  const sheet = page.getByRole("dialog", { name: "Stop agent" });
-  await expect(sheet).toContainText("Ends the agent and its unfinished work.");
+  const sheet = page.getByRole("dialog", { name: "Stop and resume" });
+  await expect(sheet).toContainText("Stop and resume a-2-idle?");
+  await expect(sheet).toContainText(
+    "The agent starts again and then knows what was said in the terminal.",
+  );
+  await expect(sheet).toContainText("Its unfinished work ends.");
   await expect(sheet).not.toContainText("still waiting");
+  await expect(sheet).not.toContainText("Ends the agent");
   const before = (await agent(page)).run;
   await sheet.getByRole("button", { name: "Stop and resume" }).click();
   await expect.poll(async () => (await agent(page)).run).not.toBe(before);

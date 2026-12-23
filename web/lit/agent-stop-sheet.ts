@@ -42,13 +42,22 @@ export class HubAgentStopSheet extends SheetElement {
     // Only a ready agent is sure to be resumable.
     const ready = a.driver!.state === "live";
     const working = unfinishedWork(a);
+    const act = this.resume ? "Stop and resume" : "Stop";
     return this.sheet(
-      "Stop agent",
-      html`<h2 class="box-sheet-title">Stop <bdi>${name}</bdi>?</h2>
-        <p>
-          Ends the agent${working ? " and its unfinished work" : ""}. The
-          conversation stays${ready ? ", and you can resume it" : ""}.
-        </p>
+      this.resume ? act : "Stop agent",
+      html`<h2 class="box-sheet-title">${act} <bdi>${name}</bdi>?</h2>
+        ${
+          this.resume
+            ? html`<p>
+                  The agent starts again and then knows what was said in the
+                  terminal.
+                </p>
+                ${working ? html`<p>Its unfinished work ends.</p>` : nothing}`
+            : html`<p>
+                Ends the agent${working ? " and its unfinished work" : ""}. The
+                conversation stays${ready ? ", and you can resume it" : ""}.
+              </p>`
+        }
         ${
           working && !this.resume && a.turn && !a.driver!.reason
             ? html`<p class="muted">
