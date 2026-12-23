@@ -117,6 +117,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
     this.addEventListener("box-new", this.openNewBox);
+    this.addEventListener("click", this.rowClicked);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -132,6 +133,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
     this.removeEventListener("box-new", this.openNewBox);
+    this.removeEventListener("click", this.rowClicked);
   }
   private pushOpen = async (event: MessageEvent) => {
     if (
@@ -231,8 +233,47 @@ export class HubApp extends SignalWatcher(LitElement) {
       // Alt+N opens from Needs you; Alt+↑/↓ walk the groups.
       this.hub.nextOrigin = { id: `${a.m}/${a.term}`, needs: e.key === "n" };
       this.navigate(`/a/${a.m}/${a.term}`);
+      this.cursorTo(`${a.m}/${a.term}`);
     }
   };
+  /** The agent whose field the cursor is to go to once the field is there, or "". */
+  private cursorFor = "";
+  /** What had the focus when that was asked. */
+  private cursorFrom: Element | null = null;
+  /** At a desk, what's typed after opening an agent goes to it (ux.md §10). A phone's keyboard
+   * would come up over the conversation, so there nothing moves. */
+  private cursorTo(agent: string) {
+    if (!matchMedia("(pointer: fine)").matches) return;
+    this.cursorFor = agent;
+    this.cursorFrom = document.activeElement;
+    this.requestUpdate();
+  }
+  private rowClicked = (event: Event) => {
+    const row = (event.target as Element).closest<HTMLElement>(
+      "[data-testid=agent-row]",
+    );
+    if (row) this.cursorTo(row.dataset.agent!);
+  };
+  private placeCursor() {
+    const a = this.hub.agent,
+      field = this.querySelector<HTMLTextAreaElement>(
+        "[data-testid=composer-input]",
+      );
+    if (a && `${a.m}/${a.term}` === this.cursorFor) {
+      // A card's options are picked by their keys, and at a terminal agent of unknown status
+      // the field opens Screen: neither is for the cursor to decide.
+      if (!a.ask && (a.box || a.status !== "unknown")) {
+        if (!field) return;
+        // Not from where the reader has gone meanwhile.
+        const at = document.activeElement;
+        if (at === document.body || at === this.cursorFrom) {
+          field.focus();
+          field.setSelectionRange(field.value.length, field.value.length);
+        }
+      }
+    }
+    this.cursorFor = "";
+  }
   private composerControl(target: EventTarget | null) {
     return (
       target instanceof Element &&
@@ -915,6 +956,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ? this.querySelector<HTMLElement>("[data-testid=composer-input]")
         : button.form
       )?.focus();
+    if (this.cursorFor) this.placeCursor();
     if (this.hub.route !== this.shownRoute) void this.returnFocus();
     const field = this.querySelector<HTMLTextAreaElement>(
       "[data-testid=composer-input]",
