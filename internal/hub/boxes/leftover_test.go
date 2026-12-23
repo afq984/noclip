@@ -50,7 +50,8 @@ func TestAgentLeavesCommandBehind(t *testing.T) {
 		until(t, name+" to be stopped", func() bool {
 			a, err := readAgent(t.Context(), f.db, id, name)
 			check(t, err)
-			return a.Driver.State == "stopped" && a.Driver.Resume
+			// Nothing of a quiet one's is missing.
+			return a.Driver.State == "stopped" && a.Driver.Resume && (name != "quiet" || a.Driver.Reason == "")
 		})
 		wrote, err := os.ReadFile(dirs[name] + "/out")
 		check(t, err)

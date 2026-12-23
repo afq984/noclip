@@ -65,6 +65,9 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 		return false, errReleaseWaiting
 	}
 	span := streamRange{Stream: stream, Code: "discard", Start: saved}
+	if got.End > saved { // read and never used, as half a line
+		span.Code = "unused"
+	}
 	if start.Valid {
 		span.Start = min(saved, start.Int64)
 	}

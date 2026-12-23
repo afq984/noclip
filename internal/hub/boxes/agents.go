@@ -78,8 +78,9 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
-		EXISTS (SELECT 1 FROM box_stream_ranges l JOIN box_stream_ranges f USING(box,instance,process,stream)
-			WHERE l.box=p.box AND l.instance=p.instance AND l.process=p.process AND l.kind='loss' AND f.kind='fault')
+		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
+			AND l.process=p.process AND l.kind='loss' AND (l.code='unused' OR EXISTS (SELECT 1 FROM box_stream_ranges f
+				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,

@@ -113,6 +113,9 @@ func TestFaultedAgentStillOpen(t *testing.T) {
 		// The receipt of the message it took is behind a line too long to read.
 		{"sent", `read -r got; head -c 34000000 /dev/zero | tr '\0' x; echo
 			printf '{"type":"command_lifecycle","state":"started","command_uuid":"x"}\n'; exit 1`, "output_lost"},
+		// Half a line, with something left behind holding the output.
+		{"held", `/usr/bin/setsid sh -c 'while [ -d "$0" ]; do sleep .05; done' "$dir" & printf '{"type":"assist'; exit 1`,
+			"output_lost"},
 		{"deaf", `trap '' TERM; printf '{"type":"assist'; : >"$dir/half"
 			while needed; do sleep .02; done`, "output_lost"},
 	}, func(f *fleet, _ map[string]string) {
