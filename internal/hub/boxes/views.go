@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,12 +20,25 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
+// ErrTooManyOpen means that eight conversations are being read.
+var ErrTooManyOpen = errors.New("too many open conversations")
+
 var errAway = errors.New("the box isn't open")
 
+// The team's limits (hub-13c-design.md, section 2).
 const (
-	readApart = time.Second // between the end of a read and the next
-	maxRetry  = time.Minute // between reads that fail
-	queueRoom = 4 << 20     // of frames a view hasn't taken yet
+	maxViews  = 8
+	linger    = 30 * time.Second    // a view stays without a reader
+	queueRoom = 4 << 20             // of frames a view hasn't taken yet
+	viewLive  = 96 << 20 / maxViews // of live messages in a view, so 96 MiB in all
+
+	readApart = time.Second      // between the end of a read and the next
+	readRest  = 20               // and at least this many times as long as it took
+	inTurn    = 15 * time.Second // between reads within a turn
+	readAfter = 4 << 20          // of frames with new messages, which don't wait for that
+	slowRead  = 2 * time.Second  // then the next read starts beside it
+	lookFor   = 2 * time.Minute  // for a row that's missing
+	maxRetry  = time.Minute      // between reads that fail
 )
 
 // clock is time, so that a test can move it.
@@ -49,6 +63,7 @@ type convs struct {
 	clock  clock
 	record func(context.Context, viewKey) (viewRecord, error)
 	read   func(ctx context.Context, box, session string, v *claude.View) (waiting, unfinished bool, err error)
+	turn   readTurn
 
 	mu    sync.Mutex // taken before a view's
 	views map[viewKey]*openView
@@ -89,7 +104,9 @@ type openView struct {
 	// blank is why there's nothing to show, until a read succeeds: Reading,
 	// before readers are first told, Away or Unread.
 	blank   conv.State
+	limited bool // it dropped its live messages
 	readers map[*Reader]bool
+	idle    time.Time // since when there's no reader
 }
 
 // Reader is one reader of a conversation. One goroutine uses it, but for Close.
@@ -109,6 +126,9 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 	k := viewKey{box, agent}
 	v := c.views[k]
 	if v == nil {
+		if len(c.views) == maxViews && !c.evict() {
+			return nil, ErrTooManyOpen
+		}
 		m.mu.Lock() // Close takes it before it waits for the actions
 		defer m.mu.Unlock()
 		if m.ctx.Err() != nil {
@@ -134,13 +154,31 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 	return r, nil
 }
 
+// evict ends the view that has been without a reader longest, if there is one.
+func (c *convs) evict() bool {
+	var oldest *openView
+	var since time.Time
+	for _, v := range c.views {
+		v.mu.Lock()
+		if len(v.readers) == 0 && (oldest == nil || v.idle.Before(since)) {
+			oldest, since = v, v.idle
+		}
+		v.mu.Unlock()
+	}
+	if oldest != nil {
+		delete(c.views, oldest.viewKey)
+		oldest.stop()
+	}
+	return oldest != nil
+}
+
 // News signals once the first read has ended, and after every change.
 func (r *Reader) News() <-chan struct{} { return r.news }
 
 // Next is all that changed since the last Next.
 func (r *Reader) Next() conv.Update {
 	r.v.mu.Lock()
-	view, blank := r.v.view, r.v.blank
+	view, blank, limited := r.v.view, r.v.blank, r.v.limited
 	r.v.mu.Unlock()
 	if blank == conv.Reading {
 		return conv.Update{State: blank}
@@ -153,6 +191,9 @@ func (r *Reader) Next() conv.Update {
 	if u.State == conv.Empty && blank != "" {
 		r.count = 0 // what comes is all there is
 		return conv.Update{Gen: u.Gen, State: blank, Whole: true}
+	}
+	if limited {
+		u.State = conv.Limited
 	}
 	return u
 }
@@ -177,22 +218,40 @@ func (r *Reader) Entry(id int64) (conv.Entry, bool) {
 // Close may be called from anywhere, and twice.
 func (r *Reader) Close() {
 	v := r.v
-	v.c.mu.Lock()
-	defer v.c.mu.Unlock()
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.readers[r] {
-		return
+	if v.readers[r] {
+		delete(v.readers, r)
+		v.idle = v.c.clock.Now()
 	}
-	delete(v.readers, r)
 	select {
 	case <-r.news:
 	default:
 	}
-	if len(v.readers) == 0 {
-		delete(v.c.views, v.viewKey)
-		v.stop()
+	v.mu.Unlock()
+	v.poke()
+}
+
+func (v *openView) poke() {
+	select {
+	case v.wake <- struct{}{}:
+	default:
 	}
+}
+
+// leave ends a view that nobody has read for long enough.
+func (v *openView) leave() bool {
+	v.c.mu.Lock()
+	defer v.c.mu.Unlock()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.readers) > 0 || v.c.clock.Now().Before(v.idle.Add(linger)) {
+		return false
+	}
+	if v.c.views[v.viewKey] == v { // not another of the same conversation
+		delete(v.c.views, v.viewKey)
+	}
+	v.stop()
+	return true
 }
 
 // tell signals every reader. It holds mu, so a closed reader gets nothing.
@@ -223,10 +282,7 @@ func (v *openView) push(e viewEvent) {
 	}
 	v.queue = append(v.queue, e)
 	v.mu.Unlock()
-	select {
-	case v.wake <- struct{}{}:
-	default:
-	}
+	v.poke()
 }
 
 // The live loop and the supervisors say what happens. None of these waits. A
@@ -271,20 +327,47 @@ type viewState struct {
 	session string
 	dead    string       // a run whose frames are another session's
 	next    *claude.View // started over, and not read yet
+	limited bool         // takes no live messages until the turn ends
 
-	want, reading bool // a read of the file
-	ended         time.Time
-	retry         time.Duration
+	reading     bool
+	want        bool // read the file at once
+	opening     bool // and before other views'
+	added       bool // there are new messages since the last read began
+	fresh       int  // bytes of frames since then
+	began       time.Time
+	ended       time.Time
+	took, retry time.Duration
+	look, until time.Time // when to look again for a missing row, and no longer
+	step        time.Duration
+}
+
+// due is when the next read should start, if one should.
+func (s *viewState) due(now time.Time) (at time.Time, ok bool) {
+	switch {
+	case s.want || s.added && s.fresh >= readAfter:
+		at = now
+	case s.added:
+		at = s.began.Add(inTurn)
+	case !s.look.IsZero():
+		at = s.look
+	default:
+		return at, false
+	}
+	if rest := s.ended.Add(max(readApart, readRest*s.took, s.retry)); !s.ended.IsZero() && rest.After(at) {
+		at = rest
+	}
+	return at, true
 }
 
 type readDone struct {
 	into                *claude.View
 	waiting, unfinished bool
+	took                time.Duration
 	err                 error
 }
 
 func (v *openView) run(ctx context.Context, open bool) {
-	s := &viewState{open: open, stale: true, want: true}
+	s := &viewState{open: open, stale: true, want: true, opening: true}
 	done := make(chan readDone, 1)
 	defer func() {
 		if s.reading {
@@ -296,14 +379,28 @@ func (v *openView) run(ctx context.Context, open bool) {
 		if s.stale {
 			v.look(ctx, s)
 		}
+		now := v.c.clock.Now()
+		at, due := s.due(now)
+		if due = due && !s.reading && s.open && s.session != ""; due && !at.After(now) {
+			v.start(ctx, s, done)
+			due = false
+		}
+		v.mu.Lock()
+		alone, idle := len(v.readers) == 0, v.idle
+		v.mu.Unlock()
+		if end := idle.Add(linger); alone && (!due || end.Before(at)) {
+			if !end.After(now) {
+				if v.leave() {
+					return
+				}
+				continue // someone just came
+			}
+			at, due = end, true
+		}
 		var timer <-chan time.Time
 		stop := func() {}
-		if s.want && !s.reading && s.open && s.session != "" {
-			if wait := s.ended.Add(max(readApart, s.retry)).Sub(v.c.clock.Now()); s.ended.IsZero() || wait <= 0 {
-				v.start(ctx, s, done)
-			} else {
-				timer, stop = v.c.clock.After(wait)
-			}
+		if due {
+			timer, stop = v.c.clock.After(at.Sub(now))
 		}
 		select {
 		case <-v.wake:
@@ -350,14 +447,20 @@ func (v *openView) take(s *viewState) {
 			case e.run == s.dead:
 			case e.live.Type == "conversation_reset":
 				s.moved(e.run)
+			case s.limited && e.live.Type != "result":
 			default:
 				v.mu.Lock()
 				into := v.target(s)
 				v.mu.Unlock()
 				added := into.Live(e.run, e.live)
+				if added {
+					s.added, s.until = true, time.Time{}
+				}
+				s.fresh += len(e.live.Frame)
 				// Read at a prompt and at a turn's end. A tool's result isn't one.
 				s.want = s.want || e.live.Type == "result" ||
 					added && e.live.Type == "user" && !bytes.Contains(e.live.Frame, []byte(`"type":"tool_result"`))
+				s.limited = s.limited && e.live.Type != "result"
 			}
 		case evLost:
 			s.startOver()
@@ -370,7 +473,7 @@ func (v *openView) take(s *viewState) {
 			s.stale = true
 		case evOpened:
 			// What the old opening left unfinished goes, and the records and file may have changed.
-			s.open, s.stale, s.retry = true, true, 0
+			s.open, s.stale, s.retry, s.opening, s.limited = true, true, 0, true, false
 			s.startOver()
 		case evClosed:
 			s.open = false
@@ -381,6 +484,11 @@ func (v *openView) take(s *viewState) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if !s.limited && v.target(s).Held() > viewLive {
+		s.limited = true
+		s.startOver() // without them
+	}
+	v.limited = s.limited
 	if v.blank != "" {
 		if !s.open {
 			v.blank = conv.Away
@@ -421,18 +529,35 @@ func (v *openView) start(ctx context.Context, s *viewState, done chan<- readDone
 	v.mu.Lock()
 	into := v.target(s)
 	v.mu.Unlock()
-	s.want, s.reading = false, true
-	c, box, session := v.c, v.box, s.session
+	c, box, session, opening := v.c, v.box, s.session, s.opening
+	s.reading, s.want, s.opening, s.added, s.fresh, s.look, s.began = true, false, false, false, 0, time.Time{}, c.clock.Now()
 	go func() {
 		got := readDone{into: into}
-		got.waiting, got.unfinished, got.err = c.read(ctx, box, session, into)
+		if got.err = c.turn.take(ctx, opening); got.err == nil {
+			began := c.clock.Now()
+			slow, stop := c.clock.After(slowRead)
+			read := make(chan struct{})
+			go func() {
+				defer close(read)
+				got.waiting, got.unfinished, got.err = c.read(ctx, box, session, into)
+			}()
+			select {
+			case <-read:
+				c.turn.give()
+			case <-slow: // it goes on, but holds up nobody
+				c.turn.give()
+				<-read
+			}
+			stop()
+			got.took = c.clock.Now().Sub(began)
+		}
 		done <- got
 	}()
 }
 
 // took takes the result of a read.
 func (v *openView) took(s *viewState, got readDone) {
-	s.reading, s.ended = false, v.c.clock.Now()
+	s.reading, s.ended, s.took = false, v.c.clock.Now(), got.took
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if got.into != v.target(s) {
@@ -442,6 +567,15 @@ func (v *openView) took(s *viewState, got readDone) {
 	case got.err == nil:
 		s.retry, s.next = 0, nil
 		v.view, v.blank = got.into, ""
+		// Look again while a row is missing, ever later, but not for ever.
+		if got.waiting || got.unfinished {
+			if s.until.IsZero() {
+				s.until, s.step = s.ended.Add(lookFor), readApart
+			}
+			if s.ended.Before(s.until) {
+				s.look, s.step = s.ended.Add(s.step), 2*s.step
+			}
+		}
 	default:
 		s.want, s.retry = true, min(max(2*s.retry, readApart), maxRetry) // while the box is open
 		if errors.Is(got.err, errAway) {
@@ -453,6 +587,56 @@ func (v *openView) took(s *viewState, got readDone) {
 		}
 	}
 	v.tell()
+}
+
+// readTurn lets one read run at a time.
+type readTurn struct {
+	mu      sync.Mutex
+	busy    bool
+	waiting []chan struct{}
+}
+
+// take waits for the turn, ahead of the others if first.
+func (t *readTurn) take(ctx context.Context, first bool) error {
+	t.mu.Lock()
+	if !t.busy {
+		t.busy = true
+		t.mu.Unlock()
+		return nil
+	}
+	mine := make(chan struct{})
+	if first {
+		t.waiting = slices.Insert(t.waiting, 0, mine)
+	} else {
+		t.waiting = append(t.waiting, mine)
+	}
+	t.mu.Unlock()
+	select {
+	case <-mine:
+		return nil
+	case <-ctx.Done():
+	}
+	t.mu.Lock()
+	i := slices.Index(t.waiting, mine)
+	if i >= 0 {
+		t.waiting = slices.Delete(t.waiting, i, i+1)
+	}
+	t.mu.Unlock()
+	if i < 0 {
+		t.give() // it came meanwhile
+	}
+	return ctx.Err()
+}
+
+func (t *readTurn) give() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.waiting) == 0 {
+		t.busy = false
+		return
+	}
+	close(t.waiting[0])
+	t.waiting = t.waiting[1:]
 }
 
 // viewRecord is what the records say of an agent's conversation.

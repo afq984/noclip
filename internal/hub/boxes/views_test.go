@@ -336,33 +336,90 @@ func TestViewsOverflow(t *testing.T) {
 	w.sees(e, "notice") // neither the start nor any piece that came after the gap
 }
 
-// A view goes with its last reader, and its goroutine with it.
-func TestViewsClose(t *testing.T) {
+// A view goes 30 s after its last reader, and not before.
+func TestViewsLinger(t *testing.T) {
 	w := newWorld(t)
 	a := w.agent("b", "a")
 	w.m.convs.box("b", true)
 	w.add(a, promptLine(1, "hi"))
 	settle()
 	running := runtime.NumGoroutine()
-	one, two := w.open(a), w.open(a)
-	w.sees(one, "user:hi")
-	w.sees(two, "user:hi")
-	one.r.Close()
-	one.r.Close()
-	w.starts(a, "m1", "more")
-	w.sees(two, "user:hi|text:more")
+	views := func() int {
+		w.m.convs.mu.Lock()
+		defer w.m.convs.mu.Unlock()
+		return len(w.m.convs.views)
+	}
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	e.r.Close()
+	e.r.Close()
+	settle()
+	w.clock.move(29 * time.Second)
+	settle()
+	e = w.open(a)
 	select {
-	case <-one.r.News():
+	case <-e.r.News():
+	default:
+		t.Error("a reader that comes later isn't told")
+	}
+	if got := e.look(); got != "user:hi" || w.count("b") != 1 {
+		t.Error("after 29 s:", got, w.count("b"), "reads")
+	}
+	e.r.Close()
+	settle()
+	w.clock.move(31 * time.Second)
+	until(t, "the view and its goroutine to go", func() bool { return views() == 0 && runtime.NumGoroutine() <= running })
+	select {
+	case <-e.r.News():
 		t.Error("told after Close")
 	default:
 	}
-	two.r.Close()
-	until(t, "the view and its goroutine to go", func() bool {
-		w.m.convs.mu.Lock()
-		defer w.m.convs.mu.Unlock()
-		return len(w.m.convs.views) == 0 && runtime.NumGoroutine() <= running
-	})
-	w.sees(w.open(a), "user:hi")
+	e = w.open(a)
+	w.sees(e, "user:hi")
+}
+
+// A ninth view ends the one that has been without a reader longest, and is
+// refused if all are being read.
+func TestViewsEight(t *testing.T) {
+	w := newWorld(t)
+	var all []*eyes
+	for i := range maxViews {
+		all = append(all, w.open(w.agent("b", fmt.Sprint(i))))
+	}
+	ninth := w.agent("b", "ninth")
+	if _, err := w.m.Converse("b", "ninth"); err != ErrTooManyOpen {
+		t.Fatal("a ninth:", err)
+	}
+	all[5].r.Close()
+	w.clock.move(time.Second)
+	all[2].r.Close()
+	w.open(ninth)
+	w.m.convs.mu.Lock()
+	defer w.m.convs.mu.Unlock()
+	if w.m.convs.views[viewKey{"b", "5"}] != nil || w.m.convs.views[viewKey{"b", "2"}] == nil || len(w.m.convs.views) != maxViews {
+		t.Error("open", slices.Collect(maps.Keys(w.m.convs.views)))
+	}
+}
+
+// A read that hangs keeps another view's waiting for 2 s, not until it ends.
+func TestViewsSlowRead(t *testing.T) {
+	w := newWorld(t)
+	w.hang["slow"] = make(chan struct{})
+	w.m.convs.box("slow", true)
+	w.m.convs.box("b", true)
+	w.open(w.agent("slow", "a"))
+	until(t, "the slow read", func() bool { return w.count("slow") == 1 })
+	a := w.agent("b", "a")
+	w.add(a, promptLine(1, "hi"))
+	e := w.open(a)
+	settle()
+	w.clock.move(time.Second)
+	settle()
+	if w.count("b") != 0 {
+		t.Fatal("two reads at once")
+	}
+	w.clock.move(time.Second)
+	w.sees(e, "user:hi")
 }
 
 // Closing doesn't wait for a read, and nothing is signalled afterwards. The
@@ -430,6 +487,48 @@ func TestViewsMoved(t *testing.T) {
 	}
 }
 
+// Within a turn the file is read every 15 s at most, and a missing row is looked
+// for ever later, for two minutes.
+func TestViewsPace(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "empty")
+	pass := func(d time.Duration) (reads int) {
+		before := w.count("b")
+		for range d / (500 * time.Millisecond) {
+			w.clock.move(500 * time.Millisecond)
+			time.Sleep(2 * time.Millisecond)
+		}
+		return w.count("b") - before
+	}
+	w.add(a, answerLine(1, "m1", "with its row"))
+	w.frame(a, "assistant", answerLine(1, "m1", "with its row"))
+	if n := pass(11 * time.Second); n != 0 {
+		t.Error(n, "reads within 15 s of the one at opening")
+	}
+	if n := pass(5 * time.Second); n != 1 {
+		t.Error(n, "reads of new messages after 15 s")
+	}
+	w.frame(a, "assistant", answerLine(2, "m2", "no row yet"))
+	// The row is missing: 1, 2, 4 ... s apart, for two minutes.
+	pass(16 * time.Second)
+	if n := pass(150 * time.Second); n < 4 || n > 9 {
+		t.Error(n, "looks for a row")
+	}
+	if n := pass(5 * time.Minute); n != 0 {
+		t.Error("it looks for ever:", n)
+	}
+	// Growing text doesn't start it again, a turn's end reads at once.
+	w.starts(a, "m3", "x")
+	pass(time.Minute)
+	w.frame(a, "result", `{"type":"result"}`)
+	if n := pass(time.Second); n != 1 {
+		t.Error(n, "reads at a turn's end")
+	}
+}
+
 // A read that fails with nothing to show says so, and is tried again, ever later.
 func TestViewsUnread(t *testing.T) {
 	w := newWorld(t)
@@ -450,6 +549,34 @@ func TestViewsUnread(t *testing.T) {
 	w.broken = false
 	w.mu.Unlock()
 	w.sees(e, "user:hi")
+}
+
+// A view over its limit drops its live messages, says so, and shows the file
+// only until the turn ends.
+func TestViewsLimit(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	w.add(a, promptLine(1, "hi"))
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.starts(a, "m1", "kept")
+	w.sees(e, "user:hi|text:kept")
+	big := strings.Repeat("x", viewLive/8/10)
+	for range 9 {
+		w.grows(a, "m1", big)
+		settle()
+	}
+	w.sees(e, "limited user:hi")
+	w.starts(a, "m2", "not shown")
+	settle()
+	if got := e.look(); got != "limited user:hi" {
+		t.Errorf("limited, it has %.60q", got)
+	}
+	w.frame(a, "result", `{"type":"result"}`)
+	w.sees(e, "user:hi")
+	w.starts(a, "m3", "back")
+	w.sees(e, "user:hi|text:back")
 }
 
 // Random events, and in the end each reader has what a new one gets.
