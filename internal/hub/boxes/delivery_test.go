@@ -152,7 +152,9 @@ func TestDeliveryKilledHub(t *testing.T) {
 		SendState
 		step string
 	}
-	seen, cuts, steps := map[string]look{}, map[string]map[int64]bool{}, map[string]int{}
+	seen, steps := map[string]look{}, map[string]int{}
+	cuts := map[string]map[int64]bool{} // by agent, its lines that a hub saved and didn't write
+	last := map[string]int64{}          // by message, the latest of them
 	f.killed(t, func(hubs int) time.Duration {
 		time.Sleep(30 * time.Millisecond) // for the agents to read what they have
 		told := f.appSays(t, "device")
@@ -180,10 +182,10 @@ func TestDeliveryKilledHub(t *testing.T) {
 				step = "saved and written"
 				if !strings.Contains(strings.Join(took(t, dirs[agent]), " "), line) {
 					step = "saved, not written"
-					if cuts[rid] == nil {
-						cuts[rid] = map[int64]bool{}
+					if cuts[agent] == nil {
+						cuts[agent] = map[int64]bool{}
 					}
-					cuts[rid][input] = true
+					cuts[agent][input], last[rid] = true, input
 				}
 			}
 			here[step] = true
@@ -215,11 +217,17 @@ func TestDeliveryKilledHub(t *testing.T) {
 		for rows.Next() {
 			var rid, line, says string
 			check(t, rows.Scan(&rid, &line, &says))
-			switch {
-			case says == "dispatched written ":
+			delete(seen, rid)
+			if says == "dispatched written " {
 				want = append(want, line)
-			case says != "discarded  not_written" || len(cuts[rid]) < maxCuts:
-				t.Errorf("%s reads %q, cut %d times", rid, says, len(cuts[rid]))
+				continue
+			}
+			row := 0 // of cut lines, up to this message's last, whichever message they were
+			for n := last[rid]; cuts[agent][n]; n-- {
+				row++
+			}
+			if says != "discarded  not_written" || row < maxCuts {
+				t.Errorf("%s reads %q after %d cuts in a row", rid, says, row)
 			}
 		}
 		check(t, rows.Err())
@@ -228,6 +236,9 @@ func TestDeliveryKilledHub(t *testing.T) {
 			t.Errorf("%s was sent %d messages, want %d:\n%q\n%q", agent, len(got), len(want), got, want)
 		}
 		all += len(want)
+	}
+	for rid, was := range seen {
+		t.Errorf("%s has no record, and read %+v", rid, was)
 	}
 	until(t, "the app to be told of both receipts", func() bool {
 		n := 0

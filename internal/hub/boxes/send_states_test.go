@@ -64,6 +64,7 @@ func TestSendStates(t *testing.T) {
 		{client.Written, [][2]string{{"receipt queued", "done delivered acknowledged"}, {"listed cancelled", "done delivered acknowledged cancelled"}}},
 		{client.Written, [][2]string{{"listed still_queued", "sending"}, {"receipt discarded", "done delivered discarded"}}},
 		{client.Written, [][2]string{{"receipt refused", "done failed refused"}}},
+		{client.Written, [][2]string{{"receipt queued", "done delivered acknowledged"}, {"receipt refused", "done failed acknowledged refused"}}},
 		{client.Unknown, [][2]string{{"receipt queued", "done delivered acknowledged"}}},
 	} {
 		w := send()
@@ -133,14 +134,14 @@ func TestSendStates(t *testing.T) {
 			t.Fatalf("since %d: %q, want %q", after, got, want)
 		}
 	}
-	since(before, 100, "a queued ")
+	since(before, 100, "b queued ")
 	check(t, f.ended(ctx, b, "exited", false))
 	reads("done refused agent_gone")
 	n--
 	version = before
 	reads("done unconfirmed")
-	since(before, 100, "9 done unconfirmed, a done refused")
-	since(before, 1, "a done refused")
+	since(before, 100, "a done unconfirmed, b done refused")
+	since(before, 1, "b done refused")
 	since(1<<40, 100, "")
 	if _, ok, err := ReadSend(ctx, f.db, "other", testRID(1)); ok || err != nil {
 		t.Fatal("another device's message", ok, err)
