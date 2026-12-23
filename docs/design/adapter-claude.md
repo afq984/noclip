@@ -326,6 +326,14 @@ the user's own words. In place of `answers`, `response` holds one text as the re
 - **What noclip can't rule out:** Claude Code reads the plan file again as the plan is approved. If something in the box
   changed it since the agent asked, the model is told that this text was approved, and not the one the user read. The
   conversation has both texts, and says so (`Proposal` in [transcript-events.md](transcript-events.md)).
+- **Without a plan file there is no text to approve, so the card has none.** The model can put its plan into the call
+  instead, but Claude Code goes by the file alone. **Measured** with no file: 2.1.355 turns the call down by itself and
+  tells the model to write the file, and the user isn't asked. 2.1.332 asks with an empty input. Approved, the model hears
+  only that it may leave plan mode, and Claude Code's own record has no plan. The model's text is in the conversation.
+  On the card it would look like what the user approves, and it isn't. The hub could make it so by sending it back as the
+  input: 2.1.332 then saves it as the plan file and calls it "edited by user", which the user didn't do.
+  With both versions, text in the file wins over other text in the call, and an empty file or an empty call without a
+  file asks for the approval of nothing.
 
 ### Interrupt, Drain and Stop now
 
