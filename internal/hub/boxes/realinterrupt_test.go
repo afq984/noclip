@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/box/client"
 )
 
 // interruptRounds is how many rounds each way takes, for a measurement.
@@ -109,12 +111,12 @@ func interruptReal(t *testing.T, way string) {
 				check(t, f.db.DB.QueryRow("SELECT coalesce(turn,'') FROM box_drivers WHERE box=? AND agent=?", id, agent).Scan(&open))
 				said = "nothing open"
 				if open != "" {
-					_, err := f.opened(t, id).issueInterrupt(t.Context(), k, request{Source: "device", Key: rid, Kind: "interrupt", Turn: open})
-					if said = "written"; err == nil {
-						break
-					}
-					if !errors.Is(err, errStale) {
+					w, err := f.opened(t, id).issueInterrupt(t.Context(), k, request{Source: "device", Key: randomRID(), Kind: "interrupt", Turn: open})
+					if err != nil && !errors.Is(err, errStale) {
 						t.Fatal(err)
+					}
+					if said = "written"; err == nil && w.Outcome != client.NotWritten {
+						break
 					}
 				}
 				if time.Now().After(late) || ended(second) != "" {
@@ -137,6 +139,13 @@ func interruptReal(t *testing.T, way string) {
 			line += fmt.Sprintf("; reads %s %s %s", s.State, s.Outcome, s.Reason)
 			if how[ended(first)] == "interrupted" && s.Outcome != "delivered" || how[ended(second)] == "interrupted" && s.Reason != "turn_changed" {
 				t.Errorf("%s: %s", tag, line)
+			}
+			var hit []string
+			if how[ended(second)] == "interrupted" {
+				hit = []string{f.appSays(t, "device")[f.rid(t, id, second)].PromptUID}
+			}
+			if !slices.Equal(s.Hit, hit) {
+				t.Errorf("%s: %s, and names %v, want %v", tag, line, s.Hit, hit)
 			}
 		}
 		if how[ended(second)] == "interrupted" {

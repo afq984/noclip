@@ -1,0 +1,44 @@
+package boxes
+
+import (
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/wire"
+)
+
+// What an ended process wrote last may reach the box after the hub has seen it
+// gone, and isn't given up.
+func TestReadToItsEnd(t *testing.T) {
+	grace := stopGrace
+	stopGrace = time.Hour
+	t.Cleanup(func() { stopGrace = grace })
+	const mib = 1 << 20
+	type look struct {
+		end, read int64
+		full, due bool // due: the time is up
+		want      bool
+	}
+	for name, looks := range map[string][]look{
+		"all there at once":            {{end: 100, read: 100}, {end: 100, read: 100}, {end: 100, read: 100, due: true, want: true}},
+		"last bytes came later":        {{end: 100, read: 100}, {end: 150, read: 100, due: true}, {end: 150, read: 150, want: true}},
+		"came later, the command logs": {{end: 100, read: 100}, {end: 150, read: 100, due: true}, {end: 900, read: 150, want: true}},
+		"the box had stopped reading":  {{end: 100, read: 100, full: true}, {end: 100, read: 100, full: true, due: true}, {end: 150, read: 100}, {end: 150, read: 150, want: true}},
+		"the command floods":           {{end: 100, read: 100}, {end: 100 + 3*mib, read: 100 + mib - 1, full: true, due: true}, {end: 100 + 9*mib, read: 100 + mib, full: true, want: true}},
+	} {
+		x := &liveLoop{left: map[string]leftOpen{}}
+		a := &liveAgent{AgentRun: AgentRun{Run: "j-1"}}
+		for i, l := range looks {
+			if l.due {
+				was := x.left["j-1"]
+				was.since = was.since.Add(-2 * stopGrace)
+				x.left["j-1"] = was
+			}
+			s := wire.Stream{End: l.end, Full: l.full}
+			got := readProgress{Stdout: streamProgress{End: l.read}, Stderr: streamProgress{End: l.read}}
+			if done := x.readToItsEnd(a, wire.Process{Stdout: s, Stderr: s}, got); done != l.want {
+				t.Errorf("%s: look %d: %v", name, i, done)
+			}
+		}
+	}
+}

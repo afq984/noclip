@@ -121,7 +121,10 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
 - **By operation,** as the records side's Start intent and Resume defines them:
   - **Create** passes the generated session ID with `--session-id` and default snapshotting.
   - **Attach** passes `--resume` with `--system-prompt-snapshot off`.
-  - **Resume** passes `--resume` and inherits the original starter and snapshot policy.
+  - **Resume** passes `--resume` and inherits the original starter and snapshot policy. **Measured:** the CLI saves no
+    session before its first prompt. So where noclip made the session and no message was written to any run, or the last
+    run failed before readiness with exactly `No conversation found with session ID: <S>`, Resume passes
+    `--session-id` instead. The CLI refuses that for a session it has.
 - **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. Its
   version 2, which tells of `noclip-msg`, is for agents that have it; a Resume keeps its origin's version.
   **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,
@@ -186,11 +189,12 @@ an offending frame.
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
+| `system`/`background_tasks_changed` | No row: the decoder's state keeps the counts of agents and commands its list holds (api.md §2.9), saved with each commit | `ambient` tasks |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
-| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent or `false`; in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
+| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent, `false` or damaged (not `true`); in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
 | Any other `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
-| `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
+| `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` of `AskUserQuestion`, `ExitPlanMode` or no name whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
 | `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
 | `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
 | `result` before any turn opened in this process | `startup` | |

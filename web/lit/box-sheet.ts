@@ -8,8 +8,8 @@ import { SheetElement } from "./sheet.ts";
 const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
 
-/** A box's one action (app-boxes-buttons-ux.md §1). Stop is only here, so this is its
- * confirmation. */
+/** A box's one action (app-boxes-buttons-ux.md §1), and the Stop of a host that's stuck. Stop
+ * is only here, so this is its confirmation. */
 @customElement("hub-box-sheet")
 export class HubBoxSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -33,10 +33,11 @@ export class HubBoxSheet extends SheetElement {
     const m = this.model;
     const pending = m.online ? m.boxAsks.pending(box) : undefined;
     const why = boxSheetWhy(box);
+    const host = box.kind === "host";
     return this.sheet(
-      `Box ${box.label}`,
+      host ? "Host" : `Box ${box.label}`,
       html`<h2 class="box-sheet-title">
-          ${box.label} · ${boxNote(box) || "Running"}
+          ${host ? "Host" : box.label} · ${boxNote(box) || "Running"}
         </h2>
         ${
           offer.press === "stop"
@@ -71,7 +72,7 @@ export class HubBoxSheet extends SheetElement {
               this.close();
           }}
         >
-          ${offer.press === "stop" ? "Stop box" : pending ? html`<span class="spinner"></span>Starting…` : "Start"}
+          ${offer.press === "stop" ? (host ? "Stop host" : "Stop box") : pending ? html`<span class="spinner"></span>Starting…` : "Start"}
         </button>`,
     );
   }

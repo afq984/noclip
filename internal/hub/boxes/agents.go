@@ -3,19 +3,21 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // Agents is box's agents as the app is told them, in ID order, as far as the
-// records say. A run's questions aren't read yet. No text here comes from the
-// box's output: the registry adds line2, which does. since and asOf are when this hub saw the change: what it only
-// found as it is has none.
+// records say. A run's questions aren't read yet. Only its questions' words come
+// from the box's output; the registry adds line2, which does too. since and asOf
+// are when this hub saw the change: what it only found as it is has none.
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
 // from there while the driver still says so, as none of its records can change
@@ -50,6 +52,7 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 				a.Since = time.Now().UnixMilli()
 				a.AsOf = a.Since
 			}
+			dateQuestions(a.Questions, old.Questions)
 		}
 		out = append(out, a)
 	}
@@ -87,6 +90,8 @@ func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d",
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
+	var saved []byte      // the decoder's state, of an attempt that ended unready
+	var background []byte // and what a live one counts in the background
 	var r run
 	var resume, lost, asks bool
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
@@ -97,16 +102,19 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
 		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
 		`+turnOpened+`,
-		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance AND q.process=p.process
-			AND q.turn=d.turn AND q.kind='question' AND q.decision='applied' AND NOT EXISTS
-			(SELECT 1 FROM box_events w INDEXED BY box_event_turn WHERE w.box=q.box AND w.instance=q.instance AND w.process=q.process AND w.turn=q.turn
-			AND w.kind IN ('result','answer','withdrawn') AND w.decision='applied' AND (w.kind='result' AND w.end_offset>q.end_offset OR w.question=q.question
-			AND (w.kind='answer' OR w.kind='withdrawn' AND w.end_offset>q.end_offset)))),
-		d.completions,(SELECT home FROM boxes WHERE id=d.box)
+		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
+			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
+		d.completions,(SELECT home FROM boxes WHERE id=d.box),
+		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
+		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
+		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
+			AND l.process=p.process AND l.kind='loss' AND (l.code='unused' OR EXISTS (SELECT 1 FROM box_stream_ranges f
+				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault')))
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &r.unread); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
@@ -121,11 +129,20 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	a.Driver = &hub.Driver{Run: job, Resume: resume && r.disposition == "ended"}
 	a.Driver.State, a.Driver.Reason = r.driver()
+	if a.Driver.State == "failed" {
+		a.Driver.Error = lastLines(claude.Stderr(saved))
+	}
 	if session != "" {
 		a.Conv = &hub.Conv{Key: harness + "/" + session, Liveness: liveness[a.Driver.State]}
 	}
 	if lost {
 		a.Outcome = "unknown"
+	}
+	if asks && r.disposition == "live" { // a suspended agent keeps them
+		var err error
+		if a.Questions, a.MoreQuestions, err = readQuestions(ctx, db, box, job); err != nil {
+			return hub.Agent{}, err
+		}
 	}
 	if turn != "" && a.Driver.State != "initializing" { // which takes no Interrupt
 		a.Turn = turnHandle(job, opened)
@@ -138,6 +155,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			a.Status = "working"
 		default:
 			a.Status = "idle"
+		}
+		if background != nil {
+			a.Background = new(hub.BoxBackground)
+			if err := json.Unmarshal(background, a.Background); err != nil {
+				return hub.Agent{}, err
+			}
 		}
 	}
 	return a, nil
@@ -153,7 +176,7 @@ var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 // run is what the records hold of an agent's latest attempt.
 type run struct {
 	disposition, outcome, startup, input, fault string
-	exited, exitUnknown, moved                  bool
+	exited, exitUnknown, moved, unread          bool // unread: output given up after a fault
 }
 
 // driver is the attempt's state and reason, in api.md §2.9's words.
@@ -166,6 +189,13 @@ func (r run) driver() (state, reason string) {
 	case "ended":
 		switch {
 		case r.startup == "ready" || r.startup == "" && r.outcome == "started":
+			// Resume goes on with the session it had, not one it moved to.
+			switch {
+			case r.moved || r.fault == "reset" || r.fault == "session_change":
+				return "stopped", "session_moved"
+			case r.unread:
+				return "stopped", "output_lost"
+			}
 			return "stopped", ""
 		case r.startup == "": // there was never a process
 			return "failed", "start_failed"

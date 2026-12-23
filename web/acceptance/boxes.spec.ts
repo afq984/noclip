@@ -1442,7 +1442,7 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
     "Message a-scenario…",
   );
   // It takes a message, as any starting agent does, and asks for no second Resume.
-  await expect(send).toHaveAttribute("title", "Queue (Ctrl+Enter)");
+  await expect(send).toHaveAttribute("title", "Queue (Enter)");
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await expect(send).toBeEnabled();
   await expect(page.locator("#composer-hint")).toHaveText(

@@ -161,7 +161,7 @@ func TestLinesReturn(t *testing.T) {
 func TestLinesBytes(t *testing.T) {
 	for name, c := range map[string]struct {
 		text  string
-		turns bool // once a second one of them changes otherwise, so all are read
+		turns bool // once a second one's background work changes, so all are read
 		bound int
 	}{
 		"ordinary lines": {ordinary, false, 110_000},
@@ -182,7 +182,7 @@ func TestLinesBytes(t *testing.T) {
 					}
 					if c.turns && n%10 == 0 {
 						one := &agents[n/10%len(agents)]
-						one.CompletionSeq++
+						one.Background = &hub.BoxBackground{Commands: 1 + n/len(agents)/10%2}
 						r.BoxAgents(lineBox, slices.Clone(agents))
 					}
 					time.Sleep(100 * time.Millisecond)

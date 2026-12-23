@@ -407,7 +407,13 @@ kbd {
 .row-line2 .row-word {
   display: none;
 }
+.row-line2--word {
+  display: none;
+}
 @container (max-width: 319px) {
+  .row-line2--word {
+    display: block;
+  }
   .row-state .row-word {
     display: none;
   }
@@ -462,6 +468,15 @@ kbd {
 .box-group .note--waits {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
+}
+/* The line a box's stopped agents fold into: it lines up with the rows' names, and is as quiet
+   as they are not. */
+.box-group .stopped-fold {
+  width: 100%;
+  margin-top: 0;
+  padding-left: calc(var(--space-2) + var(--space-0) + 12px + var(--space-2));
+  color: var(--text-muted);
+  font-weight: var(--weight-normal);
 }
 .box-head {
   display: flex;

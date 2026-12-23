@@ -27,6 +27,7 @@ go_library(
         "output.go",
         "power.go",
         "prompts.go",
+        "questions.go",
         "reader.go",
         "reconcile.go",
         "reconnect.go",
@@ -35,6 +36,7 @@ go_library(
         "release.go",
         "rotation.go",
         "router.go",
+        "said.go",
         "send_states.go",
         "sends.go",
         "starts.go",
@@ -79,6 +81,7 @@ go_test(
         "delivery_test.go",
         "eligible_test.go",
         "exited_test.go",
+        "faulted_test.go",
         "helper_test.go",
         "host_test.go",
         "hostfolder_test.go",
@@ -101,6 +104,7 @@ go_test(
         "output_test.go",
         "power_test.go",
         "prompts_test.go",
+        "read_to_its_end_test.go",
         "reader_test.go",
         "realclaude_test.go",
         "realinterrupt_test.go",
@@ -123,11 +127,13 @@ go_test(
         "supervisor_box_test.go",
         "supervisor_test.go",
         "transcript_test.go",
+        "unsaved_test.go",
         "views_test.go",
         "writer_test.go",
     ],
     data = [
         "//cmd/noclip-box",  # keep
+        "//internal/hub/boxes/claude:testdata/background-agent.jsonl",  # keep
         "//internal/transcript:testdata",
         "@claude_code_linux_amd64//:claude",  # keep
     ],

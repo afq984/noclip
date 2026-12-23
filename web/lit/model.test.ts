@@ -7,7 +7,15 @@ import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
 import { BoxAsks } from "./box-asks.ts";
-import { boxOffer, listOrder, stopWarning } from "./boxes.ts";
+import {
+  backgroundLine,
+  boxOffer,
+  listOrder,
+  showsStopped,
+  shownStatus,
+  stopWarning,
+  toggleStopped,
+} from "./boxes.ts";
 import {
   HubStore,
   echoCovered,
@@ -821,6 +829,130 @@ test("a box's rows go by agent ID, whatever order they came in", () => {
   );
 });
 
+test("stopped agents go after their box's others, newest first, but not the one that's open", async (t) => {
+  const { model } = await setup(t);
+  const agent = (
+    term: string,
+    state: "live" | "stopped",
+    more: Partial<Agent> = {},
+  ): Agent => ({
+    ...fixtures.agents.agents[0]!,
+    m: "box:b-1",
+    term,
+    box: { box: "b-1", agent: term },
+    driver: { state, run: `j-${term}` },
+    ...more,
+  });
+  model.boxes = [{ box: "b-1", label: "one", harnesses: [], phase: "running" }];
+  model.agents = [
+    agent("a-1", "stopped"),
+    agent("a-2", "live"),
+    agent("a-3", "stopped"),
+    agent("a-4", "stopped", { outcome: "unknown" }),
+    agent("a-5", "live"),
+  ];
+  const order = () => listOrder(model).map((a) => a.term);
+  assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+  // Open while the fold is closed, it keeps its place among the others.
+  model.route = "/a/box:b-1/a-1";
+  assert.deepEqual(order(), ["a-1", "a-2", "a-4", "a-5", "a-3"]);
+  // Opened inside the fold, it stays there.
+  model.folded = { "stopped:b-1": true };
+  assert.deepEqual(order(), ["a-2", "a-4", "a-5", "a-3", "a-1"]);
+});
+
+test("a host agent's row reads done until its result has been on screen", async (t) => {
+  const { model } = await setup(t);
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  const agent = (completionSeq: number): Agent => ({
+    ...fixtures.agents.agents[0]!,
+    m: "box:host",
+    term: "a",
+    box: { box: "host", agent: "a" },
+    transcript: true,
+    conv: { key: "claude/s", liveness: "live" },
+    status: "idle",
+    completionSeq,
+  });
+  const delta = (a: Agent) =>
+    receive({
+      t: "agents.delta",
+      epoch: "e",
+      base: 1,
+      v: 2,
+      upsert: [a],
+    });
+  const shown = () => shownStatus(model, model.agents[0]!);
+  // Nothing finished yet.
+  model.agents = [agent(0)];
+  assert.equal(shown(), "idle");
+  delta(agent(1));
+  assert.equal(shown(), "done");
+  // While agents of its own run behind it, it's still at work.
+  delta({ ...agent(1), background: { agents: 2, commands: 1 } });
+  assert.equal(shown(), "working");
+  assert.equal(backgroundLine(model.agents[0]!), "2 subagents");
+  assert.equal(
+    stopWarning(
+      { box: "host", label: "Host", harnesses: [], phase: "running" },
+      model.agents,
+    ),
+    "1 agent with unfinished work. It may be lost; files stay.",
+  );
+  delta({ ...agent(1), background: { commands: 1 } });
+  assert.equal(shown(), "done");
+  assert.equal(backgroundLine(model.agents[0]!), "1 command running");
+  // A turn's own line matters more than a command beside it.
+  delta({ ...agent(1), status: "working", background: { commands: 2 } });
+  assert.equal(backgroundLine(model.agents[0]!), undefined);
+  delta(agent(1));
+  model.route = "/a/box:host/a";
+  model.openRoute();
+  assert.equal(shown(), "idle");
+  // It finishes again while open.
+  delta(agent(2));
+  assert.equal(shown(), "idle");
+  model.route = "/";
+  delta(agent(3));
+  assert.equal(shown(), "done");
+});
+
+test("a box with nothing but ended agents shows them, and goes on showing them", async (t) => {
+  const { model } = await setup(t);
+  const agent = (term: string, state: "live" | "stopped" | "failed") =>
+    ({
+      ...fixtures.agents.agents[0]!,
+      m: "box:b-1",
+      term,
+      box: { box: "b-1", agent: term },
+      driver: { state, run: `j-${term}` },
+    }) as Agent;
+  const ended = [agent("a-1", "stopped"), agent("a-2", "failed")];
+  const shows = () => showsStopped(model, "b-1");
+  model.agents = ended;
+  assert.ok(shows());
+  // One resumes: the others don't vanish.
+  model.agents = [agent("a-1", "live"), ended[1]!];
+  assert.ok(shows());
+  // The user's own closing is heeded, then and the next time.
+  toggleStopped(model, "b-1");
+  assert.ok(!shows());
+  model.agents = ended;
+  assert.ok(shows());
+  toggleStopped(model, "b-1");
+  assert.ok(!shows());
+  assert.equal(model.folded["stopped:b-1"], false);
+  // Closing it while others work isn't kept: it opens when they've all ended.
+  toggleStopped(model, "b-1");
+  model.agents = [agent("a-1", "live"), ended[1]!];
+  toggleStopped(model, "b-1");
+  assert.equal(model.folded["stopped:b-1"], undefined);
+  assert.ok(!shows());
+  model.agents = ended;
+  assert.ok(shows());
+});
+
 test("offline sends retain their rid and original aim across reconnect", async (t) => {
   const { model, hub } = await setup(t);
   hub.online(false);
@@ -1559,6 +1691,58 @@ test("text that arrives for an earlier entry still lands in its place", (t) => {
       ["20:0", "between"],
       ["30:0", "last, longer"],
     ],
+  );
+});
+
+test("the host has a button only where starting itself doesn't mend it", () => {
+  const host = (more: object) =>
+    ({
+      box: "host",
+      label: "Host",
+      kind: "host",
+      harnesses: [],
+      phase: "running",
+      ...more,
+    }) as Box;
+  const offer = (more: object) => boxOffer(host(more))?.button ?? "";
+  for (const more of [
+    {},
+    { phase: "starting" },
+    { phase: "stopped" },
+    { phase: "stopped", reason: "start_failed" },
+    { phase: "stopped", reason: "check_failed" },
+    { router: "recovering" },
+  ])
+    assert.equal(offer(more), "", JSON.stringify(more));
+  for (const more of [
+    { router: "restart" },
+    { router: "recovering", reason: "stalled" },
+    { router: "recovering", reason: "recovery_failed" },
+    { phase: "stopped", reason: "unit_active" },
+    { reason: "closed" },
+    { phase: "stopping", reason: "stop_unconfirmed" },
+  ])
+    assert.equal(offer(more), "Stop…", JSON.stringify(more));
+  for (const more of [
+    { phase: "starting", reason: "start_unconfirmed" },
+    { reason: "check_failed" },
+  ])
+    assert.equal(offer(more), "Check again", JSON.stringify(more));
+
+  const agents = (["working", "idle"] as const).map(
+    (status) => ({ ...fixtures.agents.agents[0]!, status }) as Agent,
+  );
+  assert.equal(
+    stopWarning(host({}), agents),
+    "Ends 2 agents, 1 in the middle of work. Files stay.",
+  );
+  assert.equal(
+    stopWarning(host({}), agents.slice(1)),
+    "Ends 1 agent. Files stay.",
+  );
+  assert.equal(
+    stopWarning(host({ router: "restart" }), agents),
+    "Ends every host agent. Unfinished work may be lost; files stay.",
   );
 });
 

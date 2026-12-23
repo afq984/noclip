@@ -426,8 +426,8 @@ func TestControlSummary(t *testing.T) {
 	}
 }
 
-// Whether a question needs the user is kept only as the request says it; a
-// request that says it otherwise is damaged, so unanswerable.
+// Whether a question needs the user is kept only as the request says it. One
+// that says it otherwise is damaged, and is refused.
 func TestQuestionNeedsUser(t *testing.T) {
 	started := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
 	a := LineID("q", "q", "a")
@@ -435,9 +435,9 @@ func TestQuestionNeedsUser(t *testing.T) {
 		`,"requires_user_interaction":true`:   `question {"input":{},"needsUser":true,"tool_name":"T"}`,
 		`,"requires_user_interaction":false`:  `permission {"tool_name":"T"}`,
 		``:                                    `permission {"tool_name":"T"}`,
-		`,"requires_user_interaction":null`:   `request {"subtype":"can_use_tool"}`,
-		`,"requires_user_interaction":"true"`: `request {"subtype":"can_use_tool"}`,
-		`,"requires_user_interaction":{}`:     `request {"subtype":"can_use_tool"}`,
+		`,"requires_user_interaction":null`:   `permission {"tool_name":"T"}`,
+		`,"requires_user_interaction":"true"`: `permission {"tool_name":"T"}`,
+		`,"requires_user_interaction":{}`:     `permission {"tool_name":"T"}`,
 	} {
 		ask := `{"type":"control_request","request_id":"` + a + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"toolu_1","input":{}` + needs + `}}`
 		o, _ := Decode(Input{Session: session, Stdout: frames(started, ask)})
@@ -635,7 +635,7 @@ func TestPermissionRequest(t *testing.T) {
 		{true, "can_use_tool", "AskUserQuestion", "", "question"},
 		{true, "can_use_tool", "ExitPlanMode", "", "question"},
 		{true, "can_use_tool", "Bash", `,"requires_user_interaction":true`, "question"},
-		{true, "can_use_tool", "Bash", `,"requires_user_interaction":0`, "request"},
+		{true, "can_use_tool", "Bash", `,"requires_user_interaction":0`, "permission"},
 		{false, "can_use_tool", "AskUserQuestion", "", "request"},
 		{true, "can_use_tool", "", "", "question"},
 		{false, "elicitation", "Bash", "", "request"},

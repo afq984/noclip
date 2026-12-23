@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Connection } from "./connection.ts";
+import { atDesk } from "./enter.ts";
 @customElement("hub-settings")
 export class HubSettings extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -103,7 +104,13 @@ export class HubSettings extends SignalWatcher(LitElement) {
           .checked=${m.thinkingHidden}
           @change=${(e: Event) => m.setThinking((e.target as HTMLInputElement).checked)}
       /></label>
-      <p class="muted">Ctrl / ⌘ + Enter sends. Enter starts a new line.</p>
+      <p class="muted">
+        ${
+          atDesk()
+            ? "Enter sends. Shift + Enter starts a new line."
+            : "Ctrl / ⌘ + Enter sends. Enter starts a new line."
+        }
+      </p>
       <h2 class="section-heading">Saved on this device</h2>
       <p>
         ${Object.values(m.drafts).filter(Boolean).length} drafts ·

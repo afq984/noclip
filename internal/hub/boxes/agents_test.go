@@ -5,10 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -128,6 +132,142 @@ func TestAgentsStatus(t *testing.T) {
 	read("unknown", 1, true, true)
 }
 
+// Open questions are listed oldest first, each cut to its budget, those that
+// don't fit only counted, and keep their date while they stay.
+func TestAgentsQuestions(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	id := func(n int) string { return fmt.Sprintf("%08d-1111-4111-8111-111111111111", n) }
+	ask := func(n int, tool string, input any) string {
+		return string(asJSON(map[string]any{"type": "control_request", "request_id": id(n), "request": map[string]any{
+			"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "u", "requires_user_interaction": true, "input": input}})) + "\n"
+	}
+	one := func(text string) any {
+		return map[string]any{"questions": []any{map[string]any{"header": "Store", "question": text, "multiSelect": true,
+			"options": []any{map[string]any{"label": "SQLite", "description": "One file"}, map[string]any{"label": "Files"}}}}}
+	}
+	var app hub.Agent
+	read := func() hub.Agent {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		check(t, errors.Join(bad, err))
+		app = got[0]
+		return app
+	}
+	read()
+	p.feed(t, startedFrame+ask(1, "AskUserQuestion", one("Which store?")))
+	a := read()
+	want := []hub.QuestionPart{{Header: "Store", Question: "Which store?", Multiple: true,
+		Options: []hub.QuestionChoice{{Label: "SQLite", Description: "One file"}, {Label: "Files"}}}}
+	if a.Status != "blocked" || len(a.Questions) != 1 || a.MoreQuestions != 0 || a.Questions[0].Clipped ||
+		!reflect.DeepEqual(a.Questions[0].Parts, want) || strings.Contains(a.Questions[0].ID, id(1)) || a.Questions[0].Since == 0 {
+		t.Fatal(string(asJSON(a)))
+	}
+	app.Questions[0].Since -= 5
+	first := app.Questions[0]
+	// Characters the encoder writes as six bytes, and ones of several bytes.
+	long := strings.Repeat("<é界>", 2000)
+	p.feed(t, ask(2, "ExitPlanMode", map[string]any{"plan": long})+ask(3, "AskUserQuestion", one(long))+
+		ask(4, "AskUserQuestion", one(long))+ask(5, "AskUserQuestion", one("Short?")))
+	a = read()
+	if !reflect.DeepEqual(a.Questions[0], first) {
+		t.Fatal("the first changed", string(asJSON(a.Questions[0])))
+	}
+	if len(a.Questions)+a.MoreQuestions != 5 || a.MoreQuestions == 0 || len(asJSON(a.Questions)) > 3072 || len(a.Questions) < 3 {
+		t.Fatal(len(a.Questions), a.MoreQuestions, len(asJSON(a.Questions)))
+	}
+	for _, q := range a.Questions[1:3] {
+		text := q.Parts[0].Question
+		if !q.Clipped || len(asJSON(q)) > 1024 || len(asJSON(q)) < 800 || !strings.HasPrefix(long, text) || !utf8.ValidString(text) {
+			t.Fatal(len(asJSON(q)), string(asJSON(q)))
+		}
+	}
+	p.feed(t, `{"type":"control_cancel_request","request_id":"`+id(1)+`"}`+"\n")
+	if a = read(); a.Questions[0].ID == first.ID || len(a.Questions)+a.MoreQuestions != 4 {
+		t.Fatal(string(asJSON(a)))
+	}
+	p.exec(t, "UPDATE box_processes SET input_state='closing'") // it keeps them while its turn may run
+	if a = read(); a.Status != "unknown" || len(a.Questions) == 0 {
+		t.Fatal(string(asJSON(a)))
+	}
+	p.exec(t, "UPDATE box_drivers SET disposition='ended'")
+	if a = read(); a.Questions != nil || a.MoreQuestions != 0 {
+		t.Fatal(string(asJSON(a)))
+	}
+}
+
+// The words come from the box: what a terminal would obey is made visible, and
+// a question that is too long keeps its answers as long as they fit.
+func TestQuestionWords(t *testing.T) {
+	read := func(input any) hub.BoxQuestion {
+		t.Helper()
+		q := fitQuestion(hub.BoxQuestion{ID: "q-1", Since: 1, Parts: questionParts(asJSON(map[string]any{"tool_name": "T\x07", "input": input}))})
+		if len(asJSON(q)) > 1024 {
+			t.Fatal("too big: ", len(asJSON(q)))
+		}
+		return q
+	}
+	ask := func(header, question string, options ...hub.QuestionChoice) map[string]any {
+		return map[string]any{"header": header, "question": question, "options": options}
+	}
+	all := func(parts ...map[string]any) any { return map[string]any{"questions": parts} }
+
+	got := read(all(ask("h\x1b", "a\x00b\u202e", hub.QuestionChoice{Label: "l\x07", Description: "d\u200f"})))
+	if want := []hub.QuestionPart{{Header: "h␛", Question: `a␀b\u202e`, Options: []hub.QuestionChoice{{Label: "l␇", Description: `d\u200f`}}}}; !reflect.DeepEqual(got.Parts, want) || got.Clipped {
+		t.Fatalf("%q", got.Parts)
+	}
+	for _, input := range []any{map[string]any{}, all(ask("", ""))} {
+		if q := read(input); q.Parts[0].Question != "Claude Code is waiting for you: T␇" {
+			t.Fatalf("%q", q.Parts)
+		}
+	}
+	if q := read(map[string]any{"plan": "do\x1b it"}); q.Parts[0].Header != "Plan" || q.Parts[0].Question != "do␛ it" {
+		t.Fatalf("%q", q.Parts)
+	}
+
+	long := strings.Repeat("why ", 500)
+	labels := []hub.QuestionChoice{{Label: "Yes", Description: long}, {Label: "No", Description: long}}
+	bare := []hub.QuestionChoice{{Label: "Yes"}, {Label: "No"}}
+	// The descriptions go first, and then nothing else need.
+	q := read(all(ask("Store", "Which?", labels...)))
+	if want := []hub.QuestionPart{{Header: "Store", Question: "Which?", Options: bare}}; !q.Clipped || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%q", q.Parts)
+	}
+	// Then the text, of the longest question first: both keep their answers.
+	q = read(all(ask("One", "Short?", labels...), ask("Two", long, labels...)))
+	if len(q.Parts) != 2 || q.Parts[0].Question != "Short?" || !strings.HasPrefix(long, q.Parts[1].Question) || len(q.Parts[1].Question) < 500 ||
+		q.Parts[1].Header != "Two" || !reflect.DeepEqual(q.Parts[0].Options, bare) || !reflect.DeepEqual(q.Parts[1].Options, bare) || !q.Clipped {
+		t.Fatalf("%q", q.Parts)
+	}
+	// Where the labels of all don't fit, questions go from the end, counted.
+	var usual []hub.QuestionChoice
+	for _, label := range []string{"Keep it in SQLite (recommended)", "One JSON file per box", "Only in the hub's memory", "Somewhere else: I'll say"} {
+		usual = append(usual, hub.QuestionChoice{Label: label, Description: "what follows from it"})
+	}
+	var four []map[string]any
+	for n := range 4 {
+		four = append(four, ask(fmt.Sprintf("Choice %d", n), "Where should the hub keep what it has read of each agent?", usual...))
+	}
+	q = read(all(four...))
+	if len(q.Parts) != 3 || q.MoreParts != 1 || !q.Clipped {
+		t.Fatalf("%d parts, %d more: %s", len(q.Parts), q.MoreParts, asJSON(q))
+	}
+	for n, p := range q.Parts {
+		if p.Header != fmt.Sprintf("Choice %d", n) || len(p.Options) != 4 || p.Options[3].Label != usual[3].Label || len(p.Question) < 30 {
+			t.Fatalf("part %d: %q", n, p)
+		}
+	}
+	q = read(all(ask("h", "First?", bare...), ask("", "Second?", hub.QuestionChoice{Label: long})))
+	if want := []hub.QuestionPart{{Header: "h", Question: "First?", Options: bare}}; q.MoreParts != 1 || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%d more: %q", q.MoreParts, q.Parts)
+	}
+	// Labels of the first that don't fit beside any text leave its text alone.
+	q = read(all(ask("h", "Which of these?", hub.QuestionChoice{Label: long}), ask("", "And?")))
+	if want := []hub.QuestionPart{{Question: "Which of these?"}}; !q.Clipped || q.MoreParts != 1 || !reflect.DeepEqual(q.Parts, want) {
+		t.Fatalf("%d more: %q", q.MoreParts, q.Parts)
+	}
+}
+
 // The folder is told with the box's home as ~, and no other folder is.
 func TestAgentsFolderUnderHome(t *testing.T) {
 	f := newFixture(t)
@@ -183,6 +323,105 @@ func TestAgentsCompletionCount(t *testing.T) {
 		t.Fatal("saved an event twice")
 	}
 	count(2)
+}
+
+// A failed start carries what the harness printed, and no other run does.
+func TestAgentsDriverError(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='waiting'")
+	in, d := p.decode(t, "", "\x1b[31mError:\x1b[0m no such setting\n")
+	check(t, p.commit(t.Context(), p.k, in, d))
+	said := func() string {
+		t.Helper()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, untold)
+		check(t, errors.Join(bad, err))
+		return got[0].Driver.State + ":" + got[0].Driver.Error
+	}
+	if got := said(); got != "initializing:" {
+		t.Fatal(got)
+	}
+	p.exec(t, "UPDATE box_drivers SET disposition='ended'")
+	if got := said(); got != "failed:Error: no such setting" {
+		t.Fatal(got)
+	}
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	if got := said(); got != "stopped:" {
+		t.Fatal(got)
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	long := strings.Repeat("é", 400) // 800 B
+	for _, c := range []struct{ printed, want string }{
+		{"", ""},
+		{"  \n\x1b]0;title\x07\x1b[2K\r\n", ""},
+		{"one\r\ntwo\ttabbed\x00\u202e\n", "one\ntwo\ttabbed"},
+		{"bad \xff byte", "bad \uFFFD byte"},
+		{strings.Repeat("first\n", 200) + "last", strings.Repeat("first\n", 84) + "last"},
+		{long, strings.Repeat("é", 256)},
+		{"x" + long, strings.Repeat("é", 256)},
+		{strings.Repeat("a", 600) + "\n" + strings.Repeat("b", 100), strings.Repeat("b", 100)},
+	} {
+		if got := lastLines([]byte(c.printed)); got != c.want || len(got) > 512 || !utf8.ValidString(got) {
+			t.Errorf("%.40q: %d B %.60q, want %.60q", c.printed, len(got), got, c.want)
+		}
+	}
+}
+
+// A recorded run of the pinned CLI with a subagent and a command in the
+// background: what is counted, and the turns it starts itself as each ends.
+func TestAgentsBackground(t *testing.T) {
+	recorded, err := os.ReadFile("claude/testdata/background-agent.jsonl")
+	check(t, err)
+	lines := strings.SplitAfter(strings.ReplaceAll(string(recorded), "61f04ebb-0000-4000-8000-000000000000", firstLine), "\n")
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	var app hub.Agent
+	turns, at := map[string]bool{}, 0
+	// then feeds the lines up to upto. since says whether that was a change to
+	// date, which the hub does with the time it sees it.
+	then := func(upto int, status string, completions int64, background *hub.BoxBackground, since bool) {
+		t.Helper()
+		if upto > at {
+			p.feed(t, strings.Join(lines[at:upto], ""))
+			at = upto
+		}
+		if app.Term != "" {
+			app.Since, app.AsOf = 1, 1
+		}
+		before := time.Now().UnixMilli()
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		check(t, errors.Join(bad, err))
+		a := got[0]
+		if a.Status != status || a.CompletionSeq != completions || !reflect.DeepEqual(a.Background, background) ||
+			app.Term != "" && since != (a.Since >= before) || (a.Turn != "") != (status == "working") {
+			t.Fatalf("at line %d: %s", upto, asJSON(a))
+		}
+		if a.Turn != "" && a.Turn != app.Turn {
+			if turns[a.Turn] {
+				t.Fatal("an old turn's handle again")
+			}
+			turns[a.Turn] = true
+		}
+		app = a
+	}
+	both, command := &hub.BoxBackground{Agents: 1, Commands: 1}, &hub.BoxBackground{Commands: 1}
+	then(0, "idle", 0, nil, false)
+	then(23, "working", 0, both, true)
+	then(33, "idle", 1, both, true) // the main turn ended: the subagent is still waited for
+	p.exec(t, "UPDATE box_processes SET input_state='closing'")
+	then(33, "unknown", 1, nil, true)
+	p.exec(t, "UPDATE box_processes SET input_state='open'")
+	then(33, "idle", 1, both, true)
+	then(37, "idle", 1, command, false) // the subagent ended
+	then(46, "working", 1, command, true)
+	then(47, "idle", 2, command, true)
+	then(50, "idle", 2, nil, false) // and the command
+	then(59, "working", 2, nil, true)
+	then(60, "idle", 3, nil, true)
+	if len(turns) != 3 {
+		t.Fatal(len(turns), "turns")
+	}
 }
 
 // A hub that never used boxes has no tables to read.

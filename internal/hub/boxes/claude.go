@@ -60,6 +60,8 @@ type startIn struct {
 	env    []string
 	first  StartMessage
 	asked  *asked
+	// unsaved marks a Resume of a session that has nothing saved.
+	unsaved bool
 }
 
 // startClaude handles user starts. Check the key before scanning, even
@@ -91,7 +93,7 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		for _, in := range with {
-			s.First, s.asked = in.first, in.asked
+			s.First, s.asked, s.unsaved = in.first, in.asked, in.unsaved
 			if in.asked != nil {
 				s.Starter = in.asked.Agent
 			}
@@ -190,8 +192,14 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
 			"End your turn instead of waiting or polling."
 	}
+	operation := claude.Operation(s.Operation)
+	// A session noclip made itself can be made again under its ID. Claude Code
+	// refuses that for a session it has, so nothing can be written over.
+	if s.unsaved && s.SnapshotPolicy == string(claude.SnapshotDefault) {
+		operation = claude.Create
+	}
 	cmd, err := claude.Command(home, claude.Start{
-		Operation: claude.Operation(s.Operation), Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
+		Operation: operation, Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
 		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model,
 		StockText: stock, Programs: msg.programs(s.Box),
 	})
