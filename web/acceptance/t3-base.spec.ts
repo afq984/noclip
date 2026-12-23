@@ -351,7 +351,7 @@ test("a box agent's message shows whether noclip held it or the agent took it", 
   const second = page
     .getByTestId("pending-message")
     .filter({ hasText: "Second" });
-  await expect(second).toContainText("Held by noclip");
+  await expect(second).toContainText("Waiting · goes in at a safe point");
   // Once the agent takes it, the agent's own record replaces the pending message.
   await expect(second).toHaveCount(0, { timeout: 10_000 });
   await expect(
@@ -683,13 +683,14 @@ const rowFacts = (page: Page) =>
     rows
       .filter((row) => row.getClientRects().length > 0)
       .map((row) => {
-        const name = row.querySelector<HTMLElement>(".row-name")!;
+        const line1 = row.querySelector<HTMLElement>(".row-name")!;
+        const name = line1.querySelector<HTMLElement>("bdi")!;
         const state = row.querySelector<HTMLElement>(".row-state")!;
         const line2 = row.querySelector<HTMLElement>(".row-line2");
         return {
           text: name.textContent ?? "",
           clipped: name.scrollWidth - name.clientWidth,
-          nameTop: name.getBoundingClientRect().top,
+          nameTop: line1.getBoundingClientRect().top,
           stateTop: state.getBoundingClientRect().top,
           rowText: row.textContent ?? "",
           line1: state.innerText,

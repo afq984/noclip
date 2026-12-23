@@ -1282,6 +1282,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
   the box's status as `detail.reason`; `box_failed` with reason `unread` when the file can't be read. After the last two
   the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
+  `not_found`, `queue_full` and `rate_limited` can pass by themselves: while the conversation is on screen the app
+  asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's

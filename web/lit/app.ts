@@ -373,9 +373,14 @@ export class HubApp extends SignalWatcher(LitElement) {
         !m.chatWithoutTranscript
           ? m.away()
           : undefined;
-    return away
-      ? html`<p class="skeleton away-note">
-          ${awayLine(away, " · showing a saved copy")}
+    if (away)
+      return html`<p class="skeleton away-note">
+        ${awayLine(away, " · showing a saved copy")}
+      </p>`;
+    // A box is no machine: what says that its page is old is the hub's refusal.
+    return m.view === "transcript" && m.page && m.refusal
+      ? html`<p class="skeleton away-note" role="status">
+          ${m.refusal.replace(/\.$/, "")} · showing a saved copy
         </p>`
       : nothing;
   }

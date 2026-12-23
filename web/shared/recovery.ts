@@ -155,6 +155,18 @@ export function inputRecoveryText(state: SendState): string {
   return reason.charAt(0).toUpperCase() + reason.slice(1);
 }
 
+/** Why a box agent's conversation isn't open. Apart from readRecoveryText, whose codes
+ * sends use too. The host is listed with the boxes, but its user never made one: it goes
+ * by "Host", as in the list. */
+export function boxReadText(code: string, host = false): string {
+  const reasons: Record<string, string> = {
+    box_unavailable: `${host ? "Host" : "The box"} can’t be read right now.`,
+    box_failed: `The conversation couldn’t be read from ${host ? "Host" : "the box"}.`,
+    queue_full: "Too many conversations are being read. Trying again.",
+  };
+  return reasons[code] ?? readRecoveryText(code);
+}
+
 /** Read failures have different recovery copy from sending/input failures. */
 export function readRecoveryText(code: string): string {
   const reasons: Record<string, string> = {

@@ -12,10 +12,18 @@ test("a start's name is the message's first words, cleaned as the hub asks", () 
     ["❤\ufe0f\u200d🔥 👩\u200d💻 review", "❤\ufe0f\u200d🔥 👩\u200d💻 review"],
     ["\u200d\ufe0fgo", "go"],
     ["/home/me/src/web/index.ts", "/home/me/src/web/index.ts"],
-    ["/home/me/d/noclip/web/lit/agent-start.ts", "/home/me/d/nocli…"],
     [
       "Fix the build before the release goes out tonight",
-      "Fix the build before the release goes…",
+      "Fix the build before the release goes out tonight",
+    ],
+    // All the hub takes is kept: cut between words, or inside one that alone is too long.
+    [
+      "Fix the build before the release goes out tonight, then write the notes",
+      "Fix the build before the release goes out tonight, then write…",
+    ],
+    [
+      "/home/me/d/noclip/web/lit/components/agents/rows/very/long/agent-start.ts",
+      "/home/me/d/noclip/web/lit/components/agents/rows/very/long/ag…",
     ],
     // Sixteen emoji are 64 B, too many with the "…"; none is cut in two.
     ["🔥".repeat(30), `${"🔥".repeat(15)}…`],

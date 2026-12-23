@@ -2110,3 +2110,110 @@ test("a phone paired again doesn't send the start its old device saved", async (
   model.agentStart.forget(model);
   assert.equal(storage.get("agentStart"), undefined);
 });
+
+test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
+  const { model } = await setup(t);
+  const to = { m: "box:b-1", key: "claude/s" };
+  model.agents = [
+    {
+      m: to.m,
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: to.key, liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  receive({ t: "err", re, code: "box_unavailable", msg: "box_unavailable" });
+  assert.equal(model.refusal, "The box can’t be read right now.");
+  assert.equal(model.error, "");
+  receive({
+    t: "conv.page",
+    ...to,
+    stream: { key: to.key, gen: "g", pv: "box" },
+    liveness: { state: "live" },
+    events: [],
+    start: "k:g:0",
+    cursor: "page",
+    fromStart: true,
+    more: false,
+  });
+  assert.equal(model.refusal, undefined);
+});
+
+test("a box conversation refused for now is asked for again while it is on screen", async (t) => {
+  const { model } = await setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: string[] = [];
+  const send = model["send"].bind(model);
+  model["send"] = (message) => {
+    if (message.t === "conv.open") sent.push(message.id);
+    else send(message);
+  };
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:b-1",
+      term: "a",
+      box: { box: "b-1", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:b-1/a";
+  model.openRoute();
+  const refuse = (code: string) =>
+    receive({ t: "err", re: sent.at(-1), code, msg: code });
+  refuse("queue_full");
+  t.mock.timers.tick(999);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 2);
+  refuse("not_found"); // the pause doubles
+  t.mock.timers.tick(1999);
+  assert.equal(sent.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sent.length, 3);
+  for (const final of ["box_unavailable", "box_failed", "not_supported"]) {
+    refuse(final);
+    t.mock.timers.tick(60_000);
+    assert.equal(sent.length, 3, final);
+  }
+  refuse("queue_full");
+  model.route = "/";
+  model.openRoute();
+  t.mock.timers.tick(60_000);
+  assert.equal(sent.length, 3, "after leaving");
+});
+
+test("a refused open of a host agent's conversation names the host, not a box", async (t) => {
+  const { model } = await setup(t);
+  const receive = (message: object) =>
+    model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
+  model.agents = [
+    {
+      m: "box:host",
+      term: "a",
+      box: { box: "host", agent: "a" },
+      transcript: true,
+      conv: { key: "claude/s", liveness: "live" },
+    } as Agent,
+  ];
+  model.route = "/a/box:host/a";
+  model.openRoute();
+  const re = model["opened"]!.id;
+  for (const [code, says] of [
+    ["box_unavailable", "Host can’t be read right now."],
+    ["box_failed", "The conversation couldn’t be read from Host."],
+    ["queue_full", "Too many conversations are being read. Trying again."],
+    ["not_found", "This part of the conversation could not be found."],
+  ]) {
+    receive({ t: "err", re, code, msg: code });
+    assert.equal(model.refusal, says);
+  }
+});

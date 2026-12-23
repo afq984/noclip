@@ -370,11 +370,20 @@ kbd {
 .row .mark {
   grid-row: 1;
 }
+/* The width cuts the name; the unread count and the marks after it stay. */
 .row-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.row-name > bdi {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.row-name > :not(bdi) {
+  flex: none;
 }
 .row-state {
   font-size: var(--text-sm);
