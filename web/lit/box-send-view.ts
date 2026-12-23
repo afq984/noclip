@@ -50,7 +50,7 @@ function progress(model: HubStore, m: BoxMessage) {
     const state = model.agent?.driver?.state;
     return state === "starting" || state === "initializing"
       ? "◷ Goes in when the agent is ready"
-      : "◷ Held by noclip · goes in when the agent can take it";
+      : "◷ Waiting · goes in at a safe point";
   }
   if (s.state !== "done")
     return model.boxSends.unconfirmed(m) ? "Not confirmed yet" : "Sending…";

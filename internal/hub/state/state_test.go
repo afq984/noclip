@@ -660,6 +660,9 @@ func TestBoxAgents(t *testing.T) {
 	stopping.Phase = "stopping"
 	r.Box(stopping)
 	next("box ; a-2 live true")
+	if a, _, _ := r.Get("box:b-1", "a-2"); a.AsOf == 0 {
+		t.Fatal("a lost agent isn't dated")
+	}
 	r.Box(box("", "closed"))
 	next("box ")
 	// One that ends while its box is out of sight is no longer stale.

@@ -370,11 +370,20 @@ kbd {
 .row .mark {
   grid-row: 1;
 }
+/* The width cuts the name; the unread count and the marks after it stay. */
 .row-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.row-name > bdi {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.row-name > :not(bdi) {
+  flex: none;
 }
 .row-state {
   font-size: var(--text-sm);
@@ -1251,6 +1260,10 @@ hub-new-agent {
   flex: none;
   height: max(var(--space-3), env(safe-area-inset-bottom));
 }
+/* The keyboard covers the home indicator's strip. */
+:root[data-keyboard] .dock-inner::after {
+  height: var(--space-3);
+}
 .dock-inner {
   max-width: var(--measure-conversation);
   margin: 0 auto;
@@ -1920,6 +1933,35 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 /* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
    on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+/* An ended agent's sentence, with Resume beside it. */
+.composer-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.composer-resume p {
+  flex: 1;
+  min-width: 0;
+}
+/* Send's height, so the composer doesn't move as an agent ends or resumes. The tap area is
+   larger than what's drawn. */
+.composer-resume button {
+  position: relative;
+  flex: none;
+  height: var(--target);
+  min-height: var(--target);
+}
+.composer-resume button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+@media (pointer: fine) {
+  .composer-resume button {
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
 .composer-hint--danger,
 .composer-hint--whole {
   white-space: normal;
@@ -2205,7 +2247,7 @@ p {
 }
 /* Live app frame. The transcript remains mounted when Screen replaces it. */
 .app-shell {
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2345,11 +2387,17 @@ hub-screen {
   align-items: flex-end;
   justify-content: center;
 }
+/* With the keyboard up (keyboard.ts), what covers the screen covers the part above it. */
+:root[data-keyboard] :is(.app-shell, .sheet-backdrop, .settings-backdrop) {
+  position: fixed;
+  inset: var(--app-top) 0 auto;
+  height: var(--app-height);
+}
 .sheet {
   position: relative;
   width: 100%;
   max-width: var(--measure);
-  max-height: 80dvh;
+  max-height: calc(var(--app-height, 100dvh) * 0.8);
   overflow: auto;
   padding: var(--space-5);
   border-radius: var(--radius-md) var(--radius-md) 0 0;

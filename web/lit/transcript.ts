@@ -117,7 +117,7 @@ function pendingView(p: Pending, model: HubStore) {
     </div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Held by noclip · goes in when the agent can take it" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
+      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Waiting · goes in at a safe point" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
       ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${
@@ -997,24 +997,21 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderWorking() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
+    // The hub lists no output line for a box's or the host's agent, so nothing is said of its
+    // output: the text growing above may be it.
+    const line =
+      m.agent?.line2?.text ?? (m.agent?.box ? "" : "Waiting for output");
+    const age =
+      m.agent?.box && m.agent.stale
+        ? asOf(m.agent)
+        : since === undefined
+          ? ""
+          : html`<hub-age precise .since=${since} .now=${m.now}></hub-age>`;
     return m.agent?.status === "working"
       ? html`<div class="working working-row">
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"
-            >Working ·
-            ${
-              m.agent.box && m.agent.stale
-                ? asOf(m.agent) && `${asOf(m.agent)} ·`
-                : since !== undefined
-                  ? html`<hub-age
-                        precise
-                        .since=${since}
-                        .now=${m.now}
-                      ></hub-age>
-                      ·`
-                  : nothing
-            }
-            ${m.agent.line2?.text ?? "Waiting for output"}</span
+            >Working${age ? html` · ${age}` : nothing}${line ? ` · ${line}` : nothing}</span
           >${
             // A box agent can't be interrupted until the hub says it can (api.md §2.9).
             m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
@@ -1053,6 +1050,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       !m.push.pending &&
       !events.length &&
       (!m.key ||
+        agent.transcript === false ||
         page?.liveness.state === "pending" ||
         page?.liveness.state === "none");
     const away = m.away(),
@@ -1067,7 +1065,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
       ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
-      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript === false ? "Transcript unavailable for this agent. Use Screen to see its output." : "No conversation yet."}</p>` : !page ? html`<div class="skeleton">${cannot ?? "Loading conversation…"}</div>` : nothing}
+      ${waiting ? html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>` : !page ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`
@@ -1099,6 +1097,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${this.renderWorking()}
+      ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
       ${
         pending.length

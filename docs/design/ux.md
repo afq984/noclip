@@ -589,7 +589,7 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | connected, agent idle, done or error | Send | delivered now |
 | connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
 | a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Held by noclip" or "Taken by the agent" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting", and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
@@ -944,6 +944,11 @@ with the loose conversation aim, without confirmation. Ignore taps for 600 ms af
 While pending show Stopping… and aria-disabled. Reset on refusal or status change, or five seconds
 after the hub ack if still working. Keys are never held offline.
 
+An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub
+offers it and the box takes work (`api.md` §2.9). What was typed stays and isn't sent by itself. One
+request per tap, under a key the app saves: a lost answer is asked again with it, unasked for two
+minutes. `agent_state` is no error, the list being behind; a refusal is said in the sentence's place.
+
 
 ## 8. Low bandwidth
 
@@ -1050,11 +1055,13 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
 - Push: installed app only (iOS 16.4+), permission from a tap, every push visible (§4.4, §9).
 - Storage: separate from Safari's (§4.4). Call `navigator.storage.persist()`; cap the cache at
   50 MB, oldest out; never evict the credential, the outbox or drafts.
-- Keyboard and viewport: `viewport-fit=cover`; `interactive-widget=resizes-content` helps only
-  Chromium (Android), iOS ignores it, so size the app to `visualViewport.height` and track its
-  `resize`/`scroll` so the composer rides the keyboard;
-  treat a > 150 px shrink as keyboard-open *(Collie)* and hide the Latest pill while
-  it is open. Never `user-scalable=no`.
+- Keyboard and viewport: `viewport-fit=cover`; while a text field has the focus, size the app to
+  `visualViewport.height` at its `offsetTop` and track its `resize`/`scroll`, so the composer and a
+  card's actions ride the keyboard (`web/lit/keyboard.ts`); treat a > 150 px shrink as keyboard-open
+  *(Collie)*. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
+  slides and jumps on focus ([WebKit 332686](https://bugs.webkit.org/show_bug.cgi?id=332686), open
+  on 2026-12-23). Planned, not built: hide the Latest pill while the keyboard is open. Never
+  `user-scalable=no`.
 - Safe areas: `env(safe-area-inset-*)` on the header, composer, and sides in landscape.
 - Standalone (`display-mode: standalone` or `navigator.standalone`): no browser back button, so Back
   is always on screen; `overscroll-behavior: none`. On resume the socket is dead: reconnect at once

@@ -51,16 +51,18 @@ func refreshView(ctx context.Context, r *router, session string, v *claude.View)
 	})
 }
 
-// startIn is what a host agent's command has beside a box's: the folder with
-// its links followed, and more of the hub's environment.
+// startIn is what a start may have beside its intent: a first message, and for a
+// host agent's command the folder with its links followed and more of the hub's
+// environment.
 type startIn struct {
 	folder string
 	env    []string
+	first  StartMessage
 }
 
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
-func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging, host ...startIn) (start, error) {
+func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging, with ...startIn) (start, error) {
 	if i.Kind != "agent" || i.Harness != "claude" {
 		return start{}, claude.ErrStart
 	}
@@ -86,8 +88,11 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	}
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
+		for _, in := range with {
+			s.First = in.first
+		}
 		cmd, err := claudeCommand(home, s, msg, state)
-		for _, in := range host {
+		for _, in := range with {
 			if in.folder != "" && err == nil {
 				s.Resolved.Folder, cmd.Dir = in.folder, in.folder
 			}
@@ -172,7 +177,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	} else {
 		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
 			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
-			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
+			"End your turn instead of waiting or polling."
 	}
 	cmd, err := claude.Command(home, claude.Start{
 		Operation: claude.Operation(s.Operation), Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),

@@ -1,5 +1,5 @@
 import { boxMachine, isBoxRid } from "./box-address.ts";
-import { boxStatus } from "./box-status.ts";
+import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
   Agent, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ErrorCode, HubMessage, Reason, Send,
@@ -73,6 +73,9 @@ export const boxScenarios = {
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
   "agent-stopping": { box: running, agent: driver("stopping") },
+  "agent-ended": { box: running, agent: driver("stopped", { resume: true }) },
+  "agent-ended-stopped-box": { box: { phase: "stopped" }, agent: driver("stopped", { resume: true }) },
+  "agent-ended-for-good": { box: running, agent: driver("stopped") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
   "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
   "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
@@ -172,7 +175,18 @@ export class MockBoxes {
   }
   /** Why boxes are off, when they are. */
   off?: string;
-  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host") {
+  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed") {
+    // The host's program has died: two agents of it, ended and to be resumed.
+    if (name === "host-failed") {
+      const box: Box = { ...hostBox, phase: "stopped", reason: "exited" };
+      this.boxes.push(box);
+      this.host.boxChanged(box);
+      for (const term of ["a-scenario", "a-second"]) {
+        this.ready.add(term);
+        this.host.add({ ...this.agent(box.box, term, "claude"), driver: { state: "stopped", run: `j-${term}`, resume: true } });
+      }
+      return;
+    }
     if (name === "host") {
       this.boxes.push({ ...hostBox });
       return this.host.boxChanged(this.boxes.at(-1)!);
@@ -220,6 +234,10 @@ export class MockBoxes {
       conv: { key: `${kind}/${term}`, liveness: "live" },
       status: "unknown", since: now, completionSeq: 0, queued: 0, stale: false, asOf: now,
     };
+  }
+  /** The hub starts a stopped host for a start or a resume on it. */
+  private wake(box: Box) {
+    if (startsItself(box)) this.set(box, "running");
   }
   private set(box: Box, phase: Box["phase"], reason?: BoxReason) {
     box.phase = phase;
@@ -439,6 +457,7 @@ export class MockBoxes {
     const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name, q.message?.rid, q.message?.text]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
+    this.wake(box);
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
@@ -494,6 +513,7 @@ export class MockBoxes {
     // The hub needs both. The preview app's Resume has neither yet, and its older box agents have no run to name.
     const bare = q.t === "agent.resume" && !q.run && !q.key;
     if (a.driver && !bare && (!q.run || !q.key)) return fail("bad_request");
+    if (q.t === "agent.resume" && a.driver?.resume) this.wake(box);
     // Stop stays open while the box is recovering.
     if (box.phase !== "running" || q.t === "agent.resume" && box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
@@ -517,6 +537,9 @@ export class MockBoxes {
     // A driver that may be on another session blocks every Resume in its box.
     if (this.host.agents().some((other) => other.box?.box === id && other.driver?.state !== "stopped"
       && (this.moved.has(other.term) || other.driver?.reason === "session_moved"))) return fail("agent_state", { reason: "session_move" });
+    // The folder is checked again, and then the session (api.md §2.9).
+    const folder = this.refusedFolder(a.cwd);
+    if (folder) return folder;
     const failure = this.take("session_held", "scan_failed")
       ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
     if (failure) return fail(failure);
@@ -526,6 +549,8 @@ export class MockBoxes {
     a.driver = { state: "starting", run };
     this.launch(a);
     if (a.driver.state === "live") this.host.resumed(a);
+    // Saved, and the hub can't say so: the same key gets the run.
+    if (this.take("start_unknown")) return fail("outcome_unknown");
     return ok({ run });
   }
 }

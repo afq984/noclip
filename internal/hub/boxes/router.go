@@ -46,6 +46,7 @@ type Manager struct {
 	telling   sync.Mutex
 	tell      func(hub.Box)
 	agents    AgentEvents
+	convs     *convs
 	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
 }
@@ -109,8 +110,10 @@ func LockRuntime(root string) (*Manager, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
-	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
-		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}, nil
+	m := &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}
+	m.convs = newConvs(m.viewRecord, m.readSession)
+	return m, nil
 }
 
 // Attach borrows the hub's store until Close returns.
@@ -405,10 +408,12 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 			log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
 			continue
 		}
-		// A Stop needs only the runtime folder and the box's ID.
-		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen || b.RuntimeDir != s.RuntimeDir ||
-			on && b.roots != (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}) {
+		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen {
 			return errStale
+		}
+		// A Stop needs only the runtime folder and the box's ID.
+		if err := moved(b.roots, roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}, on); err != nil {
+			return err
 		}
 		var unit string
 		if on || b.Launch == 0 {

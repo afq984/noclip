@@ -1,13 +1,18 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
-import { isBoxTarget } from "../shared/box-address.ts";
-import { inputRecoveryText, readRecoveryText } from "../shared/recovery.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
+import {
+  boxReadText,
+  inputRecoveryText,
+  readRecoveryText,
+} from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
 import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
+import { BoxResumes, type Resume } from "./box-resume.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { BoxSends } from "./box-send.ts";
@@ -192,6 +197,10 @@ export function echoCovered(pending: Pending, page: Page | undefined): boolean {
   return !!latest && compareEventIDs(pending.echo, latest.id) <= 0;
 }
 
+/** The refusals of a box's conv.open that can pass by themselves (api.md, "Conversations").
+ * After box_unavailable or box_failed the hub sends the page once it can. */
+const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
+
 /** One protocol/state path for every view; the controller owns all subscriptions. */
 export class HubStore extends HubState {
   readonly storage = new LocalData();
@@ -222,6 +231,8 @@ export class HubStore extends HubState {
       void this.storage.set("boxCreate", undefined);
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
+      this.boxResumes.reset();
+      void this.storage.set("agentResume", undefined);
     }
     this.boxSends.asDevice(this, device);
     if (before === device && !this.pending.some(elsewhere)) return;
@@ -387,11 +398,52 @@ export class HubStore extends HubState {
   private cleanup: (() => void)[] = [];
   /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
   private opened:
-    | { m: string; key: string; id: string; lost?: boolean; answered?: true }
+    | {
+        m: string;
+        key: string;
+        id: string;
+        lost?: boolean;
+        answered?: true;
+        /** How often it was asked again after a refusal. */
+        tries?: number;
+      }
     | undefined;
+  private reopen: ReturnType<typeof setTimeout> | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
+  /** Why the hub didn't open a box agent's conversation. The page says it where the
+   * conversation would be, not in the banner: where the box can't be read yet, the hub
+   * sends the page by itself once it can. */
+  private boxRefusal = new Signal.State<
+    { id: string; code: string } | undefined
+  >(undefined);
+  get refusal() {
+    const r = this.boxRefusal.get();
+    return r &&
+      this.machine &&
+      this.key &&
+      r.id === conversationID(this.machine, this.key)
+      ? boxReadText(r.code, this.machine === boxMachine("host"))
+      : undefined;
+  }
+  /** Asks once more for a box conversation the hub refused for now, after a pause that
+   * doubles, for as long as it is the one on screen. */
+  private askAgain(opened: NonNullable<HubStore["opened"]>) {
+    const tries = opened.tries ?? 0;
+    opened.tries = tries + 1;
+    clearTimeout(this.reopen);
+    this.reopen = setTimeout(
+      () => {
+        if (this.opened !== opened || !this.online) return;
+        opened.id = this.id();
+        this.opening.add(opened.id);
+        const { m, key, id } = opened;
+        this.send({ t: "conv.open", id, m, key });
+      },
+      Math.min(30_000, 1000 * 2 ** tries),
+    );
+  }
   /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
   private signedIn: object | undefined;
   /** The machine last found away: a retry lists it as connecting again. */
@@ -561,6 +613,7 @@ export class HubStore extends HubState {
     }
   }
   dispose() {
+    clearTimeout(this.reopen);
     this.savePages();
     this.boxCreate.stop();
     this.boxSends.stop();
@@ -595,6 +648,7 @@ export class HubStore extends HubState {
       starting,
       choice,
       boxSends,
+      resumes,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -613,6 +667,7 @@ export class HubStore extends HubState {
       this.storage.get<Starting>("agentStart"),
       this.storage.get<Choice>("agentChoice"),
       this.storage.get<SavedBoxSends>("boxSends"),
+      this.storage.get<Resume[]>("agentResume"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -627,6 +682,7 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.agentStart.restore(this, starting, choice);
+    this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     if (cached) {
       this.agents = cached.agents;
@@ -660,6 +716,7 @@ export class HubStore extends HubState {
   readonly boxAsks = new BoxAsks();
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
+  readonly boxResumes = new BoxResumes();
   readonly boxSends = new BoxSends();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
@@ -674,7 +731,9 @@ export class HubStore extends HubState {
       }
       // The hub answers a box request within 30 s, a start in a silent box after 10 s.
       const wait =
-        message.t.startsWith("box.") || message.t === "agent.start"
+        message.t.startsWith("box.") ||
+        message.t === "agent.start" ||
+        message.t === "agent.resume"
           ? 35_000
           : 10_000;
       const timeout = setTimeout(() => {
@@ -727,6 +786,7 @@ export class HubStore extends HubState {
           m.boxes?.off ? undefined : m.boxes?.sendVersion,
         );
         void this.agentStart.send(this);
+        this.boxResumes.welcome(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -850,6 +910,7 @@ export class HubStore extends HubState {
           previous = this.pages.get(id);
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
+        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
@@ -1025,6 +1086,7 @@ export class HubStore extends HubState {
           if (this.beforeRequests.delete(m.re))
             this.refused.set(this.refused.get() + 1);
           this.fetching.delete(m.re);
+          const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
             // the link is gone, the list says so next, and that marks it.
@@ -1037,9 +1099,16 @@ export class HubStore extends HubState {
               conversationID(this.opened.m, this.opened.key),
             );
             void this.chat.loadAllHistory();
+            if (box)
+              this.boxRefusal.set({
+                id: conversationID(this.opened.m, this.opened.key),
+                code: m.code,
+              });
+            if (box && passingRefusals.has(m.code)) this.askAgain(this.opened);
           }
           if (this.opening.delete(m.re) && m.code === "machine_unreachable")
             break;
+          if (box) break;
         }
         if (
           m.code === "verification_pending" ||
@@ -1364,6 +1433,7 @@ export class HubStore extends HubState {
       if (!this.opened || !this.ready) {
         const id = this.id();
         this.opened = { m, key, id };
+        this.boxRefusal.set(undefined);
         this.opening.add(id);
         this.send({ t: "conv.open", id, m, key });
       }
@@ -1469,6 +1539,7 @@ export class HubStore extends HubState {
     this.error = "";
     this.push.clear();
     this.agentStart.reset();
+    this.boxResumes.reset();
   }
   setDraft(text: string) {
     this.sendNoteState.set(undefined);

@@ -1592,9 +1592,8 @@ test("an agent with no times shows no duration", async ({ page }) => {
   await expect(row.locator(".row-state")).toHaveText("Working");
   await row.click();
   await expect(page.locator(".conv-header .status")).toHaveText("Working");
-  await expect(page.locator(".working-text")).toHaveText(
-    "Working · Waiting for output",
-  );
+  // Nor of its output, which the hub lists no line for.
+  await expect(page.locator(".working-text")).toHaveText("Working");
 });
 
 // app-boxes-buttons-ux.md §2: New box.
@@ -2135,8 +2134,23 @@ test("an agent that couldn't start says so in the list, its header and aloud", a
   await expect(
     page.getByRole("status").filter({ hasText: ": Couldn't start" }),
   ).toBeAttached();
-  const row = page.getByTestId("agent-row");
+  const row = page
+    .getByTestId("agent-row")
+    .filter({ hasText: "Couldn't start" });
   await expect(row).toContainText("Couldn't start");
   await expect(row).toContainText("Error: no API key found");
   await expect(row).not.toContainText("Status unknown");
+});
+
+test("a box agent's working row says nothing of output the hub lists none for", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  // The time only, however long the turn has run.
+  await expect(page.locator(".working-text")).toHaveText(
+    /^Working · (\d+[hms] ?)+$/,
+  );
 });

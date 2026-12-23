@@ -1,3 +1,4 @@
+import { boxReason, startsItself } from "../shared/box-status.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
@@ -60,14 +61,13 @@ function clean(line: string) {
   }
   return seen ? kept.trim() : "";
 }
-// 64 B with the "…", as Go encodes it, and short enough for a row.
-const fits = (name: string, most: number) =>
-  [...name].length <= most && encodedBytes(name) - 2 <= 61;
+// 64 B with the "…", as Go encodes it: all the hub takes. Where it's shown, the width cuts it.
+const fits = (name: string) => encodedBytes(name) - 2 <= 61;
 /** The start of a word too long for a name, cut between characters as they're seen. */
 function start(word: string) {
   let kept = "";
   for (const { segment } of new Intl.Segmenter().segment(word)) {
-    if (!fits(kept + segment, 16)) break;
+    if (!fits(kept + segment)) break;
     kept += segment;
   }
   return kept;
@@ -84,7 +84,7 @@ export function firstWords(text: string) {
   let name = "";
   for (const word of line.split(/\s+/)) {
     const next = name ? `${name} ${word}` : word;
-    if (!fits(next, 39)) {
+    if (!fits(next)) {
       const kept = name || start(word);
       return kept && `${kept}…`;
     }
@@ -122,7 +122,12 @@ export function recentPlaces(model: HubStore): Place[] {
 
 /** Whether a box takes an agent now. */
 export const takesAgents = (model: HubStore, box: Box | undefined) =>
-  !!box && !model.boxSupport?.off && box.phase === "running" && !box.router;
+  !!box &&
+  // Boxes being off says nothing of the host.
+  !(model.boxSupport?.off && box.kind !== "host") &&
+  // A closed box is listed with its saved phase and no router, and refuses everything.
+  ((box.phase === "running" && !box.router && boxReason(box) !== "closed") ||
+    startsItself(box));
 
 /** Each harness and model that can be started in a box, the hub's default first. */
 export function picks(model: HubStore, box: Box | undefined) {

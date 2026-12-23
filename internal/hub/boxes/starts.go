@@ -29,6 +29,7 @@ type startIntent struct {
 	// On Resume the latest attempt may have failed before readiness.
 	ExpectedJob           string
 	OriginJob, OriginTurn string
+	Message               string // a digest of the first message, or ""
 }
 
 func (i startIntent) valid() bool {
@@ -36,6 +37,9 @@ func (i startIntent) valid() bool {
 		return false
 	}
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
+		return false
+	}
+	if i.Message != "" && (i.Operation != "create" || i.Harness != "claude") {
 		return false
 	}
 	// Not only the app's API starts agents, so the name is checked here too.
@@ -79,6 +83,7 @@ type start struct {
 	Session, Starter, SnapshotPolicy string
 	Resolved                         startChoices
 	StockVersion                     int64
+	First                            StartMessage // saved with a new start, as a held message
 	Revision                         int64
 	Outcome                          string // empty only for an unsaved proposal
 	Process                          int
@@ -89,7 +94,7 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
 	coalesce(folder,''),coalesce(mode,''),coalesce(model,''),coalesce(starter,''),
 	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
-	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(requested_name,'') FROM box_starts`
+	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(message,''),coalesce(requested_name,'') FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -97,7 +102,8 @@ func scanStart(row *sql.Row) (start, error) {
 		&s.Harness, &s.Session, &s.TaskRef, &s.Revision, &s.Outcome, &s.Process,
 		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
 		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
-		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn, &s.Name)
+		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn,
+		&s.Message, &s.Name)
 	if s.Operation != "create" {
 		s.RequestedSession = s.Session
 	}
@@ -189,6 +195,18 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 	if s.Operation != "create" && s.Session != s.RequestedSession {
 		return errStale
 	}
+	// The first message goes in as any other, under the app's rid and for this run.
+	first := boxSend{Device: s.Source, RID: s.First.RID, Box: s.Box, Agent: s.Agent, Kind: "text", Run: s.Job, Text: s.First.Text}
+	var line inputLine
+	if s.Message != s.First.digest() {
+		return errStale
+	}
+	if s.Message != "" {
+		var err error
+		if line, err = first.line(); err != nil {
+			return err
+		}
+	}
 	var committing bool
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := changeOne(ctx, c, `UPDATE box_instances SET last_start_id=?3 WHERE `+runningInstance+`
@@ -198,18 +216,23 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		if err := changeOne(ctx, c, `INSERT INTO box_starts
 			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref,
 			 operation,requested_folder,requested_mode,requested_model,folder,mode,model,
-			 starter,stock_version,snapshot_policy,accept_incomplete_scan,expected_job,origin_job,origin_turn,requested_name)
+			 starter,stock_version,snapshot_policy,accept_incomplete_scan,expected_job,origin_job,origin_turn,message,requested_name)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),?,?,nullif(?,''),nullif(?,''),
 			 nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),
-			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))`,
+			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))`,
 			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef,
 			s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model, s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model,
 			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""},
-			s.ExpectedJob, s.OriginJob, s.OriginTurn, s.Name); err != nil {
+			s.ExpectedJob, s.OriginJob, s.OriginTurn, s.Message, s.Name); err != nil {
 			return err
 		}
 		if s.Kind == "agent" {
 			if err := reserveDriver(ctx, c, s); err != nil {
+				return err
+			}
+		}
+		if s.Message != "" {
+			if err := saveFirst(ctx, c, first, child{startKey: s.startKey}, line); err != nil {
 				return err
 			}
 		}
@@ -219,6 +242,23 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 	if err != nil && committing {
 		return errors.Join(errStartCommit, err)
 	}
+	return err
+}
+
+// saveFirst saves a new start's message as admission saves a held one. A rid
+// the device has used is another message's, and nothing is saved.
+func saveFirst(ctx context.Context, c *sql.Conn, s boxSend, k child, line inputLine) error {
+	if err := paired(ctx, c, s.Device); err != nil {
+		return err
+	}
+	_, used, err := savedSend(ctx, c, s)
+	if used || errors.Is(err, sendError("rid_conflict")) {
+		return ErrKeyReused
+	}
+	if err != nil {
+		return err
+	}
+	_, err = saveSend(ctx, c, s, k, "", line)
 	return err
 }
 
@@ -315,6 +355,11 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		if agent == "" {
 			return nil
 		}
+		if process == 0 {
+			if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+				return err
+			}
+		}
 		return changeOne(ctx, c, `UPDATE box_drivers SET disposition=?
 			WHERE box=? AND agent=? AND job=? AND harness=? AND disposition='starting'`,
 			disposition, k.Box, agent, k.Job, harness)
@@ -363,6 +408,9 @@ const finishDriver = `UPDATE box_drivers AS d SET disposition='ended',
 	AND d.disposition IN ('live','unknown')`
 
 func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
+	if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
+		return err
+	}
 	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
 		(p.exit_code IS NOT NULL AND p.forget_state<>'kept'
 		AND (s.harness<>'claude' OR d.session=s.session)

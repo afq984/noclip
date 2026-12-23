@@ -12,7 +12,6 @@ import {
   Session,
 } from "../client/index.ts";
 import type { Health } from "../client/index.ts";
-import { createMockTransport } from "../shared/mockhub.ts";
 import { boxPreview } from "../shared/preview.ts";
 import type { HubStore } from "./model.ts";
 import { ENDED } from "./storage.ts";
@@ -141,7 +140,8 @@ export class Connection {
       return;
     }
     const raw = this.mock
-      ? await createMockTransport()
+      ? // Its own file in the build, so that the app doesn't ship the simulated hub.
+        await (await import("../shared/mockhub.ts")).createMockTransport()
       : (this.raw = new RealTransport({
           clear: () => (this.unpairing ? Promise.resolve() : this.end()),
         }));

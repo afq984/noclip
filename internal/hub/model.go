@@ -215,6 +215,7 @@ type Agent struct {
 	// StartedBy is the agent in the same box that started this one; empty means the user.
 	StartedBy string `json:"startedBy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
+	Turn      string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`

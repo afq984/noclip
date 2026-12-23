@@ -93,6 +93,7 @@ CREATE TABLE box_starts (
   expected_job TEXT,
   origin_job TEXT,
   origin_turn TEXT CHECK (origin_turn <> ''),
+  message TEXT CHECK (message <> ''),  -- a digest of the first message
   outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
   process INTEGER CHECK (process > 0),
   PRIMARY KEY (box, instance, start_id),
@@ -273,6 +274,8 @@ CREATE TABLE box_events (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX box_event_match ON box_events(box, matched_hub_id) WHERE matched_hub_id IS NOT NULL;
+-- What the agents list reads of a process's history, on each change.
+CREATE INDEX box_event_turn ON box_events(box, instance, process, kind, turn) WHERE decision='applied';
 
 -- A fault bars sends even at zero progress. Explicit discard records loss
 -- separately so the first fault survives. A NULL end means unknown extent.
@@ -301,6 +304,7 @@ CREATE TABLE box_drivers (
   resume_job TEXT,
   resume_turn TEXT CHECK (resume_turn <> ''),
   disposition TEXT NOT NULL CHECK (disposition IN ('starting','live','unknown','ended')),
+  completions INTEGER NOT NULL DEFAULT 0, -- applied results, over all its runs
   PRIMARY KEY (box, agent),
   UNIQUE (box, job),
   CHECK ((resume_job IS NULL AND resume_turn IS NULL) OR (resume_job <> '' AND session <> '') IS TRUE),
@@ -310,3 +314,9 @@ CREATE TABLE box_drivers (
 CREATE UNIQUE INDEX box_session_driver ON box_drivers(box, harness, session)
   WHERE session IS NOT NULL AND disposition <> 'ended';
 CREATE INDEX box_resume_job ON box_drivers(box, resume_job) WHERE resume_job IS NOT NULL;
+-- Counted as each result is saved: the agents list reads it on every change.
+CREATE TRIGGER box_result_count AFTER INSERT ON box_events WHEN new.kind='result' AND new.decision='applied'
+BEGIN
+  UPDATE box_drivers SET completions=completions+1 WHERE box=new.box AND agent=
+    (SELECT agent FROM box_starts WHERE box=new.box AND instance=new.instance AND process=new.process);
+END;

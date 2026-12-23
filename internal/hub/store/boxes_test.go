@@ -25,9 +25,9 @@ func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 
 func checkBoxSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
-	const want = "box_active_instance,box_event_match,box_expected_job,box_final_interrupt,box_origin_job,box_pending_input," +
+	const want = "box_active_instance,box_event_match,box_event_turn,box_expected_job,box_final_interrupt,box_origin_job,box_pending_input," +
 		"box_pending_start,box_question_claim,box_request_held,box_request_job,box_request_line,box_resume_job,box_send_sync,box_session_driver," +
-		"box_drivers,box_events,box_folders,box_inputs,box_instances,box_processes,box_requests,box_sends,box_settings,box_starts,box_stream_ranges,boxes"
+		"box_drivers,box_events,box_folders,box_inputs,box_instances,box_processes,box_requests,box_sends,box_settings,box_starts,box_stream_ranges,boxes,box_result_count"
 	var base int
 	var marker, names string
 	err := db.QueryRow(`SELECT user_version, (SELECT quote(v) FROM meta WHERE k='box_schema'),

@@ -516,6 +516,7 @@ func TestAdmissionFence(t *testing.T) {
 					p.fixture.save(t, p.b, helperIntent("queued"), 2)
 				case "write":
 					pendingPrompt(t, p, p.k, "new", firstLine)
+					p.exec(t, "UPDATE box_requests SET kind='initialize'") // another could wait
 				case "stdout", "stderr":
 					p.exec(t, "UPDATE box_processes SET "+mode+"_consumed=3")
 				case "exit":

@@ -16,16 +16,35 @@ if (html.split("<!-- APP -->").length !== 2)
   throw Error("index.html must contain exactly one <!-- APP --> placeholder");
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
-const result = await build({
-  entryPoints: [resolve(app, "main.ts")],
+const options = {
   outdir: resolve(dist, "assets"),
   bundle: true,
   minify: true,
   format: "esm",
   target: "es2023",
   metafile: true,
-  entryNames: "app-[hash]",
   loader: { ".css": "css", ".woff2": "file" },
+};
+// The simulated hub, which only `?mock=1` loads. It is built apart: esbuild's splitting would
+// move what it shares with the app into a chunk that every load fetches.
+const mock = await build({
+  ...options,
+  entryPoints: ["shared/mockhub.ts"],
+  entryNames: "mock-[hash]",
+});
+const mockURL = `/assets/${Object.keys(mock.metafile.outputs)[0].split("/").at(-1)}`;
+const result = await build({
+  ...options,
+  entryPoints: [resolve(app, "main.ts")],
+  entryNames: "app-[hash]",
+  plugins: [{
+    name: "mock-apart",
+    setup(b) {
+      b.onResolve({ filter: /\/shared\/mockhub\.ts$/ }, ({ kind }) =>
+        kind === "dynamic-import" ? { path: mockURL, external: true } : undefined,
+      );
+    },
+  }],
 });
 const entries = Object.entries(result.metafile.outputs);
 const js = entries.find(([, v]) => v.entryPoint)?.[0];
@@ -37,7 +56,10 @@ html = html.replace(
 await writeFile(resolve(dist, "index.html"), html);
 await writeFile(
   resolve(dist, "meta.json"),
-  JSON.stringify(result.metafile),
+  JSON.stringify({
+    inputs: { ...mock.metafile.inputs, ...result.metafile.inputs },
+    outputs: { ...mock.metafile.outputs, ...result.metafile.outputs },
+  }),
 );
 
 if (
