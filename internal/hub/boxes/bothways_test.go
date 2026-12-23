@@ -73,8 +73,8 @@ func TestTerminalLines(t *testing.T) {
 
 // The user's own conversation in a terminal goes on in noclip ("Continue
 // here"), then in a terminal with the line that the app shows, and in noclip
-// again. The pinned Claude Code knows all that was said before, each time, in
-// one file. It's the same whether a terminal was left, closed or killed.
+// again. Claude Code knows all that was said before, each time, in one file. It's
+// the same whether a terminal was left, closed or killed.
 func TestRealClaudeBothWays(t *testing.T) {
 	if os.Getenv(insideReal) == "" {
 		lines, err := filepath.Abs(terminalLines)

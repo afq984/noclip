@@ -42,6 +42,14 @@ func RequireBinary(t testing.TB, name string) string {
 	return path
 }
 
+// EachClaude runs f with each Claude Code that MODULE.bazel has for the tests
+// of host agents and boxes: what noclip relies on must hold in both.
+func EachClaude(t *testing.T, f func(t *testing.T, bin string)) {
+	t.Helper()
+	t.Run("older", func(t *testing.T) { f(t, RequireBinary(t, "NOCLIP_CLAUDE_BIN")) })
+	t.Run("newer", func(t *testing.T) { f(t, RequireBinary(t, "NOCLIP_CLAUDE_NEWER_BIN")) })
+}
+
 func New(t *testing.T) *Machine {
 	t.Helper()
 	return NewIn(t, "/tmp")

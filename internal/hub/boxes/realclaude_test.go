@@ -236,10 +236,14 @@ func claudes(t *testing.T) (found []string) {
 	return found
 }
 
-// isolateClaude reruns this test inside bubblewrap, with the box program and the
-// pinned CLI and no network but loopback. more is what else bubblewrap is told.
+// isolateClaude reruns this test with each pinned CLI, inside bubblewrap with the
+// box program and no network but loopback. more is what else bubblewrap is told.
 func isolateClaude(t *testing.T, more ...string) {
-	bin := testherdr.RequireBinary(t, "NOCLIP_CLAUDE_BIN")
+	name := t.Name()
+	testherdr.EachClaude(t, func(t *testing.T, bin string) { isolateOne(t, name, bin, more) })
+}
+
+func isolateOne(t *testing.T, name, bin string, more []string) {
 	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
 	check(t, err)
@@ -256,12 +260,12 @@ func isolateClaude(t *testing.T, more ...string) {
 		"--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/etc", "--dir", "/run", "--dir", "/home",
 		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", exe, "/opt/probe",
 		"--chdir", "/tmp"}, more...)
-	args = append(args, "/opt/probe", "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+	args = append(args, "/opt/probe", "-test.run=^"+name+"$", "-test.v", "-test.timeout="+limit.String())
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideReal + "=1", interruptRounds + "=" + rounds}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
-	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+name+" ")) {
 		t.Fatalf("isolated run: %v", err)
 	}
 }

@@ -190,6 +190,13 @@ Bazel expands `~` in these path options (verified): output user root
 `~/.cache/bazel/repository`.
 Ignored `user.bazelrc` can override local paths. Output bases are distinct per checkout.
 
+`MODULE.bazel` pins two versions of Claude Code, 2.1.332 and 2.1.355. The second is a
+download of 166 MB, and 326 MB on disk, once for all checkouts: Bazel keeps it in the
+repository cache. `//internal/hub/boxes:boxes_test` and
+`//internal/hub/boxes/claude:claude_test` run their tests with the real program once with
+each. `//cmd/noclip:real_agent_test` and `//internal/hub/boxes/claude/live:live_test` use
+2.1.332 only.
+
 ## Building inside a restricted sandbox
 
 - When `~/.cache` is read-only, set `BAZELISK_HOME` to a writable directory.

@@ -69,16 +69,21 @@ go_test(
         "view_test.go",
         "window_test.go",
     ],
-    # TestCLIAcceptsLines runs the pinned CLI in bubblewrap, against a local stub.
+    # TestCLIAcceptsLines runs both pinned CLIs in bubblewrap, against a local stub.
     data = [
         "//internal/transcript:testdata",
         "@claude_code_linux_amd64//:claude",
+        "@claude_code_newer_linux_amd64//:claude",
     ] + glob(["testdata/**"]),
     embed = [":claude"],
-    env = {"NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)"},
+    env = {
+        "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
+        "NOCLIP_CLAUDE_NEWER_BIN": "$(rootpath @claude_code_newer_linux_amd64//:claude)",
+    },
     deps = [
         "//internal/agentwire",
         "//internal/box/client",
+        "//internal/testherdr",
         "//internal/transcript",
         "//internal/transcript/conv",
     ],

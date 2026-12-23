@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,7 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,13 +21,14 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/testherdr"
 )
 
 // pixel is a one-pixel PNG.
 var pixel = []byte("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde" +
 	"\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
 
-// TestCLIAcceptsLines runs the gate's pinned Claude Code against a local
+// TestCLIAcceptsLines runs each pinned Claude Code against a local
 // Messages stub, inside bubblewrap with no network but loopback and a fresh
 // home. It checks each line this package builds, and each start's command.
 func TestCLIAcceptsLines(t *testing.T) {
@@ -43,13 +45,17 @@ func TestCLIAcceptsLines(t *testing.T) {
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
+	const programs = "/tmp/programs"
+	if err := errors.Join(os.Mkdir(programs, 0700), os.WriteFile(programs+"/noclip-msg", []byte("#!/bin/sh\necho noclip-msg took $1\n"), 0700)); err != nil {
+		t.Fatal(err)
+	}
 	session, err := NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(op Operation, snap Snapshot, job string, steps func(*cli)) {
 		t.Helper()
-		start := Start{Operation: op, Session: session, Folder: folder, Mode: ModeNoAsk, StockText: "Stock text " + job + ".", Snapshot: snap}
+		start := Start{Operation: op, Session: session, Folder: folder, Mode: ModeNoAsk, StockText: "Stock text " + job + ".", Snapshot: snap, Programs: programs}
 		cmd, err := Command(home, start)
 		if err != nil {
 			t.Fatal(err)
@@ -71,10 +77,16 @@ func TestCLIAcceptsLines(t *testing.T) {
 			t.Error("the image block didn't reach the model")
 		}
 		// The child's actual environment, seen by its Bash tool: nothing of this test's own.
+		// noclip's programs are found there, and rm is one that removes.
 		env := must(t)(PromptLine(LineID(box, "device:d-1", "k-env"), []Block{{Text: "@env"}}))
 		c.write(env)
 		c.await(lifecycle(env.ID, "completed"))
 		seen := stub.toolOutput()
+		if !strings.Contains(seen, "\nnoclip-msg took this\n") || !strings.Contains(seen, "\nremoved") {
+			t.Errorf("noclip-msg or rm doesn't work:\n%s", seen)
+		}
+		// Claude Code may put one folder of its own before PATH, with an rm that guards the home.
+		seen = regexp.MustCompile(`(?m)^PATH=`+home+`/\.claude/rm-guard/[0-9a-f]{32}:`).ReplaceAllString(seen, "PATH=")
 		for _, v := range append(slices.Clone(c.cmd.Env[:4]), "ANTHROPIC_BASE_URL="+api.URL) {
 			if !strings.Contains(seen, v+"\n") {
 				t.Errorf("the child's environment lacks %q:\n%s", v, seen)
@@ -366,7 +378,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.Contains(last, "@env") && !strings.Contains(last, "tool_result") {
 		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_env", "name": "Bash", "input": map[string]any{}}})
-		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env","description":"environment"}`}})
+		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env; noclip-msg this; touch made && rm made && [ ! -e made ] && echo removed","description":"environment"}`}})
 		event("content_block_stop", map[string]any{"index": 0})
 		event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]int{"output_tokens": 1}})
 		event("message_stop", map[string]any{})
@@ -539,16 +551,17 @@ func TestCLIRefusal(t *testing.T) {
 	}
 }
 
-// sandbox reruns this test inside bubblewrap: a fresh home with the pinned
-// CLI at the path the launcher mounts it, and no network but loopback.
+// sandbox reruns this test with each pinned CLI inside bubblewrap: a fresh home
+// with the CLI at the path the launcher mounts it, and no network but loopback.
 func sandbox(t *testing.T) {
 	if os.Getenv("TEST_SRCDIR") == "" {
-		t.Skip("needs the pinned CLI from Bazel runfiles")
+		t.Skip("needs the pinned CLIs from Bazel runfiles")
 	}
-	bin := os.Getenv("NOCLIP_CLAUDE_BIN")
-	if !filepath.IsAbs(bin) {
-		bin = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), bin)
-	}
+	name := t.Name()
+	testherdr.EachClaude(t, func(t *testing.T, bin string) { sandboxed(t, name, bin) })
+}
+
+func sandboxed(t *testing.T, name, bin string) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -558,15 +571,15 @@ func sandbox(t *testing.T) {
 		"--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
 		"--dir", "/etc", "--dir", "/run", "--dir", "/home", "--tmpfs", "/home/probe",
 		"--ro-bind", bin, "/home/probe/.local/bin/claude", "--ro-bind", exe, "/opt/probe", "--chdir", "/tmp",
-		"/opt/probe", "-test.run=^" + t.Name() + "$", "-test.v", "-test.timeout=150s"}
+		"/opt/probe", "-test.run=^" + name + "$", "-test.v", "-test.timeout=150s"}
 	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_CLAUDE_INSIDE=1"}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
-	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
-		t.Fatalf("isolated run of %s: %v", t.Name(), err)
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+name+" ")) {
+		t.Fatalf("isolated run of %s: %v", name, err)
 	}
 }
 
