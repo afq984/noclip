@@ -21,6 +21,7 @@ go_library(
         "live.go",
         "marks.go",
         "messages.go",
+        "msgserve.go",
         "observations.go",
         "opening.go",
         "output.go",
@@ -91,6 +92,7 @@ go_test(
         "live_test.go",
         "marks_test.go",
         "messages_test.go",
+        "msgserve_test.go",
         "observations_test.go",
         "opening_agents_test.go",
         "opening_box_test.go",
@@ -135,6 +137,7 @@ go_test(
     },  # keep
     shard_count = 4,
     deps = [
+        "//internal/agentwire",
         "//internal/box/client",
         "//internal/box/journal",
         "//internal/box/launch",
@@ -144,6 +147,7 @@ go_test(
         "//internal/hub/store",
         "//internal/msgwire",
         "//internal/testherdr",
+        "//internal/transcript",
         "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],

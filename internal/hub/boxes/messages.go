@@ -14,9 +14,12 @@ import (
 )
 
 // hasMessages says whether a box's agents can message each other. It decides
-// their environment, their start-up text and whether the hub listens. A box
-// other than the host's stays without until the owner has seen a wording.
-func hasMessages(box string) bool { return box == "host" }
+// their environment, their start-up text and whether the hub listens.
+func hasMessages(box string) bool { return box == "host" || boxMessages }
+
+// boxMessages turns messages on in boxes. It is off until the owner has seen a
+// wording for docs/decisions.md; only tests set it.
+var boxMessages = false
 
 // msgSocket is the hub's socket as the box's agents see it. The host box's is
 // in its journal folder, under state.
