@@ -2,8 +2,9 @@ package boxes
 
 // What noclip tells an agent about one that it started: that a turn ended, that
 // it stopped, or that it never ran. Each is a message held for the starter's run,
-// saved in the transaction that saves what it tells of. So none is sent twice,
-// and none is lost unless the starter doesn't run.
+// saved in the transaction that saves what it tells of. So none is sent twice.
+// One is lost if the starter doesn't run, or if it can't be saved. Ends of turns
+// past the bound are only counted.
 
 import (
 	"bytes"
@@ -127,6 +128,8 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 
 // leftKey is the request key of a record that only counts, for the next notice about
 // the same agent, the turns whose ends were left out.
+// It was never a message and has no line ID (NULL), so a query over all of a box's
+// requests must leave it out.
 const leftKey = noticeKey + "left"
 
 func leaveOut(ctx context.Context, c *sql.Conn, w input) error {

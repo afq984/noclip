@@ -799,7 +799,7 @@ func TestNoticesKilledHub(t *testing.T) {
 	heard := func() [][]string {
 		b, err := os.ReadFile(filepath.Join(boss, "in"))
 		check(t, err)
-		return regexp.MustCompile(`named \\"child\\"\.(?: (\d+) more)?.*?turn (\d+)\.`).FindAllStringSubmatch(string(b), -1)
+		return regexp.MustCompile(`ended its turn: child\.(?: (\d+) more)?.*?turn (\d+)\.`).FindAllStringSubmatch(string(b), -1)
 	}
 	until(t, "the boss to have them", func() bool { return len(heard()) >= told })
 	time.Sleep(100 * time.Millisecond)
