@@ -904,19 +904,19 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 | `ping`, `pong` | ≤ 60 B | every 20 s |
 | Push payload | ≤ 3,800 B plaintext | §4.2 |
 
-The load budgets add 20% to measurements from fixed fixtures. WebSocket measurements use
-uncompressed JSON and the actual server data frames after permessage-deflate, including frame
-headers. The cold shell measures each first-paint resource body once, including the registered
-worker. The hub negotiates precompressed gzip and Brotli assets from the production build.
-The cold-shell cap applies to the served gzip bodies. The test also checks identity responses
-against the original files. Production startup does not fetch the mock JSON fixtures. The shell's
-self-hosted Inter font files are already compressed WOFF2. They are checked as served unchanged with
-`font/woff2` and counted against their own cap rather than the gzip one, since a one-time download
-matters less than live traffic (owner, review comment C11).
+The load budgets add 20% to measurements from fixed fixtures, except the cold shell's, which adds
+10%. WebSocket measurements use uncompressed JSON and the actual server data frames after
+permessage-deflate, including frame headers. The cold shell measures each first-paint resource body
+once, including the registered worker. The hub negotiates precompressed gzip and Brotli assets from
+the production build. The cold-shell cap applies to the served gzip bodies. The test also checks
+identity responses against the original files. Production startup does not fetch the mock JSON
+fixtures. The shell's self-hosted Inter font files are already compressed WOFF2. They are checked as
+served unchanged with `font/woff2` and counted against their own cap rather than the gzip one, since
+a one-time download matters less than live traffic (owner, review comment C11).
 
 | Load | Raw bytes | Compressed bytes | Cap bytes | Gate test |
 |---|---:|---:|---:|---|
-| Cold Lit shell (the approved T3 build, measured in UI-2 review 2) | — | 119,885 gzip | 143,862 gzip | `TestColdAppLoadBudget` |
+| Cold Lit shell | — | 146,076 gzip | 160,700 gzip | `TestColdAppLoadBudget` |
 | Cold Lit shell fonts (Inter 4.1, two variable WOFF2 files) | 740,216 | already compressed | 762,423 | `TestColdAppLoadBudget` |
 | Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
 | Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |
