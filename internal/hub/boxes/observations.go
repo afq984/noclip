@@ -74,7 +74,8 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 // logFault logs a stream's first fault. The log is kept and passed on, and a
 // faulted line of stream-json is often a message or a tool's output, so text is
 // logged only where it reads as something printed instead, as why a process
-// failed, which is nowhere else.
+// failed, which is nowhere else. Something printed without a line end runs into
+// the frame after it, so only what stands before a { or [ of its own is logged.
 func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in claude.Input) {
 	var known bool
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
@@ -87,11 +88,19 @@ func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in c
 		line, _, _ = bytes.Cut(in.Stdout[at:], []byte("\n"))
 	}
 	said := fmt.Sprintf("%d bytes so far", len(line))
-	// Only a line that isn't JSON, nor the start of it. After a gap a piece may
-	// begin in the middle of one.
-	if text := bytes.TrimLeft(line, " \t\r"); (fault.Code == "malformed" || fault.Code == "truncated") &&
-		len(text) > 0 && text[0] != '{' && text[0] != '[' && !json.Valid(text) {
-		said = fmt.Sprintf("%q", line[:min(len(line), 500)])
+	// Only of a line that isn't JSON. After a gap a piece may begin in the middle
+	// of one.
+	if fault.Code == "malformed" || fault.Code == "truncated" {
+		printed := line
+		for i, b := range line {
+			if b == '{' || b == '[' && (i == 0 || line[i-1] != 0x1b) { // ESC [ is a terminal's colour
+				printed = line[:i]
+				break
+			}
+		}
+		if len(bytes.TrimSpace(printed)) > 0 && !json.Valid(line) {
+			said = fmt.Sprintf("%q", printed[:min(len(printed), 500)])
+		}
 	}
 	log.Printf("box %s: process %d: %s can't be followed (%s) from byte %d: %s",
 		k.Box, k.Process, fault.Stream, fault.Code, fault.Start, said)

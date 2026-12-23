@@ -1091,7 +1091,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 - **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
   have ended, else 10 s after its process is gone. The unread output is given up and recorded as a loss. The hub's log
   has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
-  bytes, only where it isn't JSON nor begins as JSON does, as a crash message. A message whose receipt was in it reads
+  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose receipt was in it reads
   `unconfirmed`, never as not sent. `driver.reason`:
   - `output_lost`: proposed sentence, "Part of this agent's output couldn't be read."
   - `session_moved`, after a `/clear` or a change of session: proposed sentence, "This agent moved to another

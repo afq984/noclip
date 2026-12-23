@@ -90,12 +90,15 @@ func TestFaultedAgentEnds(t *testing.T) {
 		{"broken", `echo ' ["private list",'; exit 1`, "output_lost"},
 		{"quoted", `echo '"private string"'; exit 1`, "output_lost"},
 		{"error", `printf 'Error: no such model'; exit 1`, "output_lost"},
+		// Something printed without a line end, run into a frame.
+		{"run-in", `printf 'done'; echo '{"type":"assistant","text":"private reply"}'; exit 1`, "output_lost"},
+		{"colored", `printf '\033[0m'; echo '{"type":"assistant","text":"private answer"}'; exit 1`, "output_lost"},
 		{"moved", other + `exit 1`, "session_moved"},
 		{"cleared", `echo '{"type":"conversation_reset","new_conversation_id":"11111111-2222-4333-8444-555555555555"}'; exit 1`, "session_moved"},
 		{"stderr", `echo boom >&2; exit 1`, ""},
 	}, nothing, nothing)
 	wantLogged(t, said, `: "Fatal: \x1b[31mboom"`, `"`+strings.Repeat("x", 500)+`"`,
-		`: "Error: no such model"`, ": 41 bytes so far",
+		`: "Error: no such model"`, ": 41 bytes so far", `: "done"`, `: "\x1b[0m"`,
 		"(session_change)", "(reset)", "gave up stdout from byte")
 	for _, kept := range []string{"private", "11111111-2222", "new_conversation_id"} {
 		if strings.Contains(said, kept) {
