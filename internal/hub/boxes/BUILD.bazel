@@ -142,6 +142,7 @@ go_test(
         "transcript_test.go",
         "turns_test.go",
         "unsaved_test.go",
+        "userstop_test.go",
         "views_real_test.go",
         "views_test.go",
         "writer_test.go",

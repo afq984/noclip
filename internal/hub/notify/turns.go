@@ -111,7 +111,7 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 			(r.due == "failed" || a.Background == nil || a.Background.Agents == 0)
 		if !ready {
 			r.settled = 0
-		} else {
+		} else if a.Driver.State != "stopping" { // how it ends says what is due
 			if r.settled == 0 {
 				r.settled = now.UnixMilli()
 			}

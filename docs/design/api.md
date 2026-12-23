@@ -1133,6 +1133,10 @@ longer lists `unconfirmed`), never an internal error.
 - `resume: true` only on an ended driver with an attempt that was once ready; a Stop or an exit, known or not, makes no
   target. A first start that failed or was suspended before it was ready has nothing to resume. A failed Resume keeps the
   earlier target and `outcome: "unknown"`.
+- `userStopped: true` on an ended driver says that the user's Stop ended this run: of the agent (the Stop saved before
+  its exit, and the exit not a crash's signal), or of its box or the host, which ended an agent still running. `outcome`
+  and the turn's records stay as they are; the app shows the stop instead of "Outcome unknown". A crash, a box that went
+  by itself or was replaced, and an agent that had ended before its box stopped don't set it. The next run is without it.
 - While any agent in a box may have moved to another session, every Resume in that box is refused `agent_state` with
   reason `session_move`, until that agent is `stopped`. A Stop, or another reason taking the shown one's place, doesn't
   lift it.

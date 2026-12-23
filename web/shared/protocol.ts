@@ -348,6 +348,11 @@ export interface Driver {
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /**
+   * The user's Stop, of the agent or of its box, ended this run: show that, not a crash, even where `outcome` is
+   * "unknown". Gone with the next run. Absent where the hub can't be sure.
+   */
+  userStopped?: true;
+  /**
    * Output the hub can't read. Discarding it is after the first trial: then
    * agent.discard approves exactly these spans, named by id.
    */

@@ -531,6 +531,25 @@ func TestBoxNoFinishedAfterAStop(t *testing.T) {
 	}
 }
 
+// While an agent is stopping, what its background work was is no longer told, and
+// a Stop that takes long mustn't read as the work being done.
+func TestBoxNoFinishedWhileStopping(t *testing.T) {
+	r := newBoxRig(t)
+	rest := done("a-1", 1)
+	rest.Background = &hub.BoxBackground{Agents: 1}
+	r.after(0, done("a-1", 0))
+	r.after(time.Second, working("a-1", 1))
+	r.turns.User = true
+	r.after(2*time.Minute, rest)
+	r.turns.Stopped = true
+	stopping := done("a-1", 1)
+	stopping.Status, stopping.Driver = "unknown", &hub.Driver{State: "stopping", Run: "run"}
+	n := r.after(time.Second, stopping) + r.after(20*time.Second, stopping)
+	if n += r.after(time.Second, gone(rest)) + r.after(20*time.Second, gone(rest)); n != 0 {
+		t.Fatal("pushed", n)
+	}
+}
+
 // Agents that keep writing don't hold back the end of the user's turn, another
 // message of the user's does.
 func TestBoxUsersTurnIsNotHeldByOthers(t *testing.T) {
