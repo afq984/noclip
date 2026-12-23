@@ -2,6 +2,8 @@ load("@rules_go//go:def.bzl", "go_test")
 
 go_test(
     name = "live_test",
+    # A test that runs out of time cleans nothing up, and each version may take over two minutes.
+    timeout = "long",
     srcs = ["live_test.go"],
     data = [
         "//cmd/noclip",
