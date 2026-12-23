@@ -17,7 +17,8 @@ import (
 // Agents is box's agents as the app is told them, in ID order, as far as the
 // records say. Only its questions' words come from the box's output; the registry
 // adds line2, which does too. since and asOf are when this hub saw the change:
-// what it only found as it is has none.
+// what it only found as it is has none until the registry gets it from the
+// session's file (state.Recalled).
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
 // from there while the driver still says so, as none of its records can change

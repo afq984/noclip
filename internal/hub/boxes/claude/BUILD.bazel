@@ -18,6 +18,7 @@ go_library(
         "eligible.go",
         "entries.go",
         "holders.go",
+        "last.go",
         "lines.go",
         "link.go",
         "queue.go",

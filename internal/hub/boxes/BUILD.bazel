@@ -36,6 +36,7 @@ go_library(
         "prompts.go",
         "questions.go",
         "reader.go",
+        "recall.go",
         "reconcile.go",
         "reconnect.go",
         "records.go",
@@ -67,6 +68,7 @@ go_library(
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/conv",
+        "//internal/transcript/jsonl",
         "@org_golang_x_sys//unix",
     ],
 )
@@ -127,6 +129,7 @@ go_test(
         "reader_test.go",
         "realclaude_test.go",
         "realinterrupt_test.go",
+        "recall_test.go",
         "reconcile_test.go",
         "reconnect_test.go",
         "records_test.go",

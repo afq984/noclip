@@ -27,14 +27,16 @@ go_test(
         "elsewhere_test.go",
         "exact_test.go",
         "lines_test.go",
+        "recall_test.go",
         "state_test.go",
     ],
+    embed = [":state"],
     deps = [
-        ":state",
         "//internal/agentwire",
         "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/hubtest",
         "//internal/hub/notify",
+        "//internal/hub/store",
     ],
 )

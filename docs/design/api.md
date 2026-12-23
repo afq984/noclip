@@ -963,8 +963,9 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
   While the agent works or is blocked it is the tool it last began to use in this run ("Edit docs/start.md", with the path under the agent's
   folder, or the command; `src: "step"`), else the first line of what it last wrote (`src: "reply"`), at most 120
   characters and 200 encoded bytes. Claude agents only. A new line alone doesn't send the agent: every 5 s one
-  `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved, so after a hub restart an
-  agent has none until it writes again.
+  `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved. A new hub reads it again from
+  the end of each session's file, in the background: a host agent's at once, a box's once the box is open. It comes
+  with the whole agent, once, and with `since`.
 - **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
@@ -1377,7 +1378,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
-| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
+| `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
 | `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
