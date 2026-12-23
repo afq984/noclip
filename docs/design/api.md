@@ -935,7 +935,7 @@ app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub with
 **The host.** With `host_agents = true` in `noclip.toml`, agents can also run on the host itself, outside every box:
 as the user, in the user's real home, with what that reaches. The host is one entry in `boxes`, `box: "host"` with
 `kind: "host"`; `kind` is absent on boxes. It takes the requests below by that ID. The hub starts its unit when the hub
-starts, and for an `agent.start` that finds it stopped. A Stop of it ends what is in the unit: after a crash of its box
+starts, and for an `agent.start` that finds it stopped. A host agent's Claude Code may ask for up to 7 days for a command (2 hours in a box). A Stop of it ends what is in the unit: after a crash of its box
 program agents can work on until systemd ends them, and what they started through `systemd-run --user` goes on. Without
 the setting the host isn't listed, its requests are `not_found`, and a unit already running is left to run.
 With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.start` for a box is `box_unavailable`

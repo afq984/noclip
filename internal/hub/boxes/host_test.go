@@ -77,7 +77,7 @@ func TestStartAgentOnHost(t *testing.T) {
 	if lines[0] != real {
 		t.Fatalf("ran in %s, not %s", lines[0], real)
 	}
-	for _, want := range []string{"HOME=" + f.s.Home, "SSH_AUTH_SOCK=/run/agent", "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1",
+	for _, want := range []string{"HOME=" + f.s.Home, "SSH_AUTH_SOCK=/run/agent", hostCommandLimit, "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1",
 		"NOCLIP_MSG_SOCKET=" + filepath.Join(f.s.Settings.State, "boxes/host/msg.sock")} {
 		if !strings.Contains(string(out), "\n"+want+"\n") {
 			t.Fatalf("no %s in:\n%s", want, out)
